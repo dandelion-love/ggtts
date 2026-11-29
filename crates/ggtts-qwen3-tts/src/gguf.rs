@@ -226,15 +226,50 @@ impl Gguf {
         tensors: &HashMap<String, *mut g::ggml_tensor>,
         device: crate::cpu::Device,
     ) -> Result<g::ggml_backend_buffer_t, EngineError> {
+        // SAFETY: as load_into_repacked, which repacks nothing here.
+        unsafe {
+            self.load_into_repacked(ctx, tensors, device, &|_| false)
+                .map(|(buffer, _)| buffer)
+        }
+    }
+
+    /// [`load_into`](Self::load_into), with the weights `repack` names placed in ggml's CPU repack buffer where ggml
+    /// has a kernel for them on this CPU ([`g::repacks_q8_0`]): only on the CPU device, only q8_0, and not when
+    /// `GGTTS_CPU_REPACK=0`. Returns the plain buffer and the repack buffer (null when nothing was repacked). A
+    /// repacked weight is set whole, as the loop below sets every tensor, and must only ever be read by `mul_mat`.
+    ///
+    /// # Safety
+    /// As [`load_into`](Self::load_into).
+    pub unsafe fn load_into_repacked(
+        &self,
+        ctx: *mut g::ggml_context,
+        tensors: &HashMap<String, *mut g::ggml_tensor>,
+        device: crate::cpu::Device,
+        repack: &dyn Fn(&str) -> bool,
+    ) -> Result<(g::ggml_backend_buffer_t, g::ggml_backend_buffer_t), EngineError> {
         // SAFETY: a fresh CPU backend, used only to allocate and freed before returning, as the reference does.
         unsafe {
             let backend = device.init_backend(1);
             if backend.is_null() {
                 return Err(err("failed to initialize a backend for the tensor loader"));
             }
+            let repacked = if device.is_cuda() || std::env::var("GGTTS_CPU_REPACK").as_deref() == Ok("0") {
+                ptr::null_mut()
+            } else {
+                match self.alloc_repacked(tensors, repack) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        g::ggml_backend_free(backend);
+                        return Err(e);
+                    }
+                }
+            };
             let buffer = g::ggml_backend_alloc_ctx_tensors(ctx, backend);
             g::ggml_backend_free(backend);
             if buffer.is_null() {
+                if !repacked.is_null() {
+                    g::ggml_backend_buffer_free(repacked);
+                }
                 return Err(err("failed to allocate the tensor buffer"));
             }
             g::ggml_backend_buffer_set_usage(buffer, g::GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
@@ -286,6 +321,64 @@ impl Gguf {
                     )));
                 }
             }
+            Ok((buffer, repacked))
+        }
+    }
+
+    /// Allocate the weights `repack` names, that ggml can repack on this CPU, in one CPU_REPACK buffer, and say once
+    /// how many and how large. Null when there is no repack buffer type or no such weight.
+    ///
+    /// # Safety
+    /// Every tensor in `tensors` belongs to a live no-alloc context and is not yet allocated.
+    unsafe fn alloc_repacked(
+        &self,
+        tensors: &HashMap<String, *mut g::ggml_tensor>,
+        repack: &dyn Fn(&str) -> bool,
+    ) -> Result<g::ggml_backend_buffer_t, EngineError> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static SAID: AtomicBool = AtomicBool::new(false);
+        // SAFETY: registry calls and allocation of tensors the caller owns.
+        unsafe {
+            let buft = g::cpu_repack_buffer_type();
+            if buft.is_null() {
+                return Ok(ptr::null_mut());
+            }
+            let features = g::cpu_features();
+            let mut chosen: Vec<(&String, *mut g::ggml_tensor)> = tensors
+                .iter()
+                .filter(|(name, &t)| {
+                    repack(name) && (*t).type_ == g::GGML_TYPE_Q8_0 && g::repacks_q8_0((*t).ne[1], &features)
+                })
+                .map(|(n, &t)| (n, t))
+                .collect();
+            if chosen.is_empty() {
+                return Ok(ptr::null_mut());
+            }
+            chosen.sort_by(|a, b| a.0.cmp(b.0));
+            let align = g::ggml_backend_buft_get_alignment(buft);
+            let total: usize = chosen
+                .iter()
+                .map(|(_, t)| g::ggml_backend_buft_get_alloc_size(buft, *t).div_ceil(align) * align)
+                .sum();
+            let buffer = g::ggml_backend_buft_alloc_buffer(buft, total);
+            if buffer.is_null() {
+                return Err(err("failed to allocate the CPU repack buffer"));
+            }
+            g::ggml_backend_buffer_set_usage(buffer, g::GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+            let mut talloc = g::ggml_tallocr_new(buffer);
+            for (name, t) in &chosen {
+                if g::ggml_tallocr_alloc(&mut talloc, *t) != g::GGML_STATUS_SUCCESS {
+                    g::ggml_backend_buffer_free(buffer);
+                    return Err(err(format!("failed to place {name} in the CPU repack buffer")));
+                }
+            }
+            if !SAID.swap(true, Ordering::Relaxed) {
+                eprintln!(
+                    "ggtts: {} weights ({:.0} MB) repacked for ggml's ARM kernels (GGTTS_CPU_REPACK=0 turns it off)",
+                    chosen.len(),
+                    total as f64 / 1e6
+                );
+            }
             Ok(buffer)
         }
     }
@@ -307,6 +400,8 @@ impl Drop for Gguf {
 pub struct Weights {
     pub ctx: *mut g::ggml_context,
     pub buffer: g::ggml_backend_buffer_t,
+    /// The weights placed in ggml's CPU repack buffer, or null.
+    pub repacked: g::ggml_backend_buffer_t,
     pub tensors: HashMap<String, *mut g::ggml_tensor>,
 }
 
@@ -322,6 +417,9 @@ impl Drop for Weights {
         unsafe {
             if !self.buffer.is_null() {
                 g::ggml_backend_buffer_free(self.buffer);
+            }
+            if !self.repacked.is_null() {
+                g::ggml_backend_buffer_free(self.repacked);
             }
             if !self.ctx.is_null() {
                 g::ggml_free(self.ctx);

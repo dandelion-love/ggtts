@@ -433,7 +433,12 @@ impl Decoder {
         // SAFETY: ctx is the live no-alloc context every tensor above was made in.
         // SAFETY: ctx is the live no-alloc context every tensor above was made in.
         let buffer = unsafe { gguf.load_into(ctx, &tensors, device)? };
-        let weights = Weights { ctx, buffer, tensors };
+        let weights = Weights {
+            ctx,
+            buffer,
+            repacked: ptr::null_mut(),
+            tensors,
+        };
 
         // SAFETY: every tensor below lives in the buffer just filled; it is read and written through the backend
         // API, as the reference does, so this holds on CUDA as on CPU.

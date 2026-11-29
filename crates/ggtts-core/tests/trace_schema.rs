@@ -618,7 +618,14 @@ fn a_ggtts_trace_2_document_still_reads_and_component_stages_need_3() {
     };
     let (v2, v3) = (schema(2), schema(3));
     assert!(errors(&v2, &lines[1]).is_empty(), "the /2 timing line is valid /2");
-    let mut component = Event::ComponentTiming { stage: "talker_step", chunk: 0, draw: 0, ms: 9, calls: 11 }.to_json();
+    let mut component = Event::ComponentTiming {
+        stage: "talker_step",
+        chunk: 0,
+        draw: 0,
+        ms: 9,
+        calls: 11,
+    }
+    .to_json();
     component.insert("t_ms".into(), 1.into());
     assert!(!errors(&v2, &component).is_empty(), "/2 refuses a component stage");
     assert!(errors(&v3, &component).is_empty(), "{:?}", errors(&v3, &component));

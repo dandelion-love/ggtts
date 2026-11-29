@@ -1342,9 +1342,8 @@ fn render_with_models(
             "judge_ns": a.render.story.as_ref().map(|_| t.judge_ns as u64),
             "generated_frames_per_second": (t.generate_ns > 0).then(|| frames_generated as f64 * 1e9 / t.generate_ns as f64)
         }));
-        let components = ggtts_core::components::ComponentTimings::report(
-            stage_times.as_ref().and_then(|t| t.components.as_ref()),
-        );
+        let components =
+            ggtts_core::components::ComponentTimings::report(stage_times.as_ref().and_then(|t| t.components.as_ref()));
         let trace = trace_stats.map(|(level, s): (u8, ggtts_core::trace::TraceSinkStats)| {
             serde_json::json!({
                 "level": level, "events": s.events_written, "sink_ns": s.sink_ns as u64, "flush_ns": s.flush_ns as u64

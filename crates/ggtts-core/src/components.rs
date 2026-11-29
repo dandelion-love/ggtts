@@ -117,7 +117,11 @@ mod tests {
         assert_eq!(t.unwrap().code_predictor_prefill_ns, None);
         assert_eq!(t.unwrap().code_predictor_ns, Some(64));
         ComponentTimings::accumulate(&mut t, None);
-        assert_eq!(t, Some(ComponentTimings::default()), "a draw that reported nothing makes every total unknown");
+        assert_eq!(
+            t,
+            Some(ComponentTimings::default()),
+            "a draw that reported nothing makes every total unknown"
+        );
     }
 
     #[test]

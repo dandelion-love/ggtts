@@ -1,7 +1,8 @@
 //! The Qwen3-TTS engine behind the core's [`Engine`] trait: the talker and code predictor for
 //! [`generate`](Engine::generate), the codec decoder for [`decode`](Engine::decode), and the
 //! `story-v1/qwen3-tts` profile. The two own separate state, so the engine hands them out as its halves
-//! ([`Engine::split`]): [`QwenGenerator`] and [`CodecDecoder`].
+//! ([`Engine::split`]): [`QwenGenerator`] and [`QwenDecoder`], which holds the
+//! codec decoder behind its interface ([`CodecDecoder`]).
 
 use std::cell::RefCell;
 use std::fs::File;
@@ -17,9 +18,8 @@ use ggtts_core::profile::Profile;
 use ggtts_core::steer::Steering;
 use ggtts_core::trace::{Event, Events, NullEvents};
 
-use crate::codec::Decoder;
+use crate::codec::{CodecDecoder, Decoder};
 use crate::cpu::Device;
-use crate::stream::IncrementalDecoder;
 use crate::talker::{language_id, Sampling, Talker};
 use crate::PROFILE;
 
@@ -59,7 +59,7 @@ impl Default for Voice {
 pub struct Qwen3Tts {
     info: EngineInfo,
     generator: QwenGenerator,
-    codec: CodecDecoder,
+    codec: QwenDecoder,
 }
 
 /// The generator half ([`ChunkGenerator`]): the talker and code predictor, with the voice every request renders with
@@ -72,8 +72,9 @@ pub struct QwenGenerator {
 }
 
 /// The decoder half ([`ChunkDecoder`]): the codec decoder, whole frames to 24 kHz samples.
-pub struct CodecDecoder {
-    decoder: Decoder,
+pub struct QwenDecoder {
+    /// The codec decoder, batch and streamed, behind its interface; today's is [`Decoder`].
+    decoder: Box<dyn CodecDecoder>,
 }
 
 impl Qwen3Tts {
@@ -154,8 +155,8 @@ impl Qwen3Tts {
                 // recorded with the reference on CUDA pass both identity checks.
                 parity: if voice.device.is_cuda() { "unmeasured" } else { "exact" }.into(),
             },
-            codec: CodecDecoder {
-                decoder: Decoder::load_on(codec, threads, voice.device)?,
+            codec: QwenDecoder {
+                decoder: Box::new(Decoder::load_on(codec, threads, voice.device)?),
             },
             generator: QwenGenerator {
                 talker,
@@ -259,7 +260,8 @@ impl Qwen3Tts {
         &mut self.generator.talker
     }
 
-    /// Render one request with frame-level streaming: the talker hands each frame to an [`IncrementalDecoder`]
+    /// Render one request with frame-level streaming: the talker hands each frame to the decoder's frame decoder ([`CodecDecoder::stream`]; today's is
+    /// [`IncrementalDecoder`](crate::stream::IncrementalDecoder))
     /// as it is generated, and `sink` gets each batch of ready samples with the number of frames generated so far.
     /// `every` and `hold` are the decoder's (see [`crate::stream`]): at `hold = 32` the concatenated samples were
     /// measured bit-identical to [`decode`](Engine::decode) of the same codes on CPU. Returns the codes, as
@@ -280,7 +282,7 @@ impl Qwen3Tts {
         let decoder = &mut self.codec.decoder;
         let mut hooks = Hooks::new();
         let wants = wants_of(&hooks, trace.is_some());
-        let mut inc = IncrementalDecoder::new(decoder, every, hold);
+        let mut inc = decoder.stream(every, hold);
         let mut failed: Option<EngineError> = None;
         let mut frames = 0usize;
         let mut hook = |codes: &[i32]| {
@@ -525,7 +527,7 @@ impl ChunkGenerator for QwenGenerator {
     }
 }
 
-impl ChunkDecoder for CodecDecoder {
+impl ChunkDecoder for QwenDecoder {
     fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
         if codes.codebooks != 16 {
             return Err(EngineError(format!(
@@ -536,7 +538,7 @@ impl ChunkDecoder for CodecDecoder {
         if codes.frames.is_empty() {
             return Ok(Pcm {
                 samples: Vec::new(),
-                sample_rate: self.decoder.config.sample_rate as u32,
+                sample_rate: self.decoder.config().sample_rate as u32,
             });
         }
         let c: Vec<i32> = codes.frames.iter().map(|&x| i32::from(x)).collect();

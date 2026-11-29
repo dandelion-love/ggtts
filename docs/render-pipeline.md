@@ -43,12 +43,12 @@ flowchart TB
   end
   subgraph frame["Frame level: ggtts-qwen3-tts (Qwen3-TTS only)"]
     prefill["talker prefill: talker_prefill(prompt rows)"] -- "logits, hidden" --> sample0["sample codebook 0: sample_top_k_p(Philox)"]
-    sample0 -- "cb0, hidden" --> cp["code predictor: predict_codes(hidden, cb0, Philox)"]
+    sample0 -- "cb0, hidden" --> cp["code predictor: CodePredictor::predict(hidden, cb0, Philox)"]
     cp -- "codebooks 1..15" --> fr["frame: 16 codes"]
-    fr -- "frame codes, overlay row, n_past" --> step["talker step: talker_step"]
+    fr -- "frame codes, overlay row, n_past" --> step["talker step: TalkerStep::step"]
     step -- "logits, hidden" --> sample0
-    fr -- "on_frame hook" --> inc["IncrementalDecoder::push (render_streamed)"]
-    fr -- "all frames" --> batch["Decoder::decode (batch)"]
+    fr -- "on_frame hook" --> inc["CodecDecoder::stream, FrameDecoder::push (render_streamed)"]
+    fr -- "all frames" --> batch["CodecDecoder::decode (batch)"]
   end
   gen -. "Qwen3Tts::generate_hooked runs" .-> prefill
   dec -. "Qwen3Tts::decode runs" .-> batch
@@ -81,19 +81,34 @@ each one includes are in [timing and logging](timing-and-logging.md).
 |---|---|---|---|---|
 | prompt and prefill | `Talker::generate_steered_inner`, `talker_prefill` (`crates/ggtts-qwen3-tts/src/talker.rs`) | text tokens, instruction, speaker, language | first logits and hidden row | one graph per chunk; the KV cache is sized to the request and reused when it fits |
 | codebook 0 | `repetition_penalty`, `sample_top_k_p` with `Philox` | talker logits | codebook 0, or end of speech (`Stop::Eos`) | draws from the shared stream |
-| code predictor | `predict_codes` | the talker's hidden row and codebook 0 | codebooks 1 to 15 | a prefill and 14 steps, one graph each, 15 draws from the same stream |
-| talker step | `talker_step` | the frame's 16 codes, an overlay row, `n_past` | next logits and hidden row | one graph per frame |
-| batch decoder | `Decoder::decode` (`crates/ggtts-qwen3-tts/src/codec.rs`) | every frame's codes | 24 kHz samples | bit-identical to the reference on CPU |
-| incremental decoder | `IncrementalDecoder` (`crates/ggtts-qwen3-tts/src/stream.rs`), driven by `Qwen3Tts::render_streamed` (`crates/ggtts-qwen3-tts/src/engine.rs`) | frames as they arrive (the `on_frame` hook) | samples up to `frames - hold` | re-decodes the whole prefix every `every` frames: 3 to 7 times the batch work; a carried-state decoder is [#597](https://github.com/dandelion-love/ggtts/issues/597) |
+| code predictor | interface `CodePredictor`; default `GraphCodePredictor`, which runs `TalkerModel::predict_codes` | the talker's hidden row and codebook 0 | codebooks 1 to 15 | a prefill and 14 steps, one graph each, 15 draws from the same stream; replaced with `Talker::set_code_predictor` |
+| talker step | interface `TalkerStep`; default `GraphTalkerStep`, which runs `TalkerModel::talker_step` | the frame's 16 codes, an overlay row, `n_past` | next logits and hidden row | one graph per frame; draws nothing; replaced with `Talker::set_talker_step` |
+| batch decoder | interface `CodecDecoder::decode`; default `Decoder` (`crates/ggtts-qwen3-tts/src/codec.rs`) | every frame's codes | 24 kHz samples | bit-identical to the reference on CPU |
+| incremental decoder | `CodecDecoder::stream` returns a `FrameDecoder`; `Decoder`'s is `IncrementalDecoder` (`crates/ggtts-qwen3-tts/src/stream.rs`), driven by `Qwen3Tts::render_streamed` (`crates/ggtts-qwen3-tts/src/engine.rs`) | frames as they arrive (the `on_frame` hook) | samples up to `frames - hold` | re-decodes the whole prefix every `every` frames: 3 to 7 times the batch work; a carried-state decoder is [#597](https://github.com/dandelion-love/ggtts/issues/597) |
 | execution context | `Cpu` (`crates/ggtts-qwen3-tts/src/cpu.rs`), ggml's scheduler, the CPU variant (`crates/ggtts-ggml-sys/src/lib.rs`) | thread count, device | where and how each graph runs | threads are capped per compute; graphs are rebuilt per call today |
 
 `Qwen3Tts` (`crates/ggtts-qwen3-tts/src/engine.rs`) holds its generator half, `QwenGenerator` (the `Talker`, the
-voice and its trace), and its decoder half, `CodecDecoder` (the `Decoder`), as separate fields, and hands them out
-as two borrows (`Engine::split`, since [#607](https://github.com/dandelion-love/ggtts/issues/607)). A scheduler drives
-any engine through `Halves`: an engine's own split, or, for an engine that does not split (every other engine today),
-the engine whole as both halves (`Joined`), so only one runs at a time. `Sequential`, the only `Scheduler`, is
-today's loop. [#608](https://github.com/dandelion-love/ggtts/issues/608) puts the frame-level components behind named
-interfaces.
+voice and its trace), and its decoder half, `QwenDecoder` (a `Box<dyn CodecDecoder>`), as separate fields, and hands
+them out as two borrows (`Engine::split`, since [#607](https://github.com/dandelion-love/ggtts/issues/607)). A
+scheduler drives any engine through `Halves`: an engine's own split, or, for an engine that does not split (every
+other engine today), the engine whole as both halves (`Joined`), so only one runs at a time. `Sequential`, the only
+`Scheduler`, is today's loop.
+
+Since [#608](https://github.com/dandelion-love/ggtts/issues/608) the frame-level components sit behind named
+interfaces, all internal to `ggtts-qwen3-tts`, because the Kitten and fake engines have none of them:
+
+* `TalkerStep` and `CodePredictor` (`crates/ggtts-qwen3-tts/src/talker.rs`) run over a `TalkerModel`, which holds
+  the weights, caches and execution context. `Talker` is the model plus one of each, and its generation loop (prompt,
+  prefill, codebook 0, hooks) calls them only through the interfaces. A variant such as speculative codebooks
+  ([#594](https://github.com/dandelion-love/ggtts/issues/594)) replaces one with `set_talker_step` or
+  `set_code_predictor`.
+* `CodePredictor::predict` gets the `Philox` stream codebook 0 was drawn from and must draw from it in codebook
+  order and nothing else (contract C5), so the next frame's codebook 0 draws where it did.
+* `CodecDecoder` (`crates/ggtts-qwen3-tts/src/codec.rs`) covers the batch decode and, through `stream`, a
+  `FrameDecoder` (`crates/ggtts-qwen3-tts/src/stream.rs`) for frames as they arrive. A carried-state decoder
+  ([#597](https://github.com/dandelion-love/ggtts/issues/597)) implements both halves; contract C8 says when it may
+  be the default.
+* The defaults are the code that ran before the interfaces, unchanged, and the identity tests run through them.
 
 ### Hand-offs
 
@@ -213,5 +228,5 @@ shape, not measurements.
 ## Keeping this page true
 
 `scripts/check_doc_paths.py` checks that every repository path on this page exists, and its tests
-(`scripts/test_check_doc_paths.py`) plant a bad path and expect a refusal. Symbol names (`talker_step`,
-`render_chunk`) and test names are not checked by it; #607 and #608 rename and update them here.
+(`scripts/test_check_doc_paths.py`) plant a bad path and expect a refusal. Symbol names (`TalkerStep`,
+`render_chunk`) and test names are not checked by it; a change that renames one updates it here.

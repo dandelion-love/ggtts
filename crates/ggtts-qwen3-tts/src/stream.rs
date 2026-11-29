@@ -35,7 +35,7 @@
 
 use ggtts_core::engine::EngineError;
 
-use crate::codec::Decoder;
+use crate::codec::CodecDecoder;
 
 /// Frames from the decode end that are held back by default: exact on every fixture measured (31 was too, 16 was
 /// not), with a margin above the measured threshold.
@@ -56,9 +56,24 @@ pub enum Context {
     NewFramesOnly,
 }
 
-/// Decodes a growing utterance every `every` frames and hands back the samples ready so far.
+/// The streaming half of [`CodecDecoder`]: one utterance's frames in as they arrive, samples out as they are ready.
+/// The concatenation of every [`push`](Self::push) result and the [`finish`](Self::finish) result is the stream.
+pub trait FrameDecoder {
+    /// Add one frame (`codebooks` codes); `Some` with the samples newly ready when this frame triggered a decode,
+    /// which may be empty.
+    fn push(&mut self, frame: &[i32]) -> Result<Option<Vec<f32>>, EngineError>;
+
+    /// The utterance is complete: every sample not yet handed back.
+    fn finish(&mut self) -> Result<Vec<f32>, EngineError>;
+
+    /// Frames received so far.
+    fn frames(&self) -> usize;
+}
+
+/// Decodes a growing utterance every `every` frames and hands back the samples ready so far: today's
+/// [`FrameDecoder`], over any [`CodecDecoder`]'s batch decode.
 pub struct IncrementalDecoder<'d> {
-    dec: &'d mut Decoder,
+    dec: &'d mut dyn CodecDecoder,
     every: usize,
     hold: usize,
     context: Context,
@@ -74,12 +89,12 @@ pub struct IncrementalDecoder<'d> {
 }
 
 impl<'d> IncrementalDecoder<'d> {
-    pub fn new(dec: &'d mut Decoder, every: usize, hold: usize) -> Self {
+    pub fn new(dec: &'d mut dyn CodecDecoder, every: usize, hold: usize) -> Self {
         Self::with_context(dec, every, hold, Context::Prefix)
     }
 
-    pub fn with_context(dec: &'d mut Decoder, every: usize, hold: usize, context: Context) -> Self {
-        let codebooks = dec.config.n_codebooks as usize;
+    pub fn with_context(dec: &'d mut dyn CodecDecoder, every: usize, hold: usize, context: Context) -> Self {
+        let codebooks = dec.config().n_codebooks as usize;
         Self {
             dec,
             every: every.max(1),
@@ -168,16 +183,30 @@ impl<'d> IncrementalDecoder<'d> {
     }
 }
 
+impl FrameDecoder for IncrementalDecoder<'_> {
+    fn push(&mut self, frame: &[i32]) -> Result<Option<Vec<f32>>, EngineError> {
+        IncrementalDecoder::push(self, frame)
+    }
+
+    fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+        IncrementalDecoder::finish(self)
+    }
+
+    fn frames(&self) -> usize {
+        IncrementalDecoder::frames(self)
+    }
+}
+
 /// Stream `codes` (frame-major) through an [`IncrementalDecoder`] and return the concatenated stream, plus the
 /// number of samples handed back at each step.
 pub fn stream_codes(
-    dec: &mut Decoder,
+    dec: &mut dyn CodecDecoder,
     codes: &[i32],
     every: usize,
     hold: usize,
     context: Context,
 ) -> Result<(Vec<f32>, Vec<usize>), EngineError> {
-    let nc = dec.config.n_codebooks as usize;
+    let nc = dec.config().n_codebooks as usize;
     let mut inc = IncrementalDecoder::with_context(dec, every, hold, context);
     let mut out = Vec::new();
     let mut steps = Vec::new();

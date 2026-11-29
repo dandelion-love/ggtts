@@ -15,6 +15,7 @@ use ggtts_ggml_sys as g;
 
 use crate::cpu::{Cpu, Device, Meta};
 use crate::gguf::{set_name, Gguf, Weights};
+use crate::stream::{FrameDecoder, IncrementalDecoder};
 
 type T = *mut g::ggml_tensor;
 type Ctx = *mut g::ggml_context;
@@ -125,6 +126,39 @@ struct Layer {
     ffn_up_w: T,
     ffn_down_w: T,
     ffn_scale: T,
+}
+
+/// The codec decoder interface: codes to samples, for a whole utterance at once ([`decode`](Self::decode)) or frame
+/// by frame while frames are still arriving ([`stream`](Self::stream)). The engine decodes only through it.
+///
+/// [`Decoder`] is today's implementation: one graph over every frame for the batch decode, and for the stream the
+/// prefix decoder [`IncrementalDecoder`], which re-decodes the growing prefix with that same batch decode. A decoder
+/// that carries state from frame to frame instead implements both halves itself, and contract C8 in
+/// `docs/render-pipeline.md` says when it may be the default.
+pub trait CodecDecoder {
+    /// The codec's configuration: codebooks per frame and the sample rate.
+    fn config(&self) -> &Config;
+
+    /// Decode frame-major codes (`codes[f * 16 + c]`), every frame at once.
+    fn decode(&mut self, codes: &[i32]) -> Result<Pcm, EngineError>;
+
+    /// A frame decoder over this decoder, for one utterance: frames go in as they arrive, and samples come out every
+    /// `every` frames up to `hold` frames behind the newest ([`crate::stream`]).
+    fn stream(&mut self, every: usize, hold: usize) -> Box<dyn FrameDecoder + '_>;
+}
+
+impl CodecDecoder for Decoder {
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn decode(&mut self, codes: &[i32]) -> Result<Pcm, EngineError> {
+        Decoder::decode(self, codes)
+    }
+
+    fn stream(&mut self, every: usize, hold: usize) -> Box<dyn FrameDecoder + '_> {
+        Box::new(IncrementalDecoder::new(self, every, hold))
+    }
 }
 
 /// The loaded codec decoder.

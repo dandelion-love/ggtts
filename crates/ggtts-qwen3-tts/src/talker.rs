@@ -31,8 +31,8 @@ use crate::gguf::{set_name, Gguf, Weights};
 use crate::instruct;
 use crate::tokenizer::Tokenizer;
 
-// Codec logits, hidden state, and selected layer outputs.
-type TalkerOutput = (Vec<f32>, Vec<f32>, Vec<(usize, Vec<f32>)>);
+/// What a talker forward hands back: the codec logits, the hidden row, and the requested layers' outputs.
+pub type TalkerOutput = (Vec<f32>, Vec<f32>, Vec<(usize, Vec<f32>)>);
 
 type T = *mut g::ggml_tensor;
 type Ctx = *mut g::ggml_context;
@@ -410,8 +410,109 @@ fn stop_probability(logits: &[f32], eos: i32, s: Sampling) -> f64 {
     }
 }
 
-/// The loaded talker, code predictor and text tokenizer.
+/// The frame-level components behind their interfaces: the talker step ([`TalkerStep`]) and the code predictor
+/// ([`CodePredictor`]), over one [`TalkerModel`]. The generation loop (prompt, prefill, codebook 0, hooks) is
+/// [`Talker`]'s own and calls the components only through these interfaces, so a variant replaces one of them with
+/// [`set_talker_step`](Talker::set_talker_step) or [`set_code_predictor`](Talker::set_code_predictor) and leaves the
+/// rest as it was. The defaults, [`GraphTalkerStep`] and [`GraphCodePredictor`], are the code that ran before the
+/// interfaces existed, unchanged.
+///
+/// `Talker` dereferences to its [`TalkerModel`], so the model's fields and methods (`config`, `tokenizer`,
+/// `speaker_names`, `prefill_hidden`) read as they did.
 pub struct Talker {
+    model: TalkerModel,
+    step: Box<dyn TalkerStep>,
+    predictor: Box<dyn CodePredictor>,
+}
+
+impl std::ops::Deref for Talker {
+    type Target = TalkerModel;
+    fn deref(&self) -> &TalkerModel {
+        &self.model
+    }
+}
+
+impl std::ops::DerefMut for Talker {
+    fn deref_mut(&mut self) -> &mut TalkerModel {
+        &mut self.model
+    }
+}
+
+/// The talker step: one frame's 16 codes and its overlay row in, the next frame's codebook-0 logits and the talker's
+/// hidden row out, writing the talker's key-value cache at position `n_past`. It draws nothing from the random
+/// stream.
+///
+/// `steer` is the talker's steering rows, `(layer, vector)`, and `layer_indices` the layers whose outputs the caller
+/// asked for; the returned outputs are those layers'.
+pub trait TalkerStep {
+    fn step(
+        &mut self,
+        model: &mut TalkerModel,
+        codes: &[i32],
+        overlay: &[f32],
+        n_past: i64,
+        steer: &[(usize, Vec<f32>)],
+        layer_indices: &[usize],
+    ) -> Result<TalkerOutput, EngineError>;
+}
+
+/// The code predictor: the talker's hidden row and codebook 0 in, codebooks 1 to 15 out, its own prefill and steps
+/// included. It draws from `rng`, the stream codebook 0 was drawn from, in codebook order and nothing else (contract
+/// C5 in `docs/render-pipeline.md`), so the next frame's codebook 0 draws where it did. `Ok(None)` means `cancel` was
+/// seen.
+pub trait CodePredictor {
+    fn predict(
+        &mut self,
+        model: &mut TalkerModel,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError>;
+}
+
+/// Today's talker step: one ggml graph per frame, built and run on the model's CPU or CUDA context
+/// (`forward_step_internal`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GraphTalkerStep;
+
+impl TalkerStep for GraphTalkerStep {
+    fn step(
+        &mut self,
+        model: &mut TalkerModel,
+        codes: &[i32],
+        overlay: &[f32],
+        n_past: i64,
+        steer: &[(usize, Vec<f32>)],
+        layer_indices: &[usize],
+    ) -> Result<TalkerOutput, EngineError> {
+        model.talker_step(codes, overlay, n_past, steer, layer_indices)
+    }
+}
+
+/// Today's code predictor: a prefill graph and 14 step graphs per frame, 15 draws from the shared stream
+/// (`predict_codes_autoregressive`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GraphCodePredictor;
+
+impl CodePredictor for GraphCodePredictor {
+    fn predict(
+        &mut self,
+        model: &mut TalkerModel,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        model.predict_codes(hidden, cb0, sampling, rng, cancel)
+    }
+}
+
+/// The loaded talker, code predictor and text tokenizer: the weights, caches and execution context the frame-level
+/// components run on.
+pub struct TalkerModel {
     pub config: Config,
     pub tokenizer: Tokenizer,
     speakers: HashMap<String, i32>,
@@ -817,7 +918,7 @@ impl Talker {
                 }
             }
         }
-        Ok(Self {
+        Ok(Self::from_model(TalkerModel {
             config,
             tokenizer,
             speakers,
@@ -843,31 +944,26 @@ impl Talker {
             cache: None,
             cp_cache: None,
             plant,
-        })
+        }))
     }
 
-    pub fn speaker_id(&self, name: &str) -> Option<i32> {
-        self.speakers.get(&name.to_lowercase()).copied()
+    /// The model with the default components: today's talker step and code predictor.
+    fn from_model(model: TalkerModel) -> Self {
+        Self {
+            model,
+            step: Box::new(GraphTalkerStep),
+            predictor: Box::new(GraphCodePredictor),
+        }
     }
 
-    /// The speaker's id, or the error a user sees for a name the model does not have ([`find_speaker`]).
-    pub fn speaker(&self, name: &str) -> Result<i32, EngineError> {
-        find_speaker(&self.speakers, name)
+    /// Replace the talker step, returning the one it replaces.
+    pub fn set_talker_step(&mut self, step: Box<dyn TalkerStep>) -> Box<dyn TalkerStep> {
+        std::mem::replace(&mut self.step, step)
     }
 
-    /// The speaker used when none is named ([`default_speaker`]); `None` for a model with no named speakers.
-    pub fn default_speaker(&self) -> Option<String> {
-        default_speaker(&self.speakers)
-    }
-
-    /// Whether the engine skips its default-speaker resolution: only under the planted `NoDefaultSpeaker`.
-    pub(crate) fn skips_default_speaker(&self) -> bool {
-        self.plant == Plant::NoDefaultSpeaker
-    }
-
-    /// The model's speaker names, lower-cased as they are matched, in alphabetical order.
-    pub fn speaker_names(&self) -> Vec<String> {
-        speaker_names(&self.speakers)
+    /// Replace the code predictor, returning the one it replaces.
+    pub fn set_code_predictor(&mut self, predictor: Box<dyn CodePredictor>) -> Box<dyn CodePredictor> {
+        std::mem::replace(&mut self.predictor, predictor)
     }
 
     /// Text to codec tokens, as the reference CLI renders `-t <text> --speaker <speaker> -l <lang> --seed <seed>
@@ -896,26 +992,6 @@ impl Talker {
             sampling,
             None,
             None,
-        )
-    }
-
-    /// The checkpoint type ([`Config::model_type`]).
-    pub fn model_type(&self) -> &str {
-        &self.config.model_type
-    }
-
-    /// Whether the checkpoint takes a style instruction ([`Config::supports_instruction`]).
-    pub fn supports_instruction(&self) -> bool {
-        self.config.supports_instruction
-    }
-
-    /// `Ok` for no instruction or a checkpoint that takes one; the error a user sees otherwise.
-    pub fn check_instruction(&self, instruction: Option<&str>) -> Result<(), EngineError> {
-        instruct::check(
-            instruction,
-            &self.config.model_type,
-            self.config.hidden_size,
-            self.config.supports_instruction,
         )
     }
 
@@ -952,13 +1028,6 @@ impl Talker {
             on_step,
             on_frame,
         )
-    }
-
-    /// `Ok` for steering this talker can apply: every layer in range and every vector of the hidden size.
-    pub fn check_steer(&self, steer: &Steering) -> Result<(), EngineError> {
-        steer
-            .check(self.config.n_layers as usize, self.config.hidden_size as usize)
-            .map_err(|e| err(e.0))
     }
 
     /// [`generate_streamed`](Self::generate_streamed) with steering: each of `steer`'s vectors, times its scale, is
@@ -1104,7 +1173,7 @@ impl Talker {
         let spk = self
             .speaker_id(speaker)
             .ok_or_else(|| err(format!("unknown speaker: {speaker}")))?;
-        let speaker_embd = self.embedding_rows(self.codec_embd, &[spk])?;
+        let speaker_embd = self.model.embedding_rows(self.model.codec_embd, &[spk])?;
         let text_tokens = self.tokenizer.encode_for_tts(text.as_bytes())?;
         if text_tokens.len() < 4 {
             return Err(err("need at least 4 text tokens"));
@@ -1143,8 +1212,10 @@ impl Talker {
                 c.codec_think_eos_id,
             ]
         };
-        let codec_prefill_embed = self.embedding_rows(self.codec_embd, &codec_prefill)?;
-        let codec_tail_embed = self.embedding_rows(self.codec_embd, &[c.codec_pad_id, c.codec_bos_id])?;
+        let codec_prefill_embed = self.model.embedding_rows(self.model.codec_embd, &codec_prefill)?;
+        let codec_tail_embed = self
+            .model
+            .embedding_rows(self.model.codec_embd, &[c.codec_pad_id, c.codec_bos_id])?;
         let mut codec_input = codec_prefill_embed;
         codec_input.extend_from_slice(&speaker_embd);
         codec_input.extend_from_slice(&codec_tail_embed);
@@ -1277,7 +1348,10 @@ impl Talker {
             let thinking = next >= c.codec_think_id && next <= c.codec_think_eos_id;
             frame_codes[0] = next;
             history.push(next);
-            let Some(rest) = self.predict_codes(&hidden, next, sampling, &mut rng, cancel)? else {
+            let Some(rest) = self
+                .predictor
+                .predict(&mut self.model, &hidden, next, sampling, &mut rng, cancel)?
+            else {
                 return Ok(ggtts_core::cancel::CancelOutcome::Stopped);
             };
             if cancel.is_some_and(|signal| signal.is_cancelled()) {
@@ -1302,7 +1376,9 @@ impl Talker {
                 &tts_pad[..]
             };
             let row = row.to_vec();
-            let (l, hid, outputs) = self.talker_step(&frame_codes, &row, n_past, &steer, layer_indices)?;
+            let (l, hid, outputs) =
+                self.step
+                    .step(&mut self.model, &frame_codes, &row, n_past, &steer, layer_indices)?;
             logits = l;
             hidden = hid;
             layer_outputs = outputs;
@@ -1315,6 +1391,59 @@ impl Talker {
             codes: out,
             stop,
         }))
+    }
+}
+
+impl TalkerModel {
+    pub fn speaker_id(&self, name: &str) -> Option<i32> {
+        self.speakers.get(&name.to_lowercase()).copied()
+    }
+
+    /// The speaker's id, or the error a user sees for a name the model does not have ([`find_speaker`]).
+    pub fn speaker(&self, name: &str) -> Result<i32, EngineError> {
+        find_speaker(&self.speakers, name)
+    }
+
+    /// The speaker used when none is named ([`default_speaker`]); `None` for a model with no named speakers.
+    pub fn default_speaker(&self) -> Option<String> {
+        default_speaker(&self.speakers)
+    }
+
+    /// Whether the engine skips its default-speaker resolution: only under the planted `NoDefaultSpeaker`.
+    pub(crate) fn skips_default_speaker(&self) -> bool {
+        self.plant == Plant::NoDefaultSpeaker
+    }
+
+    /// The model's speaker names, lower-cased as they are matched, in alphabetical order.
+    pub fn speaker_names(&self) -> Vec<String> {
+        speaker_names(&self.speakers)
+    }
+
+    /// The checkpoint type ([`Config::model_type`]).
+    pub fn model_type(&self) -> &str {
+        &self.config.model_type
+    }
+
+    /// Whether the checkpoint takes a style instruction ([`Config::supports_instruction`]).
+    pub fn supports_instruction(&self) -> bool {
+        self.config.supports_instruction
+    }
+
+    /// `Ok` for no instruction or a checkpoint that takes one; the error a user sees otherwise.
+    pub fn check_instruction(&self, instruction: Option<&str>) -> Result<(), EngineError> {
+        instruct::check(
+            instruction,
+            &self.config.model_type,
+            self.config.hidden_size,
+            self.config.supports_instruction,
+        )
+    }
+
+    /// `Ok` for steering this talker can apply: every layer in range and every vector of the hidden size.
+    pub fn check_steer(&self, steer: &Steering) -> Result<(), EngineError> {
+        steer
+            .check(self.config.n_layers as usize, self.config.hidden_size as usize)
+            .map_err(|e| err(e.0))
     }
 
     fn new_cache(&self, ty: g::ggml_type, ne: [i64; 3], n_layers: usize, n_ctx: i64) -> Result<Cache, EngineError> {

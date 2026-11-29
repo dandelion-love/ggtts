@@ -33,7 +33,7 @@
 //!
 //! The flags are the shared options table's (`ggtts_core::options`), read by its parser, so each means what it means
 //! in `ggtts-render`: `--instruction`, `--steer` and its scale and layers reach every chunk's request, and `--trace`
-//! writes one ggtts-trace/2 stream for the chunks this run renders. Each chunk is judged, and one the judge rejects is
+//! writes one ggtts-trace/3 stream for the chunks this run renders. Each chunk is judged, and one the judge rejects is
 //! redrawn up to `--redraw` times (unset: the engine profile's), as in a story; each chunk's manifest entry records
 //! the kept draw and the number of draws. `--judge` adds an ASR that reads each draw back, so a chunk that lost or
 //! repeated a run of its text is redrawn too, and records what it read per chunk (`docs/book.md`). The instrument flags are ggtts-render's: the instruments run on each

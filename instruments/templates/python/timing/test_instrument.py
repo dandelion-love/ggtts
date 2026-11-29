@@ -13,7 +13,7 @@ class TimingTest(unittest.TestCase):
     def trace(self, directory):
         render = synthetic(directory)
         lines = read_lines(render.trace)
-        lines[0]["format"] = "ggtts-trace/2"
+        lines[0]["format"] = "ggtts-trace/3"
         out = []
         for row in lines:
             if row["ev"] == "chunk_end":

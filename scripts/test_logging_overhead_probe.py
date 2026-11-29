@@ -39,6 +39,34 @@ class SpeakerPassthroughTest(unittest.TestCase):
                         self.assertEqual(calls[0][i + 1], speaker)
 
 
+class TimingFormatTest(unittest.TestCase):
+    """Both timing-report versions read; an unknown one, or one without stages, is refused."""
+
+    def probe(self):
+        return runpy.run_path(str(Path(__file__).resolve().parent / "logging_overhead_probe.py"))
+
+    def test_a_timing_1_report_reads_and_has_no_components(self):
+        p = self.probe()
+        old = {"format": "ggtts-timing/1", "stages": {"generate_ns": 5, "decode_ns": 1, "judge_ns": None,
+                                                      "generated_frames_per_second": 1.0}}
+        self.assertIs(p["check_timing"](old), old)
+        self.assertIsNone(p["component"](old, "code_predictor_ns"))
+
+    def test_a_timing_2_report_reads_its_components_and_keeps_nulls(self):
+        p = self.probe()
+        new = {"format": "ggtts-timing/2", "stages": {"generate_ns": 5},
+               "components": {"talker_prefill_ns": None, "code_predictor_ns": 7}}
+        p["check_timing"](new)
+        self.assertEqual(p["component"](new, "code_predictor_ns"), 7)
+        self.assertIsNone(p["component"](new, "talker_prefill_ns"))
+
+    def test_an_unknown_format_or_missing_stages_is_refused(self):
+        p = self.probe()
+        for bad in ({"format": "ggtts-timing/3", "stages": {"generate_ns": 1}}, {"format": "ggtts-timing/2"}):
+            with self.assertRaises(ValueError):
+                p["check_timing"](bad)
+
+
 if __name__ == "__main__":
     unittest.main()
 

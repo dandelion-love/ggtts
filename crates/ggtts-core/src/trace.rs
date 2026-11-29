@@ -1,4 +1,4 @@
-//! The instrument interface: per-step events, the trace format `ggtts-trace/2`, replay and the trace-identity check.
+//! The instrument interface: per-step events, the trace format `ggtts-trace/3`, replay and the trace-identity check.
 //!
 //! Instruments are opt-in. With tracing off the sink is [`NullEvents`], whose [`level`](Events::level) is 0, and
 //! neither the pipeline nor an engine computes an instrument value. With it on the output must not change: an
@@ -20,12 +20,13 @@
 //! | `spc`, `verdict` | The judge's seconds per character and its verdict (`null` when clean). |
 //! | `emit` | A chunk's piece of the read (the chunk and its gap, before the level) was handed to the stream: its first sample `start` and its length `samples`. `t_ms` is when. |
 //! | `ms` (on `chunk_end`) | Wall-clock for the whole draw: `generate`, `decode` and the judge together, not generation alone. |
+//! | `calls` (on a component `timing`) | Since `/3`: how many calls of the component (`talker_prefill`, `talker_step`, `code_predictor`, `code_predictor_prefill`) the draw's `ms` sums. |
 //!
 //! The schema is what an engine must emit. It is not a claim that any field measures what its name says: an
 //! instrument is trusted only once it has been shown to detect a planted defect and to read a no-op as no change.
 //!
 //! The hook catalogue, the event order and the two instrument tiers are in `docs/instruments/hooks.md`; the JSON
-//! schema every line validates against is `schemas/ggtts-trace-2.schema.json`.
+//! schema every line validates against is `schemas/ggtts-trace-3.schema.json`.
 
 use std::io::{self, Write};
 use std::time::Instant;
@@ -38,12 +39,12 @@ use crate::pipeline::{render_chunk, Observers, RenderOptions, SeedSource};
 use crate::steer::Steering;
 
 /// The trace format this module writes and reads.
-pub const FORMAT: &str = "ggtts-trace/2";
+pub const FORMAT: &str = "ggtts-trace/3";
 
 /// The formats [`parse`] accepts: the current one first, then at most the one before it. Readers accept the
 /// previous version for one version, so a trace written by the last release still reads. Writers write only
-/// [`FORMAT`].
-pub const READS: &[&str] = &[FORMAT, "ggtts-trace/1"];
+/// [`FORMAT`]. `/3` added the component timing stages; `/1` stopped being read at `/3`, as `/2` said it would.
+pub const READS: &[&str] = &[FORMAT, "ggtts-trace/2"];
 
 /// The fields replay ignores: wall-clock only.
 pub const CLOCK_FIELDS: [&str; 2] = ["t_ms", "ms"];
@@ -197,6 +198,15 @@ pub enum Event<'a> {
         draw: Option<u32>,
         ms: u64,
     },
+    /// One frame-level component's time over one draw, written as a `timing` line with `calls` (since `/3`). An
+    /// engine without the component emits none, rather than a zero.
+    ComponentTiming {
+        stage: &'static str,
+        chunk: u32,
+        draw: u32,
+        ms: u64,
+        calls: u64,
+    },
     Join {
         chunks: u32,
         samples: usize,
@@ -335,6 +345,20 @@ impl Event<'_> {
                 put(&mut m, "chunk", *chunk);
                 put(&mut m, "draw", *draw);
                 m.insert("ms".into(), (*ms).into());
+            }
+            Event::ComponentTiming {
+                stage,
+                chunk,
+                draw,
+                ms,
+                calls,
+            } => {
+                m.insert("ev".into(), "timing".into());
+                m.insert("stage".into(), (*stage).into());
+                m.insert("chunk".into(), (*chunk).into());
+                m.insert("draw".into(), (*draw).into());
+                m.insert("ms".into(), (*ms).into());
+                m.insert("calls".into(), (*calls).into());
             }
             Event::Join {
                 chunks,

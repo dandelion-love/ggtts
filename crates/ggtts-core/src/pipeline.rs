@@ -155,6 +155,9 @@ pub struct StageTimings {
     pub generate_ns: u128,
     pub decode_ns: u128,
     pub judge_ns: u128,
+    /// The frame-level components' times inside `generate_ns`, summed over the same draws; `None` when the engine
+    /// measured none ([`crate::components`]).
+    pub components: Option<crate::components::ComponentTimings>,
 }
 
 impl Read {

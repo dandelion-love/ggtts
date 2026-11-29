@@ -65,7 +65,11 @@ fn json_logs_are_consistent_and_do_not_contaminate_audio_stdout() {
         .iter()
         .any(|line| line["event"] == "stream_handoff" && line["fields"]["write_ns"].is_number()));
     let timings: serde_json::Value = serde_json::from_slice(&std::fs::read(&timing).unwrap()).unwrap();
-    assert_eq!(timings["format"], "ggtts-timing/1");
+    assert_eq!(timings["format"], "ggtts-timing/2");
+    // The fake engine has no talker or code predictor: every component field is present and null, never 0.
+    let components = timings["components"].as_object().expect("ggtts-timing/2 carries components");
+    assert_eq!(components.len(), 6);
+    assert!(components.values().all(|v| v.is_null()), "{components:?}");
     assert_eq!(timings["trace_sink"]["level"], 2);
     assert!(timings["stages"]["generated_frames_per_second"].as_f64().unwrap() > 0.0);
     assert!(timings["instrument_phase_ms"].is_number());

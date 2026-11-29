@@ -30,6 +30,8 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // Declared whether or not `ggml` is on: the crate names the cfg in both cases.
+    println!("cargo::rustc-check-cfg=cfg(ggml_cpu_dl)");
     #[cfg(feature = "ggml")]
     with_ggml::main();
 }
@@ -62,7 +64,6 @@ mod with_ggml {
     }
 
     pub fn main() {
-        println!("cargo::rustc-check-cfg=cfg(ggml_cpu_dl)");
         let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
         let src = env::var_os("GGML_SRC")
             .map(PathBuf::from)

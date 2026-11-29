@@ -144,3 +144,16 @@ meet the problem. A request stays `agent-proposed` until the maintainer, or a re
 ## Merge grants
 
 None by file. Merges follow "Merges into `rc`" above.
+
+## Takeover grants
+
+### takeover: claude-rejoin
+- grantee: agent:claude-cloud-route
+- holders:
+  - agent:claude
+- expires: 2026-12-31
+- granted_by: hobpond
+- date: 2026-11-29
+- link: https://github.com/dandelion-love/ggtts/issues/621
+
+The agent identity `agent:claude` was re-joined as `agent:claude-cloud-route`. This grant lets the new identity take over board claims the old one still holds, until it expires. Undo: delete this section.

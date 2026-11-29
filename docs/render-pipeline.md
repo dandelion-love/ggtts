@@ -63,11 +63,11 @@ All in `crates/ggtts-core/src/pipeline.rs` unless named otherwise. "Engines" say
 |---|---|---|---|---|---|
 | plan | `plan_story` (`crates/ggtts-core/src/text.rs` `plan`) | paragraphs, the profile's ceiling | `PlannedChunk` list (text, mark, paragraph end) | all | not timed |
 | seed | `SeedSource` (`StorySeeds`, `Given`, or a caller's closure) | chunk index, text, draw | `u64` seed in `ChunkRequest::seed` | all | not timed |
-| generate | `Engine::generate`, `generate_traced`, `generate_hooked`, `generate_cancellable` (`crates/ggtts-core/src/engine.rs`), called in `render_chunk_inner` | `ChunkRequest` (`text`, `seed`, `chunk`, `draw`, `instruction`, `steer`) | `Generated { codes: Codes, stop: Stop }` | all; cancellable only where `supports_cancellation` | `StageTimings::generate_ns`, trace `timing` stage `generate` |
-| decode | `Engine::decode` | `Codes` (frame-major, `codebooks` per frame: 16 on Qwen3-TTS, 1 on Kitten) | `Pcm { samples, sample_rate }` | all | `StageTimings::decode_ns`, stage `decode` |
+| generate | the generator half, `ChunkGenerator::generate`, `generate_traced`, `generate_hooked`, `generate_cancellable` (`crates/ggtts-core/src/engine.rs`), called in `draw_chunk` through `Halves` | `ChunkRequest` (`text`, `seed`, `chunk`, `draw`, `instruction`, `steer`) | `Generated { codes: Codes, stop: Stop }` | all; cancellable only where `supports_cancellation` | `StageTimings::generate_ns`, trace `timing` stage `generate` |
+| decode | the decoder half, `ChunkDecoder::decode` | `Codes` (frame-major, `codebooks` per frame: 16 on Qwen3-TTS, 1 on Kitten) | `Pcm { samples, sample_rate }` | all | `StageTimings::decode_ns`, stage `decode` |
 | judge and redraw | `Judge` (`DurationJudge`; a text judge in `crates/ggtts-core/src/textjudge.rs`), the `for k in 0..=opts.redraw` loop | the draw's `Pcm` and text | `Judgement` (verdict, seconds per character); a reading for the trace; a fault stops the render | all | `StageTimings::judge_ns`, stage `judge` |
 | trim | `trim_edges_f32` (`crates/ggtts-core/src/audio.rs`), when `RenderOptions::trim` | the kept draw's samples | `KeptChunk` (trimmed samples, every `DrawRecord`) | all | not timed separately |
-| join | `render_plan`, `gap_samples` | each `KeptChunk` in order | the read's samples, with each chunk's `span` | all | inside `render_ms` |
+| join | `render_plan` / `render_plan_with`, `gap_samples`, after the `Scheduler` (`Sequential` by default) hands each kept chunk on | each `KeptChunk` in order | the read's samples, with each chunk's `span` | all | inside `render_ms` |
 | output | `Output::Whole`, `Output::Stream`, `Output::StreamEvidence`; `Streamer` and its `Sink` / `EvidenceSink` | each chunk's piece as it is joined | `StreamPiece` / `StreamEvidencePiece` to the sink; `StreamReport` | all | `StreamReport::level_ns`; the CLI's `stream.write_ns` |
 | level | `level` for the whole read; `StreamLevel` (`crates/ggtts-core/src/stream.rs`) for a levelled stream | the joined samples | levelled samples and `Read::gain` | all | a streamed read only: `stream.preparation_ns` in the timing report; the whole read's `level` is inside `render_ms` and not timed apart |
 
@@ -87,10 +87,13 @@ each one includes are in [timing and logging](timing-and-logging.md).
 | incremental decoder | `IncrementalDecoder` (`crates/ggtts-qwen3-tts/src/stream.rs`), driven by `Qwen3Tts::render_streamed` (`crates/ggtts-qwen3-tts/src/engine.rs`) | frames as they arrive (the `on_frame` hook) | samples up to `frames - hold` | re-decodes the whole prefix every `every` frames: 3 to 7 times the batch work; a carried-state decoder is [#597](https://github.com/dandelion-love/ggtts/issues/597) |
 | execution context | `Cpu` (`crates/ggtts-qwen3-tts/src/cpu.rs`), ggml's scheduler, the CPU variant (`crates/ggtts-ggml-sys/src/lib.rs`) | thread count, device | where and how each graph runs | threads are capped per compute; graphs are rebuilt per call today |
 
-`Qwen3Tts` (`crates/ggtts-qwen3-tts/src/engine.rs`) owns one `Talker` and one `Decoder` on one `&mut self`, which is
-why `render_streamed` can destructure them and the `Engine` trait cannot overlap them:
-[#607](https://github.com/dandelion-love/ggtts/issues/607) splits the trait into generator and decoder halves, and
-[#608](https://github.com/dandelion-love/ggtts/issues/608) puts the frame-level components behind named interfaces.
+`Qwen3Tts` (`crates/ggtts-qwen3-tts/src/engine.rs`) holds its generator half, `QwenGenerator` (the `Talker`, the
+voice and its trace), and its decoder half, `CodecDecoder` (the `Decoder`), as separate fields, and hands them out
+as two borrows (`Engine::split`, since [#607](https://github.com/dandelion-love/ggtts/issues/607)). A scheduler drives
+any engine through `Halves`: an engine's own split, or, for an engine that does not split (every other engine today),
+the engine whole as both halves (`Joined`), so only one runs at a time. `Sequential`, the only `Scheduler`, is
+today's loop. [#608](https://github.com/dandelion-love/ggtts/issues/608) puts the frame-level components behind named
+interfaces.
 
 ### Hand-offs
 
@@ -108,7 +111,8 @@ why `render_streamed` can destructure them and the `Engine` trait cannot overlap
 
 ## Scheduler contracts
 
-Today one sequential loop runs everything: chunk k is generated, decoded, judged, trimmed, joined and handed to the
+Today one sequential loop runs everything (`Sequential`, the default `Scheduler` in
+`crates/ggtts-core/src/pipeline.rs`): chunk k is generated, decoded, judged, trimmed, joined and handed to the
 sink before chunk k+1 is generated, and inside generate each frame is sampled, predicted and stepped in order. A
 scheduler that overlaps or batches any of this (#595, #353, #594) must keep these contracts, or change one explicitly
 in its own story and its test. Every test named here is on `rc`.

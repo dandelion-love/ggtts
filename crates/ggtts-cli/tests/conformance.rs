@@ -3114,8 +3114,12 @@ fn item_end(code: &str, from: usize) -> usize {
     b.len()
 }
 
+/// The engine traits: `Engine` and its two halves, which a scheduler drives (`ggtts_core::engine::Halves`).
+const ENGINE_TRAITS: [&str; 3] = ["Engine", "ChunkGenerator", "ChunkDecoder"];
+
 /// The byte ranges of `code` that are not a render by rule: `#[cfg(test)]` items, `impl ... Engine for ...` blocks (an
-/// engine delegating to the one it wraps) and the `Engine` trait's own definition (its default methods).
+/// engine delegating to the one it wraps) and the `Engine` trait's own definition (its default methods), and the same
+/// for the engine's halves ([`ENGINE_TRAITS`]).
 fn excluded(code: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for (i, _) in code.match_indices("#[cfg(test)]") {
@@ -3125,13 +3129,20 @@ fn excluded(code: &str) -> Vec<(usize, usize)> {
         (
             "impl",
             (|w: &[&str]| {
-                w.windows(2)
-                    .any(|p| (p[0] == "Engine" || p[0].ends_with("::Engine")) && p[1] == "for")
+                w.windows(2).any(|p| {
+                    ENGINE_TRAITS
+                        .iter()
+                        .any(|t| p[0] == *t || p[0].ends_with(&format!("::{t}")))
+                        && p[1] == "for"
+                })
             }) as fn(&[&str]) -> bool,
         ),
         ("trait", |w: &[&str]| {
-            w.get(1)
-                .is_some_and(|n| *n == "Engine" || n.starts_with("Engine<") || n.starts_with("Engine:"))
+            w.get(1).is_some_and(|n| {
+                ENGINE_TRAITS
+                    .iter()
+                    .any(|t| *n == *t || n.starts_with(&format!("{t}<")) || n.starts_with(&format!("{t}:")))
+            })
         }),
     ] {
         for (i, _) in code.match_indices(keyword) {
@@ -3333,6 +3344,33 @@ fn a_planted_engine_call_fails_the_render_path() {
     assert!(out_of_scope("crates/ggtts-qwen3-tts/examples/generate.rs"));
     assert!(out_of_scope("crates/ggtts-qwen3-tts/src/talker.rs"));
     assert!(!out_of_scope("crates/ggtts-kitten/src/bin/ggtts-kitten.rs"));
+}
+
+/// A front end that drives an engine's halves itself is a direct engine call too; the halves' own trait definitions
+/// and delegating impls are not.
+#[test]
+fn a_planted_call_through_the_halves_fails_the_render_path() {
+    let planted = "fn speak(engine: &mut dyn Engine, req: &ChunkRequest) {\n    let mut h = Halves::of(engine);\n    \
+                   let g = h.generator().generate(&req).unwrap();\n    let pcm = h.decoder().decode(&g.codes).unwrap();\n}\n";
+    assert_eq!(
+        engine_calls(planted).iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        vec![3, 4]
+    );
+    let (_, mut calls) = scan();
+    calls.insert("crates/ggtts-cli/src/bin/planted.rs".into(), engine_calls(planted));
+    let errors = check_render_path(&calls, &read(EXCEPTIONS));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("crates/ggtts-cli/src/bin/planted.rs calls an engine directly"),
+        "{errors:?}"
+    );
+
+    let not_renders = "impl ChunkGenerator for Joined<'_> {\n    fn generate(&mut self, r: &R) -> G {\n        \
+                       self.0.generate(r)\n    }\n}\nimpl ggtts_core::engine::ChunkDecoder for Joined<'_> {\n    \
+                       fn decode(&mut self, c: &C) -> P {\n        self.0.decode(c)\n    }\n}\n\
+                       pub trait ChunkGenerator {\n    fn generate_traced(&mut self, r: &R, e: &mut E) -> G {\n        \
+                       self.generate(r)\n    }\n}\n";
+    assert_eq!(engine_calls(not_renders), vec![]);
 }
 
 /// An exception whose file no longer calls an engine fails: the list shrinks with the code.

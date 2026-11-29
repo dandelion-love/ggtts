@@ -8,7 +8,7 @@
 //! version, with a changed set of pipeline cases.
 
 use crate::audio::{judge_f32, trim_edges_f32, Judgement, Verdict};
-use crate::engine::{ChunkRequest, Codes, Engine, EngineError, Stop};
+use crate::engine::{ChunkRequest, Codes, Engine, EngineError, Halves, Stop};
 use crate::hooks::Hooks;
 use crate::numeric::{log10, mean_f32, pow};
 use crate::profile::Profile;
@@ -407,6 +407,92 @@ impl KeptChunk {
     }
 }
 
+/// Where a kept chunk goes in [`Scheduler::run`]: joined, handed to the output and recorded. It is given the
+/// observers, which the scheduler's [`Work`] holds, and the chunk's index in the plan; an error stops the render.
+pub type Keep<'k, 'o> = dyn FnMut(&mut Observers<'o>, usize, KeptChunk) -> Result<(), RenderError> + 'k;
+
+/// How a plan's chunks are run through the engine's halves ([`Halves`]) in [`render_plan_with`].
+///
+/// A scheduler decides when each chunk's draws are generated and decoded; [`render_plan_with`] does the rest. It must
+/// keep the render pipeline's scheduler contracts (`docs/render-pipeline.md`): hand the chunks to `keep` in plan order,
+/// stop at the first error `keep` or the work returns (a failing sink stops the render before the next chunk is
+/// generated), take every draw's seed from the plan's seed source, never from the order it runs in, and leave the
+/// sampler's draw order inside a chunk alone. [`Sequential`] is the only one, and the default.
+pub trait Scheduler {
+    /// The scheduler's name, for provenance and tests.
+    fn name(&self) -> &'static str;
+    /// Render every chunk of `work`, handing each kept chunk to `keep` in plan order.
+    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError>;
+}
+
+/// Today's loop: chunk k is generated, decoded, judged, trimmed and kept before chunk k+1 is generated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sequential;
+
+impl Scheduler for Sequential {
+    fn name(&self) -> &'static str {
+        "sequential"
+    }
+
+    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+        for i in 0..work.len() {
+            let kept = work.render_chunk(i)?;
+            keep(work.observers(), i, kept)?;
+        }
+        Ok(())
+    }
+}
+
+/// What a [`Scheduler`] renders: the plan, the engine's halves and everything a chunk's draws read. Built by
+/// [`render_plan_with`].
+pub struct Work<'w, 'o> {
+    halves: Halves<'w>,
+    profile: Profile,
+    chunks: &'w [PlannedChunk],
+    seeds: &'w dyn SeedSource,
+    judge: &'w mut dyn Judge,
+    opts: &'w RenderOptions,
+    obs: &'w mut Observers<'o>,
+    stop_on_abort: bool,
+}
+
+impl<'o> Work<'_, 'o> {
+    /// The number of chunks in the plan.
+    pub fn len(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// Whether the plan has no chunks ([`render_plan_with`] refuses an empty plan before a scheduler runs).
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty()
+    }
+
+    /// Whether the engine's halves are separate borrows ([`Halves::is_split`]), so a scheduler can run them apart.
+    pub fn is_split(&self) -> bool {
+        self.halves.is_split()
+    }
+
+    /// Chunk `i`'s draws, generated, decoded and judged in order, as [`render_chunk`] renders them.
+    pub fn render_chunk(&mut self, i: usize) -> Result<KeptChunk, RenderError> {
+        draw_chunk(
+            &mut self.halves,
+            &self.profile,
+            &self.chunks[i].text,
+            i,
+            self.seeds,
+            &mut *self.judge,
+            self.opts,
+            &mut *self.obs,
+            self.stop_on_abort,
+        )
+    }
+
+    /// The render's observers, for `keep`.
+    pub fn observers(&mut self) -> &mut Observers<'o> {
+        &mut *self.obs
+    }
+}
+
 /// Render one story: [`render_plan`] at the story's seeds ([`StorySeeds`]) with the render spec's judge, no observers
 /// and the whole read. Each chunk is judged, redrawn up to `opts.redraw` times while the judge rejects it (the last
 /// draw is kept either way), trimmed to `opts.edge_s`, joined with the pause table, and levelled once for the whole
@@ -527,13 +613,30 @@ pub fn render_chunk(
     opts: &RenderOptions,
     obs: &mut Observers<'_>,
 ) -> Result<KeptChunk, RenderError> {
-    render_chunk_inner(engine, text, index, seeds, judge, opts, obs, false)
+    check_layer_hooks(engine, obs)?;
+    let profile = *engine.profile();
+    let mut halves = Halves::of(engine);
+    draw_chunk(&mut halves, &profile, text, index, seeds, judge, opts, obs, false)
 }
 
-// Shares render_chunk inputs; evidence streaming additionally refuses aborted draws.
+/// Talker layer hooks on an engine that cannot take them are refused before anything is drawn.
+fn check_layer_hooks(engine: &dyn Engine, obs: &Observers<'_>) -> Result<(), RenderError> {
+    if !obs.hooks.layers().is_empty() && !engine.supports_layer_hooks() {
+        return Err(EngineError(format!(
+            "the {} engine does not support talker layer hooks",
+            engine.info().family
+        ))
+        .into());
+    }
+    Ok(())
+}
+
+// The draws of one chunk through the engine's halves: render_chunk's work, after its checks. Evidence streaming
+// additionally refuses aborted draws.
 #[allow(clippy::too_many_arguments)]
-fn render_chunk_inner(
-    engine: &mut dyn Engine,
+fn draw_chunk(
+    halves: &mut Halves<'_>,
+    profile: &Profile,
     text: &str,
     index: usize,
     seeds: &dyn SeedSource,
@@ -542,18 +645,11 @@ fn render_chunk_inner(
     obs: &mut Observers<'_>,
     stop_on_abort: bool,
 ) -> Result<KeptChunk, RenderError> {
-    if !obs.hooks.layers().is_empty() && !engine.supports_layer_hooks() {
-        return Err(EngineError(format!(
-            "the {} engine does not support talker layer hooks",
-            engine.info().family
-        ))
-        .into());
-    }
     let cancel = obs.cancel;
     let events = &mut *obs.events;
     let tracing = events.level() > 0;
     let mut timings = opts.measure_timings.then(StageTimings::default);
-    let profile = *engine.profile();
+    let profile = *profile;
     let mut draws = Vec::new();
     let mut readings = Vec::new();
     let mut kept = None;
@@ -586,13 +682,13 @@ fn render_chunk_inner(
             if tracing || !obs.hooks.is_empty() {
                 return Err(RenderError::CancelUnsupported);
             }
-            match engine.generate_cancellable(&req, signal)? {
+            match halves.generator().generate_cancellable(&req, signal)? {
                 crate::cancel::CancelOutcome::Completed(generated) => generated,
                 crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
                 crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
             }
         } else {
-            engine.generate_hooked(&req, events, obs.hooks)?
+            halves.generator().generate_hooked(&req, events, obs.hooks)?
         };
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Err(RenderError::Stopped);
@@ -608,7 +704,7 @@ fn render_chunk_inner(
             timings.as_mut().map(|t| &mut t.generate_ns),
         );
         let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
-        let pcm = engine.decode(&generated.codes)?;
+        let pcm = halves.decoder().decode(&generated.codes)?;
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Err(RenderError::Stopped);
         }
@@ -744,7 +840,25 @@ fn stage_end(
 /// Every combination of observers and output gives the same read. A streamed output gets each piece before the
 /// next chunk is generated ([`StreamMode::Raw`]) or as soon as the hold allows ([`StreamMode::Levelled`]); a sink
 /// that returns an error stops the render there, as [`RenderError::Sink`].
+///
+/// The chunks run through the default scheduler, [`Sequential`]; [`render_plan_with`] names another.
 pub fn render_plan(
+    engine: &mut dyn Engine,
+    chunks: &[PlannedChunk],
+    seeds: &dyn SeedSource,
+    judge: &mut dyn Judge,
+    opts: &RenderOptions,
+    obs: &mut Observers<'_>,
+    output: Output<'_>,
+) -> Result<Read, RenderError> {
+    render_plan_with(&mut Sequential, engine, chunks, seeds, judge, opts, obs, output)
+}
+
+/// [`render_plan`] with the chunks run through `scheduler`. The join, the output and the level are the same for every
+/// scheduler; a scheduler decides only when each chunk's draws are generated and decoded ([`Scheduler`]).
+#[allow(clippy::too_many_arguments)]
+pub fn render_plan_with(
+    scheduler: &mut dyn Scheduler,
     engine: &mut dyn Engine,
     chunks: &[PlannedChunk],
     seeds: &dyn SeedSource,
@@ -773,13 +887,25 @@ pub fn render_plan(
         Output::Stream { sink, level } => Some(Streamer::new(StreamSink::Plain(sink), level, &profile)),
         Output::StreamEvidence { sink, level } => Some(Streamer::new(StreamSink::Evidence(sink), level, &profile)),
     };
+    check_layer_hooks(engine, obs)?;
     let n = chunks.len();
     let mut samples: Vec<f32> = Vec::new();
     let mut sample_rate = 0;
     let mut records = Vec::with_capacity(chunks.len());
-    for (i, c) in chunks.iter().enumerate() {
-        let stop_on_abort = stream.as_ref().is_some_and(|s| s.evidence());
-        let kept = render_chunk_inner(engine, &c.text, i, seeds, judge, opts, obs, stop_on_abort)?;
+    let stop_on_abort = stream.as_ref().is_some_and(|s| s.evidence());
+    let mut work = Work {
+        halves: Halves::of(&mut *engine),
+        profile,
+        chunks,
+        seeds,
+        judge: &mut *judge,
+        opts,
+        obs: &mut *obs,
+        stop_on_abort,
+    };
+    // Join as each chunk is kept, in plan order, whatever order the scheduler draws in.
+    let mut keep = |obs: &mut Observers<'_>, i: usize, kept: KeptChunk| -> Result<(), RenderError> {
+        let c = &chunks[i];
         total_frames += kept.frames();
         if let (Some(t), Some(k)) = (timings.as_mut(), kept.timings) {
             t.generate_ns += k.generate_ns;
@@ -849,7 +975,9 @@ pub fn render_plan(
             span,
             stop: last.stop,
         });
-    }
+        Ok(())
+    };
+    scheduler.run(&mut work, &mut keep)?;
     // A read shorter than the hold leaves here, levelled over all of it.
     if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);

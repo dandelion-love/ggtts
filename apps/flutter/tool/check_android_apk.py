@@ -67,6 +67,16 @@ def verify(apk, native_dir, nm, strip):
             if stripped.read_bytes() != data:
                 raise ValueError(f"{abi} APK library does not match fresh native build")
             print(f"{abi}: ELF64, 16 KB LOAD alignment, required exports and fresh stripped bytes verified")
+            # ggml's shared libraries and CPU variants, where the native build has them (arm64): each must be in
+            # the APK, as an aligned ELF of its ABI, or the library fails to load on the phone.
+            ggml = sorted(p.name for p in (pathlib.Path(native_dir) / abi).glob("libggml*.so"))
+            for name in ggml:
+                packed = f"lib/{abi}/{name}"
+                if packed not in archive.namelist():
+                    raise ValueError(f"APK lacks {packed}, which the native build ships")
+                check_elf(archive.read(packed), ABIS[abi])
+            if ggml:
+                print(f"{abi}: {len(ggml)} ggml libraries packaged and 16 KB aligned")
 
 
 def main():

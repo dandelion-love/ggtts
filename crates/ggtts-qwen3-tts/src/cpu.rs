@@ -35,13 +35,7 @@ impl Device {
         // SAFETY: plain constructor calls; the caller owns the handle.
         unsafe {
             match self {
-                Device::Cpu => {
-                    let b = g::ggml_backend_init_by_type(g::GGML_BACKEND_DEVICE_TYPE_CPU, ptr::null());
-                    if !b.is_null() {
-                        g::ggml_backend_cpu_set_n_threads(b, threads);
-                    }
-                    b
-                }
+                Device::Cpu => g::cpu_backend_init(threads),
                 Device::Cuda => g::ggml_backend_init_by_type(g::GGML_BACKEND_DEVICE_TYPE_GPU, ptr::null()),
             }
         }

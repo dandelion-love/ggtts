@@ -12,6 +12,8 @@
 #   scripts/android_build.sh cargo-build TARGET_DIR   # only the cargo build (the planted builds use it)
 #   scripts/android_build.sh check-pin PIN     # refuse unless the ggml submodule is at PIN (the planted case)
 #   scripts/android_build.sh check-neon BIN    # refuse unless BIN's ggml dot product uses NEON vector instructions
+#   scripts/android_build.sh check-variants DIR   # refuse unless DIR's CPU variants carry the instructions they are
+#                                              # named for (see "CPU variants" below)
 #   scripts/android_build.sh check-align FILE...  # refuse unless every LOAD segment is aligned to 16 KB or more
 #   scripts/android_build.sh check-aar AAR     # refuse unless AAR holds the arm64-v8a libraries, the binding classes,
 #                                              # and META-INF/ggtts/ (licence notices and build record)
@@ -27,6 +29,13 @@
 # must refuse (CI plants that).
 #
 # On a device, run the binary with its directory on the library path: `LD_LIBRARY_PATH=. ./ggtts-render`.
+#
+# CPU variants: arm64 Android builds ggml as shared libraries with its CPU code in every Android variant
+# (`libggml-cpu-android_armv8.0_1.so` to `..._armv9.2_2.so`, see crates/ggtts-ggml-sys/build.rs), and ggtts loads the
+# best one for the phone's CPU at run time (`GGTTS_CPU_VARIANT=<name>` forces one). They ship beside the binary and in
+# the AAR with libggml.so and libggml-base.so. The NEON check then reads the baseline variant, and `check-variants`
+# refuses a set whose dot-product or int8-matrix variants lack those instructions. A build with `GGML_CPU_ARM_ARCH`
+# set (the planted NEON check) or `GGTTS_GGML_CPU_VARIANTS=off` is one static ggml, as before.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -93,11 +102,71 @@ cargo_build() { # TARGET_DIR
     cargo_ndk "$1" ggtts-cli "$features"
 }
 
+# The ggml shared libraries a variant build leaves beside its artefacts (none for a static build).
+ggml_dir() { echo "$1/$target/release/ggml"; } # TARGET_DIR
+
+# The file holding ggml's CPU kernels: the baseline CPU variant on a variant build, else BIN itself.
+kernel_lib() { # BIN TARGET_DIR
+    local base
+    base="$(ggml_dir "$2")/libggml-cpu-android_armv8.0_1.so"
+    if [ -f "$base" ]; then echo "$base"; else echo "$1"; fi
+}
+
+# Copy the variant build's ggml libraries into OUT (nothing for a static build) and print their names.
+ship_ggml() { # TARGET_DIR OUT
+    local d names=""
+    d=$(ggml_dir "$1")
+    [ -d "$d" ] || return 0
+    cp "$d"/libggml*.so "$2/"
+    names=$(cd "$d" && ls libggml*.so | tr '\n' ' ')
+    say "shipped the ggml CPU variants and ggml's shared libraries: $names"
+    echo "$names"
+}
+
+# Refuse unless DIR's variants carry the instructions they are named for: dot product (sdot) in every variant from
+# armv8.2 on, int8 matrix multiply (smmla) in armv8.6 and armv9, and NEON in the baseline. A variant that fell back to
+# baseline code would load and run, slowly, with nothing to say so.
+check_variants() { # DIR
+    local f n missing=""
+    for f in "$1"/libggml-cpu-android_armv8.0_1.so "$1"/libggml-cpu-android_armv8.2_1.so \
+             "$1"/libggml-cpu-android_armv8.6_1.so; do
+        [ -f "$f" ] || missing="$missing $(basename "$f")"
+    done
+    if [ -n "$missing" ]; then
+        say "$1 lacks the CPU variants:$missing"
+        return 1
+    fi
+    check_neon "$1/libggml-cpu-android_armv8.0_1.so" || return 1
+    for f in "$1"/libggml-cpu-android_armv8.[2-9]_*.so "$1"/libggml-cpu-android_armv9*.so; do
+        [ -f "$f" ] || continue
+        n=$("$(llvm_bin llvm-objdump)" -d --no-show-raw-insn "$f" | grep -cE '\bsdot\b' || true)
+        if [ "${n:-0}" -eq 0 ]; then say "no dot-product instructions in $f"; return 1; fi
+    done
+    for f in "$1"/libggml-cpu-android_armv8.6_*.so "$1"/libggml-cpu-android_armv9*.so; do
+        [ -f "$f" ] || continue
+        n=$("$(llvm_bin llvm-objdump)" -d --no-show-raw-insn "$f" | grep -cE '\bsmmla\b' || true)
+        if [ "${n:-0}" -eq 0 ]; then say "no int8 matrix-multiply instructions in $f"; return 1; fi
+    done
+    say "CPU variants carry their instructions: $(cd "$1" && ls libggml-cpu-*.so | sed 's/^libggml-cpu-//; s/\.so$//' | tr '\n' ' ')"
+}
+
+# BUILDINFO's list of the CPU variants in DIR, as a JSON array (empty for a static build).
+variants_json() { # DIR
+    if [ -d "$1" ]; then
+        (cd "$1" && ls libggml-cpu-*.so 2>/dev/null) | sed 's/^libggml-cpu-//; s/\.so$//' \
+            | python3 -c 'import json, sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))'
+    else
+        echo "[]"
+    fi
+}
+
 # Copy into OUT every library BIN needs that a device lacks, and print their names; refuse one the NDK cannot supply.
 ship_libs() { # BIN OUT
     local lib src shipped=""
     for lib in $("$(llvm_bin llvm-readelf)" -d "$1" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
         case "$system_libs" in *" $lib "*) continue ;; esac
+        # Already shipped beside it: ggml's own shared libraries on a variant build (ship_ggml).
+        if [ -f "$2/$lib" ]; then shipped="$shipped $lib"; continue; fi
         src="$(sysroot)/usr/lib/$target/$lib"
         if [ ! -f "$src" ]; then
             say "$1 needs $lib, which is neither on a device nor in the NDK at $src"
@@ -228,7 +297,15 @@ print(" ".join(i.filename for i in z.infolist() if not i.is_dir() and z.open(i).
         say "$1 carries model files: $(tr '\n' ' ' <<<"$models")"
         return 1
     fi
-    for f in lib/arm64-v8a/libggtts_ffi.so $notice_files; do
+    # An APK from a CPU-variant build (it packs any of ggml's shared libraries) must pack ggml, ggml-base and the
+    # baseline, dot-product and int8-matrix variants: the library does not load without the first two, and a phone
+    # falls back to slower code without the others.
+    local ggml_needed=""
+    if grep -q '^lib/arm64-v8a/libggml.*\.so$' <<<"$entries"; then
+        ggml_needed="libggml.so libggml-base.so libggml-cpu-android_armv8.0_1.so libggml-cpu-android_armv8.2_1.so
+                     libggml-cpu-android_armv8.6_1.so"
+    fi
+    for f in lib/arm64-v8a/libggtts_ffi.so $notice_files $(for l in $ggml_needed; do echo "lib/arm64-v8a/$l"; done); do
         grep -qx "$f" <<<"$entries" || missing="$missing $f"
     done
     if [ -n "$missing" ]; then
@@ -339,8 +416,9 @@ print(json.load(open(p)).get("pull_request", {}).get("head", {}).get("sha", "") 
   "min_sdk": $api,
   "ndk": "$(basename "$ANDROID_NDK_HOME")",
   "cargo_features": "$ffi_features",
-  "features": $(features_json "$2" "$ffi_features"),
-  "libraries": ["libggtts_ffi.so", "libc++_shared.so"],
+  "features": $(features_json "$(kernel_lib "$2" "$root/target")" "$ffi_features"),
+  "cpu_variants": $(variants_json "$(ggml_dir "$root/target")"),
+  "libraries": [$(cd "$root/target/android-jniLibs/arm64-v8a" && ls *.so | sed 's/.*/"&"/' | paste -sd, - | sed 's/,/, /g')],
   "stripped": "both libraries are stripped of debug symbols when packed; libggtts_ffi.so with its symbols is symbols/arm64-v8a/libggtts_ffi.so beside the AAR in the build's output"
 }
 EOF
@@ -370,7 +448,8 @@ app() { # OUT_DIR
     mkdir -p "$out"
     cargo_ndk "$tdir" ggtts-ffi "$ffi_features"
     local lib="$tdir/$target/release/libggtts_ffi.so"
-    check_neon "$lib"
+    check_neon "$(kernel_lib "$lib" "$tdir")"
+    if [ -d "$(ggml_dir "$tdir")" ]; then check_variants "$(ggml_dir "$tdir")"; fi
     if ! "$(llvm_bin llvm-nm)" -D --defined-only "$lib" | grep -q ' Java_ggtts_Native_loadWithModels$'; then
         say "$lib does not export the JNI entry points"
         return 1
@@ -379,6 +458,7 @@ app() { # OUT_DIR
     rm -rf "$jni"
     mkdir -p "$jni/arm64-v8a"
     cp "$lib" "$jni/arm64-v8a/"
+    ship_ggml "$tdir" "$jni/arm64-v8a" > /dev/null
     ship_libs "$lib" "$jni/arm64-v8a" > /dev/null
     check_align "$jni"/arm64-v8a/*.so
     local meta="$tdir/android-meta"
@@ -448,6 +528,17 @@ app() { # OUT_DIR
     echo 'int ggtts_planted(void) { return 0; }' > "$p/planted.c"
     "$(llvm_bin clang)" --target="$target$api" -shared -Wl,-z,max-page-size=4096 -o "$p/lib4k.so" "$p/planted.c"
     if check_align "$p/lib4k.so" 2>/dev/null; then say "planted: a 4 KB-aligned library passed"; return 1; fi
+    if [ -d "$(ggml_dir "$tdir")" ]; then
+        # A variant set whose int8-matrix variant is really the baseline code, and one missing a variant.
+        rm -rf "$p/variants" && mkdir -p "$p/variants" && cp "$(ggml_dir "$tdir")"/libggml-cpu-*.so "$p/variants/"
+        cp "$p/variants/libggml-cpu-android_armv8.0_1.so" "$p/variants/libggml-cpu-android_armv8.6_1.so"
+        if check_variants "$p/variants" 2>/dev/null; then say "planted: an armv8.6 variant without smmla passed"; return 1; fi
+        rm "$p/variants/libggml-cpu-android_armv8.6_1.so"
+        if check_variants "$p/variants" 2>/dev/null; then say "planted: a set without armv8.6 passed"; return 1; fi
+        plant_zip drop "$out/ggtts-demo-debug.apk" "$p/no-variant.apk" lib/arm64-v8a/libggml-cpu-android_armv8.6_1.so
+        if check_apk "$p/no-variant.apk" 2>/dev/null; then say "planted: an APK without a CPU variant passed"; return 1; fi
+        say "planted: a variant without its instructions, a set missing a variant and an APK missing one are refused"
+    fi
     say "planted: an AAR without the library, an AAR without its notices, an APK with a .gguf, an APK with GGUF bytes" \
         "under another name, a manifest asking for INTERNET and a 4 KB-aligned library are all refused (a comment" \
         "naming INTERNET is not)"
@@ -459,12 +550,17 @@ build() { # OUT_DIR
     check_pin "$(pin)"
     cargo_build "$root/target"
     local bin="$root/target/$target/release/ggtts-render"
-    check_neon "$bin"
+    check_neon "$(kernel_lib "$bin" "$root/target")"
+    if [ -d "$(ggml_dir "$root/target")" ]; then check_variants "$(ggml_dir "$root/target")"; fi
     check_align "$bin"
     mkdir -p "$out"
     cp "$bin" "$out/"
-    local shipped
+    local shipped ggml_libs
+    ggml_libs=$(ship_ggml "$root/target" "$out")
+    [ -z "$ggml_libs" ] || check_align $(for l in $ggml_libs; do echo "$out/$l"; done)
     shipped=$(ship_libs "$bin" "$out")
+    shipped="$shipped $ggml_libs"
+    shipped=$(tr ' ' '\n' <<<"$shipped" | sort -u | tr '\n' ' ')
     local commit describe
     commit=$(pin)
     describe=$(sed -n 's/^ *pub const DESCRIBE: &str = "\(.*\)";$/\1/p' "$root/crates/ggtts-core/src/lib.rs")
@@ -478,7 +574,8 @@ build() { # OUT_DIR
   "android_api": $api,
   "ndk": "$(basename "$ANDROID_NDK_HOME")",
   "cargo_features": "$features",
-  "features": $(features_json "$bin"),
+  "features": $(features_json "$(kernel_lib "$bin" "$root/target")"),
+  "cpu_variants": $(variants_json "$(ggml_dir "$root/target")"),
   "ships": [$(for l in $shipped; do printf '"%s",' "$l"; done | sed 's/,$//')]
 }
 EOF
@@ -493,9 +590,10 @@ case "${1:-}" in
     cargo-build) cargo_build "$2" ;;
     check-pin) check_pin "$2" ;;
     check-neon) check_neon "$2" ;;
+    check-variants) check_variants "$2" ;;
     check-align) shift; check_align "$@" ;;
     check-aar) check_aar "$2" ;;
     check-apk) check_apk "$2" ;;
     *) echo "usage: $0 build [OUT_DIR] | app OUT_DIR | cargo-build TARGET_DIR | check-pin PIN | check-neon BIN" \
-            "| check-align FILE... | check-aar AAR | check-apk APK" >&2; exit 2 ;;
+            "| check-variants DIR | check-align FILE... | check-aar AAR | check-apk APK" >&2; exit 2 ;;
 esac

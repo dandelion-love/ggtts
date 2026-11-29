@@ -90,6 +90,223 @@ pub fn threads_now(configured: i32) -> i32 {
     cap_threads(configured, allowed_cpus())
 }
 
+/// A CPU backend with `threads` threads: the one call that makes one. On a build with CPU variants (arm64 Android)
+/// it first loads the variant chosen for this CPU ([`cpu_variant`]); null if that fails (said on stderr and, on
+/// Android, in the log) or if ggml cannot make the backend.
+///
+/// # Safety
+/// The caller owns the returned handle and frees it with `ggml_backend_free`.
+#[cfg(feature = "ggml")]
+pub unsafe fn cpu_backend_init(threads: i32) -> ggml_backend_t {
+    if let Err(e) = variants::ensure_loaded() {
+        variants::say_once(&format!("ggtts: no ggml CPU code could be loaded: {e}"));
+        return std::ptr::null_mut();
+    }
+    let b = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, std::ptr::null());
+    if !b.is_null() {
+        set_cpu_threads(b, threads);
+    }
+    b
+}
+
+/// Whether `b` runs on the CPU. Asked of the backend's device, so it holds whether the CPU code is linked in or
+/// loaded as a variant (`ggml_backend_is_cpu` lives in the CPU code, which a variant build does not link).
+///
+/// # Safety
+/// `b` must be a live backend.
+#[cfg(feature = "ggml")]
+pub unsafe fn backend_is_cpu(b: ggml_backend_t) -> bool {
+    let d = ggml_backend_get_device(b);
+    !d.is_null() && ggml_backend_dev_type(d) == GGML_BACKEND_DEVICE_TYPE_CPU
+}
+
+/// Set a CPU backend's thread count, through the backend's registry (`ggml_backend_set_n_threads`), so it works
+/// whether the CPU code is linked in or loaded as a variant. Returns whether the backend took it.
+///
+/// # Safety
+/// `b` must be a live CPU backend.
+#[cfg(feature = "ggml")]
+pub unsafe fn set_cpu_threads(b: ggml_backend_t, threads: i32) -> bool {
+    let d = ggml_backend_get_device(b);
+    if d.is_null() {
+        return false;
+    }
+    let reg = ggml_backend_dev_backend_reg(d);
+    let f = ggml_backend_reg_get_proc_address(reg, c"ggml_backend_set_n_threads".as_ptr());
+    if f.is_null() {
+        return false;
+    }
+    let f: unsafe extern "C" fn(ggml_backend_t, std::os::raw::c_int) = std::mem::transmute(f);
+    f(b, threads);
+    true
+}
+
+/// The ggml CPU code this process runs: `built in` on a build without CPU variants, the chosen variant's name (such
+/// as `android_armv8.6_1`) once one is loaded, or `not loaded yet`.
+#[cfg(feature = "ggml")]
+pub fn cpu_variant() -> String {
+    variants::current()
+}
+
+/// The variant's name in a CPU variant's file name: `libggml-cpu-android_armv8.6_1.so` -> `android_armv8.6_1`.
+pub fn variant_name(file: &str) -> &str {
+    file.strip_prefix("libggml-cpu-")
+        .and_then(|s| s.strip_suffix(".so"))
+        .unwrap_or(file)
+}
+
+/// Choose the CPU variant to load: among `files`, the one `score` rates highest (0 means it cannot run on this
+/// CPU), or the one `forced` names (a variant name, from `GGTTS_CPU_VARIANT`), which must exist and be able to run.
+/// Returns the file and its score. Kept apart from loading, so the rule is tested on any host.
+pub fn choose_variant<'a>(
+    files: &[&'a str],
+    forced: Option<&str>,
+    mut score: impl FnMut(&str) -> i32,
+) -> Result<(&'a str, i32), String> {
+    let names = || files.iter().map(|f| variant_name(f)).collect::<Vec<_>>().join(", ");
+    if let Some(want) = forced {
+        let Some(file) = files.iter().copied().find(|f| variant_name(f) == want) else {
+            return Err(format!(
+                "GGTTS_CPU_VARIANT={want} is not one of the variants built: {}",
+                names()
+            ));
+        };
+        let s = score(file);
+        if s <= 0 {
+            return Err(format!(
+                "GGTTS_CPU_VARIANT={want} cannot run on this CPU (it lacks an extension it needs)"
+            ));
+        }
+        return Ok((file, s));
+    }
+    let mut best: Option<(&str, i32)> = None;
+    for &f in files {
+        let s = score(f);
+        if s > 0 && best.is_none_or(|(_, b)| s > b) {
+            best = Some((f, s));
+        }
+    }
+    best.ok_or_else(|| format!("none of the CPU variants can run on this CPU: {}", names()))
+}
+
+#[cfg(all(feature = "ggml", not(ggml_cpu_dl)))]
+mod variants {
+    pub fn ensure_loaded() -> Result<(), String> {
+        Ok(())
+    }
+    pub fn current() -> String {
+        "built in".into()
+    }
+    pub fn say_once(msg: &str) {
+        eprintln!("{msg}");
+    }
+}
+
+/// Loading a CPU variant: each variant file is opened by name (the dynamic linker finds it beside the library on
+/// Android, packed in the APK or extracted, and through `LD_LIBRARY_PATH` for the command line), asked for its
+/// `ggml_backend_score` and closed; the best is then loaded into ggml's registry with `ggml_backend_load`. This is
+/// ggml's own `ggml_backend_load_best` without its directory scan, which cannot see libraries packed in an APK.
+#[cfg(all(feature = "ggml", ggml_cpu_dl))]
+mod variants {
+    use std::ffi::{CStr, CString};
+    use std::os::raw::{c_char, c_int, c_void};
+    use std::sync::{Mutex, OnceLock};
+
+    extern "C" {
+        fn dlopen(file: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn dlclose(handle: *mut c_void) -> c_int;
+    }
+    const RTLD_NOW: c_int = 2;
+
+    #[cfg(target_os = "android")]
+    #[link(name = "log")]
+    extern "C" {
+        fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    }
+
+    static LOADED: OnceLock<Result<(String, i32), String>> = OnceLock::new();
+    static SAID: Mutex<bool> = Mutex::new(false);
+
+    /// On stderr and, on Android, in the log (an app's stderr goes nowhere), once per process.
+    pub fn say_once(msg: &str) {
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if *said {
+            return;
+        }
+        *said = true;
+        say(msg);
+    }
+
+    fn say(msg: &str) {
+        eprintln!("{msg}");
+        #[cfg(target_os = "android")]
+        if let Ok(text) = CString::new(msg) {
+            // SAFETY: both strings are NUL-terminated and live for the call. 4 is ANDROID_LOG_INFO.
+            unsafe { __android_log_write(4, c"ggtts".as_ptr(), text.as_ptr()) };
+        }
+    }
+
+    fn score(file: &str) -> i32 {
+        let Ok(path) = CString::new(file) else { return 0 };
+        // SAFETY: dlopen/dlsym/dlclose on a NUL-terminated name; the symbol is ggml's `int ggml_backend_score(void)`,
+        // which only reads the CPU's feature bits.
+        unsafe {
+            let h = dlopen(path.as_ptr(), RTLD_NOW);
+            if h.is_null() {
+                return 0;
+            }
+            let f = dlsym(h, c"ggml_backend_score".as_ptr());
+            let s = if f.is_null() {
+                0
+            } else {
+                let f: unsafe extern "C" fn() -> c_int = std::mem::transmute(f);
+                f()
+            };
+            dlclose(h);
+            s
+        }
+    }
+
+    fn load() -> Result<(String, i32), String> {
+        let files: Vec<&str> = env!("GGTTS_GGML_CPU_VARIANT_FILES").split(',').collect();
+        let forced = std::env::var("GGTTS_CPU_VARIANT").ok().filter(|s| !s.is_empty());
+        let (file, s) = super::choose_variant(&files, forced.as_deref(), score)?;
+        let path = CString::new(file).map_err(|e| e.to_string())?;
+        // SAFETY: a NUL-terminated name; ggml keeps the library open for the life of the process.
+        let reg = unsafe { super::ggml_backend_load(path.as_ptr()) };
+        if reg.is_null() {
+            return Err(format!("ggml could not load {file}"));
+        }
+        // SAFETY: a live registry's name is a NUL-terminated string it owns.
+        let reg_name = unsafe { CStr::from_ptr(super::ggml_backend_reg_name(reg)) }
+            .to_string_lossy()
+            .into_owned();
+        let how = if forced.is_some() {
+            "forced by GGTTS_CPU_VARIANT"
+        } else {
+            "the best this CPU can run"
+        };
+        say(&format!(
+            "ggtts: ggml CPU variant {} ({how}; score {s}; backend {reg_name})",
+            super::variant_name(file)
+        ));
+        Ok((file.to_string(), s))
+    }
+
+    pub fn ensure_loaded() -> Result<(), String> {
+        LOADED.get_or_init(load).as_ref().map(|_| ()).map_err(Clone::clone)
+    }
+
+    pub fn current() -> String {
+        match LOADED.get() {
+            Some(Ok((file, _))) => super::variant_name(file).to_string(),
+            Some(Err(e)) => format!("failed: {e}"),
+            None => "not loaded yet".into(),
+        }
+    }
+}
+
 /// Whether to say that the cap lowered `configured` to `running`: only when it did, and only the first time `said`
 /// is consulted for it (it is set then).
 pub fn warn_once(configured: i32, running: i32, said: &std::sync::atomic::AtomicBool) -> bool {
@@ -119,8 +336,8 @@ pub unsafe fn cap_sched_threads(sched: ggml_backend_sched_t, configured: i32) ->
     }
     for i in 0..ggml_backend_sched_get_n_backends(sched) {
         let b = ggml_backend_sched_get_backend(sched, i);
-        if !b.is_null() && ggml_backend_is_cpu(b) {
-            ggml_backend_cpu_set_n_threads(b, n);
+        if !b.is_null() && backend_is_cpu(b) {
+            set_cpu_threads(b, n);
         }
     }
     said
@@ -256,9 +473,11 @@ mod tests {
     #[test]
     fn capping_a_live_scheduler_keeps_its_results() {
         unsafe {
-            let cpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, std::ptr::null());
+            let cpu = cpu_backend_init(64);
             assert!(!cpu.is_null());
-            ggml_backend_cpu_set_n_threads(cpu, 64);
+            assert!(backend_is_cpu(cpu));
+            assert!(set_cpu_threads(cpu, 64));
+            assert_eq!(cpu_variant(), "built in");
             let mut backends = [cpu];
             let sched = ggml_backend_sched_new(backends.as_mut_ptr(), std::ptr::null_mut(), 1, 64, false, true);
             assert!(!sched.is_null());
@@ -336,5 +555,70 @@ mod tests {
             assert_eq!(got, vec![10.0, 11.0, 12.0, 13.0]);
             ggml_free(ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod variant_choice {
+    use super::{choose_variant, variant_name};
+
+    const FILES: [&str; 4] = [
+        "libggml-cpu-android_armv8.0_1.so",
+        "libggml-cpu-android_armv8.2_1.so",
+        "libggml-cpu-android_armv8.6_1.so",
+        "libggml-cpu-android_armv9.2_1.so",
+    ];
+
+    /// A phone with dot product and i8mm but no SME: ggml's scores for the four, with armv9.2 unable to run.
+    fn fold5(f: &str) -> i32 {
+        match variant_name(f) {
+            "android_armv8.0_1" => 1,
+            "android_armv8.2_1" => 3,
+            "android_armv8.6_1" => 23,
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn names_come_from_file_names() {
+        assert_eq!(variant_name("libggml-cpu-android_armv8.6_1.so"), "android_armv8.6_1");
+        assert_eq!(variant_name("other.so"), "other.so");
+    }
+
+    #[test]
+    fn the_highest_score_that_can_run_wins() {
+        assert_eq!(
+            choose_variant(&FILES, None, fold5),
+            Ok(("libggml-cpu-android_armv8.6_1.so", 23))
+        );
+        // Order does not matter.
+        let rev: Vec<&str> = FILES.iter().rev().copied().collect();
+        assert_eq!(
+            choose_variant(&rev, None, fold5),
+            Ok(("libggml-cpu-android_armv8.6_1.so", 23))
+        );
+    }
+
+    #[test]
+    fn an_old_cpu_gets_the_baseline_and_no_cpu_gets_an_error() {
+        let old = |f: &str| i32::from(variant_name(f) == "android_armv8.0_1");
+        assert_eq!(
+            choose_variant(&FILES, None, old),
+            Ok(("libggml-cpu-android_armv8.0_1.so", 1))
+        );
+        assert!(choose_variant(&FILES, None, |_| 0).is_err());
+        assert!(choose_variant(&[], None, fold5).is_err());
+    }
+
+    #[test]
+    fn a_forced_variant_must_exist_and_be_able_to_run() {
+        assert_eq!(
+            choose_variant(&FILES, Some("android_armv8.0_1"), fold5),
+            Ok(("libggml-cpu-android_armv8.0_1.so", 1))
+        );
+        let e = choose_variant(&FILES, Some("android_armv9.2_1"), fold5).unwrap_err();
+        assert!(e.contains("cannot run"), "{e}");
+        let e = choose_variant(&FILES, Some("android_armv7"), fold5).unwrap_err();
+        assert!(e.contains("not one of") && e.contains("android_armv8.6_1"), "{e}");
     }
 }

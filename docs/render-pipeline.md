@@ -1,0 +1,211 @@
+# The render pipeline: components and hand-offs
+
+<!-- check-paths -->
+
+Status: a map of the code on `rc` as it is, written for [#604](https://github.com/dandelion-love/ggtts/issues/604), the
+first step of the speed and memory epic [#599](https://github.com/dandelion-love/ggtts/issues/599). It names every
+component of a render at both layers, what each one hands the next, the contracts a scheduler that is not today's
+sequential loop must keep, and where each #599 story plugs in. The later steps
+([#607](https://github.com/dandelion-love/ggtts/issues/607) to [#611](https://github.com/dandelion-love/ggtts/issues/611))
+build to it and update it when they rename something.
+
+Every repository path on this page is checked to exist by `scripts/check_doc_paths.py`, which
+`scripts/check_doc_examples.py` runs in CI. The direction this page sits under is
+[one render surface](architecture-direction.md).
+
+## The two layers
+
+A render has two layers, and only the first is shared by every engine:
+
+* **Chunk level**, in `crates/ggtts-core/src/pipeline.rs`, for every engine. `render_plan` runs `render_chunk` per
+  planned chunk, then joins, hands pieces to the output and levels. `render_chunk` runs one chunk's draws: seed,
+  generate, decode, judge, redraw while the judge rejects, then trim.
+* **Frame level**, inside the Qwen3-TTS engine only (`crates/ggtts-qwen3-tts`), behind `Engine::generate` and
+  `Engine::decode`. The talker step and the code predictor make one 16-code frame at a time
+  (`crates/ggtts-qwen3-tts/src/talker.rs`), and the codec decoder turns codes into samples, in one batch
+  (`crates/ggtts-qwen3-tts/src/codec.rs`) or prefix by prefix while frames arrive
+  (`crates/ggtts-qwen3-tts/src/stream.rs`). The Kitten engine (`crates/ggtts-kitten/src/engine.rs`) and the fake engine
+  (`crates/ggtts-fake/src/lib.rs`) have neither a talker nor a code predictor, so nothing at this layer is a
+  `ggtts-core` type.
+
+```mermaid
+flowchart TB
+  subgraph chunk["Chunk level: ggtts-core pipeline.rs (every engine)"]
+    plan["plan: PlannedChunk list"] --> seed["seed: SeedSource.seed(chunk, text, draw)"]
+    seed --> gen["generate: Engine::generate*(ChunkRequest)"]
+    gen -- "Generated { Codes, Stop }" --> dec["decode: Engine::decode(Codes)"]
+    dec -- "Pcm { samples, sample_rate }" --> judge["judge: Judge::judge -> Judgement"]
+    judge -- "rejected, draws left" --> seed
+    judge -- "kept: last draw" --> trim["trim: trim_edges_f32 -> KeptChunk"]
+    trim --> join["join: samples + gap_samples"]
+    join --> out["output: Whole, or Stream / StreamEvidence to a Sink"]
+    out --> level["level: level() once for the read, or StreamLevel per stream"]
+  end
+  subgraph frame["Frame level: ggtts-qwen3-tts (Qwen3-TTS only)"]
+    prefill["talker prefill: talker_prefill(prompt rows)"] -- "logits, hidden" --> sample0["sample codebook 0: sample_top_k_p(Philox)"]
+    sample0 -- "cb0, hidden" --> cp["code predictor: predict_codes(hidden, cb0, Philox)"]
+    cp -- "codebooks 1..15" --> fr["frame: 16 codes"]
+    fr -- "frame codes, overlay row, n_past" --> step["talker step: talker_step"]
+    step -- "logits, hidden" --> sample0
+    fr -- "on_frame hook" --> inc["IncrementalDecoder::push (render_streamed)"]
+    fr -- "all frames" --> batch["Decoder::decode (batch)"]
+  end
+  gen -. "Qwen3Tts::generate_hooked runs" .-> prefill
+  dec -. "Qwen3Tts::decode runs" .-> batch
+```
+
+### Chunk-level components
+
+All in `crates/ggtts-core/src/pipeline.rs` unless named otherwise. "Engines" says which engines have the component;
+"all" means qwen3-tts, kitten-tts-2 and the fake engine, because the pipeline runs it, not the engine.
+
+| Component | Code | Input | Output | Engines | Timed by |
+|---|---|---|---|---|---|
+| plan | `plan_story` (`crates/ggtts-core/src/text.rs` `plan`) | paragraphs, the profile's ceiling | `PlannedChunk` list (text, mark, paragraph end) | all | not timed |
+| seed | `SeedSource` (`StorySeeds`, `Given`, or a caller's closure) | chunk index, text, draw | `u64` seed in `ChunkRequest::seed` | all | not timed |
+| generate | `Engine::generate`, `generate_traced`, `generate_hooked`, `generate_cancellable` (`crates/ggtts-core/src/engine.rs`), called in `render_chunk_inner` | `ChunkRequest` (text, seed, chunk, draw, instruction, steering) | `Generated { codes: Codes, stop: Stop }` | all; cancellable only where `supports_cancellation` | `StageTimings::generate_ns`, trace `timing` stage `generate` |
+| decode | `Engine::decode` | `Codes` (frame-major, `codebooks` per frame: 16 on Qwen3-TTS, 1 on Kitten) | `Pcm { samples, sample_rate }` | all | `StageTimings::decode_ns`, stage `decode` |
+| judge and redraw | `Judge` (`DurationJudge`; a text judge in `crates/ggtts-core/src/textjudge.rs`), the `for k in 0..=opts.redraw` loop | the draw's `Pcm` and text | `Judgement` (verdict, seconds per character); a reading for the trace; a fault stops the render | all | `StageTimings::judge_ns`, stage `judge` |
+| trim | `trim_edges_f32` (`crates/ggtts-core/src/audio.rs`), when `RenderOptions::trim` | the kept draw's samples | `KeptChunk` (trimmed samples, every `DrawRecord`) | all | not timed separately |
+| join | `render_plan`, `gap_samples` | each `KeptChunk` in order | the read's samples, with each chunk's `span` | all | inside `render_ms` |
+| output | `Output::Whole`, `Output::Stream`, `Output::StreamEvidence`; `Streamer` and its `Sink` / `EvidenceSink` | each chunk's piece as it is joined | `StreamPiece` / `StreamEvidencePiece` to the sink; `StreamReport` | all | `StreamReport::level_ns`; the CLI's `stream.write_ns` |
+| level | `level` for the whole read; `StreamLevel` (`crates/ggtts-core/src/stream.rs`) for a levelled stream | the joined samples | levelled samples and `Read::gain` | all | `stream.preparation_ns` in the timing report |
+
+Observers ride beside the stages and change no sample: trace `Events`, tensor `Hooks`, the codes observer
+(`Observers::codes`), layer statistics and the cancellation signal (`Observers::cancel`). The timing fields and what
+each one includes are in [timing and logging](timing-and-logging.md).
+
+### Frame-level components (Qwen3-TTS)
+
+| Component | Code | Input | Output | Notes |
+|---|---|---|---|---|
+| prompt and prefill | `Talker::generate_steered_inner`, `talker_prefill` (`crates/ggtts-qwen3-tts/src/talker.rs`) | text tokens, instruction, speaker, language | first logits and hidden row | one graph per chunk; the KV cache is sized to the request and reused when it fits |
+| codebook 0 | `repetition_penalty`, `sample_top_k_p` with `Philox` | talker logits | codebook 0, or end of speech (`Stop::Eos`) | draws from the shared stream |
+| code predictor | `predict_codes` | the talker's hidden row and codebook 0 | codebooks 1 to 15 | a prefill and 14 steps, one graph each, 15 draws from the same stream |
+| talker step | `talker_step` | the frame's 16 codes, an overlay row, `n_past` | next logits and hidden row | one graph per frame |
+| batch decoder | `Decoder::decode` (`crates/ggtts-qwen3-tts/src/codec.rs`) | every frame's codes | 24 kHz samples | bit-identical to the reference on CPU |
+| incremental decoder | `IncrementalDecoder` (`crates/ggtts-qwen3-tts/src/stream.rs`), driven by `Qwen3Tts::render_streamed` (`crates/ggtts-qwen3-tts/src/engine.rs`) | frames as they arrive (the `on_frame` hook) | samples up to `frames - hold` | re-decodes the whole prefix every `every` frames: 3 to 7 times the batch work; a carried-state decoder is [#597](https://github.com/dandelion-love/ggtts/issues/597) |
+| execution context | `Cpu` (`crates/ggtts-qwen3-tts/src/cpu.rs`), ggml's scheduler, the CPU variant (`crates/ggtts-ggml-sys/src/lib.rs`) | thread count, device | where and how each graph runs | threads are capped per compute; graphs are rebuilt per call today |
+
+`Qwen3Tts` (`crates/ggtts-qwen3-tts/src/engine.rs`) owns one `Talker` and one `Decoder` on one `&mut self`, which is
+why `render_streamed` can destructure them and the `Engine` trait cannot overlap them:
+[#607](https://github.com/dandelion-love/ggtts/issues/607) splits the trait into generator and decoder halves, and
+[#608](https://github.com/dandelion-love/ggtts/issues/608) puts the frame-level components behind named interfaces.
+
+### Hand-offs
+
+| From | To | What crosses | Where it is defined |
+|---|---|---|---|
+| seed source | generate | `ChunkRequest` (the seed, chunk index and draw; the last two are for events only) | `crates/ggtts-core/src/engine.rs` |
+| generate | decode | `Codes` (frame-major `u16`) and `Stop` | `crates/ggtts-core/src/engine.rs` |
+| decode | judge | `Pcm` | `crates/ggtts-core/src/engine.rs` |
+| judge | redraw or keep | `Judgement`; `DrawRecord` per draw | `crates/ggtts-core/src/audio.rs`, `pipeline.rs` |
+| `render_chunk` | `render_plan` / a book | `KeptChunk` | `crates/ggtts-core/src/pipeline.rs` |
+| join | sink | `StreamPiece` (chunk, start, samples, rate) or `StreamEvidencePiece` (also text, seed, draw, stop) | `crates/ggtts-core/src/pipeline.rs` |
+| talker | code predictor | the hidden row as host `f32`, codebook 0, the `Philox` stream by `&mut` | `crates/ggtts-qwen3-tts/src/talker.rs` |
+| code predictor | talker step | the 16-code frame | `crates/ggtts-qwen3-tts/src/talker.rs` |
+| talker | incremental decoder | each frame through the `FrameHook` | `crates/ggtts-qwen3-tts/src/talker.rs`, `stream.rs` |
+
+## Scheduler contracts
+
+Today one sequential loop runs everything: chunk k is generated, decoded, judged, trimmed, joined and handed to the
+sink before chunk k+1 is generated, and inside generate each frame is sampled, predicted and stepped in order. A
+scheduler that overlaps or batches any of this (#595, #353, #594) must keep these contracts, or change one explicitly
+in its own story and its test. Every test named here is on `rc`.
+
+| # | Contract | Pinned by | State |
+|---|---|---|---|
+| C1 | A sink that returns an error stops the render before the next chunk is generated (`RenderError::Sink`). | `a_failing_sink_stops_the_render_before_the_next_chunk` (`crates/ggtts-core/tests/stream.rs`); `failing_sink_stops_the_evidence_stream` (`crates/ggtts-core/tests/stream_evidence_independent.rs`) | pinned, runs in CI |
+| C2 | A raw stream's piece for chunk k reaches the sink before chunk k+1 begins. #595 changes this on purpose (k+1 generates while k decodes) and must restate it, for example "before chunk k+2 begins". | `each_piece_arrives_before_the_next_chunk_is_generated` (`crates/ggtts-core/tests/stream.rs`) | pinned, runs in CI |
+| C3 | Cancellation: a cancelled render returns `RenderError::Stopped`, decodes nothing further and delivers no partial draw; an engine that cannot poll is refused before generating. | `unsupported_engine_refuses_before_generation_even_if_already_cancelled`, `pipeline_stops_blocked_generation_without_decode_or_delivery`, `cancellation_during_judge_prevents_keep_and_stream_callback` (`crates/ggtts-core/tests/cancellation.rs`) | pinned, runs in CI |
+| C4 | Every draw's seed comes from the seed source, for (chunk, text, draw), never from render order; only the kept draw and its seed are heard. This is what keeps a chunk generated early identical. | `the_step_takes_its_seeds_and_its_judge_from_the_caller` (`crates/ggtts-core/tests/render_plan.rs`); `multi_chunk_redraw_keeps_only_the_heard_draw_and_its_seed` (`crates/ggtts-core/tests/layer_stats_pipeline.rs`) | pinned, runs in CI |
+| C5 | The talker and the code predictor draw from one `Philox` stream in a fixed order: codebook 0, then codebooks 1 to 15, frame by frame; an observer never draws. | `sampler_refactor_preserves_previous_draws_weights_and_rng` (unit test, `crates/ggtts-qwen3-tts/src/talker.rs`): the sampler alone. `a_quiet_hook_changes_no_token_and_a_drawing_hook_is_red_on_the_tiny_model` (`crates/ggtts-qwen3-tts/tests/tiny_model.rs`, in CI): an observer that draws is caught, but a reorder in both arms is not. `codec_tokens_are_identical_to_the_reference` (`crates/ggtts-qwen3-tts/tests/token_identity.rs`): end to end, ignored, needs the published talker. | **gap**: no CI check fails when the order changes on a real graph. Captured as [#612](https://github.com/dandelion-love/ggtts/issues/612). |
+| C6 | A judge that faults stops the render; a draw it could not judge is never kept. | `a_worker_that_dies_mid_story_stops_the_render` (`crates/ggtts-cli/tests/judge_cli.rs`) | pinned |
+| C7 | Every combination of observers and output gives the same read. | `every_combination_of_observers_and_output_gives_the_same_read` (`crates/ggtts-core/tests/render_plan.rs`) | pinned, runs in CI |
+| C8 | The streamed decode equals the batch decode bit for bit at the default hold (32 frames). Any new decoder (#597) or decoder kernel (#596, #603) keeps it. | `the_stream_matches_the_batch_decode_as_declared` (`crates/ggtts-qwen3-tts/tests/stream_identity.rs`); `frame_level_streaming_end_to_end_is_the_batch_decode` (`crates/ggtts-qwen3-tts/tests/frame_hook.rs`) | **gap**: both are ignored and CI runs neither. Captured as [#613](https://github.com/dandelion-love/ggtts/issues/613). |
+
+Byte identity of the whole engine against the reference is a separate instrument, not a scheduler contract:
+`crates/ggtts-qwen3-tts/tests/token_identity.rs` and `crates/ggtts-qwen3-tts/tests/decoder_identity.rs`, on the CPU
+fixtures in `crates/ggtts-qwen3-tts/fixtures/cpu`, at their recorded thread count. CUDA is not byte-identical to CPU by
+construction (`EngineInfo.parity` reports it `unmeasured`).
+
+## Where each #599 story plugs in
+
+The identity classes are the words `EngineInfo.parity` (`crates/ggtts-core/src/engine.rs`) already reports, as
+[#611](https://github.com/dandelion-love/ggtts/issues/611) checks them:
+
+* **exact**: tokens and PCM byte-equal to the baseline;
+* **distribution**: different draws, the same distribution, checked over at least 20 seeds;
+* **unmeasured**: the numerics change; compared by SNR against the baseline and held for a listening check.
+
+The class is what the story claims; #611 measures it before the change lands. The steps form a chain: #604 (this page)
+leads to #607 (engine split and `Scheduler`) and #608 (frame-level interfaces); #609 (variants in the options table)
+needs #607; #610 (per-component timing) needs #607 and #608; #611 (the A/B command) needs #609 and #610.
+
+| Story | Changes | Layer | Steps it needs | Class | Blocked by on the board |
+|---|---|---|---|---|---|
+| [#595](https://github.com/dandelion-love/ggtts/issues/595) decode chunk k while k+1 generates | the chunk scheduler: a new `Scheduler` beside `Sequential`; the decoder's own threads | chunk | #607, #609, #611 | exact | #604, #611 |
+| [#593](https://github.com/dandelion-love/ggtts/issues/593) persistent threadpool, reused step graphs | execution context; graph building in `talker_step` and `predict_codes` | frame | #608, #610, #611 | exact | #604, #611 |
+| [#596](https://github.com/dandelion-love/ggtts/issues/596) fused Snake | the batch and incremental decoder's activation | frame | #608, #610, #611 | exact | #604, #611 |
+| [#597](https://github.com/dandelion-love/ggtts/issues/597) stateful streaming decode | the incremental decoder, behind #608's decoder interface | frame | #608, #610, #611 | exact against the batch decode (C8); unmeasured if it cannot be | #604, #611 |
+| [#600](https://github.com/dandelion-love/ggtts/issues/600) profile a frame on a phone | nothing; it measures the frame-level components | frame | #610 | exact (a measurement; no sample changes) | #604, #610 |
+| [#601](https://github.com/dandelion-love/ggtts/issues/601) peak memory per stage | nothing; it measures every component | both | #610 | exact (a measurement; no sample changes) | #604, #610 |
+| [#353](https://github.com/dandelion-love/ggtts/issues/353) batch a story's chunks | a batching `Scheduler`; the talker and predictor graphs take several rows | both | #607, #608, #609, #611 | exact only if the multi-row kernels sum alike; unmeasured until shown | #604, #611 |
+| [#602](https://github.com/dandelion-love/ggtts/issues/602) 4-bit talker and predictor | the weights the talker and predictor load | frame | #609, #611 | unmeasured | #604, #611 |
+| [#598](https://github.com/dandelion-love/ggtts/issues/598) llamafile sgemm | the matrix kernel under the talker, predictor and decoder | frame | #609, #611 | unmeasured | #604, #611 |
+| [#594](https://github.com/dandelion-love/ggtts/issues/594) speculative codebooks | the code predictor and its draws (changes C5 on purpose) | frame | #608, #609, #611 | distribution | #604, #611 |
+| [#603](https://github.com/dandelion-love/ggtts/issues/603) direct conv1d without im2col | the decoder's dilated convs | frame | #608, #609, #611 | unmeasured | #604, #611 |
+
+**Why every optimization is blocked by #611**, the audio-identical, engine-internal ones too (#593, #596, #595): the
+project's direction is that every optimization is identified, measured and A/B-compared through the shared harness
+before it lands. A change claimed exact still has to show its gain, and that its tokens and PCM are byte-equal, through
+the same command as every other change, so its gain and its class are measured the same way. #611 needs every earlier
+step, so one link to it carries them all; the board does not repeat #607 to #610 on each story.
+
+**The two measurement stories, #600 and #601, are blocked by #610, not #611.** They change no sample and compare no
+variants; they need the per-component timers and their timers-off control, which #610 provides. Their links match the
+table.
+
+## Decisions
+
+### `GGTTS_CPU_VARIANT`: options table or machine configuration
+
+`GGTTS_CPU_VARIANT` (`crates/ggtts-ggml-sys/src/lib.rs`, `choose_variant`) forces which ggml CPU kernel build a
+process loads. Only builds that ship several variants read it: today the arm64 Android build
+(`crates/ggtts-ggml-sys/build.rs`, `cpu_variants`; `scripts/android_build.sh`). It is read once per process, and a
+variant the CPU cannot run is refused.
+
+* **Option A: move it into the options table** as a load setting, so every front end carries or refuses it.
+  Example row: `engine.cpu_variant`, phase load, default `null` (the best this CPU can run), flag `--cpu-variant`,
+  env `GGTTS_CPU_VARIANT`, refused on CUDA.
+* **Option B: keep it as machine configuration**, out of the table, as
+  [Environment variables](architecture-direction.md#environment-variables) already places variables that configure
+  the machine rather than a render, and record the variant that ran in every render's provenance. Example: a timing
+  report field `"cpu_variant": "android_armv8.6_1"`, and #611 refusing a pair whose arms ran on different variants.
+
+**Recommended: B.** The variant is a property of the machine and the process, not of one render: it is fixed at first
+load for the life of the process, so a per-render option would promise something the process cannot change. What a
+measurement needs is to know which variant ran, because variants run different kernels and need not give identical
+bits. A phone's measurements (#600) are the first that need it. Today nothing records it (`ggtts_ggml_sys::cpu_variant()` has no caller outside its own test), so this
+recommendation carries a follow-up: [#614](https://github.com/dandelion-love/ggtts/issues/614) records it in
+provenance and has #611 refuse mixed arms.
+
+### Per-component memory: ggml buffer sizes, or left to #601
+
+* **Option A: ggml buffer sizes per component.** Each component reports the buffers it owns: its weights, its KV
+  caches (the talker's sized to the request, the predictor's 16 rows) and its compute buffer from the scheduler.
+  Example: `talker: weights 1.50 GB, kv 58 MB, compute 21 MB; code_predictor: weights 88 MB, kv 1 MB, compute 4 MB`.
+* **Option B: leave it to #601**, which measures peak RSS and the compute-buffer sizes per stage of a render.
+  Example: `generate: peak RSS 2.31 GB; decode: peak RSS 2.47 GB`.
+
+**Recommended: A, measured by #601.** Peak RSS is process-wide: once #595 overlaps decode with generation, or #593
+keeps a threadpool alive, it can no longer be split between components, while the buffers each component allocates
+stay attributable under any scheduler. So per-component memory is defined as ggml buffer sizes, and #601 is the story
+that measures them, with peak RSS kept as the whole-render total beside them. The example numbers above are
+illustrations of the shape, not measurements.
+
+## Keeping this page true
+
+`scripts/check_doc_paths.py` checks that every repository path on this page exists, and its tests
+(`scripts/test_check_doc_paths.py`) plant a bad path and expect a refusal. Symbol names (`talker_step`,
+`render_chunk`) and test names are not checked by it; #607 and #608 rename and update them here.

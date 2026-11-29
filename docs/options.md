@@ -121,16 +121,49 @@ reads `GGTTS_KITTEN_FULL_HEAD=1` from the environment itself.
 ## RenderOptions and the record
 
 `Options::render_options(&profile)` fills the pipeline's `RenderOptions` from the render section: `redraw`,
-`seed_salt`, `edge_s`, `measure_timings` (also on when a timing report is asked for), `instruction` and `steer`, with
-the profile's defaults where the section leaves them unset. With nothing set it is `RenderOptions::for_profile`. A
+`seed_salt`, `edge_s`, `measure_timings` (also on when a timing report is asked for), `instruction`, `steer` and
+`scheduler`, with the profile's defaults where the section leaves them unset. With nothing set it is `RenderOptions::for_profile`. A
 steering file is read first, with `Options::read_steering`.
 
 `options::record(&options, &engine_info)` is the provenance record: the engine, backend and parity; the instruction
 (when not empty) and the steering record (`sha256`, `layers`, `scale`), as `ggtts-render`'s trace header and reports
 write them; the seed keys given; the speaker given; `kitten_full_head` when it is on; `sampling`, the sampler settings,
 frame cap and language given (an object of the keys given, by their name in the load section); the device; the trace
-level (0 when untraced); and the
+level (0 when untraced); `scheduler`, the scheduler that ran with its identity class
+(`{"name": "sequential", "identity": "exact"}`); and the
 environment values the engine ignored. `options::reported(&record)` is the part every `ggtts-render` report (timing,
 duration, each instrument's inputs) and its trace header carry (`options::REPORTED`: the instruction, the steering,
 `kitten_full_head` and `sampling`),
 so they are written from the record and cannot disagree with it.
+
+## Variants and their identity class
+
+A variant option chooses how a render is computed, not what it says: a scheduler, a component implementation, a thread
+split, a weight format. Its row carries `variants` (`crates/ggtts-core/src/variants.rs`): every value with the
+identity class it claims against the default, in the words `EngineInfo.parity` uses:
+
+* `exact`: tokens and PCM byte-equal to the default;
+* `distribution`: different draws, the same distribution;
+* `unmeasured`: the numerics change, compared by SNR and held for a listening check.
+
+The schema writes them as `x-ggtts-identity` on the property, an annotation added within `ggtts-options-1`: it changes
+no document's validity, so no version bump. An option that is not a variant has no `variants` and no annotation.
+
+The first is `render.scheduler`: type enum, default `sequential` (exact), phase render, flag `--scheduler`, document
+key `render.scheduler`. Each front end:
+
+* `ggtts-render` (`--story` and `--text`): carried, by flag or document;
+* `ggtts-book`: carried, and recorded in each chapter's render identity when it is not the default;
+* the C ABI: carried through the render document (`ggtts_render_opts`);
+* Python: carried through the render document (`options=`);
+* Kotlin: carried through the render document (`render(..., options =)`);
+* the Android app: carried, by handing its document to the Kotlin binding.
+
+An engine states the values it runs (`Capabilities::schedulers`, `schedulers` in the C ABI's statement). An unknown
+value is refused by the parser and one the engine does not run by its capabilities, both under `render.scheduler` and
+before anything is drawn, on every front end. The record names the one that ran: `"scheduler": {"name", "identity"}`.
+
+The test-only `plant` feature of `ggtts-core` adds `plant-shifted-draws` (`distribution`, qwen3-tts only): each chunk
+drawn from the next draw's seed. A build with the feature accepts it as data; it is never in the table or the schema,
+and the conformance test checks both. `GGTTS_CPU_VARIANT` is not a variant option: it is machine configuration
+([architecture-direction.md](architecture-direction.md#environment-variables)).

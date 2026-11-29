@@ -1,0 +1,143 @@
+//! Render variants: the values of an option that change how a render is computed, each with the identity class it
+//! claims against the default.
+//!
+//! An optimization (a scheduler, a component implementation, a thread split, a weight format) enters the options table
+//! as a variant option: a [`Kind::Choice`](crate::options::Kind::Choice) row whose
+//! [`variants`](crate::options::Descriptor::variants) list every value it takes with its [`Identity`]. The published
+//! values are in the table and the schema (`x-ggtts-identity`). A value compiled only under the test-only `plant`
+//! feature ([`planted`]) is selectable as data in a build that has it, and never appears in the table or the schema.
+//!
+//! An engine runs the values its [`Capabilities::schedulers`](crate::capabilities::Capabilities::schedulers) list;
+//! any other is refused under the option's key before anything is drawn.
+
+/// What a variant claims against the default, in the words `EngineInfo.parity` reports
+/// (`docs/render-pipeline.md`, "Where each #599 story plugs in").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Identity {
+    /// Tokens and PCM byte-equal to the default.
+    Exact,
+    /// Different draws, the same distribution.
+    Distribution,
+    /// The numerics change; compared by SNR against the default and held for a listening check.
+    Unmeasured,
+}
+
+impl Identity {
+    pub fn name(self) -> &'static str {
+        match self {
+            Identity::Exact => "exact",
+            Identity::Distribution => "distribution",
+            Identity::Unmeasured => "unmeasured",
+        }
+    }
+}
+
+/// One value of a variant option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Variant {
+    /// The value, as the option takes it.
+    pub name: &'static str,
+    pub identity: Identity,
+    /// The engine families that run it; `None` for every engine.
+    pub engines: Option<&'static [&'static str]>,
+}
+
+impl Variant {
+    /// Whether the engine family `family` runs it.
+    pub fn runs_on(&self, family: &str) -> bool {
+        self.engines.is_none_or(|e| e.contains(&family))
+    }
+}
+
+/// The published values of `render.scheduler`: what the options table and its schema list.
+pub const SCHEDULERS: &[Variant] = &[Variant {
+    name: "sequential",
+    identity: Identity::Exact,
+    engines: None,
+}];
+
+/// `render.scheduler`'s published values by name, as its table row's [`Kind::Choice`](crate::options::Kind::Choice)
+/// lists them. A test holds the two lists together.
+pub const SCHEDULER_NAMES: &[&str] = &["sequential"];
+
+/// The scheduler every render runs when none is named.
+pub const DEFAULT_SCHEDULER: &str = "sequential";
+
+/// The test-only planted values of `render.scheduler`, compiled only under the `plant` feature: never in the table or
+/// the schema.
+#[cfg(feature = "plant")]
+pub mod planted {
+    use super::{Identity, Variant};
+
+    /// Draws each chunk from the seed of the draw after the one the plan names (draw 1 for a first draw), in plan
+    /// order: different tokens at the same seed, from the same distribution. Declared for the qwen3-tts engine only,
+    /// so another engine refuses it, which is what the refusal checks need.
+    pub const SHIFTED_DRAWS: Variant = Variant {
+        name: "plant-shifted-draws",
+        identity: Identity::Distribution,
+        engines: Some(&["qwen3-tts"]),
+    };
+
+    pub const SCHEDULERS: &[Variant] = &[SHIFTED_DRAWS];
+}
+
+/// Every value of `render.scheduler` this build can select: the published ones, then any planted.
+pub fn schedulers() -> impl Iterator<Item = &'static Variant> {
+    let planted: &'static [Variant] = {
+        #[cfg(feature = "plant")]
+        {
+            planted::SCHEDULERS
+        }
+        #[cfg(not(feature = "plant"))]
+        {
+            &[]
+        }
+    };
+    SCHEDULERS.iter().chain(planted)
+}
+
+/// The `render.scheduler` value named `name`, published or planted.
+pub fn scheduler(name: &str) -> Option<&'static Variant> {
+    schedulers().find(|v| v.name == name)
+}
+
+/// The values of `render.scheduler` the engine family `family` runs, in [`schedulers`] order.
+pub fn schedulers_for(family: &str) -> Vec<&'static str> {
+    schedulers().filter(|v| v.runs_on(family)).map(|v| v.name).collect()
+}
+
+/// A value of the variant option `key` that only a `plant` build has: the parsers accept it there as data.
+pub(crate) fn is_planted(key: &str, value: &str) -> bool {
+    key == "render.scheduler" && !SCHEDULER_NAMES.contains(&value) && scheduler(value).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_published_names_are_the_published_variants() {
+        let names: Vec<&str> = SCHEDULERS.iter().map(|v| v.name).collect();
+        assert_eq!(names, SCHEDULER_NAMES);
+        assert_eq!(scheduler(DEFAULT_SCHEDULER).map(|v| v.identity), Some(Identity::Exact));
+    }
+
+    #[test]
+    fn every_engine_runs_the_default() {
+        for family in ["qwen3-tts", "kitten-tts-2", "fake"] {
+            assert!(schedulers_for(family).contains(&DEFAULT_SCHEDULER), "{family}");
+        }
+    }
+
+    #[cfg(feature = "plant")]
+    #[test]
+    fn the_planted_variant_is_qwen3_tts_only_and_claims_distribution() {
+        let v = scheduler("plant-shifted-draws").unwrap();
+        assert_eq!(v.identity, Identity::Distribution);
+        assert!(schedulers_for("qwen3-tts").contains(&v.name));
+        assert!(!schedulers_for("fake").contains(&v.name));
+        assert!(!schedulers_for("kitten-tts-2").contains(&v.name));
+        assert!(is_planted("render.scheduler", v.name));
+        assert!(!is_planted("render.scheduler", "sequential"));
+    }
+}

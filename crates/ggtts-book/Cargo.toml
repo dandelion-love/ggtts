@@ -33,6 +33,8 @@ quick-xml = { version = "0.37", features = ["escape-html"] }
 [dev-dependencies]
 # The tests drive the render loop with the fake engine directly.
 ggtts-fake.workspace = true
+# The planted render variant, so the tests can show a scheduler the engine cannot run is refused before a chunk.
+ggtts-core = { workspace = true, features = ["plant"] }
 
 [features]
 default = []

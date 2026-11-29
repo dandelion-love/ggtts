@@ -137,6 +137,37 @@ fn steering_an_engine_that_cannot_steer_writes_no_chunk() {
     std::fs::remove_dir_all(d).ok();
 }
 
+/// #609 AC3: `--scheduler` names a value of the shared table. An unknown one is refused by the parser, and the
+/// planted qwen3-tts-only variant on the fake engine by the engine's capabilities, each under `render.scheduler` and
+/// with no chunk written. The default renders.
+#[test]
+fn a_scheduler_the_engine_cannot_run_writes_no_chunk() {
+    let book = nested().write_temp("scheduler-fake");
+    let d = book.parent().unwrap();
+    for (value, wording) in [
+        ("no-such-scheduler", "render.scheduler: must be one of sequential"),
+        (
+            "plant-shifted-draws",
+            "render.scheduler: the fake engine cannot run the plant-shifted-draws scheduler; it runs sequential",
+        ),
+    ] {
+        let out = d.join(value);
+        let o = render(&book, &out, &["--scheduler", value]);
+        assert_eq!(o.status.code(), Some(2), "{value}");
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert!(stderr.contains(wording), "{value}: {stderr}");
+        assert_eq!(
+            chunk_files(&out),
+            Vec::<std::path::PathBuf>::new(),
+            "{value} wrote a chunk"
+        );
+    }
+    let o = render(&book, &d.join("plain"), &["--scheduler", "sequential"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!chunk_files(&d.join("plain")).is_empty());
+    std::fs::remove_dir_all(d).ok();
+}
+
 /// A bad steering file is refused before the engine is loaded or anything is written.
 #[test]
 fn a_steering_file_that_does_not_read_is_refused_before_anything_is_written() {

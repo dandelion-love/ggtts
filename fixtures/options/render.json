@@ -10,6 +10,7 @@
     "redraw": 3,
     "judge": "asr-qwen,model=asr-model",
     "edge_s": 0.25,
-    "measure_timings": true
+    "measure_timings": true,
+    "scheduler": "sequential"
   }
 }

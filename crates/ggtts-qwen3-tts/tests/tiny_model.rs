@@ -350,6 +350,84 @@ fn with_no_speaker_named_the_engine_renders_with_the_models_default() {
     default_speaker_check(planted(""), || planted("hk_voice_343").unwrap(), "hk_voice_343").unwrap();
 }
 
+/// A story of `paragraphs` rendered on `engine` with the options document `doc` (no redraw): every chunk's kept codec
+/// tokens, every chunk's kept seed, and the provenance record.
+#[cfg(feature = "plant")]
+fn render_story_with(
+    engine: &mut Qwen3Tts,
+    paragraphs: &[String],
+    doc: &str,
+) -> (Vec<ggtts_core::engine::Codes>, Vec<u64>, serde_json::Value) {
+    use ggtts_core::hooks::Hooks;
+    use ggtts_core::options::{record, Options};
+    use ggtts_core::pipeline::{plan_story, render_plan, DrawRecord, DurationJudge, Observers, Output, StorySeeds};
+    use ggtts_core::trace::NullEvents;
+    let o = Options::from_json(doc).unwrap();
+    let profile = *engine.profile();
+    let chunks = plan_story(&profile, paragraphs).unwrap();
+    let mut opts = o.render_options(&profile).unwrap();
+    opts.redraw = 0;
+    let mut codes = Vec::new();
+    let mut keep = |_: usize, _: &DrawRecord, c: &ggtts_core::engine::Codes| codes.push(c.clone());
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks).with_codes(&mut keep);
+    let seeds = StorySeeds {
+        story_id: "tiny",
+        salt: "",
+    };
+    let read = render_plan(
+        engine,
+        &chunks,
+        &seeds,
+        &mut DurationJudge,
+        &opts,
+        &mut obs,
+        Output::Whole,
+    )
+    .unwrap();
+    drop(obs);
+    let kept = read.chunks.iter().map(|c| c.seed).collect();
+    (codes, kept, record(&o, engine.info()))
+}
+
+/// #609 AC3: the planted scheduler variant, selected as data (`render.scheduler` in an options document), draws other
+/// tokens than the default at the same story seed on a real engine, and the record names it with the class it
+/// declares. The default rendered twice is identical, so the difference is the variant's.
+#[test]
+#[cfg(feature = "plant")]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn the_planted_scheduler_selected_as_data_draws_other_tokens_and_the_record_names_it() {
+    let (talker, codec) = (talker_path(), codec_path());
+    let mut engine = Qwen3Tts::load(&talker, &codec, 4, voice("")).unwrap();
+    let paragraphs: Vec<String> = texts().into_iter().take(2).map(|(_, t)| t).collect();
+    let default = r#"{"render": {"scheduler": "sequential"}}"#;
+    let planted = r#"{"render": {"scheduler": "plant-shifted-draws"}}"#;
+    let (a, seeds_a, record_a) = render_story_with(&mut engine, &paragraphs, default);
+    let (again, _, _) = render_story_with(&mut engine, &paragraphs, default);
+    let (b, seeds_b, record_b) = render_story_with(&mut engine, &paragraphs, planted);
+    println!(
+        "{} chunks: default twice {}, planted {}",
+        a.len(),
+        if a == again { "identical" } else { "DIFFER" },
+        if a == b { "identical" } else { "DIFFERS" }
+    );
+    assert!(!a.is_empty() && a.iter().all(|c| c.n_frames() > 0));
+    assert_eq!(
+        a, again,
+        "the default is not repeatable, so a difference would not be the variant's"
+    );
+    assert_ne!(a, b, "the planted variant drew the default's tokens");
+    assert_ne!(seeds_a, seeds_b, "the planted variant took the default's seeds");
+    assert_eq!(
+        record_a["scheduler"],
+        serde_json::json!({"name": "sequential", "identity": "exact"})
+    );
+    assert_eq!(
+        record_b["scheduler"],
+        serde_json::json!({"name": "plant-shifted-draws", "identity": "distribution"})
+    );
+}
+
 /// AC2: a model with no named speakers, and no speaker given, is refused by the engine at load, in its own words.
 #[test]
 #[cfg(feature = "plant")]

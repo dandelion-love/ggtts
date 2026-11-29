@@ -1,6 +1,8 @@
 //! The Qwen3-TTS engine behind the core's [`Engine`] trait: the talker and code predictor for
 //! [`generate`](Engine::generate), the codec decoder for [`decode`](Engine::decode), and the
-//! `story-v1/qwen3-tts` profile.
+//! `story-v1/qwen3-tts` profile. The two own separate state, so the engine hands them out as its halves
+//! ([`Engine::split`]): [`QwenGenerator`] and [`QwenDecoder`], which holds the
+//! codec decoder behind its interface ([`CodecDecoder`]).
 
 use std::cell::RefCell;
 use std::fs::File;
@@ -8,7 +10,9 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use ggtts_core::capabilities::Capabilities;
-use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm};
+use ggtts_core::engine::{
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Split,
+};
 use ggtts_core::hooks::{Hooks, LayerStep, Step, StopTrace, TensorHook, Wants};
 use ggtts_core::profile::Profile;
 use ggtts_core::steer::Steering;
@@ -51,14 +55,26 @@ impl Default for Voice {
     }
 }
 
+/// The engine as two halves that own separate state ([`Engine::split`]): the generator and the codec decoder.
 pub struct Qwen3Tts {
     info: EngineInfo,
+    generator: QwenGenerator,
+    codec: QwenDecoder,
+}
+
+/// The generator half ([`ChunkGenerator`]): the talker and code predictor, with the voice every request renders with
+/// and the voice's own trace.
+pub struct QwenGenerator {
     talker: Talker,
-    /// The codec decoder, batch and streamed, behind its interface; today's is [`Decoder`].
-    decoder: Box<dyn CodecDecoder>,
     voice: Voice,
     language_id: i32,
     trace: Option<StopTrace<BufWriter<File>>>,
+}
+
+/// The decoder half ([`ChunkDecoder`]): the codec decoder, whole frames to 24 kHz samples.
+pub struct QwenDecoder {
+    /// The codec decoder, batch and streamed, behind its interface; today's is [`Decoder`].
+    decoder: Box<dyn CodecDecoder>,
 }
 
 impl Qwen3Tts {
@@ -139,11 +155,15 @@ impl Qwen3Tts {
                 // recorded with the reference on CUDA pass both identity checks.
                 parity: if voice.device.is_cuda() { "unmeasured" } else { "exact" }.into(),
             },
-            talker,
-            decoder: Box::new(Decoder::load_on(codec, threads, voice.device)?),
-            voice,
-            language_id,
-            trace,
+            codec: QwenDecoder {
+                decoder: Box::new(Decoder::load_on(codec, threads, voice.device)?),
+            },
+            generator: QwenGenerator {
+                talker,
+                voice,
+                language_id,
+                trace,
+            },
         })
     }
 }
@@ -213,31 +233,31 @@ fn own_trace_error(own: &Option<StopTrace<BufWriter<File>>>) -> Result<(), Engin
 impl Qwen3Tts {
     /// The checkpoint type: `base`, `custom_voice` or `voice_design`.
     pub fn model_type(&self) -> &str {
-        self.talker.model_type()
+        self.generator.talker.model_type()
     }
 
     /// Whether the checkpoint takes a style instruction ([`ChunkRequest::instruction`]): custom_voice at 1.7B and
     /// voice_design. A request with an instruction on any other checkpoint is refused.
     pub fn supports_instruction(&self) -> bool {
-        self.talker.supports_instruction()
+        self.generator.talker.supports_instruction()
     }
 
     /// `Ok` for no instruction or a checkpoint that takes one; the error [`generate`](Engine::generate) would
     /// return otherwise, without rendering anything.
     pub fn check_instruction(&self, instruction: Option<&str>) -> Result<(), EngineError> {
-        self.talker.check_instruction(instruction)
+        self.generator.talker.check_instruction(instruction)
     }
 
     /// `Ok` for steering this talker can take ([`ChunkRequest::steer`]): every layer in range and every vector of
     /// the talker's hidden size. The error [`generate`](Engine::generate) would return otherwise, without rendering
     /// anything.
     pub fn check_steer(&self, steer: &Steering) -> Result<(), EngineError> {
-        self.talker.check_steer(steer)
+        self.generator.talker.check_steer(steer)
     }
 
     /// The talker, for checks that drive it directly ([`Talker::prefill_hidden`]).
     pub fn talker_mut(&mut self) -> &mut Talker {
-        &mut self.talker
+        &mut self.generator.talker
     }
 
     /// Render one request with frame-level streaming: the talker hands each frame to the decoder's frame decoder ([`CodecDecoder::stream`]; today's is
@@ -253,14 +273,13 @@ impl Qwen3Tts {
         hold: usize,
         sink: &mut dyn FnMut(&[f32], usize),
     ) -> Result<Generated, EngineError> {
-        let Self {
+        let QwenGenerator {
             talker,
-            decoder,
             voice,
             language_id,
             trace,
-            ..
-        } = self;
+        } = &mut self.generator;
+        let decoder = &mut self.codec.decoder;
         let mut hooks = Hooks::new();
         let wants = wants_of(&hooks, trace.is_some());
         let mut inc = decoder.stream(every, hold);
@@ -315,16 +334,18 @@ impl Qwen3Tts {
 impl Qwen3Tts {
     /// The speaker every request renders with: the one the voice named, or the model's default resolved at load.
     pub fn speaker(&self) -> &str {
-        &self.voice.speaker
+        &self.generator.voice.speaker
     }
 }
 
+/// The engine is its halves: every generate method is the generator's and `decode` is the codec's, so a render through
+/// [`Engine`] and one through [`Engine::split`] run the same code.
 impl Engine for Qwen3Tts {
     fn capabilities(&self) -> Capabilities {
-        capabilities_of(&self.talker)
+        capabilities_of(&self.generator.talker)
     }
     fn speakers(&self) -> Vec<String> {
-        self.talker.speaker_names()
+        self.generator.talker.speaker_names()
     }
     fn info(&self) -> &EngineInfo {
         &self.info
@@ -340,6 +361,52 @@ impl Engine for Qwen3Tts {
 
     fn profile(&self) -> &Profile {
         &PROFILE
+    }
+
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        self.generator.generate(req)
+    }
+
+    fn generate_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        self.generator.generate_traced(req, events)
+    }
+
+    fn generate_hooked(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+    ) -> Result<Generated, EngineError> {
+        self.generator.generate_hooked(req, events, hooks)
+    }
+
+    fn supports_cancellation(&self) -> bool {
+        self.generator.supports_cancellation()
+    }
+
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &ggtts_core::cancel::CancelSignal,
+    ) -> Result<ggtts_core::cancel::CancelOutcome<Generated>, EngineError> {
+        self.generator.generate_cancellable(req, signal)
+    }
+
+    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        self.codec.decode(codes)
+    }
+
+    fn split(&mut self) -> Option<Split<'_>> {
+        Some(Split {
+            generator: &mut self.generator,
+            decoder: &mut self.codec,
+        })
+    }
+}
+
+impl ChunkGenerator for QwenGenerator {
+    fn family(&self) -> &str {
+        "qwen3-tts"
     }
 
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
@@ -458,7 +525,9 @@ impl Engine for Qwen3Tts {
             }
         }
     }
+}
 
+impl ChunkDecoder for QwenDecoder {
     fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
         if codes.codebooks != 16 {
             return Err(EngineError(format!(

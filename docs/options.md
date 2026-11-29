@@ -163,7 +163,6 @@ An engine states the values it runs (`Capabilities::schedulers`, `schedulers` in
 value is refused by the parser and one the engine does not run by its capabilities, both under `render.scheduler` and
 before anything is drawn, on every front end. The record names the one that ran: `"scheduler": {"name", "identity"}`.
 
-The test-only `plant` feature of `ggtts-core` adds `plant-shifted-draws` (`distribution`, qwen3-tts only): each chunk
-drawn from the next draw's seed. A build with the feature accepts it as data; it is never in the table or the schema,
-and the conformance test checks both. `GGTTS_CPU_VARIANT` is not a variant option: it is machine configuration
+The test-only `plant` feature adds one planted scheduler, which the tests select as data; it is never in the table or
+the schema. `GGTTS_CPU_VARIANT` is not a variant option: it is machine configuration
 ([architecture-direction.md](architecture-direction.md#environment-variables)).

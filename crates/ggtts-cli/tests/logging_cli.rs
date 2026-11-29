@@ -181,5 +181,14 @@ fn logging_probe_compares_modes_without_changing_fake_audio() {
     assert_eq!(report["format"], "ggtts-logging-probe/1");
     assert_eq!(report["runs"].as_array().unwrap().len(), 15);
     assert!(report["summary"]["info_trace_2"]["frames_per_second"]["median"].is_number());
+    // Handoff and sink costs are reported per mode; a cost the mode never incurs is null, never zero.
+    let summary = &report["summary"];
+    assert_eq!(summary["error_no_trace"]["log_records"]["median"], 0);
+    assert!(summary["info_no_trace"]["log_records"]["median"].as_f64().unwrap() > 0.0);
+    let sink_samples = summary["info_no_trace"]["log_sink_ns"]["samples"].as_array().unwrap();
+    assert_eq!(sink_samples.len(), 3);
+    assert!(summary["info_no_trace"]["trace_sink_ns"].is_null());
+    assert!(summary["info_trace_1"]["trace_sink_ns"]["median"].is_number());
+    assert!(summary["error_no_trace"]["process_ms"]["median"].is_number());
     let _ = std::fs::remove_dir_all(root);
 }

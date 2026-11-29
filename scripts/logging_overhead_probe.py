@@ -22,6 +22,12 @@ def sha(path):
     return h.hexdigest()
 
 
+def spread(numbers):
+    """Median, range and every sample, so a reader sees the distribution rather than one number."""
+    return {"median": statistics.median(numbers), "min": min(numbers), "max": max(numbers),
+            "samples": list(numbers)}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     for name in ("render", "story", "work"):
@@ -110,16 +116,25 @@ def main():
         raise RuntimeError("traced modes changed codebook-0 tokens or draw seeds")
     summary = {}
     for mode, _, _ in MODES:
-        runs = [row["timing"] for row in rows if row["mode"] == mode]
+        mode_rows = [row for row in rows if row["mode"] == mode]
+        runs = [row["timing"] for row in mode_rows]
         for key in ("render_ms",):
             numbers = [r[key] for r in runs]
-            summary.setdefault(mode, {})[key] = {"median": statistics.median(numbers),
-                                                 "min": min(numbers), "max": max(numbers)}
+            summary.setdefault(mode, {})[key] = spread(numbers)
+        summary[mode]["process_ms"] = spread([row["process_ns"] / 1e6 for row in mode_rows])
+        # Handoff and write costs. A stage the report left out stays null here: never a zero.
+        for name, pick in (("load_ms", lambda r: r["load_ms"]),
+                           ("first_audio_ms", lambda r: (r["stream"] or {}).get("first_audio_ms")),
+                           ("stream_write_ns", lambda r: (r["stream"] or {}).get("write_ns")),
+                           ("log_records", lambda r: r["logging"]["records"]),
+                           ("log_sink_ns", lambda r: r["logging"]["sink_ns"]),
+                           ("trace_sink_ns", lambda r: (r["trace_sink"] or {}).get("sink_ns"))):
+            values = [pick(r) for r in runs]
+            summary[mode][name] = None if any(v is None for v in values) else spread(values)
         speeds = [r["stages"]["generated_frames_per_second"] for r in runs]
         if any(value is None for value in speeds):
             raise RuntimeError(mode + ": generation throughput is unavailable")
-        summary[mode]["frames_per_second"] = {"median": statistics.median(speeds),
-                                               "min": min(speeds), "max": max(speeds)}
+        summary[mode]["frames_per_second"] = spread(speeds)
     baseline = summary["error_no_trace"]["render_ms"]["median"]
     for data in summary.values():
         value = data["render_ms"]["median"]

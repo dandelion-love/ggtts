@@ -11,10 +11,22 @@
 //!   directory instead of building. A parity check sets it to the reference's own ggml build, so both sides link
 //!   the same compiled kernels.
 //! * `GGML_CPU_ARM_ARCH`: passed to ggml's CMake as is, for an ARM build's `-march` (unset: ggml's default). The
-//!   Android build's planted check sets `armv8-a+nosimd` to show its NEON check goes red.
+//!   Android build's planted check sets `armv8-a+nosimd` to show its NEON check goes red. Setting it also turns the
+//!   CPU variants below off, since ggml refuses both at once.
+//! * `GGTTS_GGML_CPU_VARIANTS=off`: build arm64 Android as one static ggml for the baseline CPU, as before the
+//!   variants.
 //!
 //! Android (`*-linux-android`, built with cargo-ndk): ggml links the NDK's libc++ (`c++_shared`), not libstdc++,
 //! and is built without OpenMP, which the NDK does not ship as `gomp`; ggml then uses its own thread pool.
+//!
+//! **CPU variants (arm64 Android).** One phone CPU has dot product and int8 matrix instructions, the next has
+//! neither, and code compiled for the first crashes on the second. So `aarch64-linux-android` builds ggml as shared
+//! libraries with its CPU backend in every Android variant ggml defines (`GGML_BACKEND_DL`,
+//! `GGML_CPU_ALL_VARIANTS`: `libggml-cpu-android_armv8.0_1.so` up to `..._armv9.2_2.so`), and the crate picks the
+//! best one for the running CPU when the first CPU backend is made (`cpu_backend_init`). The libraries are copied
+//! to `ggml/` beside the build's artefacts (`target/aarch64-linux-android/release/ggml/`), where the packaging
+//! scripts take them from; the crate is built with `cfg(ggml_cpu_dl)` and the variants' file names in
+//! `GGTTS_GGML_CPU_VARIANT_FILES`. Every other target is built as before.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -30,7 +42,27 @@ mod with_ggml {
     /// The target the committed bindings were generated for.
     const COMMITTED_TARGET: &str = "x86_64-unknown-linux-gnu";
 
+    /// Whether this build uses ggml's CPU variants: arm64 Android, building ggml here, with no `-march` of its own.
+    fn cpu_variants() -> bool {
+        println!("cargo:rerun-if-env-changed=GGTTS_GGML_CPU_VARIANTS");
+        env::var("TARGET").unwrap() == "aarch64-linux-android"
+            && env::var_os("GGML_LIB_DIR").is_none()
+            && env::var_os("GGML_CPU_ARM_ARCH").is_none()
+            && env::var("GGTTS_GGML_CPU_VARIANTS").as_deref() != Ok("off")
+    }
+
+    /// `ggml/` beside the build's artefacts (`target/<triple>/<profile>/ggml`), from `OUT_DIR`
+    /// (`target/<triple>/<profile>/build/<crate>-<hash>/out`).
+    fn shipped_dir() -> PathBuf {
+        let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+        out.ancestors()
+            .nth(3)
+            .expect("OUT_DIR has a profile directory")
+            .join("ggml")
+    }
+
     pub fn main() {
+        println!("cargo::rustc-check-cfg=cfg(ggml_cpu_dl)");
         let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
         let src = env::var_os("GGML_SRC")
             .map(PathBuf::from)
@@ -85,12 +117,24 @@ mod with_ggml {
         if let Ok(arch) = env::var("GGML_CPU_ARM_ARCH") {
             cfg.define("GGML_CPU_ARM_ARCH", arch);
         }
+        let variants = cpu_variants();
+        if variants {
+            cfg.define("BUILD_SHARED_LIBS", "ON")
+                .define("GGML_BACKEND_DL", "ON")
+                .define("GGML_CPU_ALL_VARIANTS", "ON")
+                .define("GGML_NATIVE", "OFF")
+                // 16 KB pages, as the Rust side links (scripts/android_build.sh): a library aligned to 4 KB is
+                // flagged or refused on a 16 KB-page device.
+                .define("CMAKE_SHARED_LINKER_FLAGS", "-Wl,-z,max-page-size=16384")
+                .define("CMAKE_MODULE_LINKER_FLAGS", "-Wl,-z,max-page-size=16384");
+        } else {
+            cfg.define("BUILD_SHARED_LIBS", "OFF");
+        }
         let dst = cfg
             .profile("Release")
             // Leave out the cc crate's flags (-O level, -fPIC, sections), so ggml compiles with exactly the flags
             // its own CMake gives it, as the reference does.
             .no_default_flags(true)
-            .define("BUILD_SHARED_LIBS", "OFF")
             .define("GGML_BUILD_TESTS", "OFF")
             .define("GGML_BUILD_EXAMPLES", "OFF")
             .define("GGML_CUDA", if cfg!(feature = "cuda") { "ON" } else { "OFF" })
@@ -104,9 +148,60 @@ mod with_ggml {
         for dir in ["lib", "lib64"] {
             println!("cargo:rustc-link-search=native={}", dst.join(dir).display());
         }
+        // A stale ggml/ from an earlier variant build must not reach a package built without variants.
+        let shipped = shipped_dir();
+        let _ = std::fs::remove_dir_all(&shipped);
+        if variants {
+            ship_variants(&dst, &shipped);
+        }
+    }
+
+    /// Copy ggml's shared libraries to `shipped`, and give the crate the CPU variants' file names.
+    fn ship_variants(dst: &Path, shipped: &Path) {
+        std::fs::create_dir_all(shipped).expect("create the ggml/ directory");
+        let mut libs = Vec::new();
+        for dir in ["lib", "lib64", "bin"] {
+            let Ok(entries) = std::fs::read_dir(dst.join(dir)) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with("libggml") && name.ends_with(".so") {
+                    std::fs::copy(e.path(), shipped.join(&name)).expect("copy a ggml library");
+                    libs.push(name);
+                }
+            }
+        }
+        libs.sort();
+        let variants: Vec<&str> = libs
+            .iter()
+            .map(String::as_str)
+            .filter(|n| n.starts_with("libggml-cpu-"))
+            .collect();
+        for need in ["libggml.so", "libggml-base.so"] {
+            assert!(
+                libs.iter().any(|l| l == need),
+                "the variant build did not produce {need} (found {libs:?})"
+            );
+        }
+        assert!(
+            variants.contains(&"libggml-cpu-android_armv8.0_1.so"),
+            "the variant build has no baseline CPU variant (found {libs:?})"
+        );
+        println!("cargo:rustc-cfg=ggml_cpu_dl");
+        println!("cargo:rustc-env=GGTTS_GGML_CPU_VARIANT_FILES={}", variants.join(","));
     }
 
     fn link() {
+        if cpu_variants() {
+            // Shared ggml: the registry and ggml-base; the CPU backend is a variant loaded at run time.
+            println!("cargo:rustc-link-lib=dylib=ggml");
+            println!("cargo:rustc-link-lib=dylib=ggml-base");
+            println!("cargo:rustc-link-lib=dylib=c++_shared");
+            println!("cargo:rustc-link-lib=dylib=m");
+            println!("cargo:rustc-link-lib=dylib=log");
+            return;
+        }
         // Order matters for static linking: ggml (the backend registry), then the backends, then ggml-base.
         println!("cargo:rustc-link-lib=static=ggml");
         #[cfg(feature = "cuda")]

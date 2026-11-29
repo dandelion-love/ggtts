@@ -141,6 +141,76 @@ pub unsafe fn set_cpu_threads(b: ggml_backend_t, threads: i32) -> bool {
     true
 }
 
+/// ggml's CPU repack buffer type (`CPU_REPACK`), or null if the CPU code offers none. Found through the CPU registry's
+/// `ggml_backend_dev_get_extra_bufts`, so it is the same call on a static build and on a variant build. A weight
+/// placed in it is rearranged into interleaved blocks when it is set, and multiplied by ggml's GEMM/GEMV kernels for
+/// that layout. It can only be set whole and never read back, and only `mul_mat` reads it.
+///
+/// # Safety
+/// Plain registry calls; the returned type lives for the process.
+#[cfg(feature = "ggml")]
+pub unsafe fn cpu_repack_buffer_type() -> ggml_backend_buffer_type_t {
+    if variants::ensure_loaded().is_err() {
+        return std::ptr::null_mut();
+    }
+    let dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    if dev.is_null() {
+        return std::ptr::null_mut();
+    }
+    let reg = ggml_backend_dev_backend_reg(dev);
+    let f = ggml_backend_reg_get_proc_address(reg, c"ggml_backend_dev_get_extra_bufts".as_ptr());
+    if f.is_null() {
+        return std::ptr::null_mut();
+    }
+    let f: unsafe extern "C" fn(ggml_backend_dev_t) -> *mut ggml_backend_buffer_type_t = std::mem::transmute(f);
+    let mut p = f(dev);
+    while !p.is_null() && !(*p).is_null() {
+        if std::ffi::CStr::from_ptr(ggml_backend_buft_name(*p)).to_bytes() == b"CPU_REPACK" {
+            return *p;
+        }
+        p = p.add(1);
+    }
+    std::ptr::null_mut()
+}
+
+/// The CPU features ggml's CPU code reports (`ggml_backend_get_features`): `NEON`, `DOTPROD`, `MATMUL_INT8` and so
+/// on, for the code actually loaded.
+///
+/// # Safety
+/// Plain registry calls.
+#[cfg(feature = "ggml")]
+pub unsafe fn cpu_features() -> Vec<String> {
+    let mut out = Vec::new();
+    if variants::ensure_loaded().is_err() {
+        return out;
+    }
+    let dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    if dev.is_null() {
+        return out;
+    }
+    let reg = ggml_backend_dev_backend_reg(dev);
+    let f = ggml_backend_reg_get_proc_address(reg, c"ggml_backend_get_features".as_ptr());
+    if f.is_null() {
+        return out;
+    }
+    let f: unsafe extern "C" fn(ggml_backend_reg_t) -> *mut ggml_backend_feature = std::mem::transmute(f);
+    let mut p = f(reg);
+    while !p.is_null() && !(*p).name.is_null() {
+        out.push(std::ffi::CStr::from_ptr((*p).name).to_string_lossy().into_owned());
+        p = p.add(1);
+    }
+    out
+}
+
+/// Whether ggml at [`GGML_COMMIT`] repacks a q8_0 weight of `rows` rows (`ne[1]`) on a CPU with `features`: on ARM
+/// with NEON and int8 matrix multiply (`q8_0_4x8`) or dot product (`q8_0_4x4`), when the rows are a multiple of 4
+/// (`ggml_repack_get_optimal_repack_type` in `src/ggml-cpu/repack.cpp`). It has no q8_0 repack for x86 at this pin.
+/// A weight placed in the repack buffer without a kernel would abort the process when set, so this decides first.
+pub fn repacks_q8_0<S: AsRef<str>>(rows: i64, features: &[S]) -> bool {
+    let has = |f: &str| features.iter().any(|x| x.as_ref() == f);
+    rows > 0 && rows % 4 == 0 && has("NEON") && (has("MATMUL_INT8") || has("DOTPROD"))
+}
+
 /// The ggml CPU code this process runs: `built in` on a build without CPU variants, the chosen variant's name (such
 /// as `android_armv8.6_1`) once one is loaded, or `not loaded yet`.
 #[cfg(feature = "ggml")]
@@ -577,6 +647,22 @@ mod variant_choice {
             "android_armv8.6_1" => 23,
             _ => 0,
         }
+    }
+
+    #[test]
+    fn q8_0_repacks_only_on_arm_with_dot_product_and_rows_in_fours() {
+        use super::repacks_q8_0;
+        let fold5 = ["NEON", "ARM_FMA", "FP16_VA", "MATMUL_INT8", "DOTPROD"];
+        assert!(repacks_q8_0(2048, &fold5));
+        assert!(repacks_q8_0(4, &["NEON", "DOTPROD"]));
+        assert!(!repacks_q8_0(2050, &fold5), "rows not a multiple of 4");
+        assert!(!repacks_q8_0(0, &fold5));
+        assert!(!repacks_q8_0(2048, &["NEON"]), "a baseline ARM CPU has no q8_0 kernel");
+        assert!(
+            !repacks_q8_0(2048, &["AVX2", "FMA", "F16C"]),
+            "no x86 q8_0 repack at this pin"
+        );
+        assert!(!repacks_q8_0::<&str>(2048, &[]));
     }
 
     #[test]

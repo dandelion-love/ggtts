@@ -795,8 +795,14 @@ impl Talker {
         let output_norm = need("talker.output_norm.weight")?;
         let cp_output_norm = need("code_pred.output_norm.weight")?;
         // SAFETY: every tensor in `tensors` was made in ctx above.
-        let buffer = unsafe { gguf.load_into(ctx, &tensors, device)? };
-        let weights = Weights { ctx, buffer, tensors };
+        // The repacked weights are only ever read by mul_mat (`repackable`).
+        let (buffer, repacked) = unsafe { gguf.load_into_repacked(ctx, &tensors, device, &repackable)? };
+        let weights = Weights {
+            ctx,
+            buffer,
+            repacked,
+            tensors,
+        };
         // The packed tensors get the same bytes, Q then K then V (`transformer_loader_tensors.cpp:436-464`).
         for l in layers.iter().chain(cp_layers.iter()).filter(|l| !l.attn_qkv.is_null()) {
             // SAFETY: all four tensors are allocated in the buffer just filled.
@@ -2196,6 +2202,65 @@ unsafe fn qkv(ctx: Ctx, l: &Layer, cur: T, hd: i64, nh: i64, nkv: i64, n_tokens:
 }
 
 /// `ffn_down_matmul`: an F16 down projection is cast to F32 first.
+/// The matrix weights of the talker and code predictor that only `mul_mat` reads, so they may live in ggml's CPU
+/// repack buffer: the attention and FFN weights, the codec and code-predictor heads, and the text and MTP
+/// projections. Never an embedding table (`get_rows` reads those) or a norm. CUDA's packed Q/K/V copies Q, K and V
+/// out of their buffer, which a repacked weight cannot do, but nothing is repacked on CUDA.
+pub fn repackable(name: &str) -> bool {
+    const LAYER: [&str; 7] = [
+        ".attn_q.weight",
+        ".attn_k.weight",
+        ".attn_v.weight",
+        ".attn_output.weight",
+        ".ffn_gate.weight",
+        ".ffn_up.weight",
+        ".ffn_down.weight",
+    ];
+    ((name.starts_with("talker.blk.") || name.starts_with("code_pred.blk.")) && LAYER.iter().any(|s| name.ends_with(s)))
+        || (name.starts_with("code_pred.lm_head.") && name.ends_with(".weight"))
+        || matches!(
+            name,
+            "talker.codec_head.weight"
+                | "talker.text_proj.fc1.weight"
+                | "talker.text_proj.fc2.weight"
+                | "code_pred.mtp_proj.weight"
+                | "code_pred.small_to_mtp.weight"
+        )
+}
+
+#[cfg(test)]
+mod repack_rule {
+    use super::repackable;
+
+    #[test]
+    fn matrix_weights_repack_and_tables_and_norms_do_not() {
+        for n in [
+            "talker.blk.0.attn_q.weight",
+            "talker.blk.27.ffn_down.weight",
+            "code_pred.blk.4.attn_output.weight",
+            "code_pred.lm_head.14.weight",
+            "talker.codec_head.weight",
+            "talker.text_proj.fc2.weight",
+            "code_pred.mtp_proj.weight",
+        ] {
+            assert!(repackable(n), "{n}");
+        }
+        for n in [
+            "talker.text_embd.weight",
+            "talker.codec_embd.weight",
+            "code_pred.codec_embd.3.weight",
+            "talker.blk.0.attn_norm.weight",
+            "talker.blk.0.attn_q_norm.weight",
+            "talker.output_norm.weight",
+            "talker.text_proj.fc1.bias",
+            "code_pred.mtp_proj.bias",
+            "talker.blk.0.attn_q.bias",
+        ] {
+            assert!(!repackable(n), "{n}");
+        }
+    }
+}
+
 unsafe fn ffn_down(ctx: Ctx, w: T, x: T) -> T {
     let w = if (*w).type_ == g::GGML_TYPE_F16 {
         g::ggml_cast(ctx, w, g::GGML_TYPE_F32)

@@ -472,6 +472,25 @@ pub const TABLE: &[Descriptor] = &[
         ..row("edge_s", SR, R, seconds(), "null")
     },
     Descriptor {
+        flags: &["--chunk-ceiling"],
+        help: "The story path's chunk ceiling, in code points (at least 1); unset is the model's profile.",
+        ..row(
+            "chunk_ceiling",
+            SR,
+            R,
+            Kind::Int {
+                min: 1,
+                max: u32::MAX as i64,
+            },
+            "null",
+        )
+    },
+    Descriptor {
+        flags: &["--split-at-sentence-end"],
+        help: "true: every sentence end (。！？) closes its chunk; false: sentences merge up to the ceiling. Unset is                the model's profile.",
+        ..row("split_at_sentence_end", SR, R, Kind::Bool, "null")
+    },
+    Descriptor {
         help: "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",
         ..row("measure_timings", SR, R, Kind::Bool, "false")
     },
@@ -827,6 +846,12 @@ pub struct Render {
     pub judge: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edge_s: Option<f64>,
+    /// The story chunk ceiling; unset is the model's profile ([`Options::chunk_profile`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chunk_ceiling: Option<u32>,
+    /// Whether every sentence end closes its chunk; unset is the model's profile ([`Options::chunk_profile`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split_at_sentence_end: Option<bool>,
     #[serde(skip_serializing_if = "is_false")]
     pub measure_timings: bool,
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
@@ -852,6 +877,8 @@ impl Default for Render {
             redraw: None,
             judge: None,
             edge_s: None,
+            chunk_ceiling: None,
+            split_at_sentence_end: None,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
             steering: None,
@@ -1350,6 +1377,20 @@ impl Options {
         };
         self.render.steering = Some(steering);
         Ok(())
+    }
+
+    /// The chunking a story is planned with: `base` (the loaded model's profile) with `render.chunk_ceiling` as its
+    /// story ceiling and `render.split_at_sentence_end` as its sentence-end rule, where given. Every front end that
+    /// plans a story plans with this, so the two options mean the same on each.
+    pub fn chunk_profile(&self, base: &Profile) -> Profile {
+        let mut p = *base;
+        if let Some(c) = self.render.chunk_ceiling {
+            p.story_ceiling = c as usize;
+        }
+        if let Some(s) = self.render.split_at_sentence_end {
+            p.split_at_sentence_end = s;
+        }
+        p
     }
 
     /// The pipeline's options from the render section, with `profile`'s defaults where the section leaves them unset

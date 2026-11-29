@@ -28,6 +28,13 @@ pub struct Profile {
     pub split_marks: &'static [char],
     /// The joiner inserted when two clauses merge and the first carries no mark.
     pub unmarked_joiner: char,
+    /// Every sentence end closes its chunk: a clause whose marks include one of
+    /// [`sentence_end_marks`](Self::sentence_end_marks) never merges with the clause after it, whatever the ceiling.
+    /// `render.split_at_sentence_end` overrides it per render.
+    pub split_at_sentence_end: bool,
+    /// The split marks that end a sentence, for [`split_at_sentence_end`](Self::split_at_sentence_end). Each is also
+    /// one of [`split_marks`](Self::split_marks); a mark that is not (an ASCII `.`, as in `3.5`) never splits.
+    pub sentence_end_marks: &'static [char],
 
     // ── redraw, trim and judge (sections 4 to 6) ──
     /// Redraws of a chunk the judge rejects, by default.

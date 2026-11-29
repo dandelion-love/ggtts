@@ -21,7 +21,6 @@ use ggtts_core::trace::{Event, Events, NullEvents};
 use crate::codec::{CodecDecoder, Decoder};
 use crate::cpu::Device;
 use crate::talker::{language_id, Sampling, Talker};
-use crate::PROFILE;
 
 /// What a request is rendered with besides its text and seed. The defaults are the reference CLI's, with the
 /// model's default speaker, on CPU, untraced.
@@ -58,6 +57,8 @@ impl Default for Voice {
 /// The engine as two halves that own separate state ([`Engine::split`]): the generator and the codec decoder.
 pub struct Qwen3Tts {
     info: EngineInfo,
+    /// The chunking profile the talker's header declares ([`crate::profile_for`]).
+    profile: Profile,
     generator: QwenGenerator,
     codec: QwenDecoder,
 }
@@ -143,6 +144,7 @@ impl Qwen3Tts {
             None => None,
         };
         Ok(Self {
+            profile: crate::profile_for(talker.model_size()),
             info: EngineInfo {
                 family: "qwen3-tts".into(),
                 backend: if voice.device.is_cuda() {
@@ -360,7 +362,7 @@ impl Engine for Qwen3Tts {
     }
 
     fn profile(&self) -> &Profile {
-        &PROFILE
+        &self.profile
     }
 
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {

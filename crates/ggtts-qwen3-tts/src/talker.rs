@@ -336,6 +336,8 @@ pub struct Config {
     pub model_type: String,
     /// Whether the checkpoint takes a style instruction ([`instruct::supports_instruction`]).
     pub supports_instruction: bool,
+    /// The header's `qwen3-tts.model_size` (`1b7`, `0b6`), empty when it has none ([`crate::profile_for`]).
+    pub model_size: String,
 }
 
 struct Layer {
@@ -756,6 +758,7 @@ impl Talker {
             ),
             mrope_section,
             model_type: String::new(),
+            model_size: String::new(),
             supports_instruction: false,
         };
 
@@ -786,6 +789,7 @@ impl Talker {
         let declared = instruct::MODEL_TYPE_KEYS
             .iter()
             .find_map(|k| gguf.string(k).filter(|s| !s.is_empty()));
+        config.model_size = gguf.string(crate::MODEL_SIZE_KEY).unwrap_or_default();
         let file_name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
         config.model_type = instruct::model_type(declared.as_deref(), &file_name, !speakers.is_empty());
         config.supports_instruction = instruct::supports_instruction(
@@ -1417,6 +1421,11 @@ impl TalkerModel {
     /// The model's speaker names, lower-cased as they are matched, in alphabetical order.
     pub fn speaker_names(&self) -> Vec<String> {
         speaker_names(&self.speakers)
+    }
+
+    /// The header's model size ([`Config::model_size`]).
+    pub fn model_size(&self) -> &str {
+        &self.config.model_size
     }
 
     /// The checkpoint type ([`Config::model_type`]).

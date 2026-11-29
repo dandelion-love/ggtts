@@ -515,6 +515,56 @@ impl CodePredictor for GraphCodePredictor {
     }
 }
 
+/// Test-only (`plant`): a code predictor slowed by a fixed sleep per call, the planted delay of the component timers'
+/// checks. `scripts/ab_probe.py`'s positive control selects it from the command line with
+/// [`PLANT_PREDICTOR_SLEEP_ENV`], which only a `plant` build reads.
+#[cfg(feature = "plant")]
+pub struct SleepyPredictor {
+    pub inner: Box<dyn CodePredictor>,
+    pub sleep: std::time::Duration,
+}
+
+#[cfg(feature = "plant")]
+impl CodePredictor for SleepyPredictor {
+    fn predict(
+        &mut self,
+        model: &mut TalkerModel,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        std::thread::sleep(self.sleep);
+        self.inner.predict(model, hidden, cb0, sampling, rng, cancel)
+    }
+}
+
+/// The environment variable a `plant` build reads at load: a whole number of milliseconds each code-predictor call
+/// sleeps ([`SleepyPredictor`]). Any other build never reads it.
+#[cfg(feature = "plant")]
+pub const PLANT_PREDICTOR_SLEEP_ENV: &str = "GGTTS_PLANT_PREDICTOR_SLEEP_MS";
+
+#[cfg(feature = "plant")]
+impl Talker {
+    /// Slows the code predictor by [`PLANT_PREDICTOR_SLEEP_ENV`] milliseconds per call when it is set; a value that is
+    /// not a whole number is refused rather than ignored.
+    pub fn plant_predictor_sleep_from_env(&mut self) -> Result<(), EngineError> {
+        let Ok(v) = std::env::var(PLANT_PREDICTOR_SLEEP_ENV) else {
+            return Ok(());
+        };
+        let ms: u64 = v
+            .parse()
+            .map_err(|_| EngineError(format!("{PLANT_PREDICTOR_SLEEP_ENV}: not a whole number of ms: {v:?}")))?;
+        let inner = self.set_code_predictor(Box::new(GraphCodePredictor));
+        self.set_code_predictor(Box::new(SleepyPredictor {
+            inner,
+            sleep: std::time::Duration::from_millis(ms),
+        }));
+        Ok(())
+    }
+}
+
 /// The loaded talker, code predictor and text tokenizer: the weights, caches and execution context the frame-level
 /// components run on.
 pub struct TalkerModel {

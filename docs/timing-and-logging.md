@@ -58,6 +58,43 @@ python3 scripts/logging_overhead_probe.py --render /path/to/ggtts-render \
   --work /tmp/ggtts-probe-cpu --repeats 3
 ```
 
+## Comparing two variant sets
+
+`scripts/ab_probe.py` renders the same text and seeds under two option documents (`ggtts-options-1`, its `load` and
+`render` sections) and compares them. It imports the overhead probe, and it shares that probe's test file,
+`scripts/test_logging_overhead_probe.py`.
+
+```sh
+python3 scripts/ab_probe.py --render /path/to/ggtts-render --a baseline.json --b variant.json --work /tmp/ggtts-ab
+```
+
+* **Refusals, before anything is rendered.** The arms may differ only in variant options: those whose schema property
+  carries `x-ggtts-identity`, today `render.scheduler`. A pair that differs in anything else (engine, backend, device,
+  threads, models, texts, seeds, sampler settings) is refused under the first key that differs. So is a variant value
+  the schema does not list, and an `observe` or `output` section, which the command sets itself.
+* **Times.** The arms run in alternating order over `--repeats` pairs (default 6). Every sample of `render_ms`,
+  `load_ms`, each `stages` field and each `components` field is kept per arm, with the paired difference B minus A
+  and a two-sided sign test. A metric reads as changed when the sign test's p is below 0.05 and the median difference
+  is at least `--min-effect` (default 0.1) of arm A's median. A value the reports left out is `null`, never 0.
+  Memory is `null`: no report carries a per-component peak yet (#601).
+* **Identity, by the pair's class.** The class is the weakest one either arm's values claim; the same set twice is
+  exact.
+  * **exact:** every timing pair's codes file (the tokens) and FLAC (the PCM) are byte-equal.
+  * **distribution:** `--seeds` seeds (default 20, at least 20), each rendered once per arm with a level-1 trace.
+    Frames per character are compared with a two-sided Mann-Whitney U test, and the stop-or-cap rate (draws that
+    hit the frame cap) with a two-sided Fisher exact test. Either p below `--alpha` (default 0.01) rejects the claim.
+  * **unmeasured:** the SNR of arm B's PCM (a raw s16le stream) against arm A's, at least `--snr-db` (default 30).
+    The result is always flagged `needs_listening`.
+* **Controls.** `--test-variant KEY=VALUE=CLASS` declares a planted value that a `plant` build has and the schema
+  never lists (`render.scheduler=plant-shifted-draws=distribution`). `--control-env b:GGTTS_PLANT_PREDICTOR_SLEEP_MS=20`
+  slows arm B's code predictor in a `plant` build. Each run checks the report's `scheduler.identity` against the
+  class the command assumed, so a misdeclared variant stops the run.
+
+The summary is `ggtts-ab/1`, written to `work/summary.json` and printed. The exit code is 0 when the identity check
+passes, 1 when it fails and 2 on a refusal. The positive controls run in the test file: the planted variant passes as
+distribution and stops the run as exact, the planted delay reads as changed in the code predictor only, and the same
+set twice reads as exact with nothing changed. A mutant of each check turns its test red.
+
 ## Current CPU comparison
 
 Measured on 2026-11-29 on ggtts `769f6c4` (the `rc` head), built CPU-only with `cargo build --locked --release -p ggtts-cli --features ggml` against ggml `af97976`. The host was an i9-12900K under WSL, with four render threads, `--device cpu`, and the Qwen3-TTS engine with exact parity. The probe ran a warmup, then three repeats of each mode in rotated order, on one short synthetic three-line story (190 generated frames, 14.78 s of audio). **The host was not idle:** another job was using the machine throughout, so whole-render times carry that load. The GPU was busy with that job and was not used; CUDA was not measured (see below).

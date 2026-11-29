@@ -116,13 +116,16 @@ impl Qwen3Tts {
     }
 
     fn with_talker(
-        talker: Talker,
+        #[cfg_attr(not(feature = "plant"), allow(unused_mut))] mut talker: Talker,
         language_id: i32,
         codec: &Path,
         threads: i32,
         mut voice: Voice,
         instruction: Option<&str>,
     ) -> Result<Self, EngineError> {
+        // Test-only: the planted predictor delay the A/B command's positive control selects (`plant` builds only).
+        #[cfg(feature = "plant")]
+        talker.plant_predictor_sleep_from_env()?;
         // A checkpoint that takes no instruction refuses one here, in the words every front end shows.
         capabilities_of(&talker)
             .check_instruction(instruction)

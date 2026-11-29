@@ -20,6 +20,12 @@ that a merge places under a released heading is caught.
   capability statement lists the schedulers an engine runs (`schedulers`). Every front end carries it: `ggtts-render`,
   `ggtts-book`, and the C, Python and Kotlin bindings through their options documents.
 
+- **`scripts/ab_probe.py` compares two variant sets.** It renders the same text and seeds under two option documents,
+  alternating the arms, and reports every component's time as distributions with paired differences. It checks the
+  pair against its identity class: byte equality for exact, Mann-Whitney U and Fisher exact tests over 20 seeds for
+  distribution, and SNR with a listening flag for unmeasured. A pair that differs outside the variant options, or
+  names an unknown variant, is refused before anything is rendered.
+
 ### Changed
 
 - **The timing report is `ggtts-timing/2` and the trace is `ggtts-trace/3`.** Both add the Qwen3-TTS frame-level

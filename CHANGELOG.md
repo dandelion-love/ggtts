@@ -11,6 +11,13 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Fixed
+
+- **Windows builds compile ggml optimized again.** The Windows archives through v0.1.0-rc.15 built ggml with no
+  optimization level, because the build replaced CMake's `/O2 /Ob2` and newer CMake then writes optimization as
+  disabled. On an i9-12900K the v0.1.0-rc.15 Windows CPU archive rendered the 1.7B model at RTF 11.6; the same commit
+  built with the fix renders it at RTF 2.2, with the same frames. Linux and Android builds were not affected.
+
 ## v0.1.0-rc.15 (2026-11-29)
 
 ### Changed

@@ -115,6 +115,16 @@ mod with_ggml {
         if target.contains("android") {
             cfg.define("GGML_OPENMP", "OFF");
         }
+        if target.contains("msvc") {
+            // The cmake crate sets CMAKE_<LANG>_FLAGS_RELEASE to its own flags (" -W0" here), which replaces CMake's
+            // "/O2 /Ob2 /DNDEBUG". The Visual Studio generator then writes no optimization level, and newer CMake
+            // writes it as disabled: the v0.1.0-rc.15 Windows archive's ggml ran 7.7x slower on one thread than the
+            // same commit built with CMake 3.26, with identical output. GCC and Clang keep "-O3 -DNDEBUG" (the crate
+            // leaves those alone), so only MSVC is given its release flags back, explicitly.
+            for lang in ["C", "CXX"] {
+                cfg.define(format!("CMAKE_{lang}_FLAGS_RELEASE"), "/O2 /Ob2 /DNDEBUG");
+            }
+        }
         if let Ok(arch) = env::var("GGML_CPU_ARM_ARCH") {
             cfg.define("GGML_CPU_ARM_ARCH", arch);
         }

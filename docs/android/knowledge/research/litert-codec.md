@@ -1,7 +1,7 @@
 ---
 type: Research Finding
 title: The Qwen3-TTS codec decoder on LiteRT
-description: Exported with Google's recipe, the 12 Hz codec decoder matches ggtts's ggml decoder within 0.0024 RMS on 8 real fixtures when each chunk is decoded whole; Google's 25-frame windows do not (correlation 0.90); each window size is a separate 457 MB fp32 file until weights are shared.
+description: Exported with Google's recipe, the 12 Hz codec decoder matches ggtts's ggml decoder within 0.0024 RMS on 8 real fixtures when each chunk is decoded whole; Google's 25-frame windows do not (correlation 0.90); one 231 MB fp16 file holds 64-, 128- and 192-frame signatures sharing weights, with the same match.
 tags: [android, qwen3-tts, litert, codec, decoder]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-11-28T17:40:00-07:00 }
@@ -60,10 +60,23 @@ Samples are in [-1, 1]. The thresholds the script holds them to: correlation at 
 * **The check can fail:** each chunk decoded as two halves, the second with no left context, is refused on all 8
   (correlation 0.921 to 0.984).
 
+## One file, fp16
+
+`scripts/litert/codec_export_shared.py` exports the three window sizes as signatures `t64`, `t128` and `t192` of
+one file, which share one copy of the weights, and with `--fp16` stores the weights as float16
+(litert-torch's `full_fp16_recipe`):
+
+| File | Size |
+|---|---|
+| Three separate fp32 graphs | 1,370,681,868 B |
+| One file, three signatures, fp32 | 458,438,420 B |
+| One file, three signatures, fp16 weights | 230,702,944 B |
+
+Through the shared fp16 file, the 8 fixtures read the same as above against the f32 GGUF: correlation 0.99921 to
+0.99993, RMS 0.00076 to 0.00223, right-padding exact, the planted seam refused on all 8.
+
 ## Not yet done
 
-* **Size:** each graph carries its own copy of the 457 MB of fp32 weights. The phone needs one file whose window
-  sizes share weights (one graph per signature, as in Google's bundle), and fp16 weights to halve it.
 * **GPU:** Google keeps this decoder on CPU because a 1D convolution exceeds the GPU texture width (16,384). The
   split the GPU needs is not yet measured.
 * **Speed:** nothing here is timed. The phone measurement is #584.

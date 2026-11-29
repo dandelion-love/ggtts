@@ -1,3 +1,15 @@
+---
+type: Research Finding
+title: The Qwen3-TTS codec decoder on LiteRT
+description: Exported with Google's recipe, the 12 Hz codec decoder matches ggtts's ggml decoder within 0.0024 RMS on 8 real fixtures when each chunk is decoded whole; Google's 25-frame windows do not (correlation 0.90); each window size is a separate 457 MB fp32 file until weights are shared.
+tags: [android, qwen3-tts, litert, codec, decoder]
+status: draft
+generated: { by: claude-code/opus-5.5, at: 2026-11-28T17:40:00-07:00 }
+sources:
+  - { id: recipe, resource: "https://github.com/google-ai-edge/litert-samples/tree/18bd7743e24e7c72ba89f7f4c39e5fd3b3b3400a/models/qwen/qwen3_tts/converted", title: "Google's Qwen3-TTS conversion recipe (litert-samples)" }
+  - { id: stream, resource: "/crates/ggtts-qwen3-tts/src/stream.rs", title: "ggtts's streaming decoder and why it decodes the whole prefix" }
+  - { id: epic, resource: "https://github.com/dandelion-love/ggtts/issues/581", title: "Run Qwen3-TTS stages on LiteRT on Android (issue 581)" }
+---
 # The Qwen3-TTS codec decoder on LiteRT
 
 Measured 2026-11-28 on x86_64 Linux (WSL), CPU, LiteRT's Python interpreter (`ai-edge-litert` 2.1.5, XNNPACK).

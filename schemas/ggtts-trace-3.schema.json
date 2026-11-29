@@ -65,6 +65,9 @@
       "type": "object",
       "required": ["ev", "t_ms", "stage", "ms"],
       "additionalProperties": false,
+      "if": { "properties": { "stage": { "enum": ["talker_prefill", "talker_step", "code_predictor", "code_predictor_prefill"] } } },
+      "then": { "required": ["chunk", "draw", "calls"] },
+      "else": { "not": { "required": ["calls"] } },
       "properties": {
         "ev": { "const": "timing" },
         "t_ms": { "$ref": "#/$defs/t_ms" },

@@ -398,7 +398,7 @@ fn the_schema_refuses_planted_defects_and_ignores_the_clock() {
         }),
         ("the next format", {
             let mut m = head.clone();
-            m.insert("format".into(), "ggtts-trace/3".into());
+            m.insert("format".into(), "ggtts-trace/4".into());
             m
         }),
         ("trace level 0 in a header", {
@@ -443,6 +443,31 @@ fn the_schema_refuses_planted_defects_and_ignores_the_clock() {
                 "steer".into(),
                 json!({"sha256": "2".repeat(64), "layers": [3], "scale": 1.0, "file": "x"}),
             );
+            m
+        }),
+        ("a component stage without its calls", {
+            let mut m = Event::ComponentTiming {
+                stage: "talker_step",
+                chunk: 0,
+                draw: 0,
+                ms: 3,
+                calls: 2,
+            }
+            .to_json();
+            m.insert("t_ms".into(), 0.into());
+            m.remove("calls");
+            m
+        }),
+        ("calls on a chunk stage", {
+            let mut m = Event::Timing {
+                stage: "generate",
+                chunk: Some(0),
+                draw: Some(0),
+                ms: 3,
+            }
+            .to_json();
+            m.insert("t_ms".into(), 0.into());
+            m.insert("calls".into(), 2.into());
             m
         }),
         ("not an event at all", line(json!({"t_ms": 0}))),

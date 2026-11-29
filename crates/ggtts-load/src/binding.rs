@@ -1186,7 +1186,11 @@ mod tests {
     #[test]
     fn every_excluded_default_is_reset_under_an_exact_seed() {
         let defaults = render_defaults(
-            &Options::from_json(r#"{"render": {"seed_salt": "x", "redraw": 2, "edge_s": 0.3}}"#).unwrap(),
+            &Options::from_json(
+                r#"{"render": {"seed_salt": "x", "redraw": 2, "edge_s": 0.3, "chunk_ceiling": 9,
+                    "split_at_sentence_end": true}}"#,
+            )
+            .unwrap(),
         );
         for (key, _) in EXACT_SEED_EXCLUDES {
             assert!(defaults.marks.sources.contains_key(key), "the fixture sets {key}");

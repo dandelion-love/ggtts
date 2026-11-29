@@ -732,6 +732,8 @@ fn draw_chunk(
                 instruction: req.instruction(),
             });
         }
+        // Discard component times from anything the generator ran before this draw, so the draw reports its own.
+        halves.generator().take_component_times();
         let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
         let generated = if let Some(signal) = cancel {
             if signal.is_cancelled() {
@@ -761,6 +763,21 @@ fn draw_chunk(
             events,
             timings.as_mut().map(|t| &mut t.generate_ns),
         );
+        let components = halves.generator().take_component_times();
+        if let Some(t) = timings.as_mut() {
+            crate::components::ComponentTimings::accumulate(&mut t.components, components);
+        }
+        if tracing {
+            for (stage, ms, calls) in components.map(|c| c.trace_stages()).unwrap_or_default() {
+                events.emit(Event::ComponentTiming {
+                    stage,
+                    chunk: req.chunk,
+                    draw: k,
+                    ms,
+                    calls,
+                });
+            }
+        }
         let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
         let pcm = halves.decoder().decode(&generated.codes)?;
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
@@ -976,6 +993,7 @@ pub fn render_plan_with(
             t.generate_ns += k.generate_ns;
             t.decode_ns += k.decode_ns;
             t.judge_ns += k.judge_ns;
+            crate::components::ComponentTimings::accumulate(&mut t.components, k.components);
         }
         if i == 0 {
             sample_rate = kept.sample_rate;

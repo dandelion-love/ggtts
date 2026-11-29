@@ -248,6 +248,12 @@ pub trait ChunkGenerator {
         }
         self.generate_traced(req, events)
     }
+    /// The frame-level component times this half measured since the last call, and resets them
+    /// ([`crate::components`]). `None` by default: an engine without frame-level components, or one built without
+    /// their timers, reports none rather than zeros. The pipeline takes them before and after each draw's generation.
+    fn take_component_times(&mut self) -> Option<crate::components::ComponentTimings> {
+        None
+    }
 }
 
 /// The decoder half of an engine: codec tokens to PCM ([`Engine::decode`]).

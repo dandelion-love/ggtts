@@ -14,12 +14,12 @@ These intervals overlap and must not be summed or blindly subtracted. GPU work m
 
 ## Named boundaries
 
-Every field below is in the `ggtts-timing/1` report. All are host wall clocks (`std::time::Instant`, monotonic) read by `ggtts-render` itself. "Render start" is the instant after the engine has loaded and the model files have been hashed, immediately before the first chunk is generated.
+Every field below is in the `ggtts-timing/1` report. All are host wall clocks (`std::time::Instant`, monotonic) read by `ggtts-render` itself. "Render start" is the instant after the engine has loaded and the model files have been hashed, before the trace file is opened and its header written, and before the first chunk is generated.
 
 | Field | Starts | Ends | Includes | Excludes | Overlaps |
 | --- | --- | --- | --- | --- | --- |
 | `load_ms` | just before the engine loader runs | when the engine is ready | reading and preparing model files, backend initialisation | model download and cache verification, hashing given model files, argument and input checks | nothing; it ends before render start |
-| `render_ms` | render start | after the last stream write and the codes flush | generation, decoding, judging, redraws, story joins and levelling, every stream write, trace and log emission in that span | loading, artifact writing, instruments | contains every `stages`, `stream`, `trace_sink` and `logging` interval taken during the render |
+| `render_ms` | render start | after the last stream write and the codes flush | generation, decoding, judging, redraws, story joins and levelling, every stream write, and trace events emitted in that span | loading, artifact writing, instruments, the trace's final events and flush, the CLI's own log records | contains every `stages` and `stream.write_ns` interval and the trace sink time for events emitted up to the end of rendering. The trace's final `timing`/`end` events, the trace flush and the CLI's own log records come after it |
 | `stages.generate_ns` | each generation call, summed over every draw of every chunk, kept or discarded | its return | the engine's token generation and any synchronous observer it calls, including trace emission | decoding | inside `render_ms`; overlaps `trace_sink.sink_ns` |
 | `stages.decode_ns` | each decode call | its return | codes to PCM | edge trim, levelling | inside `render_ms` |
 | `stages.judge_ns` | each judge call | its return | the redraw judge | | inside `render_ms`; `null` for a `--text` render, which has no judge |
@@ -27,11 +27,13 @@ Every field below is in the `ggtts-timing/1` report. All are host wall clocks (`
 | `stream.preparation_ns` | | | whole-read levelling before stream writes | the writes themselves | inside `render_ms` |
 | `stream.write_ns` | each call into the configured stream writer | its return | container headers and PCM writes, including header-only and empty calls | playback by any device | inside `render_ms` |
 | `stream.first_audio_ms` | render start | immediately before the first successful write that carries at least one sample | everything before that write | playback latency at an audio device | a point in time, not a cost; `null` when no sample was written |
-| `trace_sink.sink_ns`, `flush_ns` | each trace event's serialisation, then the final flush | | serialisation and file writes | | inside `render_ms`; step events are emitted during generation, so part of it is also inside `generate_ns` |
-| `logging.sink_ns`, `lock_wait_ns`, `records` | each record dispatched to a log subscriber | | subscriber lookup, formatting, writing and destination lock wait | caller preparation of the record, child-process logs | inside whichever interval emitted the record; `lock_wait_ns` overlaps `sink_ns` |
+| `trace_sink.sink_ns`, `flush_ns` | each trace event's serialisation, then the final flush | | serialisation and file writes | | mostly inside `render_ms`; `flush_ns` and the final events are after it; step events are also inside `generate_ns` |
+| `logging.sink_ns`, `lock_wait_ns`, `records` | each record dispatched to a log subscriber | | subscriber lookup, formatting, writing and destination lock wait | caller preparation of the record, child-process logs | process-wide counters from start-up until the report is written: they include records before loading, between loading and render start, and after `render_ms`; `lock_wait_ns` overlaps `sink_ns` |
 | `artifact_write_ns` | after `render_ms` ends | the output file is written | encoding and writing `--out` | | after the render; `null` when no file was written |
 | `instrument_phase_ms` | after the artifact is written | the instrument runner returns | every instrument and its child processes | | after the render; `null` when no instrument ran |
-| `audio_seconds`, `render_rtf` | | | generated audio duration at the output rate; `render_ms` divided by it | | a duration and a ratio, not wall time; `null` when the audio duration is zero |
+| `audio_seconds`, `render_rtf` | | | generated audio duration at the output rate; `render_ms` divided by it | | a duration and a ratio, not wall time; `audio_seconds` is `null` when no sample rate is known (a render with no samples reports 0); `render_rtf` is `null` when the audio duration is zero |
+
+`stream` is `null` when no `--stream` was given, and `trace_sink` is `null` without `--trace`.
 
 Three different quantities appear here and are not interchangeable. **Audio duration** (`audio_seconds`) is how long the result plays. **Wall time** (`load_ms`, `render_ms` and the `_ns` fields) is how long the host took. **Throughput** (`generated_frames_per_second`) is codec frames per second of generation wall time; it is not tokens per second of model compute.
 
@@ -41,7 +43,7 @@ Three different quantities appear here and are not interchangeable. **Audio dura
 
 ## Measuring the overhead
 
-For a repeatable comparison, run `scripts/logging_overhead_probe.py --help`. It warms up, rotates the order of logging and trace settings, records individual timings and ranges, and checks output identity. Supply a fresh scratch directory outside the checkout: it will contain generated audio and potentially text-bearing traces. Compare runs on an otherwise idle machine with the same input, models, seed, thread count and backend, and report the distribution and any fallback or synchronization limits. The probe itself requests timing instrumentation in every mode; it does not measure an entirely uninstrumented build. Its summary gives, per mode, the median, range and every sample of render time, process time, load time, first audio, stream-write time, log records, log-sink time and trace-sink time; a stage a report left out is `null`, never zero.
+For a repeatable comparison, run `scripts/logging_overhead_probe.py --help`. It warms up, rotates the order of logging and trace settings, records individual timings and ranges, and checks output identity. Supply a fresh scratch directory outside the checkout: it will contain generated audio and potentially text-bearing traces. Compare runs on an otherwise idle machine with the same input, models, seed, thread count and backend, and report the distribution and any fallback or synchronization limits. The probe itself requests timing instrumentation in every mode; it does not measure an entirely uninstrumented build. Its summary gives, per mode, the median, range and every sample of render time, process time, load time, first audio, stream-write time, log records, log-sink time and trace-sink time. A value a run's report left out is never counted as zero: the statistics use the runs that have it, `missing` counts the runs that do not, and a value no run has is `null`.
 
 For example, replace the paths with local assets and choose `cpu` or `cuda`:
 
@@ -68,7 +70,7 @@ Whole render, median (minimum–maximum) of three runs, and the median's differe
 | info, trace 1 | 44,228 (40,079–49,404) | +4,535 ms (+11.4%) | 7 | 0.40 ms | 16.9 ms | 2.80 ms |
 | info, trace 2 | 48,676 (41,496–49,400) | +8,983 ms (+22.6%) | 7 | 0.41 ms | 18.3 ms | 2.91 ms |
 
-**What this shows.** The whole-render differences are not logging cost. Every mode's range overlaps the baseline's, and the baseline alone spread by 12 s (33%) across its three runs, because of the other job. The directly timed costs are small. The log subscriber spent at most 0.43 ms per render, about 0.001% of render time. The trace sink spent at most 26 ms at level 2, under 0.07%. The stream writes took 2.6–4.1 ms. These sink timers sit inside `render_ms` (see the table of boundaries), so they bound what logging and tracing can add on this path. `debug` dispatched the same six records as `info` here, because the CPU Qwen path emits no debug-only records.
+**What this shows.** The whole-render differences are not logging cost. Every mode's range overlaps the baseline's, and the baseline alone spread by 12 s (33%) across its three runs, because of the other job. The directly timed costs are small. The log subscriber spent at most 0.43 ms per render, about 0.001% of render time. The trace sink spent at most 26 ms at level 2, under 0.07%. The stream writes took 2.6–4.1 ms. On this path every log record falls outside `render_ms` (inside process time), and the trace cost falls mostly inside it (see the table of boundaries). Together they bound what logging and tracing add to a render's wall time. `debug` dispatched the same six records as `info` here, because the CPU Qwen path emits no debug-only records.
 
 **Identity.** All 15 measured runs produced the same FLAC (`b4986cb07146da257a5688a2e3eb7e17ed35421bca617b0829c771e768144321`) and 190 generated frames. The six traced runs had identical codebook-0 tokens and draw seeds.
 

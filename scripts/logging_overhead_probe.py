@@ -122,7 +122,8 @@ def main():
             numbers = [r[key] for r in runs]
             summary.setdefault(mode, {})[key] = spread(numbers)
         summary[mode]["process_ms"] = spread([row["process_ns"] / 1e6 for row in mode_rows])
-        # Handoff and write costs. A stage the report left out stays null here: never a zero.
+        # Handoff and write costs. A value a report left out is never a zero: it is counted in `missing`, and a
+        # value no run reported is null.
         for name, pick in (("load_ms", lambda r: r["load_ms"]),
                            ("first_audio_ms", lambda r: (r["stream"] or {}).get("first_audio_ms")),
                            ("stream_write_ns", lambda r: (r["stream"] or {}).get("write_ns")),
@@ -130,7 +131,9 @@ def main():
                            ("log_sink_ns", lambda r: r["logging"]["sink_ns"]),
                            ("trace_sink_ns", lambda r: (r["trace_sink"] or {}).get("sink_ns"))):
             values = [pick(r) for r in runs]
-            summary[mode][name] = None if any(v is None for v in values) else spread(values)
+            present = [v for v in values if v is not None]
+            summary[mode][name] = (dict(spread(present), missing=len(values) - len(present))
+                                   if present else None)
         speeds = [r["stages"]["generated_frames_per_second"] for r in runs]
         if any(value is None for value in speeds):
             raise RuntimeError(mode + ": generation throughput is unavailable")

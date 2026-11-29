@@ -187,6 +187,7 @@ fn logging_probe_compares_modes_without_changing_fake_audio() {
     assert!(summary["info_no_trace"]["log_records"]["median"].as_f64().unwrap() > 0.0);
     let sink_samples = summary["info_no_trace"]["log_sink_ns"]["samples"].as_array().unwrap();
     assert_eq!(sink_samples.len(), 3);
+    assert_eq!(summary["info_no_trace"]["log_sink_ns"]["missing"], 0);
     assert!(summary["info_no_trace"]["trace_sink_ns"].is_null());
     assert!(summary["info_trace_1"]["trace_sink_ns"]["median"].is_number());
     assert!(summary["error_no_trace"]["process_ms"]["median"].is_number());

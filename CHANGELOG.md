@@ -11,6 +11,22 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v0.1.0-rc.15 (2026-11-29)
+
+### Changed
+
+- **Android arm64 picks ggml's CPU code for the phone at run time.** ggml now ships as shared libraries with its CPU
+  backend in every Android variant (armv8.0 up to armv9.2), and the engine loads the fastest one the CPU can run when
+  it starts, naming it once in the log (tag `ggtts`). Phones with dot product and int8 matrix instructions run the
+  faster kernels, and every other arm64 phone still runs instead of stopping on an illegal instruction. On a Galaxy
+  Z Fold5 the released 1.7B model went from RTF 5.53 to 3.20, with audio byte-identical to a build fixed to the same
+  instructions. `GGTTS_CPU_VARIANT=<name>` forces a variant and is refused if the CPU cannot run it. An app or AAR now
+  ships `libggml.so`, `libggml-base.so` and the variant libraries beside `libggtts_ffi.so`, about 7 MB in all.
+- **Qwen3-TTS talker weights are repacked for ggml's ARM kernels** on arm64 CPUs with dot product: on the Fold5 about
+  8% faster rendering (RTF 3.11 to 2.87 for the 1.7B) and 0.6 to 1.1 s more load time, with the same memory. The
+  audio differs slightly from an unrepacked render, because the kernels sum in another order. `GGTTS_CPU_REPACK=0`
+  turns it off. Desktop builds are unchanged.
+
 ### Fixed
 
 - Android demo reports an audio-device write failure at the next chunk instead of waiting for the read to finish.

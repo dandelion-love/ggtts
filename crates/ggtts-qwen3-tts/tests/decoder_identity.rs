@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use ggtts_core::engine::EngineError;
-use ggtts_qwen3_tts::codec::Decoder;
+use ggtts_qwen3_tts::codec::{CodecDecoder, Decoder};
 use ggtts_qwen3_tts::cpu::Device;
 use ggtts_qwen3_tts::fixtures::{recorded_threads, Golden};
 use sha2::{Digest, Sha256};
@@ -53,7 +53,8 @@ fn check(label: &str, load: impl FnOnce(&Path, i32, Device) -> Result<Decoder, E
     assert!(!goldens.is_empty());
     let threads = recorded_threads(&goldens).unwrap();
     let codec_sha = sha256_file(&codec);
-    let mut dec = load(&codec, threads, device()).unwrap();
+    // Through the decoder interface the engine decodes with (#608), so a plant is seen on that route.
+    let mut dec: Box<dyn CodecDecoder> = Box::new(load(&codec, threads, device()).unwrap());
     let mut differ = Vec::new();
     for gold in &goldens {
         assert_eq!(

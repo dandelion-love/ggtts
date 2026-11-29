@@ -7,6 +7,9 @@
 //! * the stop-probability trace (`Voice::trace`) leaves every token and every decoded sample as it was;
 //! * the planted `FrameHookDraw` (a hook that draws once from the sampler's stream) turns the first check red, and
 //!   is quiet without a hook, so the check is shown to see what it claims to.
+//! * the frame-level interfaces (#608): the talker step and the code predictor replaced by wrappers that delegate to
+//!   the defaults leave every token as it was and are each called once per frame, so the loop runs through them; a
+//!   predictor that draws once more from the shared stream turns the check red.
 //!
 //! Both files are checked against `fixtures/tiny/SOURCE` by sha256 first: a different file fails, never passes.
 //! `scripts/tiny_fixture.sh` fetches the published files, cuts the fixture and prints the two variables:
@@ -174,6 +177,115 @@ fn a_quiet_hook_changes_no_token_and_a_drawing_hook_is_red_on_the_tiny_model() {
         }
     }
     assert!(failures.is_empty(), "the no-change check failed on {failures:?}");
+}
+
+// ── the frame-level interfaces (#608) ──
+
+#[cfg(feature = "plant")]
+mod components {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use ggtts_core::cancel::CancelSignal;
+    use ggtts_core::engine::EngineError;
+    use ggtts_qwen3_tts::talker::{
+        CodePredictor, GraphCodePredictor, GraphTalkerStep, Philox, Sampling, TalkerModel, TalkerOutput, TalkerStep,
+    };
+
+    /// Today's talker step, counted.
+    pub struct CountedStep(pub Rc<Cell<usize>>);
+
+    impl TalkerStep for CountedStep {
+        fn step(
+            &mut self,
+            model: &mut TalkerModel,
+            codes: &[i32],
+            overlay: &[f32],
+            n_past: i64,
+            steer: &[(usize, Vec<f32>)],
+            layer_indices: &[usize],
+        ) -> Result<TalkerOutput, EngineError> {
+            self.0.set(self.0.get() + 1);
+            GraphTalkerStep.step(model, codes, overlay, n_past, steer, layer_indices)
+        }
+    }
+
+    /// Today's code predictor, counted; with `extra_draw`, it draws once more from the shared stream after each
+    /// frame, so every later token moves.
+    pub struct CountedPredictor {
+        pub calls: Rc<Cell<usize>>,
+        pub extra_draw: bool,
+    }
+
+    impl CodePredictor for CountedPredictor {
+        fn predict(
+            &mut self,
+            model: &mut TalkerModel,
+            hidden: &[f32],
+            cb0: i32,
+            sampling: Sampling,
+            rng: &mut Philox,
+            cancel: Option<&CancelSignal>,
+        ) -> Result<Option<Vec<i32>>, EngineError> {
+            self.calls.set(self.calls.get() + 1);
+            let out = GraphCodePredictor.predict(model, hidden, cb0, sampling, rng, cancel);
+            if self.extra_draw {
+                rng.next_uniform();
+            }
+            out
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "plant")]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn the_frame_components_run_through_their_interfaces_and_a_drawing_predictor_is_red_on_the_tiny_model() {
+    use components::{CountedPredictor, CountedStep};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let path = talker_path();
+    let mut talker = Talker::load(&path, 4).unwrap();
+    let mut failures = Vec::new();
+    for (name, text) in texts() {
+        let (bare, _) = run(&mut talker, &text, false);
+        let steps = Rc::new(Cell::new(0));
+        let predictions = Rc::new(Cell::new(0));
+        talker.set_talker_step(Box::new(CountedStep(steps.clone())));
+        talker.set_code_predictor(Box::new(CountedPredictor {
+            calls: predictions.clone(),
+            extra_draw: false,
+        }));
+        let (wrapped, _) = run(&mut talker, &text, false);
+        let frames = wrapped.len() / 16;
+        let (predicted, stepped) = (predictions.get(), steps.get());
+        // A frame is predicted after its codebook 0, and stepped unless it is the last before the cap; a thinking
+        // frame is predicted and stepped but not returned.
+        let routed = predicted >= frames && frames > 0 && stepped + 1 >= predicted && stepped <= predicted;
+        talker.set_code_predictor(Box::new(CountedPredictor {
+            calls: Rc::new(Cell::new(0)),
+            extra_draw: true,
+        }));
+        let (drawing, _) = run(&mut talker, &text, false);
+        let red = drawing != bare;
+        talker.set_talker_step(Box::new(ggtts_qwen3_tts::talker::GraphTalkerStep));
+        talker.set_code_predictor(Box::new(ggtts_qwen3_tts::talker::GraphCodePredictor));
+        let (restored, _) = run(&mut talker, &text, false);
+        println!(
+            "{name:<14} {frames} frames: wrapped {}, {} predictions and {} steps; drawing predictor {}; defaults \
+             restored {}",
+            if wrapped == bare { "identical" } else { "DIFFERS" },
+            predicted,
+            stepped,
+            if red { "red" } else { "NOT SEEN" },
+            if restored == bare { "identical" } else { "DIFFERS" },
+        );
+        if !(wrapped == bare && routed && red && restored == bare) {
+            failures.push(name);
+        }
+    }
+    assert!(failures.is_empty(), "the frame-component check failed on {failures:?}");
 }
 
 // ── the default speaker (#400) ──

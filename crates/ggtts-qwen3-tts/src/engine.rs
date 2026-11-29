@@ -14,9 +14,8 @@ use ggtts_core::profile::Profile;
 use ggtts_core::steer::Steering;
 use ggtts_core::trace::{Event, Events, NullEvents};
 
-use crate::codec::Decoder;
+use crate::codec::{CodecDecoder, Decoder};
 use crate::cpu::Device;
-use crate::stream::IncrementalDecoder;
 use crate::talker::{language_id, Sampling, Talker};
 use crate::PROFILE;
 
@@ -55,7 +54,8 @@ impl Default for Voice {
 pub struct Qwen3Tts {
     info: EngineInfo,
     talker: Talker,
-    decoder: Decoder,
+    /// The codec decoder, batch and streamed, behind its interface; today's is [`Decoder`].
+    decoder: Box<dyn CodecDecoder>,
     voice: Voice,
     language_id: i32,
     trace: Option<StopTrace<BufWriter<File>>>,
@@ -140,7 +140,7 @@ impl Qwen3Tts {
                 parity: if voice.device.is_cuda() { "unmeasured" } else { "exact" }.into(),
             },
             talker,
-            decoder: Decoder::load_on(codec, threads, voice.device)?,
+            decoder: Box::new(Decoder::load_on(codec, threads, voice.device)?),
             voice,
             language_id,
             trace,
@@ -240,7 +240,8 @@ impl Qwen3Tts {
         &mut self.talker
     }
 
-    /// Render one request with frame-level streaming: the talker hands each frame to an [`IncrementalDecoder`]
+    /// Render one request with frame-level streaming: the talker hands each frame to the decoder's frame decoder ([`CodecDecoder::stream`]; today's is
+    /// [`IncrementalDecoder`](crate::stream::IncrementalDecoder))
     /// as it is generated, and `sink` gets each batch of ready samples with the number of frames generated so far.
     /// `every` and `hold` are the decoder's (see [`crate::stream`]): at `hold = 32` the concatenated samples were
     /// measured bit-identical to [`decode`](Engine::decode) of the same codes on CPU. Returns the codes, as
@@ -262,7 +263,7 @@ impl Qwen3Tts {
         } = self;
         let mut hooks = Hooks::new();
         let wants = wants_of(&hooks, trace.is_some());
-        let mut inc = IncrementalDecoder::new(decoder, every, hold);
+        let mut inc = decoder.stream(every, hold);
         let mut failed: Option<EngineError> = None;
         let mut frames = 0usize;
         let mut hook = |codes: &[i32]| {
@@ -468,7 +469,7 @@ impl Engine for Qwen3Tts {
         if codes.frames.is_empty() {
             return Ok(Pcm {
                 samples: Vec::new(),
-                sample_rate: self.decoder.config.sample_rate as u32,
+                sample_rate: self.decoder.config().sample_rate as u32,
             });
         }
         let c: Vec<i32> = codes.frames.iter().map(|&x| i32::from(x)).collect();

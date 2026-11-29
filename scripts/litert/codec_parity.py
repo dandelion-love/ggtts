@@ -34,24 +34,37 @@ CODEBOOKS = 16
 
 
 class Graph:
-    def __init__(self, path, threads):
+    """One fixed-T graph: a .tflite file, or one signature of a file (`FILE#SIGNATURE`, as codec_export_shared.py
+    writes them)."""
+
+    def __init__(self, spec, threads):
         from ai_edge_litert.interpreter import Interpreter
 
-        self.path = path
+        path, _, sig = spec.partition("#")
+        self.path = spec
         self.it = Interpreter(model_path=path, num_threads=threads)
-        self.it.allocate_tensors()
-        self.inp = self.it.get_input_details()[0]
-        self.out = self.it.get_output_details()[0]
-        self.frames = int(self.inp["shape"][-1])
+        if sig:
+            self.runner = self.it.get_signature_runner(sig)
+            (self.in_name, d), = self.runner.get_input_details().items()
+        else:
+            self.runner = None
+            self.it.allocate_tensors()
+            d = self.it.get_input_details()[0]
+            self.inp, self.out = d, self.it.get_output_details()[0]
+        self.frames = int(d["shape"][-1])
 
     def decode(self, codes):
         """codes [frames <= T, 16] -> the chunk's samples."""
         n = len(codes)
         buf = np.zeros((1, CODEBOOKS, self.frames), np.int32)
         buf[0, :, :n] = codes.T
-        self.it.set_tensor(self.inp["index"], buf)
-        self.it.invoke()
-        return self.it.get_tensor(self.out["index"]).reshape(-1)[: n * UPSAMPLE].astype(np.float32)
+        if self.runner is not None:
+            out = next(iter(self.runner(**{self.in_name: buf}).values()))
+        else:
+            self.it.set_tensor(self.inp["index"], buf)
+            self.it.invoke()
+            out = self.it.get_tensor(self.out["index"])
+        return out.reshape(-1)[: n * UPSAMPLE].astype(np.float32)
 
 
 def smallest(graphs, frames):
@@ -95,7 +108,8 @@ def read_codes(path):
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("codes", nargs="*")
-    p.add_argument("--tflite", action="append", required=True, help="an exported graph; repeat for each size")
+    p.add_argument("--tflite", action="append", required=True,
+                   help="an exported graph, or FILE#SIGNATURE; repeat for each size")
     p.add_argument("--codec", required=True, help="the codec GGUF the ggml decoder reads")
     p.add_argument("--decode", required=True, help="the ggtts-qwen3-tts decode example binary")
     p.add_argument("--frames", type=int, default=120, help="random codes' length when no CODES are given")

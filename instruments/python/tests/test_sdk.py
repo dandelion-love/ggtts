@@ -100,7 +100,7 @@ class Events(unittest.TestCase):
         with Workdir() as w:
             t = read_trace(synthetic(w).trace)
             self.assertTrue(t.complete)
-            self.assertEqual(t.header["format"], "ggtts-trace/2")
+            self.assertEqual(t.header["format"], "ggtts-trace/3")
             self.assertEqual(len(t.draws()), 2)
 
     def test_what_is_not_a_trace_is_refused(self):

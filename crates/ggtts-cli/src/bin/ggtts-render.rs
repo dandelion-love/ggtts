@@ -1360,7 +1360,7 @@ fn render_with_models(
         let audio_seconds = (rate > 0).then(|| samples.len() as f64 / f64::from(rate));
         let report = with_reported(serde_json::json!({
             "models": model_files,
-            "format": "ggtts-timing/2", "components": components, "engine": engine_info.family, "backend": engine_info.backend,
+            "format": "ggtts-timing/2", "components": components, "scheduler": record["scheduler"].clone(), "engine": engine_info.family, "backend": engine_info.backend,
             "parity": engine_info.parity, "load_ms": load_ms as u64, "render_ms": render_ms as u64,
             "audio_seconds": audio_seconds, "frames_generated": frames_generated, "stages": stage,
             "render_rtf": audio_seconds.filter(|s| *s > 0.0).map(|s| render_ms as f64 / 1000.0 / s),

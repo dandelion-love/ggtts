@@ -71,6 +71,11 @@ fn json_logs_are_consistent_and_do_not_contaminate_audio_stdout() {
         .as_object()
         .expect("ggtts-timing/2 carries components");
     assert_eq!(components.len(), 6);
+    assert_eq!(
+        timings["scheduler"],
+        serde_json::json!({"name": "sequential", "identity": "exact"}),
+        "the timing report names the scheduler that ran"
+    );
     assert!(components.values().all(|v| v.is_null()), "{components:?}");
     assert_eq!(timings["trace_sink"]["level"], 2);
     assert!(timings["stages"]["generated_frames_per_second"].as_f64().unwrap() > 0.0);

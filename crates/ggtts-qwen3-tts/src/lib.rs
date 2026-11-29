@@ -27,6 +27,7 @@ pub mod native_logging;
 pub mod stream;
 #[cfg(feature = "ggml")]
 pub mod talker;
+pub mod timers;
 pub mod tokenizer;
 
 /// `story-v1/qwen3-tts`: the story path's numbers for Qwen3-TTS (render spec sections 1 to 7).

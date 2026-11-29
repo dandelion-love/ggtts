@@ -182,7 +182,7 @@ fn a_fold_that_does_not_read_is_refused() {
 /// The trace schema allows every verdict a judge can give, so a trace of a text-judged render validates.
 #[test]
 fn the_trace_schema_allows_every_verdict() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-trace-2.schema.json");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-trace-3.schema.json");
     let text = std::fs::read_to_string(path).unwrap();
     for v in [
         Verdict::Runaway,

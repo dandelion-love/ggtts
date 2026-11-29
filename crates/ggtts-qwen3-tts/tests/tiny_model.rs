@@ -235,6 +235,106 @@ mod components {
             out
         }
     }
+
+    /// Another code predictor, slowed by a fixed sleep per call: the planted delay of the timers' check.
+    /// `observed` sums each call's own wall time, sleep included, as the predictor itself saw it.
+    pub struct SleepyPredictor {
+        pub inner: Box<dyn CodePredictor>,
+        pub sleep: std::time::Duration,
+        pub observed: Rc<Cell<u128>>,
+    }
+
+    impl CodePredictor for SleepyPredictor {
+        fn predict(
+            &mut self,
+            model: &mut TalkerModel,
+            hidden: &[f32],
+            cb0: i32,
+            sampling: Sampling,
+            rng: &mut Philox,
+            cancel: Option<&CancelSignal>,
+        ) -> Result<Option<Vec<i32>>, EngineError> {
+            let start = std::time::Instant::now();
+            std::thread::sleep(self.sleep);
+            let out = self.inner.predict(model, hidden, cb0, sampling, rng, cancel);
+            self.observed.set(self.observed.get() + start.elapsed().as_nanos());
+            out
+        }
+    }
+}
+
+/// #610 AC3: a planted sleep of `N` ms per code-predictor call is charged to the code predictor and to nothing else.
+///
+/// * The predictor's time is at least what the slowed predictor measured of its own calls, which is at least `N`
+///   ms per call: the timer encloses the whole call. Comparing against a separate unslowed run instead would race
+///   the predictor's own compute, whose run-to-run spread on a shared CPU was measured larger than a 5 ms plant.
+/// * The talker's prefill and steps, and the default predictor's prefill, each move by less than half the planted
+///   total against the unslowed run.
+/// * The codes are unchanged, so the sleep is the only difference.
+#[test]
+#[cfg(all(feature = "plant", not(feature = "untimed")))]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn a_planted_predictor_delay_is_charged_to_the_code_predictor_on_the_tiny_model() {
+    use components::SleepyPredictor;
+
+    const SLEEP_MS: u64 = 20;
+    let path = talker_path();
+    let mut talker = Talker::load(&path, 4).unwrap();
+    let mut failures = Vec::new();
+    for (name, text) in texts() {
+        talker.take_component_times();
+        let (bare, _) = run(&mut talker, &text, false);
+        let before = talker.take_component_times().expect("a timed build reports times");
+        let inner = talker.set_code_predictor(Box::new(ggtts_qwen3_tts::talker::GraphCodePredictor));
+        let observed = std::rc::Rc::new(std::cell::Cell::new(0u128));
+        talker.set_code_predictor(Box::new(SleepyPredictor {
+            inner,
+            sleep: std::time::Duration::from_millis(SLEEP_MS),
+            observed: observed.clone(),
+        }));
+        let (slept, _) = run(&mut talker, &text, false);
+        let after = talker.take_component_times().expect("a timed build reports times");
+        talker.set_code_predictor(Box::new(ggtts_qwen3_tts::talker::GraphCodePredictor));
+        let calls = after.code_predictor_calls;
+        let planted = u128::from(SLEEP_MS) * 1_000_000 * u128::from(calls);
+        let bound = planted / 2;
+        let moved = |a: u128, b: u128| a.abs_diff(b);
+        let charged = observed.get() >= planted && after.code_predictor_ns >= observed.get();
+        let others = [
+            (
+                "talker_prefill",
+                moved(after.talker_prefill_ns, before.talker_prefill_ns),
+            ),
+            ("talker_step", moved(after.talker_step_ns, before.talker_step_ns)),
+            (
+                "code_predictor_prefill",
+                moved(
+                    after.code_predictor_prefill_ns.unwrap_or(u128::MAX),
+                    before.code_predictor_prefill_ns.unwrap_or(0),
+                ),
+            ),
+        ];
+        let spilled: Vec<_> = others.iter().filter(|(_, d)| *d >= bound).map(|(n, _)| *n).collect();
+        println!(
+            "{name:<14} {calls} predictor calls, {SLEEP_MS} ms planted each ({} ms): code_predictor {} -> {} ms; \
+             talker_step {} -> {} ms; talker_prefill {} -> {} ms; codes {}",
+            planted / 1_000_000,
+            before.code_predictor_ns / 1_000_000,
+            after.code_predictor_ns / 1_000_000,
+            before.talker_step_ns / 1_000_000,
+            after.talker_step_ns / 1_000_000,
+            before.talker_prefill_ns / 1_000_000,
+            after.talker_prefill_ns / 1_000_000,
+            if slept == bare { "identical" } else { "DIFFER" },
+        );
+        if !(calls > 0 && charged && spilled.is_empty() && slept == bare) {
+            failures.push((name, spilled));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "the planted delay was not charged to the code predictor alone: {failures:?}"
+    );
 }
 
 #[test]

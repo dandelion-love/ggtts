@@ -411,6 +411,20 @@ impl ChunkGenerator for QwenGenerator {
         "qwen3-tts"
     }
 
+    /// The talker's component timers ([`crate::timers`]), as the core reports them; `None` in an `untimed` build.
+    fn take_component_times(&mut self) -> Option<ggtts_core::components::ComponentTimings> {
+        self.talker
+            .take_component_times()
+            .map(|t| ggtts_core::components::ComponentTimings {
+                talker_prefill_ns: Some(t.talker_prefill_ns),
+                talker_step_ns: Some(t.talker_step_ns),
+                talker_steps: Some(t.talker_steps),
+                code_predictor_ns: Some(t.code_predictor_ns),
+                code_predictor_calls: Some(t.code_predictor_calls),
+                code_predictor_prefill_ns: t.code_predictor_prefill_ns,
+            })
+    }
+
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.generate_hooked(req, &mut NullEvents, &mut Hooks::new())
     }

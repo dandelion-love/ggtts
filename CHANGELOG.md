@@ -21,6 +21,16 @@ that a merge places under a released heading is caught.
   capability statement lists the schedulers an engine runs (`schedulers`). Every front end carries it: `ggtts-render`,
   `ggtts-book`, and the C, Python and Kotlin bindings through their options documents.
 
+### Changed
+
+- **The timing report is `ggtts-timing/2` and the trace is `ggtts-trace/3`.** Both add the Qwen3-TTS frame-level
+  component times: the talker prefill, each talker step, each code-predictor call and the predictor's prefill, each
+  with its call count. The report's `components` fields are `null` on an engine without the component, and the report
+  names the scheduler that ran (`scheduler`), as the provenance record does. The trace
+  adds one `timing` line per measured component per draw, with `calls`. Readers accept `ggtts-timing/1` and
+  `ggtts-trace/2`; `ggtts-trace/1` is no longer read, as `/2` announced. A reader that accepts only `/2` traces
+  or `/1` timing reports must be updated.
+
 ### Fixed
 
 - **Windows builds compile ggml optimized again.** The Windows archives through v0.1.0-rc.15 built ggml with no

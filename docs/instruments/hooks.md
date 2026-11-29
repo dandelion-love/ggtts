@@ -1,8 +1,8 @@
 # Instrument hooks
 
 This page lists every point where an instrument can observe a render, what each point carries, when it fires, and
-what guarantees an instrument can rely on. The event stream that carries them is `ggtts-trace/2`, and its JSON
-schema is [`schemas/ggtts-trace-2.schema.json`](../../schemas/ggtts-trace-2.schema.json). Readers also accept v1.
+what guarantees an instrument can rely on. The event stream that carries them is `ggtts-trace/3`, and its JSON
+schema is [`schemas/ggtts-trace-3.schema.json`](../../schemas/ggtts-trace-3.schema.json). Readers also accept v2.
 
 A hook is **available** when an engine emits it today, and **planned** when this page fixes its place and shape
 but no code emits it yet. An instrument must not depend on a planned hook.
@@ -11,7 +11,7 @@ but no code emits it yet. An instrument must not depend on a planned hook.
 
 | Tier | Language | Where it runs | What it sees | Guarantee |
 |---|---|---|---|---|
-| **Event instrument** | Any | Out of process | The `ggtts-trace/2` stream, live (a pipe) or replayed (a file), plus the run's artifacts (the rendered FLAC) | It cannot change the render's tokens or audio: it never shares the engine's memory, sampler or thread. A crash or bad output is its own failure. A live reader that falls behind can block the engine's writes until the runner (#30) bounds each instrument's buffer; see Timing and order. |
+| **Event instrument** | Any | Out of process | The `ggtts-trace/3` stream, live (a pipe) or replayed (a file), plus the run's artifacts (the rendered FLAC) | It cannot change the render's tokens or audio: it never shares the engine's memory, sampler or thread. A crash or bad output is its own failure. A live reader that falls behind can block the engine's writes until the runner (#30) bounds each instrument's buffer; see Timing and order. |
 | **Tensor hook** | Rust | In process, behind a cargo feature | Values an event cannot carry cheaply: the talker's logits, chunk audio before trimming | Read-only by convention (shared references to values the engine already computed, no draw from the sampler's random stream), enforced by the identity check, not by the type system. It has no timeout or crash boundary: its failure is the render's. It is compiled only with its feature, so a default build has no tensor hook at all. |
 
 Python never runs inside the decode loop. Anything that needs a value per frame and can be computed from what the
@@ -107,8 +107,8 @@ its backend, build and seed.
 
 ## The stream's version, and the compatibility rule
 
-The header's `format` is the stream's version, `ggtts-trace/2` today. The schema is
-[`schemas/ggtts-trace-2.schema.json`](../../schemas/ggtts-trace-2.schema.json); every line of every trace validates
+The header's `format` is the stream's version, `ggtts-trace/3` today. The schema is
+[`schemas/ggtts-trace-3.schema.json`](../../schemas/ggtts-trace-3.schema.json); every line of every trace validates
 against it, and a test checks that on every recorded fake-engine render (`crates/ggtts-core/tests/trace_schema.rs`).
 
 - **Adding a field or an event is a new version.** The schema refuses fields and events it does not name, so one
@@ -118,9 +118,12 @@ against it, and a test checks that on every recorded fake-engine render (`crates
   `ggtts-trace/2` instead, each with its schema entry in the same change: `models`, `instruction` and `steer` (a
   steered render's file sha256, layers and scale, [steering](../steering.md)). A trace without them is still valid,
   and an unsteered trace is unchanged.
+  `ggtts-trace/3` added the frame-level component stages to `timing` (`talker_prefill`, `talker_step`,
+  `code_predictor`, `code_predictor_prefill`), each with `calls`, so a per-frame figure is `ms` over `calls`
+  ([timing and logging](../timing-and-logging.md)). An engine without a component emits no line for it.
 - **Readers accept the current version and the one before it.** `trace::READS` lists the formats `trace::parse`
-  accepts. `READS` is `["ggtts-trace/2", "ggtts-trace/1"]`, and
-  `ggtts-trace/1` is dropped only at `/3`. A test holds `READS` to that shape.
+  accepts. `READS` is `["ggtts-trace/3", "ggtts-trace/2"]`: `ggtts-trace/1` was dropped at `/3`, as `/2`
+  said it would be. A test holds `READS` to that shape, and another reads a `/2` document.
 - Writers write only the current version.
 
 The kept draws' full codes (all 16 codebooks on Qwen3-TTS), for any render and without tracing, are written by

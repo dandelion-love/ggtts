@@ -100,17 +100,18 @@ class Events(unittest.TestCase):
         with Workdir() as w:
             t = read_trace(synthetic(w).trace)
             self.assertTrue(t.complete)
-            self.assertEqual(t.header["format"], "ggtts-trace/1")
+            self.assertEqual(t.header["format"], "ggtts-trace/3")
             self.assertEqual(len(t.draws()), 2)
 
     def test_what_is_not_a_trace_is_refused(self):
         bad = {
             "no header": ['{"ev":"step","t_ms":0}'],
-            "the next format": ['{"ev":"trace","format":"ggtts-trace/3","t_ms":0}'],
-            "no t_ms": ['{"ev":"trace","format":"ggtts-trace/1"}'],
-            "not JSON": ['{"ev":"trace","format":"ggtts-trace/1","t_ms":0}', "{not json"],
-            "a second header": ['{"ev":"trace","format":"ggtts-trace/1","t_ms":0}',
-                                '{"ev":"trace","format":"ggtts-trace/1","t_ms":1}'],
+            "the next format": ['{"ev":"trace","format":"ggtts-trace/4","t_ms":0}'],
+            "a format no longer read": ['{"ev":"trace","format":"ggtts-trace/1","t_ms":0}'],
+            "no t_ms": ['{"ev":"trace","format":"ggtts-trace/2"}'],
+            "not JSON": ['{"ev":"trace","format":"ggtts-trace/2","t_ms":0}', "{not json"],
+            "a second header": ['{"ev":"trace","format":"ggtts-trace/2","t_ms":0}',
+                                '{"ev":"trace","format":"ggtts-trace/2","t_ms":1}'],
             "empty": [],
         }
         for name, lines in bad.items():

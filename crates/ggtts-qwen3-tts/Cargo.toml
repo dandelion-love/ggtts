@@ -21,6 +21,9 @@ bindgen = ["ggml", "ggtts-ggml-sys/bindgen"]
 # that each check can fail, and the core's planted render variant (`ggtts_core::variants::planted`), which the tiny
 # model selects as data. A build without it has no way to plant one.
 plant = ["ggml", "ggtts-core/plant"]
+# Measurement control: compiles out the per-component timers (`timers`), so a render with them can be compared with
+# one without. Every other build carries them.
+untimed = []
 
 [dependencies]
 ggtts-core.workspace = true

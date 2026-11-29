@@ -50,7 +50,7 @@ def write_lines(path, lines):
 def synthetic(directory):
     """A two-chunk render: a trace shaped like the fake engine's, and its audio with one join gap."""
     rate = 24000
-    lines = [{"ev": "trace", "format": "ggtts-trace/1", "ggtts": "0.0.1", "ggml": "af97976", "engine": "fake",
+    lines = [{"ev": "trace", "format": "ggtts-trace/3", "ggtts": "0.0.1", "ggml": "af97976", "engine": "fake",
               "backend": "cpu", "parity": "exact", "protocol": "story-v1", "flags": {}, "trace_level": 1, "t_ms": 0}]
     audio, t = [], 1
     for chunk, n in enumerate((30, 40)):

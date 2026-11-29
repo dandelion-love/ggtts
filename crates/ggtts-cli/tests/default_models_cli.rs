@@ -164,7 +164,7 @@ fn the_timing_report_records_every_model_file_and_the_schema_holds_it() {
         "the given file's own hash"
     );
 
-    let schema = json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-timing-1.schema.json"));
+    let schema = json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-timing-2.schema.json"));
     let validator = jsonschema::validator_for(&schema).expect("the published timing schema compiles");
     let cached = {
         let mut v = given.clone();
@@ -292,14 +292,14 @@ fn every_report_a_render_writes_carries_its_model_files() {
     assert!(run_log.contains(&format!("sha256 {sha} (path)")), "{run_log}");
 
     let checks = [
-        ("timing", schema("ggtts-timing-1.schema.json", None), timing),
+        ("timing", schema("ggtts-timing-2.schema.json", None), timing),
         ("duration", schema("ggtts-duration-1.schema.json", None), duration),
         (
             "report.json",
             schema("ggtts-report-2.schema.json", Some("report")),
             merged,
         ),
-        ("trace header", schema("ggtts-trace-2.schema.json", None), header),
+        ("trace header", schema("ggtts-trace-3.schema.json", None), header),
     ];
     for (what, validator, doc) in &checks {
         let errors: Vec<String> = validator.iter_errors(doc).map(|e| e.to_string()).collect();

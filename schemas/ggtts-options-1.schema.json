@@ -483,7 +483,7 @@
           "x-ggtts-phase": "render"
         },
         "trace": {
-          "description": "Where the trace (ggtts-trace/2 JSON lines) goes.",
+          "description": "Where the trace (ggtts-trace/3 JSON lines) goes.",
           "minLength": 1,
           "type": "string",
           "x-ggtts-flags": [

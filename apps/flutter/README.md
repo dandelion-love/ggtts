@@ -8,7 +8,7 @@ options table carries. This is the spike that decides the stack for the cross-pl
 
 ## Build
 
-Flutter stable (tested with 3.50.0) and the toolchains below. The native library is built first and is never
+Flutter stable (tested with 3.50.0; the Windows build with 3.50.1) and the toolchains below. The native library is built first and is never
 committed (`.gitignore`).
 
 Linux x86_64 and Android arm64-v8a plus x86_64 use a single command each from the repository root:
@@ -38,6 +38,28 @@ CUDA build uses `GGML_CUDA_ARCH` (default 86); a build is not evidence of workin
 existing native build directory.
 If MSBuild reports a path-length or FTK1011 error, build from a short checkout path; the native build was verified
 from a short drive mapping after a longer checkout failed.
+
+**Windows setup without administrator rights** (verified 2026-11-29 on Windows 11):
+
+- **Flutter:** unzip the official stable SDK into the user profile (for example `%USERPROFILE%lutter`) and add its
+  `bin` folder to the *user* `PATH`. The zip comes from `storage.googleapis.com/flutter_infra_release`, and its
+  sha256 is listed in `releases/releases_windows.json`.
+  - `flutter doctor` then passes for Windows desktop with Visual Studio 2022 Community 17.7 (Desktop development with
+    C++).
+  - It flags the Android toolchain (`cmdline-tools`, licences), which matters only for building Android from
+    Windows.
+- **Rust:** install with `winget install Rustlang.Rustup`. The pinned toolchain installs itself on the first `cargo`
+  run.
+- **libclang:** install with `winget install LLVM.LLVM`, then set `LIBCLANG_PATH=C:\Program Files\LLVMin`.
+
+Two pitfalls when scripting a build or a test run:
+
+- **Redirecting the build script's output fails the build.** cargo writes its progress to stderr, and the script's
+  `$ErrorActionPreference = 'Stop'` turns that into a failure. Run it in its own process instead:
+  `powershell -NoProfile -File apps/flutter/tool/build_windows.ps1 > build.log 2>&1`.
+- **Do not start the app from the Microsoft Store build of Python.** Processes it starts see a virtualized
+  `%LOCALAPPDATA%`, so the app looks for its model cache in the wrong place and reports the cached model as missing.
+  Start the app from PowerShell or cmd, and use Python only for the diagnostics requests.
 Initialize the repository's ggml submodule before building on any platform. Hosted Flutter packaging is opt-in via
 `GGTTS_FLUTTER_CI=enabled`; local builds are the evidence while hosted minutes are unavailable.
 

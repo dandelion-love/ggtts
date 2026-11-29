@@ -32,7 +32,7 @@
 //! the file's sha256, the layers and the scale.
 //! `--engine auto` (the default) picks the engine from the model's `general.architecture`. `--text` renders one
 //! request at one seed (default 20260905). `--story` reads a story file (title line, then one paragraph per line)
-//! and renders it on the core's story path. On both, `--trace` writes a complete ggtts-trace/2 event stream;
+//! and renders it on the core's story path. On both, `--trace` writes a complete ggtts-trace/3 event stream;
 //! tracing is read-only, so the FLAC is the same with or without it. Engines need the `ggml` feature (and
 //! `--device cuda` the `cuda` feature); without it only `--version` and the fake engine work.
 //!
@@ -1342,6 +1342,8 @@ fn render_with_models(
             "judge_ns": a.render.story.as_ref().map(|_| t.judge_ns as u64),
             "generated_frames_per_second": (t.generate_ns > 0).then(|| frames_generated as f64 * 1e9 / t.generate_ns as f64)
         }));
+        let components =
+            ggtts_core::components::ComponentTimings::report(stage_times.as_ref().and_then(|t| t.components.as_ref()));
         let trace = trace_stats.map(|(level, s): (u8, ggtts_core::trace::TraceSinkStats)| {
             serde_json::json!({
                 "level": level, "events": s.events_written, "sink_ns": s.sink_ns as u64, "flush_ns": s.flush_ns as u64
@@ -1358,7 +1360,7 @@ fn render_with_models(
         let audio_seconds = (rate > 0).then(|| samples.len() as f64 / f64::from(rate));
         let report = with_reported(serde_json::json!({
             "models": model_files,
-            "format": "ggtts-timing/1", "engine": engine_info.family, "backend": engine_info.backend,
+            "format": "ggtts-timing/2", "components": components, "scheduler": record["scheduler"].clone(), "engine": engine_info.family, "backend": engine_info.backend,
             "parity": engine_info.parity, "load_ms": load_ms as u64, "render_ms": render_ms as u64,
             "audio_seconds": audio_seconds, "frames_generated": frames_generated, "stages": stage,
             "render_rtf": audio_seconds.filter(|s| *s > 0.0).map(|s| render_ms as f64 / 1000.0 / s),
@@ -2938,7 +2940,7 @@ mod tests {
             assert!(!seen.is_empty(), "{tag}: no request");
             assert!(seen.iter().all(|r| *r == expect), "{tag}: {seen:?}");
             for (report, schema_name) in [
-                ("timing.json", "ggtts-timing-1.schema.json"),
+                ("timing.json", "ggtts-timing-2.schema.json"),
                 ("duration.json", "ggtts-duration-1.schema.json"),
             ] {
                 let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(report)).unwrap()).unwrap();
@@ -2950,7 +2952,7 @@ mod tests {
                 assert!(errors.is_empty(), "{tag} {report}: {errors:?}");
             }
             let trace = std::fs::read_to_string(dir.join("trace.jsonl")).unwrap();
-            let v = schema("ggtts-trace-2.schema.json");
+            let v = schema("ggtts-trace-3.schema.json");
             for (i, line) in trace.lines().enumerate() {
                 let doc: serde_json::Value = serde_json::from_str(line).unwrap();
                 if i == 0 {
@@ -3166,7 +3168,7 @@ mod text_path {
     }
 
     /// #294 AC1: `--text --trace F` writes the pipeline event stream on every engine: the header, `chunk_begin`, the
-    /// engine's `step`s where it emits them, `chunk_end` and `end`, each line valid against ggtts-trace/2.
+    /// engine's `step`s where it emits them, `chunk_end` and `end`, each line valid against ggtts-trace/3.
     #[test]
     fn text_writes_the_pipeline_trace_on_every_engine() {
         let dir = std::env::temp_dir().join(format!("ggtts-render-text-trace-{}", std::process::id()));
@@ -3174,7 +3176,7 @@ mod text_path {
         std::fs::create_dir_all(&dir).unwrap();
         let schema: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-trace-2.schema.json"),
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-trace-3.schema.json"),
             )
             .unwrap(),
         )

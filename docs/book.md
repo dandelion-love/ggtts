@@ -243,7 +243,7 @@ take that is set only in the environment (`GGTTS_LOG_LEVEL`, for example) is amb
 The instruction and the steering reach every chunk's request, as they reach a story's. An engine that cannot take
 one refuses the request (the fake engine and Kitten-TTS 2 refuse steering, the fake engine an instruction), so the
 render stops at the first chunk with the engine's reason and no chunk file is written. A steering file that does not
-read is refused before the engine is loaded. `--trace` writes one ggtts-trace/2 stream for the chunks this run renders
+read is refused before the engine is loaded. `--trace` writes one ggtts-trace/3 stream for the chunks this run renders
 (a header naming the engine, instruction and steering, then each chunk's events); chunks taken from an earlier run
 are not in it. Chunk numbers in it restart at each chapter, and it replays with `ggtts_core::trace::replay`.
 

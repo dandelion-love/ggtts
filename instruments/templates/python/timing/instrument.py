@@ -20,8 +20,8 @@ def measure(ctx, env):
     if not trace.complete:
         env.status("truncated", "the trace has no end event")
         return
-    if trace.header.get("format") != "ggtts-trace/2":
-        env.status("skipped", "timing requires a v2 trace")
+    if trace.header.get("format") not in ("ggtts-trace/2", "ggtts-trace/3"):
+        env.status("skipped", "timing requires a v2 or later trace")
         return
     draws = trace.draws()
     if not draws or any(end is None for _, _, end in draws):

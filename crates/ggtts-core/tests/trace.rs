@@ -1,4 +1,4 @@
-//! The instrument interface: the fake engine and the pipeline emit every `ggtts-trace/2` event
+//! The instrument interface: the fake engine and the pipeline emit every `ggtts-trace/3` event
 //! with its documented meaning, a recorded trace replays, and tracing changes no output.
 //!
 //! Each check is shown to see what it claims to rule out: replay goes red on a planted token, depth-codebook or

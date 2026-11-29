@@ -91,9 +91,9 @@ fn a_story_chunk_that_lost_text_is_redrawn_and_the_trace_records_and_replays_it(
         assert_eq!(r["read_verdict"].as_str(), lost.then_some("lost-text"), "{r:?}");
         assert!(r["transcript"].as_str().is_some_and(|t| !t.is_empty()));
     }
-    // The trace validates against ggtts-trace/2.
+    // The trace validates against ggtts-trace/3.
     let schema: Value =
-        serde_json::from_str(&std::fs::read_to_string(root().join("schemas/ggtts-trace-2.schema.json")).unwrap())
+        serde_json::from_str(&std::fs::read_to_string(root().join("schemas/ggtts-trace-3.schema.json")).unwrap())
             .unwrap();
     let v = jsonschema::validator_for(&schema).unwrap();
     for l in &lines {

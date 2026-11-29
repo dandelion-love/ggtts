@@ -168,7 +168,7 @@ fn without_the_options_no_request_carries_them() {
     std::fs::remove_dir_all(book.parent().unwrap()).ok();
 }
 
-/// AC2: `--trace` writes one ggtts-trace/2 stream for the chunks the run renders: a header naming the engine, the
+/// AC2: `--trace` writes one ggtts-trace/3 stream for the chunks the run renders: a header naming the engine, the
 /// instruction and the steering, one `chunk_begin` per rendered chunk, and a trace that replays on the same engine.
 #[test]
 fn the_trace_is_written_and_replays() {

@@ -485,7 +485,7 @@ pub const TABLE: &[Descriptor] = &[
     // ── observe ──
     Descriptor {
         flags: &["--trace"],
-        help: "Where the trace (ggtts-trace/2 JSON lines) goes.",
+        help: "Where the trace (ggtts-trace/3 JSON lines) goes.",
         ..row("trace", SO, R, path(), "null")
     },
     Descriptor {

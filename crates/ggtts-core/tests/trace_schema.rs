@@ -1,5 +1,5 @@
-//! The event stream's contract: every line `ggtts-trace/2` can carry validates against the published schema
-//! (`schemas/ggtts-trace-2.schema.json`), events arrive in the order `docs/instruments/hooks.md` states, and both
+//! The event stream's contract: every line `ggtts-trace/3` can carry validates against the published schema
+//! (`schemas/ggtts-trace-3.schema.json`), events arrive in the order `docs/instruments/hooks.md` states, and both
 //! checks go red on planted defects.
 //!
 //! The renders are the recorded pipeline cases (`fixtures/pipeline/render.json`) on the fake engine, written through
@@ -31,7 +31,7 @@ fn root() -> &'static Path {
 }
 
 fn validator() -> jsonschema::Validator {
-    let text = std::fs::read_to_string(root().join("schemas/ggtts-trace-2.schema.json")).expect("schema");
+    let text = std::fs::read_to_string(root().join("schemas/ggtts-trace-3.schema.json")).expect("schema");
     let schema: Value = serde_json::from_str(&text).expect("the schema is JSON");
     jsonschema::validator_for(&schema).expect("the schema compiles")
 }
@@ -271,6 +271,13 @@ fn every_variant() -> Vec<Map<String, Value>> {
             draw: None,
             ms: 30,
         },
+        Event::ComponentTiming {
+            stage: "code_predictor",
+            chunk: 0,
+            draw: 0,
+            ms: 41,
+            calls: 12,
+        },
         Event::Join {
             chunks: 2,
             samples: 48000,
@@ -391,7 +398,7 @@ fn the_schema_refuses_planted_defects_and_ignores_the_clock() {
         }),
         ("the next format", {
             let mut m = head.clone();
-            m.insert("format".into(), "ggtts-trace/3".into());
+            m.insert("format".into(), "ggtts-trace/4".into());
             m
         }),
         ("trace level 0 in a header", {
@@ -436,6 +443,31 @@ fn the_schema_refuses_planted_defects_and_ignores_the_clock() {
                 "steer".into(),
                 json!({"sha256": "2".repeat(64), "layers": [3], "scale": 1.0, "file": "x"}),
             );
+            m
+        }),
+        ("a component stage without its calls", {
+            let mut m = Event::ComponentTiming {
+                stage: "talker_step",
+                chunk: 0,
+                draw: 0,
+                ms: 3,
+                calls: 2,
+            }
+            .to_json();
+            m.insert("t_ms".into(), 0.into());
+            m.remove("calls");
+            m
+        }),
+        ("calls on a chunk stage", {
+            let mut m = Event::Timing {
+                stage: "generate",
+                chunk: Some(0),
+                draw: Some(0),
+                ms: 3,
+            }
+            .to_json();
+            m.insert("t_ms".into(), 0.into());
+            m.insert("calls".into(), 2.into());
             m
         }),
         ("not an event at all", line(json!({"t_ms": 0}))),
@@ -589,7 +621,37 @@ fn events_arrive_in_the_documented_order_and_a_reorder_is_seen() {
 
 #[test]
 fn the_stream_is_the_format_its_schema_names() {
-    let text = std::fs::read_to_string(root().join("schemas/ggtts-trace-2.schema.json")).unwrap();
+    let text = std::fs::read_to_string(root().join("schemas/ggtts-trace-3.schema.json")).unwrap();
     let schema: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(schema["$defs"]["trace"]["properties"]["format"]["const"], FORMAT);
+}
+
+/// #610 AC1: a trace written as `ggtts-trace/2` still reads, and its lines still validate against the `/2` schema;
+/// a component stage, added at `/3`, is refused by the `/2` schema and accepted by `/3`, which is why the version moved.
+#[test]
+fn a_ggtts_trace_2_document_still_reads_and_component_stages_need_3() {
+    let old = concat!(
+        "{\"ev\":\"trace\",\"format\":\"ggtts-trace/2\",\"t_ms\":0,\"ggtts\":\"0.0.0\",\"engine\":\"fake\",\"trace_level\":1}\n",
+        "{\"ev\":\"timing\",\"t_ms\":1,\"stage\":\"generate\",\"chunk\":0,\"draw\":0,\"ms\":5}\n",
+        "{\"ev\":\"end\",\"t_ms\":2,\"frames\":12,\"seconds\":1.0}\n",
+    );
+    let lines = parse(old).expect("a ggtts-trace/2 trace still reads");
+    assert_eq!(lines[0]["format"], "ggtts-trace/2");
+    let schema = |n: u8| -> jsonschema::Validator {
+        let text = std::fs::read_to_string(root().join(format!("schemas/ggtts-trace-{n}.schema.json"))).unwrap();
+        jsonschema::validator_for(&serde_json::from_str::<Value>(&text).unwrap()).unwrap()
+    };
+    let (v2, v3) = (schema(2), schema(3));
+    assert!(errors(&v2, &lines[1]).is_empty(), "the /2 timing line is valid /2");
+    let mut component = Event::ComponentTiming {
+        stage: "talker_step",
+        chunk: 0,
+        draw: 0,
+        ms: 9,
+        calls: 11,
+    }
+    .to_json();
+    component.insert("t_ms".into(), 1.into());
+    assert!(!errors(&v2, &component).is_empty(), "/2 refuses a component stage");
+    assert!(errors(&v3, &component).is_empty(), "{:?}", errors(&v3, &component));
 }

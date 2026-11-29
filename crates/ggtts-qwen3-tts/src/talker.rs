@@ -423,6 +423,11 @@ pub struct Talker {
     model: TalkerModel,
     step: Box<dyn TalkerStep>,
     predictor: Box<dyn CodePredictor>,
+    /// What the components took since [`Talker::take_component_times`] last ran.
+    times: crate::timers::ComponentTimes,
+    /// The default predictor's prefill time, summed, and how many predictor calls reported one.
+    cp_prefill_ns: u128,
+    cp_prefill_reports: u64,
 }
 
 impl std::ops::Deref for Talker {
@@ -537,6 +542,8 @@ pub struct TalkerModel {
     cp_meta: Meta,
     cache: Option<Cache>,
     cp_cache: Option<Cache>,
+    /// The default code predictor's last prefill time, which its caller collects (#610).
+    cp_prefill_ns: Option<u128>,
     plant: Plant,
 }
 
@@ -943,6 +950,7 @@ impl Talker {
             cp_meta: Meta::new(CODE_PRED_MAX_NODES),
             cache: None,
             cp_cache: None,
+            cp_prefill_ns: None,
             plant,
         }))
     }
@@ -953,7 +961,22 @@ impl Talker {
             model,
             step: Box::new(GraphTalkerStep),
             predictor: Box::new(GraphCodePredictor),
+            times: Default::default(),
+            cp_prefill_ns: 0,
+            cp_prefill_reports: 0,
         }
+    }
+
+    /// The time each component took since the last call, summed over every chunk generated since, and resets
+    /// it. `None` in an `untimed` build, which has no timers: an absent time is never reported as zero.
+    pub fn take_component_times(&mut self) -> Option<crate::timers::ComponentTimes> {
+        let mut t = std::mem::take(&mut self.times);
+        let (prefill, reports) = (
+            std::mem::take(&mut self.cp_prefill_ns),
+            std::mem::take(&mut self.cp_prefill_reports),
+        );
+        t.code_predictor_prefill_ns = (reports == t.code_predictor_calls).then_some(prefill);
+        crate::timers::ENABLED.then_some(t)
     }
 
     /// Replace the talker step, returning the one it replaces.
@@ -1273,8 +1296,10 @@ impl Talker {
             )?);
         }
 
+        let watch = crate::timers::Stopwatch::start();
         let (mut logits, mut hidden, mut layer_outputs) =
             self.talker_prefill(&prefill, prefill_len, &steer, layer_indices)?;
+        self.times.talker_prefill_ns += watch.ns();
 
         let mut out = Vec::with_capacity(max_len as usize * c.n_codebooks as usize);
         let mut n_past = prefill_len;
@@ -1348,12 +1373,20 @@ impl Talker {
             let thinking = next >= c.codec_think_id && next <= c.codec_think_eos_id;
             frame_codes[0] = next;
             history.push(next);
+            self.model.cp_prefill_ns = None;
+            let watch = crate::timers::Stopwatch::start();
             let Some(rest) = self
                 .predictor
                 .predict(&mut self.model, &hidden, next, sampling, &mut rng, cancel)?
             else {
                 return Ok(ggtts_core::cancel::CancelOutcome::Stopped);
             };
+            self.times.code_predictor_ns += watch.ns();
+            self.times.code_predictor_calls += 1;
+            if let Some(ns) = self.model.cp_prefill_ns.take() {
+                self.cp_prefill_ns += ns;
+                self.cp_prefill_reports += 1;
+            }
             if cancel.is_some_and(|signal| signal.is_cancelled()) {
                 return Ok(ggtts_core::cancel::CancelOutcome::Stopped);
             }
@@ -1376,9 +1409,12 @@ impl Talker {
                 &tts_pad[..]
             };
             let row = row.to_vec();
+            let watch = crate::timers::Stopwatch::start();
             let (l, hid, outputs) =
                 self.step
                     .step(&mut self.model, &frame_codes, &row, n_past, &steer, layer_indices)?;
+            self.times.talker_step_ns += watch.ns();
+            self.times.talker_steps += 1;
             logits = l;
             hidden = hid;
             layer_outputs = outputs;
@@ -2212,6 +2248,7 @@ impl TalkerModel {
         let mut out = vec![0i32; (c.n_codebooks - 1) as usize];
 
         // Prefill: [hidden; codec_embd[cb0]] at positions 0 and 1.
+        let prefill_watch = crate::timers::Stopwatch::start();
         // SAFETY: as in talker_prefill.
         let mut logits = unsafe {
             let ctx = self.cp_meta.context();
@@ -2255,6 +2292,7 @@ impl TalkerModel {
                 },
             )?
         };
+        self.cp_prefill_ns = Some(prefill_watch.ns());
         out[0] = sample_top_k_p(&mut logits, sampling.subtalker(), rng);
 
         for step in 1..out.len() {

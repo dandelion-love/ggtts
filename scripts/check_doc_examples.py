@@ -14,6 +14,10 @@ Kotlin binding job, crates/ggtts-py/tests/test_doc_examples.py), so a block that
 
     python3 scripts/check_doc_examples.py [DOCS_DIR]    # default: docs/bindings
     python3 scripts/check_doc_examples.py --self-test   # each refusal fires on a planted page, and a good page passes
+
+With no argument it also runs scripts/check_doc_paths.py (every repository path on a page marked
+`<!-- check-paths -->` exists), and `--self-test` also runs that check's tests, so the CI step that runs this script
+covers both.
 """
 import re
 import sys
@@ -131,7 +135,11 @@ def self_test():
 
 def main():
     if sys.argv[1:] == ["--self-test"]:
-        sys.exit(0 if self_test() else 1)
+        ok = self_test()
+        # The doc path check (scripts/check_doc_paths.py) rides on this script's CI step: its tests run here.
+        import test_check_doc_paths
+        ok = test_check_doc_paths.main() == 0 and ok
+        sys.exit(0 if ok else 1)
     docs = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parent.parent / "docs" / "bindings")
     problems = check(docs)
     for p in problems:
@@ -140,6 +148,11 @@ def main():
         sys.exit(1)
     print(f"check_doc_examples: every C, Python and Kotlin block in {docs} is a copy of its example file",
           file=sys.stderr)
+    # And every repository path on the pages that carry '<!-- check-paths -->' exists (scripts/check_doc_paths.py).
+    if len(sys.argv) == 1:
+        import check_doc_paths
+        if check_doc_paths.main([]) != 0:
+            sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -92,6 +92,11 @@ and `ggtts-book` renders each chunk through `render_chunk` since
 [#279](https://github.com/dandelion-love/ggtts/issues/279). The path that still diverges is outside them:
 `ggtts-kitten render` calls the engine directly.
 
+**The components inside a render.** [The render pipeline](render-pipeline.md) maps what `render_plan` and
+`render_chunk` run at the chunk level, and the Qwen3-TTS frame loop behind `Engine::generate` and `decode`: each
+component's code, inputs and outputs, the contracts a scheduler must keep, and where each speed or memory change
+plugs in.
+
 ## What every epic and story states
 
 An epic or story that adds or exposes a capability says, in its acceptance criteria:

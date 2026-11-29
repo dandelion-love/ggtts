@@ -13,7 +13,9 @@ pub const ENABLED: bool = !cfg!(feature = "untimed");
 pub struct ComponentTimes {
     /// The talker's prompt prefill, once per chunk.
     pub talker_prefill_ns: u128,
-    /// [`TalkerStep::step`](crate::talker::TalkerStep::step) calls, one per frame after the first.
+    /// [`TalkerStep::step`](crate::talker::TalkerStep::step) calls: one per spoken frame, after its code-predictor
+    /// call, feeding that frame in for the next frame's logits (where the stop is sampled). So it equals
+    /// `code_predictor_calls`, except at the frame cap, where the last frame is not stepped.
     pub talker_step_ns: u128,
     pub talker_steps: u64,
     /// [`CodePredictor::predict`](crate::talker::CodePredictor::predict) calls, one per spoken frame, measured at the

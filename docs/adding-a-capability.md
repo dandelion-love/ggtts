@@ -60,7 +60,7 @@ The option reaches the code that acts on it through the shared value, never thro
 When the option changes the audio, `options::record` writes it and, when every report should carry it, `REPORTED`
 names it. The trace header (`crates/ggtts-core/src/trace.rs`, `Header::set_reported`) and the timing and duration
 reports then carry it, so their schemas gain the field (`schemas/ggtts-trace-3.schema.json`,
-`schemas/ggtts-timing-1.schema.json`, `schemas/ggtts-duration-1.schema.json`), added within their format versions.
+`schemas/ggtts-timing-2.schema.json`, `schemas/ggtts-duration-1.schema.json`), added within their format versions.
 A book records it in each chapter's render identity (`crates/ggtts-book/src/render.rs`, `render_identity`), so a
 resume under another value starts the chapter again.
 

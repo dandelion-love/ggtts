@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 pub struct ComponentTimings {
     /// The talker's prompt prefill, once per draw.
     pub talker_prefill_ns: Option<u128>,
-    /// Every talker step (one per frame after the first) and how many there were.
+    /// Every talker step (one per spoken frame, which yields the next frame's logits; one fewer at the frame cap)
+    /// and how many there were.
     pub talker_step_ns: Option<u128>,
     pub talker_steps: Option<u64>,
     /// Every code-predictor call (one per spoken frame, prefill and steps together) and how many there were.

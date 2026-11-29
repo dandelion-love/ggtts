@@ -336,6 +336,11 @@ pub fn render_identity(options: &Options, info: &EngineInfo) -> serde_json::Valu
     if let Some(edge) = options.render.edge_s {
         kept.insert("edge_s".into(), edge.into());
     }
+    // A scheduler other than the default may draw differently (its identity class says how), so a resume under
+    // another one starts the chapter again. The default is left out, so a manifest written before it existed matches.
+    if options.render.scheduler != ggtts_core::variants::DEFAULT_SCHEDULER {
+        kept.insert("scheduler".into(), record["scheduler"].clone());
+    }
     // The judge decides which draw is kept, so a resume under another one starts the chapter again. Its ASR and run
     // bar are its identity; the model's path and the device are where it runs, not what it decides.
     if let Some(spec) = options

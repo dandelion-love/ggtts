@@ -138,6 +138,13 @@ Out of scope: variables that configure the machine or the build rather than a re
 variables, ggml's and CUDA's own runtime variables such as `NVIDIA_TF32_OVERRIDE`), and those that locate a tool
 (`GGTTS_PYTHON`, `GGTTS_INSTRUMENTS_DIR`) or serve tests.
 
+`GGTTS_CPU_VARIANT` (`crates/ggtts-ggml-sys/src/lib.rs`, which ggml CPU kernel build a process loads) is machine
+configuration of this kind, not a render variant in the options table: it is fixed at first load for the life of the
+process, so a per-render option would promise what the process cannot change. That is the decision recorded in
+[render-pipeline.md](render-pipeline.md#ggtts_cpu_variant-options-table-or-machine-configuration) (option B); what a
+measurement needs, the variant that ran in each render's provenance, is
+[#614](https://github.com/dandelion-love/ggtts/issues/614).
+
 ## What is allowed meanwhile
 
 "The first stories" are [#274](https://github.com/dandelion-love/ggtts/issues/274) (the options value) and

@@ -62,6 +62,7 @@ fn expected(caps: &Capabilities, speakers: &[String]) -> Value {
         "step_events": caps.step_events,
         "full_head": caps.full_head,
         "sampler": caps.sampler,
+        "schedulers": caps.schedulers,
     })
 }
 

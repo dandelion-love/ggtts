@@ -50,6 +50,9 @@ pub struct RenderOptions {
     /// Level the joined read once ([`level`]). `false` returns it unlevelled, with [`Read::gain`] `None`
     /// (`ggtts-render --text`). A levelled stream ([`StreamMode::Levelled`]) is levelled either way.
     pub level: bool,
+    /// The scheduler [`render_plan`] runs the chunks through, by its `render.scheduler` value
+    /// ([`crate::variants`]). An engine that does not run it refuses it before anything is drawn.
+    pub scheduler: String,
 }
 
 impl RenderOptions {
@@ -65,6 +68,7 @@ impl RenderOptions {
             steer: None,
             trim: true,
             level: true,
+            scheduler: crate::variants::DEFAULT_SCHEDULER.into(),
         }
     }
 }
@@ -435,11 +439,56 @@ impl Scheduler for Sequential {
     }
 
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
-        for i in 0..work.len() {
-            let kept = work.render_chunk(i)?;
-            keep(work.observers(), i, kept)?;
-        }
-        Ok(())
+        in_order(work, keep)
+    }
+}
+
+/// Every chunk in plan order, each kept before the next is drawn.
+fn in_order<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+    for i in 0..work.len() {
+        let kept = work.render_chunk(i)?;
+        keep(work.observers(), i, kept)?;
+    }
+    Ok(())
+}
+
+/// The planted `render.scheduler` variant (`plant` builds only, [`crate::variants::planted::SHIFTED_DRAWS`]): today's
+/// order, with every draw taken from the seed of the draw after it ([`draw_shift`]).
+#[cfg(feature = "plant")]
+struct ShiftedDraws;
+
+#[cfg(feature = "plant")]
+impl Scheduler for ShiftedDraws {
+    fn name(&self) -> &'static str {
+        crate::variants::planted::SHIFTED_DRAWS.name
+    }
+
+    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+        in_order(work, keep)
+    }
+}
+
+/// The scheduler a `render.scheduler` value names, published or planted; `None` for a name that is none.
+pub fn scheduler_named(name: &str) -> Option<Box<dyn Scheduler>> {
+    match name {
+        "sequential" => Some(Box::new(Sequential)),
+        #[cfg(feature = "plant")]
+        n if n == crate::variants::planted::SHIFTED_DRAWS.name => Some(Box::new(ShiftedDraws)),
+        _ => None,
+    }
+}
+
+/// How many draws later than the plan names each draw's seed is taken from: 1 under the planted
+/// [`crate::variants::planted::SHIFTED_DRAWS`] (`plant` builds only), 0 for every published scheduler.
+fn draw_shift(opts: &RenderOptions) -> u32 {
+    #[cfg(feature = "plant")]
+    {
+        u32::from(opts.scheduler == crate::variants::planted::SHIFTED_DRAWS.name)
+    }
+    #[cfg(not(feature = "plant"))]
+    {
+        let _ = opts;
+        0
     }
 }
 
@@ -614,6 +663,11 @@ pub fn render_chunk(
     obs: &mut Observers<'_>,
 ) -> Result<KeptChunk, RenderError> {
     check_layer_hooks(engine, obs)?;
+    // A chunk is drawn as its scheduler would draw it, so a scheduler the engine does not run is refused here too.
+    engine
+        .capabilities()
+        .check_scheduler(&opts.scheduler)
+        .map_err(RenderError::Refused)?;
     let profile = *engine.profile();
     let mut halves = Halves::of(engine);
     draw_chunk(&mut halves, &profile, text, index, seeds, judge, opts, obs, false)
@@ -653,8 +707,9 @@ fn draw_chunk(
     let mut draws = Vec::new();
     let mut readings = Vec::new();
     let mut kept = None;
+    let shift = draw_shift(opts);
     for k in 0..=opts.redraw {
-        let seed = seeds.seed(index, text, k);
+        let seed = seeds.seed(index, text, k + shift);
         let req = ChunkRequest {
             text,
             seed,
@@ -841,7 +896,9 @@ fn stage_end(
 /// next chunk is generated ([`StreamMode::Raw`]) or as soon as the hold allows ([`StreamMode::Levelled`]); a sink
 /// that returns an error stops the render there, as [`RenderError::Sink`].
 ///
-/// The chunks run through the default scheduler, [`Sequential`]; [`render_plan_with`] names another.
+/// The chunks run through the scheduler `opts.scheduler` names ([`scheduler_named`]; [`Sequential`] by default),
+/// refused before anything is drawn when there is none by that name or the engine does not run it.
+/// [`render_plan_with`] takes a scheduler value instead.
 pub fn render_plan(
     engine: &mut dyn Engine,
     chunks: &[PlannedChunk],
@@ -851,7 +908,12 @@ pub fn render_plan(
     obs: &mut Observers<'_>,
     output: Output<'_>,
 ) -> Result<Read, RenderError> {
-    render_plan_with(&mut Sequential, engine, chunks, seeds, judge, opts, obs, output)
+    let Some(mut scheduler) = scheduler_named(&opts.scheduler) else {
+        return Err(RenderError::Refused(
+            engine.capabilities().refusal("render.scheduler", Some(&opts.scheduler)),
+        ));
+    };
+    render_plan_with(scheduler.as_mut(), engine, chunks, seeds, judge, opts, obs, output)
 }
 
 /// [`render_plan`] with the chunks run through `scheduler`. The join, the output and the level are the same for every

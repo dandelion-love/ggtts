@@ -39,6 +39,8 @@ pub struct Capabilities {
     pub full_head: bool,
     /// Takes the Qwen3-TTS sampler settings, frame cap and language ([`crate::options::SAMPLER`]).
     pub sampler: bool,
+    /// The `render.scheduler` values it runs ([`crate::variants::schedulers_for`]): every engine runs the default.
+    pub schedulers: Vec<&'static str>,
 }
 
 impl Capabilities {
@@ -64,6 +66,7 @@ impl Capabilities {
             step_events: false,
             full_head: false,
             sampler: false,
+            schedulers: crate::variants::schedulers_for(family),
         }
     }
 
@@ -132,6 +135,17 @@ impl Capabilities {
                 exported(self.hooks),
                 value.unwrap_or("more")
             ),
+            "render.scheduler" => match value.filter(|v| crate::variants::scheduler(v).is_some()) {
+                Some(v) => format!(
+                    "the {family} engine cannot run the {v} scheduler; it runs {}",
+                    self.schedulers.join(" or ")
+                ),
+                None => format!(
+                    "{} is not a scheduler; the {family} engine runs {}",
+                    value.unwrap_or("that"),
+                    self.schedulers.join(" or ")
+                ),
+            },
             other => format!("the {family} engine has no {other}"),
         };
         Refusal {
@@ -148,9 +162,20 @@ impl Capabilities {
         }
     }
 
-    /// Refuses what a render asks of this engine that it does not support: a non-empty instruction, steering, and a
-    /// hook value it does not export. [`render_plan`](crate::pipeline::render_plan) calls it before anything is drawn.
+    /// Refuses a `render.scheduler` value this engine does not run: one it cannot run, or no scheduler at all.
+    pub fn check_scheduler(&self, scheduler: &str) -> Result<(), Refusal> {
+        if self.schedulers.contains(&scheduler) {
+            Ok(())
+        } else {
+            Err(self.refusal("render.scheduler", Some(scheduler)))
+        }
+    }
+
+    /// Refuses what a render asks of this engine that it does not support: a scheduler it does not run, a non-empty
+    /// instruction, steering, and a hook value it does not export. [`render_plan`](crate::pipeline::render_plan) and
+    /// [`render_chunk`](crate::pipeline::render_chunk) call it before anything is drawn.
     pub fn check_render(&self, opts: &RenderOptions, wants: Wants) -> Result<(), Refusal> {
+        self.check_scheduler(&opts.scheduler)?;
         self.check_instruction(opts.instruction.as_deref())?;
         if opts.steer.is_some() && !self.steering {
             return Err(self.refusal("render.steer", None));
@@ -192,6 +217,7 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         step_events,
         full_head,
         sampler,
+        schedulers,
     } = engine.capabilities();
     serde_json::json!({
         "format": STATEMENT_FORMAT,
@@ -207,6 +233,7 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         "step_events": step_events,
         "full_head": full_head,
         "sampler": sampler,
+        "schedulers": schedulers,
     })
 }
 

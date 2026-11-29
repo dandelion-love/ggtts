@@ -635,6 +635,20 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "scheduler": {
+          "default": "sequential",
+          "description": "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k before chunk k+1. A variant: the record names the one that ran, with its identity class.",
+          "enum": [
+            "sequential"
+          ],
+          "x-ggtts-flags": [
+            "--scheduler"
+          ],
+          "x-ggtts-identity": {
+            "sequential": "exact"
+          },
+          "x-ggtts-phase": "render"
+        },
         "seed": {
           "description": "The sampler seed of a one-chunk plan only (ggtts-render --text); unset is 20260905.",
           "maximum": 18446744073709551615,

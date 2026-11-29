@@ -43,6 +43,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "render.redraw",
     "render.edge_s",
     "render.judge",
+    "render.scheduler",
     "observe.trace",
     "observe.trace_level",
     "observe.instruments",

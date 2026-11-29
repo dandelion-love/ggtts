@@ -11,6 +11,15 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **`render.scheduler` (`--scheduler`), the first render variant.** It names how a plan's chunks are run through the
+  engine; `sequential`, the only value and the default, is how every render has always run, so no output changes. The
+  options schema marks each variant value with its identity class (`x-ggtts-identity`, here `exact`), the provenance
+  record names the scheduler that ran (`"scheduler": {"name": "sequential", "identity": "exact"}`), and the C ABI's
+  capability statement lists the schedulers an engine runs (`schedulers`). Every front end carries it: `ggtts-render`,
+  `ggtts-book`, and the C, Python and Kotlin bindings through their options documents.
+
 ### Fixed
 
 - **Windows builds compile ggml optimized again.** The Windows archives through v0.1.0-rc.15 built ggml with no

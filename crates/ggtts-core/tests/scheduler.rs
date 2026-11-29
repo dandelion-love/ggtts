@@ -248,3 +248,124 @@ fn an_engine_that_does_not_split_is_its_own_halves() {
     assert_eq!(bits(&pcm.samples), bits(&want_pcm.samples));
     assert_eq!(pcm.sample_rate, want_pcm.sample_rate);
 }
+
+// ── #609: the scheduler as data ──
+
+/// The fake engine's description, with every draw a panic: a render that reaches one has drawn.
+struct Undrawable(FakeEngine);
+
+impl Engine for Undrawable {
+    fn info(&self) -> &EngineInfo {
+        self.0.info()
+    }
+    fn profile(&self) -> &Profile {
+        self.0.profile()
+    }
+    fn capabilities(&self) -> ggtts_core::capabilities::Capabilities {
+        self.0.capabilities()
+    }
+    fn generate(&mut self, _req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        panic!("drew: generate")
+    }
+    fn generate_hooked(
+        &mut self,
+        _req: &ChunkRequest<'_>,
+        _events: &mut dyn Events,
+        _hooks: &mut Hooks,
+    ) -> Result<Generated, EngineError> {
+        panic!("drew: generate_hooked")
+    }
+    fn decode(&mut self, _codes: &Codes) -> Result<Pcm, EngineError> {
+        panic!("drew: decode")
+    }
+}
+
+/// `render_plan` runs the scheduler `RenderOptions::scheduler` names, and refuses one it has no scheduler for, or one
+/// the engine does not run, under `render.scheduler` before anything is drawn. So does `render_chunk`, a book's step.
+#[test]
+fn a_scheduler_named_by_the_options_runs_and_an_unknown_one_is_refused_before_any_draw() {
+    use ggtts_core::pipeline::{render_chunk, scheduler_named};
+    assert_eq!(scheduler_named("sequential").unwrap().name(), "sequential");
+    assert!(scheduler_named("no-such-scheduler").is_none());
+    let case = &common::cases()[0];
+    let fake = case.engine();
+    let chunks = case.chunks(&fake);
+    let mut opts = case.opts(&fake);
+    assert_eq!(opts.scheduler, "sequential", "the default");
+    let mut names = vec!["no-such-scheduler"];
+    // A plant build also has a variant the fake engine does not run.
+    names.extend(
+        ggtts_core::variants::schedulers()
+            .map(|v| v.name)
+            .filter(|n| *n != "sequential"),
+    );
+    for name in names {
+        opts.scheduler = name.to_string();
+        let seeds = StorySeeds {
+            story_id: &case.story_id,
+            salt: &opts.seed_salt,
+        };
+        let (mut events, mut hooks) = (NullEvents, Hooks::new());
+        let obs = &mut Observers::new(&mut events, &mut hooks);
+        let mut engine = Undrawable(case.engine());
+        let e = render_plan(
+            &mut engine,
+            &chunks,
+            &seeds,
+            &mut DurationJudge,
+            &opts,
+            obs,
+            Output::Whole,
+        )
+        .unwrap_err();
+        match e {
+            RenderError::Refused(r) => {
+                assert_eq!(r.key, "render.scheduler", "{name}");
+                assert!(r.message.contains(name), "{name}: {}", r.message);
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+        let e = render_chunk(&mut engine, &chunks[0].text, 0, &seeds, &mut DurationJudge, &opts, obs).unwrap_err();
+        assert!(
+            matches!(&e, RenderError::Refused(r) if r.key == "render.scheduler"),
+            "{name}: render_chunk: {e:?}"
+        );
+    }
+}
+
+/// The capability rule, each way: every engine runs the default; a value no scheduler has is refused under
+/// `render.scheduler` in the one wording; in a plant build, the qwen3-tts-only plant runs on qwen3-tts and is refused
+/// on the others, by name.
+#[test]
+fn the_engines_state_the_schedulers_they_run() {
+    use ggtts_core::capabilities::Capabilities;
+    for family in ["qwen3-tts", "kitten-tts-2", "fake"] {
+        let caps = Capabilities::of(family).unwrap();
+        assert!(caps.check_scheduler("sequential").is_ok(), "{family}");
+        let r = caps.check_scheduler("no-such-scheduler").unwrap_err();
+        assert_eq!(r.key, "render.scheduler");
+        assert_eq!(
+            r.message,
+            format!(
+                "no-such-scheduler is not a scheduler; the {family} engine runs {}",
+                caps.schedulers.join(" or ")
+            )
+        );
+    }
+    if let Some(plant) = ggtts_core::variants::scheduler("plant-shifted-draws") {
+        assert!(Capabilities::of("qwen3-tts")
+            .unwrap()
+            .check_scheduler(plant.name)
+            .is_ok());
+        for family in ["kitten-tts-2", "fake"] {
+            let r = Capabilities::of(family)
+                .unwrap()
+                .check_scheduler(plant.name)
+                .unwrap_err();
+            assert_eq!(
+                r.message,
+                format!("the {family} engine cannot run the plant-shifted-draws scheduler; it runs sequential")
+            );
+        }
+    }
+}

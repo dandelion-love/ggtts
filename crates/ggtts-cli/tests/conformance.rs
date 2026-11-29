@@ -98,6 +98,9 @@ const STREAM: &[&str] = &[
     "output.stream_level_seconds",
 ];
 const BOOK: &[&str] = &["book.seed_root", "book.include_skippable"];
+/// The scheduler variant (#609): every front end carries it through the options value to the engine's capabilities,
+/// which refuse a value the engine does not run before anything is drawn.
+const SCHEDULER: &[&str] = &["render.scheduler"];
 
 const NOT_A_BOOK: &str = "ggtts-book's own options: ggtts-render renders a text or a story, not a book";
 const ONE_OF: &str = "--text and --story are one or the other";
@@ -162,6 +165,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Carried),
             (&["output.out"], Carried),
             (STREAM, Carried),
+            (SCHEDULER, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
         ],
     },
@@ -196,6 +200,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream", "output.stream_format"], Carried),
             (&["output.stream_raw"], Carried),
             (&["output.stream_level_seconds"], Refused(TEXT_HOLD)),
+            (SCHEDULER, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
         ],
     },
@@ -222,6 +227,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Carried),
             (&["output.out"], Carried),
             (STREAM, Refused(BOOK_STREAM)),
+            (SCHEDULER, Carried),
             (BOOK, Carried),
         ],
     },
@@ -248,6 +254,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (SCHEDULER, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -287,6 +294,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (SCHEDULER, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -332,6 +340,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (SCHEDULER, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -379,6 +388,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (SCHEDULER, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -412,6 +422,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Refused(PARITY_TOOL)),
             (&["output.out"], Refused(PARITY_TOOL)),
             (STREAM, Refused(PARITY_TOOL)),
+            (SCHEDULER, Refused(PARITY_TOOL)),
             (BOOK, Refused(PARITY_TOOL)),
         ],
     },
@@ -1007,6 +1018,34 @@ fn trace_seeds(path: &Path) -> Vec<u64> {
         .collect()
 }
 
+/// The planted `render.scheduler` value (`ggtts-core`'s test-only `plant` feature, which this crate's tests enable):
+/// declared for the qwen3-tts engine only, so the fake engine every probe loads refuses it in its capabilities' words.
+const PLANTED_SCHEDULER: &str = ggtts_core::variants::planted::SHIFTED_DRAWS.name;
+
+/// The fake engine's refusal of [`PLANTED_SCHEDULER`], as every front end shows it.
+fn scheduler_refusal() -> String {
+    ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal("render.scheduler", Some(PLANTED_SCHEDULER))
+        .to_string()
+}
+
+/// A render document that selects [`PLANTED_SCHEDULER`].
+fn scheduler_document() -> String {
+    format!(r#"{{"render": {{"scheduler": "{PLANTED_SCHEDULER}"}}}}"#)
+}
+
+/// A binding render of [`PLANTED_SCHEDULER`] on the fake engine: carried when the engine's capabilities refuse it by
+/// its key in exactly their words, refused when the binding refuses the key itself, dropped when the render goes ahead.
+fn scheduler_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
+    match r {
+        Err(((_, msg), Some(k))) if k == "render.scheduler" && msg == scheduler_refusal() => Seen::Carried,
+        Err(((_, _), Some(k))) if k == "render.scheduler" => Seen::Refused,
+        Err(e) => panic!("{fe}: render.scheduler gave {e:?}"),
+        Ok(_) => Seen::Dropped,
+    }
+}
+
 /// A value to give a flag of `d` in a probe.
 fn sample_value(d: &Descriptor) -> Option<&'static str> {
     match d.kind {
@@ -1321,6 +1360,9 @@ fn render_probes() -> Vec<Probe> {
         push("render.instruction", by_engine_refusal(&r, "instruction"));
         let r = render(&p("steer"), mode, &["--steer", "none.safetensors"]);
         push("render.steer", by_engine_refusal(&r, "steer"));
+        // The planted qwen3-tts-only scheduler reaches the fake engine's capabilities, which refuse it in their words.
+        let r = render(&p("scheduler"), mode, &["--scheduler", PLANTED_SCHEDULER]);
+        push("render.scheduler", by_engine_refusal(&r, &scheduler_refusal()));
         let r = render(&p("kitten-head"), mode, &["--kitten-full-head"]);
         push("load.kitten_full_head", by_engine_refusal(&r, "load.kitten_full_head"));
         // The sampler settings, frame cap and language reach the fake engine's capabilities, which refuse each by name.
@@ -1672,6 +1714,16 @@ fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
             (code, _) => panic!("c-abi: steering gave {code}: {}", last_error()),
         },
     );
+    // The planted scheduler reaches the engine's capabilities the same way.
+    push(
+        "render.scheduler",
+        match render(&format!(r#"{{"render": {{"scheduler": "{PLANTED_SCHEDULER}"}}}}"#)) {
+            (GGTTS_ERR_ARG, _) if last_error() == scheduler_refusal() => Seen::Carried,
+            (GGTTS_ERR_ARG, _) if last_error().starts_with("render.scheduler: ") => Seen::Refused,
+            (GGTTS_OK, _) => Seen::Dropped,
+            (code, _) => panic!("c-abi: the scheduler gave {code}: {}", last_error()),
+        },
+    );
     // The edge kept at each chunk changes the read's length.
     let (code, n) = render(r#"{"render": {"edge_s": 1.5}}"#);
     assert_eq!(code, GGTTS_OK, "{}", last_error());
@@ -1811,6 +1863,11 @@ fn python_probes() -> Vec<Probe> {
             },
         );
     }
+    // The planted scheduler, in a render document, reaches the engine's capabilities.
+    push(
+        "render.scheduler",
+        scheduler_seen("python", render(&scheduler_document())),
+    );
     // The edge kept at each chunk, given in a render document, changes the read's length.
     let edged = render(r#"{"render": {"edge_s": 1.5}}"#).unwrap().0;
     push(
@@ -2142,6 +2199,10 @@ fn kotlin_probes() -> Vec<Probe> {
             },
         );
     }
+    push(
+        "render.scheduler",
+        scheduler_seen("kotlin", render(&scheduler_document())),
+    );
     let edged = render(r#"{"render": {"edge_s": 1.5}}"#).unwrap().0;
     push(
         "render.edge_s",
@@ -2742,6 +2803,193 @@ fn book_refusals_are_the_books_own() {
             assert_eq!(*why, ggtts_book::options::refusal(key), "book {key}");
         }
     }
+}
+
+// ── the scheduler variant (#609) ───────────────────────────────────────────────────────────────────────────────────
+
+/// A C ABI render of `text` with the render document `doc` on a fresh fake engine: its samples, or the code, the
+/// message and the refused key.
+fn c_abi_render(doc: &str) -> Keyed<Vec<f32>> {
+    use ggtts_ffi::{ggtts_last_error_key, ggtts_load_opts, ggtts_pcm_free, ggtts_render_opts, GGTTS_OK};
+    let load = CString::new(r#"{"load": {"engine": "fake"}}"#).unwrap();
+    let mut h = 0u64;
+    assert_eq!(
+        unsafe { ggtts_load_opts(load.as_ptr(), &mut h) },
+        GGTTS_OK,
+        "{}",
+        last_error()
+    );
+    let _freed = Freed(h);
+    let (text, doc) = (CString::new("你好。").unwrap(), CString::new(doc).unwrap());
+    let (mut p, mut n, mut r) = (std::ptr::null_mut(), 0usize, 0u32);
+    let code = unsafe {
+        ggtts_render_opts(
+            h,
+            text.as_ptr(),
+            doc.as_ptr(),
+            None,
+            std::ptr::null_mut(),
+            &mut p,
+            &mut n,
+            &mut r,
+        )
+    };
+    if code != GGTTS_OK {
+        let key = unsafe { ggtts_last_error_key().as_ref() }
+            .map(|k| unsafe { CStr::from_ptr(k) }.to_string_lossy().into_owned());
+        return Err(((code, last_error()), key));
+    }
+    let samples = unsafe { std::slice::from_raw_parts(p, n) }.to_vec();
+    unsafe { ggtts_pcm_free(p, n) };
+    Ok(samples)
+}
+
+/// A binding render of [`scheduler_document`], through a front end that may drop `render.scheduler` from the
+/// document before rendering: the probe the planted front end below is run through.
+fn binding_scheduler_seen(fe: &str, drops_it: bool) -> Seen {
+    let doc = if drops_it {
+        "{}".to_string()
+    } else {
+        scheduler_document()
+    };
+    match fe {
+        "c-abi" => scheduler_seen(fe, c_abi_render(&doc)),
+        "python" => {
+            use ggtts_py::core::{guard_keyed, load, LoadRequest};
+            let req = LoadRequest {
+                options: Some(r#"{"load": {"engine": "fake"}}"#.into()),
+                ..Default::default()
+            };
+            scheduler_seen(
+                fe,
+                guard_keyed(|| load(&req, &mut |_| {})?.0.render_with("你好。", None, Some(&doc))),
+            )
+        }
+        "kotlin" => {
+            use ggtts_ffi::kotlin::{load, render_opts, LoadArgs};
+            use ggtts_py::core::guard_keyed;
+            let h = Freed(load(r#"{"load": {"engine": "fake"}}"#, &LoadArgs::default()).unwrap());
+            scheduler_seen(fe, guard_keyed(|| render_opts(h.0, "你好。", Some(&doc), None)))
+        }
+        _ => unreachable!("{fe}"),
+    }
+}
+
+/// #609 AC3: an unknown scheduler, and one the engine cannot run (the planted qwen3-tts-only variant on the fake
+/// engine), are refused under `render.scheduler` on every front end before anything is drawn: no FLAC, no samples and
+/// no `chunk_begin` in the trace. `ggtts-book`'s render is its own test
+/// (`a_scheduler_the_engine_cannot_run_writes_no_chunk`, no chunk written); its parser is checked here. The Android
+/// app hands its document to the Kotlin binding unread, so it refuses as Kotlin does
+/// ([`the_app_carries_no_more_than_its_binding`]).
+#[test]
+fn an_unknown_or_unrunnable_scheduler_is_refused_before_any_draw_on_every_front_end() {
+    let unknown = "no-such-scheduler";
+    for mode in ["story", "text"] {
+        for value in [unknown, PLANTED_SCHEDULER] {
+            let r = render(
+                &format!("scheduler-{mode}-{value}"),
+                mode,
+                &["--scheduler", value, "--trace", "t.jsonl"],
+            );
+            assert!(!r.ok, "render-{mode} {value}: rendered");
+            // ggtts-render names a value it cannot read by the flag it came from, and the engine's refusal by its key.
+            assert!(
+                r.stderr.contains("--scheduler: ") || r.stderr.contains("render.scheduler: "),
+                "render-{mode} {value}: {}",
+                r.stderr
+            );
+            assert!(!r.dir.join("o.flac").exists(), "render-{mode} {value}: wrote a FLAC");
+            assert!(
+                trace_seeds(&r.dir.join("t.jsonl")).is_empty(),
+                "render-{mode} {value}: drew a chunk"
+            );
+            let _ = std::fs::remove_dir_all(&r.dir);
+        }
+    }
+    let args = ["b.epub", "--scheduler", unknown].map(String::from);
+    let e = ggtts_book::options::parse("render", &args, &|_| None).unwrap_err();
+    assert!(e.contains("render.scheduler"), "book: {e}");
+
+    let dir = unique_dir("scheduler-refusals");
+    std::fs::create_dir_all(&dir).unwrap();
+    for value in [unknown, PLANTED_SCHEDULER] {
+        // The C ABI and Python with a trace, so a draw would show; Kotlin takes no trace (it is refused on Android).
+        let traced = |fe: &str| {
+            let trace = dir.join(format!("{fe}-{value}.jsonl"));
+            let doc = format!(
+                r#"{{"render": {{"scheduler": "{value}"}}, "observe": {{"trace": {}}}}}"#,
+                serde_json::to_string(&trace.to_string_lossy()).unwrap()
+            );
+            (trace, doc)
+        };
+        let refused = |fe: &str, r: Keyed<usize>| match r {
+            Err(((_, msg), Some(k))) if k == "render.scheduler" && msg.starts_with("render.scheduler: ") => {}
+            other => panic!("{fe} {value}: {other:?}"),
+        };
+        let (trace, doc) = traced("c-abi");
+        refused("c-abi", c_abi_render(&doc).map(|s| s.len()));
+        assert!(trace_seeds(&trace).is_empty(), "c-abi {value}: drew a chunk");
+        let (trace, doc) = traced("python");
+        {
+            use ggtts_py::core::{guard_keyed, load, LoadRequest};
+            let req = LoadRequest {
+                options: Some(r#"{"load": {"engine": "fake"}}"#.into()),
+                ..Default::default()
+            };
+            let r = guard_keyed(|| load(&req, &mut |_| {})?.0.render_with("你好。", None, Some(&doc)));
+            refused("python", r.map(|(s, _)| s.len()));
+        }
+        assert!(trace_seeds(&trace).is_empty(), "python {value}: drew a chunk");
+        {
+            use ggtts_ffi::kotlin::{load, render_opts, LoadArgs};
+            use ggtts_py::core::guard_keyed;
+            let h = Freed(load(r#"{"load": {"engine": "fake"}}"#, &LoadArgs::default()).unwrap());
+            let doc = format!(r#"{{"render": {{"scheduler": "{value}"}}}}"#);
+            refused(
+                "kotlin",
+                guard_keyed(|| render_opts(h.0, "你好。", Some(&doc), None)).map(|(s, _)| s.len()),
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #609 AC2: a planted front end that drops `render.scheduler` from its document before rendering turns its carried
+/// cell red: the render goes ahead on an engine that cannot run the scheduler. Unplanted, each binding carries it.
+#[test]
+fn a_front_end_that_drops_the_scheduler_fails() {
+    let cells = cells(TABLE, FRONT_ENDS).unwrap();
+    for fe in ["c-abi", "python", "kotlin"] {
+        let cell = cells[&(fe.to_string(), "render.scheduler".to_string())];
+        assert_eq!(cell, Carried, "{fe}");
+        verdict(fe, "render.scheduler", cell, binding_scheduler_seen(fe, false)).unwrap();
+        let e = verdict(fe, "render.scheduler", cell, binding_scheduler_seen(fe, true)).unwrap_err();
+        assert!(
+            e.contains("render.scheduler is Carried in the table, and the probe saw it Dropped"),
+            "{fe}: {e}"
+        );
+    }
+}
+
+/// #609 AC3: the published table and the schema list only the default scheduler, though this test build has the
+/// planted one (it selects it above): the plant is data a `plant` build accepts, never a published value.
+#[test]
+fn the_published_table_and_schema_list_only_the_default_scheduler() {
+    let d = ggtts_core::options::descriptor("render.scheduler").unwrap();
+    assert_eq!(d.kind, Kind::Choice(&["sequential"]));
+    let names: Vec<&str> = d.variants.unwrap().iter().map(|v| v.name).collect();
+    assert_eq!(names, ["sequential"]);
+    let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
+    let row = &committed["properties"]["render"]["properties"]["scheduler"];
+    assert_eq!(row["enum"], serde_json::json!(["sequential"]));
+    assert_eq!(row["x-ggtts-identity"], serde_json::json!({"sequential": "exact"}));
+    assert_eq!(
+        ggtts_core::options::schema()["properties"]["render"]["properties"]["scheduler"],
+        *row
+    );
+    assert!(!read("schemas/ggtts-options-1.schema.json").contains(PLANTED_SCHEDULER));
+    // And this build does have it: the absence above is not for want of compiling it.
+    assert!(ggtts_core::variants::scheduler(PLANTED_SCHEDULER).is_some());
 }
 
 // ── plants: each check shown red ───────────────────────────────────────────────────────────────────────────────────

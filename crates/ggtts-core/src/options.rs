@@ -28,6 +28,7 @@ use crate::engine::EngineInfo;
 use crate::pipeline::RenderOptions;
 use crate::profile::Profile;
 use crate::steer::{SteerFile, Steering};
+use crate::variants::{Variant, DEFAULT_SCHEDULER, SCHEDULERS, SCHEDULER_NAMES};
 
 /// The options value's format version, written as `version` in every document.
 pub const VERSION: u32 = 1;
@@ -137,6 +138,10 @@ pub struct Descriptor {
     pub kotlin: &'static [&'static str],
     /// Another option of the same section that must be given with this one.
     pub requires: Option<&'static str>,
+    /// A variant option's values, each with the identity class it claims against the default
+    /// ([`crate::variants`]); `None` for an option that is not a variant. The schema writes them as
+    /// `x-ggtts-identity`.
+    pub variants: Option<&'static [Variant]>,
     pub help: &'static str,
 }
 
@@ -184,6 +189,7 @@ const fn row(name: &'static str, section: Section, phase: Phase, kind: Kind, def
         c: NONE,
         kotlin: NONE,
         requires: None,
+        variants: None,
         help: "",
     }
 }
@@ -468,6 +474,13 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         help: "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",
         ..row("measure_timings", SR, R, Kind::Bool, "false")
+    },
+    Descriptor {
+        flags: &["--scheduler"],
+        variants: Some(SCHEDULERS),
+        help: "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k \
+               before chunk k+1. A variant: the record names the one that ran, with its identity class.",
+        ..row("scheduler", SR, R, Kind::Choice(SCHEDULER_NAMES), "\"sequential\"")
     },
     // ── observe ──
     Descriptor {
@@ -783,7 +796,7 @@ impl Default for Load {
 }
 
 /// The render section: what one render is asked to do.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Render {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -816,9 +829,34 @@ pub struct Render {
     pub edge_s: Option<f64>,
     #[serde(skip_serializing_if = "is_false")]
     pub measure_timings: bool,
+    /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
+    /// `load.engine` is: a document says which scheduler it renders with.
+    pub scheduler: String,
     /// The steering read from [`steer`](Self::steer) by [`Options::read_steering`]; never in a document.
     #[serde(skip)]
     pub steering: Option<Steering>,
+}
+
+impl Default for Render {
+    fn default() -> Self {
+        Self {
+            text: None,
+            story: None,
+            seed: None,
+            seed_salt: None,
+            instruction: None,
+            steer: None,
+            steer_scale: None,
+            steer_layers: None,
+            steer_scales: None,
+            redraw: None,
+            judge: None,
+            edge_s: None,
+            measure_timings: false,
+            scheduler: DEFAULT_SCHEDULER.into(),
+            steering: None,
+        }
+    }
 }
 
 /// The observe section: what watches a render (trace, reports, logging, instruments).
@@ -1005,7 +1043,10 @@ fn check_value(d: &Descriptor, v: &Value) -> Result<(), Refusal> {
         Kind::Number { min } => v.as_f64().is_some_and(|x| x.is_finite() && min.is_none_or(|m| x >= m)),
         Kind::Text { nonempty } => v.as_str().is_some_and(|s| !nonempty || !s.trim().is_empty()),
         Kind::Path => v.as_str().is_some_and(|s| !s.is_empty()),
-        Kind::Choice(list) => v.as_str().is_some_and(|s| list.contains(&s)),
+        // A planted variant (`plant` builds only) is a value too, though the table never lists it.
+        Kind::Choice(list) => v
+            .as_str()
+            .is_some_and(|s| list.contains(&s) || crate::variants::is_planted(&d.key(), s)),
         Kind::Texts => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
         Kind::Layers => v.as_array().is_some_and(|a| {
             let layers: Vec<u64> = a.iter().filter_map(Value::as_u64).collect();
@@ -1335,6 +1376,7 @@ impl Options {
         o.measure_timings = r.measure_timings || self.observe.timing_report.is_some();
         o.instruction.clone_from(&r.instruction);
         o.steer.clone_from(&r.steering);
+        o.scheduler.clone_from(&r.scheduler);
         Ok(o)
     }
 }
@@ -1369,6 +1411,9 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     if !caps.sampler {
         let given = o.load.sampling();
         out.extend(SAMPLER.iter().filter(|k| given.contains_key(&k["load.".len()..])));
+    }
+    if !caps.schedulers.contains(&o.render.scheduler.as_str()) {
+        out.push("render.scheduler");
     }
     out
 }
@@ -1437,6 +1482,7 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
         if o.marks.sources.get(key) != Some(&Source::Environment) {
             let value = match key {
                 "load.device" => options.load.device.as_deref(),
+                "render.scheduler" => Some(options.render.scheduler.as_str()),
                 _ => None,
             };
             return Err(caps.refusal(key, value));
@@ -1517,6 +1563,9 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
         0
     };
     m.insert("trace_level".into(), level.into());
+    let scheduler = &options.render.scheduler;
+    let identity = crate::variants::scheduler(scheduler).map(|v| v.identity.name());
+    m.insert("scheduler".into(), json!({"name": scheduler, "identity": identity}));
     if !options.marks.ignored.is_empty() {
         let ignored: Vec<Value> = options
             .marks
@@ -1597,6 +1646,14 @@ pub fn schema() -> Value {
             }
             if let Some(env) = d.env {
                 p.insert("x-ggtts-env".into(), env.into());
+            }
+            // Only the published values: a planted one is never in the table, so never here.
+            if let Some(variants) = d.variants {
+                let identity: Map<String, Value> = variants
+                    .iter()
+                    .map(|v| (v.name.to_string(), v.identity.name().into()))
+                    .collect();
+                p.insert("x-ggtts-identity".into(), Value::Object(identity));
             }
             if let Some(needed) = d.requires {
                 dependent.insert(d.name.into(), json!([needed]));

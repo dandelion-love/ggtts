@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="340" viewBox="0 0 800 340" role="img" aria-label="Four cards: fast on Android, ebooks mode, mark UI in Flutter, one central store">
+  <title>What is being built now</title>
+  <g font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <rect x="34" y="34" width="26" height="44" rx="4" fill="#ffffff" stroke="#0969da" stroke-width="2"/>
+    <line x1="42" y1="42" x2="52" y2="42" stroke="#0969da" stroke-width="2"/>
+    <line x1="42" y1="70" x2="52" y2="70" stroke="#0969da" stroke-width="2"/>
+    <text x="78" y="58" font-size="16" font-weight="600" fill="#24292f">Fast on Android</text>
+    <text x="78" y="82" font-size="13" fill="#57606a">Render on the phone</text>
+    <text x="78" y="100" font-size="13" fill="#57606a">at a usable speed.</text>
+    <rect x="410" y="10" width="380" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <path d="M434,40 L458,34 L458,72 L434,78 z M462,34 L486,40 L486,78 L462,72 z" fill="#ffffff" stroke="#0969da" stroke-width="2" stroke-linejoin="round"/>
+    <text x="502" y="58" font-size="16" font-weight="600" fill="#24292f">Ebooks mode</text>
+    <text x="502" y="82" font-size="13" fill="#57606a">A whole book as</text>
+    <text x="502" y="100" font-size="13" fill="#57606a">listening material.</text>
+    <rect x="10" y="180" width="380" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <g fill="none" stroke="#0969da" stroke-width="2">
+      <circle cx="47" cy="216" r="20"/>
+      <circle cx="47" cy="216" r="11"/>
+    </g>
+    <circle cx="47" cy="216" r="4" fill="#0969da"/>
+    <text x="78" y="228" font-size="16" font-weight="600" fill="#24292f">Mark UI in Flutter</text>
+    <text x="78" y="252" font-size="13" fill="#57606a">The human-feedback instrument,</text>
+    <text x="78" y="270" font-size="13" fill="#57606a">native in the app.</text>
+    <rect x="410" y="180" width="380" height="150" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <g fill="#ffffff" stroke="#0969da" stroke-width="2">
+      <path d="M434,196 L434,238 A24,9 0 0 0 482,238 L482,196 A24,9 0 0 1 434,196 z"/>
+      <ellipse cx="458" cy="196" rx="24" ry="9"/>
+    </g>
+    <text x="502" y="228" font-size="16" font-weight="600" fill="#24292f">One central store</text>
+    <text x="502" y="252" font-size="13" fill="#57606a">Every instrument reading</text>
+    <text x="502" y="270" font-size="13" fill="#57606a">in one place.</text>
+  </g>
+</svg>

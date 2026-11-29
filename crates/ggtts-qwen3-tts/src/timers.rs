@@ -33,13 +33,16 @@ impl ComponentTimes {
     }
 }
 
-/// A started timer. In an untimed build it holds nothing and reads 0, and nothing reports what it read.
+/// A started timer. In an untimed build it holds nothing and reads 0, and nothing reports what it read. Only the
+/// talker (feature `ggml`) starts one.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(feature = "ggml"), allow(dead_code))]
 pub(crate) struct Stopwatch {
     #[cfg(not(feature = "untimed"))]
     start: std::time::Instant,
 }
 
+#[cfg_attr(not(feature = "ggml"), allow(dead_code))]
 impl Stopwatch {
     #[inline]
     pub(crate) fn start() -> Self {

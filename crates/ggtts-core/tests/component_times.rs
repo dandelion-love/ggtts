@@ -114,7 +114,13 @@ fn render(case: &common::Case, engine: &mut dyn Engine) -> (Read, Vec<serde_json
     // No header was written, so parse the lines as they are.
     let lines = text
         .lines()
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap().as_object().unwrap().clone())
+        .map(|l| {
+            serde_json::from_str::<serde_json::Value>(l)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone()
+        })
         .collect();
     (read, lines)
 }
@@ -147,12 +153,22 @@ fn a_generator_s_component_times_reach_the_timings_and_the_trace_per_draw() {
             code_predictor_calls: Some(draws * 4),
             code_predictor_prefill_ns: Some(u128::from(draws) * 2_000_000),
         };
-        assert_eq!(got, Some(want), "{}: the sum over every draw, and nothing from before", case.id);
+        assert_eq!(
+            got,
+            Some(want),
+            "{}: the sum over every draw, and nothing from before",
+            case.id
+        );
         let component: Vec<_> = lines
             .iter()
             .filter(|l| l["ev"] == "timing" && l.contains_key("calls"))
             .collect();
-        assert_eq!(component.len() as u64, 4 * draws, "{}: four component lines per draw", case.id);
+        assert_eq!(
+            component.len() as u64,
+            4 * draws,
+            "{}: four component lines per draw",
+            case.id
+        );
         let steps = component.iter().find(|l| l["stage"] == "talker_step").unwrap();
         assert_eq!((steps["ms"].as_u64(), steps["calls"].as_u64()), (Some(6), Some(3)));
     }

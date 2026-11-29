@@ -1,0 +1,57 @@
+# The Qwen3-TTS codec decoder on LiteRT
+
+Measured 2026-11-28 on x86_64 Linux (WSL), CPU, LiteRT's Python interpreter (`ai-edge-litert` 2.1.5, XNNPACK).
+For #582 of epic #581.
+
+## How it was exported
+
+`scripts/litert/codec_export.sh` runs Google's published recipe, `export_codec.py` in
+[google-ai-edge/litert-samples](https://github.com/google-ai-edge/litert-samples) at commit `18bd7743`
+(`models/qwen/qwen3_tts/converted`), with the versions its README pins: litert-torch 0.9.1, torch 2.12,
+transformers 5.12.1. The input is `speech_tokenizer/` of `Qwen/Qwen3-TTS-12Hz-0.6B-Base`, checked by sha256
+(`836b7b35...`). Every Qwen3-TTS 12 Hz model carries this codec, including the 1.7B and fine-tunes, so one export
+serves them all.
+
+Each graph takes a fixed number of frames T: codes `[1, 16, T]` int32 in, samples `[1, 1, T * 1920]` float32 out.
+
+| T | file (fp32) | sha256 |
+|---|---|---|
+| 64 | 456,844,748 B | `841692c8...` |
+| 128 | 456,891,168 B | `26d39fa2...` |
+| 192 | 456,945,952 B | `a456b9e6...` |
+
+## A chunk is decoded whole, never in short windows
+
+Google's sample decodes in 64-frame windows with 25 frames of left context. That does not reproduce the decoder:
+on 200 frames of random codes it gave correlation 0.90 against ggtts's whole decode, where one window alone gave
+0.9992. The pre-transformer attends 72 frames back and the stack's receptive field is about 45 s
+(`crates/ggtts-qwen3-tts/src/stream.rs`), so a 25-frame context changes the samples.
+
+The decoder is causal end to end, so a chunk right-padded to T decodes to its own samples exactly, followed by
+samples to drop. So a chunk is decoded in one call by the smallest graph with T at least its frames. A story chunk
+is at most about 150 frames at the 45-character ceiling, so graphs of 64, 128 and 192 frames cover it.
+
+## Against ggtts's ggml decoder
+
+`scripts/litert/codec_parity.py` on the 8 golden CPU fixtures (`crates/ggtts-qwen3-tts/fixtures/cpu/`, 38 to 144
+frames of real codes), each through its smallest graph, against the decode example:
+
+| ggml codec | correlation | RMS difference | max abs difference |
+|---|---|---|---|
+| f32 GGUF (converted from the same weights) | 0.99921 to 0.99993 | 0.00076 to 0.00224 | 0.029 to 0.127 |
+| q8_0 GGUF (the one ggtts ships) | 0.99903 to 0.99983 | 0.00109 to 0.00241 | 0.028 to 0.128 |
+
+Samples are in [-1, 1]. The thresholds the script holds them to: correlation at least 0.995 and RMS at most 0.01.
+
+* **Right-padding is exact:** each chunk through the 192-frame graph equals its smallest graph's output, max
+  difference 0.0.
+* **The check can fail:** each chunk decoded as two halves, the second with no left context, is refused on all 8
+  (correlation 0.921 to 0.984).
+
+## Not yet done
+
+* **Size:** each graph carries its own copy of the 457 MB of fp32 weights. The phone needs one file whose window
+  sizes share weights (one graph per signature, as in Google's bundle), and fp16 weights to halve it.
+* **GPU:** Google keeps this decoder on CPU because a 1D convolution exceeds the GPU texture width (16,384). The
+  split the GPU needs is not yet measured.
+* **Speed:** nothing here is timed. The phone measurement is #584.

@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **Every release carries the Android files and the Flutter apps, built by the release workflow.** A tag now attaches the Android command line, AAR and native demo APK, the Flutter app for Android (arm64-v8a and x86_64) and for Windows (x64, zipped), each attested like the other archives. Until now the Android files were built locally and attached by hand, and the Flutter apps were not released. The release refuses to publish if any of them is missing.
+
 ## v0.1.0-rc.16 (2026-11-30)
 
 ### Added

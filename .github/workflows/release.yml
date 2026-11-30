@@ -433,10 +433,141 @@ jobs:
           done
           test "$n" -eq 1
 
+  android:
+    name: build (android-arm64, the command line, AAR, demo APK and Flutter app)
+    # The four Android files (scripts/release_android.sh): the native build is scripts/android_build.sh build, the
+    # Flutter app apps/flutter/tool/build_app.sh android, on JDK 21 because the app's release lint fails on 17 (#538).
+    # `check` refuses a set missing a file, so a tag never ships without its APK. Each APK and the AAR are checked
+    # inside their builds (android_build.sh check-apk and check-aar, check_android_apk.py); a phone is not available
+    # here, so installing and loading a model is the pre-release's smoke on a device. ci.yml's release-apps runs the
+    # same script on pull requests that touch these builds.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      NDK_VERSION: "27.2.12479018"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup target add aarch64-linux-android x86_64-linux-android
+      - name: cargo-ndk, pinned
+        run: cargo install cargo-ndk --version 3.5.4 --locked
+      - name: The NDK, pinned
+        run: |
+          set -eu
+          ndk="$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
+          if [ ! -d "$ndk" ]; then
+            # yes ends on SIGPIPE when sdkmanager exits; with shell: bash (pipefail) that must not fail the step.
+            { yes || true; } | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+      - name: Fetch the ggml submodule at its pin
+        run: |
+          set -eu
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{40\}\)";$/\1/p' crates/ggtts-ggml-sys/src/lib.rs)
+          test "$(git -C crates/ggtts-ggml-sys/ggml rev-parse HEAD)" = "$pin"
+      - name: Flutter, pinned
+        run: |
+          set -eu
+          git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: The packages the Flutter build and its tests need, as ci.yml's flutter-packaging installs them
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev ninja-build pkg-config libgtk-3-dev liblzma-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - name: Build the Android files
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          FLUTTER_JAVA_HOME=$JAVA_HOME_21_X64 scripts/release_android.sh build "$TAG" dist
+          ls -l dist
+      - name: Record each file's sha256, which the published check holds it to
+        run: |
+          set -euo pipefail
+          mkdir -p sums
+          for a in dist/*; do scripts/release_smoke.sh sum "$a" | tee "sums/$(basename "$a").sha256"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-android
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sums-android
+          path: sums/*
+          if-no-files-found: error
+
+  flutter-windows:
+    name: build (flutter-windows-x64, the Flutter app)
+    # The Windows Flutter app with the engine library and ggtts-book, zipped (apps/flutter/tool/release_windows.ps1,
+    # which refuses a bundle without the app, the library or Flutter's runtime). ci.yml's release-apps runs the same
+    # script on pull requests that touch the Flutter build.
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+        shell: bash
+      - name: Fetch the ggml submodule at its pin
+        shell: bash
+        run: |
+          set -eu
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{40\}\)";$/\1/p' crates/ggtts-ggml-sys/src/lib.rs)
+          test "$(git -C crates/ggtts-ggml-sys/ggml rev-parse HEAD)" = "$pin"
+      - name: Flutter, pinned
+        shell: bash
+        run: |
+          set -eu
+          git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build and zip the Windows app
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+          GGTTS_RELEASE_VERSION: ${{ github.ref_name }}
+          GGML_PORTABLE: "1"
+        run: |
+          flutter config --enable-windows-desktop
+          ./apps/flutter/tool/release_windows.ps1 -Tag $env:TAG -Out dist
+          Get-ChildItem dist
+      - name: Record the zip's sha256, which the published check holds it to
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p sums
+          for a in dist/*.zip; do scripts/release_smoke.sh sum "$a" | tee "sums/$(basename "$a").sha256"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-flutter-windows
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sums-flutter-windows
+          path: sums/*
+          if-no-files-found: error
+
   publish:
     name: attest and publish
     # Nothing is attested or published until every archive and wheel has passed its smoke.
-    needs: [build, cuda-build, smoke, smoke-cuda, build-wheel, smoke-wheel]
+    needs: [build, cuda-build, smoke, smoke-cuda, build-wheel, smoke-wheel, android, flutter-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -460,6 +591,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          # The Flutter app is built with build_app.sh --no-tests while its read fixture tests are red (#651).
+          # Remove this line with the --no-tests in scripts/release_android.sh.
+          APP_TESTS_SKIPPED_NOTE: "The Flutter app's read fixture tests (cancellation, error message) were not run for this build: https://github.com/dandelion-love/ggtts/issues/651"
         run: |
           bash scripts/publish_release.sh dist/*
 

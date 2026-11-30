@@ -45,13 +45,26 @@ def main():
         try:
             port_file = pathlib.Path(profile) / "DevToolsActivePort"
             deadline = time.monotonic() + 20
-            while not port_file.exists():
+            # The file appears before Chromium writes the port into it.
+            while not (port_file.exists() and port_file.read_text().strip()):
                 if process.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError("Chromium failed to start")
                 time.sleep(0.05)
             port = int(port_file.read_text().splitlines()[0])
-            with urllib.request.urlopen("http://127.0.0.1:%d/json" % port, timeout=5) as r:
-                targets = json.load(r)
+            # A cold Chromium can take longer than one request timeout to answer its DevTools endpoint (seen on a
+            # loaded host and once on a hosted runner), so ask again until the start deadline rather than failing.
+            deadline = time.monotonic() + 40
+            while True:
+                try:
+                    with urllib.request.urlopen("http://127.0.0.1:%d/json" % port, timeout=5) as r:
+                        targets = json.load(r)
+                    if any(x.get("type") == "page" for x in targets):
+                        break
+                except (OSError, ValueError):
+                    pass
+                if process.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Chromium did not answer its DevTools endpoint")
+                time.sleep(0.2)
             url = next(x["webSocketDebuggerUrl"] for x in targets if x["type"] == "page")
             parsed = urlsplit(url)
             sock = socket.create_connection((parsed.hostname, parsed.port), timeout=5)

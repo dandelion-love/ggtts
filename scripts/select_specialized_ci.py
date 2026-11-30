@@ -309,6 +309,9 @@ def decide(event, base_ref, head_ref, same_repo, paths, workflow_selected=None, 
                 selected.update(("binding", "android"))
         if path.startswith(("android/", "scripts/android_build.sh")):
             selected.update(("android", "binding"))
+        if path.startswith(("apps/flutter/", "scripts/release_android.sh", "scripts/test_release_android.sh")):
+            # The Flutter app and the release's app recipe: flutter-packaging builds them as release.yml does.
+            selected.add("android")
         if path.startswith(("scripts/kotlin_binding_test.sh",)):
             selected.add("binding")
         if path.startswith(("scripts/package_and_smoke.sh", "scripts/check_release_version.py", "instruments/", "fixtures/",
@@ -322,6 +325,9 @@ def decide(event, base_ref, head_ref, same_repo, paths, workflow_selected=None, 
         if path in (".github/workflows/release.yml", "scripts/package_cuda_release.sh", "scripts/release_smoke.sh"):
             # release_smoke.sh: package-smoke runs its checks on the fake-engine archive, release-build its real render.
             selected.update(("package", "release"))
+        if path == ".github/workflows/release.yml":
+            # Its android and flutter-windows jobs are flutter-packaging's recipe.
+            selected.add("android")
     return selected
 
 

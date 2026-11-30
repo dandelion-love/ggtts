@@ -1112,9 +1112,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apps/flutter/tool/build_app.sh linux
+          # The release recipe first (it builds the app with --no-tests while #651 is open), then Linux with the
+          # app's tests, which stay red until #651 is fixed.
           FLUTTER_JAVA_HOME=$JAVA_HOME_21_X64 scripts/release_android.sh build v0.0.0-ci dist
           ls -l dist
+          apps/flutter/tool/build_app.sh linux
       - name: Build the release's Windows app
         if: matrix.platform == 'windows'
         shell: pwsh

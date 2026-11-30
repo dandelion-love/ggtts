@@ -1,0 +1,39 @@
+# #597 AC4, the arm64 half: the prefix stream against the carried stream on a Galaxy Z Fold5 (2026-11-29)
+#
+# Test:    the_carried_stream_against_the_prefix_stream_ab (crates/ggtts-qwen3-tts/tests/carried_stream.rs), the 8 CPU
+#          fixtures, 3 alternating repeats, medians, 4 threads, decoder only (no model but the codec).
+# Code:    the head of the #597 branch, 2049a3e, with one local change: the fixtures directory is read from
+#          GGTTS_FIXTURES when set (the path is otherwise compiled in, and a phone has no checkout). That change is not
+#          committed; the diff is docs/android/data/frame-profile-2026-11-29/ab-fixtures-env.diff.
+# Build:   cargo ndk -t arm64-v8a --platform 24 test --release --locked -p ggtts-qwen3-tts --features ggml,ggtts-ggml-sys/bindgen
+#          --test carried_stream --no-run; test binary sha256 79cf85d96e200872...; ggml af97976, NDK 27.2.
+# Phone:   Samsung Galaxy Z Fold5 (SM-F946W), ggml CPU variant android_armv8.6_1 forced (GGTTS_CPU_VARIANT).
+# Codec:   qwen-tokenizer-12hz-q8_0.gguf, sha256 7771c653aea5d26c...
+# Thermal: run 1 of 2. Status 0 at the start, 1 (light) at the end. THIS RUN ENDED ABOVE NORMAL; run 2 (carried-stream-ab-arm64-fold5.log) started cool and shows when it tipped. The carried stream's time per 10 s
+#          of audio rose from 10.6 s (beach, the first fixture, cool) to about 15 s from the third fixture on, so the
+#          absolute figures after the first two rows are throttled. Prefix and carried alternate within each fixture, so the
+#          ratio column is a fair comparison inside a row, but the 4.27x total mixes cool and warm rows. The first row, taken
+#          cool, reads 3.51x. A rerun from a cool phone would settle the absolute figures; it was not done.
+# Command: GGTTS_CPU_VARIANT=android_armv8.6_1 GGTTS_CODEC=<codec> GGTTS_FIXTURES=<fixtures/cpu> LD_LIBRARY_PATH=. ./carried_stream --ignored --nocapture --exact the_carried_stream_against_the_prefix_stream_ab
+#
+running 1 test
+load_backend: loaded CPU backend from libggml-cpu-android_armv8.6_1.so
+ggtts: ggml CPU variant android_armv8.6_1 (forced by GGTTS_CPU_VARIANT; score 23; backend CPU)
+fixture        frames  audio_s | prefix ms/10s  first ms | carried ms/10s  first ms | work ratio
+test the_carried_stream_against_the_prefix_stream_ab has been running for over 60 seconds
+beach              83     6.64 |         37133      2882 |          10581      1006 |      3.51x
+bus               144    11.52 |         99951      3887 |          15641      1359 |      6.39x
+cafe               87     6.96 |         65555      4266 |          14891      1420 |      4.40x
+dinner             59     4.72 |         35736      4179 |          15238      1404 |      2.35x
+first-meeting      78     6.24 |         55864      4213 |          15173      1423 |      3.68x
+greeting           38     3.04 |         29144      4398 |          15112      1458 |      1.93x
+park               76     6.08 |         59852      4394 |          15769      1349 |      3.80x
+rainy-day          89     7.12 |         67335      4427 |          15603      1479 |      4.32x
+all fixtures: prefix 63139 ms per 10 s, carried 14786 ms per 10 s (4.27x less decoder work), 3 alternating repeats, medians
+test the_carried_stream_against_the_prefix_stream_ab ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 1307.34s
+
+Thermal Status: 1
+
+[exited with code 0]

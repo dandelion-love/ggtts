@@ -2418,7 +2418,7 @@ impl TalkerModel {
     /// `first + 1 + j`, embedded with table `first - 1 + j`, and gives the logits of `out[first + j]` from head
     /// `first + j`: what the step graph of [`predict_codes`](Self::predict_codes) gives one row at a time. Rows past a rejected draft are written to the cache and overwritten by the next
     /// pass, which the causal mask keeps them out of until then. Each row's logits, and each row's hidden state.
-    pub fn cp_verify(&mut self, first: usize, inputs: &[i32]) -> Result<(Vec<Vec<f32>>, Vec<Vec<f32>>), EngineError> {
+    pub fn cp_verify(&mut self, first: usize, inputs: &[i32]) -> Result<(Rows, Rows), EngineError> {
         let c = self.config.clone();
         let k = inputs.len();
         let last_codebook = (c.n_codebooks - 1) as usize;
@@ -2497,7 +2497,12 @@ impl TalkerModel {
                     let hidden = (0..k)
                         .map(|j| {
                             let mut row = vec![0f32; hs as usize];
-                            g::ggml_backend_tensor_get(cur, row.as_mut_ptr().cast(), j * hs as usize * 4, hs as usize * 4);
+                            g::ggml_backend_tensor_get(
+                                cur,
+                                row.as_mut_ptr().cast(),
+                                j * hs as usize * 4,
+                                hs as usize * 4,
+                            );
                             row
                         })
                         .collect();
@@ -2509,6 +2514,9 @@ impl TalkerModel {
 }
 
 // ── speculative codebooks (#594) ──
+
+/// One vector per row of a verify pass: each row's logits, or each row's hidden state.
+pub type Rows = Vec<Vec<f32>>;
 
 /// A drafted code for one codebook and the distribution it was drawn from.
 #[derive(Debug, Clone, PartialEq)]

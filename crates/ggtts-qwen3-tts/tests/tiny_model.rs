@@ -961,7 +961,10 @@ fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_mod
     assert_eq!(k1, default, "K = 1 is not the default predictor bit for bit");
     assert_eq!(uniform, uniform_again, "the same seeds and K gave other codes");
     for arm in [&uniform, &repeat, &plant] {
-        assert!(arm.iter().all(|(_, s)| *s == 15), "a frame left the shared stream away from 15");
+        assert!(
+            arm.iter().all(|(_, s)| *s == 15),
+            "a frame left the shared stream away from 15"
+        );
     }
     // The empirical drafter, from the default's own histogram: run on the same frame, separately.
     let (r2, _) = speculative_experiment(

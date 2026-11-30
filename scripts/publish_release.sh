@@ -62,6 +62,14 @@ if state=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrereleas
     }
     # No --clobber: an existing asset is never replaced. A partial upload fails visibly.
     gh release upload "$TAG" "$@" --repo "$GITHUB_REPOSITORY"
+    # A release created before this run (a re-run, or one made by hand) still gets the skip note once.
+    if [ -n "${APP_TESTS_SKIPPED_NOTE:-}" ]; then
+        body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+        case "$body" in
+            *"$APP_TESTS_SKIPPED_NOTE"*) ;;
+            *) printf '%s\n\n%s\n' "$body" "$APP_TESTS_SKIPPED_NOTE" | gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file - ;;
+        esac
+    fi
 else
     notes=$(mktemp)
     trap 'rm -f "$notes"' EXIT

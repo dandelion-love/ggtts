@@ -439,7 +439,7 @@ jobs:
     # Flutter app apps/flutter/tool/build_app.sh android, on JDK 21 because the app's release lint fails on 17 (#538).
     # `check` refuses a set missing a file, so a tag never ships without its APK. Each APK and the AAR are checked
     # inside their builds (android_build.sh check-apk and check-aar, check_android_apk.py); a phone is not available
-    # here, so installing and loading a model is the pre-release's smoke on a device. ci.yml's release-apps runs the
+    # here, so installing and loading a model is the pre-release's smoke on a device. ci.yml's flutter-packaging runs the
     # same script on pull requests that touch these builds.
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -510,7 +510,7 @@ jobs:
   flutter-windows:
     name: build (flutter-windows-x64, the Flutter app)
     # The Windows Flutter app with the engine library and ggtts-book, zipped (apps/flutter/tool/release_windows.ps1,
-    # which refuses a bundle without the app, the library or Flutter's runtime). ci.yml's release-apps runs the same
+    # which refuses a bundle without the app, the library or Flutter's runtime). ci.yml's flutter-packaging runs the same
     # script on pull requests that touch the Flutter build.
     runs-on: windows-latest
     timeout-minutes: 60

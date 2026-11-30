@@ -11,6 +11,7 @@ printf '%s\n' "$*" >> "$MOCK_LOG"
 case "$1 ${2:-}" in
     "api "*) printf '%s\n' "${MOCK_SHA:-abc}" ;;
     "release view")
+        case "$*" in *"--json body"*) printf "%s\n" "${MOCK_BODY:-}"; exit 0 ;; esac
         case "$MOCK_MODE" in
             new|create-fails) exit 1 ;;
             wrong-type) printf 'false\tfalse\n' ;;
@@ -26,6 +27,7 @@ case "$1 ${2:-}" in
         done
         [ "$MOCK_MODE" != create-fails ] ;;
     "release upload") [ "$MOCK_MODE" != duplicate ] ;;
+    "release edit") cat > "$MOCK_EDITED" ;;
     *) echo "unexpected gh call: $*" >&2; exit 2 ;;
 esac
 EOF
@@ -109,6 +111,24 @@ export MOCK_MODE=existing
 : > "$MOCK_LOG"
 run
 grep -Fq 'release upload v0.1.0-rc.6' "$MOCK_LOG"
+
+# The app-tests skip note: on a new release it is in the notes; on an existing release it is added once, and an
+# existing release that already carries it is left alone.
+export MOCK_EDITED="$tmp/edited.md" APP_TESTS_SKIPPED_NOTE="The app fixture tests were not run for this build: #651"
+export MOCK_MODE=new
+: > "$MOCK_LOG"
+run
+grep -Fq "$APP_TESTS_SKIPPED_NOTE" "$MOCK_NOTES" || fail "a new release lacks the skip note"
+export MOCK_MODE=existing MOCK_BODY="Earlier notes."
+: > "$MOCK_LOG"; rm -f "$MOCK_EDITED"
+run
+grep -Fq "release edit v0.1.0-rc.6" "$MOCK_LOG" || fail "an existing release was not given the skip note"
+grep -Fq "Earlier notes." "$MOCK_EDITED" && grep -Fq "$APP_TESTS_SKIPPED_NOTE" "$MOCK_EDITED" || fail "the edited notes lost the old text or the note"
+export MOCK_BODY="Earlier notes. $APP_TESTS_SKIPPED_NOTE"
+: > "$MOCK_LOG"
+run
+if grep -Fq "release edit" "$MOCK_LOG"; then fail "the skip note was added twice"; fi
+unset APP_TESTS_SKIPPED_NOTE MOCK_BODY
 if grep -Fq -- '--clobber' "$MOCK_LOG"; then echo "unexpected overwrite" >&2; exit 1; fi
 for mode in wrong-type draft duplicate create-fails; do
     export MOCK_MODE="$mode"

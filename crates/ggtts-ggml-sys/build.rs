@@ -149,6 +149,9 @@ mod with_ggml {
             .define("GGML_BUILD_TESTS", "OFF")
             .define("GGML_BUILD_EXAMPLES", "OFF")
             .define("GGML_CUDA", if cfg!(feature = "cuda") { "ON" } else { "OFF" })
+            // CUDA graphs: a graph computed again with the same nodes and data pointers (a replayed one) launches
+            // as one CUDA graph instead of one kernel at a time. ggml's CMake leaves it off outside llama.cpp.
+            .define("GGML_CUDA_GRAPHS", if cfg!(feature = "cuda") { "ON" } else { "OFF" })
             .define(
                 "CMAKE_CUDA_ARCHITECTURES",
                 env::var("GGML_CUDA_ARCH").unwrap_or_else(|_| "86".into()),

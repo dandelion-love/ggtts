@@ -34,8 +34,9 @@ void main() {
       }
       expect(expected, findsOneWidget);
       expect(find.textContaining(env['GGTTS_CACHE_DIR']!), findsWidgets);
-      if (!expectMissing)
+      if (!expectMissing) {
         expect(find.text('Download missing model files'), findsNothing);
+      }
       await tester.pumpWidget(const SizedBox());
     },
     timeout: const Timeout(Duration(minutes: 3)),

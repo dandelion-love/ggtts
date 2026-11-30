@@ -28,7 +28,9 @@ use crate::engine::EngineInfo;
 use crate::pipeline::RenderOptions;
 use crate::profile::Profile;
 use crate::steer::{SteerFile, Steering};
-use crate::variants::{Variant, DEFAULT_SCHEDULER, SCHEDULERS, SCHEDULER_NAMES};
+use crate::variants::{
+    Variant, DEFAULT_SCHEDULER, DEFAULT_STREAM_UNIT, SCHEDULERS, SCHEDULER_NAMES, STREAM_UNITS, STREAM_UNIT_NAMES,
+};
 
 /// The options value's format version, written as `version` in every document.
 pub const VERSION: u32 = 1;
@@ -370,7 +372,7 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--subtalker-speculate"],
         variants: Some(crate::variants::SPECULATE),
-        help: "Qwen3-TTS only: speculative codebooks (#628). The code predictor drafts the next codebooks with the later \
+        help: "Qwen3-TTS only, CPU only until a CUDA run is recorded: speculative codebooks (#628). The code predictor drafts the next codebooks with the later \
                depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes \
                come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed \
                gives different codes from the same distribution (identity class distribution).",
@@ -517,6 +519,18 @@ pub const TABLE: &[Descriptor] = &[
         help: "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k \
                before chunk k+1. A variant: the record names the one that ran, with its identity class.",
         ..row("scheduler", SR, R, Kind::Choice(SCHEDULER_NAMES), "\"sequential\"")
+    },
+    Descriptor {
+        flags: &["--stream-unit"],
+        variants: Some(STREAM_UNITS),
+        help: "What the output is handed at a time. chunk: each kept chunk, judged and trimmed. frame (qwen3-tts \
+               only): the first chunk as its frames are decoded, by the carried-state frame decoder, so on a raw stream, or \
+               a levelled one whose hold is short, first audio comes after about a second of frames instead of after the \
+               whole first chunk (a levelled stream first writes when its hold is full, so its default 5 s hold gains \
+               nothing on a short first chunk); that chunk is drawn once (heard before it is judged, so never redrawn) and \
+               not trimmed, and later chunks stream by chunk. Not with a stream that carries evidence. A variant: the \
+               record names the one that ran, with its identity class.",
+        ..row("stream_unit", SR, R, Kind::Choice(STREAM_UNIT_NAMES), "\"chunk\"")
     },
     // ── observe ──
     Descriptor {
@@ -896,6 +910,9 @@ pub struct Render {
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
     /// `load.engine` is: a document says which scheduler it renders with.
     pub scheduler: String,
+    /// The stream unit variant ([`crate::variants::STREAM_UNITS`]); [`DEFAULT_STREAM_UNIT`] when not given. Always
+    /// written, as the scheduler is.
+    pub stream_unit: String,
     /// The steering read from [`steer`](Self::steer) by [`Options::read_steering`]; never in a document.
     #[serde(skip)]
     pub steering: Option<Steering>,
@@ -920,6 +937,7 @@ impl Default for Render {
             split_at_sentence_end: None,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
+            stream_unit: DEFAULT_STREAM_UNIT.into(),
             steering: None,
         }
     }
@@ -1457,6 +1475,7 @@ impl Options {
         o.instruction.clone_from(&r.instruction);
         o.steer.clone_from(&r.steering);
         o.scheduler.clone_from(&r.scheduler);
+        o.stream_unit.clone_from(&r.stream_unit);
         Ok(o)
     }
 }
@@ -1494,6 +1513,9 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     }
     if !caps.schedulers.contains(&o.render.scheduler.as_str()) {
         out.push("render.scheduler");
+    }
+    if !caps.stream_units.contains(&o.render.stream_unit.as_str()) {
+        out.push("render.stream_unit");
     }
     out
 }
@@ -1542,6 +1564,18 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
             format!("{p} refused: it must be above 0, since the sampler divides by it"),
         ));
     }
+    // Speculative codebooks are measured on CPU only (#628): refused on CUDA until a CUDA run is recorded.
+    if let Some(k) = l.subtalker_speculate.as_deref().filter(|k| *k != "1") {
+        if l.device.as_deref() == Some("cuda") {
+            return Some(Refusal::new(
+                "load.subtalker_speculate",
+                format!(
+                    "{k} refused on cuda: speculative codebooks are measured on CPU only, so the {family} engine \
+                     runs them only with --device cpu until a CUDA run is recorded"
+                ),
+            ));
+        }
+    }
     None
 }
 
@@ -1563,6 +1597,7 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
             let value = match key {
                 "load.device" => options.load.device.as_deref(),
                 "render.scheduler" => Some(options.render.scheduler.as_str()),
+                "render.stream_unit" => Some(options.render.stream_unit.as_str()),
                 _ => None,
             };
             return Err(caps.refusal(key, value));
@@ -1646,6 +1681,9 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
     let scheduler = &options.render.scheduler;
     let identity = crate::variants::scheduler(scheduler).map(|v| v.identity.name());
     m.insert("scheduler".into(), json!({"name": scheduler, "identity": identity}));
+    let unit = &options.render.stream_unit;
+    let identity = crate::variants::stream_unit(unit).map(|v| v.identity.name());
+    m.insert("stream_unit".into(), json!({"name": unit, "identity": identity}));
     if !options.marks.ignored.is_empty() {
         let ignored: Vec<Value> = options
             .marks

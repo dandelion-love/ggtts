@@ -8,7 +8,7 @@
 //! version, with a changed set of pipeline cases.
 
 use crate::audio::{judge_f32, trim_edges_f32, Judgement, Verdict};
-use crate::engine::{ChunkRequest, Codes, Engine, EngineError, Halves, Stop};
+use crate::engine::{ChunkRequest, Codes, Engine, EngineError, Halves, Pcm, Stop};
 use crate::hooks::Hooks;
 use crate::numeric::{log10, mean_f32, pow};
 use crate::profile::Profile;
@@ -53,6 +53,11 @@ pub struct RenderOptions {
     /// The scheduler [`render_plan`] runs the chunks through, by its `render.scheduler` value
     /// ([`crate::variants`]). An engine that does not run it refuses it before anything is drawn.
     pub scheduler: String,
+    /// What the output is handed at a time, by its `render.stream_unit` value ([`crate::variants::STREAM_UNITS`]).
+    /// `frame` draws the plan's first chunk through the frame path: decoded as its frames are generated, drawn once
+    /// and untrimmed (contract C6 in `docs/render-pipeline.md`). An engine that does not stream by frame refuses it
+    /// before anything is drawn.
+    pub stream_unit: String,
 }
 
 impl RenderOptions {
@@ -69,7 +74,13 @@ impl RenderOptions {
             trim: true,
             level: true,
             scheduler: crate::variants::DEFAULT_SCHEDULER.into(),
+            stream_unit: crate::variants::DEFAULT_STREAM_UNIT.into(),
         }
+    }
+
+    /// Whether the plan's first chunk streams by frame (`render.stream_unit` `frame`).
+    pub fn frame_streams(&self) -> bool {
+        self.stream_unit == "frame"
     }
 }
 
@@ -506,7 +517,12 @@ pub struct Work<'w, 'o> {
     opts: &'w RenderOptions,
     obs: &'w mut Observers<'o>,
     stop_on_abort: bool,
+    /// Where the first chunk's samples go as they are decoded, when it streams by frame.
+    frame_out: Option<&'w mut FrameOut<'w>>,
 }
+
+/// Where a frame-streamed draw's samples go as they are decoded, with their rate ([`RenderOptions::frame_streams`]).
+pub type FrameOut<'a> = dyn FnMut(&[f32], u32) -> Result<(), RenderError> + 'a;
 
 impl<'o> Work<'_, 'o> {
     /// The number of chunks in the plan.
@@ -526,6 +542,7 @@ impl<'o> Work<'_, 'o> {
 
     /// Chunk `i`'s draws, generated, decoded and judged in order, as [`render_chunk`] renders them.
     pub fn render_chunk(&mut self, i: usize) -> Result<KeptChunk, RenderError> {
+        let frame_out = if i == 0 { self.frame_out.as_deref_mut() } else { None };
         draw_chunk(
             &mut self.halves,
             &self.profile,
@@ -536,6 +553,7 @@ impl<'o> Work<'_, 'o> {
             self.opts,
             &mut *self.obs,
             self.stop_on_abort,
+            frame_out,
         )
     }
 
@@ -667,13 +685,27 @@ pub fn render_chunk(
 ) -> Result<KeptChunk, RenderError> {
     check_layer_hooks(engine, obs)?;
     // A chunk is drawn as its scheduler would draw it, so a scheduler the engine does not run is refused here too.
-    engine
-        .capabilities()
-        .check_scheduler(&opts.scheduler)
+    let caps = engine.capabilities();
+    caps.check_scheduler(&opts.scheduler).map_err(RenderError::Refused)?;
+    caps.check_stream_unit(&opts.stream_unit)
         .map_err(RenderError::Refused)?;
     let profile = *engine.profile();
     let mut halves = Halves::of(engine);
-    draw_chunk(&mut halves, &profile, text, index, seeds, judge, opts, obs, false)
+    // A first chunk that streams by frame is drawn as render_plan would draw it; here nothing takes the pieces.
+    let mut nowhere = |_: &[f32], _: u32| Ok(());
+    let frame_out: Option<&mut FrameOut<'_>> = (opts.frame_streams() && index == 0).then_some(&mut nowhere);
+    draw_chunk(
+        &mut halves,
+        &profile,
+        text,
+        index,
+        seeds,
+        judge,
+        opts,
+        obs,
+        false,
+        frame_out,
+    )
 }
 
 /// Talker layer hooks on an engine that cannot take them are refused before anything is drawn.
@@ -701,8 +733,13 @@ fn draw_chunk(
     opts: &RenderOptions,
     obs: &mut Observers<'_>,
     stop_on_abort: bool,
+    mut frame_out: Option<&mut FrameOut<'_>>,
 ) -> Result<KeptChunk, RenderError> {
     let cancel = obs.cancel;
+    // A chunk streamed by frame is heard as it is generated, before the judge sees it: it is drawn once, kept
+    // whatever the verdict, and not trimmed, since the trim reads the whole draw's loudest window (contract C6).
+    let framed = frame_out.is_some();
+    let redraws = if framed { 0 } else { opts.redraw };
     let events = &mut *obs.events;
     let tracing = events.level() > 0;
     let mut timings = opts.measure_timings.then(StageTimings::default);
@@ -711,7 +748,7 @@ fn draw_chunk(
     let mut readings = Vec::new();
     let mut kept = None;
     let shift = draw_shift(opts);
-    for k in 0..=opts.redraw {
+    for k in 0..=redraws {
         let seed = seeds.seed(index, text, k + shift);
         let req = ChunkRequest {
             text,
@@ -735,7 +772,58 @@ fn draw_chunk(
         // Discard component times from anything the generator ran before this draw, so the draw reports its own.
         halves.generator().take_component_times();
         let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
-        let generated = if let Some(signal) = cancel {
+        let mut framed_pcm: Option<Pcm> = None;
+        let generated = if let Some(out) = frame_out.as_deref_mut() {
+            if let Some(signal) = cancel {
+                if signal.is_cancelled() {
+                    return Err(RenderError::Stopped);
+                }
+                if tracing || !obs.hooks.is_empty() {
+                    return Err(RenderError::CancelUnsupported);
+                }
+            }
+            let (generator, decoder) = halves.both().ok_or_else(|| {
+                EngineError("streaming by frame needs an engine whose generator and decoder run apart".into())
+            })?;
+            let mut stream = decoder.frame_stream()?;
+            let rate = stream.sample_rate();
+            let mut samples: Vec<f32> = Vec::new();
+            let mut failed: Option<RenderError> = None;
+            let mut on_frame = |frame: &[u16]| {
+                if failed.is_some() {
+                    return;
+                }
+                match stream.push(frame) {
+                    Ok(piece) if piece.is_empty() => {}
+                    Ok(piece) => {
+                        samples.extend_from_slice(&piece);
+                        if let Err(e) = out(&piece, rate) {
+                            failed = Some(e);
+                        }
+                    }
+                    Err(e) => failed = Some(e.into()),
+                }
+            };
+            let outcome = generator.generate_framed(&req, events, obs.hooks, cancel, &mut on_frame)?;
+            if let Some(e) = failed {
+                return Err(e);
+            }
+            let generated = match outcome {
+                crate::cancel::CancelOutcome::Completed(generated) => generated,
+                crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
+                crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
+            };
+            let tail = stream.finish()?;
+            if !tail.is_empty() {
+                samples.extend_from_slice(&tail);
+                out(&tail, rate)?;
+            }
+            framed_pcm = Some(Pcm {
+                samples,
+                sample_rate: rate,
+            });
+            generated
+        } else if let Some(signal) = cancel {
             if signal.is_cancelled() {
                 return Err(RenderError::Stopped);
             }
@@ -778,18 +866,25 @@ fn draw_chunk(
                 });
             }
         }
-        let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
-        let pcm = halves.decoder().decode(&generated.codes)?;
-        if cancel.is_some_and(|signal| signal.is_cancelled()) {
-            return Err(RenderError::Stopped);
-        }
-        stage_end(
-            stage_start,
-            "decode",
-            &req,
-            events,
-            timings.as_mut().map(|t| &mut t.decode_ns),
-        );
+        // Streamed by frame, the decode ran inside the generation and its time is in the generate stage.
+        let pcm = match framed_pcm {
+            Some(pcm) => pcm,
+            None => {
+                let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
+                let pcm = halves.decoder().decode(&generated.codes)?;
+                if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                    return Err(RenderError::Stopped);
+                }
+                stage_end(
+                    stage_start,
+                    "decode",
+                    &req,
+                    events,
+                    timings.as_mut().map(|t| &mut t.decode_ns),
+                );
+                pcm
+            }
+        };
         let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
         let j = judge.judge(&profile, &pcm.samples, pcm.sample_rate, text);
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
@@ -841,7 +936,7 @@ fn draw_chunk(
                 return Err(EngineError("layer hook failed".into()).into());
             }
             stats
-                .end_draw(req.chunk, k, seed, generated.stop, clean || k == opts.redraw)
+                .end_draw(req.chunk, k, seed, generated.stop, clean || k == redraws)
                 .map_err(|e| RenderError::Engine(EngineError(e)))?;
         }
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
@@ -861,7 +956,7 @@ fn draw_chunk(
     }
     let decoded_samples = pcm.samples.len();
     let mut samples = pcm.samples;
-    if opts.trim {
+    if opts.trim && !framed {
         let t = trim_edges_f32(&profile, &samples, pcm.sample_rate, opts.edge_s);
         if tracing {
             events.emit(Event::Trim {
@@ -964,17 +1059,48 @@ pub fn render_plan_with(
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
     let profile = *engine.profile();
-    let mut stream = match output {
+    // Evidence names each piece's kept draw and why it stopped, which a piece streamed by frame precedes.
+    if opts.frame_streams() && matches!(output, Output::StreamEvidence { .. }) {
+        return Err(RenderError::Refused(crate::options::Refusal::new(
+            "render.stream_unit",
+            "a stream that carries evidence names each piece's kept draw and why it stopped, which a piece \
+             streamed by frame is heard before; stream by chunk",
+        )));
+    }
+    let stream = std::cell::RefCell::new(match output {
         Output::Whole => None,
         Output::Stream { sink, level } => Some(Streamer::new(StreamSink::Plain(sink), level, &profile)),
         Output::StreamEvidence { sink, level } => Some(Streamer::new(StreamSink::Evidence(sink), level, &profile)),
-    };
+    });
     check_layer_hooks(engine, obs)?;
     let n = chunks.len();
     let mut samples: Vec<f32> = Vec::new();
     let mut sample_rate = 0;
     let mut records = Vec::with_capacity(chunks.len());
-    let stop_on_abort = stream.as_ref().is_some_and(|s| s.evidence());
+    let stop_on_abort = stream.borrow().as_ref().is_some_and(|s| s.evidence());
+    // The first chunk's pieces, when it streams by frame: handed to the output as they are decoded, at their place
+    // in the read (it starts at 0). Its gap follows when the chunk is kept.
+    let streamed = std::cell::Cell::new(0usize);
+    let mut frame_sink = |piece: &[f32], rate: u32| -> Result<(), RenderError> {
+        let start = streamed.get();
+        streamed.set(start + piece.len());
+        let mut stream = stream.borrow_mut();
+        let Some(s) = stream.as_mut() else { return Ok(()) };
+        s.push(
+            PieceIdentity {
+                chunk: 0,
+                text: chunks[0].text.clone(),
+                seed: 0,
+                draw: 0,
+                stop: Stop::Eos,
+                start,
+                speech_end: start + piece.len(),
+            },
+            piece,
+            rate,
+        )
+    };
+    let frame_out: Option<&mut FrameOut<'_>> = opts.frame_streams().then_some(&mut frame_sink);
     let mut work = Work {
         halves: Halves::of(&mut *engine),
         profile,
@@ -984,6 +1110,7 @@ pub fn render_plan_with(
         opts,
         obs: &mut *obs,
         stop_on_abort,
+        frame_out,
     };
     // Join as each chunk is kept, in plan order, whatever order the scheduler draws in.
     let mut keep = |obs: &mut Observers<'_>, i: usize, kept: KeptChunk| -> Result<(), RenderError> {
@@ -999,6 +1126,7 @@ pub fn render_plan_with(
             sample_rate = kept.sample_rate;
         }
         let (first, last) = (kept.first().judgement, *kept.kept());
+        let mut stream = stream.borrow_mut();
         if stream.as_ref().is_some_and(|s| s.evidence()) {
             if kept.sample_rate != sample_rate || sample_rate == 0 {
                 return Err(RenderError::Engine(EngineError(
@@ -1022,7 +1150,9 @@ pub fn render_plan_with(
         if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Err(RenderError::Stopped);
         }
-        if let Some(s) = stream.as_mut() {
+        // A chunk streamed by frame has had its samples handed out already: only its gap is left.
+        let from = if i == 0 && opts.frame_streams() { span.1 } else { start };
+        if let Some(s) = stream.as_mut().filter(|_| from < samples.len() || from == start) {
             s.push(
                 PieceIdentity {
                     chunk: i,
@@ -1030,10 +1160,10 @@ pub fn render_plan_with(
                     seed: last.seed,
                     draw: last.draw,
                     stop: last.stop,
-                    start,
+                    start: from,
                     speech_end: span.1,
                 },
-                &samples[start..],
+                &samples[from..],
                 sample_rate,
             )?;
         }
@@ -1065,7 +1195,7 @@ pub fn render_plan_with(
     if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);
     }
-    let stream = stream.map(|s| s.finish(sample_rate)).transpose()?;
+    let stream = stream.into_inner().map(|s| s.finish(sample_rate)).transpose()?;
 
     let gain = if opts.level {
         level(&profile, &mut samples)

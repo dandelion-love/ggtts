@@ -164,6 +164,23 @@ An engine states the values it runs (`Capabilities::schedulers`, `schedulers` in
 value is refused by the parser and one the engine does not run by its capabilities, both under `render.scheduler` and
 before anything is drawn, on every front end. The record names the one that ran: `"scheduler": {"name", "identity"}`.
 
+The second is `render.stream_unit` ([#626](https://github.com/dandelion-love/ggtts/issues/626)): type enum,
+default `chunk` (exact), phase render, flag `--stream-unit`, document key `render.stream_unit`. `chunk` hands the
+output each kept chunk, judged and trimmed, as every render always has. `frame` (qwen3-tts only, class unmeasured)
+hands it the plan's first chunk as its frames are decoded by the carried-state frame decoder, in blocks of about a
+second, so on a raw stream first audio no longer waits for the whole first chunk (a levelled stream writes first
+when its hold is full, by default 5 s of audio, so there `frame` gains only when the hold is short); that chunk is drawn once and not trimmed, and later
+chunks stream by chunk (contract C6's frame clause in [render-pipeline.md](render-pipeline.md)). Each front end:
+
+* `ggtts-render` (`--story` and `--text`): carried, by flag or document;
+* `ggtts-book`: refused, as the stream options are (a book is written as one FLAC per chapter, not streamed);
+* the C ABI, Python and Kotlin: carried through the render document;
+* the Android app: carried, by handing its document to the Kotlin binding.
+
+An engine states the units it runs (`Capabilities::stream_units`, `stream_units` in the C ABI's statement); Kitten-TTS 2
+and the fake engine run `chunk` only and refuse `frame` under `render.stream_unit` before anything is drawn, as does a
+stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
+
 The test-only `plant` feature adds one planted scheduler, which the tests select as data; it is never in the table or
 the schema. `GGTTS_CPU_VARIANT` is not a variant option: it is machine configuration
 ([architecture-direction.md](architecture-direction.md#environment-variables)).

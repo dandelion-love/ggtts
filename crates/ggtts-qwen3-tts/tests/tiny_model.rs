@@ -13,6 +13,8 @@
 //! * frame-level streaming (#613, contract C8): the tiny model's codes streamed through the default frame decoder
 //!   (`IncrementalDecoder`, `DEFAULT_EVERY` and `DEFAULT_HOLD`) are the batch decode's samples bit for bit; the
 //!   planted `Context::NewFramesOnly`, which drops the left context at every seam, turns the check red.
+//! * speculative codebooks (#594): from a fixed frame, the speculative predictor at K = 1 is the default bit for bit,
+//!   and at K = 4 its codes have the default's distribution per position; one that accepts every draft does not.
 //!
 //! Both files are checked against `fixtures/tiny/SOURCE` by sha256 first: a different file fails, never passes.
 //! `scripts/tiny_fixture.sh` fetches the published files, cuts the fixture and prints the two variables:
@@ -667,4 +669,327 @@ fn the_default_speaker_check_fails_with_the_resolution_removed() {
     )
     .unwrap_err();
     assert!(e.contains("no speaker named: the load failed"), "{e}");
+}
+
+// ── speculative codebooks (#594) ──
+
+#[cfg(feature = "plant")]
+mod speculative {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use ggtts_core::cancel::CancelSignal;
+    use ggtts_core::engine::EngineError;
+    use ggtts_qwen3_tts::talker::{
+        CodePredictor, Draft, DraftContext, Drafter, GraphCodePredictor, Philox, Sampling, TalkerModel,
+    };
+
+    /// Drafts uniformly over the vocabulary, drawing from the predictor's private stream: almost every draft outside
+    /// the sampler's top-k is rejected, so it exercises the residual draw.
+    pub struct UniformDrafter;
+
+    impl Drafter for UniformDrafter {
+        fn draft(
+            &mut self,
+            model: &mut TalkerModel,
+            _ctx: DraftContext<'_>,
+            n: usize,
+            rng: &mut Philox,
+        ) -> Result<Vec<Draft>, EngineError> {
+            let v = model.config.cp_vocab_size as usize;
+            let q = vec![1.0 / v as f32; v];
+            Ok((0..n)
+                .map(|_| Draft {
+                    code: ((rng.next_uniform() * v as f32) as usize).min(v - 1) as i32,
+                    q: Some(q.clone()),
+                })
+                .collect())
+        }
+    }
+
+    /// Drafts each position from a fixed distribution per position (an empirical histogram of the default predictor,
+    /// smoothed over the whole vocabulary): close to the sampler's own, so most drafts are accepted.
+    pub struct EmpiricalDrafter(pub Vec<Vec<f32>>);
+
+    impl Drafter for EmpiricalDrafter {
+        fn draft(
+            &mut self,
+            _model: &mut TalkerModel,
+            ctx: DraftContext<'_>,
+            n: usize,
+            rng: &mut Philox,
+        ) -> Result<Vec<Draft>, EngineError> {
+            Ok((0..n)
+                .map(|i| {
+                    let q = &self.0[ctx.first + i];
+                    let u = rng.next_uniform();
+                    let mut acc = 0f32;
+                    let code = q
+                        .iter()
+                        .position(|&x| {
+                            acc += x;
+                            acc >= u
+                        })
+                        .unwrap_or(q.len() - 1);
+                    Draft {
+                        code: code as i32,
+                        q: Some(q.clone()),
+                    }
+                })
+                .collect())
+        }
+    }
+
+    /// Drafts a point mass at the last code drawn, with no draw of its own.
+    pub struct RepeatDrafter;
+
+    impl Drafter for RepeatDrafter {
+        fn draft(
+            &mut self,
+            _model: &mut TalkerModel,
+            ctx: DraftContext<'_>,
+            n: usize,
+            _rng: &mut Philox,
+        ) -> Result<Vec<Draft>, EngineError> {
+            let last = *ctx.codes.last().unwrap();
+            Ok((0..n).map(|_| Draft { code: last, q: None }).collect())
+        }
+    }
+
+    /// One arm's draws: every trial's 15 codes, and the shared stream's position after each.
+    pub type Arm = Vec<(Vec<i32>, i64)>;
+
+    /// On its first call, predicts the frame's `(hidden, cb0)` `trials` times under each arm, trial `t` from the
+    /// shared stream at seed `1000 + t`, subsequence 0; then, and on every later call, it is the default predictor.
+    pub struct Experiment {
+        pub trials: usize,
+        pub arms: Vec<Box<dyn CodePredictor>>,
+        pub results: Rc<RefCell<Vec<Arm>>>,
+        pub frame: Rc<RefCell<Option<(Vec<f32>, i32)>>>,
+        /// The code predictor's vocabulary size, read from the model.
+        pub vocab: Rc<std::cell::Cell<usize>>,
+    }
+
+    impl Experiment {
+        pub fn run(
+            arm: &mut dyn CodePredictor,
+            model: &mut TalkerModel,
+            hidden: &[f32],
+            cb0: i32,
+            sampling: Sampling,
+            trials: usize,
+        ) -> Result<Arm, EngineError> {
+            (0..trials)
+                .map(|t| {
+                    let mut rng = Philox {
+                        seed: 1000 + t as i64,
+                        subseq: 0,
+                    };
+                    let codes = arm.predict(model, hidden, cb0, sampling, &mut rng, None)?.unwrap();
+                    Ok((codes, rng.subseq))
+                })
+                .collect()
+        }
+    }
+
+    impl CodePredictor for Experiment {
+        fn predict(
+            &mut self,
+            model: &mut TalkerModel,
+            hidden: &[f32],
+            cb0: i32,
+            sampling: Sampling,
+            rng: &mut Philox,
+            cancel: Option<&CancelSignal>,
+        ) -> Result<Option<Vec<i32>>, EngineError> {
+            if self.frame.borrow().is_none() {
+                *self.frame.borrow_mut() = Some((hidden.to_vec(), cb0));
+                self.vocab.set(model.config.cp_vocab_size as usize);
+                for arm in &mut self.arms {
+                    let r = Self::run(arm.as_mut(), model, hidden, cb0, sampling, self.trials)?;
+                    self.results.borrow_mut().push(r);
+                }
+            }
+            GraphCodePredictor.predict(model, hidden, cb0, sampling, rng, cancel)
+        }
+    }
+
+    /// The upper tail of a chi-square distribution with `df` degrees of freedom at `x`, by the Wilson-Hilferty
+    /// normal approximation (accurate to a few percent in the tail used here).
+    pub fn chi_square_tail(x: f64, df: f64) -> f64 {
+        if df <= 0.0 {
+            return 1.0;
+        }
+        let z = ((x / df).cbrt() - (1.0 - 2.0 / (9.0 * df))) / (2.0 / (9.0 * df)).sqrt();
+        0.5 * erfc(z / std::f64::consts::SQRT_2)
+    }
+
+    fn erfc(x: f64) -> f64 {
+        // Numerical Recipes' erfcc: fractional error below 1.2e-7.
+        let z = x.abs();
+        let t = 1.0 / (1.0 + 0.5 * z);
+        let r = t
+            * (-z * z - 1.26551223
+                + t * (1.00002368
+                    + t * (0.37409196
+                        + t * (0.09678418
+                            + t * (-0.18628806
+                                + t * (0.27886807
+                                    + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))))
+                .exp();
+        if x >= 0.0 {
+            r
+        } else {
+            2.0 - r
+        }
+    }
+
+    /// The two-sample chi-square homogeneity test of position `i`'s codes in two arms: bins whose pooled count is
+    /// under 10 are pooled into one. The p-value and the degrees of freedom.
+    pub fn homogeneity(a: &Arm, b: &Arm, i: usize, vocab: usize) -> (f64, usize) {
+        let mut ca = vec![0f64; vocab];
+        let mut cb = vec![0f64; vocab];
+        a.iter().for_each(|(c, _)| ca[c[i] as usize] += 1.0);
+        b.iter().for_each(|(c, _)| cb[c[i] as usize] += 1.0);
+        let (mut bins, mut rest) = (Vec::new(), (0f64, 0f64));
+        for (x, y) in ca.into_iter().zip(cb) {
+            if x + y >= 10.0 {
+                bins.push((x, y));
+            } else {
+                rest = (rest.0 + x, rest.1 + y);
+            }
+        }
+        if rest.0 + rest.1 > 0.0 {
+            bins.push(rest);
+        }
+        let (na, nb) = (a.len() as f64, b.len() as f64);
+        let stat: f64 = bins
+            .iter()
+            .map(|&(x, y)| {
+                let total = x + y;
+                let (ea, eb) = (total * na / (na + nb), total * nb / (na + nb));
+                (x - ea).powi(2) / ea + (y - eb).powi(2) / eb
+            })
+            .sum();
+        let df = bins.len().saturating_sub(1);
+        (chi_square_tail(stat, df as f64), df)
+    }
+
+    /// A per-position histogram of an arm, smoothed by one count per code so every code has some mass.
+    pub fn smoothed(a: &Arm, vocab: usize) -> Vec<Vec<f32>> {
+        (0..15)
+            .map(|i| {
+                let mut h = vec![1f32; vocab];
+                a.iter().for_each(|(c, _)| h[c[i] as usize] += 1.0);
+                let sum: f32 = h.iter().sum();
+                h.iter().map(|x| x / sum).collect()
+            })
+            .collect()
+    }
+}
+
+/// Runs the arms an [`speculative::Experiment`] is given on the first frame of one fixture text: the frame's real
+/// hidden state and codebook 0, every trial from a fresh stream position. The arms' draws, in order.
+#[cfg(feature = "plant")]
+fn speculative_experiment(
+    arms: Vec<Box<dyn ggtts_qwen3_tts::talker::CodePredictor>>,
+    trials: usize,
+) -> (Vec<speculative::Arm>, usize) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let path = talker_path();
+    let mut talker = Talker::load(&path, 4).unwrap();
+    let results = Rc::new(RefCell::new(Vec::new()));
+    let vocab = Rc::new(std::cell::Cell::new(0));
+    talker.set_code_predictor(Box::new(speculative::Experiment {
+        trials,
+        arms,
+        results: results.clone(),
+        frame: Rc::new(RefCell::new(None)),
+        vocab: vocab.clone(),
+    }));
+    let text = texts().into_iter().next().unwrap().1;
+    talker
+        .generate_streamed(
+            &text,
+            None,
+            "hk_cantonese_speaker",
+            language_id("zh").unwrap(),
+            SEED,
+            2,
+            Sampling::default(),
+            None,
+            None,
+        )
+        .unwrap();
+    let r = results.borrow().clone();
+    (r, vocab.get())
+}
+
+/// #594 AC2 and AC3 on a real graph, from fixed hidden states (the first frame of a fixture text, at the tiny model's
+/// default sampler): the speculative predictor's codes against the default's.
+///
+/// * **K = 1 is the default bit for bit**: every trial's 15 codes, and the shared stream's position after them.
+/// * **Exactness at K = 4**, with a uniform drafter (mostly rejected: the residual draw) and an empirical one (mostly
+///   accepted): per position, the two-sample chi-square homogeneity test against the default over `TRIALS` draws each,
+///   bins pooled below 10, has p at least `P_MIN`. A planted predictor that accepts every draft (the uniform
+///   drafter's) fails it.
+/// * **Determinism and the stream position**: the same seeds and K give the same codes twice, and every frame leaves
+///   the shared stream at 15, whatever was accepted.
+#[test]
+#[cfg(feature = "plant")]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_model() {
+    use ggtts_qwen3_tts::talker::{CodePredictor, GraphCodePredictor, SpeculativeCodePredictor};
+    use speculative::{homogeneity, smoothed, EmpiricalDrafter, RepeatDrafter, UniformDrafter};
+
+    const TRIALS: usize = 1200;
+    const P_MIN: f64 = 1e-4;
+    // The default, then K = 1, then the uniform drafter twice (determinism), the repeat drafter, and the plant.
+    let mut planted = SpeculativeCodePredictor::new(4, Box::new(UniformDrafter));
+    planted.accept_every_draft = true;
+    let arms: Vec<Box<dyn CodePredictor>> = vec![
+        Box::new(GraphCodePredictor),
+        Box::new(SpeculativeCodePredictor::new(1, Box::new(UniformDrafter))),
+        Box::new(SpeculativeCodePredictor::new(4, Box::new(UniformDrafter))),
+        Box::new(SpeculativeCodePredictor::new(4, Box::new(UniformDrafter))),
+        Box::new(SpeculativeCodePredictor::new(4, Box::new(RepeatDrafter))),
+        Box::new(planted),
+    ];
+    let (r, vocab) = speculative_experiment(arms, TRIALS);
+    let [default, k1, uniform, uniform_again, repeat, plant] = <[_; 6]>::try_from(r).unwrap();
+    assert_eq!(k1, default, "K = 1 is not the default predictor bit for bit");
+    assert_eq!(uniform, uniform_again, "the same seeds and K gave other codes");
+    for arm in [&uniform, &repeat, &plant] {
+        assert!(arm.iter().all(|(_, s)| *s == 15), "a frame left the shared stream away from 15");
+    }
+    // The empirical drafter, from the default's own histogram: run on the same frame, separately.
+    let (r2, _) = speculative_experiment(
+        vec![Box::new(SpeculativeCodePredictor::new(
+            4,
+            Box::new(EmpiricalDrafter(smoothed(&default, vocab))),
+        ))],
+        TRIALS,
+    );
+    let empirical = &r2[0];
+    let mut failures = Vec::new();
+    for (name, arm, should_pass) in [
+        ("uniform drafter", &uniform, true),
+        ("repeat drafter", &repeat, true),
+        ("empirical drafter", empirical, true),
+        ("planted: accept every draft", &plant, false),
+    ] {
+        let ps: Vec<(f64, usize)> = (0..15).map(|i| homogeneity(&default, arm, i, vocab)).collect();
+        let worst = ps.iter().map(|p| p.0).fold(1.0, f64::min);
+        let passed = worst >= P_MIN;
+        println!(
+            "{name:<28} worst p over 15 positions {worst:.2e} (bound {P_MIN:e}, df {:?}): {}",
+            ps.iter().map(|p| p.1).collect::<Vec<_>>(),
+            if passed { "same distribution" } else { "DIFFERS" }
+        );
+        if passed != should_pass {
+            failures.push(name);
+        }
+    }
+    assert!(failures.is_empty(), "the exactness check was wrong on {failures:?}");
 }

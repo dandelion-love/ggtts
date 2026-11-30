@@ -330,6 +330,7 @@ class ReadPage extends StatefulWidget {
     this.controlEntry,
     this.renderEntry = renderWorker,
     this.readDirectory,
+    this.pendingScan,
     this.sharedTextInbox,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
@@ -343,6 +344,8 @@ class ReadPage extends StatefulWidget {
   final void Function(SendPort)? controlEntry;
   final void Function(Map<String, Object?>) renderEntry;
   final Future<Directory> Function()? readDirectory;
+  @visibleForTesting
+  final Future<List<PendingReadInfo>> Function(SavedReads)? pendingScan;
   final SharedTextInbox? sharedTextInbox;
   @override
   State<ReadPage> createState() => _ReadPageState();
@@ -1097,7 +1100,10 @@ class _ReadPageState extends State<ReadPage> {
     final generation = ++_pendingScanGeneration;
     final tokenAtStart = _pendingToken;
     try {
-      final pending = await SavedReads(await _readRoot()).completedPending();
+      final library = SavedReads(await _readRoot());
+      final pending =
+          await (widget.pendingScan?.call(library) ??
+              library.completedPending());
       if (!mounted || generation != _pendingScanGeneration) return;
       setState(() {
         _pendingCount = pending.length;

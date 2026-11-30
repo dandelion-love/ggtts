@@ -57,6 +57,50 @@ void main() {
     }
   });
 
+  testWidgets('stale manager scan cannot erase newer pending read or count', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      delayManagerScan: true,
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('1 unsaved read on this device — manage');
+      await harness.tap('1 unsaved read on this device — manage');
+      await harness.waitText('Completed reads to recover');
+      await tester.pageBack();
+      await tester.pump();
+      for (var i = 0; i < 100 && !harness.managerScanStarted.isCompleted; i++) {
+        await harness.tick();
+      }
+      expect(harness.managerScanStarted.isCompleted, isTrue);
+      await harness.speak();
+      await harness.waitFor('worker', count: 2);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('2 unsaved reads on this device — manage');
+      harness.managerScan!.complete([]);
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(
+        find.text('2 unsaved reads on this device — manage'),
+        findsOneWidget,
+      );
+      expect(find.text('Save read'), findsOneWidget);
+      expect(find.text('Discard read'), findsOneWidget);
+    } finally {
+      if (harness.managerScan != null && !harness.managerScan!.isCompleted)
+        harness.managerScan!.complete([]);
+      await harness.close();
+    }
+  });
+
   testWidgets('multiple completed reads survive another failure and restart', (
     tester,
   ) async {
@@ -245,6 +289,8 @@ class Harness {
   final StreamSubscription<dynamic> subscription;
   final List<Object?> events;
   Completer<Directory>? initialDirectory;
+  Completer<List<PendingReadInfo>>? managerScan;
+  final managerScanStarted = Completer<void>();
   SendPort? worker;
   SendPort? control;
 
@@ -255,8 +301,10 @@ class Harness {
     bool realPending = false,
     bool failRecovery = false,
     bool delayInitial = false,
+    bool delayManagerScan = false,
   }) async {
     var readDirectoryCalls = 0;
+    var pendingScanCalls = 0;
     final root = Directory.systemTemp.createTempSync('ggtts-read-test-');
     final inbox = ReceivePort();
     final events = <Object?>[];
@@ -295,6 +343,17 @@ class Harness {
               throw StateError('recovery unavailable');
             return root;
           },
+          pendingScan: delayManagerScan
+              ? (library) {
+                  pendingScanCalls++;
+                  if (pendingScanCalls == 3) {
+                    harness.managerScan = Completer<List<PendingReadInfo>>();
+                    harness.managerScanStarted.complete();
+                    return harness.managerScan!.future;
+                  }
+                  return library.completedPending();
+                }
+              : null,
           controlEntry: fakeControl,
           renderEntry: fakeRender,
         ),

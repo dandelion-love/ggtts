@@ -1,0 +1,66 @@
+# tests/decoder_identity.rs on an arm64 phone, 2026-11-29 (Pacific): #596 AC2, the fused Snake against the five nodes
+# Samsung Galaxy Z Fold5 (SM-F946W), aarch64-linux-android API 24 build (cargo-ndk, NDK 27.2, 16 KB pages), ggml CPU
+# variant android_armv8.6_1 (picked at run time), 4 threads. ggtts gtd/issue-596 at 9d252fc. Run by the Fold5
+# profiling session with the package scripts/android_build.sh's settings produce.
+#
+# The AC2 check is the_fused_snake_hashes_as_the_nodes_on_this_cpu: 8 same, 0 different. The two reference-hash tests
+# below it compare with the x86 reference, which an arm64 CPU does not reproduce even with the nodes (both forms
+# differ from it, and match each other): recorded, not an AC2 result.
+
+running 1 test
+test the_fused_snake_hashes_as_the_nodes_on_this_cpu ... load_backend: loaded CPU backend from libggml-cpu-android_armv8.6_1.so
+ggtts: ggml CPU variant android_armv8.6_1 (the best this CPU can run; score 23; backend CPU)
+SAME beach: nodes a7e1df60d00190c7 fused a7e1df60d00190c7 (reference not matched on this cpu)
+SAME bus: nodes bec60f8a6860e73a fused bec60f8a6860e73a (reference not matched on this cpu)
+SAME cafe: nodes 6f312ed939855f83 fused 6f312ed939855f83 (reference not matched on this cpu)
+SAME dinner: nodes 8518a6683606a91e fused 8518a6683606a91e (reference not matched on this cpu)
+SAME first-meeting: nodes 0dc95c6bc4f7b53f fused 0dc95c6bc4f7b53f (reference not matched on this cpu)
+SAME greeting: nodes 7ae77da4f9c4ec04 fused 7ae77da4f9c4ec04 (reference not matched on this cpu)
+SAME park: nodes 31656ed69650bb2f fused 31656ed69650bb2f (reference not matched on this cpu)
+SAME rainy-day: nodes 1c234348bab37a51 fused 1c234348bab37a51 (reference not matched on this cpu)
+fused against nodes (4 threads): 8 same, 0 different
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 151.22s
+
+
+running 2 tests
+test decoder_samples_are_bit_identical_to_the_reference ... load_backend: loaded CPU backend from libggml-cpu-android_armv8.6_1.so
+ggtts: ggml CPU variant android_armv8.6_1 (the best this CPU can run; score 23; backend CPU)
+DIFFERS beach: 83 frames, 159360 samples, sha256 a7e1df60d00190c7
+DIFFERS bus: 144 frames, 276480 samples, sha256 bec60f8a6860e73a
+DIFFERS cafe: 87 frames, 167040 samples, sha256 6f312ed939855f83
+DIFFERS dinner: 59 frames, 113280 samples, sha256 8518a6683606a91e
+DIFFERS first-meeting: 78 frames, 149760 samples, sha256 0dc95c6bc4f7b53f
+DIFFERS greeting: 38 frames, 72960 samples, sha256 7ae77da4f9c4ec04
+DIFFERS park: 76 frames, 145920 samples, sha256 31656ed69650bb2f
+DIFFERS rainy-day: 89 frames, 170880 samples, sha256 1c234348bab37a51
+decoder identity (no plant, 4 threads): 0 identical, 8 differ
+
+thread 'decoder_samples_are_bit_identical_to_the_reference' panicked at crates/ggtts-qwen3-tts/tests/decoder_identity.rs:97:5:
+decoder differs from the reference on ["beach", "bus", "cafe", "dinner", "first-meeting", "greeting", "park", "rainy-day"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test the_fused_snake_is_bit_identical_to_the_reference ... DIFFERS beach: 83 frames, 159360 samples, sha256 a7e1df60d00190c7
+DIFFERS bus: 144 frames, 276480 samples, sha256 bec60f8a6860e73a
+DIFFERS cafe: 87 frames, 167040 samples, sha256 6f312ed939855f83
+DIFFERS dinner: 59 frames, 113280 samples, sha256 8518a6683606a91e
+DIFFERS first-meeting: 78 frames, 149760 samples, sha256 0dc95c6bc4f7b53f
+DIFFERS greeting: 38 frames, 72960 samples, sha256 7ae77da4f9c4ec04
+DIFFERS park: 76 frames, 145920 samples, sha256 31656ed69650bb2f
+DIFFERS rainy-day: 89 frames, 170880 samples, sha256 1c234348bab37a51
+decoder identity (fused snake, 4 threads): 0 identical, 8 differ
+
+thread 'the_fused_snake_is_bit_identical_to_the_reference' panicked at crates/ggtts-qwen3-tts/tests/decoder_identity.rs:124:5:
+the fused snake differs from the reference on ["beach", "bus", "cafe", "dinner", "first-meeting", "greeting", "park", "rainy-day"]
+FAILED
+
+failures:
+
+failures:
+    decoder_samples_are_bit_identical_to_the_reference
+    the_fused_snake_is_bit_identical_to_the_reference
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 5 filtered out; finished in 164.01s
+
+Thermal Status: 1

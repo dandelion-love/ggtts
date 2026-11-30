@@ -10,6 +10,22 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
+  testWidgets('read and recovery-list errors are both visible', (tester) async {
+    final harness = await Harness.start(tester, failRecovery: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('unsupported');
+      await harness.waitSpeakReady();
+      expect(find.textContaining('cancellation unsupported'), findsOneWidget);
+      expect(
+        find.textContaining('Could not check unsaved reads'),
+        findsOneWidget,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
   testWidgets('multiple completed reads survive another failure and restart', (
     tester,
   ) async {
@@ -205,7 +221,9 @@ class Harness {
     bool holdClose = false,
     bool cancellable = true,
     bool realPending = false,
+    bool failRecovery = false,
   }) async {
+    var readDirectoryCalls = 0;
     final root = Directory.systemTemp.createTempSync('ggtts-read-test-');
     final inbox = ReceivePort();
     final events = <Object?>[];
@@ -235,7 +253,12 @@ class Harness {
             'capabilities': <String, Object?>{'cancellable': cancellable},
           },
           loadSettings: () async => {},
-          readDirectory: () async => root,
+          readDirectory: () async {
+            readDirectoryCalls++;
+            if (failRecovery && readDirectoryCalls > 2)
+              throw StateError('recovery unavailable');
+            return root;
+          },
           controlEntry: fakeControl,
           renderEntry: fakeRender,
         ),

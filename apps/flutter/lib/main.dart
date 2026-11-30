@@ -371,6 +371,7 @@ class _ReadPageState extends State<ReadPage> {
   SavedReads? _library;
   String? _pendingToken;
   int? _pendingCount;
+  String? _pendingError;
   SharedTextInbox? _sharedInbox;
   String? _sharedPending;
   bool _sharedPolling = false;
@@ -1094,6 +1095,7 @@ class _ReadPageState extends State<ReadPage> {
       if (!mounted) return;
       setState(() {
         _pendingCount = pending.length;
+        _pendingError = null;
         if (reconcileCurrent &&
             _pendingToken != null &&
             !pending.any((read) => read.token == _pendingToken)) {
@@ -1104,7 +1106,7 @@ class _ReadPageState extends State<ReadPage> {
       if (mounted) {
         setState(() {
           _pendingCount = null;
-          _error = 'Could not check unsaved reads: $error';
+          _pendingError = 'Could not check unsaved reads: $error';
         });
       }
     }
@@ -1411,6 +1413,12 @@ class _ReadPageState extends State<ReadPage> {
               ],
               if (_busy) const LinearProgressIndicator(),
               Text(_status, key: const Key('status')),
+              if (_pendingError != null)
+                Text(
+                  _pendingError!,
+                  key: const Key('pending_error'),
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               if (_error != null)
                 Text(
                   _error!,

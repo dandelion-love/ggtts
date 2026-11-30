@@ -157,3 +157,15 @@ None by file. Merges follow "Merges into `rc`" above.
 - link: https://github.com/dandelion-love/ggtts/issues/621
 
 The agent identity `agent:claude` was re-joined as `agent:claude-cloud-route`. This grant lets the new identity take over board claims the old one still holds, until it expires. Undo: delete this section.
+
+## Priority grants
+
+### priority: maintainer-raise
+- grantee: agent:claude-cloud-route
+- scope: raise-only
+- expires: 2026-12-31
+- granted_by: hobpond
+- date: 2026-11-29
+- link: https://github.com/dandelion-love/ggtts/issues/637
+
+This lets the maintainer's agent raise a Priority that an agent set on this repo's board items. It never lowers one and never changes a value a person set. Undo: delete this section.

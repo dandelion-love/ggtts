@@ -1,12 +1,98 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
+  testWidgets('multiple completed reads survive another failure and restart', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, realPending: true);
+    Future<List<PendingReadInfo>> pendingReads() async => (await tester
+        .runAsync(() => SavedReads(harness.root).completedPending()))!;
+    Future<List<SavedRead>> savedReads() async =>
+        (await tester.runAsync(() => SavedReads(harness.root).list()))!;
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('1 unsaved read on this device — manage');
+      await harness.speak();
+      await harness.waitFor('worker', count: 2);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('2 unsaved reads on this device — manage');
+      await harness.speak();
+      await harness.waitFor('worker', count: 3);
+      harness.worker!.send('unsupported');
+      await harness.waitText('Read failed.');
+      await harness.waitSpeakReady();
+      await harness.speak();
+      await harness.waitFor('worker', count: 4);
+      await harness.tap('Stop');
+      await harness.waitFor('stop');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+      await harness.waitSpeakReady();
+      expect(await pendingReads(), hasLength(2));
+      expect(await savedReads(), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadPage(
+            prepare: (_) async => {
+              'schema': <String, Object?>{},
+              'capabilities': <String, Object?>{},
+            },
+            loadSettings: () async => {},
+            readDirectory: () async => harness.root,
+          ),
+        ),
+      );
+      await harness.waitText('2 unsaved reads on this device — manage');
+      await harness.tap('2 unsaved reads on this device — manage');
+      await harness.waitText('Completed reads to recover');
+      await tester.pump(const Duration(seconds: 1));
+      final pending = await pendingReads();
+      expect(pending, hasLength(2));
+      final first = find.byKey(ValueKey('pending-${pending[0].token}'));
+      await tester.tap(
+        find.descendant(of: first, matching: find.byTooltip('Recover')),
+      );
+      await harness.tick();
+      for (var i = 0; i < 100 && (await savedReads()).isEmpty; i++) {
+        await harness.tick();
+      }
+      expect(await savedReads(), hasLength(1));
+      final second = find.byKey(ValueKey('pending-${pending[1].token}'));
+      final discard = find
+          .descendant(of: second, matching: find.byType(IconButton))
+          .last;
+      for (
+        var i = 0;
+        i < 100 && tester.widget<IconButton>(discard).onPressed == null;
+        i++
+      ) {
+        await harness.tick();
+      }
+      await tester.tap(discard);
+      for (var i = 0; i < 100 && (await pendingReads()).isNotEmpty; i++) {
+        await harness.tick();
+      }
+      expect(await pendingReads(), isEmpty);
+      expect(await savedReads(), hasLength(1));
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets('stop before first audio and start a second read', (
     tester,
   ) async {
@@ -118,6 +204,7 @@ class Harness {
     WidgetTester tester, {
     bool holdClose = false,
     bool cancellable = true,
+    bool realPending = false,
   }) async {
     final root = Directory.systemTemp.createTempSync('ggtts-read-test-');
     final inbox = ReceivePort();
@@ -137,7 +224,9 @@ class Harness {
     harness = Harness(tester, root, inbox, sub, events);
     final eventPort = inbox.sendPort;
     final fakeControl = makeFakeControl(eventPort, holdClose);
-    final fakeRender = makeFakeRender(eventPort);
+    final fakeRender = realPending
+        ? makePendingRender(eventPort)
+        : makeFakeRender(eventPort);
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
@@ -222,8 +311,21 @@ class Harness {
 
   Future<void> close() async {
     await tester.pumpWidget(const SizedBox());
+    for (var i = 0; i < 10; i++) {
+      await tick();
+    }
     inbox.close();
-    root.deleteSync(recursive: true);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 50; i++) {
+        try {
+          await root.delete(recursive: true);
+          return;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+      await root.delete(recursive: true);
+    });
   }
 }
 
@@ -275,6 +377,28 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
           parent.send({'error': 'cancellation unsupported'});
           commands.close();
       }
+    });
+  };
+}
+
+void Function(Map<String, Object?>) makePendingRender(SendPort eventPort) {
+  return (request) {
+    final commands = ReceivePort();
+    final parent = request['port'] as SendPort;
+    eventPort.send({'kind': 'worker', 'port': commands.sendPort});
+    commands.listen((dynamic command) async {
+      if (command == 'done') {
+        final pending = await SavedReads(
+          Directory(request['library'] as String),
+        ).begin(text: request['text'] as String, options: {});
+        pending.append(Pcm(Float32List.fromList([0.1, -0.1]), 24000));
+        parent.send({'done': true, 'token': pending.finish()});
+      } else if (command == 'unsupported') {
+        parent.send({'error': 'planted failure'});
+      } else {
+        parent.send({'stopped': true});
+      }
+      commands.close();
     });
   };
 }

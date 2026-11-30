@@ -2577,9 +2577,9 @@ pub struct SpeculativeCodePredictor {
     /// Rows per verify pass: `k - 1` drafts and the row that verifies the last of them. 1 is no speculation.
     pub k: usize,
     pub drafter: Box<dyn Drafter>,
-    /// Test-only (`plant`): accept every draft without the rejection test, which draws the drafter's distribution.
+    /// Test-only (`plant`): a wrong verifier, for showing that the exactness test sees each.
     #[cfg(feature = "plant")]
-    pub accept_every_draft: bool,
+    pub plant: SpeculativePlant,
     /// Drafts proposed and accepted since construction, for the acceptance rate.
     pub proposed: u64,
     pub accepted: u64,
@@ -2591,11 +2591,25 @@ impl SpeculativeCodePredictor {
             k: k.max(1),
             drafter,
             #[cfg(feature = "plant")]
-            accept_every_draft: false,
+            plant: SpeculativePlant::None,
             proposed: 0,
             accepted: 0,
         }
     }
+}
+
+/// Test-only (`plant`): verifiers that look right and are not, each of which the exactness test must see.
+#[cfg(feature = "plant")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SpeculativePlant {
+    #[default]
+    None,
+    /// Accept every draft without the rejection test: the drafter's distribution.
+    AcceptEveryDraft,
+    /// Replace a rejected draft with a draw from `p`, not from `max(0, p - q)` (M1).
+    RedrawFromP,
+    /// Accept a draft with probability `p(d)`, ignoring `q` (M2).
+    IgnoreQ,
 }
 
 /// The sub-talker's filtered distribution over the vocabulary: [`sample_top_k_p`]'s weights, normalised.
@@ -2694,11 +2708,23 @@ impl CodePredictor for SpeculativeCodePredictor {
                 let q = draft.q.as_ref().map_or(1.0, |q| q[draft.code as usize]);
                 let accept = u * q < p[draft.code as usize];
                 #[cfg(feature = "plant")]
-                let accept = accept || self.accept_every_draft;
+                let accept = match self.plant {
+                    SpeculativePlant::AcceptEveryDraft => true,
+                    SpeculativePlant::IgnoreQ => u < p[draft.code as usize],
+                    _ => accept,
+                };
                 if accept {
                     self.accepted += 1;
                     out[s + j] = draft.code;
                     continue;
+                }
+                #[cfg(feature = "plant")]
+                if self.plant == SpeculativePlant::RedrawFromP {
+                    let point = Draft { code: -1, q: None };
+                    out[s + j] = residual(&p, &point, &mut private);
+                    last_hidden = hiddens[j].clone();
+                    advanced = j + 1;
+                    break;
                 }
                 out[s + j] = residual(&p, draft, &mut private);
                 last_hidden = hiddens[j].clone();

@@ -887,6 +887,39 @@ mod speculative {
             })
             .collect()
     }
+
+    /// Sharp drafts, clearly not `p`: per position, 90% of the mass on the default's most common code and the rest
+    /// spread as [`smoothed`]. A verifier that redraws a rejection from `p` (M1) over-draws that code.
+    pub fn mode_heavy(a: &Arm, vocab: usize) -> Vec<Vec<f32>> {
+        smoothed(a, vocab)
+            .into_iter()
+            .map(|q| {
+                let mode = argmax(&q);
+                let mut h: Vec<f32> = q.iter().map(|x| 0.1 * x).collect();
+                h[mode] += 0.9;
+                h
+            })
+            .collect()
+    }
+
+    /// Sharp drafts the other way: per position, the default's most common code all but left out (a thousandth of
+    /// its mass) and the rest as [`smoothed`]. A verifier that accepts with `p(d)` and ignores `q` (M2) rejects the
+    /// well-proposed codes, and its residual piles onto the left-out one.
+    pub fn mode_light(a: &Arm, vocab: usize) -> Vec<Vec<f32>> {
+        smoothed(a, vocab)
+            .into_iter()
+            .map(|mut q| {
+                let mode = argmax(&q);
+                q[mode] *= 1e-3;
+                let sum: f32 = q.iter().sum();
+                q.iter().map(|x| x / sum).collect()
+            })
+            .collect()
+    }
+
+    fn argmax(q: &[f32]) -> usize {
+        (0..q.len()).fold(0, |b, i| if q[i] > q[b] { i } else { b })
+    }
 }
 
 /// Runs the arms an [`speculative::Experiment`] is given on the first frame of one fixture text: the frame's real
@@ -931,24 +964,27 @@ fn speculative_experiment(
 /// default sampler): the speculative predictor's codes against the default's.
 ///
 /// * **K = 1 is the default bit for bit**: every trial's 15 codes, and the shared stream's position after them.
-/// * **Exactness at K = 4**, with a uniform drafter (mostly rejected: the residual draw) and an empirical one (mostly
-///   accepted): per position, the two-sample chi-square homogeneity test against the default over `TRIALS` draws each,
-///   bins pooled below 10, has p at least `P_MIN`. A planted predictor that accepts every draft (the uniform
-///   drafter's) fails it.
+/// * **Exactness at K = 4**, with a uniform drafter (mostly rejected: the residual draw), an empirical one (mostly
+///   accepted) and two sharp ones whose `q` is clearly not `p` (mode-heavy and mode-light): per position, the
+///   two-sample chi-square homogeneity test against the default over `TRIALS` draws each, bins pooled below 10, has p
+///   at least `P_MIN`.
+/// * **Three wrong verifiers fail it**: accepting every draft (uniform drafter), redrawing a rejection from `p`
+///   instead of `max(0, p - q)` (M1, mode-heavy drafter), and accepting with `p(d)` while ignoring `q` (M2, mode-light
+///   drafter). The uniform and smoothed drafters alone cannot see M1 or M2, since their residual is close to `p`.
 /// * **Determinism and the stream position**: the same seeds and K give the same codes twice, and every frame leaves
 ///   the shared stream at 15, whatever was accepted.
 #[test]
 #[cfg(feature = "plant")]
 #[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
 fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_model() {
-    use ggtts_qwen3_tts::talker::{CodePredictor, GraphCodePredictor, SpeculativeCodePredictor};
-    use speculative::{homogeneity, smoothed, EmpiricalDrafter, RepeatDrafter, UniformDrafter};
+    use ggtts_qwen3_tts::talker::{CodePredictor, GraphCodePredictor, SpeculativeCodePredictor, SpeculativePlant};
+    use speculative::{homogeneity, mode_heavy, mode_light, smoothed, EmpiricalDrafter, RepeatDrafter, UniformDrafter};
 
     const TRIALS: usize = 1200;
     const P_MIN: f64 = 1e-4;
     // The default, then K = 1, then the uniform drafter twice (determinism), the repeat drafter, and the plant.
     let mut planted = SpeculativeCodePredictor::new(4, Box::new(UniformDrafter));
-    planted.accept_every_draft = true;
+    planted.plant = SpeculativePlant::AcceptEveryDraft;
     let arms: Vec<Box<dyn CodePredictor>> = vec![
         Box::new(GraphCodePredictor),
         Box::new(SpeculativeCodePredictor::new(1, Box::new(UniformDrafter))),
@@ -967,27 +1003,41 @@ fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_mod
             "a frame left the shared stream away from 15"
         );
     }
-    // The empirical drafter, from the default's own histogram: run on the same frame, separately.
+    // Drafters built from the default's own histogram, run on the same frame separately: the smoothed one, the two
+    // sharp ones, and the two wrong verifiers each sharp drafter exposes.
+    let spec = |q: Vec<Vec<f32>>, plant: SpeculativePlant| -> Box<dyn CodePredictor> {
+        let mut p = SpeculativeCodePredictor::new(4, Box::new(EmpiricalDrafter(q)));
+        p.plant = plant;
+        Box::new(p)
+    };
+    let (heavy, light) = (mode_heavy(&default, vocab), mode_light(&default, vocab));
     let (r2, _) = speculative_experiment(
-        vec![Box::new(SpeculativeCodePredictor::new(
-            4,
-            Box::new(EmpiricalDrafter(smoothed(&default, vocab))),
-        ))],
+        vec![
+            spec(smoothed(&default, vocab), SpeculativePlant::None),
+            spec(heavy.clone(), SpeculativePlant::None),
+            spec(light.clone(), SpeculativePlant::None),
+            spec(heavy, SpeculativePlant::RedrawFromP),
+            spec(light, SpeculativePlant::IgnoreQ),
+        ],
         TRIALS,
     );
-    let empirical = &r2[0];
+    let [empirical, sharp_heavy, sharp_light, m1, m2] = <[_; 5]>::try_from(r2).unwrap();
     let mut failures = Vec::new();
     for (name, arm, should_pass) in [
         ("uniform drafter", &uniform, true),
         ("repeat drafter", &repeat, true),
-        ("empirical drafter", empirical, true),
+        ("empirical drafter", &empirical, true),
+        ("sharp drafter, mode-heavy", &sharp_heavy, true),
+        ("sharp drafter, mode-light", &sharp_light, true),
         ("planted: accept every draft", &plant, false),
+        ("planted M1: redraw from p", &m1, false),
+        ("planted M2: ignore q", &m2, false),
     ] {
         let ps: Vec<(f64, usize)> = (0..15).map(|i| homogeneity(&default, arm, i, vocab)).collect();
         let worst = ps.iter().map(|p| p.0).fold(1.0, f64::min);
         let passed = worst >= P_MIN;
         println!(
-            "{name:<28} worst p over 15 positions {worst:.2e} (bound {P_MIN:e}, df {:?}): {}",
+            "{name:<32} worst p over 15 positions {worst:.2e} (bound {P_MIN:e}, df {:?}): {}",
             ps.iter().map(|p| p.1).collect::<Vec<_>>(),
             if passed { "same distribution" } else { "DIFFERS" }
         );

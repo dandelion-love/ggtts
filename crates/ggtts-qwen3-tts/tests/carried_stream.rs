@@ -27,6 +27,128 @@ use ggtts_qwen3_tts::codec::Decoder;
 use ggtts_qwen3_tts::fixtures::Golden;
 use ggtts_qwen3_tts::stream::{stream_codes, Context, DEFAULT_EVERY, DEFAULT_HOLD};
 
+/// #597 AC5: the carried stream refuses a frame with the wrong number of codes, and one holding a code outside the
+/// codebook, in the words the prefix stream and the batch decode use, and the refusal leaves its state unchanged:
+/// the stream that went on after the two refusals is, bit for bit, the stream that never saw them.
+#[test]
+#[ignore = "needs GGTTS_CODEC, the published codec GGUF"]
+fn the_carried_stream_refuses_a_bad_frame_and_keeps_its_state() {
+    use ggtts_qwen3_tts::codec::CodecDecoder;
+    let codec = PathBuf::from(std::env::var("GGTTS_CODEC").expect("set GGTTS_CODEC to the codec GGUF"));
+    let goldens = Golden::load_all(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cpu")).unwrap();
+    let gold = goldens.iter().min_by_key(|g| g.frames()).unwrap();
+    let mut dec = Decoder::load(&codec, 4).unwrap();
+    let nc = dec.config.n_codebooks as usize;
+    let limit = dec.config.codebook_size;
+    let frames: Vec<&[i32]> = gold.codes.chunks_exact(nc).collect();
+    let (plain, _) = stream_codes(&mut dec, &gold.codes, 4, 0, Context::Carried).unwrap();
+
+    // The prefix stream's and the batch decode's words, for the same two faults.
+    let short = &frames[0][..nc - 1];
+    let mut out_of_range = frames[0].to_vec();
+    out_of_range[3] = limit + 7;
+    let prefix_short = dec.stream_in(4, 0, Context::Prefix).unwrap().push(short).unwrap_err().0;
+    let batch_range = dec.decode(&out_of_range).unwrap_err().0;
+
+    let mut s = dec.stream_in(4, 0, Context::Carried).unwrap();
+    let mut got = Vec::new();
+    let half = frames.len() / 2;
+    for f in &frames[..half] {
+        got.extend(s.push(f).unwrap().unwrap_or_default());
+    }
+    let before = s.frames();
+    assert_eq!(s.push(short).unwrap_err().0, prefix_short);
+    assert_eq!(s.push(&out_of_range).unwrap_err().0, batch_range);
+    assert_eq!(s.frames(), before, "a refused frame was counted");
+    for f in &frames[half..] {
+        got.extend(s.push(f).unwrap().unwrap_or_default());
+    }
+    got.extend(s.finish().unwrap());
+    println!(
+        "{}: refused \"{prefix_short}\" and \"{batch_range}\" at frame {half}; the stream after them is {}",
+        gold.name,
+        if first_sample_diff(&got, &plain).is_none() {
+            "IDENTICAL"
+        } else {
+            "DIFFERENT"
+        }
+    );
+    assert!(
+        first_sample_diff(&got, &plain).is_none() && got.len() == plain.len(),
+        "a refused frame changed the stream"
+    );
+}
+
+/// One stream of `codes` in `context`: its total decoder time and the time from the first frame pushed to the first
+/// samples handed back, in ms. Frames are pushed as fast as the decoder takes them, so both are decoder work alone.
+fn timed_stream(dec: &mut Decoder, codes: &[i32], every: usize, hold: usize, context: Context) -> (f64, f64) {
+    use ggtts_qwen3_tts::codec::CodecDecoder;
+    let nc = dec.config.n_codebooks as usize;
+    let t = Instant::now();
+    let mut s = dec.stream_in(every, hold, context).unwrap();
+    let mut first = None;
+    for f in codes.chunks_exact(nc) {
+        if s.push(f).unwrap().is_some_and(|out| !out.is_empty()) && first.is_none() {
+            first = Some(t.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    let tail = s.finish().unwrap();
+    let total = t.elapsed().as_secs_f64() * 1e3;
+    (total, first.unwrap_or(if tail.is_empty() { f64::NAN } else { total }))
+}
+
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v[v.len() / 2]
+}
+
+/// #597 AC4, decoder only: the prefix stream (`every = 12, hold = 32`, today's default) against the carried stream
+/// (blocks of 12) on every CPU fixture's codes, in alternating repeats so drift in the machine's load hits both
+/// alike. Reports the medians: decoder ms per 10 s of audio, and ms from the first frame pushed to the first samples
+/// handed back. Asserts nothing; its output is `records/carried-stream-ab-cpu.log`.
+#[test]
+#[ignore = "needs GGTTS_CODEC, the published codec GGUF; a measurement"]
+fn the_carried_stream_against_the_prefix_stream_ab() {
+    const REPEATS: usize = 3;
+    let codec = PathBuf::from(std::env::var("GGTTS_CODEC").expect("set GGTTS_CODEC to the codec GGUF"));
+    let goldens = Golden::load_all(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cpu")).unwrap();
+    let mut dec = Decoder::load(&codec, 4).unwrap();
+    let rate = f64::from(dec.config.sample_rate);
+    println!("fixture        frames  audio_s | prefix ms/10s  first ms | carried ms/10s  first ms | work ratio");
+    let (mut sum_prefix, mut sum_carried, mut sum_audio) = (0.0, 0.0, 0.0);
+    for gold in &goldens {
+        let samples = dec.decode(&gold.codes).unwrap().samples.len();
+        let audio_s = samples as f64 / rate;
+        let (mut prefix, mut carried) = (Vec::new(), Vec::new());
+        for _ in 0..REPEATS {
+            prefix.push(timed_stream(&mut dec, &gold.codes, DEFAULT_EVERY, DEFAULT_HOLD, Context::Prefix));
+            carried.push(timed_stream(&mut dec, &gold.codes, DEFAULT_EVERY, 0, Context::Carried));
+        }
+        let per10 = |runs: &[(f64, f64)]| median(runs.iter().map(|r| r.0).collect()) * 10.0 / audio_s;
+        let first = |runs: &[(f64, f64)]| median(runs.iter().map(|r| r.1).collect());
+        let (p, c) = (per10(&prefix), per10(&carried));
+        sum_prefix += p * audio_s / 10.0;
+        sum_carried += c * audio_s / 10.0;
+        sum_audio += audio_s;
+        println!(
+            "{:<14} {:>6} {:>8.2} | {p:>13.0} {:>9.0} | {c:>14.0} {:>9.0} | {:>9.2}x",
+            gold.name,
+            gold.frames(),
+            audio_s,
+            first(&prefix),
+            first(&carried),
+            p / c
+        );
+    }
+    println!(
+        "all fixtures: prefix {:.0} ms per 10 s, carried {:.0} ms per 10 s ({:.2}x less decoder work), {REPEATS} \
+         alternating repeats, medians",
+        sum_prefix * 10.0 / sum_audio,
+        sum_carried * 10.0 / sum_audio,
+        sum_prefix / sum_carried
+    );
+}
+
 fn max_lsb(a: &[f32], b: &[f32]) -> i32 {
     a.iter()
         .zip(b)

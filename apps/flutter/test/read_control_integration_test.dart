@@ -11,12 +11,20 @@ import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
   testWidgets('read and recovery-list errors are both visible', (tester) async {
-    final harness = await Harness.start(tester, failRecovery: true);
+    final harness = await Harness.start(
+      tester,
+      failRecovery: true,
+      delayInitial: true,
+    );
     try {
       await harness.speak();
       await harness.waitFor('worker');
       harness.worker!.send('unsupported');
       await harness.waitSpeakReady();
+      harness.initialDirectory!.complete(harness.root);
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
       expect(find.textContaining('cancellation unsupported'), findsOneWidget);
       expect(
         find.textContaining('Could not check unsaved reads'),
@@ -26,6 +34,29 @@ void main() {
       await harness.close();
     }
   });
+  testWidgets('stale initial failure cannot replace a later successful scan', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, delayInitial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('unsupported');
+      await harness.waitSpeakReady();
+      harness.initialDirectory!.completeError(StateError('old scan failure'));
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.textContaining('cancellation unsupported'), findsOneWidget);
+      expect(
+        find.textContaining('Could not check unsaved reads'),
+        findsNothing,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets('multiple completed reads survive another failure and restart', (
     tester,
   ) async {
@@ -213,6 +244,7 @@ class Harness {
   final ReceivePort inbox;
   final StreamSubscription<dynamic> subscription;
   final List<Object?> events;
+  Completer<Directory>? initialDirectory;
   SendPort? worker;
   SendPort? control;
 
@@ -222,6 +254,7 @@ class Harness {
     bool cancellable = true,
     bool realPending = false,
     bool failRecovery = false,
+    bool delayInitial = false,
   }) async {
     var readDirectoryCalls = 0;
     final root = Directory.systemTemp.createTempSync('ggtts-read-test-');
@@ -240,6 +273,7 @@ class Harness {
       }
     });
     harness = Harness(tester, root, inbox, sub, events);
+    if (delayInitial) harness.initialDirectory = Completer<Directory>();
     final eventPort = inbox.sendPort;
     final fakeControl = makeFakeControl(eventPort, holdClose);
     final fakeRender = realPending
@@ -255,6 +289,8 @@ class Harness {
           loadSettings: () async => {},
           readDirectory: () async {
             readDirectoryCalls++;
+            if (delayInitial && readDirectoryCalls == 1)
+              return await harness.initialDirectory!.future;
             if (failRecovery && readDirectoryCalls > 2)
               throw StateError('recovery unavailable');
             return root;

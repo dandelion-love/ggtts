@@ -372,6 +372,7 @@ class _ReadPageState extends State<ReadPage> {
   String? _pendingToken;
   int? _pendingCount;
   String? _pendingError;
+  int _pendingScanGeneration = 0;
   SharedTextInbox? _sharedInbox;
   String? _sharedPending;
   bool _sharedPolling = false;
@@ -842,6 +843,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _speak() async {
+    _pendingScanGeneration++;
     setState(() {
       _busy = true;
       // Earlier completed reads remain in the library until explicitly managed.
@@ -1042,6 +1044,7 @@ class _ReadPageState extends State<ReadPage> {
 
   Future<void> _saveRead() async {
     if (_busy || _pendingToken == null) return;
+    _pendingScanGeneration++;
     setState(() {
       _busy = true;
       _error = null;
@@ -1065,6 +1068,7 @@ class _ReadPageState extends State<ReadPage> {
 
   Future<void> _discardRead() async {
     if (_busy || _pendingToken == null) return;
+    _pendingScanGeneration++;
     setState(() {
       _busy = true;
       _error = null;
@@ -1090,20 +1094,23 @@ class _ReadPageState extends State<ReadPage> {
       : await widget.readDirectory!();
 
   Future<void> _refreshPending({bool reconcileCurrent = false}) async {
+    final generation = ++_pendingScanGeneration;
+    final tokenAtStart = _pendingToken;
     try {
       final pending = await SavedReads(await _readRoot()).completedPending();
-      if (!mounted) return;
+      if (!mounted || generation != _pendingScanGeneration) return;
       setState(() {
         _pendingCount = pending.length;
         _pendingError = null;
         if (reconcileCurrent &&
+            _pendingToken == tokenAtStart &&
             _pendingToken != null &&
             !pending.any((read) => read.token == _pendingToken)) {
           _pendingToken = null;
         }
       });
     } catch (error) {
-      if (mounted) {
+      if (mounted && generation == _pendingScanGeneration) {
         setState(() {
           _pendingCount = null;
           _pendingError = 'Could not check unsaved reads: $error';
@@ -1113,6 +1120,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _openReads() async {
+    _pendingScanGeneration++;
     try {
       final library = SavedReads(await _readRoot());
       if (mounted) {

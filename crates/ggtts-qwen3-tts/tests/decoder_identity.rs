@@ -128,6 +128,58 @@ fn the_fused_snake_is_bit_identical_to_the_reference() {
     );
 }
 
+/// #596 AC2 on any CPU, the reference's hashes aside: each fixture decoded with the five nodes and with the fused
+/// Snake on this machine gives the same samples, byte for byte. The golden hashes are the x86 reference's, which
+/// another CPU (an arm64 phone) need not reproduce even with the nodes, so this compares the two forms with each
+/// other, here. Prints both hashes per fixture.
+#[test]
+#[ignore = "needs GGTTS_CODEC, the published codec GGUF"]
+fn the_fused_snake_hashes_as_the_nodes_on_this_cpu() {
+    use ggtts_qwen3_tts::codec::DecoderSnake;
+    let codec = PathBuf::from(std::env::var("GGTTS_CODEC").expect("set GGTTS_CODEC to the codec GGUF"));
+    let goldens = Golden::load_all(&fixtures_dir()).unwrap();
+    assert!(!goldens.is_empty());
+    let threads = recorded_threads(&goldens).unwrap();
+    let mut nodes = Decoder::load_on(&codec, threads, Device::Cpu).unwrap();
+    let mut fused = Decoder::load_on(&codec, threads, Device::Cpu).unwrap();
+    fused.set_snake(DecoderSnake::Fused).unwrap();
+    let hash = |s: &[f32]| {
+        let bytes: Vec<u8> = s.iter().flat_map(|x| x.to_le_bytes()).collect();
+        format!("{:x}", Sha256::digest(&bytes))
+    };
+    let mut differ = Vec::new();
+    for gold in &goldens {
+        let (a, b) = (
+            hash(&nodes.decode(&gold.codes).unwrap().samples),
+            hash(&fused.decode(&gold.codes).unwrap().samples),
+        );
+        println!(
+            "{} {}: nodes {} fused {} (reference {})",
+            if a == b { "SAME" } else { "DIFFERENT" },
+            gold.name,
+            &a[..16],
+            &b[..16],
+            if a == gold.samples_sha256 {
+                "matched"
+            } else {
+                "not matched on this cpu"
+            }
+        );
+        if a != b {
+            differ.push(gold.name.clone());
+        }
+    }
+    println!(
+        "fused against nodes ({threads} threads): {} same, {} different",
+        goldens.len() - differ.len(),
+        differ.len()
+    );
+    assert!(
+        differ.is_empty(),
+        "the fused snake differs from the nodes on {differ:?}"
+    );
+}
+
 /// The expected failures: each test passes only if its planted defect turns the check red.
 #[cfg(feature = "plant")]
 mod planted {

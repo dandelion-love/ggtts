@@ -59,6 +59,9 @@ mod planted {
         SnakeNoEpsilon,
         /// The sliding window one frame narrower.
         WindowOffByOne,
+        /// The fused Snake op (#596) with its `sinf` left out, so a check run on the fused form is shown to run it.
+        /// Takes effect only once the decoder is set to [`DecoderSnake::Fused`](super::DecoderSnake::Fused).
+        FusedSnakeNoSin,
     }
 
     #[cfg(feature = "plant")]
@@ -70,6 +73,7 @@ mod planted {
                 "rope-normal" => Self::RopeNormal,
                 "snake-no-epsilon" => Self::SnakeNoEpsilon,
                 "window-off-by-one" => Self::WindowOffByOne,
+                "fused-snake-no-sin" => Self::FusedSnakeNoSin,
                 _ => return None,
             })
         }
@@ -80,6 +84,40 @@ mod planted {
 struct Snake {
     alpha_exp: T,
     inv_beta_exp: T,
+    /// Built as the one fused CPU op ([`snake_fused_row`]) rather than the five nodes ([`DecoderSnake::Fused`]).
+    fused: bool,
+    /// The fused op's planted fault ([`Plant::FusedSnakeNoSin`]), handed to it as its userdata.
+    no_sin: bool,
+}
+
+/// How the decoder builds its SnakeBeta activations, `x + inv_beta * sin(alpha * x)^2` (#596).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DecoderSnake {
+    /// Five graph nodes (`mul`, `sin`, `sqr`, `mul`, `add`), as the reference builds it: every backend.
+    #[default]
+    Nodes,
+    /// One CPU op that runs the same five steps per sample, threaded over rows: each node's read and write of the
+    /// whole activation done once. Byte-identical to [`Nodes`](Self::Nodes) on a given CPU platform: the same f32
+    /// steps in the same order, and the C library's `sinf`, the one `GGML_OP_SIN` calls. CPU only.
+    Fused,
+}
+
+impl DecoderSnake {
+    /// `nodes` or `fused`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "nodes" => Some(Self::Nodes),
+            "fused" => Some(Self::Fused),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Nodes => "nodes",
+            Self::Fused => "fused",
+        }
+    }
 }
 
 struct Residual {
@@ -218,6 +256,40 @@ impl Decoder {
         Self::load_with(path, threads, device, Plant::None)
     }
 
+    /// Builds every SnakeBeta activation as `snake` from now on (#596). [`DecoderSnake::Fused`] is a CPU op, so it is
+    /// refused on CUDA, where the five nodes stay the only form.
+    pub fn set_snake(&mut self, snake: DecoderSnake) -> Result<(), EngineError> {
+        let fused = snake == DecoderSnake::Fused;
+        if fused && self.cpu.device.is_cuda() {
+            return Err(err(
+                "the fused Snake activation is a CPU op; on cuda the decoder builds the five nodes (decoder_snake nodes)",
+            ));
+        }
+        let no_sin = fused && self.plant == Plant::FusedSnakeNoSin;
+        let set = |s: &mut Snake| {
+            s.fused = fused;
+            s.no_sin = no_sin;
+        };
+        for b in &mut self.blocks {
+            set(&mut b.snake);
+            for r in &mut b.res {
+                set(&mut r.act1);
+                set(&mut r.act2);
+            }
+        }
+        set(&mut self.dec5);
+        Ok(())
+    }
+
+    /// How the decoder builds its SnakeBeta activations.
+    pub fn snake(&self) -> DecoderSnake {
+        if self.dec5.fused {
+            DecoderSnake::Fused
+        } else {
+            DecoderSnake::Nodes
+        }
+    }
+
     /// [`load_on`](Self::load_on) with a planted defect, for the identity tests' expected failures.
     #[cfg(feature = "plant")]
     pub fn load_planted(path: &Path, threads: i32, device: Device, plant: Plant) -> Result<Self, EngineError> {
@@ -342,6 +414,8 @@ impl Decoder {
             Snake {
                 alpha_exp: ae,
                 inv_beta_exp: ib,
+                fused: false,
+                no_sin: false,
             }
         };
 
@@ -869,11 +943,85 @@ unsafe fn rms(ctx: Ctx, x: T, w: T, eps: f32) -> T {
     g::ggml_mul(ctx, g::ggml_rms_norm(ctx, x, eps), w)
 }
 
-/// `apply_snake` with precomputed exponentials (`decoder_layers.cpp:82-94`).
+/// `apply_snake` with precomputed exponentials (`decoder_layers.cpp:82-94`): five nodes, or the fused CPU op when
+/// the decoder was set to [`DecoderSnake::Fused`].
 unsafe fn snake(ctx: Ctx, x: T, s: &Snake) -> T {
+    // The fused op walks each row as one run of samples, so it takes only a contiguous activation (every one the
+    // decoder builds is); anything else gets the nodes.
+    if s.fused && g::ggml_is_contiguous(x) {
+        return g::ggml_map_custom3(
+            ctx,
+            x,
+            s.alpha_exp,
+            s.inv_beta_exp,
+            Some(snake_fused),
+            g::GGML_N_TASKS_MAX,
+            // Non-null only for the planted fault: the op reads it as "leave out the sine".
+            if s.no_sin {
+                ptr::NonNull::<std::os::raw::c_void>::dangling().as_ptr()
+            } else {
+                ptr::null_mut()
+            },
+        );
+    }
     let ax = g::ggml_mul(ctx, x, s.alpha_exp);
     let sin_sq = g::ggml_sqr(ctx, g::ggml_sin(ctx, ax));
     g::ggml_add(ctx, x, g::ggml_mul(ctx, sin_sq, s.inv_beta_exp))
+}
+
+unsafe extern "C" {
+    /// The C library's single-precision sine: the function `GGML_OP_SIN` calls per element (`ggml_vec_sin_f32` in
+    /// `ggml-cpu/vec.h`), so the fused op's `sin` is the same one, bit for bit, on each platform.
+    fn sinf(x: f32) -> f32;
+}
+
+/// One row of the fused SnakeBeta: for each sample, the five nodes' f32 steps in their order and rounding points,
+/// `ax = x*a`, `s = sinf(ax)`, `s2 = s*s`, `t = s2*ib`, `y = x+t`. Rust does not contract `a*b+c` into a fused
+/// multiply-add, so each step rounds to f32 where the node it replaces wrote its result.
+fn snake_fused_row(y: &mut [f32], x: &[f32], a: f32, ib: f32, no_sin: bool) {
+    for (y, &x) in y.iter_mut().zip(x) {
+        let ax = x * a;
+        // SAFETY: sinf is a pure libm function.
+        let s = if no_sin { ax } else { unsafe { sinf(ax) } };
+        let s2 = s * s;
+        let t = s2 * ib;
+        *y = x + t;
+    }
+}
+
+/// The fused SnakeBeta as a ggml custom op over `a` (the activation, `[time, channels, ..]`, F32), `b` (exp(alpha))
+/// and `c` (1/(exp(beta) + 1e-9)), both `[1, channels]`: thread `ith` of `nth` takes every `nth`-th row.
+unsafe extern "C" fn snake_fused(
+    dst: *mut g::ggml_tensor,
+    a: *const g::ggml_tensor,
+    b: *const g::ggml_tensor,
+    c: *const g::ggml_tensor,
+    ith: std::os::raw::c_int,
+    nth: std::os::raw::c_int,
+    userdata: *mut std::os::raw::c_void,
+) {
+    let no_sin = !userdata.is_null();
+    let (a, b, c, d) = (&*a, &*b, &*c, &*dst);
+    let n = a.ne[0] as usize;
+    let channels = a.ne[1];
+    let rows = a.ne[1] * a.ne[2] * a.ne[3];
+    let mut r = ith as i64;
+    while r < rows {
+        let (i1, i2, i3) = (r % channels, (r / channels) % a.ne[2], r / (channels * a.ne[2]));
+        let src =
+            (a.data as *const u8).add((i1 as usize) * a.nb[1] + (i2 as usize) * a.nb[2] + (i3 as usize) * a.nb[3]);
+        let out = (d.data as *mut u8).add((i1 as usize) * d.nb[1] + (i2 as usize) * d.nb[2] + (i3 as usize) * d.nb[3]);
+        let alpha = *((b.data as *const u8).add(i1 as usize * b.nb[1]) as *const f32);
+        let inv_beta = *((c.data as *const u8).add(i1 as usize * c.nb[1]) as *const f32);
+        snake_fused_row(
+            std::slice::from_raw_parts_mut(out as *mut f32, n),
+            std::slice::from_raw_parts(src as *const f32, n),
+            alpha,
+            inv_beta,
+            no_sin,
+        );
+        r += nth as i64;
+    }
 }
 
 /// `qwen_causal_trans_conv1d` (`decoder_layers.cpp:17-40`).

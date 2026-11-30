@@ -101,6 +101,33 @@ fn decoder_samples_are_bit_identical_to_the_reference() {
     );
 }
 
+/// #596 AC2: the fused Snake (one CPU op per activation instead of five nodes) decodes every fixture to the
+/// reference's bytes. CPU only: on CUDA the decoder refuses the fused form, and this test checks that instead.
+#[test]
+#[ignore = "needs GGTTS_CODEC, the published codec GGUF"]
+fn the_fused_snake_is_bit_identical_to_the_reference() {
+    use ggtts_qwen3_tts::codec::DecoderSnake;
+    if device().is_cuda() {
+        let codec = PathBuf::from(std::env::var("GGTTS_CODEC").expect("set GGTTS_CODEC to the codec GGUF"));
+        let mut dec = Decoder::load_on(&codec, 4, device()).unwrap();
+        let e = dec.set_snake(DecoderSnake::Fused).unwrap_err();
+        assert!(e.0.contains("CPU op"), "{}", e.0);
+        return;
+    }
+    let o = check("fused snake", |p, t, d| {
+        let mut dec = Decoder::load_on(p, t, d)?;
+        dec.set_snake(DecoderSnake::Fused)?;
+        assert_eq!(dec.snake(), DecoderSnake::Fused);
+        Ok(dec)
+    });
+    assert!(o.total > 0);
+    assert!(
+        o.differ.is_empty(),
+        "the fused snake differs from the reference on {:?}",
+        o.differ
+    );
+}
+
 /// The expected failures: each test passes only if its planted defect turns the check red.
 #[cfg(feature = "plant")]
 mod planted {
@@ -132,5 +159,29 @@ mod planted {
     fn window_off_by_one_is_seen() {
         let o = with(Plant::WindowOffByOne);
         assert!(!o.differ.is_empty(), "the planted window changed no fixture");
+    }
+
+    /// #596: the fused op without its sine must change every fixture, so the fused check above is shown to run the
+    /// fused op. The same plant with the decoder left on the five nodes changes nothing.
+    #[test]
+    #[ignore = "needs GGTTS_CODEC, the published codec GGUF"]
+    fn fused_snake_no_sin_is_seen() {
+        use ggtts_qwen3_tts::codec::DecoderSnake;
+        let o = check("planted FusedSnakeNoSin, fused", |p, t, d| {
+            let mut dec = Decoder::load_planted(p, t, d, Plant::FusedSnakeNoSin)?;
+            dec.set_snake(DecoderSnake::Fused)?;
+            Ok(dec)
+        });
+        assert_eq!(
+            o.differ.len(),
+            o.total,
+            "the planted fused op must change every fixture"
+        );
+        let o = with(Plant::FusedSnakeNoSin);
+        assert!(
+            o.differ.is_empty(),
+            "the fused-op plant changed the five-node decode: {:?}",
+            o.differ
+        );
     }
 }

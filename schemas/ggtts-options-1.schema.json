@@ -687,10 +687,11 @@
           ]
         },
         "split_at_sentence_end": {
-          "description": "true: every sentence end (。！？) closes its chunk; false: sentences merge up to the ceiling. Unset is                the model's profile.",
+          "description": "Every sentence end (one of the model profile's sentence-end marks) closes its chunk; --no-split-at-sentence-end merges sentences up to the ceiling. Unset is the model's profile.",
           "type": "boolean",
           "x-ggtts-flags": [
-            "--split-at-sentence-end"
+            "--split-at-sentence-end",
+            "--no-split-at-sentence-end"
           ],
           "x-ggtts-phase": "render"
         },

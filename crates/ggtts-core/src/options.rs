@@ -486,8 +486,9 @@ pub const TABLE: &[Descriptor] = &[
         )
     },
     Descriptor {
-        flags: &["--split-at-sentence-end"],
-        help: "true: every sentence end (。！？) closes its chunk; false: sentences merge up to the ceiling. Unset is                the model's profile.",
+        flags: &["--split-at-sentence-end", "--no-split-at-sentence-end"],
+        help: "Every sentence end (one of the model profile's sentence-end marks) closes its chunk; \
+               --no-split-at-sentence-end merges sentences up to the ceiling. Unset is the model's profile.",
         ..row("split_at_sentence_end", SR, R, Kind::Bool, "null")
     },
     Descriptor {
@@ -678,14 +679,30 @@ pub struct Arg<'a> {
     pub value: Option<&'a str>,
 }
 
+/// A boolean row whose default is unset (`null`) has three states, so its row may list a negative spelling,
+/// `--no-<flag>`, which sets it `false`. Returns the row for such a spelling.
+fn by_negated_flag(flag: &str) -> Option<&'static Descriptor> {
+    flag.strip_prefix("--no-")?;
+    by_flag(flag).filter(|d| d.kind == Kind::Bool && d.default == "null")
+}
+
 /// The arguments as [`Options::from_args`] walks them, checking nothing: a row's flag takes the next argument as its
-/// value unless the row is a boolean, and a flag the table does not have takes none. A front end reads it to find what
+/// value unless the row is a boolean, and a flag the table does not have takes none. A three-state boolean's negative
+/// spelling ([`by_negated_flag`]) reads with the value `false`. A front end reads it to find what
 /// a refused command line asked for (the log format to report the refusal in, the value it refused), never to accept
 /// a flag.
 pub fn walk_args(args: &[String]) -> Vec<Arg<'_>> {
     let mut out = Vec::new();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
+        if let Some(d) = by_negated_flag(flag) {
+            out.push(Arg {
+                flag,
+                row: Some(d),
+                value: Some("false"),
+            });
+            continue;
+        }
         let row = by_flag(flag);
         let value = match row {
             Some(d) if d.kind != Kind::Bool => it.next().map(String::as_str),
@@ -1209,7 +1226,7 @@ impl Options {
         for Arg { flag, row, value } in walk_args(args) {
             let d = row.ok_or_else(|| Refusal::new(flag, "is not an option"))?;
             let value = if d.kind == Kind::Bool {
-                Value::Bool(true)
+                Value::Bool(value != Some("false"))
             } else {
                 let text = value.ok_or_else(|| Refusal::new(d.key(), format!("{flag} needs a value")))?;
                 from_text(d, text)?

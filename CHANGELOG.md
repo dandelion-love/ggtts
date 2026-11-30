@@ -13,7 +13,7 @@ that a merge places under a released heading is caught.
 
 ### Added
 
-- **Each Qwen3-TTS model chunks its text by its own profile, read from its GGUF header** (`qwen3-tts.model_size`), so a model given by path gets it too. A `0b6` model closes a chunk at every sentence end (`。！？`); the 1.7B chunks exactly as before. Two render options override it: `render.chunk_ceiling` (`--chunk-ceiling N`, at least 1) and `render.split_at_sentence_end` (`--split-at-sentence-end`). `ggtts-render --story` and the bindings take them; `--text`, `render.seed` and `ggtts-book` refuse them by name.
+- **Each Qwen3-TTS model chunks its text by its own profile, read from its GGUF header** (`qwen3-tts.model_size`), so a model given by path gets it too. A `0b6` model closes a chunk at every sentence end (`。！？`); the 1.7B chunks exactly as before. Two render options override it: `render.chunk_ceiling` (`--chunk-ceiling N`, at least 1) and `render.split_at_sentence_end` (`--split-at-sentence-end`, or `--no-split-at-sentence-end` for false). `ggtts-render --story` and the bindings take them; `--text`, `render.seed` and `ggtts-book` refuse them by name.
 - **`render.scheduler` (`--scheduler`), the first render variant.** It names how a plan's chunks are run through the
   engine; `sequential`, the only value and the default, is how every render has always run, so no output changes. The
   options schema marks each variant value with its identity class (`x-ggtts-identity`, here `exact`), the provenance

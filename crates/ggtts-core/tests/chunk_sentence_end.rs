@@ -122,6 +122,25 @@ fn the_options_override_the_model_profile() {
 }
 
 #[test]
+fn the_flags_set_the_rule_either_way() {
+    let args = |a: &[&str]| Options::from_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(
+        args(&["--split-at-sentence-end"]).render.split_at_sentence_end,
+        Some(true)
+    );
+    assert_eq!(
+        args(&["--no-split-at-sentence-end"]).render.split_at_sentence_end,
+        Some(false)
+    );
+    assert_eq!(args(&[]).render.split_at_sentence_end, None);
+    // The merged arm on a model whose profile splits: --no-split-at-sentence-end turns the rule off.
+    let off = args(&["--no-split-at-sentence-end"]).chunk_profile(&PROFILE_0B6);
+    assert!(!off.split_at_sentence_end);
+    // Only a three-state boolean has a negative spelling.
+    assert!(Options::from_args(&["--no-offline".to_string()]).is_err());
+}
+
+#[test]
 fn a_ceiling_below_one_is_refused_by_name() {
     for bad in ["0", "-3"] {
         let e = Options::from_json(&format!(r#"{{"render": {{"chunk_ceiling": {bad}}}}}"#))

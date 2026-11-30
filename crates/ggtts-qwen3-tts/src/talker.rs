@@ -517,6 +517,38 @@ impl CodePredictor for GraphCodePredictor {
     }
 }
 
+/// One code-predictor graph built once per load and replayed (#635; the mechanism #593's AC2 asks for). It owns its
+/// context and its allocation, so its nodes and data pointers are the same on every call: the same kernels on the
+/// same data as a graph rebuilt per step, without the rebuild, and stable enough for ggml's CUDA backend to replay
+/// it as a CUDA graph.
+struct ReplayGraph {
+    /// The context's memory; it outlives `ctx`.
+    _meta: Meta,
+    ctx: Ctx,
+    gf: *mut g::ggml_cgraph,
+    galloc: g::ggml_gallocr_t,
+    /// What is uploaded per call: the prefill's hidden row and codebook 0, or a step's previous code.
+    inputs: Vec<T>,
+    logits: T,
+}
+
+impl Drop for ReplayGraph {
+    fn drop(&mut self) {
+        // SAFETY: created once by `build_cp_replay`, freed once here.
+        unsafe {
+            if !self.galloc.is_null() {
+                g::ggml_gallocr_free(self.galloc);
+            }
+            g::ggml_free(self.ctx);
+        }
+    }
+}
+
+/// The code predictor's prefill graph and its step graphs, in codebook order (#635).
+struct CpReplay {
+    graphs: Vec<ReplayGraph>,
+}
+
 /// The loaded talker, code predictor and text tokenizer: the weights, caches and execution context the frame-level
 /// components run on.
 pub struct TalkerModel {
@@ -539,6 +571,10 @@ pub struct TalkerModel {
     cp_embd: Vec<T>,
     cp_head: Vec<T>,
     cp_output_norm: T,
+    /// The code predictor's graphs, built once and replayed (#635); dropped before the backends they run on.
+    cp_replay: Option<CpReplay>,
+    /// Why the predictor is not replayed, once that was decided (`GGTTS_CP_REPLAY=0`, or an unsupported node).
+    cp_replay_off: Option<String>,
     cpu: Cpu,
     meta: Meta,
     cp_meta: Meta,
@@ -949,6 +985,8 @@ impl Talker {
             cp_embd,
             cp_head,
             cp_output_norm,
+            cp_replay: None,
+            cp_replay_off: None,
             cpu: Cpu::on(device, threads, MAX_NODES)?,
             meta: Meta::new(MAX_NODES),
             cp_meta: Meta::new(CODE_PRED_MAX_NODES),
@@ -2248,6 +2286,20 @@ impl TalkerModel {
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Ok(None);
         }
+        if self.cp_replay.is_none() && self.cp_replay_off.is_none() {
+            if std::env::var("GGTTS_CP_REPLAY").is_ok_and(|v| v == "0") {
+                self.cp_replay_off = Some("GGTTS_CP_REPLAY=0".into());
+            } else {
+                // SAFETY: builds graphs over this model's live weights and cache.
+                match unsafe { self.build_cp_replay() } {
+                    Ok(r) => self.cp_replay = Some(r),
+                    Err(why) => self.cp_replay_off = Some(why),
+                }
+            }
+        }
+        if self.cp_replay.is_some() {
+            return self.predict_codes_replayed(hidden, cb0, sampling, rng, cancel);
+        }
         let c = self.config.clone();
         let h = c.hidden_size as i64;
         let vocab = c.cp_vocab_size as usize;
@@ -2348,6 +2400,174 @@ impl TalkerModel {
             };
             out[step] = sample_top_k_p(&mut logits, sampling.subtalker(), rng);
         }
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+}
+
+impl TalkerModel {
+    /// Why the code predictor is not replayed (`None` while it is, or before its first frame).
+    pub fn code_predictor_replay_off(&self) -> Option<&str> {
+        self.cp_replay_off.as_deref()
+    }
+
+    /// Builds the code predictor's prefill graph and its step graphs once (#635), exactly as `predict_codes` builds
+    /// them per call, each in its own context and allocated once on the compute backend's buffer type. The positions
+    /// and the mask are constants of each graph, so they are set here. `Err` says why not: every node must run on
+    /// the compute backend, since a replayed graph runs there without the scheduler's fallback.
+    unsafe fn build_cp_replay(&mut self) -> Result<CpReplay, String> {
+        if self.cp_cache.is_none() {
+            return Err("the code predictor's cache does not exist yet".into());
+        }
+        let c = self.config.clone();
+        let h = c.hidden_size as i64;
+        let n_ctx = CODE_PRED_CTX;
+        let zero = g::ggml_fp32_to_fp16(0.0);
+        let neg = g::ggml_fp32_to_fp16(f32::NEG_INFINITY);
+        let backend = self.cpu.backend;
+        let n = (c.n_codebooks - 1) as usize;
+        let mut graphs = Vec::with_capacity(n);
+        for step in 0..n {
+            let mut meta = Meta::new(CODE_PRED_MAX_NODES);
+            let ctx = meta.context();
+            if ctx.is_null() {
+                return Err("ggml_init failed for a code-predictor graph".into());
+            }
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let mut rg = ReplayGraph {
+                _meta: meta,
+                ctx,
+                gf,
+                galloc: ptr::null_mut(),
+                inputs: Vec::new(),
+                logits: ptr::null_mut(),
+            };
+            let (pos, mask, posv, maskv);
+            if step == 0 {
+                let inp_hidden = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_F32, h);
+                g::ggml_set_input(inp_hidden);
+                let inp_cb0 = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(inp_cb0);
+                pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 2);
+                g::ggml_set_input(pos);
+                mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_ctx, 2);
+                g::ggml_set_input(mask);
+                let hid2 = g::ggml_reshape_2d(ctx, inp_hidden, h, 1);
+                let cb0_2d = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.codec_embd, inp_cb0), h, 1);
+                let cur = g::ggml_concat(ctx, hid2, cb0_2d, 1);
+                let cur = self.small_to_mtp(ctx, cur);
+                let cur = self.cp_layers(ctx, gf, cur, 2, pos, mask);
+                let hs = c.cp_hidden_size as i64;
+                let last = g::ggml_view_2d(ctx, cur, hs, 1, (*cur).nb[1], hs as usize * 4);
+                rg.logits = g::ggml_mul_mat(ctx, self.cp_head[0], last);
+                rg.inputs = vec![inp_hidden, inp_cb0];
+                posv = vec![0i32, 1];
+                let mut m = vec![neg; 2 * n_ctx as usize];
+                m[0] = zero;
+                m[n_ctx as usize] = zero;
+                m[n_ctx as usize + 1] = zero;
+                maskv = m;
+            } else {
+                let inp_code = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(inp_code);
+                pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(pos);
+                mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_ctx, 1);
+                g::ggml_set_input(mask);
+                let cur = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.cp_embd[step - 1], inp_code), h, 1);
+                let cur = self.small_to_mtp(ctx, cur);
+                let cur = self.cp_layers(ctx, gf, cur, 1, pos, mask);
+                rg.logits = g::ggml_mul_mat(ctx, self.cp_head[step], cur);
+                rg.inputs = vec![inp_code];
+                posv = vec![step as i32 + 1];
+                let mut m = vec![neg; n_ctx as usize];
+                let max_unmasked = (n_ctx as i32 - 1).min(step as i32 + 1);
+                for x in m.iter_mut().take(max_unmasked as usize + 1) {
+                    *x = zero;
+                }
+                maskv = m;
+            }
+            g::ggml_set_output(rg.logits);
+            // The positions and the mask are set once, below, and read on every replay: marked as outputs so the
+            // allocator never lends their memory to a later node of the graph (it reuses an input's memory once its
+            // last reader has run).
+            g::ggml_set_output(pos);
+            g::ggml_set_output(mask);
+            g::ggml_build_forward_expand(gf, rg.logits);
+            for i in 0..g::ggml_graph_n_nodes(gf) {
+                let node = g::ggml_graph_node(gf, i);
+                if !g::ggml_backend_supports_op(backend, node) {
+                    let op = std::ffi::CStr::from_ptr(g::ggml_op_desc(node))
+                        .to_string_lossy()
+                        .into_owned();
+                    return Err(format!(
+                        "the compute backend does not run {op} (code-predictor graph {step})"
+                    ));
+                }
+            }
+            rg.galloc = g::ggml_gallocr_new(g::ggml_backend_get_default_buffer_type(backend));
+            if rg.galloc.is_null() || !g::ggml_gallocr_alloc_graph(rg.galloc, gf) {
+                return Err(format!("could not allocate code-predictor graph {step}"));
+            }
+            g::ggml_backend_tensor_set(pos, posv.as_ptr().cast(), 0, posv.len() * 4);
+            g::ggml_backend_tensor_set(mask, maskv.as_ptr().cast(), 0, maskv.len() * 2);
+            graphs.push(rg);
+        }
+        Ok(CpReplay { graphs })
+    }
+
+    /// `predict_codes` on the replayed graphs: the same graphs, inputs, draws and cancellation points, with only the
+    /// per-call inputs uploaded (on the backend's stream) before each compute.
+    fn predict_codes_replayed(
+        &mut self,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        let vocab = self.config.cp_vocab_size as usize;
+        let n = (self.config.n_codebooks - 1) as usize;
+        let backend = self.cpu.backend;
+        let mut out = vec![0i32; n];
+        let mut prefill_ns = None;
+        let replay = self.cp_replay.as_ref().expect("replay built");
+        for step in 0..n {
+            if step > 0 && cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Ok(None);
+            }
+            let watch = crate::timers::Stopwatch::start();
+            let rg = &replay.graphs[step];
+            let prev = if step > 0 { out[step - 1] } else { cb0 };
+            let mut logits = vec![0f32; vocab];
+            // SAFETY: the graph and its inputs were allocated by build_cp_replay and live as long as `replay`.
+            unsafe {
+                if step == 0 {
+                    g::ggml_backend_tensor_set_async(
+                        backend,
+                        rg.inputs[0],
+                        hidden.as_ptr().cast(),
+                        0,
+                        hidden.len() * 4,
+                    );
+                    g::ggml_backend_tensor_set_async(backend, rg.inputs[1], (&prev as *const i32).cast(), 0, 4);
+                } else {
+                    g::ggml_backend_tensor_set_async(backend, rg.inputs[0], (&prev as *const i32).cast(), 0, 4);
+                }
+                self.cpu.cap_threads();
+                if g::ggml_backend_graph_compute(backend, rg.gf) != g::GGML_STATUS_SUCCESS {
+                    return Err(err("graph compute failed"));
+                }
+                g::ggml_backend_tensor_get(rg.logits, logits.as_mut_ptr().cast(), 0, vocab * 4);
+            }
+            if step == 0 {
+                prefill_ns = Some(watch.ns());
+            }
+            out[step] = sample_top_k_p(&mut logits, sampling.subtalker(), rng);
+        }
+        self.cp_prefill_ns = prefill_ns;
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Ok(None);
         }

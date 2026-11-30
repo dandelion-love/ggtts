@@ -10,6 +10,9 @@
 //! * the frame-level interfaces (#608): the talker step and the code predictor replaced by wrappers that delegate to
 //!   the defaults leave every token as it was and are each called once per frame, so the loop runs through them; a
 //!   predictor that draws once more from the shared stream turns the check red.
+//! * frame-level streaming (#613, contract C8): the tiny model's codes streamed through the default frame decoder
+//!   (`IncrementalDecoder`, `DEFAULT_EVERY` and `DEFAULT_HOLD`) are the batch decode's samples bit for bit; the
+//!   planted `Context::NewFramesOnly`, which drops the left context at every seam, turns the check red.
 //!
 //! Both files are checked against `fixtures/tiny/SOURCE` by sha256 first: a different file fails, never passes.
 //! `scripts/tiny_fixture.sh` fetches the published files, cuts the fixture and prints the two variables:
@@ -31,6 +34,111 @@ use sha2::{Digest, Sha256};
 /// Frames per request: enough for the hook, the trace and the sampler to run many steps, and quick on one layer.
 const FRAMES: i32 = 24;
 const SEED: u64 = 20260905;
+/// Frames per request for the streaming check: past the default hold plus several decode steps (44), so samples are
+/// handed back before the last frame and the held-back prefix decode is what is compared, not only the final one.
+/// The tiny model runs every text to the cap. At 120 frames the check took 20 minutes of the CI job on 4 CPU threads
+/// (the prefix stream re-decodes its growing prefix); 64 keeps three decodes before `finish` at about a third of that.
+const STREAM_FRAMES: i32 = 64;
+
+/// Whether two sample runs are equal bit for bit (`==` on floats would take -0.0 for 0.0).
+fn same_bits(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+/// The tiny model's codes for `text` at [`SEED`], frame-major, as the decoder reads them.
+fn tiny_codes(engine: &mut Qwen3Tts, text: &str) -> Vec<i32> {
+    let req = ChunkRequest {
+        text,
+        seed: SEED,
+        chunk: 0,
+        draw: 0,
+        instruction: None,
+        steer: None,
+    };
+    engine
+        .generate(&req)
+        .unwrap()
+        .codes
+        .frames
+        .iter()
+        .map(|&c| i32::from(c))
+        .collect()
+}
+
+/// One streaming case of [`the_stream_is_the_batch_decode_on_the_tiny_model`]: the context, `every` and `hold`, and
+/// whether its samples must equal the batch decode's (`true`) or must differ from them (a planted fault, `false`).
+type StreamCase = (ggtts_qwen3_tts::stream::Context, usize, usize, bool);
+
+/// The cases the streaming check runs. A new frame decoder (#597's carried state) adds its rows here, with the
+/// identity its class declares.
+fn stream_cases() -> Vec<StreamCase> {
+    use ggtts_qwen3_tts::stream::{Context, DEFAULT_EVERY, DEFAULT_HOLD};
+    #[allow(unused_mut)]
+    let mut cases = vec![(Context::Prefix, DEFAULT_EVERY, DEFAULT_HOLD, true)];
+    // Planted: no left context at any seam. It must differ on every text, or the check cannot see a seam.
+    #[cfg(feature = "plant")]
+    cases.push((Context::NewFramesOnly, DEFAULT_EVERY, DEFAULT_HOLD, false));
+    cases
+}
+
+/// #613 (contract C8): frame-level streaming at the defaults hands back the batch decode's samples bit for bit, on
+/// the tiny model's codes for every fixture text (capped at [`STREAM_FRAMES`] frames).
+///
+/// It cannot pass by decoding everything at the end: every text must run longer than `DEFAULT_HOLD + DEFAULT_EVERY`
+/// frames, and some `push` must hand samples back before `finish`, so the held prefix decodes are compared too. With
+/// the `plant` feature, the planted `Context::NewFramesOnly` must differ on every text, and the test fails naming any
+/// text where it does not.
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn the_stream_is_the_batch_decode_on_the_tiny_model() {
+    use ggtts_qwen3_tts::codec::Decoder;
+    use ggtts_qwen3_tts::stream::{stream_codes, DEFAULT_EVERY, DEFAULT_HOLD};
+    let (talker, codec) = (talker_path(), codec_path());
+    let voice = Voice {
+        max_frames: STREAM_FRAMES,
+        ..Default::default()
+    };
+    let mut engine = Qwen3Tts::load(&talker, &codec, 4, voice).unwrap();
+    let mut dec = Decoder::load(&codec, 4).unwrap();
+    let nc = dec.config.n_codebooks as usize;
+    let mut failures = Vec::new();
+    for (name, text) in texts() {
+        let codes = tiny_codes(&mut engine, &text);
+        let n = codes.len() / nc;
+        if n <= DEFAULT_HOLD + DEFAULT_EVERY {
+            failures.push(format!(
+                "{name}: {n} frames is no more than the hold and one step ({}), so the stream would decode it all at \
+                 the end",
+                DEFAULT_HOLD + DEFAULT_EVERY
+            ));
+            continue;
+        }
+        let batch = dec.decode(&codes).unwrap().samples;
+        for (context, every, hold, identical) in stream_cases() {
+            let (streamed, steps) = stream_codes(&mut dec, &codes, every, hold, context).unwrap();
+            let early: usize = steps[..steps.len() - 1].iter().sum();
+            let same = same_bits(&streamed, &batch);
+            println!(
+                "{name:<14} {n} frames, {context:?} every={every} hold={hold}: {early} of {} samples before finish; {}",
+                batch.len(),
+                if same { "IDENTICAL" } else { "DIFFERS" }
+            );
+            if early == 0 {
+                failures.push(format!(
+                    "{name} {context:?}: no push handed samples back before finish, so no held decode was compared"
+                ));
+            }
+            if same != identical {
+                failures.push(if identical {
+                    format!("{name} {context:?} every={every} hold={hold}: the stream differs from the batch decode")
+                } else {
+                    format!("{name} {context:?}: the planted fault matches the batch decode, so the check is blind")
+                });
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
 
 fn here() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

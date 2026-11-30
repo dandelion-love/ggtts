@@ -132,6 +132,9 @@ const BOOK_REPORTS: &str = "a book writes no timing or duration report";
 const BOOK_LOG: &str = "a book writes no log";
 const BOOK_CODES: &str = "a book writes no codes file: render a chapter's text with ggtts-render --codes";
 const BOOK_TIMINGS: &str = "a book does not take it";
+const BOOK_CHUNK: &str =
+    "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks";
+const TEXT_CHUNK: &str = "--text renders its text as one chunk, unplanned";
 
 /// Every front end of the direction document (`docs/architecture-direction.md`), with `ggtts-render`'s two modes
 /// apart because they carry different options.
@@ -156,6 +159,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.text"], Refused(ONE_OF)),
             (&["render.seed"], Gap(215)),
             (&["render.seed_salt", "render.edge_s"], Carried),
+            (&["render.chunk_ceiling", "render.split_at_sentence_end"], Carried),
             (TRACE, Carried),
             (CODES, Carried),
             (FEEDBACK, Carried),
@@ -190,6 +194,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.judge"], Refused(TEXT_JUDGE)),
             (&["render.redraw"], Refused(TEXT_REDRAW)),
             (&["render.edge_s"], Gap(180)),
+            (
+                &["render.chunk_ceiling", "render.split_at_sentence_end"],
+                Refused(TEXT_CHUNK),
+            ),
             (TRACE, Carried),
             (CODES, Carried),
             (FEEDBACK, Carried),
@@ -217,6 +225,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
             // Declared here, not probed: a book render needs an EPUB, which this test does not build. The book's own
             // test shows it carried and recorded: the_edge_reaches_every_chapter_and_a_resume_under_another_starts_again.
             (&["render.edge_s"], Carried),
+            (
+                &["render.chunk_ceiling", "render.split_at_sentence_end"],
+                Refused(BOOK_CHUNK),
+            ),
             (&["render.measure_timings"], Refused(BOOK_TIMINGS)),
             (TRACE, Carried),
             (CODES, Refused(BOOK_CODES)),
@@ -242,7 +254,15 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.seed"], Carried),
             (&["render.judge"], Refused(NO_JUDGE)),
             (STEER, Carried),
-            (&["render.redraw", "render.edge_s"], Carried),
+            (
+                &[
+                    "render.redraw",
+                    "render.edge_s",
+                    "render.chunk_ceiling",
+                    "render.split_at_sentence_end",
+                ],
+                Carried,
+            ),
             (&["render.measure_timings"], Refused(NO_TIMINGS)),
             (TRACE, Carried),
             (CODES, Refused(NO_FILE)),
@@ -282,7 +302,15 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.seed"], Carried),
             (&["render.judge"], Refused(NO_JUDGE)),
             (STEER, Carried),
-            (&["render.edge_s", "render.redraw"], Carried),
+            (
+                &[
+                    "render.edge_s",
+                    "render.redraw",
+                    "render.chunk_ceiling",
+                    "render.split_at_sentence_end",
+                ],
+                Carried,
+            ),
             (&["render.measure_timings"], Refused(NO_TIMINGS)),
             (TRACE, Carried),
             (CODES, Refused(NO_FILE)),
@@ -329,6 +357,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             ),
             (&["render.edge_s"], Carried),
             (&["render.redraw"], Carried),
+            (&["render.chunk_ceiling", "render.split_at_sentence_end"], Carried),
             (&["render.measure_timings"], Refused(NO_TIMINGS)),
             (TRACE, Refused(ANDROID_TRACE)),
             (CODES, Refused(NO_FILE)),
@@ -372,7 +401,16 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.story"], Refused(NO_STORY_FILE)),
             (&["render.seed"], Carried),
             (&["render.judge"], Refused(NO_JUDGE)),
-            (&["render.steer", "render.edge_s", "render.steer_scales"], Carried),
+            (
+                &[
+                    "render.steer",
+                    "render.edge_s",
+                    "render.steer_scales",
+                    "render.chunk_ceiling",
+                    "render.split_at_sentence_end",
+                ],
+                Carried,
+            ),
             // Handed to the binding in the document like the rest, so the app carries them exactly when the Kotlin
             // binding does (its probes on `Recorder`). The app cannot carry more than the binding:
             // `the_app_carries_no_more_than_its_binding` holds the two rows together.
@@ -408,6 +446,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.redraw",
                     "render.judge",
                     "render.edge_s",
+                    "render.chunk_ceiling",
+                    "render.split_at_sentence_end",
                     "render.measure_timings",
                 ],
                 Refused(PARITY_TOOL),

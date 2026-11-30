@@ -472,6 +472,26 @@ pub const TABLE: &[Descriptor] = &[
         ..row("edge_s", SR, R, seconds(), "null")
     },
     Descriptor {
+        flags: &["--chunk-ceiling"],
+        help: "The story path's chunk ceiling, in code points (at least 1); unset is the model's profile.",
+        ..row(
+            "chunk_ceiling",
+            SR,
+            R,
+            Kind::Int {
+                min: 1,
+                max: u32::MAX as i64,
+            },
+            "null",
+        )
+    },
+    Descriptor {
+        flags: &["--split-at-sentence-end", "--no-split-at-sentence-end"],
+        help: "Every sentence end (one of the model profile's sentence-end marks) closes its chunk; \
+               --no-split-at-sentence-end merges sentences up to the ceiling. Unset is the model's profile.",
+        ..row("split_at_sentence_end", SR, R, Kind::Bool, "null")
+    },
+    Descriptor {
         help: "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",
         ..row("measure_timings", SR, R, Kind::Bool, "false")
     },
@@ -659,14 +679,30 @@ pub struct Arg<'a> {
     pub value: Option<&'a str>,
 }
 
+/// A boolean row whose default is unset (`null`) has three states, so its row may list a negative spelling,
+/// `--no-<flag>`, which sets it `false`. Returns the row for such a spelling.
+fn by_negated_flag(flag: &str) -> Option<&'static Descriptor> {
+    flag.strip_prefix("--no-")?;
+    by_flag(flag).filter(|d| d.kind == Kind::Bool && d.default == "null")
+}
+
 /// The arguments as [`Options::from_args`] walks them, checking nothing: a row's flag takes the next argument as its
-/// value unless the row is a boolean, and a flag the table does not have takes none. A front end reads it to find what
+/// value unless the row is a boolean, and a flag the table does not have takes none. A three-state boolean's negative
+/// spelling ([`by_negated_flag`]) reads with the value `false`. A front end reads it to find what
 /// a refused command line asked for (the log format to report the refusal in, the value it refused), never to accept
 /// a flag.
 pub fn walk_args(args: &[String]) -> Vec<Arg<'_>> {
     let mut out = Vec::new();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
+        if let Some(d) = by_negated_flag(flag) {
+            out.push(Arg {
+                flag,
+                row: Some(d),
+                value: Some("false"),
+            });
+            continue;
+        }
         let row = by_flag(flag);
         let value = match row {
             Some(d) if d.kind != Kind::Bool => it.next().map(String::as_str),
@@ -827,6 +863,12 @@ pub struct Render {
     pub judge: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edge_s: Option<f64>,
+    /// The story chunk ceiling; unset is the model's profile ([`Options::chunk_profile`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chunk_ceiling: Option<u32>,
+    /// Whether every sentence end closes its chunk; unset is the model's profile ([`Options::chunk_profile`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split_at_sentence_end: Option<bool>,
     #[serde(skip_serializing_if = "is_false")]
     pub measure_timings: bool,
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
@@ -852,6 +894,8 @@ impl Default for Render {
             redraw: None,
             judge: None,
             edge_s: None,
+            chunk_ceiling: None,
+            split_at_sentence_end: None,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
             steering: None,
@@ -1182,7 +1226,7 @@ impl Options {
         for Arg { flag, row, value } in walk_args(args) {
             let d = row.ok_or_else(|| Refusal::new(flag, "is not an option"))?;
             let value = if d.kind == Kind::Bool {
-                Value::Bool(true)
+                Value::Bool(value != Some("false"))
             } else {
                 let text = value.ok_or_else(|| Refusal::new(d.key(), format!("{flag} needs a value")))?;
                 from_text(d, text)?
@@ -1350,6 +1394,20 @@ impl Options {
         };
         self.render.steering = Some(steering);
         Ok(())
+    }
+
+    /// The chunking a story is planned with: `base` (the loaded model's profile) with `render.chunk_ceiling` as its
+    /// story ceiling and `render.split_at_sentence_end` as its sentence-end rule, where given. Every front end that
+    /// plans a story plans with this, so the two options mean the same on each.
+    pub fn chunk_profile(&self, base: &Profile) -> Profile {
+        let mut p = *base;
+        if let Some(c) = self.render.chunk_ceiling {
+            p.story_ceiling = c as usize;
+        }
+        if let Some(s) = self.render.split_at_sentence_end {
+            p.split_at_sentence_end = s;
+        }
+        p
     }
 
     /// The pipeline's options from the render section, with `profile`'s defaults where the section leaves them unset

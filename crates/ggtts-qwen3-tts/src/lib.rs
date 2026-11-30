@@ -43,6 +43,9 @@ pub const PROFILE: Profile = Profile {
     // ASCII punctuation, quotes and `……` are not split points.
     split_marks: &['，', '。', '、', '；', '：', '！', '？'],
     unmarked_joiner: '，',
+    // The 1.7B merges whole sentences up to the ceiling, as it always has.
+    split_at_sentence_end: false,
+    sentence_end_marks: &['。', '！', '？'],
     // Zero: every chunk is its first draw, defects and all.
     redraw: 0,
     edge_s: 0.12,
@@ -65,6 +68,40 @@ pub const PROFILE: Profile = Profile {
     clip: 0.999,
 };
 
+/// `story-v1/qwen3-tts-0b6`: the 0.6B's chunking. It is [`PROFILE`] with every sentence end closing its chunk: the
+/// 0.6B skips words far more often than the 1.7B when several short sentences share one chunk. The ceiling stays
+/// 45 until the skip-rate measurement on the published 0.6B sets it.
+pub const PROFILE_0B6: Profile = Profile {
+    name: "story-v1/qwen3-tts-0b6",
+    split_at_sentence_end: true,
+    ..PROFILE
+};
+
+/// The GGUF header key that names a talker's model size, as Qwen-TTS Studio's converter writes it: `1b7` or `0b6`.
+pub const MODEL_SIZE_KEY: &str = "qwen3-tts.model_size";
+
+/// The chunking profile of a talker whose header declares `model_size`: [`PROFILE_0B6`] for `0b6`, and [`PROFILE`]
+/// for `1b7` and for anything else, so a header without the key renders exactly as before.
+pub fn profile_for(model_size: &str) -> Profile {
+    match model_size {
+        "0b6" => PROFILE_0B6,
+        _ => PROFILE,
+    }
+}
+
+/// The chunking profile of the talker GGUF at `path`, read from its header alone (no tensor is loaded), so a front
+/// end can plan before it loads the model. A path of `/proc/self/fd/<n>` reads through that descriptor.
+pub fn profile_of_file(path: &std::path::Path) -> std::io::Result<Profile> {
+    let header = ggtts_core::gguf_meta::header(path)?;
+    let size = header
+        .kv
+        .iter()
+        .find(|kv| kv.key == MODEL_SIZE_KEY)
+        .and_then(|kv| kv.as_str().map(str::to_string))
+        .unwrap_or_default();
+    Ok(profile_for(&size))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +111,57 @@ mod tests {
     fn merge_keeps_the_first_clause_mark() {
         let got = chunk(&PROFILE, "今日好熱。我哋去游水！", PROFILE.story_ceiling).unwrap();
         assert_eq!(got, vec![("今日好熱。我哋去游水".to_string(), "！".to_string())]);
+    }
+
+    #[test]
+    fn the_profile_follows_the_declared_model_size() {
+        assert_eq!(profile_for("1b7"), PROFILE);
+        assert_eq!(profile_for(""), PROFILE);
+        assert_eq!(profile_for("0b6"), PROFILE_0B6);
+        assert_ne!(PROFILE_0B6, PROFILE);
+        // Only the chunking differs.
+        assert_eq!(
+            Profile {
+                name: PROFILE.name,
+                split_at_sentence_end: false,
+                ..PROFILE_0B6
+            },
+            PROFILE
+        );
+    }
+
+    /// A GGUF of one string key and no tensors: just enough header for [`profile_of_file`].
+    fn header_only(dir: &std::path::Path, name: &str, kv: Option<(&str, &str)>) -> std::path::PathBuf {
+        let mut b = b"GGUF".to_vec();
+        b.extend_from_slice(&3u32.to_le_bytes());
+        b.extend_from_slice(&0u64.to_le_bytes());
+        b.extend_from_slice(&(kv.is_some() as u64).to_le_bytes());
+        if let Some((k, v)) = kv {
+            {
+                let s = k;
+                b.extend_from_slice(&(s.len() as u64).to_le_bytes());
+                b.extend_from_slice(s.as_bytes());
+            }
+            b.extend_from_slice(&8u32.to_le_bytes());
+            b.extend_from_slice(&(v.len() as u64).to_le_bytes());
+            b.extend_from_slice(v.as_bytes());
+        }
+        let p = dir.join(name);
+        std::fs::write(&p, b).unwrap();
+        p
+    }
+
+    #[test]
+    fn a_model_given_by_path_takes_the_profile_its_header_declares() {
+        let dir = std::env::temp_dir().join(format!("ggtts-618-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = header_only(&dir, "small.gguf", Some((MODEL_SIZE_KEY, "0b6")));
+        let large = header_only(&dir, "large.gguf", Some((MODEL_SIZE_KEY, "1b7")));
+        let none = header_only(&dir, "none.gguf", None);
+        assert_eq!(profile_of_file(&small).unwrap(), PROFILE_0B6);
+        assert_eq!(profile_of_file(&large).unwrap(), PROFILE);
+        assert_eq!(profile_of_file(&none).unwrap(), PROFILE);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

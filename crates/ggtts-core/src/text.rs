@@ -57,7 +57,9 @@ pub fn read_text(contents: &str) -> (String, Vec<String>) {
 /// Clauses end at one of the profile's [`split_marks`](Profile::split_marks). Neighbouring clauses merge while the
 /// merge, counting a one-character joiner, fits the ceiling; the first clause keeps its own mark as the joiner (or
 /// the profile's [`unmarked_joiner`](Profile::unmarked_joiner) if it has none). A clause longer than the ceiling is
-/// hard-cut, and the cut pieces carry no mark. Short tails are retained.
+/// hard-cut, and the cut pieces carry no mark. Short tails are retained. When the profile's
+/// [`split_at_sentence_end`](Profile::split_at_sentence_end) is set, a clause whose marks end a sentence
+/// ([`sentence_end_marks`](Profile::sentence_end_marks)) closes its chunk: nothing merges after it.
 ///
 /// # Panics
 /// If `ceiling` is zero.
@@ -108,7 +110,9 @@ pub fn chunk(profile: &Profile, text: &str, ceiling: usize) -> Result<Vec<(Strin
         if cur.is_empty() {
             cur = part;
             cur_mark = mark;
-        } else if cur.len() + part.len() + cur_mark.chars().count().max(1) <= ceiling {
+        } else if cur.len() + part.len() + cur_mark.chars().count().max(1) <= ceiling
+            && !(profile.split_at_sentence_end && ends_sentence(profile, &cur_mark))
+        {
             if cur_mark.is_empty() {
                 cur.push(profile.unmarked_joiner);
             } else {
@@ -143,6 +147,11 @@ pub fn chunk(profile: &Profile, text: &str, ceiling: usize) -> Result<Vec<(Strin
         }
     }
     Ok(speech)
+}
+
+/// Whether a chunk's marks end a sentence, by the profile's [`sentence_end_marks`](Profile::sentence_end_marks).
+pub fn ends_sentence(profile: &Profile, marks: &str) -> bool {
+    marks.chars().any(|c| profile.sentence_end_marks.contains(&c))
 }
 
 /// One chunk of a story, in reading order.

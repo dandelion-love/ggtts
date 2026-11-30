@@ -204,7 +204,7 @@ const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--of
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
 [--subtalker-top-p X] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
-[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler sequential] \
+[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler sequential] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
 [--instrument-device cpu|cuda|auto] [--on-instrument-error continue|abort] [--instrument-timeout S] [--report DIR] [--run ID] \
 [--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --version";
@@ -834,6 +834,16 @@ fn render_with_models(
     if a.render.edge_s.is_some() && a.render.text.is_some() {
         return Err("--edge-s (render.edge_s): --text keeps its draw whole, with no edge trimmed".into());
     }
+    // Chunking is a story's: --text renders its text as one chunk, unplanned.
+    if a.render.chunk_ceiling.is_some() && a.render.text.is_some() {
+        return Err("--chunk-ceiling (render.chunk_ceiling): --text renders its text as one chunk, unplanned".into());
+    }
+    if a.render.split_at_sentence_end.is_some() && a.render.text.is_some() {
+        return Err(
+            "--split-at-sentence-end (render.split_at_sentence_end): --text renders its text as one chunk, unplanned"
+                .into(),
+        );
+    }
     // Redraws are a story's: the one-chunk --text plan keeps its one draw, so a --redraw there would do nothing.
     if a.render.redraw.is_some() && a.render.text.is_some() {
         return Err(
@@ -881,18 +891,24 @@ fn render_with_models(
     load_steering(&mut a, log)?;
     // Validate and plan before opening output files or loading model weights.
     let preplanned = if let Some((title, paragraphs)) = story_input {
-        let profile = match name.as_str() {
+        // A Qwen3-TTS model given as a file plans with the chunking its header declares; one not yet downloaded
+        // plans with the default and is planned again once loaded, below.
+        let base = match name.as_str() {
             "fake" => *ggtts_fake::FakeEngine::default().profile(),
-            "qwen3-tts" => ggtts_qwen3_tts::PROFILE,
+            "qwen3-tts" => match a.load.model.as_deref().filter(|m| m.is_file()) {
+                Some(m) => ggtts_qwen3_tts::profile_of_file(m).map_err(|e| format!("{}: {e}", m.display()))?,
+                None => ggtts_qwen3_tts::PROFILE,
+            },
             #[cfg(feature = "ggml")]
             "kitten-tts-2" => ggtts_kitten::engine::PROFILE,
             _ => return Err(format!("no available profile for architecture {name:?}")),
         };
+        let profile = a.chunk_profile(&base);
         let chunks = plan_story(&profile, &paragraphs).map_err(|e| e.to_string())?;
         if chunks.is_empty() {
             return Err("the story has no chunk to render".into());
         }
-        Some((title, chunks))
+        Some((title, chunks, paragraphs, profile))
     } else {
         None
     };
@@ -960,7 +976,16 @@ fn render_with_models(
             String::new(),
             ggtts_core::pipeline::exact::chunks(text).map_err(|r| r.to_string())?,
         ),
-        None => preplanned.expect("a story was planned before loading"),
+        None => {
+            let (title, chunks, paragraphs, planned_with) = preplanned.expect("a story was planned before loading");
+            // The loaded model's own chunking wins over the one guessed before loading (a model downloaded by name).
+            let profile = a.chunk_profile(engine.profile());
+            if profile == planned_with {
+                (title, chunks)
+            } else {
+                (title, plan_story(&profile, &paragraphs).map_err(|e| e.to_string())?)
+            }
+        }
     };
     let read = {
         let profile = *engine.profile();

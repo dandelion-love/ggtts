@@ -48,7 +48,6 @@ void main() {
             ),
           ),
         );
-        await tap('Prepare model');
         await waitFor(find.text('Model ready.'));
         await tap('Speak');
         await waitFor(find.text('Read failed.'));

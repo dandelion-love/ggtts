@@ -17,6 +17,7 @@
     "subtalker_temperature": 0.8,
     "subtalker_top_k": 40,
     "subtalker_top_p": 0.9,
+    "subtalker_speculate": "4",
     "max_frames": 600,
     "language": "en"
   }

@@ -43,7 +43,8 @@ check() { # TAG OUT
 }
 
 build() { # TAG OUT
-    local tag=$1 out=$2 dist="$root/dist/android-arm64" p cli commit
+    # The native build is staged outside OUT, so OUT holds the four release files and nothing else.
+    local tag=$1 out=$2 dist="$root/target/release-android/android-arm64" p cli commit
     mkdir -p "$out"
     out=$(cd "$out" && pwd)
     commit=$(git -C "$root" rev-parse HEAD)

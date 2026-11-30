@@ -765,7 +765,8 @@ mod speculative {
         pub trials: usize,
         pub arms: Vec<Box<dyn CodePredictor>>,
         pub results: Rc<RefCell<Vec<Arm>>>,
-        pub frame: Rc<RefCell<Option<(Vec<f32>, i32)>>>,
+        /// Whether the arms have run, on the first call.
+        pub done: bool,
         /// The code predictor's vocabulary size, read from the model.
         pub vocab: Rc<std::cell::Cell<usize>>,
     }
@@ -802,8 +803,8 @@ mod speculative {
             rng: &mut Philox,
             cancel: Option<&CancelSignal>,
         ) -> Result<Option<Vec<i32>>, EngineError> {
-            if self.frame.borrow().is_none() {
-                *self.frame.borrow_mut() = Some((hidden.to_vec(), cb0));
+            if !self.done {
+                self.done = true;
                 self.vocab.set(model.config.cp_vocab_size as usize);
                 for arm in &mut self.arms {
                     let r = Self::run(arm.as_mut(), model, hidden, cb0, sampling, self.trials)?;
@@ -905,7 +906,7 @@ fn speculative_experiment(
         trials,
         arms,
         results: results.clone(),
-        frame: Rc::new(RefCell::new(None)),
+        done: false,
         vocab: vocab.clone(),
     }));
     let text = texts().into_iter().next().unwrap().1;

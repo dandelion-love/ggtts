@@ -875,6 +875,9 @@ class _ReadPageState extends State<ReadPage> {
         saved: _settings,
         steering: steering,
         frameStreaming: _frameChoice,
+        supportsStreamUnit:
+            _schema != null &&
+            hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
       final options = <String, Object?>{
         'load_document': load,

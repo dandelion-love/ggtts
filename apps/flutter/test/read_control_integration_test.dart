@@ -36,6 +36,36 @@ void main() {
       await harness.close();
     }
   });
+  testWidgets('older schema accepts explicit return to default chunk mode', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      unsupportedSavedFrame: true,
+      legacySchema: true,
+    );
+    try {
+      final choice = find.byKey(const Key('frame_streaming'));
+      expect(tester.widget<SwitchListTile>(choice).value, isTrue);
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(
+        (request['render'] as Map)['render'],
+        isNot(contains('stream_unit')),
+      );
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets('unsupported saved frame is visible and may be turned off', (
     tester,
   ) async {
@@ -177,6 +207,7 @@ class Harness {
     bool cancellable = true,
     bool frameCapable = false,
     bool unsupportedSavedFrame = false,
+    bool legacySchema = false,
   }) async {
     final root = Directory.systemTemp.createTempSync('ggtts-read-test-');
     final inbox = ReceivePort();
@@ -201,7 +232,7 @@ class Harness {
       MaterialApp(
         home: ReadPage(
           prepare: (_) async => {
-            'schema': frameCapable || unsupportedSavedFrame
+            'schema': !legacySchema && (frameCapable || unsupportedSavedFrame)
                 ? <String, Object?>{
                     'properties': {
                       'render': {

@@ -19,4 +19,50 @@ void main() {
     final handle = api.load(composeLoadDocument(saved, 'unused'));
     api.free(handle);
   }, skip: !enabled);
+  test(
+    'legacy native library accepts explicitly restored default mode',
+    () {
+      final api = Ggtts(openGgtts());
+      expect(
+        hasSchemaOption(api.optionsSchema(), 'render', 'stream_unit'),
+        isFalse,
+      );
+      final saved = <String, Object?>{
+        'load': {'engine': 'fake'},
+        'render': {'stream_unit': 'frame'},
+      };
+      final handle = api.load(composeLoadDocument(saved, 'unused'));
+      try {
+        expect(
+          () => api.renderStream(
+            handle,
+            'hello',
+            renderOptions(saved: saved, frameStreaming: false),
+            (_) => true,
+          ),
+          throwsA(isA<GgttsException>()),
+        );
+        var pieces = 0;
+        api.renderStream(
+          handle,
+          'hello',
+          renderOptions(
+            saved: saved,
+            frameStreaming: false,
+            supportsStreamUnit: false,
+          ),
+          (_) {
+            pieces++;
+            return true;
+          },
+        );
+        expect(pieces, greaterThan(0));
+      } finally {
+        api.free(handle);
+      }
+    },
+    skip:
+        Platform.environment['GGTTS_LEGACY_OPTIONS_TEST'] != '1' ||
+        Platform.environment['GGTTS_LIB'] == null,
+  );
 }

@@ -68,6 +68,7 @@ Map<String, Object?> renderOptions({
   Map<String, Object?> saved = const {},
   String? steering,
   bool? frameStreaming,
+  bool supportsStreamUnit = true,
 }) {
   final snapshot = Map<String, Object?>.from(
     jsonDecode(jsonEncode(saved)) as Map,
@@ -77,7 +78,10 @@ Map<String, Object?> renderOptions({
   if (steering != null && steering.trim().isNotEmpty) {
     render['steer'] = steering.trim();
   }
-  if (frameStreaming != null) {
+  if (frameStreaming == false && !supportsStreamUnit) {
+    // An older engine has no stream_unit key: its only mode is the default.
+    render.remove('stream_unit');
+  } else if (frameStreaming != null) {
     render['stream_unit'] = frameStreaming ? 'frame' : 'chunk';
   }
   if (!output.containsKey('stream') &&

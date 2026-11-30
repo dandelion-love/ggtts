@@ -121,6 +121,8 @@ class SelectionTest(unittest.TestCase):
         jobs = workflow_sections((root / ".github/workflows/ci.yml").read_text())[1]
         self.assertIn(TINY_JOB, jobs)
         self.assertIn("if: needs.specialized-selection.outputs.tiny == 'true'", jobs[TINY_JOB])
+        # Its golden check runs in its own job under the same selection.
+        self.assertIn("if: needs.specialized-selection.outputs.tiny == 'true'", jobs["tiny-model-golden"])
         self.assertIn("tiny: ${{ steps.select.outputs.tiny }}", jobs["specialized-selection"])
 
     def test_cuda_compile_cannot_drift_from_the_release_cuda_build(self):

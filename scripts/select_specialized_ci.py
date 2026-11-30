@@ -43,7 +43,7 @@ JOB_MAP = {
     "cuda-compile": set(), "specialized-selection": set(JOBS),
     "check": set(), "build-test": set(), "planted-ceiling": set(), "python": {"python"},
     # tiny-model is selected by tiny_decision below, which reads its own block of ci.yml (workflow_touches).
-    "tiny-model": set(),
+    "tiny-model": set(), "tiny-model-golden": set(),
 }
 
 # Where `feature = "ggml"` gates code: the default build compiles none of it, so only the ggml job runs its tests.
@@ -378,6 +378,7 @@ TINY_PREFIXES = ("crates/ggtts-qwen3-tts/", "crates/ggtts-core/", "crates/ggtts-
 TINY_FILES = {"scripts/tiny_fixture.sh", "scripts/cut_tiny_fixture.py", "Cargo.toml", "Cargo.lock",
               "rust-toolchain.toml", ".gitmodules", "crates/ggtts-book/tests/steer_tiny.rs"}
 TINY_JOB = "tiny-model"
+TINY_GOLDEN_JOB = "tiny-model-golden"
 
 
 def tiny_path(path):
@@ -491,7 +492,8 @@ def main():
             old = subprocess.check_output(["git", "show", f"{merge_base}:{WORKFLOW}"], text=True)
             new = subprocess.check_output(["git", "show", f"{head}:{WORKFLOW}"], text=True)
             workflow_selected = workflow_changes(old, new)
-            workflow_touched_tiny = workflow_touches(old, new, TINY_JOB)
+            # tiny-model-golden is tiny-model's golden check in its own job; an edit to either block runs both.
+            workflow_touched_tiny = workflow_touches(old, new, TINY_JOB) or workflow_touches(old, new, TINY_GOLDEN_JOB)
         if "Cargo.lock" in paths and CORE_MANIFEST in paths:
             manifests = [path for path in paths if path.endswith("Cargo.toml")]
             if set(manifests) <= {CORE_MANIFEST, CLI_MANIFEST, EVENT_MANIFEST}:

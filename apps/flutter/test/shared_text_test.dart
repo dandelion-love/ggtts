@@ -178,7 +178,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Prepare model (download if needed)'));
+    await tester.tap(find.text('Prepare model'));
     await tester.pump();
     inbox.send('new text');
     await tester.pump();

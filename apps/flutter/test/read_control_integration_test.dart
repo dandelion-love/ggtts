@@ -152,7 +152,7 @@ class Harness {
         ),
       ),
     );
-    await harness.tap('Prepare model (download if needed)');
+    await harness.tap('Prepare model');
     await harness.waitText('Model ready.');
     return harness;
   }

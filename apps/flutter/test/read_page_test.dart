@@ -45,19 +45,17 @@ void main() {
         ),
       ),
     );
-    final offline = find.text('Prepare offline (selected or cached files)');
-    await tester.ensureVisible(offline);
-    await tester.tap(offline);
+    final allowDownloads = find.text('Allow downloads if needed');
+    await tester.ensureVisible(allowDownloads);
+    await tester.tap(allowDownloads);
+    await tester.tap(find.text('Prepare model'));
     await tester.pumpAndSettle();
     final load = observed!['load'] as Map;
     expect(load['offline'], true);
     expect(load['model'], '/chosen/model.gguf');
     expect(load['codec'], '/chosen/codec.gguf');
     expect(find.text('Model ready.'), findsOneWidget);
-    expect(
-      find.text('Prepare model again (download if needed)'),
-      findsOneWidget,
-    );
+    expect(find.text('Prepare model again'), findsOneWidget);
     expect(
       tester
           .widget<FilledButton>(find.widgetWithText(FilledButton, 'Speak'))
@@ -86,9 +84,10 @@ void main() {
           ),
         ),
       );
-      final offline = find.text('Prepare offline (selected or cached files)');
-      await tester.ensureVisible(offline);
-      await tester.tap(offline);
+      final allowDownloads = find.text('Allow downloads if needed');
+      await tester.ensureVisible(allowDownloads);
+      await tester.tap(allowDownloads);
+      await tester.tap(find.text('Prepare model'));
       await tester.pumpAndSettle();
       expect(
         find.textContaining('Offline preparation failed.'),
@@ -101,7 +100,9 @@ void main() {
             .onPressed,
         isNull,
       );
-      final download = find.text('Prepare model (download if needed)');
+      await tester.tap(allowDownloads);
+      await tester.pump();
+      final download = find.text('Prepare model');
       await tester.ensureVisible(download);
       await tester.tap(download);
       await tester.pumpAndSettle();
@@ -142,7 +143,7 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('Prepare model (download if needed)'));
+      await tester.tap(find.text('Prepare model'));
       await tester.pump();
       await tester.tap(find.text('Stop preparation'));
       await tester.pump();
@@ -157,7 +158,7 @@ void main() {
       expect(find.text('Model preparation stopped.'), findsOneWidget);
       expect(find.text('Model ready.'), findsNothing);
       expect(controls.single.closes, 1);
-      await tester.tap(find.text('Prepare model (download if needed)'));
+      await tester.tap(find.text('Prepare model'));
       await tester.pumpAndSettle();
       expect(find.text('Model ready.'), findsOneWidget);
       expect(controls.length, 2);
@@ -181,7 +182,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Prepare model (download if needed)'));
+    await tester.tap(find.text('Prepare model'));
     await tester.pump();
     notice('downloading https://secret.invalid into /private/path');
     await tester.pump();
@@ -229,7 +230,7 @@ void main() {
         tester.widget<TextField>(find.byKey(const Key('steering'))).enabled,
         false,
       );
-      await tester.tap(find.text('Prepare model (download if needed)'));
+      await tester.tap(find.text('Prepare model'));
       await tester.pumpAndSettle();
       expect(find.text('Model ready.'), findsOneWidget);
       expect(find.text('voice-a'), findsOneWidget);
@@ -264,13 +265,13 @@ void main() {
         home: ReadPage(prepare: prepare, loadSettings: () async => {}),
       ),
     );
-    await tester.tap(find.text('Prepare model (download if needed)'));
+    await tester.tap(find.text('Prepare model'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<Text>(find.byKey(const Key('error'))).data,
       contains('offline'),
     );
-    await tester.tap(find.text('Prepare model (download if needed)'));
+    await tester.tap(find.text('Prepare model'));
     await tester.pumpAndSettle();
     expect(find.text('Model ready.'), findsOneWidget);
     expect(attempts, 2);
@@ -297,7 +298,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Prepare model (download if needed)'));
+    await tester.tap(find.text('Prepare model'));
     await tester.pumpAndSettle();
     expect(observed!['load'], {
       'device': 'cpu',
@@ -330,7 +331,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Prepare model (download if needed)'));
+    await tester.tap(find.text('Prepare model'));
     await tester.pumpAndSettle();
     final load = observed!['load'] as Map;
     expect(load['engine'], 'kitten-tts-2');

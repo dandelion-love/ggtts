@@ -37,8 +37,10 @@
 //! key-value products reducing over a block's keys rather than the whole utterance's. One block of the whole
 //! utterance is bit-identical, and a reset at every seam differs by 7,389 LSB and up. How large the effect is depends
 //! on the codes: on the one-layer tiny model's (CI, `tests/tiny_model.rs`) the carried stream reaches 6,375 LSB, and
-//! the prefix stream without its hold reaches the same on the same codes, so the size belongs to the reduction, not
-//! to the carried state (`records/carried-stream-identity-cpu.log`). So [`Context::Prefix`] stays the
+//! the prefix stream without its hold, which also reduces over other key lengths, reaches the same 6,375 on the same
+//! codes and the same maximum on 5 of the 8 texts (smaller on the other 3: dinner 169 against the carried 2,003). So
+//! the size of the effect on those codes belongs to the reduction, not to the carried state
+//! (`records/carried-stream-identity-cpu.log`); CI re-measures the control beside the carried rows. So [`Context::Prefix`] stays the
 //! default, and the carried stream becomes it only after a listening check passes (contract C8 in
 //! `docs/render-pipeline.md`).
 //!
@@ -237,8 +239,10 @@ impl FrameDecoder for IncrementalDecoder<'_> {
 /// Decodes a growing utterance one block at a time, carrying each layer's left context from block to block
 /// ([`Decoder::decode_block`]): every frame is decoded once, so the work is the batch decode's plus a per-block
 /// overhead, not the square of the length. Each block's samples are final when they are handed back, so there is no
-/// hold. Opt-in: whether its samples equal the batch decode's is measured by `tests/stream_identity.rs`, and the
-/// default stream stays [`IncrementalDecoder`] until it is shown exact or passes a listening check (contract C8).
+/// hold. Opt-in: how far its samples are from the batch decode's is measured by `tests/carried_stream.rs` (the golden
+/// fixtures, run by hand) and `tests/tiny_model.rs` (in CI: the tiny model's codes, and the golden fixtures held to
+/// 1,024 LSB), and the default stream stays [`IncrementalDecoder`] until it is shown exact or passes a listening check
+/// (contract C8).
 pub struct CarriedDecoder<'d> {
     dec: &'d mut Decoder,
     every: usize,

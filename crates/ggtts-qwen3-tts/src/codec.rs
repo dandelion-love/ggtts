@@ -59,6 +59,10 @@ mod planted {
         SnakeNoEpsilon,
         /// The sliding window one frame narrower.
         WindowOffByOne,
+        /// A codec whose transposed convs overhang more than one block, as one with a kernel above twice its stride
+        /// would (#597): [`streams_with_carried_state`](super::Decoder::streams_with_carried_state) says no, so the
+        /// carried stream's refusal can be shown on the published codec, whose kernels never do.
+        OverhangBeyondOneBlock,
     }
 
     #[cfg(feature = "plant")]
@@ -70,6 +74,7 @@ mod planted {
                 "rope-normal" => Self::RopeNormal,
                 "snake-no-epsilon" => Self::SnakeNoEpsilon,
                 "window-off-by-one" => Self::WindowOffByOne,
+                "overhang-beyond-one-block" => Self::OverhangBeyondOneBlock,
                 _ => return None,
             })
         }
@@ -725,10 +730,12 @@ impl Decoder {
     /// Whether every transposed conv overlaps at most the next input's span (kernel at most twice the stride), which
     /// [`decode_block`](Self::decode_block)'s one-block overhang assumes.
     pub fn streams_with_carried_state(&self) -> bool {
-        self.blocks
-            .iter()
-            .zip(self.config.upsample_rates)
-            .all(|(b, rate)| unsafe { (*b.conv_t_w).ne[0] as i32 } <= 2 * rate)
+        self.plant != Plant::OverhangBeyondOneBlock
+            && self
+                .blocks
+                .iter()
+                .zip(self.config.upsample_rates)
+                .all(|(b, rate)| unsafe { (*b.conv_t_w).ne[0] as i32 } <= 2 * rate)
     }
 
     /// Decodes the next block of one stream's frames (`codes`, frame-major) with the state `carry` holds from the

@@ -77,6 +77,8 @@ enum Expect {
     /// non-exact decoder is given. `0` asks only that it differ. Only the `plant` feature has planted cases.
     #[cfg_attr(not(feature = "plant"), allow(dead_code))]
     Beyond(i32),
+    /// Measured and printed, asserting nothing about the difference: a control the tolerances are read against.
+    Control,
 }
 
 /// One streaming case of [`the_stream_is_the_batch_decode_on_the_tiny_model`]: the context, `every` and `hold`, and
@@ -88,11 +90,15 @@ type StreamCase = (ggtts_qwen3_tts::stream::Context, usize, usize, Expect);
 ///
 /// How large that effect is depends on the codes. The one-layer model's babble draws it out further than speech: on
 /// these codes (64 frames, the 8 texts, blocks of 1, 4 and 12) the carried stream measured up to 6,375 LSB, against
-/// 505 on the 8 CPU golden fixtures. The prefix stream that ships today shows the same effect once its hold is
-/// removed: on the same codes, up to the same 6,375 LSB (park), and on most texts the same maximum as the carried
-/// stream (`records/carried-stream-identity-cpu.log`). So the tolerance sits above what the reduction length does to
-/// these codes, and below every planted reset of the carried state at its seams (17,287 LSB and up on the same codes),
-/// which must land beyond it.
+/// 505 on the 8 CPU golden fixtures. The control is the prefix stream that ships today with its hold removed, which
+/// reduces over other key lengths too; it runs beside the carried rows here (the `Control` rows), so every CI log
+/// re-measures it. Measured: it reaches the same 6,375 LSB (park) on these codes, and the same maximum as the carried
+/// stream on 5 of the 8 texts. On the other 3 it is smaller (dinner 169 against 2,003, first-meeting 841 against 1,471,
+/// beach 497 against 954), so the control bounds the size of the effect on these codes, not each text's value
+/// (`records/carried-stream-identity-cpu.log`). The tolerance sits above that size, and below every planted reset of
+/// the carried state at its seams (17,287 LSB and up on the same codes), which must land beyond it. It is loose at a
+/// carried-state fault's scale: the tighter guard is the golden-fixture check below
+/// ([`the_carried_stream_is_within_the_golden_tolerance`], 1,024 LSB).
 const CARRIED_TOLERANCE_LSB: i32 = 8192;
 
 /// The cases the streaming check runs. A new frame decoder adds its rows here, with the identity its class declares.
@@ -100,7 +106,9 @@ fn stream_cases() -> Vec<StreamCase> {
     use ggtts_qwen3_tts::stream::{Context, DEFAULT_EVERY, DEFAULT_HOLD};
     let mut cases = vec![(Context::Prefix, DEFAULT_EVERY, DEFAULT_HOLD, Expect::Identical)];
     // #597: the carried state, each frame decoded once, at blocks of 1, 4 and 12. No hold: its samples are final.
+    // Beside each, the control: the prefix stream with no hold, whose difference is the reduction length's alone.
     for block in [1, 4, DEFAULT_EVERY] {
+        cases.push((Context::Prefix, block, 0, Expect::Control));
         cases.push((Context::Carried, block, 0, Expect::Within(CARRIED_TOLERANCE_LSB)));
     }
     // Planted: no left context at any seam. It must differ on every text, or the check cannot see a seam.
@@ -200,6 +208,132 @@ fn the_stream_is_the_batch_decode_on_the_tiny_model() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The carried stream's tolerance on the 8 CPU golden fixtures (speech), at 16 bits: far tighter than the tiny model's
+/// ([`CARRIED_TOLERANCE_LSB`]), so a carried-state fault smaller than the tiny model's attention noise is still caught.
+/// Measured: at most 505 LSB at blocks of 1, 4 and 12, and the planted reset 7,389 LSB and up
+/// (`records/carried-stream-identity-cpu.log`).
+const GOLDEN_TOLERANCE_LSB: i32 = 1024;
+
+/// The CPU golden fixtures, recorded with the same codec this job pins (refused otherwise).
+fn golden_fixtures() -> Vec<ggtts_qwen3_tts::fixtures::Golden> {
+    let goldens = ggtts_qwen3_tts::fixtures::Golden::load_all(&here().join("fixtures/cpu")).unwrap();
+    assert!(!goldens.is_empty());
+    let codec = source("CODEC_SHA256");
+    for g in &goldens {
+        assert_eq!(g.codec_sha256, codec, "{}: recorded with another codec", g.name);
+    }
+    goldens
+}
+
+/// #597 AC2, in CI: the carried stream at blocks of 1, 4 and 12 is within [`GOLDEN_TOLERANCE_LSB`] of the batch decode on
+/// every golden fixture, and (with `plant`) the carried state reset at every seam lands beyond it. The tiny model's
+/// looser check above cannot see a fault this small; this one can.
+#[test]
+#[ignore = "needs GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn the_carried_stream_is_within_the_golden_tolerance() {
+    use ggtts_qwen3_tts::codec::Decoder;
+    use ggtts_qwen3_tts::stream::{stream_codes, Context};
+    let mut dec = Decoder::load(&codec_path(), 4).unwrap();
+    let mut failures = Vec::new();
+    let mut worst = 0;
+    for gold in golden_fixtures() {
+        let batch = dec.decode(&gold.codes).unwrap().samples;
+        #[allow(unused_mut)]
+        let mut cases = vec![
+            (Context::Carried, 1, Expect::Within(GOLDEN_TOLERANCE_LSB)),
+            (Context::Carried, 4, Expect::Within(GOLDEN_TOLERANCE_LSB)),
+            (Context::Carried, 12, Expect::Within(GOLDEN_TOLERANCE_LSB)),
+        ];
+        #[cfg(feature = "plant")]
+        cases.push((Context::CarriedReset, 12, Expect::Beyond(GOLDEN_TOLERANCE_LSB)));
+        for (context, every, expect) in cases {
+            let (got, _) = stream_codes(&mut dec, &gold.codes, every, 0, context).unwrap();
+            let lsb = max_lsb(&got, &batch);
+            println!(
+                "{:<14} {} frames, golden, {context:?} every={every}: max {lsb} LSB at 16 bits",
+                gold.name,
+                gold.frames()
+            );
+            match expect {
+                Expect::Within(bound) if lsb > bound => failures.push(format!(
+                    "{} {context:?} every={every}: {lsb} LSB, beyond {bound}",
+                    gold.name
+                )),
+                Expect::Within(_) => worst = worst.max(lsb),
+                Expect::Beyond(bound) if lsb <= bound => failures.push(format!(
+                    "{} {context:?}: the planted reset is {lsb} LSB, not beyond {bound}, so the check is blind",
+                    gold.name
+                )),
+                _ => {}
+            }
+        }
+    }
+    println!("carried stream on the golden fixtures: at most {worst} LSB (tolerance {GOLDEN_TOLERANCE_LSB})");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// #597 AC1: the carried stream decodes each frame exactly once, in `ceil(n / every)` decodes, at blocks of 1, 4 and
+/// 12, counted by [`CarriedDecoder`](ggtts_qwen3_tts::stream::CarriedDecoder) itself.
+#[test]
+#[ignore = "needs GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn the_carried_stream_decodes_each_frame_once() {
+    use ggtts_qwen3_tts::codec::Decoder;
+    use ggtts_qwen3_tts::stream::{CarriedDecoder, FrameDecoder};
+    let mut dec = Decoder::load(&codec_path(), 4).unwrap();
+    let nc = dec.config.n_codebooks as usize;
+    let gold = golden_fixtures().into_iter().min_by_key(|g| g.frames()).unwrap();
+    let n = gold.frames();
+    for every in [1usize, 4, 12] {
+        let mut s = CarriedDecoder::new(&mut dec, every);
+        let mut samples = 0;
+        for f in gold.codes.chunks_exact(nc) {
+            samples += s.push(f).unwrap().map_or(0, |v| v.len());
+        }
+        samples += s.finish().unwrap().len();
+        println!(
+            "{}: {n} frames, every={every}: {} frames decoded in {} decodes, {samples} samples",
+            gold.name, s.frames_decoded, s.decodes
+        );
+        assert_eq!(s.frames_decoded, n, "every={every}: a frame decoded other than once");
+        assert_eq!(s.decodes, n.div_ceil(every), "every={every}");
+        assert_eq!(s.frames(), n);
+        assert_eq!(
+            samples, gold.sample_count,
+            "every={every}: not the batch decode's length"
+        );
+    }
+}
+
+/// #597 AC5: a codec that cannot carry its state across a block seam (planted: its transposed convs overhang more than
+/// one block) refuses the carried stream before any frame is decoded, and the block decode refuses too; the prefix
+/// stream still decodes it.
+#[test]
+#[cfg(feature = "plant")]
+#[ignore = "needs GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn a_codec_that_cannot_carry_state_refuses_the_carried_stream() {
+    use ggtts_qwen3_tts::codec::{Carry, CodecDecoder, Decoder, Plant};
+    use ggtts_qwen3_tts::cpu::Device;
+    use ggtts_qwen3_tts::stream::{stream_codes, Context};
+    let mut dec = Decoder::load_planted(&codec_path(), 4, Device::Cpu, Plant::OverhangBeyondOneBlock).unwrap();
+    assert!(!dec.streams_with_carried_state());
+    let gold = golden_fixtures().into_iter().min_by_key(|g| g.frames()).unwrap();
+    let e = match dec.stream_in(4, 0, Context::Carried) {
+        Ok(_) => panic!("the carried stream was opened on a codec that cannot carry its state"),
+        Err(e) => e.0,
+    };
+    assert!(e.contains("cannot stream with carried state"), "{e}");
+    let mut carry = Carry::default();
+    let e = dec.decode_block(&gold.codes[..16 * 4], &mut carry).unwrap_err().0;
+    assert!(e.contains("overhang spans more than one block"), "{e}");
+    assert_eq!(carry.frames(), 0, "the refused block moved the stream on");
+    let (samples, _) = stream_codes(&mut dec, &gold.codes, 4, 32, Context::Prefix).unwrap();
+    assert_eq!(
+        samples.len(),
+        gold.sample_count,
+        "the prefix stream no longer decodes this codec"
+    );
 }
 
 fn here() -> PathBuf {

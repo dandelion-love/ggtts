@@ -1,0 +1,112 @@
+//! #627 AC1: how often the head drafter's codes are accepted, per depth, at K = 2, 4 and 8, on the 1.7B talker over
+//! 21 lines, with the code predictor's time against the default predictor's (K = 1 is the default bit for bit).
+//!
+//! A measurement, not a check: it prints a table and fails only when a render fails or nothing is proposed. Ignored by
+//! default; it needs the published talker:
+//!
+//! ```text
+//! GGTTS_TALKER=<qwen-talker-1.7b q8_0 gguf> cargo test --release -p ggtts-qwen3-tts --features ggml \
+//!     --test speculative_acceptance -- --ignored --nocapture
+//! ```
+#![cfg(feature = "ggml")]
+
+use std::path::PathBuf;
+
+use ggtts_qwen3_tts::talker::{
+    language_id, GraphCodePredictor, HeadDrafter, Sampling, SpeculativeCodePredictor, SpeculativeStats, Talker,
+};
+
+const SEED: u64 = 20260905;
+const CAP: i32 = 600;
+
+/// The CPU fixtures' texts, the instruct fixtures' texts and the story fixture's sentences: 21 lines.
+fn lines() -> Vec<String> {
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+    let tsv = |p: &str| -> Vec<String> {
+        std::fs::read_to_string(here.join(p))
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.split('\t').nth(1).map(str::to_string))
+            .collect()
+    };
+    let mut out = tsv("cpu/texts.tsv");
+    out.extend(tsv("instruct/texts.tsv"));
+    let story = std::fs::read_to_string(here.join("story/outing.txt")).unwrap();
+    out.extend(
+        story
+            .split(['。', '！', '？', '\n'])
+            .map(str::trim)
+            .filter(|s| s.chars().count() > 3)
+            .map(|s| format!("{s}。")),
+    );
+    out
+}
+
+#[test]
+#[ignore = "needs GGTTS_TALKER, the published 1.7B talker"]
+fn head_drafter_acceptance_per_depth_on_the_1_7b() {
+    let path = PathBuf::from(std::env::var("GGTTS_TALKER").expect("set GGTTS_TALKER"));
+    let threads: i32 = std::env::var("GGTTS_THREADS")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(4);
+    let mut talker = Talker::load(&path, threads).unwrap();
+    let speaker = talker.default_speaker().expect("the talker names a default speaker");
+    let lines = lines();
+    assert!(lines.len() >= 20, "{} lines", lines.len());
+    println!(
+        "{} lines, speaker {speaker}, {threads} threads, seed {SEED}",
+        lines.len()
+    );
+    let render = |talker: &mut Talker| -> (u64, f64, f64) {
+        talker.take_component_times();
+        let (mut frames, start) = (0u64, std::time::Instant::now());
+        for text in &lines {
+            let g = talker
+                .generate_streamed(
+                    text,
+                    None,
+                    &speaker,
+                    language_id("zh").unwrap(),
+                    SEED,
+                    CAP,
+                    Sampling::default(),
+                    None,
+                    None,
+                )
+                .unwrap();
+            frames += (g.codes.len() / 16) as u64;
+        }
+        let wall = start.elapsed().as_secs_f64();
+        let predictor = talker
+            .take_component_times()
+            .map_or(f64::NAN, |t| t.code_predictor_ns as f64 / 1e9);
+        (frames, wall, predictor)
+    };
+    let (f0, wall0, cp0) = render(&mut talker);
+    println!(
+        "default: {f0} frames, {wall0:.1} s, code predictor {cp0:.1} s ({:.1} ms a frame)",
+        cp0 * 1e3 / f0 as f64
+    );
+    println!("\n| K | codes per pass | code predictor ms a frame | vs default | frames | per-depth acceptance (codebook 2 to 15) |");
+    println!("|---|---:|---:|---:|---:|---|");
+    for k in [2usize, 4, 8] {
+        let spec = SpeculativeCodePredictor::new(k, Box::new(HeadDrafter::default()));
+        let stats = spec.stats.clone();
+        talker.set_code_predictor(Box::new(spec));
+        let (f, _wall, cp) = render(&mut talker);
+        talker.set_code_predictor(Box::new(GraphCodePredictor));
+        let s: SpeculativeStats = stats.borrow().clone();
+        assert!(s.proposed.iter().sum::<u64>() > 0, "K = {k}: nothing was proposed");
+        let per_depth: Vec<String> = (1..15)
+            .map(|i| s.rate(i).map_or("-".into(), |r| format!("{r:.2}")))
+            .collect();
+        println!(
+            "| {k} | {:.2} | {:.1} | {:.2}x | {f} | {} |",
+            s.codes_per_pass().unwrap_or(f64::NAN),
+            cp * 1e3 / f as f64,
+            (cp0 / f0 as f64) / (cp / f as f64),
+            per_depth.join(" ")
+        );
+    }
+}

@@ -2586,6 +2586,52 @@ impl TalkerModel {
             )
         }
     }
+
+    /// The heads of `out[first .. first + n]` applied to one hidden row (#627): each depth's logits as the drafter
+    /// sees them, one GEMV per head and no layer. `hidden` is the code predictor's hidden state after its output norm.
+    pub fn cp_heads_on(&mut self, hidden: &[f32], first: usize, n: usize) -> Result<Vec<Vec<f32>>, EngineError> {
+        let c = self.config.clone();
+        let hs = c.cp_hidden_size as i64;
+        let vocab = c.cp_vocab_size as usize;
+        if hidden.len() != hs as usize || n == 0 || first + n > self.cp_head.len() {
+            return Err(err(format!(
+                "heads {first} to {} on a hidden row of {}: the predictor has {} heads of width {hs}",
+                first + n,
+                hidden.len(),
+                self.cp_head.len()
+            )));
+        }
+        // SAFETY: as in talker_prefill.
+        unsafe {
+            let ctx = self.cp_meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let x = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, hs, 1);
+            g::ggml_set_input(x);
+            let heads: Vec<T> = (0..n)
+                .map(|i| {
+                    let l = g::ggml_mul_mat(ctx, self.cp_head[first + i], x);
+                    g::ggml_set_output(l);
+                    g::ggml_build_forward_expand(gf, l);
+                    l
+                })
+                .collect();
+            self.run(
+                ctx,
+                gf,
+                || g::ggml_backend_tensor_set(x, hidden.as_ptr().cast(), 0, hidden.len() * 4),
+                || {
+                    heads
+                        .iter()
+                        .map(|t| {
+                            let mut l = vec![0f32; vocab];
+                            g::ggml_backend_tensor_get(*t, l.as_mut_ptr().cast(), 0, vocab * 4);
+                            l
+                        })
+                        .collect()
+                },
+            )
+        }
+    }
 }
 
 // ── speculative codebooks (#594) ──
@@ -2631,6 +2677,42 @@ pub trait Drafter {
     ) -> Result<Vec<Draft>, EngineError>;
 }
 
+/// The drafter of #627: the later depths' own heads applied to the latest hidden row
+/// ([`TalkerModel::cp_heads_on`]), with no new weights and no training. Each draft is drawn from the head's logits
+/// filtered as the verifier filters the predictor's own (temperature, top-k, top-p), and carries that distribution,
+/// so the verifier accepts it with probability `min(1, p / q)`. With `greedy` it takes the argmax instead and drafts a
+/// point mass, drawing nothing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HeadDrafter {
+    pub greedy: bool,
+}
+
+impl Drafter for HeadDrafter {
+    fn draft(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        n: usize,
+        rng: &mut Philox,
+    ) -> Result<Vec<Draft>, EngineError> {
+        let rows = model.cp_heads_on(ctx.hidden, ctx.first, n)?;
+        Ok(rows
+            .into_iter()
+            .map(|mut logits| {
+                if self.greedy {
+                    return Draft {
+                        code: argmax(&logits),
+                        q: None,
+                    };
+                }
+                let q = filtered(&logits, ctx.sampling);
+                let code = sample_top_k_p(&mut logits, ctx.sampling, rng);
+                Draft { code, q: Some(q) }
+            })
+            .collect())
+    }
+}
+
 /// Where the speculative predictor's private stream starts: far past any subsequence the shared stream reaches (a
 /// frame uses 16), so the two never meet. Each frame's private draws start at `PRIVATE_BASE + 64 * base`, `base`
 /// being the shared stream's position at the frame's first code-predictor draw; a frame makes fewer than 64 of them.
@@ -2655,9 +2737,32 @@ pub struct SpeculativeCodePredictor {
     /// Test-only (`plant`): a wrong verifier, for showing that the exactness test sees each.
     #[cfg(feature = "plant")]
     pub plant: SpeculativePlant,
-    /// Drafts proposed and accepted since construction, for the acceptance rate.
-    pub proposed: u64,
-    pub accepted: u64,
+    /// Drafts proposed and accepted, per position, and the passes and frames run, since construction. Shared, so a
+    /// caller can read them after installing the predictor with [`Talker::set_code_predictor`].
+    pub stats: std::rc::Rc<std::cell::RefCell<SpeculativeStats>>,
+}
+
+/// What a [`SpeculativeCodePredictor`] did: per residual code position (`out[0]` is codebook 1), the drafts proposed
+/// and accepted there, and the verify passes and frames run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpeculativeStats {
+    pub proposed: [u64; 15],
+    pub accepted: [u64; 15],
+    pub passes: u64,
+    pub frames: u64,
+}
+
+impl SpeculativeStats {
+    /// Accepted over proposed at one position; `None` where nothing was proposed.
+    pub fn rate(&self, at: usize) -> Option<f64> {
+        (self.proposed[at] > 0).then(|| self.accepted[at] as f64 / self.proposed[at] as f64)
+    }
+
+    /// Codes per verify pass, counting the prefill's code as its own pass: 15 per frame over prefills and passes.
+    pub fn codes_per_pass(&self) -> Option<f64> {
+        let calls = self.passes + self.frames;
+        (calls > 0).then(|| 15.0 * self.frames as f64 / calls as f64)
+    }
 }
 
 impl SpeculativeCodePredictor {
@@ -2667,8 +2772,7 @@ impl SpeculativeCodePredictor {
             drafter,
             #[cfg(feature = "plant")]
             plant: SpeculativePlant::None,
-            proposed: 0,
-            accepted: 0,
+            stats: Default::default(),
         }
     }
 }
@@ -2767,6 +2871,7 @@ impl CodePredictor for SpeculativeCodePredictor {
             let mut inputs = vec![out[s - 1]];
             inputs.extend(drafts.iter().map(|d| d.code));
             let (rows, hiddens) = model.cp_verify(s, &inputs)?;
+            self.stats.borrow_mut().passes += 1;
             let mut advanced = rows.len();
             for (j, row) in rows.into_iter().enumerate() {
                 let codebook = s + j + 1;
@@ -2777,7 +2882,7 @@ impl CodePredictor for SpeculativeCodePredictor {
                     last_hidden = hiddens[j].clone();
                     break;
                 };
-                self.proposed += 1;
+                self.stats.borrow_mut().proposed[s + j] += 1;
                 let p = filtered(&row, sub);
                 let u = slot(codebook).next_uniform();
                 let q = draft.q.as_ref().map_or(1.0, |q| q[draft.code as usize]);
@@ -2789,7 +2894,7 @@ impl CodePredictor for SpeculativeCodePredictor {
                     _ => accept,
                 };
                 if accept {
-                    self.accepted += 1;
+                    self.stats.borrow_mut().accepted[s + j] += 1;
                     out[s + j] = draft.code;
                     continue;
                 }
@@ -2808,6 +2913,7 @@ impl CodePredictor for SpeculativeCodePredictor {
             }
             s += advanced;
         }
+        self.stats.borrow_mut().frames += 1;
         rng.subseq = base + n as i64;
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Ok(None);

@@ -1195,7 +1195,9 @@ fn speculative_experiment(
 #[cfg(feature = "plant")]
 #[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
 fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_model() {
-    use ggtts_qwen3_tts::talker::{CodePredictor, GraphCodePredictor, SpeculativeCodePredictor, SpeculativePlant};
+    use ggtts_qwen3_tts::talker::{
+        CodePredictor, GraphCodePredictor, HeadDrafter, SpeculativeCodePredictor, SpeculativePlant,
+    };
     use speculative::{homogeneity, mode_heavy, mode_light, smoothed, EmpiricalDrafter, RepeatDrafter, UniformDrafter};
 
     const TRIALS: usize = 1200;
@@ -1210,12 +1212,14 @@ fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_mod
         Box::new(SpeculativeCodePredictor::new(4, Box::new(UniformDrafter))),
         Box::new(SpeculativeCodePredictor::new(4, Box::new(RepeatDrafter))),
         Box::new(planted),
+        Box::new(SpeculativeCodePredictor::new(4, Box::new(HeadDrafter::default()))),
+        Box::new(SpeculativeCodePredictor::new(4, Box::new(HeadDrafter { greedy: true }))),
     ];
     let (r, vocab) = speculative_experiment(arms, TRIALS);
-    let [default, k1, uniform, uniform_again, repeat, plant] = <[_; 6]>::try_from(r).unwrap();
+    let [default, k1, uniform, uniform_again, repeat, plant, heads, heads_greedy] = <[_; 8]>::try_from(r).unwrap();
     assert_eq!(k1, default, "K = 1 is not the default predictor bit for bit");
     assert_eq!(uniform, uniform_again, "the same seeds and K gave other codes");
-    for arm in [&uniform, &repeat, &plant] {
+    for arm in [&uniform, &repeat, &plant, &heads, &heads_greedy] {
         assert!(
             arm.iter().all(|(_, s)| *s == 15),
             "a frame left the shared stream away from 15"
@@ -1247,6 +1251,8 @@ fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_mod
         ("empirical drafter", &empirical, true),
         ("sharp drafter, mode-heavy", &sharp_heavy, true),
         ("sharp drafter, mode-light", &sharp_light, true),
+        ("head drafter (#627)", &heads, true),
+        ("head drafter, greedy (#627)", &heads_greedy, true),
         ("planted: accept every draft", &plant, false),
         ("planted M1: redraw from p", &m1, false),
         ("planted M2: ignore q", &m2, false),

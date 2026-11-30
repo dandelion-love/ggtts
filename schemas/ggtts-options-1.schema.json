@@ -204,7 +204,7 @@
           ]
         },
         "subtalker_speculate": {
-          "description": "Qwen3-TTS only: speculative codebooks (#628). The code predictor drafts the next codebooks with the later depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed gives different codes from the same distribution (identity class distribution).",
+          "description": "Qwen3-TTS only, CPU only until a CUDA run is recorded: speculative codebooks (#628). The code predictor drafts the next codebooks with the later depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed gives different codes from the same distribution (identity class distribution).",
           "enum": [
             "1",
             "2",

@@ -164,7 +164,7 @@ pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr
 
 /// The Qwen3-TTS sampler settings, frame cap and language, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 9] = [
+pub const SAMPLER: [&str; 10] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -172,6 +172,7 @@ pub const SAMPLER: [&str; 9] = [
     "load.subtalker_temperature",
     "load.subtalker_top_k",
     "load.subtalker_top_p",
+    "load.subtalker_speculate",
     "load.max_frames",
     "load.language",
 ];
@@ -365,6 +366,21 @@ pub const TABLE: &[Descriptor] = &[
         flags: &["--subtalker-top-p"],
         help: "Qwen3-TTS only: the sub-talker's top-p; 0 and 1.0 are off; unset is the talker's.",
         ..row("subtalker_top_p", SL, L, Kind::Number { min: Some(0.0) }, "null")
+    },
+    Descriptor {
+        flags: &["--subtalker-speculate"],
+        variants: Some(crate::variants::SPECULATE),
+        help: "Qwen3-TTS only: speculative codebooks (#628). The code predictor drafts the next codebooks with the later \
+               depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes \
+               come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed \
+               gives different codes from the same distribution (identity class distribution).",
+        ..row(
+            "subtalker_speculate",
+            SL,
+            L,
+            Kind::Choice(crate::variants::SPECULATE_NAMES),
+            "null"
+        )
     },
     Descriptor {
         flags: &["--max-frames"],
@@ -774,6 +790,10 @@ pub struct Load {
     /// Qwen3-TTS's sub-talker top-p; the talker's when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtalker_top_p: Option<f64>,
+    /// Qwen3-TTS's speculative codebooks: codes per verify pass, one of [`crate::variants::SPECULATE_NAMES`]; off
+    /// when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtalker_speculate: Option<String>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
@@ -799,6 +819,7 @@ impl Load {
         put("subtalker_temperature", self.subtalker_temperature.map(Value::from));
         put("subtalker_top_k", self.subtalker_top_k.map(Value::from));
         put("subtalker_top_p", self.subtalker_top_p.map(Value::from));
+        put("subtalker_speculate", self.subtalker_speculate.clone().map(Value::from));
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));
         m
@@ -825,6 +846,7 @@ impl Default for Load {
             subtalker_temperature: None,
             subtalker_top_k: None,
             subtalker_top_p: None,
+            subtalker_speculate: None,
             max_frames: None,
             language: None,
         }

@@ -33,6 +33,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.subtalker_temperature",
     "load.subtalker_top_k",
     "load.subtalker_top_p",
+    "load.subtalker_speculate",
     "load.max_frames",
     "load.language",
     "render.instruction",

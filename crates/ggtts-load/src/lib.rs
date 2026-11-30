@@ -246,6 +246,8 @@ pub struct Tuning {
     pub subtalker_temperature: Option<f64>,
     pub subtalker_top_k: Option<i32>,
     pub subtalker_top_p: Option<f64>,
+    /// Codes per speculative code-predictor pass; unset is off.
+    pub subtalker_speculate: Option<usize>,
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
@@ -263,6 +265,7 @@ impl Tuning {
             subtalker_temperature: load.subtalker_temperature,
             subtalker_top_k: load.subtalker_top_k,
             subtalker_top_p: load.subtalker_top_p,
+            subtalker_speculate: load.subtalker_speculate.as_deref().and_then(|k| k.parse().ok()),
             max_frames: load.max_frames,
             language: load
                 .language
@@ -290,6 +293,9 @@ impl Tuning {
         s.subtalker_temperature = self.subtalker_temperature.map(|t| t as f32);
         s.subtalker_top_k = self.subtalker_top_k;
         s.subtalker_top_p = self.subtalker_top_p.map(|p| p as f32);
+        if let Some(k) = self.subtalker_speculate {
+            voice.speculate = k;
+        }
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
         }
@@ -373,6 +379,8 @@ mod tuning_tests {
             (Some(0.8), Some(40), Some(0.9))
         );
         assert_eq!((v.max_frames, v.language.as_str()), (600, "en"));
+        assert_eq!(voice(&["--subtalker-speculate", "4"]).speculate, 4);
+        assert_eq!(voice(&[]).speculate, 1, "unset is off");
         // The sub-talker samples with its own settings, and with the talker's where none is given.
         let sub = s.subtalker();
         assert_eq!(

@@ -44,7 +44,11 @@ fn each_setting_is_read_from_its_flag_and_from_a_document() {
         let given = o.load.sampling();
         assert_eq!(given.len(), 1, "{key}: {given:?}");
         assert!(given.contains_key(row.name), "{key}: {given:?}");
-        let value = if key == "load.language" { "\"en\"" } else { "2" };
+        let value = match key {
+            "load.language" => "\"en\"",
+            "load.subtalker_speculate" => "\"2\"",
+            _ => "2",
+        };
         let doc = format!(r#"{{"load": {{"{}": {value}}}}}"#, row.name);
         let o = Options::from_json(&doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
         assert!(o.load.sampling().contains_key(row.name), "{doc}");
@@ -125,6 +129,50 @@ fn a_top_k_of_1_is_greedy_decoding_and_refused() {
             check(&flags(&[flag, ok]), &qwen).unwrap_or_else(|e| panic!("{flag} {ok}: {e}"));
         }
     }
+}
+
+/// #628: speculative codebooks are a variant option of the sampler settings, off when unset, recorded in provenance
+/// when given, refused by name on an engine without them (above), and refused by name beside a greedy sub-talker.
+#[test]
+fn speculative_codebooks_are_a_recorded_variant_and_never_run_with_a_greedy_sub_talker() {
+    let row = descriptor("load.subtalker_speculate").unwrap();
+    let variants = row.variants.expect("a variant option");
+    let classes: Vec<(&str, &str)> = variants.iter().map(|v| (v.name, v.identity.name())).collect();
+    assert_eq!(
+        classes,
+        [("1", "exact"), ("2", "distribution"), ("4", "distribution"), ("8", "distribution")]
+    );
+    assert!(row.help.contains("the same seed") && row.help.contains("different codes"), "{}", row.help);
+    let schema = ggtts_core::options::schema();
+    assert_eq!(
+        schema["properties"]["load"]["properties"]["subtalker_speculate"]["x-ggtts-identity"]["4"],
+        "distribution"
+    );
+    // Recorded when given, so every report and the trace header name K.
+    let info = EngineInfo {
+        family: "qwen3-tts".into(),
+        backend: "cpu".into(),
+        parity: "exact".into(),
+    };
+    let r = record(&flags(&["--subtalker-speculate", "4"]), &info);
+    assert_eq!(r["sampling"], serde_json::json!({"subtalker_speculate": "4"}));
+    // A value the table does not list is refused by its key.
+    let args: Vec<String> = ["--subtalker-speculate", "3"].iter().map(|s| s.to_string()).collect();
+    assert!(Options::from_args(&args)
+        .unwrap_err()
+        .to_string()
+        .contains("subtalker_speculate"));
+    // Beside a greedy sub-talker it is refused by the greedy setting's name, with the reason.
+    let qwen = Capabilities::of("qwen3-tts").unwrap();
+    for (flag, value, key) in [
+        ("--subtalker-top-k", "1", "load.subtalker_top_k"),
+        ("--subtalker-temperature", "0", "load.subtalker_temperature"),
+    ] {
+        let r = check(&flags(&["--subtalker-speculate", "4", flag, value]), &qwen).unwrap_err();
+        assert_eq!(r.key, key, "{flag} {value}");
+        assert!(r.message.contains("greedy decoding of the sub-talker"), "{}", r.message);
+    }
+    check(&flags(&["--subtalker-speculate", "4"]), &qwen).unwrap();
 }
 
 #[test]

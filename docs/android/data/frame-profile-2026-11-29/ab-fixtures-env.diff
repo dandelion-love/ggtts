@@ -1,0 +1,31 @@
+diff --git a/crates/ggtts-qwen3-tts/tests/carried_stream.rs b/crates/ggtts-qwen3-tts/tests/carried_stream.rs
+index f4bfaec..2d85581 100644
+--- a/crates/ggtts-qwen3-tts/tests/carried_stream.rs
++++ b/crates/ggtts-qwen3-tts/tests/carried_stream.rs
+@@ -38,7 +38,7 @@ use ggtts_qwen3_tts::stream::{stream_codes, Context, DEFAULT_EVERY, DEFAULT_HOLD
+ fn the_carried_stream_refuses_a_bad_frame_and_keeps_its_state() {
+     use ggtts_qwen3_tts::codec::CodecDecoder;
+     let codec = PathBuf::from(std::env::var("GGTTS_CODEC").expect("set GGTTS_CODEC to the codec GGUF"));
+-    let goldens = Golden::load_all(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cpu")).unwrap();
++    let goldens = Golden::load_all(&std::env::var("GGTTS_FIXTURES").map(PathBuf::from).unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cpu"))).unwrap();
+     let gold = goldens.iter().min_by_key(|g| g.frames()).unwrap();
+     let mut dec = Decoder::load(&codec, 4).unwrap();
+     let nc = dec.config.n_codebooks as usize;
+@@ -114,7 +114,7 @@ fn median(mut v: Vec<f64>) -> f64 {
+ fn the_carried_stream_against_the_prefix_stream_ab() {
+     const REPEATS: usize = 3;
+     let codec = PathBuf::from(std::env::var("GGTTS_CODEC").expect("set GGTTS_CODEC to the codec GGUF"));
+-    let goldens = Golden::load_all(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cpu")).unwrap();
++    let goldens = Golden::load_all(&std::env::var("GGTTS_FIXTURES").map(PathBuf::from).unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cpu"))).unwrap();
+     let mut dec = Decoder::load(&codec, 4).unwrap();
+     let rate = f64::from(dec.config.sample_rate);
+     println!("fixture        frames  audio_s | prefix ms/10s  first ms | carried ms/10s  first ms | work ratio");
+@@ -176,7 +176,7 @@ fn max_lsb(a: &[f32], b: &[f32]) -> i32 {
+ #[ignore = "needs GGTTS_CODEC, the published codec GGUF"]
+ fn the_carried_stream_against_the_batch_decode() {
+     let codec = PathBuf::from(std::env::var("GGTTS_CODEC").expect("set GGTTS_CODEC to the codec GGUF"));
+-    let goldens = Golden::load_all(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cpu")).unwrap();
++    let goldens = Golden::load_all(&std::env::var("GGTTS_FIXTURES").map(PathBuf::from).unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cpu"))).unwrap();
+     assert!(!goldens.is_empty());
+     let mut dec = Decoder::load(&codec, 4).unwrap();
+     assert!(dec.streams_with_carried_state());

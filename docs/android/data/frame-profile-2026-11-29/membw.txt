@@ -1,0 +1,8 @@
+Thermal Status: 0
+threads=4 read_GBps=55.9 copy_traffic_GBps=56.2
+Thermal Status: 0
+threads=4 read_GBps=52.0 copy_traffic_GBps=54.3
+Thermal Status: 0
+threads=4 read_GBps=53.3 copy_traffic_GBps=54.2
+threads=1 read_GBps=29.6 copy_traffic_GBps=41.5
+threads=8 read_GBps=79.4 copy_traffic_GBps=69.3

@@ -61,6 +61,7 @@ unset is the value every render had before these options existed, so a render th
 | `load.subtalker_temperature` | `--subtalker-temperature` | the talker's | the code predictor (codebooks 1 to 15); above 0, for the same reason |
 | `load.subtalker_top_k` | `--subtalker-top-k` | the talker's | 1 is greedy decoding, and is refused |
 | `load.subtalker_top_p` | `--subtalker-top-p` | the talker's | 0 and 1.0 are off |
+| `load.subtalker_speculate` | `--subtalker-speculate` | off (`1`) | speculative codebooks ([#628](https://github.com/dandelion-love/ggtts/issues/628)): `2`, `4` or `8` codes per code-predictor pass, drafted by the later depths' heads and accepted by rejection sampling. A variant option, identity class `distribution`: the same seed gives different codes from the same distribution. Refused beside a greedy sub-talker. |
 | `load.max_frames` | `--max-frames` | 1200 | the frame cap of one chunk, at 12.5 frames a second |
 | `load.language` | `--language` | `zh` | the reference CLI's `-l` names: `auto`, `en`, `ru`, `zh`, `ja`, `ko`, `de`, `fr`, `es`, `it`, `pt` |
 

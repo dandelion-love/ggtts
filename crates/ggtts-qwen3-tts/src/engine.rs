@@ -39,6 +39,9 @@ pub struct Voice {
     /// Write the stop-probability trace here, one JSON object per talker step. It is the core's
     /// [`StopTrace`] tensor hook, which asks for `p_stop` only; the rendered output is the same with or without it.
     pub trace: Option<PathBuf>,
+    /// Codes per speculative code-predictor pass (#628, `load.subtalker_speculate`): 1 is the default predictor;
+    /// above 1 installs [`SpeculativeCodePredictor`](crate::talker::SpeculativeCodePredictor) with the head drafter.
+    pub speculate: usize,
 }
 
 impl Default for Voice {
@@ -50,6 +53,7 @@ impl Default for Voice {
             sampling: Sampling::default(),
             device: Device::Cpu,
             trace: None,
+            speculate: 1,
         }
     }
 }
@@ -124,6 +128,14 @@ impl Qwen3Tts {
         mut voice: Voice,
         instruction: Option<&str>,
     ) -> Result<Self, EngineError> {
+        // Speculative codebooks (#628): the same distribution in fewer code-predictor passes.
+        let mut talker = talker;
+        if voice.speculate > 1 {
+            talker.set_code_predictor(Box::new(crate::talker::SpeculativeCodePredictor::new(
+                voice.speculate,
+                Box::new(crate::talker::HeadDrafter::default()),
+            )));
+        }
         // A checkpoint that takes no instruction refuses one here, in the words every front end shows.
         capabilities_of(&talker)
             .check_instruction(instruction)

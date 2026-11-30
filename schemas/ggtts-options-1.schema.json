@@ -203,6 +203,25 @@
             "speaker"
           ]
         },
+        "subtalker_speculate": {
+          "description": "Qwen3-TTS only: speculative codebooks (#628). The code predictor drafts the next codebooks with the later depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed gives different codes from the same distribution (identity class distribution).",
+          "enum": [
+            "1",
+            "2",
+            "4",
+            "8"
+          ],
+          "x-ggtts-flags": [
+            "--subtalker-speculate"
+          ],
+          "x-ggtts-identity": {
+            "1": "exact",
+            "2": "distribution",
+            "4": "distribution",
+            "8": "distribution"
+          },
+          "x-ggtts-phase": "load"
+        },
         "subtalker_temperature": {
           "description": "Qwen3-TTS only: the sub-talker's (code predictor's) temperature, above 0 (greedy decoding of the sub-talker does not terminate on this model); unset is the talker's, as in the reference CLI.",
           "type": "number",

@@ -56,6 +56,34 @@ pub const SCHEDULERS: &[Variant] = &[Variant {
     engines: None,
 }];
 
+/// The published values of `load.subtalker_speculate` (#628): how many codes a speculative code-predictor pass covers,
+/// `1` being off (the default predictor, bit for bit) and the rest drawn from the same distribution with other codes.
+pub const SPECULATE: &[Variant] = &[
+    Variant {
+        name: "1",
+        identity: Identity::Exact,
+        engines: None,
+    },
+    Variant {
+        name: "2",
+        identity: Identity::Distribution,
+        engines: Some(&["qwen3-tts"]),
+    },
+    Variant {
+        name: "4",
+        identity: Identity::Distribution,
+        engines: Some(&["qwen3-tts"]),
+    },
+    Variant {
+        name: "8",
+        identity: Identity::Distribution,
+        engines: Some(&["qwen3-tts"]),
+    },
+];
+
+/// `load.subtalker_speculate`'s values by name, as its table row lists them.
+pub const SPECULATE_NAMES: &[&str] = &["1", "2", "4", "8"];
+
 /// `render.scheduler`'s published values by name, as its table row's [`Kind::Choice`](crate::options::Kind::Choice)
 /// lists them. A test holds the two lists together.
 pub const SCHEDULER_NAMES: &[&str] = &["sequential"];

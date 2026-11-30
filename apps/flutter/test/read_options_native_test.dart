@@ -57,6 +57,34 @@ void main() {
           },
         );
         expect(pieces, greaterThan(0));
+        final savedChunk = <String, Object?>{
+          'render': {'stream_unit': 'chunk'},
+        };
+        final legacyChunk = renderOptions(
+          saved: savedChunk,
+          supportsStreamUnit: false,
+        );
+        expect(
+          (legacyChunk['render'] as Map).containsKey('stream_unit'),
+          isFalse,
+        );
+        pieces = 0;
+        api.renderStream(handle, 'hello', legacyChunk, (_) {
+          pieces++;
+          return true;
+        });
+        expect(pieces, greaterThan(0));
+        final invalid = renderOptions(
+          saved: {
+            'render': {'stream_unit': 'invalid'},
+          },
+          supportsStreamUnit: false,
+        );
+        expect((invalid['render'] as Map)['stream_unit'], 'invalid');
+        expect(
+          () => api.renderStream(handle, 'hello', invalid, (_) => true),
+          throwsA(isA<GgttsException>()),
+        );
       } finally {
         api.free(handle);
       }

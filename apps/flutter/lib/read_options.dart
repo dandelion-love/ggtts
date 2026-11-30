@@ -78,7 +78,9 @@ Map<String, Object?> renderOptions({
   if (steering != null && steering.trim().isNotEmpty) {
     render['steer'] = steering.trim();
   }
-  if (frameStreaming == false && !supportsStreamUnit) {
+  if (!supportsStreamUnit &&
+      (frameStreaming == false ||
+          (frameStreaming == null && render['stream_unit'] == 'chunk'))) {
     // An older engine has no stream_unit key: its only mode is the default.
     render.remove('stream_unit');
   } else if (frameStreaming != null) {

@@ -140,9 +140,18 @@ fn speculative_codebooks_are_a_recorded_variant_and_never_run_with_a_greedy_sub_
     let classes: Vec<(&str, &str)> = variants.iter().map(|v| (v.name, v.identity.name())).collect();
     assert_eq!(
         classes,
-        [("1", "exact"), ("2", "distribution"), ("4", "distribution"), ("8", "distribution")]
+        [
+            ("1", "exact"),
+            ("2", "distribution"),
+            ("4", "distribution"),
+            ("8", "distribution")
+        ]
     );
-    assert!(row.help.contains("the same seed") && row.help.contains("different codes"), "{}", row.help);
+    assert!(
+        row.help.contains("the same seed") && row.help.contains("different codes"),
+        "{}",
+        row.help
+    );
     let schema = ggtts_core::options::schema();
     assert_eq!(
         schema["properties"]["load"]["properties"]["subtalker_speculate"]["x-ggtts-identity"]["4"],

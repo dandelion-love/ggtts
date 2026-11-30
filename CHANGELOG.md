@@ -11,6 +11,13 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **`load.decoder_snake` (`--decoder-snake nodes|fused`).** The Qwen3-TTS codec decoder can build each Snake activation
+  as one CPU op instead of five graph nodes, with byte-identical samples. `nodes` stays the default until the speed
+  gain is measured; `fused` is refused on cuda and by engines without the decoder. The record names the Snake that
+  was built, and the C ABI's capability statement lists the values (`decoder_snakes`).
+
 ## v0.1.0-rc.16 (2026-11-30)
 
 ### Added

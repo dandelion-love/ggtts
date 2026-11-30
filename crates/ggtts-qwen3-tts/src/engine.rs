@@ -18,7 +18,7 @@ use ggtts_core::profile::Profile;
 use ggtts_core::steer::Steering;
 use ggtts_core::trace::{Event, Events, NullEvents};
 
-use crate::codec::{CodecDecoder, Decoder};
+use crate::codec::{CodecDecoder, Decoder, DecoderSnake};
 use crate::cpu::Device;
 use crate::talker::{language_id, Sampling, Talker};
 
@@ -39,6 +39,8 @@ pub struct Voice {
     /// Write the stop-probability trace here, one JSON object per talker step. It is the core's
     /// [`StopTrace`] tensor hook, which asks for `p_stop` only; the rendered output is the same with or without it.
     pub trace: Option<PathBuf>,
+    /// How the codec decoder builds its Snake activations (`load.decoder_snake`); `Fused` is refused on CUDA at load.
+    pub decoder_snake: DecoderSnake,
 }
 
 impl Default for Voice {
@@ -50,6 +52,7 @@ impl Default for Voice {
             sampling: Sampling::default(),
             device: Device::Cpu,
             trace: None,
+            decoder_snake: DecoderSnake::default(),
         }
     }
 }
@@ -158,7 +161,11 @@ impl Qwen3Tts {
                 parity: if voice.device.is_cuda() { "unmeasured" } else { "exact" }.into(),
             },
             codec: QwenDecoder {
-                decoder: Box::new(Decoder::load_on(codec, threads, voice.device)?),
+                decoder: {
+                    let mut d = Decoder::load_on(codec, threads, voice.device)?;
+                    d.set_snake(voice.decoder_snake)?;
+                    Box::new(d)
+                },
             },
             generator: QwenGenerator {
                 talker,

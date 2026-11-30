@@ -28,7 +28,7 @@ use crate::engine::EngineInfo;
 use crate::pipeline::RenderOptions;
 use crate::profile::Profile;
 use crate::steer::{SteerFile, Steering};
-use crate::variants::{Variant, DEFAULT_SCHEDULER, SCHEDULERS, SCHEDULER_NAMES};
+use crate::variants::{Variant, DECODER_SNAKES, DECODER_SNAKE_NAMES, DEFAULT_SCHEDULER, SCHEDULERS, SCHEDULER_NAMES};
 
 /// The options value's format version, written as `version` in every document.
 pub const VERSION: u32 = 1;
@@ -307,6 +307,14 @@ pub const TABLE: &[Descriptor] = &[
         help: "Kitten-TTS 2 only: compute the whole output head, not only the rows a step can sample at the default \
                sampler settings. A diagnostic; the bindings' engine reads GGTTS_KITTEN_FULL_HEAD=1 itself.",
         ..row("kitten_full_head", SL, L, Kind::Bool, "false")
+    },
+    Descriptor {
+        flags: &["--decoder-snake"],
+        variants: Some(DECODER_SNAKES),
+        help: "Qwen3-TTS only: how the codec decoder builds its Snake activations, nodes (five graph nodes, every \
+               device) or fused (one CPU op, the same samples byte for byte; refused on cuda). A variant: the record \
+               names the one that ran. Unset is nodes.",
+        ..row("decoder_snake", SL, L, Kind::Choice(DECODER_SNAKE_NAMES), "null")
     },
     Descriptor {
         flags: &["--temperature"],
@@ -753,6 +761,9 @@ pub struct Load {
     /// Kitten-TTS 2 computes its whole output head (`GGTTS_KITTEN_FULL_HEAD`).
     #[serde(skip_serializing_if = "is_false")]
     pub kitten_full_head: bool,
+    /// Qwen3-TTS's decoder Snake variant ([`crate::variants::DECODER_SNAKES`]); `nodes` when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoder_snake: Option<String>,
     /// Qwen3-TTS's talker temperature; 0.9 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f64>,
@@ -818,6 +829,7 @@ impl Default for Load {
             offline: false,
             cache_dir: None,
             kitten_full_head: false,
+            decoder_snake: None,
             temperature: None,
             top_k: None,
             top_p: None,
@@ -1473,7 +1485,26 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     if !caps.schedulers.contains(&o.render.scheduler.as_str()) {
         out.push("render.scheduler");
     }
+    if o.load
+        .decoder_snake
+        .as_deref()
+        .is_some_and(|v| !caps.decoder_snakes.contains(&v))
+    {
+        out.push("load.decoder_snake");
+    }
     out
+}
+
+/// A decoder Snake the engine takes but not on the device asked for: `fused` is a CPU op, so a cuda load refuses it
+/// under its key, by name, before anything is loaded.
+fn device_refusal(o: &Options) -> Option<Refusal> {
+    (o.load.decoder_snake.as_deref() == Some("fused") && o.load.device.as_deref() == Some("cuda")).then(|| {
+        Refusal::new(
+            "load.decoder_snake",
+            "fused refused on cuda: the fused Snake is a CPU op, and on cuda the decoder builds the five nodes \
+             (decoder_snake nodes)",
+        )
+    })
 }
 
 /// The sampler setting of `o` an engine that takes them (`caps.sampler`) still will not run, refused under its key:
@@ -1535,12 +1566,18 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
             return Err(r);
         }
     }
+    if !caps.decoder_snakes.is_empty() {
+        if let Some(r) = device_refusal(options) {
+            return Err(r);
+        }
+    }
     for key in lacking(options, caps) {
         let d = descriptor(key).expect("a lacking key is a row");
         if o.marks.sources.get(key) != Some(&Source::Environment) {
             let value = match key {
                 "load.device" => options.load.device.as_deref(),
                 "render.scheduler" => Some(options.render.scheduler.as_str()),
+                "load.decoder_snake" => options.load.decoder_snake.as_deref(),
                 _ => None,
             };
             return Err(caps.refusal(key, value));
@@ -1624,6 +1661,16 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
     let scheduler = &options.render.scheduler;
     let identity = crate::variants::scheduler(scheduler).map(|v| v.identity.name());
     m.insert("scheduler".into(), json!({"name": scheduler, "identity": identity}));
+    // An engine with the Qwen3-TTS codec decoder names the Snake it built, given or by default.
+    if !crate::variants::decoder_snakes_for(&info.family).is_empty() {
+        let snake = options
+            .load
+            .decoder_snake
+            .as_deref()
+            .unwrap_or(crate::variants::DEFAULT_DECODER_SNAKE);
+        let identity = crate::variants::decoder_snake(snake).map(|v| v.identity.name());
+        m.insert("decoder_snake".into(), json!({"name": snake, "identity": identity}));
+    }
     if !options.marks.ignored.is_empty() {
         let ignored: Vec<Value> = options
             .marks

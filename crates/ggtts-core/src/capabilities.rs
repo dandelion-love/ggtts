@@ -41,6 +41,9 @@ pub struct Capabilities {
     pub sampler: bool,
     /// The `render.scheduler` values it runs ([`crate::variants::schedulers_for`]): every engine runs the default.
     pub schedulers: Vec<&'static str>,
+    /// The `load.decoder_snake` values it takes ([`crate::variants::decoder_snakes_for`]): none for an engine
+    /// without the Qwen3-TTS codec decoder.
+    pub decoder_snakes: Vec<&'static str>,
 }
 
 impl Capabilities {
@@ -67,6 +70,7 @@ impl Capabilities {
             full_head: false,
             sampler: false,
             schedulers: crate::variants::schedulers_for(family),
+            decoder_snakes: crate::variants::decoder_snakes_for(family),
         }
     }
 
@@ -134,6 +138,9 @@ impl Capabilities {
                 "the {family} engine exports {} to tensor hooks, and a hook wants {}",
                 exported(self.hooks),
                 value.unwrap_or("more")
+            ),
+            "load.decoder_snake" => format!(
+                "the decoder Snake is a qwen3-tts codec decoder setting; the {family} engine has no such decoder"
             ),
             "render.scheduler" => match value.filter(|v| crate::variants::scheduler(v).is_some()) {
                 Some(v) => format!(
@@ -218,6 +225,7 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         full_head,
         sampler,
         schedulers,
+        decoder_snakes,
     } = engine.capabilities();
     serde_json::json!({
         "format": STATEMENT_FORMAT,
@@ -234,6 +242,7 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         "full_head": full_head,
         "sampler": sampler,
         "schedulers": schedulers,
+        "decoder_snakes": decoder_snakes,
     })
 }
 

@@ -106,6 +106,43 @@ pub fn schedulers_for(family: &str) -> Vec<&'static str> {
     schedulers().filter(|v| v.runs_on(family)).map(|v| v.name).collect()
 }
 
+/// The values of `load.decoder_snake` (#596): how the Qwen3-TTS codec decoder builds its SnakeBeta activations. Both
+/// are byte-identical to the reference on CPU; `fused` is a CPU op, so a cuda load refuses it.
+pub const DECODER_SNAKES: &[Variant] = &[
+    Variant {
+        name: "nodes",
+        identity: Identity::Exact,
+        engines: Some(&["qwen3-tts"]),
+    },
+    Variant {
+        name: "fused",
+        identity: Identity::Exact,
+        engines: Some(&["qwen3-tts"]),
+    },
+];
+
+/// `load.decoder_snake`'s values by name, as its table row's [`Kind::Choice`](crate::options::Kind::Choice) lists
+/// them. A test holds the two lists together.
+pub const DECODER_SNAKE_NAMES: &[&str] = &["nodes", "fused"];
+
+/// The decoder Snake a qwen3-tts engine builds when `load.decoder_snake` is not given.
+pub const DEFAULT_DECODER_SNAKE: &str = "nodes";
+
+/// The `load.decoder_snake` value named `name`.
+pub fn decoder_snake(name: &str) -> Option<&'static Variant> {
+    DECODER_SNAKES.iter().find(|v| v.name == name)
+}
+
+/// The values of `load.decoder_snake` the engine family `family` takes: none for an engine without the Qwen3-TTS
+/// codec decoder, which then refuses the option under its key.
+pub fn decoder_snakes_for(family: &str) -> Vec<&'static str> {
+    DECODER_SNAKES
+        .iter()
+        .filter(|v| v.runs_on(family))
+        .map(|v| v.name)
+        .collect()
+}
+
 /// A value of the variant option `key` that only a `plant` build has: the parsers accept it there as data.
 pub(crate) fn is_planted(key: &str, value: &str) -> bool {
     key == "render.scheduler" && !SCHEDULER_NAMES.contains(&value) && scheduler(value).is_some()
@@ -120,6 +157,17 @@ mod tests {
         let names: Vec<&str> = SCHEDULERS.iter().map(|v| v.name).collect();
         assert_eq!(names, SCHEDULER_NAMES);
         assert_eq!(scheduler(DEFAULT_SCHEDULER).map(|v| v.identity), Some(Identity::Exact));
+    }
+
+    #[test]
+    fn the_decoder_snakes_are_qwen3_tts_only_and_exact() {
+        let names: Vec<&str> = DECODER_SNAKES.iter().map(|v| v.name).collect();
+        assert_eq!(names, DECODER_SNAKE_NAMES);
+        assert!(DECODER_SNAKES.iter().all(|v| v.identity == Identity::Exact));
+        assert_eq!(decoder_snakes_for("qwen3-tts"), ["nodes", "fused"]);
+        assert!(decoder_snakes_for("fake").is_empty());
+        assert!(decoder_snakes_for("kitten-tts-2").is_empty());
+        assert!(decoder_snake(DEFAULT_DECODER_SNAKE).is_some());
     }
 
     #[test]

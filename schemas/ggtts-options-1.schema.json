@@ -61,6 +61,21 @@
             "codec"
           ]
         },
+        "decoder_snake": {
+          "description": "Qwen3-TTS only: how the codec decoder builds its Snake activations, nodes (five graph nodes, every device) or fused (one CPU op, the same samples byte for byte; refused on cuda). A variant: the record names the one that ran. Unset is nodes.",
+          "enum": [
+            "nodes",
+            "fused"
+          ],
+          "x-ggtts-flags": [
+            "--decoder-snake"
+          ],
+          "x-ggtts-identity": {
+            "fused": "exact",
+            "nodes": "exact"
+          },
+          "x-ggtts-phase": "load"
+        },
         "device": {
           "description": "cpu or cuda; unset is cpu.",
           "enum": [

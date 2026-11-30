@@ -163,6 +163,15 @@ An engine states the values it runs (`Capabilities::schedulers`, `schedulers` in
 value is refused by the parser and one the engine does not run by its capabilities, both under `render.scheduler` and
 before anything is drawn, on every front end. The record names the one that ran: `"scheduler": {"name", "identity"}`.
 
+The second is `load.decoder_snake` (#596): how the Qwen3-TTS codec decoder builds its Snake activations. Type enum,
+`nodes` (five graph nodes, every device) or `fused` (one CPU op), both `exact`; unset is `nodes`; phase load; flag
+`--decoder-snake`, document key `load.decoder_snake`. `fused` runs the five nodes' f32 steps in their order with the C
+library's `sinf`, so its samples are the nodes' byte for byte on a given CPU platform. Engines without the decoder
+(Kitten-TTS 2, fake) refuse it under its key (`decoder_snakes` in the capability statement is empty), and a cuda load
+refuses `fused` by name. Every front end carries it: `ggtts-render` and `ggtts-book` by flag, the bindings in their
+load documents. A qwen3-tts record names the Snake that was built, given or by default:
+`"decoder_snake": {"name", "identity"}`.
+
 The test-only `plant` feature adds one planted scheduler, which the tests select as data; it is never in the table or
 the schema. `GGTTS_CPU_VARIANT` is not a variant option: it is machine configuration
 ([architecture-direction.md](architecture-direction.md#environment-variables)).

@@ -10,6 +10,7 @@
     "offline": true,
     "cache_dir": "cache",
     "kitten_full_head": true,
+    "decoder_snake": "nodes",
     "temperature": 0.7,
     "top_k": 30,
     "top_p": 0.95,

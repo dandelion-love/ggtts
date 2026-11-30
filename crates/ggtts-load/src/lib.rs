@@ -249,6 +249,8 @@ pub struct Tuning {
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
+    /// One of [`ggtts_core::variants::DECODER_SNAKE_NAMES`] (`load.decoder_snake`).
+    pub decoder_snake: Option<&'static str>,
 }
 
 impl Tuning {
@@ -268,6 +270,12 @@ impl Tuning {
                 .language
                 .as_deref()
                 .and_then(|l| ggtts_core::options::LANGUAGES.iter().copied().find(|k| *k == l)),
+            decoder_snake: load.decoder_snake.as_deref().and_then(|s| {
+                ggtts_core::variants::DECODER_SNAKE_NAMES
+                    .iter()
+                    .copied()
+                    .find(|k| *k == s)
+            }),
         }
     }
 
@@ -295,6 +303,9 @@ impl Tuning {
         }
         if let Some(l) = self.language {
             voice.language = l.to_string();
+        }
+        if let Some(s) = self.decoder_snake.and_then(ggtts_qwen3_tts::codec::DecoderSnake::parse) {
+            voice.decoder_snake = s;
         }
     }
 }

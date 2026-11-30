@@ -26,6 +26,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.offline",
     "load.cache_dir",
     "load.kitten_full_head",
+    "load.decoder_snake",
     "load.temperature",
     "load.top_k",
     "load.top_p",

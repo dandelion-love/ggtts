@@ -67,6 +67,9 @@ const LOAD: &[&str] = &[
     "load.cache_dir",
 ];
 const KITTEN_HEAD: &[&str] = &["load.kitten_full_head"];
+/// The decoder Snake variant (#596): a load option every front end carries to the engine's capabilities, which refuse
+/// it on an engine without the Qwen3-TTS codec decoder.
+const DECODER_SNAKE: &[&str] = &["load.decoder_snake"];
 const SAMPLER: &[&str] = &ggtts_core::options::SAMPLER;
 const STEER: &[&str] = &[
     "render.steer",
@@ -144,6 +147,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
+            (DECODER_SNAKE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -178,6 +182,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
+            (DECODER_SNAKE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -217,6 +222,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
+            (DECODER_SNAKE, Carried),
             (SAMPLER, Carried),
             (&["render.instruction", "render.redraw", "render.judge"], Carried),
             (STEER, Carried),
@@ -248,6 +254,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (DECODER_SNAKE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -296,6 +303,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             ),
             (&["load.cache_dir"], Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (DECODER_SNAKE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -344,6 +352,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             ),
             (&["load.device"], Refused(CPU_ONLY)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (DECODER_SNAKE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -395,6 +404,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.device"], Refused(CPU_ONLY)),
             (&["load.offline"], Refused(NEVER_DOWNLOADS)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (DECODER_SNAKE, Carried),
             // The app hands its options document to the Kotlin binding, which carries them.
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
@@ -435,6 +445,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Refused(PARITY_TOOL)),
             (KITTEN_HEAD, Refused(PARITY_TOOL)),
+            (DECODER_SNAKE, Refused(PARITY_TOOL)),
             (SAMPLER, Refused(PARITY_TOOL)),
             (
                 &[
@@ -1086,6 +1097,17 @@ fn scheduler_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
     }
 }
 
+/// The fake engine's refusal of `load.decoder_snake` (it has no Qwen3-TTS codec decoder), as every front end shows it.
+fn snake_refusal() -> String {
+    ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal("load.decoder_snake", Some("fused"))
+        .to_string()
+}
+
+/// A load document on the fake engine that asks for the fused decoder Snake.
+const SNAKE_LOAD: &str = r#"{"load": {"engine": "fake", "decoder_snake": "fused"}}"#;
+
 /// A value to give a flag of `d` in a probe.
 fn sample_value(d: &Descriptor) -> Option<&'static str> {
     match d.kind {
@@ -1096,6 +1118,14 @@ fn sample_value(d: &Descriptor) -> Option<&'static str> {
         Kind::Numbers => Some("1.5"),
         _ => Some("x"),
     }
+}
+
+/// Every load option the fake engine's capabilities refuse in their own words, each with a load document on the fake
+/// engine that gives it: the sampler settings, frame cap and language, and the decoder Snake (#596).
+fn capability_load_documents() -> Vec<(String, String)> {
+    let mut docs = sampler_documents();
+    docs.push(("load.decoder_snake".to_string(), SNAKE_LOAD.to_string()));
+    docs
 }
 
 /// Each sampler setting's key, with a load document on the fake engine that gives it.
@@ -1405,6 +1435,9 @@ fn render_probes() -> Vec<Probe> {
         push("render.scheduler", by_engine_refusal(&r, &scheduler_refusal()));
         let r = render(&p("kitten-head"), mode, &["--kitten-full-head"]);
         push("load.kitten_full_head", by_engine_refusal(&r, "load.kitten_full_head"));
+        // The decoder Snake reaches the fake engine's capabilities, which have no such decoder.
+        let r = render(&p("decoder-snake"), mode, &["--decoder-snake", "fused"]);
+        push("load.decoder_snake", by_engine_refusal(&r, &snake_refusal()));
         // The sampler settings, frame cap and language reach the fake engine's capabilities, which refuse each by name.
         for d in TABLE.iter().filter(|d| SAMPLER.contains(&d.key().as_str())) {
             let mut extra = vec![d.flags[0]];
@@ -1727,7 +1760,7 @@ fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
     // The sampler settings, frame cap and language in a load document reach the fake engine's capabilities: carried
     // only when the refusal is exactly theirs, not a binding's own refusal of the key.
     let fake = ggtts_core::capabilities::Capabilities::of("fake").unwrap();
-    for (key, doc) in sampler_documents() {
+    for (key, doc) in capability_load_documents() {
         let doc = CString::new(doc).unwrap();
         let want = fake.refusal(&key, None).to_string();
         let mut h = 0u64;
@@ -1871,7 +1904,7 @@ fn python_probes() -> Vec<Probe> {
     let plain = render("{}").unwrap().0;
     // The sampler settings, frame cap and language in a load document reach the fake engine's capabilities, which
     // refuse each by its key: carried only when the refusal is exactly theirs.
-    for (key, doc) in sampler_documents() {
+    for (key, doc) in capability_load_documents() {
         let capability = ggtts_core::capabilities::Capabilities::of("fake")
             .unwrap()
             .refusal(&key, None)
@@ -2210,7 +2243,7 @@ fn kotlin_probes() -> Vec<Probe> {
     let plain = render("{}").unwrap().0;
     let caps = ggtts_core::capabilities::Capabilities::of("fake").unwrap();
     // The sampler settings, frame cap and language in a load document reach the fake engine's capabilities.
-    for (key, doc) in sampler_documents() {
+    for (key, doc) in capability_load_documents() {
         let capability = caps.refusal(&key, None).to_string();
         push(
             &key,

@@ -374,3 +374,61 @@ fn compiled_devices_restricts_loaded_engine_without_changing_family_contract() {
         assert_eq!(family_caps.devices, ["cpu", "cuda"]);
     }
 }
+
+/// #596 AC3: `load.decoder_snake` is a qwen3-tts setting. qwen3-tts takes both values on CPU; on cuda it refuses
+/// `fused` by name, since the fused Snake is a CPU op; the fake and Kitten engines, which have no such decoder,
+/// refuse the option under its key in the one wording; and an unknown value is refused by the parser.
+#[test]
+fn the_decoder_snake_is_qwen3_tts_only_and_fused_is_cpu_only() {
+    let doc = |engine: &str, snake: &str, device: &str| {
+        Options::from_json(&format!(
+            r#"{{"load": {{"engine": "{engine}", "decoder_snake": "{snake}", "device": "{device}"}}}}"#
+        ))
+        .unwrap()
+    };
+    let qwen = Capabilities::of("qwen3-tts").unwrap();
+    for snake in ["nodes", "fused"] {
+        assert!(
+            options::check(&doc("qwen3-tts", snake, "cpu"), &qwen).is_ok(),
+            "{snake} on cpu"
+        );
+    }
+    assert!(options::check(&doc("qwen3-tts", "nodes", "cuda"), &qwen).is_ok());
+    let r = options::check(&doc("qwen3-tts", "fused", "cuda"), &qwen).unwrap_err();
+    assert_eq!(r.key, "load.decoder_snake");
+    assert!(r.message.starts_with("fused refused on cuda"), "{}", r.message);
+    for family in ["fake", "kitten-tts-2"] {
+        let caps = Capabilities::of(family).unwrap();
+        let r = options::check(&doc(family, "nodes", "cpu"), &caps).unwrap_err();
+        assert_eq!(r, caps.refusal("load.decoder_snake", Some("nodes")), "{family}");
+        assert!(
+            r.message.contains(&format!("the {family} engine has no such decoder")),
+            "{}",
+            r.message
+        );
+    }
+    let unknown = Options::from_json(r#"{"load": {"decoder_snake": "vectorised"}}"#).unwrap_err();
+    assert_eq!(unknown.key, "load.decoder_snake");
+}
+
+/// #596: the record names the decoder Snake a qwen3-tts engine built, given or by default, with its class; an
+/// engine without the decoder records none.
+#[test]
+fn the_record_names_the_decoder_snake_on_qwen3_tts_only() {
+    let info = |family: &str| EngineInfo {
+        family: family.into(),
+        backend: "ggml-cpu".into(),
+        parity: "exact".into(),
+    };
+    let default = Options::default();
+    assert_eq!(
+        options::record(&default, &info("qwen3-tts"))["decoder_snake"],
+        serde_json::json!({"name": "nodes", "identity": "exact"})
+    );
+    let fused = Options::from_json(r#"{"load": {"decoder_snake": "fused"}}"#).unwrap();
+    assert_eq!(
+        options::record(&fused, &info("qwen3-tts"))["decoder_snake"],
+        serde_json::json!({"name": "fused", "identity": "exact"})
+    );
+    assert!(options::record(&default, &info("fake")).get("decoder_snake").is_none());
+}

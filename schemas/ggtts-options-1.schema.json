@@ -769,7 +769,7 @@
         },
         "stream_unit": {
           "default": "chunk",
-          "description": "What the output is handed at a time. chunk: each kept chunk, judged and trimmed. frame (qwen3-tts                only): the first chunk as its frames are decoded, by the carried-state frame decoder, so first audio                comes after about a second of frames instead of after the whole first chunk; that chunk is drawn once                (heard before it is judged, so never redrawn) and not trimmed, and later chunks stream by chunk. Not                with a stream that carries evidence. A variant: the record names the one that ran, with its identity                class.",
+          "description": "What the output is handed at a time. chunk: each kept chunk, judged and trimmed. frame (qwen3-tts only): the first chunk as its frames are decoded, by the carried-state frame decoder, so on a raw stream, or a levelled one whose hold is short, first audio comes after about a second of frames instead of after the whole first chunk (a levelled stream first writes when its hold is full, so its default 5 s hold gains nothing on a short first chunk); that chunk is drawn once (heard before it is judged, so never redrawn) and not trimmed, and later chunks stream by chunk. Not with a stream that carries evidence. A variant: the record names the one that ran, with its identity class.",
           "enum": [
             "chunk",
             "frame"

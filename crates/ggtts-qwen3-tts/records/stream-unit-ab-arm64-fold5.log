@@ -32,3 +32,21 @@ f3     frame         12.14      71.5    11.36     142        71.5       0.0     
 #   playback of that chunk then waits on generation between pieces. By chunk the first chunk plays without a gap.
 # - The frame arm's audio is 1.59 s longer: its chunk is not trimmed (C6), so its edge silence plays.
 # - One line, one chunk; the story's later chunks stream by chunk in both arms.
+#
+# The same line, levelled: the default stream (no --stream-raw), whose level step holds the first 5 s of audio
+# (output.stream_level_seconds) before its first write. Three more pairs, alternating, same build and phone, run after
+# the raw pairs (thermal_zone0 54 to 62 C, steadier than the raw run).
+#
+# run  unit   first_audio_s  render_s  audio_s  frames  generate_s  decode_s  pieces
+lc1    chunk         27.27      27.3     9.77     142        15.6      11.7       1
+lf1    frame         14.99      29.0    11.36     142        29.0       0.0      12
+lf2    frame         13.99      33.4    11.36     142        33.4       0.0      12
+lc2    chunk         31.87      31.9     9.77     142        17.0      14.9       1
+lc3    chunk         33.83      33.8     9.77     142        19.0      14.8       1
+lf3    frame         17.07      33.9    11.36     142        33.9       0.0      12
+#
+# First audio, chunk / frame, per pair: 27.27 / 14.99 = 1.8x; 31.87 / 13.99 = 2.3x; 33.83 / 17.07 = 2.0x.
+# Levelled, frame's first write waits until 5 s of audio has been decoded (about 62 frames, roughly half this 11.4 s
+# line), so it gains about 2x here where the raw stream gained 7 to 12x. On a first chunk shorter than the hold,
+# chunk and frame both write first at the chunk's end, and frame gains nothing: a review measured 25.0 s by chunk and
+# 25.4 s by frame on a levelled story. A shorter hold (--stream-level-seconds) moves frame's first write earlier.

@@ -1082,16 +1082,7 @@ unsafe fn snake(ctx: Ctx, x: T, s: &Snake) -> T {
 /// partial sum for the next block's first samples, carried out, and the previous block's is added to this block's
 /// first samples ([`Seams::overlap`]).
 #[allow(clippy::too_many_arguments)]
-unsafe fn trans_conv(
-    ctx: Ctx,
-    w_perm: T,
-    b: T,
-    x: T,
-    stride: i32,
-    kernel: i32,
-    out_channels: i32,
-    s: &mut Seams,
-) -> T {
+unsafe fn trans_conv(ctx: Ctx, w_perm: T, b: T, x: T, stride: i32, kernel: i32, out_channels: i32, s: &mut Seams) -> T {
     let trim = kernel - stride;
     let xt = g::ggml_cont(ctx, g::ggml_transpose(ctx, x));
     let col = g::ggml_mul_mat(ctx, w_perm, xt);

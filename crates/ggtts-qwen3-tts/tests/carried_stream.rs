@@ -70,7 +70,12 @@ fn the_carried_stream_against_the_batch_decode() {
                 },
             );
             if got.len() != batch.len() {
-                failures.push(format!("{} block={every}: {} samples, batch {}", gold.name, got.len(), batch.len()));
+                failures.push(format!(
+                    "{} block={every}: {} samples, batch {}",
+                    gold.name,
+                    got.len(),
+                    batch.len()
+                ));
                 continue;
             }
             if every >= n && diff.is_some() {
@@ -93,7 +98,10 @@ fn the_carried_stream_against_the_batch_decode() {
                     max_lsb(&forgot, &batch)
                 );
                 if pdiff.is_none() {
-                    failures.push(format!("{} block={every}: the planted forgetting stream is identical", gold.name));
+                    failures.push(format!(
+                        "{} block={every}: the planted forgetting stream is identical",
+                        gold.name
+                    ));
                 }
             }
         }

@@ -1,0 +1,119 @@
+# The carried-state stream (#597, Context::Carried) against the batch decode, CPU, 2026-11-29 (Pacific)
+# WSL Ubuntu on an x86-64 desktop, rustc 1.88.0, release, 4 threads; no GPU used. ggtts gtd/issue-597.
+# Differences are the largest per-sample difference at 16 bits (LSB). The class this supports is `unmeasured`.
+
+## 1. The 8 CPU golden fixtures (tests/carried_stream.rs the_carried_stream_against_the_batch_decode, GGTTS_CODEC)
+# block = frames per decode; one block of the whole utterance has no seam and is bit-identical.
+# "planted forgetting" is Context::CarriedReset, the carried state reset at every seam.
+beach          n=83   block=1    DIFFERS at sample 30720 (frame 16)  max 120 LSB  83 decodes  9355 ms vs batch 8067 ms, prefix stream 30028 ms
+beach          n=83   block=1    planted forgetting: DIFFERS at sample 1920 (frame 1)  max 20949 LSB
+beach          n=83   block=4    DIFFERS at sample 30720 (frame 16)  max 120 LSB  21 decodes  9031 ms vs batch 8067 ms, prefix stream 30028 ms
+beach          n=83   block=4    planted forgetting: DIFFERS at sample 7680 (frame 4)  max 18048 LSB
+beach          n=83   block=12   DIFFERS at sample 30720 (frame 16)  max 120 LSB  7 decodes  8828 ms vs batch 8067 ms, prefix stream 30028 ms
+beach          n=83   block=12   planted forgetting: DIFFERS at sample 23040 (frame 12)  max 10093 LSB
+beach          n=83   block=83   IDENTICAL  max 0 LSB  1 decodes  8049 ms vs batch 8067 ms, prefix stream 30028 ms
+bus            n=144  block=1    DIFFERS at sample 9600 (frame 5)  max 215 LSB  144 decodes  14519 ms vs batch 12948 ms, prefix stream 101424 ms
+bus            n=144  block=1    planted forgetting: DIFFERS at sample 1920 (frame 1)  max 21946 LSB
+bus            n=144  block=4    DIFFERS at sample 67200 (frame 35)  max 106 LSB  36 decodes  13375 ms vs batch 12948 ms, prefix stream 101424 ms
+bus            n=144  block=4    planted forgetting: DIFFERS at sample 7680 (frame 4)  max 20381 LSB
+bus            n=144  block=12   DIFFERS at sample 67200 (frame 35)  max 106 LSB  12 decodes  12756 ms vs batch 12948 ms, prefix stream 101424 ms
+bus            n=144  block=12   planted forgetting: DIFFERS at sample 23040 (frame 12)  max 16638 LSB
+bus            n=144  block=144  IDENTICAL  max 0 LSB  1 decodes  14193 ms vs batch 12948 ms, prefix stream 101424 ms
+cafe           n=87   block=1    DIFFERS at sample 11520 (frame 6)  max 241 LSB  87 decodes  8316 ms vs batch 7930 ms, prefix stream 36795 ms
+cafe           n=87   block=1    planted forgetting: DIFFERS at sample 1920 (frame 1)  max 25714 LSB
+cafe           n=87   block=4    DIFFERS at sample 11520 (frame 6)  max 241 LSB  22 decodes  7694 ms vs batch 7930 ms, prefix stream 36795 ms
+cafe           n=87   block=4    planted forgetting: DIFFERS at sample 7680 (frame 4)  max 25430 LSB
+cafe           n=87   block=12   DIFFERS at sample 11520 (frame 6)  max 241 LSB  8 decodes  8968 ms vs batch 7930 ms, prefix stream 36795 ms
+cafe           n=87   block=12   planted forgetting: DIFFERS at sample 11520 (frame 6)  max 9784 LSB
+cafe           n=87   block=87   IDENTICAL  max 0 LSB  1 decodes  8131 ms vs batch 7930 ms, prefix stream 36795 ms
+dinner         n=59   block=1    DIFFERS at sample 44160 (frame 23)  max 220 LSB  59 decodes  6205 ms vs batch 5989 ms, prefix stream 15279 ms
+dinner         n=59   block=1    planted forgetting: DIFFERS at sample 1920 (frame 1)  max 22461 LSB
+dinner         n=59   block=4    DIFFERS at sample 44160 (frame 23)  max 220 LSB  15 decodes  6338 ms vs batch 5989 ms, prefix stream 15279 ms
+dinner         n=59   block=4    planted forgetting: DIFFERS at sample 7680 (frame 4)  max 15929 LSB
+dinner         n=59   block=12   DIFFERS at sample 44160 (frame 23)  max 505 LSB  5 decodes  6583 ms vs batch 5989 ms, prefix stream 15279 ms
+dinner         n=59   block=12   planted forgetting: DIFFERS at sample 23040 (frame 12)  max 7389 LSB
+dinner         n=59   block=59   IDENTICAL  max 0 LSB  1 decodes  6203 ms vs batch 5989 ms, prefix stream 15279 ms
+first-meeting  n=78   block=1    DIFFERS at sample 32640 (frame 17)  max 247 LSB  78 decodes  8642 ms vs batch 7499 ms, prefix stream 29307 ms
+first-meeting  n=78   block=1    planted forgetting: DIFFERS at sample 1920 (frame 1)  max 23992 LSB
+first-meeting  n=78   block=4    DIFFERS at sample 32640 (frame 17)  max 247 LSB  20 decodes  7769 ms vs batch 7499 ms, prefix stream 29307 ms
+first-meeting  n=78   block=4    planted forgetting: DIFFERS at sample 7680 (frame 4)  max 23992 LSB
+first-meeting  n=78   block=12   DIFFERS at sample 32640 (frame 17)  max 247 LSB  7 decodes  8453 ms vs batch 7499 ms, prefix stream 29307 ms
+first-meeting  n=78   block=12   planted forgetting: DIFFERS at sample 23040 (frame 12)  max 9678 LSB
+first-meeting  n=78   block=78   IDENTICAL  max 0 LSB  1 decodes  7898 ms vs batch 7499 ms, prefix stream 29307 ms
+greeting       n=38   block=1    IDENTICAL  max 0 LSB  38 decodes  4339 ms vs batch 3938 ms, prefix stream 8054 ms
+greeting       n=38   block=1    planted forgetting: DIFFERS at sample 1920 (frame 1)  max 20624 LSB
+greeting       n=38   block=4    DIFFERS at sample 24960 (frame 13)  max 152 LSB  10 decodes  3987 ms vs batch 3938 ms, prefix stream 8054 ms
+greeting       n=38   block=4    planted forgetting: DIFFERS at sample 7680 (frame 4)  max 7978 LSB
+greeting       n=38   block=12   DIFFERS at sample 24960 (frame 13)  max 152 LSB  4 decodes  4022 ms vs batch 3938 ms, prefix stream 8054 ms
+greeting       n=38   block=12   planted forgetting: DIFFERS at sample 23040 (frame 12)  max 7978 LSB
+greeting       n=38   block=38   IDENTICAL  max 0 LSB  1 decodes  3587 ms vs batch 3938 ms, prefix stream 8054 ms
+park           n=76   block=1    DIFFERS at sample 40320 (frame 21)  max 208 LSB  76 decodes  6937 ms vs batch 7487 ms, prefix stream 26005 ms
+park           n=76   block=1    planted forgetting: DIFFERS at sample 1920 (frame 1)  max 19585 LSB
+park           n=76   block=4    DIFFERS at sample 40320 (frame 21)  max 208 LSB  19 decodes  6385 ms vs batch 7487 ms, prefix stream 26005 ms
+park           n=76   block=4    planted forgetting: DIFFERS at sample 7680 (frame 4)  max 19585 LSB
+park           n=76   block=12   DIFFERS at sample 40320 (frame 21)  max 208 LSB  7 decodes  6729 ms vs batch 7487 ms, prefix stream 26005 ms
+park           n=76   block=12   planted forgetting: DIFFERS at sample 23040 (frame 12)  max 14094 LSB
+park           n=76   block=76   IDENTICAL  max 0 LSB  1 decodes  6993 ms vs batch 7487 ms, prefix stream 26005 ms
+rainy-day      n=89   block=1    DIFFERS at sample 111360 (frame 58)  max 29 LSB  89 decodes  8118 ms vs batch 7700 ms, prefix stream 33607 ms
+rainy-day      n=89   block=1    planted forgetting: DIFFERS at sample 1920 (frame 1)  max 22313 LSB
+rainy-day      n=89   block=4    DIFFERS at sample 111360 (frame 58)  max 29 LSB  23 decodes  7415 ms vs batch 7700 ms, prefix stream 33607 ms
+rainy-day      n=89   block=4    planted forgetting: DIFFERS at sample 7680 (frame 4)  max 22313 LSB
+rainy-day      n=89   block=12   DIFFERS at sample 111360 (frame 58)  max 29 LSB  8 decodes  7865 ms vs batch 7700 ms, prefix stream 33607 ms
+rainy-day      n=89   block=12   planted forgetting: DIFFERS at sample 23040 (frame 12)  max 12440 LSB
+rainy-day      n=89   block=89   IDENTICAL  max 0 LSB  1 decodes  7957 ms vs batch 7700 ms, prefix stream 33607 ms
+carried stream: largest difference from the batch decode at blocks 1, 4 and 12: 505 LSB at 16 bits
+
+## 2. The tiny model's codes, 64 frames per text (tests/tiny_model.rs, the #613 case list), with a control
+# The control is the prefix stream that ships today, run with no hold (hold 0). It shows the same reduction-length
+# effect on the same codes, mostly with the same maximum: so the size of the difference is the decoder's attention
+# reducing over another key length, not the carried state.
+greeting       64 frames, Prefix every=1 hold=0; DIFFERS (max 1688 LSB at 16 bits)
+greeting       64 frames, Prefix every=4 hold=0; DIFFERS (max 1688 LSB at 16 bits)
+greeting       64 frames, Prefix every=12 hold=0; DIFFERS (max 1015 LSB at 16 bits)
+greeting       64 frames, Carried every=1 hold=0; DIFFERS (max 396 LSB at 16 bits)
+greeting       64 frames, Carried every=4 hold=0; DIFFERS (max 1688 LSB at 16 bits)
+greeting       64 frames, Carried every=12 hold=0; DIFFERS (max 1688 LSB at 16 bits)
+park           64 frames, Prefix every=1 hold=0; DIFFERS (max 6375 LSB at 16 bits)
+park           64 frames, Prefix every=4 hold=0; DIFFERS (max 6375 LSB at 16 bits)
+park           64 frames, Prefix every=12 hold=0; DIFFERS (max 6375 LSB at 16 bits)
+park           64 frames, Carried every=1 hold=0; DIFFERS (max 6375 LSB at 16 bits)
+park           64 frames, Carried every=4 hold=0; DIFFERS (max 6375 LSB at 16 bits)
+park           64 frames, Carried every=12 hold=0; DIFFERS (max 6375 LSB at 16 bits)
+cafe           64 frames, Prefix every=1 hold=0; DIFFERS (max 924 LSB at 16 bits)
+cafe           64 frames, Prefix every=4 hold=0; DIFFERS (max 924 LSB at 16 bits)
+cafe           64 frames, Prefix every=12 hold=0; DIFFERS (max 924 LSB at 16 bits)
+cafe           64 frames, Carried every=1 hold=0; DIFFERS (max 924 LSB at 16 bits)
+cafe           64 frames, Carried every=4 hold=0; DIFFERS (max 924 LSB at 16 bits)
+cafe           64 frames, Carried every=12 hold=0; DIFFERS (max 924 LSB at 16 bits)
+dinner         64 frames, Prefix every=1 hold=0; DIFFERS (max 169 LSB at 16 bits)
+dinner         64 frames, Prefix every=4 hold=0; IDENTICAL (max 0 LSB at 16 bits)
+dinner         64 frames, Prefix every=12 hold=0; IDENTICAL (max 0 LSB at 16 bits)
+dinner         64 frames, Carried every=1 hold=0; DIFFERS (max 2003 LSB at 16 bits)
+dinner         64 frames, Carried every=4 hold=0; IDENTICAL (max 0 LSB at 16 bits)
+dinner         64 frames, Carried every=12 hold=0; IDENTICAL (max 0 LSB at 16 bits)
+beach          64 frames, Prefix every=1 hold=0; DIFFERS (max 497 LSB at 16 bits)
+beach          64 frames, Prefix every=4 hold=0; DIFFERS (max 497 LSB at 16 bits)
+beach          64 frames, Prefix every=12 hold=0; DIFFERS (max 100 LSB at 16 bits)
+beach          64 frames, Carried every=1 hold=0; DIFFERS (max 954 LSB at 16 bits)
+beach          64 frames, Carried every=4 hold=0; DIFFERS (max 954 LSB at 16 bits)
+beach          64 frames, Carried every=12 hold=0; DIFFERS (max 267 LSB at 16 bits)
+first-meeting  64 frames, Prefix every=1 hold=0; DIFFERS (max 841 LSB at 16 bits)
+first-meeting  64 frames, Prefix every=4 hold=0; DIFFERS (max 233 LSB at 16 bits)
+first-meeting  64 frames, Prefix every=12 hold=0; DIFFERS (max 233 LSB at 16 bits)
+first-meeting  64 frames, Carried every=1 hold=0; DIFFERS (max 1412 LSB at 16 bits)
+first-meeting  64 frames, Carried every=4 hold=0; DIFFERS (max 950 LSB at 16 bits)
+first-meeting  64 frames, Carried every=12 hold=0; DIFFERS (max 1471 LSB at 16 bits)
+rainy-day      64 frames, Prefix every=1 hold=0; DIFFERS (max 1239 LSB at 16 bits)
+rainy-day      64 frames, Prefix every=4 hold=0; DIFFERS (max 416 LSB at 16 bits)
+rainy-day      64 frames, Prefix every=12 hold=0; DIFFERS (max 348 LSB at 16 bits)
+rainy-day      64 frames, Carried every=1 hold=0; DIFFERS (max 327 LSB at 16 bits)
+rainy-day      64 frames, Carried every=4 hold=0; DIFFERS (max 1239 LSB at 16 bits)
+rainy-day      64 frames, Carried every=12 hold=0; DIFFERS (max 1239 LSB at 16 bits)
+bus            64 frames, Prefix every=1 hold=0; DIFFERS (max 330 LSB at 16 bits)
+bus            64 frames, Prefix every=4 hold=0; DIFFERS (max 330 LSB at 16 bits)
+bus            64 frames, Prefix every=12 hold=0; DIFFERS (max 330 LSB at 16 bits)
+bus            64 frames, Carried every=1 hold=0; DIFFERS (max 330 LSB at 16 bits)
+bus            64 frames, Carried every=4 hold=0; DIFFERS (max 330 LSB at 16 bits)
+bus            64 frames, Carried every=12 hold=0; DIFFERS (max 330 LSB at 16 bits)
+# The planted resets on the same codes (Context::CarriedReset, every 12): 29794, 23577, 27653, 30740, 21991, 19510,
+# 17287, 25394 LSB (greeting, park, cafe, dinner, beach, first-meeting, rainy-day, bus). NewFramesOnly: 16584 and up.

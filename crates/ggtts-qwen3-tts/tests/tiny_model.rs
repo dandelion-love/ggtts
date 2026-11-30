@@ -873,14 +873,36 @@ mod speculative {
             })
             .sum();
         let df = bins.len().saturating_sub(1);
-        (chi_square_tail(stat, df as f64), df)
+        (chi_square_tail(stat, df as f64).min(mode_share(a, b, i)), df)
     }
 
-    /// A per-position histogram of an arm, smoothed by one count per code so every code has some mass.
+    /// The two-sided two-proportion test of how often position `i` takes the first arm's most common code: the
+    /// statistic a verifier that over- or under-draws one code moves most, which the omnibus test spreads over every
+    /// bin.
+    fn mode_share(a: &Arm, b: &Arm, i: usize) -> f64 {
+        let mut counts = std::collections::HashMap::new();
+        a.iter().for_each(|(c, _)| *counts.entry(c[i]).or_insert(0usize) += 1);
+        let Some((&mode, _)) = counts.iter().max_by_key(|(code, n)| (**n, -(**code as i64))) else {
+            return 1.0;
+        };
+        let share = |x: &Arm| x.iter().filter(|(c, _)| c[i] == mode).count() as f64;
+        let (na, nb) = (a.len() as f64, b.len() as f64);
+        let (pa, pb) = (share(a) / na, share(b) / nb);
+        let pooled = (share(a) + share(b)) / (na + nb);
+        let se = (pooled * (1.0 - pooled) * (1.0 / na + 1.0 / nb)).sqrt();
+        if se == 0.0 {
+            return 1.0;
+        }
+        erfc((pa - pb).abs() / se / std::f64::consts::SQRT_2)
+    }
+
+    /// A per-position histogram of an arm, smoothed by a hundredth of a count per code so every code has some mass
+    /// while `q` stays close to the histogram (one count per code would put most of the mass on the uniform part over
+    /// 2,048 codes and 1,200 draws, and no drafter built from it would be sharp).
     pub fn smoothed(a: &Arm, vocab: usize) -> Vec<Vec<f32>> {
         (0..15)
             .map(|i| {
-                let mut h = vec![1f32; vocab];
+                let mut h = vec![0.01f32; vocab];
                 a.iter().for_each(|(c, _)| h[c[i] as usize] += 1.0);
                 let sum: f32 = h.iter().sum();
                 h.iter().map(|x| x / sum).collect()
@@ -965,9 +987,9 @@ fn speculative_experiment(
 ///
 /// * **K = 1 is the default bit for bit**: every trial's 15 codes, and the shared stream's position after them.
 /// * **Exactness at K = 4**, with a uniform drafter (mostly rejected: the residual draw), an empirical one (mostly
-///   accepted) and two sharp ones whose `q` is clearly not `p` (mode-heavy and mode-light): per position, the
-///   two-sample chi-square homogeneity test against the default over `TRIALS` draws each, bins pooled below 10, has p
-///   at least `P_MIN`.
+///   accepted) and two sharp ones whose `q` is clearly not `p` (mode-heavy and mode-light): per position, both the
+///   two-sample chi-square homogeneity test against the default (bins pooled below 10) and the two-proportion test of
+///   the default's most common code have p at least `P_MIN`, over `TRIALS` draws each.
 /// * **Three wrong verifiers fail it**: accepting every draft (uniform drafter), redrawing a rejection from `p`
 ///   instead of `max(0, p - q)` (M1, mode-heavy drafter), and accepting with `p(d)` while ignoring `q` (M2, mode-light
 ///   drafter). The uniform and smoothed drafters alone cannot see M1 or M2, since their residual is close to `p`.

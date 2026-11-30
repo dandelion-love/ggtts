@@ -11,8 +11,13 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v0.1.0-rc.17 (2026-11-30)
+
 ### Added
 
+- **The Qwen3-TTS step graphs are replayed, and CUDA graphs are on:** about 2.5x per CUDA frame, with identical output (#635).
+- **The codec decoder can stream with carried state**, decoding each frame once: 4.5x less decoder work. It is opt-in; the prefix decoder stays the default (#597).
+- **Speculative codebooks, an off-by-default load option on every front end.** The code predictor verifies drafted codebooks in one pass by rejection sampling. It is exact, but not faster on desktop CPU (#594, #627, #628).
 - **Every release carries the Android files and the Flutter apps, built by the release workflow.** A tag now attaches the Android command line, AAR and native demo APK, the Flutter app for Android (arm64-v8a and x86_64) and for Windows (x64, zipped), each attested like the other archives. Until now the Android files were built locally and attached by hand, and the Flutter apps were not released. The release refuses to publish if any of them is missing.
 
 ## v0.1.0-rc.16 (2026-11-30)

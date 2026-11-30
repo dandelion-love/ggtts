@@ -68,6 +68,7 @@ else
     {
         printf '%s\n\n' "$section"
         printf '%s\n' "---" ""
+        if [ -n "${APP_TESTS_SKIPPED_NOTE:-}" ]; then printf '%s\n\n' "$APP_TESTS_SKIPPED_NOTE"; fi
         printf 'Built from %s. Each archive is named with the ggml commit it is pinned to and carries BUILDINFO.json. Verify one with: gh attestation verify <file> -R %s\n' \
             "$GITHUB_SHA" "$GITHUB_REPOSITORY"
     } > "$notes"

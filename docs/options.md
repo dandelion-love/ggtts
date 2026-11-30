@@ -168,7 +168,8 @@ The second is `render.stream_unit` ([#626](https://github.com/dandelion-love/ggt
 default `chunk` (exact), phase render, flag `--stream-unit`, document key `render.stream_unit`. `chunk` hands the
 output each kept chunk, judged and trimmed, as every render always has. `frame` (qwen3-tts only, class unmeasured)
 hands it the plan's first chunk as its frames are decoded by the carried-state frame decoder, in blocks of about a
-second, so first audio no longer waits for the whole first chunk; that chunk is drawn once and not trimmed, and later
+second, so on a raw stream first audio no longer waits for the whole first chunk (a levelled stream writes first
+when its hold is full, by default 5 s of audio, so there `frame` gains only when the hold is short); that chunk is drawn once and not trimmed, and later
 chunks stream by chunk (contract C6's frame clause in [render-pipeline.md](render-pipeline.md)). Each front end:
 
 * `ggtts-render` (`--story` and `--text`): carried, by flag or document;

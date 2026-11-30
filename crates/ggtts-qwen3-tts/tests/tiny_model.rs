@@ -13,6 +13,9 @@
 //! * frame-level streaming (#613, contract C8): the tiny model's codes streamed through the default frame decoder
 //!   (`IncrementalDecoder`, `DEFAULT_EVERY` and `DEFAULT_HOLD`) are the batch decode's samples bit for bit; the
 //!   planted `Context::NewFramesOnly`, which drops the left context at every seam, turns the check red.
+//! * the shared stream's draw order (#612, contract C5): every draw is recorded with its frame, codebook and
+//!   subsequence, and must come per frame as codebook 0 then 1 to 15 on consecutive subsequences. The stream starting
+//!   late, an observer that draws and a predictor that draws twice each turn it red. It holds no recorded values.
 //!
 //! Both files are checked against `fixtures/tiny/SOURCE` by sha256 first: a different file fails, never passes.
 //! `scripts/tiny_fixture.sh` fetches the published files, cuts the fixture and prints the two variables:
@@ -285,6 +288,111 @@ fn a_quiet_hook_changes_no_token_and_a_drawing_hook_is_red_on_the_tiny_model() {
         }
     }
     assert!(failures.is_empty(), "the no-change check failed on {failures:?}");
+}
+
+// ── the shared stream's draw order (#612, contract C5) ──
+
+/// The first draw out of C5's order, or `None`. Per frame: codebook 0, then codebooks 1 to 15, one draw each, the
+/// draws on consecutive subsequences of the stream from 0. Only the last frame may end after codebook 0 (the draw
+/// that sampled its stop). It holds no recorded token or value, so it holds on any CPU.
+#[cfg(feature = "plant")]
+fn first_out_of_order(draws: &[ggtts_qwen3_tts::talker::draws::Draw]) -> Option<String> {
+    for (i, d) in draws.iter().enumerate() {
+        if d.subseq != i as i64 {
+            return Some(format!(
+                "draw {i} (frame {}, codebook {}) at subsequence {}, where {i} was due",
+                d.frame, d.codebook, d.subseq
+            ));
+        }
+        let due = match i.checked_sub(1).map(|p| draws[p]) {
+            None => (0, 0),
+            Some(p) if p.codebook == 15 => (p.frame + 1, 0),
+            Some(p) => (p.frame, p.codebook + 1),
+        };
+        if (d.frame, d.codebook) != due {
+            return Some(format!(
+                "draw {i} at subsequence {} was frame {}, codebook {}, where frame {}, codebook {} was due",
+                d.subseq, d.frame, d.codebook, due.0, due.1
+            ));
+        }
+    }
+    match draws.last() {
+        Some(l) if l.codebook != 0 && l.codebook != 15 => Some(format!(
+            "the last frame ({}) stopped after codebook {}",
+            l.frame, l.codebook
+        )),
+        _ => None,
+    }
+}
+
+/// #612: on a real graph, the talker's and the code predictor's draws from their shared stream come in C5's order for
+/// every fixture text, with and without a quiet frame hook, and three plants that move a draw are each red, naming the
+/// text and the first draw out of order: the stream starting one draw late (`SamplerOffByOne`), an observer that draws
+/// (`FrameHookDraw`), and a code predictor that draws twice for one codebook.
+#[test]
+#[cfg(feature = "plant")]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn the_shared_stream_draws_in_c5_order_and_three_plants_are_red_on_the_tiny_model() {
+    use components::CountedPredictor;
+    use ggtts_qwen3_tts::talker::{draws, GraphCodePredictor};
+
+    const CAP: i32 = 120;
+    let path = talker_path();
+    let record = |talker: &mut Talker, text: &str, hook: bool| -> Vec<draws::Draw> {
+        let mut quiet = |_: &[i32]| {};
+        draws::start();
+        talker
+            .generate_streamed(
+                text,
+                None,
+                "hk_cantonese_speaker",
+                language_id("zh").unwrap(),
+                SEED,
+                CAP,
+                Sampling::default(),
+                None,
+                if hook { Some(&mut quiet) } else { None },
+            )
+            .unwrap();
+        draws::take()
+    };
+    let mut talker = Talker::load(&path, 4).unwrap();
+    let mut late = Talker::load_planted(&path, 4, Default::default(), Plant::SamplerOffByOne).unwrap();
+    let mut observer = Talker::load_planted(&path, 4, Default::default(), Plant::FrameHookDraw).unwrap();
+    let mut failures = Vec::new();
+    for (name, text) in texts() {
+        for hook in [false, true] {
+            let d = record(&mut talker, &text, hook);
+            let frames = d.last().map_or(0, |l| l.frame + 1);
+            let verdict = first_out_of_order(&d);
+            println!(
+                "{name:<14} hook {hook:<5}: {} draws over {frames} frames: {}",
+                d.len(),
+                verdict.as_deref().unwrap_or("in C5 order")
+            );
+            // At least one whole frame and the next codebook 0, so the order was exercised and not vacuous.
+            if verdict.is_some() || d.len() < 17 {
+                failures.push(format!("{name}, hook {hook}: {verdict:?}, {} draws", d.len()));
+            }
+        }
+        talker.set_code_predictor(Box::new(CountedPredictor {
+            calls: std::rc::Rc::new(std::cell::Cell::new(0)),
+            extra_draw: true,
+        }));
+        let twice = record(&mut talker, &text, false);
+        talker.set_code_predictor(Box::new(GraphCodePredictor));
+        for (plant, d) in [
+            ("SamplerOffByOne", record(&mut late, &text, false)),
+            ("FrameHookDraw", record(&mut observer, &text, true)),
+            ("a predictor drawing twice", twice),
+        ] {
+            match first_out_of_order(&d) {
+                Some(why) => println!("{name:<14} plant {plant}: red, first out of order: {why}"),
+                None => failures.push(format!("{name}: plant {plant} NOT SEEN")),
+            }
+        }
+    }
+    assert!(failures.is_empty(), "the draw-order check failed: {failures:?}");
 }
 
 // ── the frame-level interfaces (#608) ──

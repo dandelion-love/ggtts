@@ -190,6 +190,76 @@ pub use planted::Plant;
 #[cfg(not(feature = "plant"))]
 use planted::Plant;
 
+/// Test-only (`plant`): a record of every draw from the shared [`Philox`] stream, each with the frame and codebook it
+/// was drawn for and its subsequence (#612). The talker marks codebook 0 of each frame and the default code predictor
+/// marks codebooks 1 to 15; a draw from anywhere else keeps the last mark, so it shows up as a second draw for that
+/// codebook. Recording is per thread and off until [`draws::start`].
+#[cfg(feature = "plant")]
+pub mod draws {
+    use std::cell::RefCell;
+
+    /// One draw: the frame and codebook last marked, and the subsequence the stream drew at.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Draw {
+        pub frame: u32,
+        pub codebook: u32,
+        pub subseq: i64,
+    }
+
+    struct Log {
+        frame: u32,
+        codebook: u32,
+        draws: Vec<Draw>,
+    }
+
+    thread_local! {
+        static LOG: RefCell<Option<Log>> = const { RefCell::new(None) };
+    }
+
+    /// Starts recording on this thread, dropping anything recorded before.
+    pub fn start() {
+        LOG.with(|l| {
+            *l.borrow_mut() = Some(Log {
+                frame: 0,
+                codebook: 0,
+                draws: Vec::new(),
+            })
+        });
+    }
+
+    /// Stops recording and returns the draws, in the order they were drawn.
+    pub fn take() -> Vec<Draw> {
+        LOG.with(|l| l.borrow_mut().take().map(|log| log.draws).unwrap_or_default())
+    }
+
+    /// The next draws are codebook 0 of `frame`.
+    pub(crate) fn frame(frame: u32) {
+        LOG.with(|l| {
+            if let Some(log) = l.borrow_mut().as_mut() {
+                (log.frame, log.codebook) = (frame, 0);
+            }
+        });
+    }
+
+    /// The next draws are `codebook` of the frame last marked.
+    pub(crate) fn codebook(codebook: u32) {
+        LOG.with(|l| {
+            if let Some(log) = l.borrow_mut().as_mut() {
+                log.codebook = codebook;
+            }
+        });
+    }
+
+    pub(crate) fn drew(subseq: i64) {
+        LOG.with(|l| {
+            if let Some(log) = l.borrow_mut().as_mut() {
+                let (frame, codebook) = (log.frame, log.codebook);
+                log.draws.push(Draw { frame, codebook, subseq });
+            }
+        });
+    }
+}
+
 mod planted {
     /// A deliberate defect, for showing that the token identity check can fail. Public only with the `plant`
     /// feature, which exists for the identity tests: a build without it cannot plant one.
@@ -1344,6 +1414,8 @@ impl Talker {
             let next = if sampling.temperature <= 0.0 {
                 argmax(&logits)
             } else {
+                #[cfg(feature = "plant")]
+                draws::frame(frame as u32);
                 sample_top_k_p(&mut logits, sampling, &mut rng)
             };
             if let Some((_, f)) = on_step.as_mut() {
@@ -2302,6 +2374,8 @@ impl TalkerModel {
             )?
         };
         self.cp_prefill_ns = Some(prefill_watch.ns());
+        #[cfg(feature = "plant")]
+        draws::codebook(1);
         out[0] = sample_top_k_p(&mut logits, sampling.subtalker(), rng);
 
         for step in 1..out.len() {
@@ -2346,6 +2420,8 @@ impl TalkerModel {
                     },
                 )?
             };
+            #[cfg(feature = "plant")]
+            draws::codebook(step as u32 + 1);
             out[step] = sample_top_k_p(&mut logits, sampling.subtalker(), rng);
         }
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
@@ -2465,6 +2541,8 @@ impl Philox {
 
     /// `transformer_philox_uniform(seed, subseq)`, then advances.
     pub fn next_uniform(&mut self) -> f32 {
+        #[cfg(feature = "plant")]
+        draws::drew(self.subseq);
         let s = self.subseq as u64;
         self.subseq += 1;
         let mut c = [0u32, 0, s as u32, (s >> 32) as u32];

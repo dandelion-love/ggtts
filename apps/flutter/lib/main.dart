@@ -359,6 +359,7 @@ class _ReadPageState extends State<ReadPage> {
   bool _controlPending = false;
   bool _busy = false;
   bool _preparing = false;
+  bool _allowModelDownload = true;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
   String _status = 'Prepare the model to get started.';
@@ -1203,22 +1204,28 @@ class _ReadPageState extends State<ReadPage> {
                 key: const Key('model_state'),
               ),
               const SizedBox(height: 8),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Allow downloads if needed'),
+                subtitle: const Text(
+                  'Turn off to use selected or cached files only.',
+                ),
+                value: _allowModelDownload,
+                onChanged: _busy
+                    ? null
+                    : (value) =>
+                          setState(() => _allowModelDownload = value ?? false),
+              ),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
                   FilledButton(
-                    onPressed: _busy ? null : _prepare,
+                    onPressed: _busy
+                        ? null
+                        : () => _prepare(offline: !_allowModelDownload),
                     child: Text(
-                      _caps == null
-                          ? 'Prepare model (download if needed)'
-                          : 'Prepare model again (download if needed)',
-                    ),
-                  ),
-                  OutlinedButton(
-                    onPressed: _busy ? null : () => _prepare(offline: true),
-                    child: const Text(
-                      'Prepare offline (selected or cached files)',
+                      _caps == null ? 'Prepare model' : 'Prepare model again',
                     ),
                   ),
                   if (_preparing)

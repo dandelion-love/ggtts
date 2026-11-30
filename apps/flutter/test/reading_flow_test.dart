@@ -36,7 +36,7 @@ bool _speakEnabled(WidgetTester tester) =>
     null;
 
 Future<void> _prepare(WidgetTester tester) async {
-  final button = find.text('Prepare model (download if needed)');
+  final button = find.text('Prepare model');
   await tester.ensureVisible(button);
   await tester.tap(button);
   await tester.pumpAndSettle();

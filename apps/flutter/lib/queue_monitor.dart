@@ -25,6 +25,7 @@ class QueuePoller {
     int sequence,
     Duration elapsed,
     Duration queryTime,
+    int observedAtUs,
     QueueObservation observation,
   )
   emit;
@@ -42,6 +43,7 @@ class QueuePoller {
     _started = true;
     _clock.start();
     _timer = Timer.periodic(interval, (_) {
+      final observedAtUs = Timeline.now;
       final query = Stopwatch()..start();
       QueueObservation result;
       try {
@@ -50,7 +52,7 @@ class QueuePoller {
         result = const QueueObservation.state(QueueObservationState.error);
       }
       query.stop();
-      emit(++_sequence, _clock.elapsed, query.elapsed, result);
+      emit(++_sequence, _clock.elapsed, query.elapsed, observedAtUs, result);
       if (_sequence >= maxSamples) stop();
     });
   }
@@ -67,14 +69,17 @@ class QueuePoller {
 
 /// Observes an existing session by ID; never reserves, mutates or releases it.
 /// A caller must stop or kill this isolate when its read ends.
-void queueMonitorWorker(Map<String, Object?> request) {
+void queueMonitorWorker(
+  Map<String, Object?> request, {
+  PlaybackSession Function(int)? attach,
+}) {
   final port = request['port'] as SendPort;
   final readId = request['readId'] as int;
   final rate = request['rate'] as int?;
   final commands = ReceivePort();
   port.send({'monitorPort': commands.sendPort, 'readId': readId});
   try {
-    final audio = PlaybackSession.attach(request['audio'] as int);
+    final audio = (attach ?? PlaybackSession.attach)(request['audio'] as int);
     final poller = QueuePoller(
       onFinished: () {
         port.send({'readId': readId, 'monitorEnded': true});
@@ -86,12 +91,12 @@ void queueMonitorWorker(Map<String, Object?> request) {
         sampleRate: rate,
         supportsQueue: !audio.usesPresentationTracking,
       ),
-      emit: (sequence, elapsed, queryTime, observation) {
+      emit: (sequence, elapsed, queryTime, observedAtUs, observation) {
         port.send({
           'readId': readId,
           'sequence': sequence,
           'elapsedUs': elapsed.inMicroseconds,
-          'observedAtUs': Timeline.now,
+          'observedAtUs': observedAtUs,
           'queryUs': queryTime.inMicroseconds,
           'state': observation.state.name,
           'frames': observation.queuedFrames,
@@ -111,6 +116,7 @@ void queueMonitorWorker(Map<String, Object?> request) {
       'state': QueueObservationState.error.name,
       'observedAtUs': Timeline.now,
     });
+    port.send({'readId': readId, 'monitorEnded': true});
     commands.close();
   }
 }

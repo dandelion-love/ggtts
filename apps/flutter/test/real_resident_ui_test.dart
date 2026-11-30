@@ -1,0 +1,180 @@
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/shared_engine_session.dart';
+
+import 'real_shared_engine_session_test.dart' show SilentReadPlayback;
+import 'shared_engine_session_test.dart' show CountingApi;
+
+class VoiceGuardApi extends CountingApi {
+  VoiceGuardApi() : super(GgttsModelApi(Ggtts(openGgtts())));
+  @override
+  int load(
+    Map<String, Object?> doc,
+    void Function(String) notice,
+    int? token, {
+    required bool withProgress,
+  }) {
+    final speaker = (doc['load'] as Map)['speaker'];
+    if (loads >= 2 || (loads == 1 && (speaker is! String || speaker.isEmpty))) {
+      throw StateError('unexpected model reload');
+    }
+    debugPrint('resident-ui-smoke: model load ${loads + 1}');
+    return super.load(doc, notice, token, withProgress: withProgress);
+  }
+
+  @override
+  void render(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm) onPiece,
+    int? token,
+  ) {
+    final expectedLoads = renders < 2 ? 1 : 2;
+    if (loads != expectedLoads) {
+      throw StateError('wrong model load count for voice');
+    }
+    super.render(handle, text, options, onPiece, token);
+  }
+}
+
+void _silentResident(SendPort startup) => residentEngineWorker(
+  startup,
+  makeApi: VoiceGuardApi.new,
+  attachAudio: (_) => SilentReadPlayback(),
+);
+
+void _silentControl(SendPort startup) {
+  final cancellation = CancellationApi(openGgtts());
+  final token = cancellation.create();
+  final commands = ReceivePort();
+  startup.send({'port': commands.sendPort, 'audio': 0, 'token': token});
+  commands.listen((dynamic raw) {
+    final command = raw as Map;
+    final reply = command['reply'] as SendPort;
+    if (command['op'] == 'stop') cancellation.signal(token);
+    if (command['op'] == 'close') {
+      cancellation.free(token);
+      reply.send(null);
+      commands.close();
+      return;
+    }
+    reply.send(null);
+  });
+}
+
+void main() {
+  final env = Platform.environment;
+  final enabled =
+      env['GGTTS_REAL_SESSION'] == '1' &&
+      env['GGTTS_LIB'] != null &&
+      env['GGTTS_CACHE_DIR'] != null;
+  testWidgets(
+    'offline UI prepare and two reads share one real model load',
+    (tester) async {
+      final directory = Directory.systemTemp.createTempSync(
+        'ggtts-resident-ui-',
+      );
+      Future<void> waitText(String value) async {
+        for (var i = 0; i < 150; i++) {
+          await tester.pump();
+          if (find.text(value).evaluate().isNotEmpty) return;
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+        }
+        fail('Timed out waiting for $value');
+      }
+
+      Future<void> waitDiscardEnabled() async {
+        for (var i = 0; i < 150; i++) {
+          final button = find.widgetWithText(TextButton, 'Discard read');
+          if (button.evaluate().isNotEmpty &&
+              tester.widget<TextButton>(button).onPressed != null) {
+            return;
+          }
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pump();
+        }
+        fail('Discard read did not become enabled');
+      }
+
+      Future<void> tap(String value) async {
+        final target = find.text(value);
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pump();
+      }
+
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReadPage(
+              residentEntry: _silentResident,
+              controlEntry: _silentControl,
+              readDirectory: () async => directory,
+              loadSettings: () async => {
+                'load': {
+                  'cache_dir': env['GGTTS_CACHE_DIR'],
+                  'threads': 2,
+                  'max_frames': 120,
+                },
+              },
+            ),
+          ),
+        );
+        await tester.ensureVisible(find.byKey(const Key('text')));
+        await tester.enterText(find.byKey(const Key('text')), '你好。');
+        await tap('Allow downloads if needed');
+        final prepareClock = Stopwatch()..start();
+        await tap('Prepare model');
+        await waitText('Model ready.');
+        debugPrint(
+          'resident-ui-smoke: offline prepare_ms=${prepareClock.elapsedMilliseconds}',
+        );
+        for (var i = 0; i < 2; i++) {
+          final readClock = Stopwatch()..start();
+          await tap('Speak');
+          await waitText('Audio submitted. Save the read or discard it.');
+          debugPrint(
+            'resident-ui-smoke: read=${i + 1} elapsed_ms=${readClock.elapsedMilliseconds} includes silent fake playback drain',
+          );
+          await waitDiscardEnabled();
+          await tap('Discard read');
+          await waitText('Read discarded.');
+        }
+        await tap('Model default');
+        await tester.pumpAndSettle();
+        final namedVoice = tester
+            .widgetList<DropdownMenuItem<String>>(
+              find.byType(DropdownMenuItem<String>),
+            )
+            .map((item) => item.value)
+            .whereType<String>()
+            .firstWhere((value) => value.isNotEmpty);
+        await tester.tap(find.text(namedVoice).last);
+        await tester.pump();
+        await tap('Speak');
+        await waitText('Audio submitted. Save the read or discard it.');
+        await waitDiscardEnabled();
+        await tap('Discard read');
+        await waitText('Read discarded.');
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+      } finally {
+        directory.deleteSync(recursive: true);
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 5)),
+    skip: !enabled,
+  );
+}

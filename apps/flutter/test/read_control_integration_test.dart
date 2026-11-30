@@ -56,6 +56,11 @@ void main() {
     await harness.waitFor('worker');
     harness.worker!.send('done');
     await harness.waitFor('close');
+    await harness.waitText('Finishing read...');
+    expect(
+      find.text('Audio submitted. Save the read or discard it.'),
+      findsNothing,
+    );
     expect(find.text('Stop'), findsNothing);
     harness.control!.send({'releaseClose': true});
     await harness.waitText('Audio submitted. Save the read or discard it.');

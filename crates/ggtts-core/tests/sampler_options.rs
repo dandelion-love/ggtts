@@ -182,6 +182,12 @@ fn speculative_codebooks_are_a_recorded_variant_and_never_run_with_a_greedy_sub_
         assert!(r.message.contains("greedy decoding of the sub-talker"), "{}", r.message);
     }
     check(&flags(&["--subtalker-speculate", "4"]), &qwen).unwrap();
+    // Measured on CPU only: K above 1 on CUDA is refused by its key until a CUDA run is recorded; off is not.
+    let r = check(&flags(&["--subtalker-speculate", "4", "--device", "cuda"]), &qwen).unwrap_err();
+    assert_eq!(r.key, "load.subtalker_speculate");
+    assert!(r.message.contains("measured on CPU only"), "{}", r.message);
+    check(&flags(&["--subtalker-speculate", "1", "--device", "cuda"]), &qwen).unwrap();
+    check(&flags(&["--subtalker-speculate", "4", "--device", "cpu"]), &qwen).unwrap();
 }
 
 #[test]

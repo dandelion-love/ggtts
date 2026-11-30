@@ -370,7 +370,7 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--subtalker-speculate"],
         variants: Some(crate::variants::SPECULATE),
-        help: "Qwen3-TTS only: speculative codebooks (#628). The code predictor drafts the next codebooks with the later \
+        help: "Qwen3-TTS only, CPU only until a CUDA run is recorded: speculative codebooks (#628). The code predictor drafts the next codebooks with the later \
                depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes \
                come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed \
                gives different codes from the same distribution (identity class distribution).",
@@ -1541,6 +1541,18 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
             "load.repetition_penalty",
             format!("{p} refused: it must be above 0, since the sampler divides by it"),
         ));
+    }
+    // Speculative codebooks are measured on CPU only (#628): refused on CUDA until a CUDA run is recorded.
+    if let Some(k) = l.subtalker_speculate.as_deref().filter(|k| *k != "1") {
+        if l.device.as_deref() == Some("cuda") {
+            return Some(Refusal::new(
+                "load.subtalker_speculate",
+                format!(
+                    "{k} refused on cuda: speculative codebooks are measured on CPU only, so the {family} engine \
+                     runs them only with --device cpu until a CUDA run is recorded"
+                ),
+            ));
+        }
     }
     None
 }

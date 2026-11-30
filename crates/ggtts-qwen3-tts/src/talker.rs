@@ -549,6 +549,16 @@ struct CpReplay {
     graphs: Vec<ReplayGraph>,
 }
 
+/// The talker step graph built for one padded KV length over one KV cache (#635). Its inputs are, in order, the
+/// frame's codes, the text overlay, the positions, the M-RoPE positions (null when the model has none) and the mask;
+/// `hidden` is its second output.
+struct TalkerReplay {
+    n_kv_pad: i64,
+    cache_key: usize,
+    graph: ReplayGraph,
+    hidden: T,
+}
+
 /// The loaded talker, code predictor and text tokenizer: the weights, caches and execution context the frame-level
 /// components run on.
 pub struct TalkerModel {
@@ -575,6 +585,10 @@ pub struct TalkerModel {
     cp_replay: Option<CpReplay>,
     /// Why the predictor is not replayed, once that was decided (`GGTTS_CP_REPLAY=0`, or an unsupported node).
     cp_replay_off: Option<String>,
+    /// The talker step graph for the current padded KV length and cache, replayed while both hold (#635).
+    talker_replay: Option<TalkerReplay>,
+    /// Why the talker step is not replayed (`GGTTS_TALKER_REPLAY=0`, or an unsupported node).
+    talker_replay_off: Option<String>,
     cpu: Cpu,
     meta: Meta,
     cp_meta: Meta,
@@ -987,6 +1001,8 @@ impl Talker {
             cp_output_norm,
             cp_replay: None,
             cp_replay_off: None,
+            talker_replay: None,
+            talker_replay_off: None,
             cpu: Cpu::on(device, threads, MAX_NODES)?,
             meta: Meta::new(MAX_NODES),
             cp_meta: Meta::new(CODE_PRED_MAX_NODES),
@@ -1321,6 +1337,8 @@ impl Talker {
             .as_ref()
             .is_some_and(|k| k.n_ctx >= required && k.n_ctx <= (required * 2).max(512));
         if !reuse {
+            // A replayed talker step points into the cache it was built over (#635).
+            self.talker_replay = None;
             self.cache = None;
             self.cache = Some(self.new_cache(
                 g::GGML_TYPE_F16,
@@ -2123,6 +2141,11 @@ impl TalkerModel {
         if n_past + 1 > self.cache.as_ref().unwrap().n_ctx {
             return Err(err("context length exceeded"));
         }
+        if steer.is_empty() && layer_indices.is_empty() {
+            if let Some(out) = self.talker_step_replayed(codes, overlay, n_past, n_kv_pad)? {
+                return Ok(out);
+            }
+        }
         // SAFETY: as in talker_prefill.
         unsafe {
             let ctx = self.meta.context();
@@ -2516,6 +2539,147 @@ impl TalkerModel {
             graphs.push(rg);
         }
         Ok(CpReplay { graphs })
+    }
+
+    /// The talker step on a replayed graph (#635): `Ok(None)` when it is not replayed, and the per-step path runs.
+    /// The graph is the one `talker_step` builds with no steering and no captured layers, built once per padded KV
+    /// length and KV cache, and rebuilt when either changes (a longer chunk, or a cache reallocated for it).
+    fn talker_step_replayed(
+        &mut self,
+        codes: &[i32],
+        overlay: &[f32],
+        n_past: i64,
+        n_kv_pad: i64,
+    ) -> Result<Option<TalkerOutput>, EngineError> {
+        if self.talker_replay_off.is_some() {
+            return Ok(None);
+        }
+        if std::env::var("GGTTS_TALKER_REPLAY").is_ok_and(|v| v == "0") {
+            self.talker_replay_off = Some("GGTTS_TALKER_REPLAY=0".into());
+            return Ok(None);
+        }
+        let cache_key = self.cache.as_ref().map_or(0, |c| c.k[0] as usize);
+        if self
+            .talker_replay
+            .as_ref()
+            .is_none_or(|r| r.n_kv_pad != n_kv_pad || r.cache_key != cache_key)
+        {
+            self.talker_replay = None;
+            // SAFETY: builds a graph over this model's live weights and cache.
+            match unsafe { self.build_talker_replay(n_kv_pad, cache_key) } {
+                Ok(r) => self.talker_replay = Some(r),
+                Err(why) => {
+                    self.talker_replay_off = Some(why);
+                    return Ok(None);
+                }
+            }
+        }
+        let h = self.config.hidden_size as usize;
+        let vocab = self.config.codec_vocab_size as usize;
+        let backend = self.cpu.backend;
+        let r = self.talker_replay.as_ref().expect("built above");
+        let inp = &r.graph.inputs;
+        // The positions and mask as set_positions builds them, uploaded on the backend's stream.
+        let p = [n_past as i32];
+        let mrope = [n_past as i32, n_past as i32, n_past as i32, 0];
+        let zero = unsafe { g::ggml_fp32_to_fp16(0.0) };
+        let neg = unsafe { g::ggml_fp32_to_fp16(f32::NEG_INFINITY) };
+        let mut mk = vec![neg; n_kv_pad as usize];
+        let last = n_past.min(n_kv_pad - 1);
+        for x in mk.iter_mut().take(last as usize + 1) {
+            *x = zero;
+        }
+        let mut l = vec![0f32; vocab];
+        let mut hid = vec![0f32; h];
+        // SAFETY: the graph and its inputs were allocated by build_talker_replay and live as long as `r`.
+        unsafe {
+            g::ggml_backend_tensor_set_async(backend, inp[0], codes.as_ptr().cast(), 0, codes.len() * 4);
+            g::ggml_backend_tensor_set_async(backend, inp[1], overlay.as_ptr().cast(), 0, overlay.len() * 4);
+            g::ggml_backend_tensor_set_async(backend, inp[2], p.as_ptr().cast(), 0, 4);
+            if !inp[3].is_null() {
+                g::ggml_backend_tensor_set_async(backend, inp[3], mrope.as_ptr().cast(), 0, 16);
+            }
+            g::ggml_backend_tensor_set_async(backend, inp[4], mk.as_ptr().cast(), 0, mk.len() * 2);
+            self.cpu.cap_threads();
+            if g::ggml_backend_graph_compute(backend, r.graph.gf) != g::GGML_STATUS_SUCCESS {
+                return Err(err("graph compute failed"));
+            }
+            g::ggml_backend_tensor_get(r.graph.logits, l.as_mut_ptr().cast(), 0, vocab * 4);
+            g::ggml_backend_tensor_get(r.hidden, hid.as_mut_ptr().cast(), 0, h * 4);
+        }
+        Ok(Some((l, hid, Vec::new())))
+    }
+
+    unsafe fn build_talker_replay(&mut self, n_kv_pad: i64, cache_key: usize) -> Result<TalkerReplay, String> {
+        let h = self.config.hidden_size as i64;
+        let ncb = self.config.n_codebooks as i64;
+        let backend = self.cpu.backend;
+        let mut meta = Meta::new(MAX_NODES);
+        let ctx = meta.context();
+        if ctx.is_null() {
+            return Err("ggml_init failed for the talker step graph".into());
+        }
+        let gf = g::ggml_new_graph_custom(ctx, MAX_NODES, false);
+        let mut rg = ReplayGraph {
+            _meta: meta,
+            ctx,
+            gf,
+            galloc: ptr::null_mut(),
+            inputs: Vec::new(),
+            logits: ptr::null_mut(),
+        };
+        let inp_codes = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, ncb);
+        g::ggml_set_input(inp_codes);
+        let inp_overlay = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, h, 1);
+        g::ggml_set_input(inp_overlay);
+        let idx = g::ggml_view_1d(ctx, inp_codes, 1, 0);
+        let mut cur = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.codec_embd, idx), h, 1);
+        for cb in 1..ncb as usize {
+            let idx = g::ggml_view_1d(ctx, inp_codes, 1, cb * 4);
+            let e = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.cp_embd[cb - 1], idx), h, 1);
+            cur = g::ggml_add(ctx, cur, e);
+        }
+        cur = g::ggml_add(ctx, cur, inp_overlay);
+        let (pos, mrope_pos, mask) = self.talker_inputs(ctx, 1, n_kv_pad);
+        let mut layer_tensors = Vec::new();
+        let hidden = self.talker_layers(
+            ctx,
+            gf,
+            cur,
+            1,
+            n_kv_pad,
+            pos,
+            mrope_pos,
+            mask,
+            false,
+            &[],
+            &[],
+            &mut layer_tensors,
+        );
+        g::ggml_set_output(hidden);
+        rg.logits = g::ggml_mul_mat(ctx, self.codec_head, hidden);
+        g::ggml_set_output(rg.logits);
+        g::ggml_build_forward_expand(gf, rg.logits);
+        rg.inputs = vec![inp_codes, inp_overlay, pos, mrope_pos, mask];
+        for i in 0..g::ggml_graph_n_nodes(gf) {
+            let node = g::ggml_graph_node(gf, i);
+            if !g::ggml_backend_supports_op(backend, node) {
+                let op = std::ffi::CStr::from_ptr(g::ggml_op_desc(node))
+                    .to_string_lossy()
+                    .into_owned();
+                return Err(format!("the compute backend does not run {op} (talker step graph)"));
+            }
+        }
+        rg.galloc = g::ggml_gallocr_new(g::ggml_backend_get_default_buffer_type(backend));
+        if rg.galloc.is_null() || !g::ggml_gallocr_alloc_graph(rg.galloc, gf) {
+            return Err("could not allocate the talker step graph".into());
+        }
+        Ok(TalkerReplay {
+            n_kv_pad,
+            cache_key,
+            graph: rg,
+            hidden,
+        })
     }
 
     /// `predict_codes` on the replayed graphs: the same graphs, inputs, draws and cancellation points, with only the

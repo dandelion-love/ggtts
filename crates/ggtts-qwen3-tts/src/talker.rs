@@ -2531,6 +2531,8 @@ pub struct DraftContext<'a> {
     /// The code predictor's hidden state at the row that gave `out[first - 1]`'s logits (after the output norm,
     /// before the head): what the next depths' heads apply to.
     pub hidden: &'a [f32],
+    /// The sub-talker's sampler settings, which the verifier filters the predictor's own logits with.
+    pub sampling: Sampling,
 }
 
 /// Drafts the next codebooks of a frame for [`SpeculativeCodePredictor`] to verify (the drafter itself is #627).
@@ -2658,6 +2660,7 @@ impl CodePredictor for SpeculativeCodePredictor {
                     codes: &out[..s],
                     first: s,
                     hidden: &last_hidden,
+                    sampling: sub,
                 };
                 self.drafter.draft(model, ctx, k - 1, &mut private)?
             } else {

@@ -9,8 +9,11 @@
 //! * the stream has the batch decode's length;
 //! * one block of the whole utterance is the batch decode, bit for bit (no seam, so no carried state: the stream
 //!   graph's concatenated zeros are the batch graph's padding);
-//! * the planted `Context::CarriedReset`, which resets the carried state at every seam, differs from the batch
-//!   decode on every fixture, at every block size (with the `plant` feature).
+//! * the carried stream at blocks of 1, 4 and 12 is within `GOLDEN_TOLERANCE_LSB` (1,024) of the batch decode on every
+//!   fixture: tighter than the tiny model's tolerance, so a carried-state fault smaller than the tiny model's
+//!   attention noise still shows on speech;
+//! * the planted `Context::CarriedReset`, which resets the carried state at every seam, lands beyond that tolerance
+//!   on every fixture, at every block size (with the `plant` feature).
 //!
 //! Both streams are taken as a caller takes them, through `CodecDecoder::stream_in` (`stream_codes`).
 //!
@@ -121,7 +124,13 @@ fn the_carried_stream_against_the_prefix_stream_ab() {
         let audio_s = samples as f64 / rate;
         let (mut prefix, mut carried) = (Vec::new(), Vec::new());
         for _ in 0..REPEATS {
-            prefix.push(timed_stream(&mut dec, &gold.codes, DEFAULT_EVERY, DEFAULT_HOLD, Context::Prefix));
+            prefix.push(timed_stream(
+                &mut dec,
+                &gold.codes,
+                DEFAULT_EVERY,
+                DEFAULT_HOLD,
+                Context::Prefix,
+            ));
             carried.push(timed_stream(&mut dec, &gold.codes, DEFAULT_EVERY, 0, Context::Carried));
         }
         let per10 = |runs: &[(f64, f64)]| median(runs.iter().map(|r| r.0).collect()) * 10.0 / audio_s;
@@ -148,6 +157,12 @@ fn the_carried_stream_against_the_prefix_stream_ab() {
         sum_prefix / sum_carried
     );
 }
+
+/// The carried stream's tolerance against the batch decode on the 8 CPU golden fixtures (speech), at 16 bits: tighter
+/// than the tiny model's (`tests/tiny_model.rs`, 8,192), where the one-layer babble draws the attention's
+/// reduction-length effect out to 6,375 LSB. Measured here: at most 505 LSB at blocks of 1, 4 and 12, and every planted
+/// reset 7,389 LSB and up. A real carried-state fault smaller than the tiny model's tolerance would show here.
+const GOLDEN_TOLERANCE_LSB: i32 = 1024;
 
 fn max_lsb(a: &[f32], b: &[f32]) -> i32 {
     a.iter()
@@ -205,23 +220,31 @@ fn the_carried_stream_against_the_batch_decode() {
             }
             if every < n {
                 worst = worst.max(lsb);
+                if lsb > GOLDEN_TOLERANCE_LSB {
+                    failures.push(format!(
+                        "{} block={every}: {lsb} LSB from the batch decode, beyond the golden tolerance of \
+                         {GOLDEN_TOLERANCE_LSB}",
+                        gold.name
+                    ));
+                }
             }
             #[cfg(feature = "plant")]
             if every < n {
                 let (forgot, _) = stream_codes(&mut dec, &gold.codes, every, 0, Context::CarriedReset).unwrap();
                 let pdiff = first_sample_diff(&forgot, &batch);
+                let plsb = max_lsb(&forgot, &batch);
                 println!(
-                    "{:<14} n={n:<4} block={every:<4} planted forgetting: {}  max {} LSB",
+                    "{:<14} n={n:<4} block={every:<4} planted forgetting: {}  max {plsb} LSB",
                     gold.name,
                     match pdiff {
                         None => "IDENTICAL".to_string(),
                         Some(i) => format!("DIFFERS at sample {i} (frame {})", i / spf),
                     },
-                    max_lsb(&forgot, &batch)
                 );
-                if pdiff.is_none() {
+                if plsb <= GOLDEN_TOLERANCE_LSB {
                     failures.push(format!(
-                        "{} block={every}: the planted forgetting stream is identical",
+                        "{} block={every}: the planted reset is {plsb} LSB from the batch decode, not beyond the \
+                         golden tolerance of {GOLDEN_TOLERANCE_LSB}, so the check is blind to a lost seam",
                         gold.name
                     ));
                 }

@@ -65,20 +65,69 @@ fn tiny_codes(engine: &mut Qwen3Tts, text: &str) -> Vec<i32> {
         .collect()
 }
 
-/// One streaming case of [`the_stream_is_the_batch_decode_on_the_tiny_model`]: the context, `every` and `hold`, and
-/// whether its samples must equal the batch decode's (`true`) or must differ from them (a planted fault, `false`).
-type StreamCase = (ggtts_qwen3_tts::stream::Context, usize, usize, bool);
+/// What a streaming case's samples must be against the batch decode's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Expect {
+    /// Equal bit for bit: an exact frame decoder.
+    Identical,
+    /// Within this many LSB at 16 bits, the difference reported: a decoder whose class is not exact (#597's
+    /// carried state, `unmeasured`).
+    Within(i32),
+    /// A planted fault: different, and by more than this many LSB, so the check sees it beyond the tolerance a
+    /// non-exact decoder is given. `0` asks only that it differ. Only the `plant` feature has planted cases.
+    #[cfg_attr(not(feature = "plant"), allow(dead_code))]
+    Beyond(i32),
+}
 
-/// The cases the streaming check runs. A new frame decoder (#597's carried state) adds its rows here, with the
-/// identity its class declares.
+/// One streaming case of [`the_stream_is_the_batch_decode_on_the_tiny_model`]: the context, `every` and `hold`, and
+/// what its samples must be.
+type StreamCase = (ggtts_qwen3_tts::stream::Context, usize, usize, Expect);
+
+/// The tolerance of the carried stream against the batch decode on the tiny model's codes, at 16 bits (2^13). Its
+/// class is `unmeasured`: ggml reduces the attention over another key length than the batch decode (`stream.rs`).
+///
+/// How large that effect is depends on the codes. The one-layer model's babble draws it out further than speech: on
+/// these codes (64 frames, the 8 texts, blocks of 1, 4 and 12) the carried stream measured up to 6,375 LSB, against
+/// 505 on the 8 CPU golden fixtures. The prefix stream that ships today shows the same effect once its hold is
+/// removed: on the same codes, up to the same 6,375 LSB (park), and on most texts the same maximum as the carried
+/// stream (`records/carried-stream-identity-cpu.log`). So the tolerance sits above what the reduction length does to
+/// these codes, and below every planted reset of the carried state at its seams (17,287 LSB and up on the same codes),
+/// which must land beyond it.
+const CARRIED_TOLERANCE_LSB: i32 = 8192;
+
+/// The cases the streaming check runs. A new frame decoder adds its rows here, with the identity its class declares.
 fn stream_cases() -> Vec<StreamCase> {
     use ggtts_qwen3_tts::stream::{Context, DEFAULT_EVERY, DEFAULT_HOLD};
-    #[allow(unused_mut)]
-    let mut cases = vec![(Context::Prefix, DEFAULT_EVERY, DEFAULT_HOLD, true)];
+    let mut cases = vec![(Context::Prefix, DEFAULT_EVERY, DEFAULT_HOLD, Expect::Identical)];
+    // #597: the carried state, each frame decoded once, at blocks of 1, 4 and 12. No hold: its samples are final.
+    for block in [1, 4, DEFAULT_EVERY] {
+        cases.push((Context::Carried, block, 0, Expect::Within(CARRIED_TOLERANCE_LSB)));
+    }
     // Planted: no left context at any seam. It must differ on every text, or the check cannot see a seam.
     #[cfg(feature = "plant")]
-    cases.push((Context::NewFramesOnly, DEFAULT_EVERY, DEFAULT_HOLD, false));
+    cases.push((Context::NewFramesOnly, DEFAULT_EVERY, DEFAULT_HOLD, Expect::Beyond(0)));
+    // Planted: the carried state reset at every seam. It must land beyond the carried stream's tolerance.
+    #[cfg(feature = "plant")]
+    cases.push((
+        Context::CarriedReset,
+        DEFAULT_EVERY,
+        0,
+        Expect::Beyond(CARRIED_TOLERANCE_LSB),
+    ));
     cases
+}
+
+/// The largest difference between two sample runs at 16 bits; `i32::MAX` for runs of different lengths.
+fn max_lsb(a: &[f32], b: &[f32]) -> i32 {
+    use ggtts_core::flac::to_i16;
+    if a.len() != b.len() {
+        return i32::MAX;
+    }
+    a.iter()
+        .zip(b)
+        .map(|(&x, &y)| (i32::from(to_i16(x)) - i32::from(to_i16(y))).abs())
+        .max()
+        .unwrap_or(0)
 }
 
 /// #613 (contract C8): frame-level streaming at the defaults hands back the batch decode's samples bit for bit, on
@@ -88,6 +137,10 @@ fn stream_cases() -> Vec<StreamCase> {
 /// frames, and some `push` must hand samples back before `finish`, so the held prefix decodes are compared too. With
 /// the `plant` feature, the planted `Context::NewFramesOnly` must differ on every text, and the test fails naming any
 /// text where it does not.
+///
+/// #597: the carried stream (`Context::Carried`, blocks of 1, 4 and 12) is not exact, so it is held to
+/// [`CARRIED_TOLERANCE_LSB`] and its largest difference is reported; its planted fault (`Context::CarriedReset`, the
+/// state reset at every seam) must land beyond that tolerance.
 #[test]
 #[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
 fn the_stream_is_the_batch_decode_on_the_tiny_model() {
@@ -114,12 +167,14 @@ fn the_stream_is_the_batch_decode_on_the_tiny_model() {
             continue;
         }
         let batch = dec.decode(&codes).unwrap().samples;
-        for (context, every, hold, identical) in stream_cases() {
+        for (context, every, hold, expect) in stream_cases() {
             let (streamed, steps) = stream_codes(&mut dec, &codes, every, hold, context).unwrap();
             let early: usize = steps[..steps.len() - 1].iter().sum();
             let same = same_bits(&streamed, &batch);
+            let lsb = max_lsb(&streamed, &batch);
             println!(
-                "{name:<14} {n} frames, {context:?} every={every} hold={hold}: {early} of {} samples before finish; {}",
+                "{name:<14} {n} frames, {context:?} every={every} hold={hold}: {early} of {} samples before finish; {} \
+                 (max {lsb} LSB at 16 bits)",
                 batch.len(),
                 if same { "IDENTICAL" } else { "DIFFERS" }
             );
@@ -128,12 +183,19 @@ fn the_stream_is_the_batch_decode_on_the_tiny_model() {
                     "{name} {context:?}: no push handed samples back before finish, so no held decode was compared"
                 ));
             }
-            if same != identical {
-                failures.push(if identical {
-                    format!("{name} {context:?} every={every} hold={hold}: the stream differs from the batch decode")
-                } else {
-                    format!("{name} {context:?}: the planted fault matches the batch decode, so the check is blind")
-                });
+            let case = format!("{name} {context:?} every={every} hold={hold}");
+            match expect {
+                Expect::Identical if !same => {
+                    failures.push(format!("{case}: the stream differs from the batch decode, {lsb} LSB"))
+                }
+                Expect::Within(bound) if lsb > bound => failures.push(format!(
+                    "{case}: {lsb} LSB from the batch decode, beyond its tolerance of {bound}"
+                )),
+                Expect::Beyond(bound) if same || lsb <= bound => failures.push(format!(
+                    "{case}: the planted fault is {lsb} LSB from the batch decode, not beyond {bound}, so the check \
+                     is blind"
+                )),
+                _ => {}
             }
         }
     }

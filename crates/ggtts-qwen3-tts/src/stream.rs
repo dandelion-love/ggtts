@@ -27,6 +27,21 @@
 //! boundary. Nothing longer than 144 frames has been measured. The last call, [`finish`](IncrementalDecoder::finish),
 //! decodes the whole utterance, so the tail is always exact.
 //!
+//! **The carried stream** ([`Context::Carried`], [`CarriedDecoder`], #597) decodes each frame once instead: each
+//! block of new frames carries in each causal conv's last input rows, each transposed conv's overhang and each
+//! attention layer's last 71 keys and values, so its work is the batch decode's plus a per-block overhead (1.0 to 1.15
+//! times the batch decode's time on the 8 CPU fixtures, against 2 to 8 times for the prefix stream). Its identity
+//! class is **unmeasured**: on those fixtures, at blocks of 1, 4 and 12, it differs from the batch decode by up to 505
+//! LSB at 16 bits (`tests/carried_stream.rs`). The difference is in the attention, by its reduction length: on every
+//! fixture its first differing frame is exactly where the prefix stream with no hold first differs, the softmax and
+//! key-value products reducing over a block's keys rather than the whole utterance's. One block of the whole
+//! utterance is bit-identical, and a reset at every seam differs by 7,389 LSB and up. How large the effect is depends
+//! on the codes: on the one-layer tiny model's (CI, `tests/tiny_model.rs`) the carried stream reaches 6,375 LSB, and
+//! the prefix stream without its hold reaches the same on the same codes, so the size belongs to the reduction, not
+//! to the carried state (`records/carried-stream-identity-cpu.log`). So [`Context::Prefix`] stays the
+//! default, and the carried stream becomes it only after a listening check passes (contract C8 in
+//! `docs/render-pipeline.md`).
+//!
 //! The cost: every step re-decodes the prefix from frame 0, so the work grows with the square of the utterance's
 //! length. A story chunk is bounded by the profile's ceiling (45 characters, at most about 150 frames on the
 //! fixtures), so the cost is bounded in practice: at `every = 12, hold = 32` the decoder did 3 to 7 times the batch

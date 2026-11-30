@@ -365,6 +365,7 @@ class _ReadPageState extends State<ReadPage> {
   String _status = 'Prepare the model to get started.';
   String? _error;
   String? _speaker;
+  bool? _frameChoice;
   Map<String, Object?>? _schema;
   Map<String, Object?>? _caps;
   Map<String, Object?> _settings = {};
@@ -671,6 +672,7 @@ class _ReadPageState extends State<ReadPage> {
         _caps = caps;
         _schema = schema;
         _settings = settings;
+        _frameChoice = null;
         _speaker = names.isEmpty ? null : names.first;
         _status = 'Model ready.';
         debugPrint('ggtts-read: model ready');
@@ -838,7 +840,18 @@ class _ReadPageState extends State<ReadPage> {
       );
   }
 
+  bool get _frameSelected =>
+      _frameChoice ??
+      ((_settings['render'] is Map) &&
+          (_settings['render'] as Map)['stream_unit'] == 'frame');
+
   Future<void> _speak() async {
+    if (_frameSelected && !supportsFrameStreaming(_schema, _caps)) {
+      setState(
+        () => _error = 'Frame streaming is unavailable for this model. Turn it off to continue.',
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -858,7 +871,11 @@ class _ReadPageState extends State<ReadPage> {
       if (!mounted) return;
       _library = library;
       final load = composeLoadDocument(_settings, cache, speaker: speaker);
-      final render = renderOptions(steering: steering);
+      final render = renderOptions(
+        saved: _settings,
+        steering: steering,
+        frameStreaming: _frameChoice,
+      );
       final options = <String, Object?>{
         'load_document': load,
         'render_document': render,
@@ -1320,6 +1337,26 @@ class _ReadPageState extends State<ReadPage> {
                   helperText: 'Optional; local file or cached URL',
                 ),
               ),
+              SwitchListTile(
+                key: const Key('frame_streaming'),
+                title: const Text('Stream the first chunk by frame'),
+                subtitle: const Text(
+                  'Only the first chunk streams by frame. It is not trimmed or redrawn, and its audio identity is unmeasured. Levelled output can delay first audio.',
+                ),
+                value: _frameSelected,
+                onChanged:
+                    !_busy &&
+                        _caps != null &&
+                        (supportsFrameStreaming(_schema, _caps) ||
+                            _frameSelected)
+                    ? (value) => setState(() {
+                        _frameChoice = value;
+                        _error = null;
+                      })
+                    : null,
+              ),
+              if (_caps != null && !supportsFrameStreaming(_schema, _caps))
+                const Text('Frame streaming is unavailable for this model.'),
               const SizedBox(height: 16),
               Wrap(
                 spacing: 8,

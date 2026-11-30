@@ -9,9 +9,11 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
+use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::capabilities::Capabilities;
 use ggtts_core::engine::{
-    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Split,
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, FrameStream, Generated, Pcm,
+    Split,
 };
 use ggtts_core::hooks::{Hooks, LayerStep, Step, StopTrace, TensorHook, Wants};
 use ggtts_core::profile::Profile;
@@ -20,7 +22,8 @@ use ggtts_core::trace::{Event, Events, NullEvents};
 
 use crate::codec::{CodecDecoder, Decoder};
 use crate::cpu::Device;
-use crate::talker::{language_id, Sampling, Talker};
+use crate::stream::{Context, FrameDecoder};
+use crate::talker::{language_id, FrameHook, Generation, Sampling, Talker};
 
 /// What a request is rendered with besides its text and seed. The defaults are the reference CLI's, with the
 /// model's default speaker, on CPU, untraced.
@@ -451,6 +454,90 @@ impl ChunkGenerator for QwenGenerator {
         events: &mut dyn Events,
         hooks: &mut Hooks,
     ) -> Result<Generated, EngineError> {
+        match self.generate_with(req, events, hooks, None, None)? {
+            CancelOutcome::Completed(g) => Ok(g),
+            _ => unreachable!("generation without a cancel signal cannot stop or be unsupported"),
+        }
+    }
+
+    fn generate_framed(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(&[u16]),
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        // As generate_cancellable: the voice's own trace cannot be stopped part way.
+        if cancel.is_some() && self.trace.is_some() {
+            return Ok(CancelOutcome::Unsupported);
+        }
+        let mut frame = Vec::with_capacity(16);
+        let mut hook = |codes: &[i32]| {
+            frame.clear();
+            // A code the codec cannot take is refused when the generation's codes are read back, below.
+            frame.extend(codes.iter().map(|&c| u16::try_from(c).unwrap_or(u16::MAX)));
+            on_frame(&frame);
+        };
+        self.generate_with(req, events, hooks, Some(&mut hook), cancel)
+    }
+
+    fn supports_cancellation(&self) -> bool {
+        self.trace.is_none()
+    }
+
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &ggtts_core::cancel::CancelSignal,
+    ) -> Result<ggtts_core::cancel::CancelOutcome<Generated>, EngineError> {
+        use ggtts_core::cancel::CancelOutcome;
+        if self.trace.is_some() {
+            return Ok(CancelOutcome::Unsupported);
+        }
+        match self.talker.generate_cancellable(
+            req.text,
+            req.instruction(),
+            &self.voice.speaker,
+            self.language_id,
+            req.seed,
+            self.voice.max_frames,
+            self.voice.sampling,
+            req.steer,
+            signal,
+        )? {
+            CancelOutcome::Stopped => Ok(CancelOutcome::Stopped),
+            CancelOutcome::Unsupported => Ok(CancelOutcome::Unsupported),
+            CancelOutcome::Completed(g) => Ok(CancelOutcome::Completed(generated_of(g)?)),
+        }
+    }
+}
+
+/// The talker's generation as the core's: frame-major `u16` codes, 16 codebooks.
+fn generated_of(g: Generation) -> Result<Generated, EngineError> {
+    let frames = g
+        .codes
+        .iter()
+        .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Generated {
+        codes: Codes { codebooks: 16, frames },
+        stop: g.stop,
+    })
+}
+
+impl QwenGenerator {
+    /// The body of [`generate_hooked`](ChunkGenerator::generate_hooked) and
+    /// [`generate_framed`](ChunkGenerator::generate_framed): the trace's step events, the hooks' steps and layers,
+    /// and, when given, each frame to `on_frame` and `cancel` polled.
+    fn generate_with(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+        on_frame: Option<&mut FrameHook<'_>>,
+        cancel: Option<&CancelSignal>,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
         let tracing = events.level() > 0;
         let wants = wants_of(hooks, self.trace.is_some() || tracing);
         let layers = hooks.layers();
@@ -488,7 +575,7 @@ impl ChunkGenerator for QwenGenerator {
             hooks.borrow_mut().layer(&step);
         };
         let layer_callback = (!layers.is_empty()).then_some(&mut on_layer as &mut _);
-        let g = self.talker.generate_steered_with_layers(
+        let outcome = self.talker.generate_steered_inner(
             req.text,
             req.instruction(),
             &self.voice.speaker,
@@ -500,58 +587,15 @@ impl ChunkGenerator for QwenGenerator {
             &layers,
             layer_callback,
             wants.any().then_some((wants, &mut on_step as &mut _)),
-            None,
+            on_frame,
+            cancel,
         )?;
         own_trace_error(&self.trace)?;
-        let frames = g
-            .codes
-            .iter()
-            .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Generated {
-            codes: Codes { codebooks: 16, frames },
-            stop: g.stop,
+        Ok(match outcome {
+            CancelOutcome::Completed(g) => CancelOutcome::Completed(generated_of(g)?),
+            CancelOutcome::Stopped => CancelOutcome::Stopped,
+            CancelOutcome::Unsupported => CancelOutcome::Unsupported,
         })
-    }
-
-    fn supports_cancellation(&self) -> bool {
-        self.trace.is_none()
-    }
-
-    fn generate_cancellable(
-        &mut self,
-        req: &ChunkRequest<'_>,
-        signal: &ggtts_core::cancel::CancelSignal,
-    ) -> Result<ggtts_core::cancel::CancelOutcome<Generated>, EngineError> {
-        use ggtts_core::cancel::CancelOutcome;
-        if self.trace.is_some() {
-            return Ok(CancelOutcome::Unsupported);
-        }
-        match self.talker.generate_cancellable(
-            req.text,
-            req.instruction(),
-            &self.voice.speaker,
-            self.language_id,
-            req.seed,
-            self.voice.max_frames,
-            self.voice.sampling,
-            req.steer,
-            signal,
-        )? {
-            CancelOutcome::Stopped => Ok(CancelOutcome::Stopped),
-            CancelOutcome::Unsupported => Ok(CancelOutcome::Unsupported),
-            CancelOutcome::Completed(g) => {
-                let frames = g
-                    .codes
-                    .iter()
-                    .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(CancelOutcome::Completed(Generated {
-                    codes: Codes { codebooks: 16, frames },
-                    stop: g.stop,
-                }))
-            }
-        }
     }
 }
 
@@ -571,6 +615,45 @@ impl ChunkDecoder for QwenDecoder {
         }
         let c: Vec<i32> = codes.frames.iter().map(|&x| i32::from(x)).collect();
         self.decoder.decode(&c)
+    }
+
+    /// The carried-state frame decoder ([`Context::Carried`], #597) in blocks of
+    /// [`DEFAULT_EVERY`](crate::stream::DEFAULT_EVERY) frames (about a second), for `render.stream_unit` `frame`.
+    fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+        let sample_rate = self.decoder.config().sample_rate as u32;
+        let inner = self.decoder.stream_in(
+            crate::stream::DEFAULT_EVERY,
+            crate::stream::DEFAULT_HOLD,
+            Context::Carried,
+        )?;
+        Ok(Box::new(CarriedFrames {
+            inner,
+            sample_rate,
+            frame: Vec::with_capacity(16),
+        }))
+    }
+}
+
+/// [`QwenDecoder::frame_stream`]'s stream: the codec's frame decoder, taking the core's `u16` codes.
+struct CarriedFrames<'d> {
+    inner: Box<dyn FrameDecoder + 'd>,
+    sample_rate: u32,
+    frame: Vec<i32>,
+}
+
+impl FrameStream for CarriedFrames<'_> {
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn push(&mut self, frame: &[u16]) -> Result<Vec<f32>, EngineError> {
+        self.frame.clear();
+        self.frame.extend(frame.iter().map(|&c| i32::from(c)));
+        Ok(self.inner.push(&self.frame)?.unwrap_or_default())
+    }
+
+    fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+        self.inner.finish()
     }
 }
 

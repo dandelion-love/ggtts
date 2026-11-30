@@ -28,7 +28,9 @@ use crate::engine::EngineInfo;
 use crate::pipeline::RenderOptions;
 use crate::profile::Profile;
 use crate::steer::{SteerFile, Steering};
-use crate::variants::{Variant, DEFAULT_SCHEDULER, SCHEDULERS, SCHEDULER_NAMES};
+use crate::variants::{
+    Variant, DEFAULT_SCHEDULER, DEFAULT_STREAM_UNIT, SCHEDULERS, SCHEDULER_NAMES, STREAM_UNITS, STREAM_UNIT_NAMES,
+};
 
 /// The options value's format version, written as `version` in every document.
 pub const VERSION: u32 = 1;
@@ -518,6 +520,12 @@ pub const TABLE: &[Descriptor] = &[
                before chunk k+1. A variant: the record names the one that ran, with its identity class.",
         ..row("scheduler", SR, R, Kind::Choice(SCHEDULER_NAMES), "\"sequential\"")
     },
+    Descriptor {
+        flags: &["--stream-unit"],
+        variants: Some(STREAM_UNITS),
+        help: "What the output is handed at a time. chunk: each kept chunk, judged and trimmed. frame (qwen3-tts                only): the first chunk as its frames are decoded, by the carried-state frame decoder, so first audio                comes after about a second of frames instead of after the whole first chunk; that chunk is drawn once                (heard before it is judged, so never redrawn) and not trimmed, and later chunks stream by chunk. Not                with a stream that carries evidence. A variant: the record names the one that ran, with its identity                class.",
+        ..row("stream_unit", SR, R, Kind::Choice(STREAM_UNIT_NAMES), "\"chunk\"")
+    },
     // ── observe ──
     Descriptor {
         flags: &["--trace"],
@@ -896,6 +904,9 @@ pub struct Render {
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
     /// `load.engine` is: a document says which scheduler it renders with.
     pub scheduler: String,
+    /// The stream unit variant ([`crate::variants::STREAM_UNITS`]); [`DEFAULT_STREAM_UNIT`] when not given. Always
+    /// written, as the scheduler is.
+    pub stream_unit: String,
     /// The steering read from [`steer`](Self::steer) by [`Options::read_steering`]; never in a document.
     #[serde(skip)]
     pub steering: Option<Steering>,
@@ -920,6 +931,7 @@ impl Default for Render {
             split_at_sentence_end: None,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
+            stream_unit: DEFAULT_STREAM_UNIT.into(),
             steering: None,
         }
     }
@@ -1457,6 +1469,7 @@ impl Options {
         o.instruction.clone_from(&r.instruction);
         o.steer.clone_from(&r.steering);
         o.scheduler.clone_from(&r.scheduler);
+        o.stream_unit.clone_from(&r.stream_unit);
         Ok(o)
     }
 }
@@ -1494,6 +1507,9 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     }
     if !caps.schedulers.contains(&o.render.scheduler.as_str()) {
         out.push("render.scheduler");
+    }
+    if !caps.stream_units.contains(&o.render.stream_unit.as_str()) {
+        out.push("render.stream_unit");
     }
     out
 }
@@ -1563,6 +1579,7 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
             let value = match key {
                 "load.device" => options.load.device.as_deref(),
                 "render.scheduler" => Some(options.render.scheduler.as_str()),
+                "render.stream_unit" => Some(options.render.stream_unit.as_str()),
                 _ => None,
             };
             return Err(caps.refusal(key, value));
@@ -1646,6 +1663,9 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
     let scheduler = &options.render.scheduler;
     let identity = crate::variants::scheduler(scheduler).map(|v| v.identity.name());
     m.insert("scheduler".into(), json!({"name": scheduler, "identity": identity}));
+    let unit = &options.render.stream_unit;
+    let identity = crate::variants::stream_unit(unit).map(|v| v.identity.name());
+    m.insert("stream_unit".into(), json!({"name": unit, "identity": identity}));
     if !options.marks.ignored.is_empty() {
         let ignored: Vec<Value> = options
             .marks

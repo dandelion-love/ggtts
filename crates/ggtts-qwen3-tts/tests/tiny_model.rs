@@ -1271,3 +1271,86 @@ fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_mod
     }
     assert!(failures.is_empty(), "the exactness check was wrong on {failures:?}");
 }
+
+/// #626 AC2 on a real graph: `render.stream_unit` `frame` through the shared pipeline hands the first chunk out in
+/// pieces as its frames are decoded, the pieces are the read, the read is the carried frame decoder's stream of the
+/// kept draw's codes bit for bit, and those codes are the ones `chunk` generates at the same seed (frame streaming
+/// changes how the draw is decoded and delivered, never what is drawn).
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn frame_streaming_hands_out_the_carried_stream_of_the_kept_draw_on_the_tiny_model() {
+    use ggtts_core::engine::Codes;
+    use ggtts_core::hooks::Hooks;
+    use ggtts_core::pipeline::{exact, render_plan, DurationJudge, Observers, Output, RenderOptions, StreamMode};
+    use ggtts_core::trace::NullEvents;
+    use ggtts_qwen3_tts::codec::Decoder;
+    use ggtts_qwen3_tts::stream::{stream_codes, Context, DEFAULT_EVERY, DEFAULT_HOLD};
+    let (talker, codec) = (talker_path(), codec_path());
+    let voice = Voice {
+        max_frames: STREAM_FRAMES,
+        ..Default::default()
+    };
+    let mut engine = Qwen3Tts::load(&talker, &codec, 4, voice).unwrap();
+    let mut dec = Decoder::load(&codec, 4).unwrap();
+    let (_, text) = texts().into_iter().next().unwrap();
+    let chunks = exact::chunks(&text).unwrap();
+    let render = |engine: &mut Qwen3Tts, unit: &str| {
+        let mut opts = RenderOptions {
+            stream_unit: unit.into(),
+            ..RenderOptions::for_profile(engine.profile())
+        };
+        exact::options(&mut opts);
+        let mut pieces: Vec<Vec<f32>> = Vec::new();
+        let mut sink = |p: ggtts_core::pipeline::StreamPiece<'_>| {
+            pieces.push(p.samples.to_vec());
+            Ok(())
+        };
+        let mut kept: Option<Codes> = None;
+        let mut on_codes = |_: usize, _: &ggtts_core::pipeline::DrawRecord, c: &Codes| kept = Some(c.clone());
+        let (mut events, mut hooks) = (NullEvents, Hooks::new());
+        let obs = &mut Observers::new(&mut events, &mut hooks).with_codes(&mut on_codes);
+        let output = Output::Stream {
+            sink: &mut sink,
+            level: StreamMode::Raw,
+        };
+        let read = render_plan(
+            engine,
+            &chunks,
+            &exact::seeds(7),
+            &mut DurationJudge,
+            &opts,
+            obs,
+            output,
+        )
+        .unwrap();
+        (read, pieces, kept.unwrap())
+    };
+    let (by_chunk, chunk_pieces, chunk_codes) = render(&mut engine, "chunk");
+    let (by_frame, frame_pieces, frame_codes) = render(&mut engine, "frame");
+    assert_eq!(chunk_codes, frame_codes, "frame streaming drew other codes");
+    assert_eq!(chunk_pieces.len(), 1, "by chunk, the one chunk is one piece");
+    let n = frame_codes.n_frames();
+    assert!(
+        n > DEFAULT_EVERY,
+        "{n} frames is one block: nothing to stream in pieces"
+    );
+    assert!(
+        frame_pieces.len() > 1,
+        "by frame, {n} frames came in {} piece(s)",
+        frame_pieces.len()
+    );
+    let joined: Vec<f32> = frame_pieces.concat();
+    assert!(same_bits(&joined, &by_frame.samples), "the pieces are not the read");
+    let codes: Vec<i32> = frame_codes.frames.iter().map(|&c| i32::from(c)).collect();
+    let (carried, _) = stream_codes(&mut dec, &codes, DEFAULT_EVERY, DEFAULT_HOLD, Context::Carried).unwrap();
+    assert!(
+        same_bits(&by_frame.samples, &carried),
+        "the read is not the carried stream of its codes"
+    );
+    println!(
+        "{n} frames: by chunk 1 piece of {} samples; by frame {} pieces, max {} LSB from the batch decode",
+        by_chunk.samples.len(),
+        frame_pieces.len(),
+        max_lsb(&by_frame.samples, &by_chunk.samples)
+    );
+}

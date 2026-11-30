@@ -16,6 +16,7 @@
     "edge_s": 0.25,
     "measure_timings": true,
     "scheduler": "sequential",
+    "stream_unit": "frame",
     "chunk_ceiling": 30,
     "split_at_sentence_end": true
   }

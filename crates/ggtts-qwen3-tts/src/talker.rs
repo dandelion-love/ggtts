@@ -1215,8 +1215,9 @@ impl Talker {
         )
     }
 
+    /// Every generate entry point's body: layer outputs, step and frame hooks, and a cancel signal, all optional.
     #[allow(clippy::too_many_arguments)]
-    fn generate_steered_inner(
+    pub(crate) fn generate_steered_inner(
         &mut self,
         text: &str,
         instruction: Option<&str>,

@@ -13,6 +13,8 @@ that a merge places under a released heading is caught.
 
 ### Added
 
+- **A render can play its first chunk frame by frame: `render.stream_unit` `frame` (`--stream-unit frame`), Qwen3-TTS only.** By default (`chunk`) nothing is heard until the first chunk has been generated, decoded and judged. With `frame`, the first chunk's audio reaches the stream as its frames are decoded, about a second at a time, so first audio comes much sooner on a long first chunk. That chunk is decoded by the carried-state frame decoder, which is close to the batch decode but not bit-identical, and because it is heard before it is judged it is never redrawn and its edge silence is not trimmed; later chunks are rendered as before. Every front end carries it except `ggtts-book`, which refuses it; Kitten-TTS 2 refuses it by name, and the capability statement lists `stream_units`.
+
 - **Every release carries the Android files and the Flutter apps, built by the release workflow.** A tag now attaches the Android command line, AAR and native demo APK, the Flutter app for Android (arm64-v8a and x86_64) and for Windows (x64, zipped), each attested like the other archives. Until now the Android files were built locally and attached by hand, and the Flutter apps were not released. The release refuses to publish if any of them is missing.
 
 ## v0.1.0-rc.16 (2026-11-30)

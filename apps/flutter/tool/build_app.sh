@@ -2,6 +2,8 @@
 # Build and bundle the engine and Flutter app for the selected platform.
 set -euo pipefail
 app=$(cd "$(dirname "$0")/.." && pwd)
+# The tests below run flutter test --no-pub, so the package config must exist first.
+(cd "$app" && flutter pub get)
 case "${1:-}" in
   linux)
     "$app/tool/test_audio_control.sh"

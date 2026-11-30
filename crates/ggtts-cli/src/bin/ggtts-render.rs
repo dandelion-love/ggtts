@@ -1685,7 +1685,8 @@ mod tests {
     }
 
     /// AC1 of #289: the flags `USAGE` names are the table's flags of every section `ggtts-render` takes (each row by
-    /// its first spelling), and every spelling of those rows is accepted. A `ggtts-book` flag is refused.
+    /// its first spelling, and a three-state boolean by its `--no-` spelling too), and every spelling of those rows is
+    /// accepted. A `ggtts-book` flag is refused.
     #[test]
     fn usage_names_every_table_flag_ggtts_render_takes_and_no_other() {
         use std::collections::BTreeSet;
@@ -1693,10 +1694,15 @@ mod tests {
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .filter(|w| w.starts_with("--") && *w != "--version" && *w != "--models")
             .collect();
+        // Each row by its first spelling, and a three-state boolean by its negative spelling too (`--no-<flag>`).
         let table: BTreeSet<&str> = options::TABLE
             .iter()
             .filter(|d| accepts(d))
-            .filter_map(|d| d.flags.first().copied())
+            .flat_map(|d| {
+                let first = d.flags.first().copied();
+                let negative = d.flags.iter().copied().find(|f| f.starts_with("--no-"));
+                first.into_iter().chain(negative)
+            })
             .collect();
         assert_eq!(usage, table, "USAGE and the table's ggtts-render flags differ");
         let sample = |d: &options::Descriptor| match d.kind {

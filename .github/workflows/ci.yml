@@ -1048,9 +1048,13 @@ jobs:
           python -m pytest -v -rs "$GITHUB_WORKSPACE/crates/ggtts-py/tests"
 
   flutter-packaging:
-    name: Flutter packaging (${{ matrix.platform }})
-    # Opt in when hosted minutes are available. Local builds remain the current evidence.
-    if: ${{ vars.GGTTS_FLUTTER_CI == 'enabled' }}
+    name: Flutter packaging (${{ matrix.platform }}), the release's app recipe
+    # The release's app builds on every pull request that touches them: release.yml's android job runs
+    # scripts/release_android.sh build and its flutter-windows job apps/flutter/tool/release_windows.ps1, and so does
+    # this job, with a placeholder tag, so a tag never meets a recipe no pull request ran. Linux is built here too.
+    # GGTTS_FLUTTER_CI=enabled also runs it on every pull request.
+    needs: specialized-selection
+    if: ${{ needs.specialized-selection.outputs.android == 'true' || vars.GGTTS_FLUTTER_CI == 'enabled' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1061,14 +1065,25 @@ jobs:
             os: windows-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      NDK_VERSION: "27.2.12479018"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: recursive
           persist-credentials: false
-      - name: Install pinned Flutter SDK
+      - run: rustup show active-toolchain || rustup toolchain install
+        shell: bash
+      - name: Fetch the ggml submodule at its pin
         shell: bash
         run: |
+          set -eu
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{40\}\)";$/\1/p' crates/ggtts-ggml-sys/src/lib.rs)
+          test "$(git -C crates/ggtts-ggml-sys/ggml rev-parse HEAD)" = "$pin"
+      - name: Flutter, pinned
+        shell: bash
+        run: |
+          set -eu
           git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -1076,21 +1091,36 @@ jobs:
         if: matrix.platform == 'linux-android'
         shell: bash
         run: |
+          set -eu
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev ninja-build pkg-config libgtk-3-dev liblzma-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
           rustup target add aarch64-linux-android x86_64-linux-android
           cargo install cargo-ndk --version 3.5.4 --locked
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;27.2.12479018'
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - name: Build Linux and Android
+          ndk="$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
+          if [ ! -d "$ndk" ]; then
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+      - name: The release's Android check refuses a missing, empty or unexpected file (planted)
+        if: matrix.platform == 'linux-android'
+        shell: bash
+        run: scripts/test_release_android.sh
+      - name: Build Linux, and the release's Android files
         if: matrix.platform == 'linux-android'
         shell: bash
         run: |
+          set -euo pipefail
           apps/flutter/tool/build_app.sh linux
-          apps/flutter/tool/build_app.sh android
-      - name: Build Windows
+          FLUTTER_JAVA_HOME=$JAVA_HOME_21_X64 scripts/release_android.sh build v0.0.0-ci dist
+          ls -l dist
+      - name: Build the release's Windows app
         if: matrix.platform == 'windows'
         shell: pwsh
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+          GGML_PORTABLE: "1"
         run: |
           flutter config --enable-windows-desktop
-          ./apps/flutter/tool/build_windows.ps1
+          ./apps/flutter/tool/release_windows.ps1 -Tag v0.0.0-ci -Out dist
+          Get-ChildItem dist

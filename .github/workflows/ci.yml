@@ -1098,7 +1098,8 @@ jobs:
           cargo install cargo-ndk --version 3.5.4 --locked
           ndk="$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
           if [ ! -d "$ndk" ]; then
-            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+            # yes ends on SIGPIPE when sdkmanager exits; with shell: bash (pipefail) that must not fail the step.
+            { yes || true; } | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
           fi
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"

@@ -629,6 +629,7 @@ class ReadPage extends StatefulWidget {
     this.prepareWithProgress,
     this.createPrepareCancellation,
     this.loadSettings = loadSavedSettings,
+    this.openSettingsStore = settingsStore,
     this.controlEntry,
     this.renderEntry = renderWorker,
     this.residentEntry,
@@ -646,6 +647,7 @@ class ReadPage extends StatefulWidget {
   prepareWithProgress;
   final PrepareCancellation Function()? createPrepareCancellation;
   final Future<Map<String, Object?>> Function() loadSettings;
+  final Future<SettingsStore> Function() openSettingsStore;
   final void Function(SendPort)? controlEntry;
   final void Function(Map<String, Object?>) renderEntry;
   final void Function(SendPort)? residentEntry;
@@ -1083,8 +1085,8 @@ class _ReadPageState extends State<ReadPage> {
           if (_prepareStopped) {
             _status = 'Model preparation stopped.';
           } else {
-            _error = error.toString();
             _missingCachedModel = offline && isMissingCachedModel(error);
+            _error = _missingCachedModel ? null : error.toString();
             _status = _missingCachedModel
                 ? 'Model files are missing from the cache.'
                 : 'Model preparation failed. Check the error and retry.';
@@ -1770,7 +1772,7 @@ class _ReadPageState extends State<ReadPage> {
   Future<void> _openSettings() async {
     _epubGeneration++;
     try {
-      final store = await settingsStore();
+      final store = await widget.openSettingsStore();
       if (!mounted) return;
       final changed = await Navigator.of(context).push<bool>(
         MaterialPageRoute(
@@ -1897,6 +1899,11 @@ class _ReadPageState extends State<ReadPage> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (_missingCachedModel)
+                    OutlinedButton(
+                      onPressed: _busy ? null : _openSettings,
+                      child: const Text('Use existing model files'),
+                    ),
                   if (_missingCachedModel)
                     FilledButton(
                       onPressed: _busy ? null : () => _prepare(offline: false),

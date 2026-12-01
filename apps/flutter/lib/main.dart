@@ -588,6 +588,7 @@ class ReadPage extends StatefulWidget {
     this.renderEntry = renderWorker,
     this.residentEntry,
     this.readDirectory,
+    this.pendingScan,
     this.sharedTextInbox,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
@@ -602,6 +603,8 @@ class ReadPage extends StatefulWidget {
   final void Function(Map<String, Object?>) renderEntry;
   final void Function(SendPort)? residentEntry;
   final Future<Directory> Function()? readDirectory;
+  @visibleForTesting
+  final Future<List<PendingReadInfo>> Function(SavedReads)? pendingScan;
   final SharedTextInbox? sharedTextInbox;
   @override
   State<ReadPage> createState() => _ReadPageState();
@@ -642,6 +645,9 @@ class _ReadPageState extends State<ReadPage> {
   Map<String, Object?> _settings = {};
   SavedReads? _library;
   String? _pendingToken;
+  int? _pendingCount;
+  String? _pendingError;
+  int _pendingScanGeneration = 0;
   SharedTextInbox? _sharedInbox;
   String? _sharedPending;
   bool _sharedPolling = false;
@@ -666,6 +672,7 @@ class _ReadPageState extends State<ReadPage> {
     _sharedInbox = widget.sharedTextInbox ?? platformSharedTextInbox();
     _sharedInbox?.onAvailable(_pollSharedText);
     _pollSharedText();
+    _refreshPending();
     if (const bool.fromEnvironment('GGTTS_DIAGNOSTICS') &&
         (Platform.isLinux || Platform.isWindows)) {
       _startDiagnostics();
@@ -751,7 +758,7 @@ class _ReadPageState extends State<ReadPage> {
         await _prepare(offline: true);
         return {'ok': _caps != null && _error == null};
       case 'speak':
-        if (_busy || _caps == null || _pendingToken != null) {
+        if (_busy || _caps == null) {
           throw StateError('read unavailable');
         }
         _diagnosticSaved = null;
@@ -1174,8 +1181,11 @@ class _ReadPageState extends State<ReadPage> {
       );
       return;
     }
+    _pendingScanGeneration++;
     setState(() {
       _busy = true;
+      // Earlier completed reads remain in the library until explicitly managed.
+      _pendingToken = null;
       _error = null;
       _status = 'Loading model…';
       _startReadClock();
@@ -1303,7 +1313,7 @@ class _ReadPageState extends State<ReadPage> {
           if (message['done'] == true) {
             _gate.finish();
             final token = message['token'] as String;
-            if (_gate.stopRequested || !mounted) {
+            if (_gate.stopRequested) {
               await library.discardPending(token);
             } else {
               _pendingToken = token;
@@ -1322,15 +1332,12 @@ class _ReadPageState extends State<ReadPage> {
         _control = null;
         if (mounted) setState(() {});
         final closeError = await controlCommand(control, 'close');
-        if ((!mounted || _gate.stopRequested) && _pendingToken != null) {
+        if (_gate.stopRequested && _pendingToken != null) {
           final token = _pendingToken!;
           _pendingToken = null;
           await library.discardPending(token);
         }
         if (closeError != null) {
-          final token = _pendingToken;
-          _pendingToken = null;
-          if (token != null) await library.discardPending(token);
           throw StateError(closeError);
         }
       }
@@ -1344,6 +1351,7 @@ class _ReadPageState extends State<ReadPage> {
       }
     } finally {
       _stopReadTicker();
+      await _refreshPending();
       if (mounted) {
         setState(() {
           _busy = false;
@@ -1390,6 +1398,7 @@ class _ReadPageState extends State<ReadPage> {
 
   Future<void> _saveRead() async {
     if (_busy || _pendingToken == null) return;
+    _pendingScanGeneration++;
     setState(() {
       _busy = true;
       _error = null;
@@ -1406,12 +1415,14 @@ class _ReadPageState extends State<ReadPage> {
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
+      await _refreshPending();
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _discardRead() async {
     if (_busy || _pendingToken == null) return;
+    _pendingScanGeneration++;
     setState(() {
       _busy = true;
       _error = null;
@@ -1427,20 +1438,53 @@ class _ReadPageState extends State<ReadPage> {
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
+      await _refreshPending();
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _openReads() async {
+  Future<Directory> _readRoot() async => widget.readDirectory == null
+      ? Directory('${(await getApplicationSupportDirectory()).path}/reads')
+      : await widget.readDirectory!();
+
+  Future<void> _refreshPending({bool reconcileCurrent = false}) async {
+    final generation = ++_pendingScanGeneration;
+    final tokenAtStart = _pendingToken;
     try {
-      final root = widget.readDirectory == null
-          ? Directory('${(await getApplicationSupportDirectory()).path}/reads')
-          : await widget.readDirectory!();
-      final library = SavedReads(root);
+      final library = SavedReads(await _readRoot());
+      final pending =
+          await (widget.pendingScan?.call(library) ??
+              library.completedPending());
+      if (!mounted || generation != _pendingScanGeneration) return;
+      setState(() {
+        _pendingCount = pending.length;
+        _pendingError = null;
+        if (reconcileCurrent &&
+            _pendingToken == tokenAtStart &&
+            _pendingToken != null &&
+            !pending.any((read) => read.token == _pendingToken)) {
+          _pendingToken = null;
+        }
+      });
+    } catch (error) {
+      if (mounted && generation == _pendingScanGeneration) {
+        setState(() {
+          _pendingCount = null;
+          _pendingError = 'Could not check unsaved reads: $error';
+        });
+      }
+    }
+  }
+
+  Future<void> _openReads() async {
+    _pendingScanGeneration++;
+    try {
+      final library = SavedReads(await _readRoot());
       if (mounted) {
         await Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => SavedReadsPage(library: library)),
         );
+        await _refreshPending(reconcileCurrent: true);
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -1532,7 +1576,7 @@ class _ReadPageState extends State<ReadPage> {
           ),
           IconButton(
             tooltip: 'Saved reads',
-            onPressed: _busy || _pendingToken != null ? null : _openReads,
+            onPressed: _busy ? null : _openReads,
             icon: const Icon(Icons.library_music),
           ),
           IconButton(
@@ -1714,10 +1758,7 @@ class _ReadPageState extends State<ReadPage> {
                 children: [
                   FilledButton(
                     onPressed:
-                        !_busy &&
-                            _pendingToken == null &&
-                            _caps != null &&
-                            _text.text.trim().isNotEmpty
+                        !_busy && _caps != null && _text.text.trim().isNotEmpty
                         ? _speak
                         : null,
                     child: const Text('Speak'),
@@ -1753,6 +1794,13 @@ class _ReadPageState extends State<ReadPage> {
                     key: const Key('read_timing'),
                   ),
                 ),
+              if (_pendingCount != null && _pendingCount! > 0)
+                TextButton(
+                  onPressed: _busy ? null : _openReads,
+                  child: Text(
+                    '$_pendingCount unsaved read${_pendingCount == 1 ? '' : 's'} on this device — manage',
+                  ),
+                ),
               if (_pendingToken != null) ...[
                 FilledButton(
                   onPressed: _busy ? null : _saveRead,
@@ -1765,6 +1813,12 @@ class _ReadPageState extends State<ReadPage> {
               ],
               if (_busy) const LinearProgressIndicator(),
               Text(_status, key: const Key('status')),
+              if (_pendingError != null)
+                Text(
+                  _pendingError!,
+                  key: const Key('pending_error'),
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               if (_error != null)
                 Text(
                   _error!,

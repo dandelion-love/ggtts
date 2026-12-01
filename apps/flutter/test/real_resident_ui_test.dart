@@ -112,6 +112,12 @@ void main() {
         while (deadline.elapsed < const Duration(seconds: 60)) {
           await tester.pump();
           if (find.text(value).evaluate().isNotEmpty) return;
+          final errors = find.byKey(const Key('error'));
+          if (errors.evaluate().isNotEmpty) {
+            fail(
+              'Reader error while waiting for $value: ${tester.widget<Text>(errors).data}',
+            );
+          }
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 100)),
           );
@@ -135,7 +141,23 @@ void main() {
         fail('Discard read did not become enabled');
       }
 
+      Future<void> waitSpeakEnabled() async {
+        final deadline = Stopwatch()..start();
+        while (deadline.elapsed < const Duration(seconds: 30)) {
+          final target = find.widgetWithText(FilledButton, 'Speak');
+          if (target.evaluate().isNotEmpty &&
+              tester.widget<FilledButton>(target).onPressed != null)
+            return;
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)),
+          );
+          await tester.pump();
+        }
+        fail('Speak did not become enabled');
+      }
+
       Future<void> tap(String value) async {
+        if (value == 'Speak') await waitSpeakEnabled();
         final target = find.text(value);
         await tester.ensureVisible(target);
         await tester.tap(target);
@@ -167,6 +189,7 @@ void main() {
           'resident-ui-smoke: offline prepare_ms=${prepareClock.elapsedMilliseconds}',
         );
         for (var i = 0; i < 2; i++) {
+          await waitSpeakEnabled();
           await tester.ensureVisible(find.byKey(const Key('frame_streaming')));
           await tester.tap(find.byKey(const Key('frame_streaming')));
           await tester.pump();
@@ -180,6 +203,7 @@ void main() {
           await tap('Discard read');
           await waitText('Read discarded.');
         }
+        await waitSpeakEnabled();
         await tap('Model default');
         await tester.pumpAndSettle();
         final namedVoice = tester

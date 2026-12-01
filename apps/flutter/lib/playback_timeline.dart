@@ -61,7 +61,7 @@ class PlaybackTimeline extends StatelessWidget {
                   builder: (context) => AlertDialog(
                     title: const Text('About audio timings'),
                     content: const Text(
-                      'Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Orange shows wait; blue shows audio accepted into software output. Bars compare durations, not playback order. The grid shows sparse fixed-frequency samples of delivered audio, not pitch or continuous sound. Device playback is not measured.',
+                      'Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Orange shows wait; blue shows audio accepted into software output. Bars compare durations, not playback order. The grid shows sparse fixed-frequency samples of delivered audio on a fixed -80 to 0 dB full-scale color range, not pitch or continuous sound. Device playback is not measured.',
                     ),
                     actions: [
                       TextButton(

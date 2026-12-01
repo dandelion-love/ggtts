@@ -26,6 +26,25 @@ void main() {
     final invalid = Float32List(519)..[0] = double.nan;
     expect(sampleSpectrum(invalid, 24000), isNull);
   });
+  test('fixed log scale shows soft and loud tones without normalizing', () {
+    int level(double amplitude) {
+      final pcm = Float32List.fromList(
+        List.generate(
+          519,
+          (i) => amplitude * math.sin(2 * math.pi * 500 * i / 24000),
+        ),
+      );
+      return sampleSpectrum(pcm, 24000)![1];
+    }
+
+    expect(level(0), 0);
+    expect(level(0.000001), 0);
+    expect(level(0.001), inInclusiveRange(60, 68));
+    expect(level(0.01), inInclusiveRange(124, 132));
+    expect(level(0.1), inInclusiveRange(187, 195));
+    expect(level(1), inInclusiveRange(252, 255));
+    expect(level(2), 255);
+  });
   test('low frequencies remain separated across phases', () {
     for (final frequency in [125, 500]) {
       for (final phase in [0.0, 0.9, 2.1]) {
@@ -38,7 +57,7 @@ void main() {
         final spectrum = sampleSpectrum(pcm, 24000)!;
         final expected = frequency == 125 ? 0 : 1;
         final other = frequency == 125 ? 1 : 0;
-        expect(spectrum[expected], greaterThan(spectrum[other] * 2));
+        expect(spectrum[expected], greaterThan(spectrum[other] + 35));
       }
     }
     final amplitudes = <int>[];

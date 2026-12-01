@@ -43,7 +43,10 @@ List<int>? sampleSpectrum(Float32List samples, int rate) {
           math.sqrt(real * real + imaginary * imaginary) *
           4 /
           spectrumWindowSamples;
-      result.add((amplitude * 255).round().clamp(0, 255));
+      // Fixed -80 to 0 dB relative to a full-scale sinusoid; silence and
+      // energy below the floor are black. Never normalize per piece.
+      final db = amplitude > 0 ? 20 * math.log(amplitude) / math.ln10 : -80.0;
+      result.add(((db + 80) * 255 / 80).round().clamp(0, 255));
     }
   }
   return result;

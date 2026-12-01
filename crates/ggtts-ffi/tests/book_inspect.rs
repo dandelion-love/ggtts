@@ -29,7 +29,7 @@ fn inspection_matches_shared_planner_and_refuses_bad_inputs() {
 
     let encrypted = common::nested().bytes_encrypting("OEBPS/Text/ch1.xhtml");
     std::fs::write(&path, encrypted).unwrap();
-    out = 1usize as *mut _;
+    out = std::ptr::dangling_mut();
     assert_eq!(
         unsafe { ggtts_book_inspect(path_c.as_ptr(), token, &mut out) },
         GGTTS_ERR_ARG
@@ -38,13 +38,13 @@ fn inspection_matches_shared_planner_and_refuses_bad_inputs() {
     assert!(ggtts_ffi::last_error().to_lowercase().contains("drm"));
 
     std::fs::write(&path, b"not an epub").unwrap();
-    out = 1usize as *mut _;
+    out = std::ptr::dangling_mut();
     assert_eq!(
         unsafe { ggtts_book_inspect(path_c.as_ptr(), token, &mut out) },
         GGTTS_ERR_ARG
     );
     assert!(out.is_null());
-    out = 1usize as *mut _;
+    out = std::ptr::dangling_mut();
     assert_eq!(
         unsafe { ggtts_book_inspect(path_c.as_ptr(), u64::MAX, &mut out) },
         GGTTS_ERR_HANDLE
@@ -54,7 +54,7 @@ fn inspection_matches_shared_planner_and_refuses_bad_inputs() {
         .unwrap()
         .set_len(32 * 1024 * 1024 + 1)
         .unwrap();
-    out = 1usize as *mut _;
+    out = std::ptr::dangling_mut();
     assert_eq!(
         unsafe { ggtts_book_inspect(path_c.as_ptr(), token, &mut out) },
         GGTTS_ERR_ARG
@@ -65,7 +65,7 @@ fn inspection_matches_shared_planner_and_refuses_bad_inputs() {
         "<p>x</p>".repeat(10001)
     );
     std::fs::write(&path, common::nested().with("OEBPS/Text/ch1.xhtml", &crowded).bytes()).unwrap();
-    out = 1usize as *mut _;
+    out = std::ptr::dangling_mut();
     assert_eq!(
         unsafe { ggtts_book_inspect(path_c.as_ptr(), token, &mut out) },
         GGTTS_ERR_ARG
@@ -73,7 +73,7 @@ fn inspection_matches_shared_planner_and_refuses_bad_inputs() {
     assert!(out.is_null());
     assert!(ggtts_ffi::last_error().contains("block count exceeds"));
     assert_eq!(ggtts_cancel_signal(token), GGTTS_OK);
-    out = 1usize as *mut _;
+    out = std::ptr::dangling_mut();
     assert_eq!(
         unsafe { ggtts_book_inspect(path_c.as_ptr(), token, &mut out) },
         GGTTS_ERR_STOPPED
@@ -91,7 +91,7 @@ fn fifo_is_refused_without_blocking_before_cancellation() {
         let path = CString::new(path).unwrap();
         let mut token = 0;
         assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
-        let mut out = 1usize as *mut _;
+        let mut out = std::ptr::dangling_mut();
         assert_eq!(
             unsafe { ggtts_book_inspect(path.as_ptr(), token, &mut out) },
             GGTTS_ERR_ARG
@@ -147,7 +147,7 @@ fn final_symlink_is_refused() {
     let link_c = CString::new(link.to_str().unwrap()).unwrap();
     let mut token = 0;
     assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
-    let mut out = 1usize as *mut _;
+    let mut out = std::ptr::dangling_mut();
     assert_eq!(
         unsafe { ggtts_book_inspect(link_c.as_ptr(), token, &mut out) },
         GGTTS_ERR_ARG

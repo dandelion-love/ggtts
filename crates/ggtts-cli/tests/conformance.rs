@@ -101,6 +101,9 @@ const BOOK: &[&str] = &["book.seed_root", "book.include_skippable"];
 /// The scheduler variant (#609): every front end carries it through the options value to the engine's capabilities,
 /// which refuse a value the engine does not run before anything is drawn.
 const SCHEDULER: &[&str] = &["render.scheduler"];
+/// The stream unit variant (#626): carried to the engine's capabilities as the scheduler is; the fake engine every
+/// probe loads refuses `frame` in their words.
+const STREAM_UNIT: &[&str] = &["render.stream_unit"];
 
 const NOT_A_BOOK: &str = "ggtts-book's own options: ggtts-render renders a text or a story, not a book";
 const ONE_OF: &str = "--text and --story are one or the other";
@@ -170,6 +173,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out"], Carried),
             (STREAM, Carried),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
         ],
     },
@@ -209,6 +213,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.stream_raw"], Carried),
             (&["output.stream_level_seconds"], Refused(TEXT_HOLD)),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
         ],
     },
@@ -240,6 +245,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out"], Carried),
             (STREAM, Refused(BOOK_STREAM)),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Refused(BOOK_STREAM)),
             (BOOK, Carried),
         ],
     },
@@ -275,6 +281,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -323,6 +330,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -370,6 +378,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -427,6 +436,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -463,6 +473,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out"], Refused(PARITY_TOOL)),
             (STREAM, Refused(PARITY_TOOL)),
             (SCHEDULER, Refused(PARITY_TOOL)),
+            (STREAM_UNIT, Refused(PARITY_TOOL)),
             (BOOK, Refused(PARITY_TOOL)),
         ],
     },
@@ -1086,6 +1097,30 @@ fn scheduler_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
     }
 }
 
+/// The fake engine's refusal of `render.stream_unit` `frame`, as every front end shows it: frame streaming is the
+/// qwen3-tts engine's.
+fn stream_unit_refusal() -> String {
+    ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal("render.stream_unit", Some("frame"))
+        .to_string()
+}
+
+/// A render document that streams by frame.
+const STREAM_UNIT_DOCUMENT: &str = r#"{"render": {"stream_unit": "frame"}}"#;
+
+/// A binding render of [`STREAM_UNIT_DOCUMENT`] on the fake engine: carried when the engine's capabilities refuse it
+/// by its key in exactly their words, refused when the binding refuses the key itself, dropped when the render goes
+/// ahead.
+fn stream_unit_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
+    match r {
+        Err(((_, msg), Some(k))) if k == "render.stream_unit" && msg == stream_unit_refusal() => Seen::Carried,
+        Err(((_, _), Some(k))) if k == "render.stream_unit" => Seen::Refused,
+        Err(e) => panic!("{fe}: render.stream_unit gave {e:?}"),
+        Ok(_) => Seen::Dropped,
+    }
+}
+
 /// A value to give a flag of `d` in a probe.
 fn sample_value(d: &Descriptor) -> Option<&'static str> {
     match d.kind {
@@ -1106,6 +1141,7 @@ fn sampler_documents() -> Vec<(String, String)> {
         .map(|d| {
             let value = match d.kind {
                 Kind::Choice(c) => format!("{:?}", c[0]),
+                Kind::Path => "\"x\"".to_string(),
                 _ => "1".to_string(),
             };
             (
@@ -1403,6 +1439,9 @@ fn render_probes() -> Vec<Probe> {
         // The planted qwen3-tts-only scheduler reaches the fake engine's capabilities, which refuse it in their words.
         let r = render(&p("scheduler"), mode, &["--scheduler", PLANTED_SCHEDULER]);
         push("render.scheduler", by_engine_refusal(&r, &scheduler_refusal()));
+        // Frame streaming reaches the fake engine's capabilities, which refuse it in their words.
+        let r = render(&p("stream-unit"), mode, &["--stream-unit", "frame"]);
+        push("render.stream_unit", by_engine_refusal(&r, &stream_unit_refusal()));
         let r = render(&p("kitten-head"), mode, &["--kitten-full-head"]);
         push("load.kitten_full_head", by_engine_refusal(&r, "load.kitten_full_head"));
         // The sampler settings, frame cap and language reach the fake engine's capabilities, which refuse each by name.
@@ -1764,6 +1803,15 @@ fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
             (code, _) => panic!("c-abi: the scheduler gave {code}: {}", last_error()),
         },
     );
+    push(
+        "render.stream_unit",
+        match render(STREAM_UNIT_DOCUMENT) {
+            (GGTTS_ERR_ARG, _) if last_error() == stream_unit_refusal() => Seen::Carried,
+            (GGTTS_ERR_ARG, _) if last_error().starts_with("render.stream_unit: ") => Seen::Refused,
+            (GGTTS_OK, _) => Seen::Dropped,
+            (code, _) => panic!("c-abi: the stream unit gave {code}: {}", last_error()),
+        },
+    );
     // The edge kept at each chunk changes the read's length.
     let (code, n) = render(r#"{"render": {"edge_s": 1.5}}"#);
     assert_eq!(code, GGTTS_OK, "{}", last_error());
@@ -1907,6 +1955,10 @@ fn python_probes() -> Vec<Probe> {
     push(
         "render.scheduler",
         scheduler_seen("python", render(&scheduler_document())),
+    );
+    push(
+        "render.stream_unit",
+        stream_unit_seen("python", render(STREAM_UNIT_DOCUMENT)),
     );
     // The edge kept at each chunk, given in a render document, changes the read's length.
     let edged = render(r#"{"render": {"edge_s": 1.5}}"#).unwrap().0;
@@ -2242,6 +2294,10 @@ fn kotlin_probes() -> Vec<Probe> {
     push(
         "render.scheduler",
         scheduler_seen("kotlin", render(&scheduler_document())),
+    );
+    push(
+        "render.stream_unit",
+        stream_unit_seen("kotlin", render(STREAM_UNIT_DOCUMENT)),
     );
     let edged = render(r#"{"render": {"edge_s": 1.5}}"#).unwrap().0;
     push(

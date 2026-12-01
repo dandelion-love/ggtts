@@ -203,6 +203,34 @@
             "speaker"
           ]
         },
+        "subtalker_draft_offsets": {
+          "description": "Qwen3-TTS only: trained offsets for the speculative codebooks' drafter (#685), a safetensors file of draft.{j}.{d}.down and draft.{j}.{d}.up tensors made for this talker. Each draft's hidden row is moved by its offset before the later depth's head, so more drafts are accepted; the verifier is unchanged, so the codes keep their distribution. Needs load.subtalker_speculate above 1; unset drafts from the rows unchanged.",
+          "minLength": 1,
+          "type": "string",
+          "x-ggtts-flags": [
+            "--subtalker-draft-offsets"
+          ],
+          "x-ggtts-phase": "load"
+        },
+        "subtalker_speculate": {
+          "description": "Qwen3-TTS only, CPU only until a CUDA run is recorded: speculative codebooks (#628). The code predictor drafts the next codebooks with the later depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed gives different codes from the same distribution (identity class distribution).",
+          "enum": [
+            "1",
+            "2",
+            "4",
+            "8"
+          ],
+          "x-ggtts-flags": [
+            "--subtalker-speculate"
+          ],
+          "x-ggtts-identity": {
+            "1": "exact",
+            "2": "distribution",
+            "4": "distribution",
+            "8": "distribution"
+          },
+          "x-ggtts-phase": "load"
+        },
         "subtalker_temperature": {
           "description": "Qwen3-TTS only: the sub-talker's (code predictor's) temperature, above 0 (greedy decoding of the sub-talker does not terminate on this model); unset is the talker's, as in the reference CLI.",
           "type": "number",
@@ -746,6 +774,22 @@
           "x-ggtts-flags": [
             "--story"
           ],
+          "x-ggtts-phase": "render"
+        },
+        "stream_unit": {
+          "default": "chunk",
+          "description": "What the output is handed at a time. chunk: each kept chunk, judged and trimmed. frame (qwen3-tts only): the first chunk as its frames are decoded, by the carried-state frame decoder, so on a raw stream, or a levelled one whose hold is short, first audio comes after about a second of frames instead of after the whole first chunk (a levelled stream first writes when its hold is full, so its default 5 s hold gains nothing on a short first chunk); that chunk is drawn once (heard before it is judged, so never redrawn) and not trimmed, and later chunks stream by chunk. Not with a stream that carries evidence. A variant: the record names the one that ran, with its identity class.",
+          "enum": [
+            "chunk",
+            "frame"
+          ],
+          "x-ggtts-flags": [
+            "--stream-unit"
+          ],
+          "x-ggtts-identity": {
+            "chunk": "exact",
+            "frame": "unmeasured"
+          },
           "x-ggtts-phase": "render"
         },
         "text": {

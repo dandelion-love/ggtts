@@ -13,10 +13,10 @@ fn flags(list: &[&str]) -> Options {
 
 /// A sample value for a key's flag: the first language, else a number every key takes.
 fn sample(key: &str) -> &'static str {
-    if key == "load.language" {
-        "en"
-    } else {
-        "2"
+    match key {
+        "load.language" => "en",
+        "load.subtalker_draft_offsets" => "o.safetensors",
+        _ => "2",
     }
 }
 
@@ -40,11 +40,22 @@ fn every_setting_is_a_load_row_unset_by_default() {
 fn each_setting_is_read_from_its_flag_and_from_a_document() {
     for key in SAMPLER {
         let row = descriptor(key).unwrap();
-        let o = flags(&[row.flags[0], sample(key)]);
+        // Drafter offsets are refused without speculation, so they are read beside it.
+        let mut given = vec![row.flags[0], sample(key)];
+        if key == "load.subtalker_draft_offsets" {
+            given.extend(["--subtalker-speculate", "2"]);
+        }
+        let o = flags(&given);
         let given = o.load.sampling();
-        assert_eq!(given.len(), 1, "{key}: {given:?}");
+        let expected = if key == "load.subtalker_draft_offsets" { 2 } else { 1 };
+        assert_eq!(given.len(), expected, "{key}: {given:?}");
         assert!(given.contains_key(row.name), "{key}: {given:?}");
-        let value = if key == "load.language" { "\"en\"" } else { "2" };
+        let value = match key {
+            "load.language" => "\"en\"",
+            "load.subtalker_speculate" => "\"2\"",
+            "load.subtalker_draft_offsets" => "\"o.safetensors\"",
+            _ => "2",
+        };
         let doc = format!(r#"{{"load": {{"{}": {value}}}}}"#, row.name);
         let o = Options::from_json(&doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
         assert!(o.load.sampling().contains_key(row.name), "{doc}");
@@ -75,7 +86,11 @@ fn an_engine_without_them_refuses_each_by_its_key() {
     assert!(qwen.sampler);
     for key in SAMPLER {
         let row = descriptor(key).unwrap();
-        check(&flags(&[row.flags[0], sample(key)]), &qwen).unwrap_or_else(|e| panic!("{key}: {e}"));
+        let mut given = vec![row.flags[0], sample(key)];
+        if key == "load.subtalker_draft_offsets" {
+            given.extend(["--subtalker-speculate", "2"]);
+        }
+        check(&flags(&given), &qwen).unwrap_or_else(|e| panic!("{key}: {e}"));
     }
 }
 
@@ -125,6 +140,95 @@ fn a_top_k_of_1_is_greedy_decoding_and_refused() {
             check(&flags(&[flag, ok]), &qwen).unwrap_or_else(|e| panic!("{flag} {ok}: {e}"));
         }
     }
+}
+
+/// #628: speculative codebooks are a variant option of the sampler settings, off when unset, recorded in provenance
+/// when given, refused by name on an engine without them (above), and refused by name beside a greedy sub-talker.
+#[test]
+fn speculative_codebooks_are_a_recorded_variant_and_never_run_with_a_greedy_sub_talker() {
+    let row = descriptor("load.subtalker_speculate").unwrap();
+    let variants = row.variants.expect("a variant option");
+    let classes: Vec<(&str, &str)> = variants.iter().map(|v| (v.name, v.identity.name())).collect();
+    assert_eq!(
+        classes,
+        [
+            ("1", "exact"),
+            ("2", "distribution"),
+            ("4", "distribution"),
+            ("8", "distribution")
+        ]
+    );
+    assert!(
+        row.help.contains("the same seed") && row.help.contains("different codes"),
+        "{}",
+        row.help
+    );
+    let schema = ggtts_core::options::schema();
+    assert_eq!(
+        schema["properties"]["load"]["properties"]["subtalker_speculate"]["x-ggtts-identity"]["4"],
+        "distribution"
+    );
+    // Recorded when given, so every report and the trace header name K.
+    let info = EngineInfo {
+        family: "qwen3-tts".into(),
+        backend: "cpu".into(),
+        parity: "exact".into(),
+    };
+    let r = record(&flags(&["--subtalker-speculate", "4"]), &info);
+    assert_eq!(r["sampling"], serde_json::json!({"subtalker_speculate": "4"}));
+    // A value the table does not list is refused by its key.
+    let args: Vec<String> = ["--subtalker-speculate", "3"].iter().map(|s| s.to_string()).collect();
+    assert!(Options::from_args(&args)
+        .unwrap_err()
+        .to_string()
+        .contains("subtalker_speculate"));
+    // Beside a greedy sub-talker it is refused by the greedy setting's name, with the reason.
+    let qwen = Capabilities::of("qwen3-tts").unwrap();
+    for (flag, value, key) in [
+        ("--subtalker-top-k", "1", "load.subtalker_top_k"),
+        ("--subtalker-temperature", "0", "load.subtalker_temperature"),
+    ] {
+        let r = check(&flags(&["--subtalker-speculate", "4", flag, value]), &qwen).unwrap_err();
+        assert_eq!(r.key, key, "{flag} {value}");
+        assert!(r.message.contains("greedy decoding of the sub-talker"), "{}", r.message);
+    }
+    check(&flags(&["--subtalker-speculate", "4"]), &qwen).unwrap();
+    // Measured on CPU only: K above 1 on CUDA is refused by its key until a CUDA run is recorded; off is not.
+    let r = check(&flags(&["--subtalker-speculate", "4", "--device", "cuda"]), &qwen).unwrap_err();
+    assert_eq!(r.key, "load.subtalker_speculate");
+    assert!(r.message.contains("measured on CPU only"), "{}", r.message);
+    check(&flags(&["--subtalker-speculate", "1", "--device", "cuda"]), &qwen).unwrap();
+    check(&flags(&["--subtalker-speculate", "4", "--device", "cpu"]), &qwen).unwrap();
+}
+
+/// #685: trained drafter offsets are a path the record names, and are refused by their key without speculation,
+/// where they would do nothing.
+#[test]
+fn drafter_offsets_need_speculation_and_are_recorded() {
+    let qwen = Capabilities::of("qwen3-tts").unwrap();
+    for extra in [&[][..], &["--subtalker-speculate", "1"][..]] {
+        let mut given = vec!["--subtalker-draft-offsets", "o.safetensors"];
+        given.extend(extra);
+        let r = check(&flags(&given), &qwen).unwrap_err();
+        assert_eq!(r.key, "load.subtalker_draft_offsets", "{given:?}");
+        assert!(r.message.contains("load.subtalker_speculate above 1"), "{}", r.message);
+    }
+    let o = flags(&[
+        "--subtalker-speculate",
+        "4",
+        "--subtalker-draft-offsets",
+        "o.safetensors",
+    ]);
+    check(&o, &qwen).unwrap();
+    let info = EngineInfo {
+        family: "qwen3-tts".into(),
+        backend: "cpu".into(),
+        parity: "exact".into(),
+    };
+    assert_eq!(
+        record(&o, &info)["sampling"],
+        serde_json::json!({"subtalker_speculate": "4", "subtalker_draft_offsets": "o.safetensors"})
+    );
 }
 
 #[test]

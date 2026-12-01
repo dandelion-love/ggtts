@@ -62,6 +62,7 @@ if state=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrereleas
     }
     # No --clobber: an existing asset is never replaced. A partial upload fails visibly.
     gh release upload "$TAG" "$@" --repo "$GITHUB_REPOSITORY"
+
 else
     notes=$(mktemp)
     trap 'rm -f "$notes"' EXIT

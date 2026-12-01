@@ -1,0 +1,365 @@
+//! `render.stream_unit` `frame` (#626) on a test engine that splits and decodes frames as they arrive: the plan's
+//! first chunk reaches the output while its frames are still being generated, it is drawn once whatever the judge
+//! says and is not trimmed, later chunks are judged, redrawn and trimmed as by chunk, and the streamed pieces are the
+//! read. An engine that does not stream by frame, and a stream that carries evidence, are refused before anything is
+//! drawn.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use ggtts_core::audio::{Judgement, Verdict};
+use ggtts_core::cancel::{CancelOutcome, CancelSignal};
+use ggtts_core::capabilities::Capabilities;
+use ggtts_core::engine::{
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, FrameStream, Generated, Pcm,
+    Split, Stop,
+};
+use ggtts_core::hooks::Hooks;
+use ggtts_core::pipeline::{render_plan, Judge, Observers, Output, RenderError, RenderOptions, StorySeeds, StreamMode};
+use ggtts_core::profile::Profile;
+use ggtts_core::text::PlannedChunk;
+use ggtts_core::trace::{Events, NullEvents};
+use ggtts_fake::FakeEngine;
+
+/// Samples a frame decodes to.
+const PER_FRAME: usize = 4;
+/// Frames the test frame decoder takes before it hands out their samples.
+const BLOCK: usize = 3;
+
+/// What happened, in order: each frame generated and each piece handed to the output.
+#[derive(Debug, Clone, PartialEq)]
+enum Seen {
+    Frame,
+    Piece(usize),
+}
+
+type Log = Rc<RefCell<Vec<Seen>>>;
+
+/// Frames from a seed: `12 + seed % 5` of them, two codebooks, each frame's samples loud enough to be speech.
+fn frames_of(seed: u64) -> Vec<u16> {
+    let n = 12 + (seed % 5) as usize;
+    (0..n).flat_map(|f| [f as u16 + 1, (seed % 7) as u16]).collect()
+}
+
+fn samples_of(frame: &[u16]) -> Vec<f32> {
+    vec![0.05 * f32::from(frame[0]) / 16.0 + 0.1; PER_FRAME]
+}
+
+struct Generator(Log);
+struct Decoder;
+
+impl ChunkGenerator for Generator {
+    fn family(&self) -> &str {
+        "framer"
+    }
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        Ok(Generated {
+            codes: Codes {
+                codebooks: 2,
+                frames: frames_of(req.seed),
+            },
+            stop: Stop::Eos,
+        })
+    }
+    fn generate_framed(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        _events: &mut dyn Events,
+        _hooks: &mut Hooks,
+        _cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(&[u16]),
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        let g = self.generate(req)?;
+        for frame in g.codes.frames.chunks(2) {
+            self.0.borrow_mut().push(Seen::Frame);
+            on_frame(frame);
+        }
+        Ok(CancelOutcome::Completed(g))
+    }
+}
+
+impl ChunkDecoder for Decoder {
+    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        Ok(Pcm {
+            samples: codes.frames.chunks(2).flat_map(samples_of).collect(),
+            sample_rate: 400,
+        })
+    }
+    fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+        Ok(Box::new(Blocks(Vec::new())))
+    }
+}
+
+/// Hands out every [`BLOCK`] frames' samples, as the batch decode gives them.
+struct Blocks(Vec<f32>);
+
+impl FrameStream for Blocks {
+    fn sample_rate(&self) -> u32 {
+        400
+    }
+    fn push(&mut self, frame: &[u16]) -> Result<Vec<f32>, EngineError> {
+        self.0.extend(samples_of(frame));
+        Ok(if self.0.len() >= BLOCK * PER_FRAME {
+            std::mem::take(&mut self.0)
+        } else {
+            Vec::new()
+        })
+    }
+    fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+        Ok(std::mem::take(&mut self.0))
+    }
+}
+
+/// The test engine: the fake engine's profile and info, its own halves, and capabilities that stream by frame.
+struct Framer {
+    fake: FakeEngine,
+    generator: Generator,
+    decoder: Decoder,
+}
+
+impl Framer {
+    fn new(log: &Log) -> Self {
+        Self {
+            fake: FakeEngine::new(HashMap::new(), HashMap::new()),
+            generator: Generator(log.clone()),
+            decoder: Decoder,
+        }
+    }
+}
+
+impl Engine for Framer {
+    fn info(&self) -> &EngineInfo {
+        self.fake.info()
+    }
+    fn profile(&self) -> &Profile {
+        self.fake.profile()
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            stream_units: vec!["chunk", "frame"],
+            ..self.fake.capabilities()
+        }
+    }
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        self.generator.generate(req)
+    }
+    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        self.decoder.decode(codes)
+    }
+    fn split(&mut self) -> Option<Split<'_>> {
+        Some(Split {
+            generator: &mut self.generator,
+            decoder: &mut self.decoder,
+        })
+    }
+}
+
+/// Rejects every draw, so a chunk that can be redrawn is redrawn to its limit.
+struct RejectAll;
+
+impl Judge for RejectAll {
+    fn judge(&mut self, _profile: &Profile, _samples: &[f32], _rate: u32, _text: &str) -> Judgement {
+        Judgement {
+            verdict: Some(Verdict::Runaway),
+            s_per_char: 9.0,
+        }
+    }
+}
+
+fn plan() -> Vec<PlannedChunk> {
+    ["一二三。", "四五六。", "七八九。"]
+        .iter()
+        .enumerate()
+        .map(|(i, t)| PlannedChunk {
+            para: 0,
+            text: (*t).to_string(),
+            punct: "。".into(),
+            last_in_para: i == 2,
+        })
+        .collect()
+}
+
+fn opts(profile: &Profile, unit: &str) -> RenderOptions {
+    RenderOptions {
+        redraw: 2,
+        level: false,
+        stream_unit: unit.into(),
+        ..RenderOptions::for_profile(profile)
+    }
+}
+
+/// AC2 and the judge rule (C6): with `frame`, the first chunk's samples reach the sink before its last frame is
+/// generated, in more than one piece; it is drawn once though the judge rejects it, and kept untrimmed. The later
+/// chunks are redrawn to the limit, as by chunk. The raw pieces, concatenated, are the read.
+#[test]
+fn the_first_chunk_streams_by_frame_and_is_drawn_once() {
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let chunks = plan();
+    let seeds = StorySeeds {
+        story_id: "frames",
+        salt: "",
+    };
+    let o = opts(&profile, "frame");
+    let mut streamed: Vec<(usize, usize, Vec<f32>)> = Vec::new();
+    let mut sink = |p: ggtts_core::pipeline::StreamPiece<'_>| {
+        log.borrow_mut().push(Seen::Piece(p.chunk));
+        streamed.push((p.chunk, p.start, p.samples.to_vec()));
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let obs = &mut Observers::new(&mut events, &mut hooks);
+    let output = Output::Stream {
+        sink: &mut sink,
+        level: StreamMode::Raw,
+    };
+    let read = render_plan(&mut engine, &chunks, &seeds, &mut RejectAll, &o, obs, output).unwrap();
+
+    // The first chunk's pieces came while its frames were being generated, not after the last one.
+    let log = log.borrow().clone();
+    let first_piece = log.iter().position(|s| *s == Seen::Piece(0)).unwrap();
+    let frames_0 = frames_of(read.chunks[0].seed).len() / 2;
+    let frames_before = log[..first_piece].iter().filter(|s| **s == Seen::Frame).count();
+    assert_eq!(
+        frames_before, BLOCK,
+        "the first piece follows the first block of frames: {log:?}"
+    );
+    assert!(
+        frames_before < frames_0,
+        "the first piece came before the chunk's last frame"
+    );
+    assert!(
+        streamed.iter().filter(|p| p.0 == 0).count() > 1,
+        "the first chunk came in pieces"
+    );
+
+    // Drawn once and untrimmed; the later chunks redrawn to the limit.
+    assert_eq!(
+        read.chunks[0].redraws, 0,
+        "a chunk heard as it is generated is never redrawn"
+    );
+    let c0 = &read.chunks[0];
+    assert_eq!(
+        c0.span.1 - c0.span.0,
+        c0.decoded_samples,
+        "the first chunk is not trimmed"
+    );
+    for c in &read.chunks[1..] {
+        assert_eq!(c.redraws, o.redraw, "chunk {} is judged and redrawn as by chunk", c.i);
+    }
+
+    // The pieces are the read, each at its place.
+    let mut joined = Vec::new();
+    for (_, start, s) in &streamed {
+        assert_eq!(*start, joined.len(), "a piece starts where the last ended");
+        joined.extend_from_slice(s);
+    }
+    assert_eq!(joined, read.samples, "the raw pieces are the read");
+}
+
+/// With `chunk` the same engine and plan stream each kept chunk whole: the first chunk is one piece, after its last
+/// frame, and it is redrawn like the others.
+#[test]
+fn by_chunk_the_first_chunk_is_judged_and_streamed_whole() {
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "frames",
+        salt: "",
+    };
+    let mut pieces = Vec::new();
+    let mut sink = |p: ggtts_core::pipeline::StreamPiece<'_>| {
+        pieces.push(p.chunk);
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let obs = &mut Observers::new(&mut events, &mut hooks);
+    let output = Output::Stream {
+        sink: &mut sink,
+        level: StreamMode::Raw,
+    };
+    let o = opts(&profile, "chunk");
+    let read = render_plan(&mut engine, &plan(), &seeds, &mut RejectAll, &o, obs, output).unwrap();
+    assert_eq!(pieces, vec![0, 1, 2]);
+    assert_eq!(read.chunks[0].redraws, o.redraw);
+    assert!(log.borrow().is_empty(), "nothing was generated frame by frame");
+}
+
+/// AC3: an engine that does not stream by frame (the fake engine) refuses `frame` under its key before anything is
+/// drawn, in its capabilities' words.
+#[test]
+fn an_engine_without_frame_streaming_refuses_it_before_any_draw() {
+    let mut fake = FakeEngine::new(HashMap::new(), HashMap::new());
+    let profile = *fake.profile();
+    let seeds = StorySeeds {
+        story_id: "frames",
+        salt: "",
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let obs = &mut Observers::new(&mut events, &mut hooks);
+    let mut drawn = 0;
+    let mut sink = |_: ggtts_core::pipeline::StreamPiece<'_>| {
+        drawn += 1;
+        Ok(())
+    };
+    let output = Output::Stream {
+        sink: &mut sink,
+        level: StreamMode::Raw,
+    };
+    let e = render_plan(
+        &mut fake,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame"),
+        obs,
+        output,
+    )
+    .unwrap_err();
+    match e {
+        RenderError::Refused(r) => {
+            assert_eq!(r.key, "render.stream_unit");
+            assert_eq!(r, fake.capabilities().refusal("render.stream_unit", Some("frame")));
+        }
+        other => panic!("{other}"),
+    }
+    assert_eq!(drawn, 0, "nothing was drawn");
+}
+
+/// A stream that carries evidence names each piece's kept draw and why it stopped, which a piece streamed by frame
+/// precedes: refused under `render.stream_unit` before anything is drawn.
+#[test]
+fn a_stream_that_carries_evidence_refuses_frame() {
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "frames",
+        salt: "",
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let obs = &mut Observers::new(&mut events, &mut hooks);
+    let mut sink = |_: ggtts_core::pipeline::StreamEvidencePiece<'_>| Ok(());
+    let output = Output::StreamEvidence {
+        sink: &mut sink,
+        level: StreamMode::Raw,
+    };
+    let e = render_plan(
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame"),
+        obs,
+        output,
+    )
+    .unwrap_err();
+    match e {
+        RenderError::Refused(r) => assert_eq!(r.key, "render.stream_unit"),
+        other => panic!("{other}"),
+    }
+    assert!(log.borrow().is_empty(), "nothing was generated");
+}

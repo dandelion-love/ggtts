@@ -28,7 +28,9 @@ use crate::engine::EngineInfo;
 use crate::pipeline::RenderOptions;
 use crate::profile::Profile;
 use crate::steer::{SteerFile, Steering};
-use crate::variants::{Variant, DEFAULT_SCHEDULER, SCHEDULERS, SCHEDULER_NAMES};
+use crate::variants::{
+    Variant, DEFAULT_SCHEDULER, DEFAULT_STREAM_UNIT, SCHEDULERS, SCHEDULER_NAMES, STREAM_UNITS, STREAM_UNIT_NAMES,
+};
 
 /// The options value's format version, written as `version` in every document.
 pub const VERSION: u32 = 1;
@@ -164,7 +166,7 @@ pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr
 
 /// The Qwen3-TTS sampler settings, frame cap and language, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 9] = [
+pub const SAMPLER: [&str; 11] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -172,6 +174,8 @@ pub const SAMPLER: [&str; 9] = [
     "load.subtalker_temperature",
     "load.subtalker_top_k",
     "load.subtalker_top_p",
+    "load.subtalker_speculate",
+    "load.subtalker_draft_offsets",
     "load.max_frames",
     "load.language",
 ];
@@ -367,6 +371,30 @@ pub const TABLE: &[Descriptor] = &[
         ..row("subtalker_top_p", SL, L, Kind::Number { min: Some(0.0) }, "null")
     },
     Descriptor {
+        flags: &["--subtalker-speculate"],
+        variants: Some(crate::variants::SPECULATE),
+        help: "Qwen3-TTS only, CPU only until a CUDA run is recorded: speculative codebooks (#628). The code predictor drafts the next codebooks with the later \
+               depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes \
+               come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed \
+               gives different codes from the same distribution (identity class distribution).",
+        ..row(
+            "subtalker_speculate",
+            SL,
+            L,
+            Kind::Choice(crate::variants::SPECULATE_NAMES),
+            "null"
+        )
+    },
+    Descriptor {
+        flags: &["--subtalker-draft-offsets"],
+        help: "Qwen3-TTS only: trained offsets for the speculative codebooks' drafter (#685), a safetensors file of \
+               draft.{j}.{d}.down and draft.{j}.{d}.up tensors made for this talker. Each draft's hidden row is moved \
+               by its offset before the later depth's head, so more drafts are accepted; the verifier is unchanged, \
+               so the codes keep their distribution. Needs load.subtalker_speculate above 1; unset drafts from the \
+               rows unchanged.",
+        ..row("subtalker_draft_offsets", SL, L, Kind::Path, "null")
+    },
+    Descriptor {
         flags: &["--max-frames"],
         help: "Qwen3-TTS only: the frame cap of one chunk (12.5 frames a second); unset is 1200, as ggtts has always \
                rendered.",
@@ -501,6 +529,18 @@ pub const TABLE: &[Descriptor] = &[
         help: "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k \
                before chunk k+1. A variant: the record names the one that ran, with its identity class.",
         ..row("scheduler", SR, R, Kind::Choice(SCHEDULER_NAMES), "\"sequential\"")
+    },
+    Descriptor {
+        flags: &["--stream-unit"],
+        variants: Some(STREAM_UNITS),
+        help: "What the output is handed at a time. chunk: each kept chunk, judged and trimmed. frame (qwen3-tts \
+               only): the first chunk as its frames are decoded, by the carried-state frame decoder, so on a raw stream, or \
+               a levelled one whose hold is short, first audio comes after about a second of frames instead of after the \
+               whole first chunk (a levelled stream first writes when its hold is full, so its default 5 s hold gains \
+               nothing on a short first chunk); that chunk is drawn once (heard before it is judged, so never redrawn) and \
+               not trimmed, and later chunks stream by chunk. Not with a stream that carries evidence. A variant: the \
+               record names the one that ran, with its identity class.",
+        ..row("stream_unit", SR, R, Kind::Choice(STREAM_UNIT_NAMES), "\"chunk\"")
     },
     // ── observe ──
     Descriptor {
@@ -774,6 +814,13 @@ pub struct Load {
     /// Qwen3-TTS's sub-talker top-p; the talker's when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtalker_top_p: Option<f64>,
+    /// Qwen3-TTS's speculative codebooks: codes per verify pass, one of [`crate::variants::SPECULATE_NAMES`]; off
+    /// when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtalker_speculate: Option<String>,
+    /// Qwen3-TTS's trained drafter offsets for the speculative codebooks (#685); none when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtalker_draft_offsets: Option<PathBuf>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
@@ -799,6 +846,13 @@ impl Load {
         put("subtalker_temperature", self.subtalker_temperature.map(Value::from));
         put("subtalker_top_k", self.subtalker_top_k.map(Value::from));
         put("subtalker_top_p", self.subtalker_top_p.map(Value::from));
+        put("subtalker_speculate", self.subtalker_speculate.clone().map(Value::from));
+        put(
+            "subtalker_draft_offsets",
+            self.subtalker_draft_offsets
+                .as_ref()
+                .map(|p| Value::from(p.display().to_string())),
+        );
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));
         m
@@ -825,6 +879,8 @@ impl Default for Load {
             subtalker_temperature: None,
             subtalker_top_k: None,
             subtalker_top_p: None,
+            subtalker_speculate: None,
+            subtalker_draft_offsets: None,
             max_frames: None,
             language: None,
         }
@@ -874,6 +930,9 @@ pub struct Render {
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
     /// `load.engine` is: a document says which scheduler it renders with.
     pub scheduler: String,
+    /// The stream unit variant ([`crate::variants::STREAM_UNITS`]); [`DEFAULT_STREAM_UNIT`] when not given. Always
+    /// written, as the scheduler is.
+    pub stream_unit: String,
     /// The steering read from [`steer`](Self::steer) by [`Options::read_steering`]; never in a document.
     #[serde(skip)]
     pub steering: Option<Steering>,
@@ -898,6 +957,7 @@ impl Default for Render {
             split_at_sentence_end: None,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
+            stream_unit: DEFAULT_STREAM_UNIT.into(),
             steering: None,
         }
     }
@@ -1435,6 +1495,7 @@ impl Options {
         o.instruction.clone_from(&r.instruction);
         o.steer.clone_from(&r.steering);
         o.scheduler.clone_from(&r.scheduler);
+        o.stream_unit.clone_from(&r.stream_unit);
         Ok(o)
     }
 }
@@ -1472,6 +1533,9 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     }
     if !caps.schedulers.contains(&o.render.scheduler.as_str()) {
         out.push("render.scheduler");
+    }
+    if !caps.stream_units.contains(&o.render.stream_unit.as_str()) {
+        out.push("render.stream_unit");
     }
     out
 }
@@ -1520,6 +1584,26 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
             format!("{p} refused: it must be above 0, since the sampler divides by it"),
         ));
     }
+    // Drafter offsets only change what the speculative predictor drafts (#685): without it they would do nothing.
+    if l.subtalker_draft_offsets.is_some() && l.subtalker_speculate.as_deref().unwrap_or("1") == "1" {
+        return Some(Refusal::new(
+            "load.subtalker_draft_offsets",
+            "refused without load.subtalker_speculate above 1: the offsets move what the speculative code predictor \
+             drafts, and it is off",
+        ));
+    }
+    // Speculative codebooks are measured on CPU only (#628): refused on CUDA until a CUDA run is recorded.
+    if let Some(k) = l.subtalker_speculate.as_deref().filter(|k| *k != "1") {
+        if l.device.as_deref() == Some("cuda") {
+            return Some(Refusal::new(
+                "load.subtalker_speculate",
+                format!(
+                    "{k} refused on cuda: speculative codebooks are measured on CPU only, so the {family} engine \
+                     runs them only with --device cpu until a CUDA run is recorded"
+                ),
+            ));
+        }
+    }
     None
 }
 
@@ -1541,6 +1625,7 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
             let value = match key {
                 "load.device" => options.load.device.as_deref(),
                 "render.scheduler" => Some(options.render.scheduler.as_str()),
+                "render.stream_unit" => Some(options.render.stream_unit.as_str()),
                 _ => None,
             };
             return Err(caps.refusal(key, value));
@@ -1624,6 +1709,9 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
     let scheduler = &options.render.scheduler;
     let identity = crate::variants::scheduler(scheduler).map(|v| v.identity.name());
     m.insert("scheduler".into(), json!({"name": scheduler, "identity": identity}));
+    let unit = &options.render.stream_unit;
+    let identity = crate::variants::stream_unit(unit).map(|v| v.identity.name());
+    m.insert("stream_unit".into(), json!({"name": unit, "identity": identity}));
     if !options.marks.ignored.is_empty() {
         let ignored: Vec<Value> = options
             .marks

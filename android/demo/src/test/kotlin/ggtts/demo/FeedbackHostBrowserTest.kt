@@ -2,12 +2,16 @@ package ggtts.demo
 
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import org.junit.Ignore
 import org.junit.Test
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** Exercises the actual transformed page in Chromium; the bridge is a test fake, not Android WebView. */
 class FeedbackHostBrowserTest {
+    // Off at the owner's word (2026-11-29): it fails intermittently on hosted runners only (CI runs 46353662007 and
+    // 46358679379) while passing locally and in the same run's release build, and a flake here can fail a tag build.
+    @Ignore("Flaky on hosted runners; deactivated, see the comment above")
     @Test fun hostPageSavesRestoresAndPlaysOffline() {
         val chrome = listOf("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser")
             .firstOrNull { File(it).canExecute() }

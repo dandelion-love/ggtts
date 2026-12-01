@@ -43,7 +43,7 @@ JOB_MAP = {
     "cuda-compile": set(), "specialized-selection": set(JOBS),
     "check": set(), "build-test": set(), "planted-ceiling": set(), "python": {"python"},
     # tiny-model is selected by tiny_decision below, which reads its own block of ci.yml (workflow_touches).
-    "tiny-model": set(),
+    "tiny-model": set(), "tiny-model-golden": set(),
 }
 
 # Where `feature = "ggml"` gates code: the default build compiles none of it, so only the ggml job runs its tests.
@@ -309,6 +309,9 @@ def decide(event, base_ref, head_ref, same_repo, paths, workflow_selected=None, 
                 selected.update(("binding", "android"))
         if path.startswith(("android/", "scripts/android_build.sh")):
             selected.update(("android", "binding"))
+        if path.startswith(("apps/flutter/", "scripts/release_android.sh", "scripts/test_release_android.sh")):
+            # The Flutter app and the release's app recipe: flutter-packaging builds them as release.yml does.
+            selected.add("android")
         if path.startswith(("scripts/kotlin_binding_test.sh",)):
             selected.add("binding")
         if path.startswith(("scripts/package_and_smoke.sh", "scripts/check_release_version.py", "instruments/", "fixtures/",
@@ -322,6 +325,9 @@ def decide(event, base_ref, head_ref, same_repo, paths, workflow_selected=None, 
         if path in (".github/workflows/release.yml", "scripts/package_cuda_release.sh", "scripts/release_smoke.sh"):
             # release_smoke.sh: package-smoke runs its checks on the fake-engine archive, release-build its real render.
             selected.update(("package", "release"))
+        if path == ".github/workflows/release.yml":
+            # Its android and flutter-windows jobs are flutter-packaging's recipe.
+            selected.add("android")
     return selected
 
 
@@ -372,6 +378,7 @@ TINY_PREFIXES = ("crates/ggtts-qwen3-tts/", "crates/ggtts-core/", "crates/ggtts-
 TINY_FILES = {"scripts/tiny_fixture.sh", "scripts/cut_tiny_fixture.py", "Cargo.toml", "Cargo.lock",
               "rust-toolchain.toml", ".gitmodules", "crates/ggtts-book/tests/steer_tiny.rs"}
 TINY_JOB = "tiny-model"
+TINY_GOLDEN_JOB = "tiny-model-golden"
 
 
 def tiny_path(path):
@@ -462,6 +469,17 @@ def check_cuda_drift():
     return 1 if drift else 0
 
 
+def docs_only_pr(event, base_ref, paths, deleted):
+    """A narrow PR-only fast path. Unknown, removed, or mixed paths need full checks."""
+    if event != "pull_request" or base_ref != "rc" or not paths or deleted:
+        return False
+    def safe(path):
+        return path in {"README.md", "CHANGELOG.md"} or (
+            path.startswith("docs/") and not path.startswith("docs/bindings/")
+            and path.endswith(".md") and ".." not in path.split("/"))
+    return all(safe(path) for path in paths)
+
+
 def main():
     if sys.argv[1:] == ["--check-cuda-drift"]:
         sys.exit(check_cuda_drift())
@@ -470,6 +488,7 @@ def main():
     head_ref = os.environ.get("HEAD_REF", "")
     same_repo = bool(os.environ.get("REPOSITORY")) and os.environ.get("REPOSITORY") == os.environ.get("HEAD_REPO")
     paths = []
+    deleted = True  # An unknown comparison must never qualify for the fast path.
     workflow_selected = None
     workflow_touched_tiny = True
     logging_lock_safe = False
@@ -479,13 +498,18 @@ def main():
         paths = os.fsdecode(subprocess.check_output(
             ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}", "--"]
         )).split("\0")
+        paths = [path for path in paths if path]
+        deleted = bool(subprocess.check_output(
+            ["git", "diff", "--no-renames", "--diff-filter=D", "--name-only", "-z", f"{base}...{head}", "--"]
+        ))
         if WORKFLOW in paths or "Cargo.lock" in paths:
             merge_base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
         if WORKFLOW in paths:
             old = subprocess.check_output(["git", "show", f"{merge_base}:{WORKFLOW}"], text=True)
             new = subprocess.check_output(["git", "show", f"{head}:{WORKFLOW}"], text=True)
             workflow_selected = workflow_changes(old, new)
-            workflow_touched_tiny = workflow_touches(old, new, TINY_JOB)
+            # tiny-model-golden is tiny-model's golden check in its own job; an edit to either block runs both.
+            workflow_touched_tiny = workflow_touches(old, new, TINY_JOB) or workflow_touches(old, new, TINY_GOLDEN_JOB)
         if "Cargo.lock" in paths and CORE_MANIFEST in paths:
             manifests = [path for path in paths if path.endswith("Cargo.toml")]
             if set(manifests) <= {CORE_MANIFEST, CLI_MANIFEST, EVENT_MANIFEST}:
@@ -499,6 +523,10 @@ def main():
                         blob(merge_base, CORE_MANIFEST), blob(head, CORE_MANIFEST), *cli, *event_blobs)
                 except (OSError, subprocess.CalledProcessError, UnicodeError):
                     logging_lock_safe = False
+    docs_only = docs_only_pr(event, base_ref, paths, deleted)
+    print(f"docs_only={'true' if docs_only else 'false'}")
+    if docs_only:
+        print("Documentation-only PR: Rust build/test and plant steps intentionally not run", file=sys.stderr)
     selected = decide(event, base_ref, head_ref, same_repo, paths, workflow_selected, logging_lock_safe)
     for job in JOBS:
         print(f"{job}={'true' if job in selected else 'false'}")

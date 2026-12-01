@@ -92,6 +92,8 @@ jobs:
         run: test -z "${LOCK_MISSING:-}"
 
   build-test:
+    needs: specialized-selection
+    if: needs.specialized-selection.outputs.docs_only != 'true'
     name: build-test (${{ matrix.os }}, CPU)
     strategy:
       fail-fast: false
@@ -201,6 +203,8 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   planted-ceiling:
+    needs: specialized-selection
+    if: needs.specialized-selection.outputs.docs_only != 'true'
     name: planted ceiling (44 must turn the pipeline cases red)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -280,7 +284,8 @@ jobs:
             echo "GGTTS_CODEC=$GGTTS_CODEC"
           } >> "$GITHUB_ENV"
       - name: The tiny model's own checks (the trace and a quiet hook change no token or sample on 8 texts; the planted drawing hook is red)
-        run: cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model -- --ignored --nocapture
+        # The golden 1,024-frame carried-stream check runs in its own job, tiny-model-golden, for wall time.
+        run: cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model -- --ignored --nocapture --skip the_carried_stream_is_within_the_golden_tolerance
       - name: The promotion gate's CPU instrument proof on the tiny model (the stop trace, the hook-boundary logit plant, every event instrument)
         run: |
           set -euo pipefail
@@ -326,6 +331,60 @@ jobs:
           grep -F "the trace changed the output on" planted.txt
           git checkout -- "$f"
           echo "red as required: the planted engine change is seen"
+
+  tiny-model-golden:
+    needs: specialized-selection
+    # tiny-model's golden-fixture check of the carried stream (crates/ggtts-qwen3-tts/tests/tiny_model.rs,
+    # the_carried_stream_is_within_the_golden_tolerance), split out because it took tiny-model past its timeout. Same fixture and setup.
+    if: needs.specialized-selection.outputs.tiny == 'true'
+    name: tiny-model-golden (the carried stream within 1,024 LSB of the CPU golden fixtures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GGTTS_TINY_CACHE: ${{ github.workspace }}/ggtts-tiny-cache
+      GGTTS_DEVICE: cpu
+      # The tiny model never stops, so every request runs to its cap: 120 frames (10 s) keeps the gate's cases, written
+      # for 1200 on the full model, to minutes on a hosted runner. Only those cases read it; the gate leaves it unset.
+      GGTTS_NO_CHANGE_MAX_FRAMES: "120"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The event instruments run under this interpreter (GGTTS_PYTHON unset: python3 on PATH).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.10"
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Fetch the ggml submodule at its pin
+        run: |
+          set -eu
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{40\}\)";$/\1/p' crates/ggtts-ggml-sys/src/lib.rs)
+          test "$(git -C crates/ggtts-ggml-sys/ggml rev-parse HEAD)" = "$pin"
+      - name: The pinned Python packages the event instruments need (the promotion gate's PYTHON_REQUIREMENTS)
+        run: python -m pip install -r instruments/examples/python/loudness-ends/requirements.txt
+      # The cut and the codec (about 820 MB). The cache only spares the download and the cut: the script checks every
+      # file against SOURCE whether it came from the cache or not, and the tests check them again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ggtts-tiny-cache
+          key: ggtts-tiny-${{ hashFiles('crates/ggtts-qwen3-tts/fixtures/tiny/SOURCE') }}
+      - name: The fixture (the published files at the pinned revision, checked by sha256, cut by script; a mismatch is red)
+        run: |
+          set -euo pipefail
+          eval "$(scripts/tiny_fixture.sh)"
+          {
+            echo "GGTTS_TINY_TALKER=$GGTTS_TINY_TALKER"
+            echo "GGTTS_TALKER=$GGTTS_TINY_TALKER"
+            echo "GGTTS_CODEC=$GGTTS_CODEC"
+          } >> "$GITHUB_ENV"
+      - name: The carried stream is within 1,024 LSB of the CPU golden fixtures
+        run: |
+          set -euo pipefail
+          # Cargo exits zero when a filter matches no test, so the run must report its one test passed.
+          cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model \
+            the_carried_stream_is_within_the_golden_tolerance -- --exact --ignored --nocapture 2>&1 | tee golden.log
+          grep -F "test result: ok. 1 passed; 0 failed" golden.log
 
   cuda-compile:
     needs: specialized-selection
@@ -379,6 +438,7 @@ jobs:
     name: Select release and binding checks (a skip is not a pass)
     runs-on: ubuntu-latest
     outputs:
+      docs_only: ${{ steps.select.outputs.docs_only }}
       package: ${{ steps.select.outputs.package }}
       binding: ${{ steps.select.outputs.binding }}
       android: ${{ steps.select.outputs.android }}
@@ -874,8 +934,9 @@ jobs:
             SMOKE_TAG=$tag SMOKE_COMMIT=$GITHUB_SHA scripts/release_smoke.sh container dist/release-ci \
               ubuntu:22.04@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11
           fi
+      # Historical published assets are checked on promotion; ordinary PRs still build and smoke their new artifacts.
       - name: Verify the latest published release as release.yml's verify-published does (sha256 and attestations, with contents read)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.base_ref == 'main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1048,9 +1109,13 @@ jobs:
           python -m pytest -v -rs "$GITHUB_WORKSPACE/crates/ggtts-py/tests"
 
   flutter-packaging:
-    name: Flutter packaging (${{ matrix.platform }})
-    # Opt in when hosted minutes are available. Local builds remain the current evidence.
-    if: ${{ vars.GGTTS_FLUTTER_CI == 'enabled' }}
+    name: Flutter packaging (${{ matrix.platform }}), the release's app recipe
+    # The release's app builds on every pull request that touches them: release.yml's android job runs
+    # scripts/release_android.sh build and its flutter-windows job apps/flutter/tool/release_windows.ps1, and so does
+    # this job, with a placeholder tag, so a tag never meets a recipe no pull request ran. Linux is built here too.
+    # GGTTS_FLUTTER_CI=enabled also runs it on every pull request.
+    needs: specialized-selection
+    if: ${{ needs.specialized-selection.outputs.android == 'true' || vars.GGTTS_FLUTTER_CI == 'enabled' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1061,14 +1126,25 @@ jobs:
             os: windows-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      NDK_VERSION: "27.2.12479018"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: recursive
           persist-credentials: false
-      - name: Install pinned Flutter SDK
+      - run: rustup show active-toolchain || rustup toolchain install
+        shell: bash
+      - name: Fetch the ggml submodule at its pin
         shell: bash
         run: |
+          set -eu
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{40\}\)";$/\1/p' crates/ggtts-ggml-sys/src/lib.rs)
+          test "$(git -C crates/ggtts-ggml-sys/ggml rev-parse HEAD)" = "$pin"
+      - name: Flutter, pinned
+        shell: bash
+        run: |
+          set -eu
           git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -1076,21 +1152,38 @@ jobs:
         if: matrix.platform == 'linux-android'
         shell: bash
         run: |
+          set -eu
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev ninja-build pkg-config libgtk-3-dev liblzma-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
           rustup target add aarch64-linux-android x86_64-linux-android
           cargo install cargo-ndk --version 3.5.4 --locked
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;27.2.12479018'
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - name: Build Linux and Android
+          ndk="$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
+          if [ ! -d "$ndk" ]; then
+            # yes ends on SIGPIPE when sdkmanager exits; with shell: bash (pipefail) that must not fail the step.
+            { yes || true; } | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+      - name: The release's Android check refuses a missing, empty or unexpected file (planted)
+        if: matrix.platform == 'linux-android'
+        shell: bash
+        run: scripts/test_release_android.sh
+      - name: Build Linux, and the release's Android files
         if: matrix.platform == 'linux-android'
         shell: bash
         run: |
+          set -euo pipefail
+          # The release recipe runs the app tests, then the Linux app build runs them again.
+          FLUTTER_JAVA_HOME=$JAVA_HOME_21_X64 scripts/release_android.sh build v0.0.0-ci dist
+          ls -l dist
           apps/flutter/tool/build_app.sh linux
-          apps/flutter/tool/build_app.sh android
-      - name: Build Windows
+      - name: Build the release's Windows app
         if: matrix.platform == 'windows'
         shell: pwsh
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+          GGML_PORTABLE: "1"
         run: |
           flutter config --enable-windows-desktop
-          ./apps/flutter/tool/build_windows.ps1
+          ./apps/flutter/tool/release_windows.ps1 -Tag v0.0.0-ci -Out dist
+          Get-ChildItem dist

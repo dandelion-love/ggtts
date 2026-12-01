@@ -93,6 +93,16 @@ static ma_uint32 prebuffer_low_frames = 0;
 static ma_uint32 prebuffer_capacity_frames = 0;
 static std::atomic<bool> prebuffer_ended{false};
 static std::atomic<bool> prebuffer_force_progress{false};
+// One callback writer publishes all three saturating counters together.
+// bits 0..7 observed gate entries, 8..15 releases, 16..31 active shortfall callbacks.
+static_assert(ATOMIC_INT_LOCK_FREE == 2, "callback diagnostics require lock-free 32-bit atomics");
+static std::atomic<uint32_t> prebuffer_diagnostics{0};
+static bool prebuffer_diagnostics_enabled = false;
+static bool prebuffer_callback_waiting = false;  // callback-only; reset before device start
+static uint32_t increment_field(uint32_t value, unsigned shift, uint32_t maximum) {
+    const uint32_t field = (value >> shift) & maximum;
+    return field == maximum ? value : value + (1u << shift);
+}
 int64_t ma_stream_pause() { std::lock_guard<std::mutex> lock(lifecycle.mutex()); return lifecycle.legacyAllowed() && control.pause() ? 0 : -1; }
 int64_t ma_stream_resume_controlled() { std::lock_guard<std::mutex> lock(lifecycle.mutex()); return lifecycle.legacyAllowed() && control.resume() ? 0 : -1; }
 int64_t ma_stream_stop_controlled() { return lifecycle.stop(control); }
@@ -189,7 +199,18 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
 
     // The device may already be running, but no queued audio is consumed until
     // the startup threshold or end-of-input releases this gate.
-    if (prebuffer_waiting.load(std::memory_order_acquire)) {
+    const bool gate = prebuffer_waiting.load(std::memory_order_acquire);
+    uint32_t diagnostic = 0;
+    if (prebuffer_diagnostics_enabled) {
+        diagnostic = prebuffer_diagnostics.load(std::memory_order_relaxed);
+        if (gate != prebuffer_callback_waiting) {
+            diagnostic = increment_field(diagnostic, gate ? 0 : 8, 255);
+            prebuffer_callback_waiting = gate;
+        }
+    }
+    if (gate) {
+        if (prebuffer_diagnostics_enabled)
+            prebuffer_diagnostics.store(diagnostic, std::memory_order_release);
         memset(out, 0, frame_count * _ctx->channels * sizeof(float));
         return;
     }
@@ -212,9 +233,13 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
 #endif
 
     if (read_frames < frame_count) {
+        if (prebuffer_diagnostics_enabled && !prebuffer_ended.load(std::memory_order_acquire))
+            diagnostic = increment_field(diagnostic, 16, 65535);
         _ctx->is_exhaust = true;
         _ctx->exhaust_count++;
     }
+    if (prebuffer_diagnostics_enabled)
+        prebuffer_diagnostics.store(diagnostic, std::memory_order_release);
 }
 
 static int64_t push_locked(float* buf, int64_t length) {
@@ -285,7 +310,7 @@ int64_t ma_stream_uninit_checked() {
 // Preserve the upstream ABI; new callers use the checked variant.
 void ma_stream_uninit() { (void)ma_stream_uninit_checked(); }
 
-static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust, int64_t prebuffer_frames = 0)
+static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust, int64_t prebuffer_frames = 0, bool diagnostics = false)
 {
     // miniaudio takes 32-bit values, so reject the ones out of range
     if (channels < 1 || channels > MA_MAX_CHANNELS
@@ -364,11 +389,14 @@ static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, in
     _ctx->decay = expf(-1.0f / (FADE_SEC * (float)rate));
     _ctx->fade = fade_on_exhaust != 0;
 
+    prebuffer_diagnostics_enabled = diagnostics;
     prebuffer_target_frames = (ma_uint32)prebuffer_frames;
     prebuffer_low_frames = prebuffer_target_frames / 4;
     prebuffer_capacity_frames = (ma_uint32)(max_buffer_size / channels);
     prebuffer_ended.store(false, std::memory_order_release);
     prebuffer_force_progress.store(false, std::memory_order_release);
+    prebuffer_diagnostics.store(0, std::memory_order_release);
+    prebuffer_callback_waiting = false;
     prebuffer_waiting.store(prebuffer_frames > 0, std::memory_order_release);
 
     ma_result start_result = ma_device_start(&_ctx->device);
@@ -425,7 +453,7 @@ int64_t ma_stream_session_init_buffered(uint64_t id, int64_t max_buffer_size, in
     // The legacy exhaust recovery gate could prevent a short end-of-input tail
     // from draining. The buffered policy owns recovery and requires zero here.
     if (keep_buffer_size != 0) return -7;
-    return lifecycle.initialize(id, [&] { return init_locked(max_buffer_size, keep_buffer_size, channels, sample_rate, fade_on_exhaust, prebuffer_frames); });
+    return lifecycle.initialize(id, [&] { return init_locked(max_buffer_size, keep_buffer_size, channels, sample_rate, fade_on_exhaust, prebuffer_frames, true); });
 }
 // A short or empty input must not wait forever for a threshold it cannot reach.
 int64_t ma_stream_session_end_input(uint64_t id) {
@@ -437,6 +465,9 @@ int64_t ma_stream_session_end_input(uint64_t id) {
 }
 int64_t ma_stream_session_buffering(uint64_t id) {
     return lifecycle.invokeSession(id, [&] { return prebuffer_waiting.load(std::memory_order_acquire) ? 1 : 0; });
+}
+int64_t ma_stream_session_buffer_diagnostics(uint64_t id) {
+    return lifecycle.observeSession(id, [&] { return static_cast<int64_t>(prebuffer_diagnostics.load(std::memory_order_acquire)); });
 }
 int64_t ma_stream_session_pause(uint64_t id) { return lifecycle.invokeSession(id, [&] { return control.pause() ? 0 : -1; }); }
 int64_t ma_stream_session_resume(uint64_t id) { return lifecycle.invokeSession(id, [&] { return control.resume() ? 0 : -1; }); }

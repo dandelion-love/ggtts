@@ -66,6 +66,12 @@ EXPORT int64_t ma_stream_session_init_buffered(uint64_t id, int64_t max_buffer_s
 EXPORT int64_t ma_stream_session_end_input(uint64_t id);
 // 1 buffering (startup or refill), 0 gate released, -1 invalid/stopped.
 EXPORT int64_t ma_stream_session_buffering(uint64_t id);
+// Atomic per-session callback-observed counters: bits 0..7 gate entries,
+// 8..15 gate releases, 16..31 ungated active-input shortfall callbacks.
+// Fields saturate at their maximum; -1 means invalid/uninitialized/released.
+// A stopped session remains observable until released. Intentional gate
+// silence and post-end drain are excluded. This is not a hardware underrun.
+EXPORT int64_t ma_stream_session_buffer_diagnostics(uint64_t id);
 EXPORT int64_t ma_stream_session_pause(uint64_t id);
 EXPORT int64_t ma_stream_session_resume(uint64_t id);
 EXPORT int64_t ma_stream_session_stop(uint64_t id);

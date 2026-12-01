@@ -11,6 +11,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
 import 'playback_session.dart';
+import 'buffer_diagnostics.dart';
 import 'queue_controller.dart';
 import 'queue_monitor.dart';
 import 'queue_status.dart';
@@ -234,6 +235,7 @@ Future<void> renderWithSession(
   PendingRead? pending;
   // Trial-only injection; this is not a shared render option or calibrated policy.
   final trialPrebufferMs = request['trialPrebufferMs'] as int? ?? 0;
+  final trialBufferDiagnostics = request['trialBufferDiagnostics'] == true;
   final timingPort = request['timingPort'] as SendPort?;
   final timings = ReadTimings(
     sink: timingPort == null
@@ -263,10 +265,13 @@ Future<void> renderWithSession(
               setup: () {
                 if (!audioReady) {
                   final int initResult;
-                  if (trialPrebufferMs > 0) {
+                  if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
                     if (audio is! BufferedReadPlayback ||
                         !(audio as BufferedReadPlayback)
-                            .supportsBufferedStart) {
+                            .supportsBufferedStart ||
+                        (trialBufferDiagnostics &&
+                            !(audio as BufferedReadPlayback)
+                                .supportsBufferDiagnostics)) {
                       throw UnsupportedError(
                         'Buffered output is unavailable for this audio backend.',
                       );
@@ -343,7 +348,7 @@ Future<void> renderWithSession(
       } finally {
         timings.streamEnded();
       }
-      if (audioReady && trialPrebufferMs > 0) {
+      if (audioReady && (trialPrebufferMs > 0 || trialBufferDiagnostics)) {
         final ended = (audio as BufferedReadPlayback).endInput();
         if (ended != 0) {
           if (audio.state() == 3) throw ReadStopped();
@@ -379,6 +384,19 @@ Future<void> renderWithSession(
               throw StateError('Queue monitor did not stop. Restart the app.');
           } finally {
             answer.close();
+          }
+        }
+        if (audioAttached &&
+            trialBufferDiagnostics &&
+            audio is BufferedReadPlayback) {
+          try {
+            port.send({
+              'finalBufferCounters': (audio as BufferedReadPlayback)
+                  .bufferDiagnostics(),
+            });
+          } catch (_) {
+            // Observation must never prevent audio release.
+            port.send({'finalBufferCounters': null});
           }
         }
         if (audioAttached && audio.release() != 0) {
@@ -732,6 +750,8 @@ class _ReadPageState extends State<ReadPage> {
   AudioPlayer? _diagnosticPlayer;
   SavedRead? _diagnosticSaved;
   final List<String> _diagnosticTimings = [];
+  int? _bufferSnapshot;
+  int _bufferSnapshotSequence = 0;
   ImportedBook? _importedBook;
   Stopwatch? _readClock;
   Duration? _loadedAfter;
@@ -1287,6 +1307,8 @@ class _ReadPageState extends State<ReadPage> {
         });
       return;
     }
+    _bufferSnapshot = null;
+    _bufferSnapshotSequence = 0;
     final queueReadId = ++_queueReadId;
     _queue.begin(queueReadId);
     setState(() {
@@ -1386,6 +1408,8 @@ class _ReadPageState extends State<ReadPage> {
             'trialPrebufferMs': const int.fromEnvironment(
               'GGTTS_TRIAL_PREBUFFER_MS',
             ),
+          if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS'))
+            'trialBufferDiagnostics': true,
           if (_diagnostics != null) 'timingPort': port.sendPort,
         };
         if (widget.renderEntry == renderWorker &&
@@ -1416,7 +1440,37 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['readId'] != null) {
+            final value = message['bufferCounters'];
+            final sequence = message['sequence'];
+            if (mounted &&
+                _queueReadId == queueReadId &&
+                message['readId'] == queueReadId &&
+                sequence is int &&
+                sequence > _bufferSnapshotSequence &&
+                value is int &&
+                value >= 0 &&
+                value <= 0xffffffff &&
+                !_gate.terminal &&
+                !_gate.stopRequested) {
+              _bufferSnapshotSequence = sequence;
+              if (_bufferSnapshot != value) {
+                setState(() => _bufferSnapshot = value);
+                debugPrint('ggtts-buffer seq=$sequence packed=$value');
+              }
+            }
             _queue.receive(message);
+            continue;
+          }
+          if (message.containsKey('finalBufferCounters')) {
+            final value = message['finalBufferCounters'];
+            if (mounted &&
+                _queueReadId == queueReadId &&
+                value is int &&
+                value >= 0 &&
+                value <= 0xffffffff) {
+              setState(() => _bufferSnapshot = value);
+              debugPrint('ggtts-buffer final packed=$value');
+            }
             continue;
           }
           if (message['generationEnded'] == true) {
@@ -1476,6 +1530,10 @@ class _ReadPageState extends State<ReadPage> {
                   'audio': initial['audio'],
                   'rate': message['rate'],
                   'readId': queueReadId,
+                  if (const bool.fromEnvironment(
+                    'GGTTS_TRIAL_BUFFER_DIAGNOSTICS',
+                  ))
+                    'bufferDiagnostics': true,
                 }, onExit: monitorExit.sendPort);
                 queueMonitor = monitor;
                 if (_gate.stopRequested || !mounted) {
@@ -2023,6 +2081,8 @@ class _ReadPageState extends State<ReadPage> {
                     ? SoftwareQueueStatus(value: _queue.display)
                     : const SizedBox.shrink(),
               ),
+              if (_bufferSnapshot != null)
+                Text(BufferDiagnostics.fromPacked(_bufferSnapshot!).label),
               if (_readTimingText() != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),

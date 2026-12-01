@@ -32,7 +32,9 @@ class AudioSession {
         _push = lib.lookupFunction<_PushC, _PushD>('ma_stream_session_push'),
         _initBuffered = _optionalBufferedInit(lib),
         _endInput = _optionalOp(lib, 'ma_stream_session_end_input'),
-        _buffering = _optionalOp(lib, 'ma_stream_session_buffering');
+        _buffering = _optionalOp(lib, 'ma_stream_session_buffering'),
+        _bufferDiagnostics =
+            _optionalOp(lib, 'ma_stream_session_buffer_diagnostics');
 
   static _BufferedInitD? _optionalBufferedInit(DynamicLibrary lib) {
     try {
@@ -76,7 +78,7 @@ class AudioSession {
   final _OpD _pause, _resume, _stop, _release, _empty, _state, _queued;
   final _PushD _push;
   final _BufferedInitD? _initBuffered;
-  final _OpD? _endInput, _buffering;
+  final _OpD? _endInput, _buffering, _bufferDiagnostics;
 
   /// All three symbols are required; unsupported libraries never silently fall back.
   bool get supportsBufferedStart =>
@@ -127,6 +129,10 @@ class AudioSession {
     }
     return _buffering!(id);
   }
+
+  /// Packed callback-observed software counters; null means unsupported.
+  bool get supportsBufferDiagnostics => _bufferDiagnostics != null;
+  int? bufferDiagnostics() => _bufferDiagnostics?.call(id);
 
   int pause() => _pause(id);
   int resume() => _resume(id);

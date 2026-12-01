@@ -67,6 +67,14 @@ class QueuePoller {
   }
 }
 
+int? readBufferDiagnosticsSafely(int? Function() read) {
+  try {
+    return read();
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Observes an existing session by ID; never reserves, mutates or releases it.
 /// A caller must stop or kill this isolate when its read ends.
 void queueMonitorWorker(
@@ -101,6 +109,10 @@ void queueMonitorWorker(
           'state': observation.state.name,
           'frames': observation.queuedFrames,
           'rate': observation.sampleRate,
+          if (request['bufferDiagnostics'] == true)
+            'bufferCounters': readBufferDiagnosticsSafely(
+              audio.bufferDiagnostics,
+            ),
         });
       },
     );

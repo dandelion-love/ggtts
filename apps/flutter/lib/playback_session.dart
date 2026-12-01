@@ -48,6 +48,8 @@ abstract interface class ReadPlayback {
 /// Optional bounded startup/refill gate on the shared software output session.
 abstract interface class BufferedReadPlayback {
   bool get supportsBufferedStart;
+  bool get supportsBufferDiagnostics;
+  int? bufferDiagnostics();
   int initBuffered({required int sampleRate, required int prebufferMs});
   int endInput();
 }
@@ -108,6 +110,10 @@ class PlaybackSession implements ReadPlayback, BufferedReadPlayback {
   bool get supportsBufferedStart => _native?.supportsBufferedStart ?? false;
 
   @override
+  bool get supportsBufferDiagnostics =>
+      _native?.supportsBufferDiagnostics ?? false;
+
+  @override
   int initBuffered({required int sampleRate, required int prebufferMs}) {
     if (!supportsBufferedStart) {
       throw UnsupportedError(
@@ -130,6 +136,10 @@ class PlaybackSession implements ReadPlayback, BufferedReadPlayback {
     }
     return _native!.endInput();
   }
+
+  /// Packed atomic software callback counters; null for unsupported output.
+  @override
+  int? bufferDiagnostics() => _native?.bufferDiagnostics();
 
   int pause() => _native?.pause() ?? _callInt('pause', '(J)I', [id]);
   int resume() => _native?.resume() ?? _callInt('resume', '(J)I', [id]);

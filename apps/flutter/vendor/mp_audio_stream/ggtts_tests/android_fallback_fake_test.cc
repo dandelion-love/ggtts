@@ -170,6 +170,67 @@ int main(int argc, char**) {
     assert(ma_stream_session_stop(buffered) == 0);
     assert(ma_stream_session_uninit(buffered) == 0);
 
+    // A coherent callback snapshot counts observed gate transitions and only
+    // ungated active-input shortfalls. End drain and intentional silence do not count.
+    const auto measured = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(measured, 8, 0, 1, 24000, 0, 4) == 0);
+    assert(ma_stream_session_buffer_diagnostics(measured) == 0);
+    float measuredOut[8] = {};
+    data_callback(nullptr, measuredOut, nullptr, 2); // startup gate observed
+    assert(ma_stream_session_buffer_diagnostics(measured) == 1);
+    assert(ma_stream_session_push(measured, pair, 2) == 0);
+    assert(ma_stream_session_push(measured, pair, 2) == 0);
+    data_callback(nullptr, measuredOut, nullptr, 6); // release and active shortfall
+    assert(ma_stream_session_buffer_diagnostics(measured) == (1 + (1 << 8) + (1 << 16)));
+    data_callback(nullptr, measuredOut, nullptr, 2); // refill gate observed
+    assert(ma_stream_session_buffer_diagnostics(measured) == (2 + (1 << 8) + (1 << 16)));
+    assert(ma_stream_session_end_input(measured) == 0);
+    data_callback(nullptr, measuredOut, nullptr, 2); // post-end short tail is excluded
+    assert(ma_stream_session_buffer_diagnostics(measured) == (2 + (2 << 8) + (1 << 16)));
+    assert(ma_stream_session_stop(measured) == 0);
+    assert(ma_stream_session_buffer_diagnostics(measured) == (2 + (2 << 8) + (1 << 16)));
+    assert(ma_stream_session_uninit(measured) == 0);
+    assert(ma_stream_session_buffer_diagnostics(measured) == -1);
+
+    // Observe while a callback writer crosses and saturates gate counts.
+    const auto saturating = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(saturating, 8, 0, 1, 24000, 0, 4) == 0);
+    std::atomic<bool> observeDone{false};
+    std::atomic<bool> coherent{true};
+    std::thread observer([&] {
+        while (!observeDone.load()) {
+            const auto packed = ma_stream_session_buffer_diagnostics(saturating);
+            if (packed < 0 || ((packed >> 8) & 255) > (packed & 255)) coherent = false;
+        }
+    });
+    for (int i = 0; i < 300; ++i) {
+        data_callback(nullptr, measuredOut, nullptr, 2);
+        assert(ma_stream_session_push(saturating, pair, 2) == 0);
+        assert(ma_stream_session_push(saturating, pair, 2) == 0);
+        data_callback(nullptr, measuredOut, nullptr, 4);
+    }
+    observeDone = true;
+    observer.join();
+    assert(coherent.load());
+    assert((ma_stream_session_buffer_diagnostics(saturating) & 0xffff) == 0xffff);
+    assert(ma_stream_session_stop(saturating) == 0);
+    assert(ma_stream_session_uninit(saturating) == 0);
+
+    // Zero threshold is an unbuffered comparison, still with active shortfall
+    // observation; after end-input it no longer accumulates drain callbacks.
+    const auto baseline = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(baseline, 8, 0, 1, 24000, 0, 0) == 0);
+    assert(ma_stream_session_buffer_diagnostics(baseline) == 0);
+    data_callback(nullptr, measuredOut, nullptr, 2);
+    assert(ma_stream_session_buffer_diagnostics(baseline) == (1 << 16));
+    for (int i = 0; i < 65540; ++i) data_callback(nullptr, measuredOut, nullptr, 2);
+    assert(ma_stream_session_buffer_diagnostics(baseline) == (int64_t(65535) << 16));
+    assert(ma_stream_session_end_input(baseline) == 0);
+    data_callback(nullptr, measuredOut, nullptr, 2);
+    assert(ma_stream_session_buffer_diagnostics(baseline) == (int64_t(65535) << 16));
+    assert(ma_stream_session_stop(baseline) == 0);
+    assert(ma_stream_session_uninit(baseline) == 0);
+
     // A short stream releases its buffered frames on end-of-input, including
     // when user pause remains in effect until an explicit Resume.
     const auto shortRead = ma_stream_session_new();

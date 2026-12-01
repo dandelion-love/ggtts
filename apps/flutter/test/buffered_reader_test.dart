@@ -41,14 +41,25 @@ class FakeAudio implements ReadPlayback, BufferedReadPlayback {
     this.supported = true,
     this.endResult = 0,
     this.stopOnEnd = false,
+    this.failSnapshot = false,
   });
   final bool supported;
   final int endResult;
   final bool stopOnEnd;
+  final bool failSnapshot;
   bool ended = false;
   final calls = <String>[];
   @override
   bool get supportsBufferedStart => supported;
+  @override
+  bool get supportsBufferDiagnostics => supported;
+  @override
+  int? bufferDiagnostics() {
+    calls.add('snapshot');
+    if (failSnapshot) throw StateError('snapshot failed');
+    return 0x00030201;
+  }
+
   @override
   bool get usesPresentationTracking => false;
   @override
@@ -99,6 +110,9 @@ Future<(FakeAudio, List<dynamic>)> runReader({
   bool supported = true,
   int endResult = 0,
   bool stopOnEnd = false,
+  bool diagnostics = false,
+  bool failSnapshot = false,
+  int prebufferMs = 1000,
 }) async {
   final root = await Directory.systemTemp.createTemp('ggtts-buffer-test-');
   final port = ReceivePort();
@@ -108,6 +122,7 @@ Future<(FakeAudio, List<dynamic>)> runReader({
     supported: supported,
     endResult: endResult,
     stopOnEnd: stopOnEnd,
+    failSnapshot: failSnapshot,
   );
   try {
     await renderWithSession(
@@ -121,7 +136,8 @@ Future<(FakeAudio, List<dynamic>)> runReader({
         'options': <String, Object?>{},
         'cancellable': true,
         'token': 1,
-        'trialPrebufferMs': 1000,
+        'trialPrebufferMs': prebufferMs,
+        'trialBufferDiagnostics': diagnostics,
       },
       SharedEngineSession(FakeEngine()),
       closeSession: true,
@@ -171,6 +187,37 @@ void main() {
   test('stop racing end-input reports stopped and cleans up', () async {
     final (audio, messages) = await runReader(endResult: -1, stopOnEnd: true);
     expect(audio.calls, ['buffered-init:1000', 'push', 'end', 'release']);
+    expect(messages.any((e) => e is Map && e['stopped'] == true), isTrue);
+  });
+  test('zero threshold diagnostic snapshots before release', () async {
+    final (audio, messages) = await runReader(
+      diagnostics: true,
+      prebufferMs: 0,
+    );
+    expect(audio.calls.take(4), ['buffered-init:0', 'push', 'end', 'drain']);
+    expect(audio.calls.sublist(audio.calls.length - 2), [
+      'snapshot',
+      'release',
+    ]);
+    expect(
+      messages.any((e) => e is Map && e['finalBufferCounters'] == 0x00030201),
+      isTrue,
+    );
+  });
+  test('snapshot error cannot block release or hide stop', () async {
+    final (audio, messages) = await runReader(
+      diagnostics: true,
+      failSnapshot: true,
+      endResult: -1,
+      stopOnEnd: true,
+    );
+    expect(audio.calls, [
+      'buffered-init:1000',
+      'push',
+      'end',
+      'snapshot',
+      'release',
+    ]);
     expect(messages.any((e) => e is Map && e['stopped'] == true), isTrue);
   });
 }

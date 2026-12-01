@@ -92,6 +92,8 @@ jobs:
         run: test -z "${LOCK_MISSING:-}"
 
   build-test:
+    needs: specialized-selection
+    if: needs.specialized-selection.outputs.docs_only != 'true'
     name: build-test (${{ matrix.os }}, CPU)
     strategy:
       fail-fast: false
@@ -201,6 +203,8 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   planted-ceiling:
+    needs: specialized-selection
+    if: needs.specialized-selection.outputs.docs_only != 'true'
     name: planted ceiling (44 must turn the pipeline cases red)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -434,6 +438,7 @@ jobs:
     name: Select release and binding checks (a skip is not a pass)
     runs-on: ubuntu-latest
     outputs:
+      docs_only: ${{ steps.select.outputs.docs_only }}
       package: ${{ steps.select.outputs.package }}
       binding: ${{ steps.select.outputs.binding }}
       android: ${{ steps.select.outputs.android }}

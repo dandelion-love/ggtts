@@ -3,29 +3,75 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/playback_timeline.dart';
 
 void main() {
-  testWidgets(
-    'shows measured waits and software audio without claiming playback',
-    (tester) async {
-      final data = List.generate(7, (i) => DeliveryTiming((i + 1) * 1000, 500));
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: PlaybackTimeline(deliveries: data)),
-        ),
-      );
-      expect(find.text('Delivery 1: wait 1.0 s - audio 0.5 s'), findsNothing);
-      expect(find.text('Delivery 2: wait 2.0 s - audio 0.5 s'), findsOneWidget);
-      expect(find.text('Delivery 7: wait 7.0 s - audio 0.5 s'), findsOneWidget);
-      expect(
-        find.textContaining('Device playback is not measured.'),
-        findsOneWidget,
-      );
-    },
-  );
+  testWidgets('compact chart retains accessible numeric values and help', (
+    tester,
+  ) async {
+    final data = List.generate(7, (i) => DeliveryTiming((i + 1) * 1000, 500));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: PlaybackTimeline(deliveries: data)),
+      ),
+    );
+    expect(find.text('4: 4s wait · 0.5s audio'), findsNothing);
+    expect(find.text('5: 5s wait · 0.5s audio'), findsOneWidget);
+    expect(find.text('7: 7s wait · 0.5s audio'), findsOneWidget);
+    final waitWidth = tester.getSize(find.byKey(const Key('wait_bar_7'))).width;
+    final audioWidth = tester
+        .getSize(find.byKey(const Key('audio_bar_7')))
+        .width;
+    expect(waitWidth / audioWidth, closeTo(14, 0.01));
+    await tester.tap(find.byTooltip('About audio timings'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(
+        'Callback processing and output backpressure are excluded.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Device playback is not measured.'),
+      findsOneWidget,
+    );
+  });
 
-  testWidgets('empty observations do not invent a timeline', (tester) async {
+  testWidgets('bounded display and empty observations', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(home: PlaybackTimeline(deliveries: [])),
     );
     expect(find.byKey(const Key('playback_timeline')), findsNothing);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlaybackTimeline(
+            deliveries: List.filled(128, const DeliveryTiming(0, 1)),
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.text('Showing up to the first 128 deliveries.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('wait_bar_126')), findsOneWidget);
+    expect(find.byKey(const Key('wait_bar_125')), findsNothing);
+    expect(find.text('128: 0s wait · 0.001s audio'), findsOneWidget);
+  });
+  testWidgets('fits a narrow screen with enlarged text', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+            child: PlaybackTimeline(
+              deliveries: List.filled(3, const DeliveryTiming(2345, 960)),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('3: 2.345s wait · 0.96s audio'), findsOneWidget);
   });
 }

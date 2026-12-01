@@ -92,6 +92,8 @@ jobs:
         run: test -z "${LOCK_MISSING:-}"
 
   build-test:
+    needs: specialized-selection
+    if: needs.specialized-selection.outputs.docs_only != 'true'
     name: build-test (${{ matrix.os }}, CPU)
     strategy:
       fail-fast: false
@@ -201,6 +203,8 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   planted-ceiling:
+    needs: specialized-selection
+    if: needs.specialized-selection.outputs.docs_only != 'true'
     name: planted ceiling (44 must turn the pipeline cases red)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -434,6 +438,7 @@ jobs:
     name: Select release and binding checks (a skip is not a pass)
     runs-on: ubuntu-latest
     outputs:
+      docs_only: ${{ steps.select.outputs.docs_only }}
       package: ${{ steps.select.outputs.package }}
       binding: ${{ steps.select.outputs.binding }}
       android: ${{ steps.select.outputs.android }}
@@ -929,8 +934,9 @@ jobs:
             SMOKE_TAG=$tag SMOKE_COMMIT=$GITHUB_SHA scripts/release_smoke.sh container dist/release-ci \
               ubuntu:22.04@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11
           fi
+      # Historical published assets are checked on promotion; ordinary PRs still build and smoke their new artifacts.
       - name: Verify the latest published release as release.yml's verify-published does (sha256 and attestations, with contents read)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.base_ref == 'main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1167,8 +1173,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The release recipe first (it builds the app with --no-tests while #651 is open), then Linux with the
-          # app's tests, which stay red until #651 is fixed.
+          # The release recipe runs the app tests, then the Linux app build runs them again.
           FLUTTER_JAVA_HOME=$JAVA_HOME_21_X64 scripts/release_android.sh build v0.0.0-ci dist
           ls -l dist
           apps/flutter/tool/build_app.sh linux

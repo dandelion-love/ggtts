@@ -1,0 +1,95 @@
+# Model downloads and cache
+
+## Default model files: what ggtts downloads, and when
+
+With no `--model`, `ggtts-render` renders with the Qwen3-TTS engine on its default files, so text is all a render
+needs:
+
+```bash
+ggtts-render --text "我哋聽日一齊去海邊睇日落。" --out x.flac
+```
+
+The first such run downloads the two files below (2.33 GB in all) into a per-user cache, checks each against its
+pinned sha256, and renders; later runs download nothing. Before it starts, the run says what it will download, from
+where, how large, and where it will be stored, and it reports progress every 5 seconds. These lines print at every
+`--log-level`, so a download is never silent. The default speaker is `hk_voice_343`; the model's other speaker is
+`hk_voice_777`.
+
+| Role | File | Size | sha256 | Licence |
+|---|---|---|---|---|
+| talker | `qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf` | 2,042,834,144 bytes | `4eb27e5a3434d15ca818814b8e4f0f1941716654afb8543866732b62f9227041` | Apache-2.0 |
+| codec | `qwen-tokenizer-12hz-q8_0.gguf` | 291,150,624 bytes | `7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824` | Apache-2.0 |
+
+Both come from [jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF)
+at its `v0.0.5` tag, fetched by the exact commit `e6a823291c0189031086865033d0f5e4ad02a8ac` so the files cannot
+change under a pinned hash. "Latest" means the newest release this build of ggtts knows about; a newer release
+arrives with a new ggtts. The table is `ggtts_models::QWEN3_TTS` in `crates/ggtts-models`.
+
+**Licences of the files ggtts can fetch.** The repository's card gives the licence of the weights as "Apache-2.0,
+matching Qwen3-TTS 12Hz 1.7B, which these weights derive from", and describes the codec as an unmodified conversion
+of `Qwen/Qwen3-TTS-Tokenizer-12Hz` (Apache-2.0). The card also says the voice is one pseudonymous Common Voice
+contributor's, dedicated under CC-0, and sets out responsible-use terms (the voice is a real person's: no
+impersonation, and label synthetic audio); read the card before using the voice. These licences are the models',
+not this repository's.
+
+## Named models: choosing a released model by name
+
+`--model` (`load.model` in an options document and every binding) also takes the name of a released model. ggtts
+then downloads its files into the same cache, checks them against their pinned sha256, and renders, exactly as for
+the default. `--offline` refuses to download, and the report records each file as it does for the default.
+
+```bash
+ggtts-render --models
+ggtts-render --model hk-cantonese-1.7b --text "我哋聽日一齊去海邊睇日落。" --out x.flac
+```
+
+| Name | Engine | Files | Size | Licence | Default |
+|---|---|---|---|---|---|
+| `hk-cantonese-1.7b` | qwen3-tts | the talker and codec in the table above (v0.0.5, on Qwen3-TTS 12Hz 1.7B) | 2.33 GB | Apache-2.0 | yes |
+
+`ggtts-render --models` prints this table from the build itself, with whether each model is already cached. A name
+picks its engine, so `--engine` is not needed. A name meant for a different `--engine` is refused, naming both
+engines. A value that reads as a name (no path separator, no `.gguf` or `.json` ending) but is not one, and is not a
+file either, is refused, listing the names this build knows. A local file whose name is a model's name is given as
+`./hk-cantonese-1.7b`. A `--codec` path still wins over the named model's codec. The table is
+`ggtts_models::RELEASES`, and a newer release arrives with a new ggtts, as for the default.
+
+**A path you give always wins.** `--model` and `--codec` name files to use as they are: they are never downloaded
+over and are not required to match a pinned hash, so ggtts renders unreleased models for experiments. A mix is
+allowed: `--model my-talker.gguf` with no `--codec` uses your talker and the default codec. For a Qwen talker with named speakers, the model's default speaker is used unless `--speaker` selects another. An engine with no default files (Kitten-TTS 2, for now) needs
+its paths.
+
+**Where the cache is.** `$XDG_CACHE_HOME/ggtts` (else `~/.cache/ggtts`) on Linux, `~/Library/Caches/ggtts` on macOS,
+and `%LOCALAPPDATA%\ggtts\cache` on Windows. `GGTTS_CACHE_DIR` overrides it. Each file is stored at
+`models/<sha256>/<file name>`, so a file from another release never takes its place. Deleting the directory is
+safe; the next default render downloads again.
+
+**How a file is checked.** A download goes to a temporary name beside its final one and is hashed as it arrives.
+Only when its size and sha256 match the table is it renamed into place; on a mismatch the run fails naming the file
+and both hashes, and on an interruption it fails naming how much arrived. Either way the partial file is deleted.
+Hashing 2 GB on every render would cost seconds, so after a file is verified a sidecar (`<file name>.verified`)
+records its hash, size and modification time, and later runs trust the file while all three still match. Anything
+else (a missing or edited sidecar, a changed size or time) makes the run hash the file again, and a file that no
+longer matches is removed and downloaded again. The trade-off: an edit that keeps both the size and the
+modification time goes unnoticed until the sidecar is deleted. Two renders starting at once each download to their
+own temporary name and the rename is atomic, so a race costs a second download, never a corrupt file. Each temporary
+file is locked by the process writing it (an exclusive `flock` on Linux and macOS; on Windows it is opened without
+delete sharing), and a run removes a temporary file only when that lock shows its writer has exited, never by its
+age. A render stopped mid-download (Ctrl-C, or killed) leaves its temporary file; the next render that needs that
+file removes it at once.
+
+**Network.** Downloads use HTTPS only: the hub's redirect to its download host is followed, but a redirect to plain
+HTTP is refused. A download that receives nothing for 60 seconds fails, naming the file and how many bytes arrived,
+and its temporary file is deleted.
+
+**Offline.** `--offline` never downloads. A default file that is not already in the cache is then an error that
+names the file and its URL, so it can be fetched by other means and placed in the cache, or given with
+`--model`/`--codec`.
+
+**What the reports record.** Every render prints one line per model file at the default log level, with its role,
+path, sha256 and `cache` or `path`. Every report the render writes carries the same `models` list (role, path,
+sha256, `source`, and a cached file's URL): the `--timing-report`, the `--duration-report` and the instrument
+report directory's `duration.json`, the instrument report's `report.json` and `run.log`, and the `--trace` header
+(which also fills its `model_sha256` and `codec_sha256`). A cached file's hash is the pinned one it was verified
+against. A given file is hashed once per run, after the model loads: about 1.3 s for the 2 GB talker on one desktop
+CPU. It is not cached by size and modification time, so the recorded hash is always of the bytes that were used.

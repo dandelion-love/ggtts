@@ -1321,6 +1321,7 @@ class _ReadPageState extends State<ReadPage> {
       Isolate? queueMonitor;
       ReceivePort? queueMonitorExit;
       var monitorShutdownSafe = true;
+      var workerStopped = false;
       Future<bool> stopQueueMonitor() async {
         final monitor = queueMonitor;
         final exited = queueMonitorExit;
@@ -1367,7 +1368,6 @@ class _ReadPageState extends State<ReadPage> {
           _gate.requestStop();
           await controlCommand(control, 'stop');
         }
-        var workerStopped = false;
         await for (final dynamic message in port) {
           if (message is! Map) {
             throw StateError('Read worker exited unexpectedly: $message');
@@ -1506,6 +1506,9 @@ class _ReadPageState extends State<ReadPage> {
         }
         if (closeError != null) {
           throw StateError(closeError);
+        }
+        if (completedStatus != null && !_gate.stopRequested && !workerStopped) {
+          _queue.completed();
         }
       }
     } catch (error) {

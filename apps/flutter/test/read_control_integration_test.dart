@@ -198,6 +198,7 @@ void main() {
       await harness.waitText('Read failed.');
       await harness.waitText('1 unsaved read on this device — manage');
       expect(find.textContaining('planted close failure'), findsOneWidget);
+      expect(find.text('Software queue: error'), findsOneWidget);
       final pending = await tester.runAsync(
         () => SavedReads(harness.root).completedPending(),
       );
@@ -310,6 +311,7 @@ void main() {
     await harness.waitFor('stop');
     harness.worker!.send('stopped');
     await harness.waitText('Read stopped.');
+    expect(find.text('Software queue: stopped'), findsOneWidget);
     await harness.waitSpeakReady();
     expect(harness.events.where((e) => e == 'stop'), hasLength(1));
     await harness.speak();

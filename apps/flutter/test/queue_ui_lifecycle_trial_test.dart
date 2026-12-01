@@ -284,7 +284,14 @@ void main() {
               events.indexOf('audio_released'),
               lessThan(events.indexOf('control_closed')),
             );
-            expect(find.text('Software queue: finishing'), findsOneWidget);
+            await waitFor(
+              () => find
+                  .text('Audio submitted. Save the read or discard it.')
+                  .evaluate()
+                  .isNotEmpty,
+              'completed read',
+            );
+            expect(find.text('Software queue: finishing'), findsNothing);
           }
         } finally {
           File('${directory.path}/push-release').writeAsStringSync('release');

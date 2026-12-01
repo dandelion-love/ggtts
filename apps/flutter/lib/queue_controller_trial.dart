@@ -88,6 +88,14 @@ class QueueController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void completed() {
+    if (_disposed) return;
+    visible = false;
+    _clear();
+    _endTicker();
+    notifyListeners();
+  }
+
   void stopped() {
     if (_disposed) return;
     _paused = false;

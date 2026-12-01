@@ -83,6 +83,21 @@ void main() {
       expect(queue.display.state, QueueDisplayState.stopped);
       queue.receive(sample(1, 6, now + 1, 0));
       expect(queue.display.state, QueueDisplayState.stopped);
+      queue.begin(2);
+      queue.audioReady();
+      now += 1;
+      queue.receive(sample(2, 1, now, 24000));
+      queue.draining();
+      queue.completed();
+      expect(queue.visible, false);
+      queue.receive(sample(2, 2, now + 1, 0));
+      expect(queue.visible, false);
+      queue.begin(3);
+      queue.audioReady();
+      now += 2;
+      queue.receive(sample(2, 3, now, 0));
+      expect(queue.display.state, QueueDisplayState.unknown);
+      expect(queue.visible, true);
       queue.dispose();
     },
   );

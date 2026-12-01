@@ -1179,6 +1179,33 @@ mod offsets {
         raw(path, &tensors, "F32");
     }
 
+    /// Code-conditioned offsets for every pair, vocabulary 2048, `up` scaled by `up_scale` (0 is the no-op).
+    pub fn write_coded(path: &Path, hidden: usize, rank: usize, up_scale: f32) {
+        let mut tensors: Vec<(String, Vec<usize>, Vec<f32>)> = Vec::new();
+        for j in 1..15 {
+            for d in 1..=7.min(j) {
+                let fill = |n: usize, s: f32| (0..n).map(|i| ((i % 7) as f32 - 3.0) * s).collect();
+                tensors.push((
+                    format!("draft.{j}.{d}.down"),
+                    vec![rank, hidden],
+                    fill(rank * hidden, 0.01),
+                ));
+                tensors.push((
+                    format!("draft.{j}.{d}.up"),
+                    vec![hidden, rank],
+                    fill(hidden * rank, up_scale),
+                ));
+                tensors.push((
+                    format!("draft.{j}.{d}.anchor"),
+                    vec![2048, rank],
+                    fill(2048 * rank, 0.1),
+                ));
+                tensors.push((format!("draft.{j}.{d}.prev"), vec![2048, rank], fill(2048 * rank, 0.1)));
+            }
+        }
+        raw(path, &tensors, "F32");
+    }
+
     /// A safetensors file of the given tensors, every one labelled `dtype`.
     pub fn raw(path: &Path, tensors: &[(String, Vec<usize>, Vec<f32>)], dtype: &str) {
         let mut header = serde_json::Map::new();
@@ -1217,6 +1244,7 @@ fn drafter_offsets_of_zero_are_the_untrained_drafter_and_a_bad_file_is_refused()
     let file = |name: &str| dir.join(name);
     offsets::write(&file("zero.safetensors"), hs, 8, 0.05, 0.0, |_, _| true);
     offsets::write(&file("moved.safetensors"), hs, 8, 0.05, 0.05, |_, _| true);
+    offsets::write_coded(&file("zero-coded.safetensors"), hs, 8, 0.0);
     let text = texts().into_iter().next().unwrap().1;
     let mut run = |o: Option<&str>| {
         let offsets = o.map(|n| Rc::new(talker.load_draft_offsets(&file(n)).unwrap()));
@@ -1245,6 +1273,9 @@ fn drafter_offsets_of_zero_are_the_untrained_drafter_and_a_bad_file_is_refused()
         "zero offsets drew other codes than the untrained drafter"
     );
     assert_eq!(s1, s0, "zero offsets accepted differently from the untrained drafter");
+    let (zero_coded, s3) = run(Some("zero-coded.safetensors"));
+    assert_eq!(zero_coded, untrained, "zero code-conditioned offsets drew other codes");
+    assert_eq!(s3, s0, "zero code-conditioned offsets accepted differently");
     let (_, s2) = run(Some("moved.safetensors"));
     assert_ne!(
         s2.accepted, s0.accepted,
@@ -1272,6 +1303,13 @@ fn drafter_offsets_of_zero_are_the_untrained_drafter_and_a_bad_file_is_refused()
     refused("distance.safetensors", pair(2, 3, hs), "F32", "out of range");
     refused("dtype.safetensors", pair(3, 1, hs), "F16", "not F32");
     refused("alone.safetensors", pair(3, 1, hs)[..1].to_vec(), "F32", "has no up");
+    let mut half = pair(3, 1, hs);
+    half.push(("draft.3.1.anchor".into(), vec![4, 2], vec![0.0; 8]));
+    refused("half.safetensors", half, "F32", "come together");
+    let mut wrong = pair(3, 1, hs);
+    wrong.push(("draft.3.1.anchor".into(), vec![4, 3], vec![0.0; 12]));
+    wrong.push(("draft.3.1.prev".into(), vec![4, 3], vec![0.0; 12]));
+    refused("rank.safetensors", wrong, "F32", "vocabulary by rank");
     std::fs::write(file("short.safetensors"), b"abc").unwrap();
     assert!(talker.load_draft_offsets(&file("short.safetensors")).is_err());
     assert!(talker.load_draft_offsets(&file("missing.safetensors")).is_err());

@@ -2692,12 +2692,25 @@ pub trait Drafter {
 /// (1 to 7, so the draft is the `d`-th of its pass and reads the row that gave `out[j - d]`), a low-rank residual
 /// `h + up · silu(down · h)` applied to that row before head `j`. Read from a safetensors file of `F32` tensors named
 /// `draft.{j}.{d}.down` (`rank` by the hidden width) and `draft.{j}.{d}.up` (the hidden width by `rank`). A pair the
-/// file does not hold drafts from the row unchanged, as the untrained drafter does. The verifier is unchanged, so the
-/// codes keep their distribution whatever the offsets are; only acceptance moves.
+/// file does not hold drafts from the row unchanged, as the untrained drafter does. A pair may also carry
+/// `draft.{j}.{d}.anchor` and `draft.{j}.{d}.prev` (the vocabulary by `rank`), embeddings of two codes the drafter holds
+/// when it drafts: `out[j - d]`, the code sampled just before the pass, and `out[j - 1]`, the code right before the
+/// target (that code at `d = 1`, otherwise the drafter's own preceding draft). Their rows are added inside the silu:
+/// `h + up · silu(down · h + anchor[out[j - d]] + prev[out[j - 1]])`. The verifier is unchanged, so the codes keep
+/// their distribution whatever the offsets are; only acceptance moves.
 #[derive(Debug, Clone, Default)]
 pub struct DraftOffsets {
-    pairs: HashMap<(usize, usize), (Vec<f32>, Vec<f32>, usize)>,
+    pairs: HashMap<(usize, usize), Pair>,
     hidden: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Pair {
+    down: Vec<f32>,
+    up: Vec<f32>,
+    rank: usize,
+    /// `anchor` and `prev`, each the vocabulary by `rank`, and the vocabulary size; empty when the pair has none.
+    codes: Option<(Vec<f32>, Vec<f32>, usize)>,
 }
 
 impl DraftOffsets {
@@ -2716,17 +2729,17 @@ impl DraftOffsets {
         let data = &bytes[8 + n..];
         let header: serde_json::Map<String, serde_json::Value> =
             serde_json::from_slice(body).map_err(|e| bad(format!("header: {e}")))?;
-        let mut tensors: HashMap<(usize, usize, bool), (Vec<f32>, Vec<usize>)> = HashMap::new();
+        let mut tensors: HashMap<(usize, usize, &str), (Vec<f32>, Vec<usize>)> = HashMap::new();
         for (name, t) in &header {
             if name == "__metadata__" {
                 continue;
             }
             let parts: Vec<&str> = name.split('.').collect();
-            let (j, d, up) = match parts.as_slice() {
-                ["draft", j, d, which @ ("down" | "up")] => (
+            let (j, d, which) = match parts.as_slice() {
+                ["draft", j, d, which @ ("down" | "up" | "anchor" | "prev")] => (
                     j.parse::<usize>().map_err(|_| bad(format!("{name}: not a pair")))?,
                     d.parse::<usize>().map_err(|_| bad(format!("{name}: not a pair")))?,
-                    *which == "up",
+                    *which,
                 ),
                 _ => return Err(bad(format!("{name}: not a draft offset tensor"))),
             };
@@ -2755,15 +2768,16 @@ impl DraftOffsets {
                 .chunks_exact(4)
                 .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
                 .collect();
-            tensors.insert((j, d, up), (v, shape));
+            tensors.insert((j, d, which), (v, shape));
         }
         let mut pairs = HashMap::new();
-        for (&(j, d, up), (down, ds)) in &tensors {
-            if up {
+        let mut used = 0;
+        for (&(j, d, which), (down, ds)) in &tensors {
+            if which != "down" {
                 continue;
             }
             let (u, us) = tensors
-                .get(&(j, d, true))
+                .get(&(j, d, "up"))
                 .ok_or_else(|| bad(format!("draft.{j}.{d}.down has no up")))?;
             let rank = ds[0];
             if ds[1] != hidden || us[0] != hidden || us[1] != rank {
@@ -2771,10 +2785,32 @@ impl DraftOffsets {
                     "draft.{j}.{d}: down {ds:?} and up {us:?} do not fit a hidden width of {hidden}"
                 )));
             }
-            pairs.insert((j, d), (down.clone(), u.clone(), rank));
+            used += 2;
+            let codes = match (tensors.get(&(j, d, "anchor")), tensors.get(&(j, d, "prev"))) {
+                (None, None) => None,
+                (Some((a, a_s)), Some((p, p_s))) => {
+                    if a_s[1] != rank || a_s != p_s {
+                        return Err(bad(format!(
+                            "draft.{j}.{d}: anchor {a_s:?} and prev {p_s:?} must both be the vocabulary by rank {rank}"
+                        )));
+                    }
+                    used += 2;
+                    Some((a.clone(), p.clone(), a_s[0]))
+                }
+                _ => return Err(bad(format!("draft.{j}.{d}: anchor and prev come together"))),
+            };
+            pairs.insert(
+                (j, d),
+                Pair {
+                    down: down.clone(),
+                    up: u.clone(),
+                    rank,
+                    codes,
+                },
+            );
         }
-        if pairs.len() * 2 != tensors.len() {
-            return Err(bad("an up tensor has no down".into()));
+        if used != tensors.len() {
+            return Err(bad("a tensor belongs to no down and up pair".into()));
         }
         Ok(Self { pairs, hidden })
     }
@@ -2788,21 +2824,33 @@ impl DraftOffsets {
         self.pairs.is_empty()
     }
 
-    /// The row head `j` drafts from at distance `d`: `h` moved by that pair's offset, or `h` itself.
-    pub fn apply(&self, j: usize, d: usize, h: &[f32]) -> Vec<f32> {
-        let Some((down, up, rank)) = self.pairs.get(&(j, d)) else {
+    /// The row head `j` drafts from at distance `d`: `h` moved by that pair's offset, or `h` itself. `anchor` is
+    /// `out[j - d]` and `prev` is `out[j - 1]` (or the drafter's own preceding draft); a pair without code
+    /// embeddings ignores them, and a code outside a pair's vocabulary adds no row.
+    pub fn apply(&self, j: usize, d: usize, h: &[f32], anchor: i32, prev: i32) -> Vec<f32> {
+        let Some(pair) = self.pairs.get(&(j, d)) else {
             return h.to_vec();
         };
-        let hs = self.hidden;
-        let z: Vec<f32> = (0..*rank)
+        let (hs, rank) = (self.hidden, pair.rank);
+        let row = |table: &[f32], vocab: usize, code: i32, r: usize| -> f32 {
+            if code >= 0 && (code as usize) < vocab {
+                table[code as usize * rank + r]
+            } else {
+                0.0
+            }
+        };
+        let z: Vec<f32> = (0..rank)
             .map(|r| {
-                let x: f32 = down[r * hs..(r + 1) * hs].iter().zip(h).map(|(a, b)| a * b).sum();
+                let mut x: f32 = pair.down[r * hs..(r + 1) * hs].iter().zip(h).map(|(a, b)| a * b).sum();
+                if let Some((a, p, vocab)) = &pair.codes {
+                    x += row(a, *vocab, anchor, r) + row(p, *vocab, prev, r);
+                }
                 x / (1.0 + (-x).exp())
             })
             .collect();
         (0..hs)
             .map(|i| {
-                h[i] + up[i * rank..(i + 1) * rank]
+                h[i] + pair.up[i * rank..(i + 1) * rank]
                     .iter()
                     .zip(&z)
                     .map(|(a, b)| a * b)
@@ -2831,30 +2879,32 @@ impl Drafter for HeadDrafter {
         n: usize,
         rng: &mut Philox,
     ) -> Result<Vec<Draft>, EngineError> {
-        let rows = match &self.offsets {
-            None => model.cp_heads_on(ctx.hidden, ctx.first, n)?,
-            Some(o) => (0..n)
-                .map(|i| {
-                    let j = ctx.first + i;
-                    let h = o.apply(j, i + 1, ctx.hidden);
-                    model.cp_heads_on(&h, j, 1).map(|mut r| r.remove(0))
-                })
-                .collect::<Result<_, _>>()?,
+        let mut draw = |mut logits: Vec<f32>, rng: &mut Philox| {
+            if self.greedy {
+                return Draft {
+                    code: argmax(&logits),
+                    q: None,
+                };
+            }
+            let q = filtered(&logits, ctx.sampling);
+            let code = sample_top_k_p(&mut logits, ctx.sampling, rng);
+            Draft { code, q: Some(q) }
         };
-        Ok(rows
-            .into_iter()
-            .map(|mut logits| {
-                if self.greedy {
-                    return Draft {
-                        code: argmax(&logits),
-                        q: None,
-                    };
-                }
-                let q = filtered(&logits, ctx.sampling);
-                let code = sample_top_k_p(&mut logits, ctx.sampling, rng);
-                Draft { code, q: Some(q) }
-            })
-            .collect())
+        let Some(o) = self.offsets.clone() else {
+            let rows = model.cp_heads_on(ctx.hidden, ctx.first, n)?;
+            return Ok(rows.into_iter().map(|logits| draw(logits, rng)).collect());
+        };
+        // Each draft conditions on the one before it, so they are drafted in order.
+        let anchor = ctx.codes[ctx.first - 1];
+        let mut drafts: Vec<Draft> = Vec::with_capacity(n);
+        for i in 0..n {
+            let j = ctx.first + i;
+            let prev = drafts.last().map_or(anchor, |d| d.code);
+            let h = o.apply(j, i + 1, ctx.hidden, anchor, prev);
+            let logits = model.cp_heads_on(&h, j, 1)?.remove(0);
+            drafts.push(draw(logits, rng));
+        }
+        Ok(drafts)
     }
 }
 

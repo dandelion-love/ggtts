@@ -88,7 +88,8 @@ void main() {
         find.textContaining('Model files are missing from the cache.'),
         findsOneWidget,
       );
-      expect(find.textContaining('is not in the cache'), findsOneWidget);
+      expect(find.textContaining('is not in the cache'), findsNothing);
+      expect(find.text('Use existing model files'), findsOneWidget);
       expect(
         tester
             .widget<FilledButton>(find.widgetWithText(FilledButton, 'Speak'))

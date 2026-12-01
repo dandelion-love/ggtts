@@ -10,6 +10,8 @@ import 'package:ggtts_app/playback_session.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
 
 class FakeEngine implements SharedModelApi {
+  FakeEngine({this.sampleCount = 3});
+  final int sampleCount;
   bool rendered = false;
   @override
   int load(
@@ -31,7 +33,7 @@ class FakeEngine implements SharedModelApi {
     int? token,
   ) {
     rendered = true;
-    onPiece(Pcm(Float32List.fromList([0.1, 0.2, 0.3]), 24000));
+    onPiece(Pcm(Float32List.fromList(List.filled(sampleCount, 0.1)), 24000));
   }
 
   @override
@@ -117,6 +119,7 @@ Future<(FakeAudio, List<dynamic>)> runReader({
   int prebufferMs = 1000,
   int? playbackPrebufferMs,
   bool expectNoRender = false,
+  int sampleCount = 3,
 }) async {
   final root = await Directory.systemTemp.createTemp('ggtts-buffer-test-');
   final port = ReceivePort();
@@ -128,7 +131,7 @@ Future<(FakeAudio, List<dynamic>)> runReader({
     stopOnEnd: stopOnEnd,
     failSnapshot: failSnapshot,
   );
-  final engine = FakeEngine();
+  final engine = FakeEngine(sampleCount: sampleCount);
   try {
     await renderWithSession(
       {
@@ -161,6 +164,14 @@ Future<(FakeAudio, List<dynamic>)> runReader({
 }
 
 void main() {
+  test('buffered playback still emits the delivered PCM spectrum', () async {
+    final (audio, messages) = await runReader(sampleCount: 1024);
+    expect(audio.calls.first, 'buffered-init:1000');
+    final metrics = messages.whereType<Map>().firstWhere(
+      (m) => m.containsKey('pieceMetrics'),
+    );
+    expect(metrics['spectrum'], hasLength(32));
+  });
   test(
     'shared sink policy overrides trial value, including explicit off',
     () async {

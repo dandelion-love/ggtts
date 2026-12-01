@@ -1168,8 +1168,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The release recipe first (it builds the app with --no-tests while #651 is open), then Linux with the
-          # app's tests, which stay red until #651 is fixed.
+          # The release recipe runs the app tests, then the Linux app build runs them again.
           FLUTTER_JAVA_HOME=$JAVA_HOME_21_X64 scripts/release_android.sh build v0.0.0-ci dist
           ls -l dist
           apps/flutter/tool/build_app.sh linux

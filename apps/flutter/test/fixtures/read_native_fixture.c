@@ -68,6 +68,11 @@ int64_t ma_stream_session_uninit(uint64_t id) {
   if(id!=atomic_load(&session_id)) return -1;
   atomic_store(&session_id,0); return 0;
 }
+// This fixture drains audio immediately; it never has queued frames.
+int64_t ma_stream_session_queued_frames(uint64_t id) {
+  int current = atomic_load(&state);
+  return id != 0 && id == atomic_load(&session_id) && (current == 1 || current == 2) ? 0 : -1;
+}
 int64_t ma_stream_session_software_empty(uint64_t id) {
   return id==atomic_load(&session_id)&&atomic_load(&state)==1 ? 1 : -1;
 }

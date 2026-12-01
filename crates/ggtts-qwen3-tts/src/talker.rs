@@ -1047,9 +1047,31 @@ impl Talker {
         self.model.config.cp_hidden_size as usize
     }
 
-    /// Trained drafter offsets for this talker's code predictor (#685), checked against its hidden width.
-    pub fn load_draft_offsets(&self, path: &Path) -> Result<DraftOffsets, EngineError> {
-        DraftOffsets::load(path, self.model.config.cp_hidden_size as usize)
+    /// Trained drafter offsets for this talker's code predictor (#685), checked against its hidden width, its
+    /// vocabulary and its identity ([`head_probe`]): offsets trained on another talker are refused.
+    pub fn load_draft_offsets(&mut self, path: &Path) -> Result<DraftOffsets, EngineError> {
+        let c = &self.model.config;
+        let o = DraftOffsets::load(path, c.cp_hidden_size as usize, c.cp_vocab_size as usize)?;
+        let mine = head_probe(&mut self.model)?;
+        let close = o.head_probe.len() == mine.len()
+            && o.head_probe
+                .iter()
+                .zip(&mine)
+                .all(|(a, b)| (a - b).abs() <= HEAD_PROBE_TOLERANCE * (1.0 + b.abs()));
+        if !close {
+            return Err(err(format!(
+                "draft offsets {}: trained on another talker (its head_probe {:?} is not this talker's {:?})",
+                path.display(),
+                o.head_probe,
+                mine
+            )));
+        }
+        Ok(o)
+    }
+
+    /// This talker's identity for drafter offsets ([`head_probe`]).
+    pub fn head_probe(&mut self) -> Result<Vec<f32>, EngineError> {
+        head_probe(&mut self.model)
     }
 
     /// Replace the code predictor, returning the one it replaces.
@@ -2702,7 +2724,27 @@ pub trait Drafter {
 pub struct DraftOffsets {
     pairs: HashMap<(usize, usize), Pair>,
     hidden: usize,
+    /// The talker the offsets were trained on, as `__metadata__.head_probe` records it: see [`head_probe`].
+    head_probe: Vec<f32>,
 }
+
+/// The tolerance on a recorded [`head_probe`]: the trainer reads it from the same engine path, so it agrees to
+/// rounding; another talker's heads differ in the first digits.
+const HEAD_PROBE_TOLERANCE: f32 = 1e-3;
+
+/// A talker's identity for drafter offsets (#685): each of the code predictor's 15 heads applied to the first basis
+/// vector, summed over the vocabulary. Cheap (15 GEMVs), and a trainer can compute it from the heads `cp_dump` writes
+/// (`heads.f32[j][0][..]`, summed), so a file names the talker it was trained on without hashing the whole GGUF.
+pub fn head_probe(model: &mut TalkerModel) -> Result<Vec<f32>, EngineError> {
+    let hs = model.config.cp_hidden_size as usize;
+    let n = (model.config.n_codebooks - 1) as usize;
+    let mut e = vec![0f32; hs];
+    e[0] = 1.0;
+    Ok(model.cp_heads_on(&e, 0, n)?.iter().map(|r| r.iter().sum()).collect())
+}
+
+/// A safetensors file's tensors by `(code, distance, part)`: values and shape.
+type Tensors<'a> = HashMap<(usize, usize, &'a str), (Vec<f32>, Vec<usize>)>;
 
 #[derive(Debug, Clone, Default)]
 struct Pair {
@@ -2715,8 +2757,10 @@ struct Pair {
 
 impl DraftOffsets {
     /// Reads `path`, refusing a file that is not safetensors, holds a tensor other than `F32`, names a pair out of
-    /// range, or has `down` and `up` shapes that disagree with each other or with `hidden`, the predictor's width.
-    pub fn load(path: &Path, hidden: usize) -> Result<Self, EngineError> {
+    /// range, has `down` and `up` shapes that disagree with each other or with `hidden`, the predictor's width, or
+    /// code tables whose vocabulary is not `vocab`, the predictor's. It must record `head_probe` in its metadata, a
+    /// JSON list of 15 numbers; [`Talker::load_draft_offsets`] checks it against the talker.
+    pub fn load(path: &Path, hidden: usize, vocab: usize) -> Result<Self, EngineError> {
         let bad = |why: String| err(format!("draft offsets {}: {why}", path.display()));
         let bytes = std::fs::read(path).map_err(|e| bad(e.to_string()))?;
         if bytes.len() < 8 {
@@ -2729,7 +2773,7 @@ impl DraftOffsets {
         let data = &bytes[8 + n..];
         let header: serde_json::Map<String, serde_json::Value> =
             serde_json::from_slice(body).map_err(|e| bad(format!("header: {e}")))?;
-        let mut tensors: HashMap<(usize, usize, &str), (Vec<f32>, Vec<usize>)> = HashMap::new();
+        let mut tensors: Tensors<'_> = HashMap::new();
         for (name, t) in &header {
             if name == "__metadata__" {
                 continue;
@@ -2789,6 +2833,12 @@ impl DraftOffsets {
             let codes = match (tensors.get(&(j, d, "anchor")), tensors.get(&(j, d, "prev"))) {
                 (None, None) => None,
                 (Some((a, a_s)), Some((p, p_s))) => {
+                    if a_s[0] != vocab {
+                        return Err(bad(format!(
+                            "draft.{j}.{d}: code tables of {} codes, but the talker's code predictor has {vocab}",
+                            a_s[0]
+                        )));
+                    }
                     if a_s[1] != rank || a_s != p_s {
                         return Err(bad(format!(
                             "draft.{j}.{d}: anchor {a_s:?} and prev {p_s:?} must both be the vocabulary by rank {rank}"
@@ -2812,7 +2862,22 @@ impl DraftOffsets {
         if used != tensors.len() {
             return Err(bad("a tensor belongs to no down and up pair".into()));
         }
-        Ok(Self { pairs, hidden })
+        let head_probe: Vec<f32> = header
+            .get("__metadata__")
+            .and_then(|m| m.get("head_probe"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| serde_json::from_str::<Vec<f32>>(s).ok())
+            .ok_or_else(|| bad("its metadata names no talker (head_probe): it cannot be checked against one".into()))?;
+        Ok(Self {
+            pairs,
+            hidden,
+            head_probe,
+        })
+    }
+
+    /// The talker identity the file records ([`head_probe`]).
+    pub fn head_probe(&self) -> &[f32] {
+        &self.head_probe
     }
 
     /// The pairs the file holds.
@@ -2879,7 +2944,7 @@ impl Drafter for HeadDrafter {
         n: usize,
         rng: &mut Philox,
     ) -> Result<Vec<Draft>, EngineError> {
-        let mut draw = |mut logits: Vec<f32>, rng: &mut Philox| {
+        let draw = |mut logits: Vec<f32>, rng: &mut Philox| {
             if self.greedy {
                 return Draft {
                     code: argmax(&logits),

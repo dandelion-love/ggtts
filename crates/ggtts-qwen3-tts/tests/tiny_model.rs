@@ -1151,6 +1151,7 @@ mod offsets {
     /// sequence scaled by `down_scale` and `up_scale` (an `up_scale` of 0 is the no-op offset).
     pub fn write(
         path: &Path,
+        probe: &[f32],
         hidden: usize,
         rank: usize,
         down_scale: f32,
@@ -1176,11 +1177,11 @@ mod offsets {
                 tensors.push((format!("draft.{j}.{d}.up"), vec![hidden, rank], up));
             }
         }
-        raw(path, &tensors, "F32");
+        raw(path, &tensors, "F32", Some(probe));
     }
 
     /// Code-conditioned offsets for every pair, vocabulary 2048, `up` scaled by `up_scale` (0 is the no-op).
-    pub fn write_coded(path: &Path, hidden: usize, rank: usize, up_scale: f32) {
+    pub fn write_coded(path: &Path, probe: &[f32], hidden: usize, rank: usize, up_scale: f32) {
         let mut tensors: Vec<(String, Vec<usize>, Vec<f32>)> = Vec::new();
         for j in 1..15 {
             for d in 1..=7.min(j) {
@@ -1203,12 +1204,18 @@ mod offsets {
                 tensors.push((format!("draft.{j}.{d}.prev"), vec![2048, rank], fill(2048 * rank, 0.1)));
             }
         }
-        raw(path, &tensors, "F32");
+        raw(path, &tensors, "F32", Some(probe));
     }
 
     /// A safetensors file of the given tensors, every one labelled `dtype`.
-    pub fn raw(path: &Path, tensors: &[(String, Vec<usize>, Vec<f32>)], dtype: &str) {
+    pub fn raw(path: &Path, tensors: &[(String, Vec<usize>, Vec<f32>)], dtype: &str, probe: Option<&[f32]>) {
         let mut header = serde_json::Map::new();
+        if let Some(p) = probe {
+            header.insert(
+                "__metadata__".into(),
+                serde_json::json!({"head_probe": serde_json::to_string(p).unwrap()}),
+            );
+        }
         let mut off = 0usize;
         for (name, shape, v) in tensors {
             header.insert(
@@ -1242,9 +1249,10 @@ fn drafter_offsets_of_zero_are_the_untrained_drafter_and_a_bad_file_is_refused()
     let dir = std::env::temp_dir().join(format!("ggtts-offsets-zero-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = |name: &str| dir.join(name);
-    offsets::write(&file("zero.safetensors"), hs, 8, 0.05, 0.0, |_, _| true);
-    offsets::write(&file("moved.safetensors"), hs, 8, 0.05, 0.05, |_, _| true);
-    offsets::write_coded(&file("zero-coded.safetensors"), hs, 8, 0.0);
+    let probe = talker.head_probe().unwrap();
+    offsets::write(&file("zero.safetensors"), &probe, hs, 8, 0.05, 0.0, |_, _| true);
+    offsets::write(&file("moved.safetensors"), &probe, hs, 8, 0.05, 0.05, |_, _| true);
+    offsets::write_coded(&file("zero-coded.safetensors"), &probe, hs, 8, 0.0);
     let text = texts().into_iter().next().unwrap().1;
     let mut run = |o: Option<&str>| {
         let offsets = o.map(|n| Rc::new(talker.load_draft_offsets(&file(n)).unwrap()));
@@ -1282,10 +1290,14 @@ fn drafter_offsets_of_zero_are_the_untrained_drafter_and_a_bad_file_is_refused()
         "offsets that move every row changed no acceptance"
     );
     // Refusals, each with its reason.
-    let refused = |name: &str, tensors: Vec<(String, Vec<usize>, Vec<f32>)>, dtype: &str, says: &str| {
-        offsets::raw(&file(name), &tensors, dtype);
-        let e = talker.load_draft_offsets(&file(name)).unwrap_err();
-        assert!(e.to_string().contains(says), "{name}: {e}");
+    let mut refused_as =
+        |name: &str, tensors: Vec<(String, Vec<usize>, Vec<f32>)>, dtype: &str, p: Option<&[f32]>, says: &str| {
+            offsets::raw(&file(name), &tensors, dtype, p);
+            let e = talker.load_draft_offsets(&file(name)).unwrap_err();
+            assert!(e.to_string().contains(says), "{name}: {e}");
+        };
+    let mut refused = |name: &str, tensors: Vec<(String, Vec<usize>, Vec<f32>)>, dtype: &str, says: &str| {
+        refused_as(name, tensors, dtype, Some(&probe), says)
     };
     let pair = |j: usize, d: usize, width: usize| {
         vec![
@@ -1307,9 +1319,23 @@ fn drafter_offsets_of_zero_are_the_untrained_drafter_and_a_bad_file_is_refused()
     half.push(("draft.3.1.anchor".into(), vec![4, 2], vec![0.0; 8]));
     refused("half.safetensors", half, "F32", "come together");
     let mut wrong = pair(3, 1, hs);
-    wrong.push(("draft.3.1.anchor".into(), vec![4, 3], vec![0.0; 12]));
-    wrong.push(("draft.3.1.prev".into(), vec![4, 3], vec![0.0; 12]));
+    wrong.push(("draft.3.1.anchor".into(), vec![2048, 3], vec![0.0; 2048 * 3]));
+    wrong.push(("draft.3.1.prev".into(), vec![2048, 3], vec![0.0; 2048 * 3]));
     refused("rank.safetensors", wrong, "F32", "vocabulary by rank");
+    let mut small = pair(3, 1, hs);
+    small.push(("draft.3.1.anchor".into(), vec![4, 2], vec![0.0; 8]));
+    small.push(("draft.3.1.prev".into(), vec![4, 2], vec![0.0; 8]));
+    refused("vocab.safetensors", small, "F32", "code predictor has 2048");
+    drop(refused);
+    let other: Vec<f32> = probe.iter().map(|x| x + 1.0).collect();
+    refused_as(
+        "other.safetensors",
+        pair(3, 1, hs),
+        "F32",
+        Some(&other),
+        "trained on another talker",
+    );
+    refused_as("anonymous.safetensors", pair(3, 1, hs), "F32", None, "names no talker");
     std::fs::write(file("short.safetensors"), b"abc").unwrap();
     assert!(talker.load_draft_offsets(&file("short.safetensors")).is_err());
     assert!(talker.load_draft_offsets(&file("missing.safetensors")).is_err());
@@ -1379,13 +1405,19 @@ fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_mod
     planted.plant = SpeculativePlant::AcceptEveryDraft;
     // Offsets that move every draft's row (#685): the drafts change, the distribution must not.
     let moved = {
-        let talker = Talker::load(&talker_path(), 1).unwrap();
+        let mut talker = Talker::load(&talker_path(), 1).unwrap();
+        let probe = talker.head_probe().unwrap();
         let dir = std::env::temp_dir().join(format!("ggtts-offsets-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("moved.safetensors");
-        offsets::write(&path, talker.cp_hidden_size(), 8, 0.05, 0.05, |_, _| true);
-        std::rc::Rc::new(talker.load_draft_offsets(&path).unwrap())
+        let (path, coded) = (dir.join("moved.safetensors"), dir.join("coded.safetensors"));
+        offsets::write(&path, &probe, talker.cp_hidden_size(), 8, 0.05, 0.05, |_, _| true);
+        offsets::write_coded(&coded, &probe, talker.cp_hidden_size(), 8, 0.05);
+        (
+            std::rc::Rc::new(talker.load_draft_offsets(&path).unwrap()),
+            std::rc::Rc::new(talker.load_draft_offsets(&coded).unwrap()),
+        )
     };
+    let (moved, coded) = moved;
     let arms: Vec<Box<dyn CodePredictor>> = vec![
         Box::new(GraphCodePredictor),
         Box::new(SpeculativeCodePredictor::new(1, Box::new(UniformDrafter))),
@@ -1408,14 +1440,33 @@ fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_mod
                 offsets: Some(moved),
             }),
         )),
+        Box::new(SpeculativeCodePredictor::new(
+            4,
+            Box::new(HeadDrafter {
+                greedy: false,
+                offsets: Some(coded),
+            }),
+        )),
     ];
     let (r, vocab) = speculative_experiment(arms, TRIALS);
-    let [default, k1, uniform, uniform_again, repeat, plant, heads, heads_greedy, heads_moved] =
-        <[_; 9]>::try_from(r).unwrap();
+    let [default, k1, uniform, uniform_again, repeat, plant, heads, heads_greedy, heads_moved, heads_coded] =
+        <[_; 10]>::try_from(r).unwrap();
     assert_ne!(heads_moved, heads, "the offsets did not change a single draft");
+    assert_ne!(
+        heads_coded, heads,
+        "the code-conditioned offsets did not change a single draft"
+    );
     assert_eq!(k1, default, "K = 1 is not the default predictor bit for bit");
     assert_eq!(uniform, uniform_again, "the same seeds and K gave other codes");
-    for arm in [&uniform, &repeat, &plant, &heads, &heads_greedy, &heads_moved] {
+    for arm in [
+        &uniform,
+        &repeat,
+        &plant,
+        &heads,
+        &heads_greedy,
+        &heads_moved,
+        &heads_coded,
+    ] {
         assert!(
             arm.iter().all(|(_, s)| *s == 15),
             "a frame left the shared stream away from 15"
@@ -1450,6 +1501,7 @@ fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_mod
         ("head drafter (#627)", &heads, true),
         ("head drafter, greedy (#627)", &heads_greedy, true),
         ("head drafter, offsets (#685)", &heads_moved, true),
+        ("head drafter, code-conditioned offsets (#685)", &heads_coded, true),
         ("planted: accept every draft", &plant, false),
         ("planted M1: redraw from p", &m1, false),
         ("planted M2: ignore q", &m2, false),

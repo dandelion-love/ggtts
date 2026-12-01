@@ -7,6 +7,93 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 
 void main() {
+  testWidgets('frame choice reaches the render worker with saved options', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, frameCapable: true);
+    try {
+      final choice = find.byKey(const Key('frame_streaming'));
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(request['cancellable'], isTrue);
+      expect((request['render'] as Map)['render'], {
+        'seed': 42,
+        'stream_unit': 'frame',
+      });
+      expect((request['render'] as Map)['output'], {
+        'stream': 'levelled',
+        'stream_level_seconds': 2,
+      });
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('older schema accepts explicit return to default chunk mode', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      unsupportedSavedFrame: true,
+      legacySchema: true,
+    );
+    try {
+      final choice = find.byKey(const Key('frame_streaming'));
+      expect(tester.widget<SwitchListTile>(choice).value, isTrue);
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(
+        (request['render'] as Map)['render'],
+        isNot(contains('stream_unit')),
+      );
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('unsupported saved frame is visible and may be turned off', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, unsupportedSavedFrame: true);
+    try {
+      expect(
+        find.text('Frame streaming is unavailable for this model.'),
+        findsOneWidget,
+      );
+      final choice = find.byKey(const Key('frame_streaming'));
+      expect(tester.widget<SwitchListTile>(choice).value, isTrue);
+      await harness.speak();
+      expect(find.textContaining('Turn it off to continue'), findsOneWidget);
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect((request['render'] as Map)['render']['stream_unit'], 'chunk');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
   testWidgets('stop before first audio and start a second read', (
     tester,
   ) async {
@@ -118,6 +205,9 @@ class Harness {
     WidgetTester tester, {
     bool holdClose = false,
     bool cancellable = true,
+    bool frameCapable = false,
+    bool unsupportedSavedFrame = false,
+    bool legacySchema = false,
   }) async {
     final root = Directory.systemTemp.createTempSync('ggtts-read-test-');
     final inbox = ReceivePort();
@@ -142,10 +232,30 @@ class Harness {
       MaterialApp(
         home: ReadPage(
           prepare: (_) async => {
-            'schema': <String, Object?>{},
-            'capabilities': <String, Object?>{'cancellable': cancellable},
+            'schema': !legacySchema && (frameCapable || unsupportedSavedFrame)
+                ? <String, Object?>{
+                    'properties': {
+                      'render': {
+                        'properties': {'stream_unit': {}},
+                      },
+                    },
+                  }
+                : <String, Object?>{},
+            'capabilities': <String, Object?>{
+              'cancellable': cancellable,
+              'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
+            },
           },
-          loadSettings: () async => {},
+          loadSettings: () async => frameCapable
+              ? {
+                  'render': {'seed': 42},
+                  'output': {'stream': 'levelled', 'stream_level_seconds': 2},
+                }
+              : unsupportedSavedFrame
+              ? {
+                  'render': {'stream_unit': 'frame'},
+                }
+              : {},
           readDirectory: () async => root,
           controlEntry: fakeControl,
           renderEntry: fakeRender,
@@ -257,6 +367,11 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
   return (Map<String, Object?> request) {
     final commands = ReceivePort();
     final parent = request['port'] as SendPort;
+    eventPort.send({
+      'kind': 'render_request',
+      'render': request['render'],
+      'cancellable': request['cancellable'],
+    });
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
       switch (command) {

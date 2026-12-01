@@ -450,12 +450,14 @@ dependencies = [
 name = "ggtts-ffi"
 version = "0.0.1"
 dependencies = [
+ "ggtts-book",
  "ggtts-core",
  "ggtts-fake",
  "ggtts-load",
  "ggtts-models",
  "jni",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

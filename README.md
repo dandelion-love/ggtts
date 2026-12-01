@@ -22,13 +22,13 @@ A rendering tool dedicated to getting the data that improves text-to-speech trai
 ggtts-render --text "我哋聽日一齊去海邊睇日落。" --out x.flac
 ```
 
-The first such run downloads the default model files (2.33 GB in all) into a per-user cache, checks each against its pinned sha256, and renders; later runs download nothing. The default speaker is `hk_voice_343`. The full file table and the download rules are in [Model downloads](docs/model-downloads.md). Run `ggtts-render --models` to list available named models, or pass `--model hk-cantonese-1.7b` to select one; the model guide explains offline and cached use.
+The first such run downloads the default model files (2.33 GB in all) into a per-user cache, checks each against its pinned sha256, and renders; later runs download nothing. The default speaker is `hk_voice_343`. The full file table and the download rules are in [docs/options.md](docs/options.md).
 
 ## Where to go next
 
 - [Why labelling is the work](docs/why-labelling.md): the bottleneck, and why instruments are the answer.
 - [The labelling loop](docs/labelling-loop.md): the five steps in full, and what a stored record holds.
-- [Instruments](docs/instruments.md): the named hooks, the trace, and the rule that instruments never change output. Current traces use `ggtts-trace/3`; readers also accept `/2`, while `/1` is no longer read.
+- [Instruments](docs/instruments.md): the named hooks, the trace, and the rule that instruments never change output.
 - [What is being built now](docs/roadmap.md): fast rendering on Android, ebooks mode, the mark UI in Flutter, and one central store.
 - [What ggtts is today](docs/overview.md): the engines, the pipeline, and the binaries.
 - [How parity is tested](docs/parity.md): the ladder from identical tokens to distributions.

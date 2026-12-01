@@ -933,6 +933,7 @@ class _ReadPageState extends State<ReadPage> {
           text: text,
           selection: TextSelection.collapsed(offset: text.length),
         );
+        _importedBook = null;
       }
       _sharedPending = null;
     });

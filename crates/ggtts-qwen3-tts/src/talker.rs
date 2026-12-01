@@ -3384,7 +3384,7 @@ fn repetition_penalty(logits: &mut [f32], history: &[i32], penalty: f32) {
 }
 
 /// `transformer_sample_top_k_p` (`transformer_sampling.h:113-213`).
-fn sample_top_k_p(logits: &mut [f32], s: Sampling, rng: &mut Philox) -> i32 {
+pub fn sample_top_k_p(logits: &mut [f32], s: Sampling, rng: &mut Philox) -> i32 {
     let n = logits.len();
     if s.temperature <= 0.0 {
         return argmax(logits);

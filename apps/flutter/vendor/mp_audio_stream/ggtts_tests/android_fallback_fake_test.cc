@@ -194,6 +194,7 @@ int main(int argc, char**) {
     // Threshold above capacity refuses before a device opens.
     const auto invalid = ma_stream_session_new();
     assert(ma_stream_session_init_buffered(invalid, 4, 0, 1, 24000, 0, 5) == -7);
+    assert(ma_stream_session_init_buffered(invalid, 4, 2, 1, 24000, 0, 4) == -7);
     assert(ma_stream_session_state(invalid) == 0);
     assert(ma_stream_session_uninit(invalid) == 0);
 
@@ -217,6 +218,58 @@ int main(int argc, char**) {
     producer.join();
     assert(producerResult == -3);
     assert(ma_stream_session_uninit(full) == 0);
+
+    // Capacity five and all-or-nothing writes of three cannot reach high water.
+    // The rejected write opens the gate so the producer can retry after a drain.
+    const auto uneven = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(uneven, 5, 0, 1, 24000, 0, 5) == 0);
+    float triple[] = {0.25f, -0.5f, 0.75f};
+    assert(ma_stream_session_push(uneven, triple, 3) == 0);
+    assert(ma_stream_session_push(uneven, triple, 3) == -1);
+    assert(ma_stream_session_buffering(uneven) == 0);
+    data_callback(nullptr, out, nullptr, 2);
+    assert(out[0] == triple[0] && out[1] == triple[1]);
+    assert(ma_stream_session_push(uneven, triple, 3) == 0);
+    assert(ma_stream_session_end_input(uneven) == 0);
+    assert(ma_stream_session_stop(uneven) == 0);
+    assert(ma_stream_session_uninit(uneven) == 0);
+
+    // A blocked full-capacity write must still drain one low-water frame.
+    const auto smallTail = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(smallTail, 5, 0, 1, 24000, 0, 5) == 0);
+    float five[] = {1, 2, 3, 4, 5};
+    assert(ma_stream_session_push(smallTail, five, 1) == 0);
+    assert(ma_stream_session_push(smallTail, five, 5) == -1);
+    data_callback(nullptr, out, nullptr, 1);
+    assert(out[0] == five[0]);
+    assert(ma_stream_session_push(smallTail, five, 5) == 0);
+    assert(ma_stream_session_end_input(smallTail) == 0);
+    assert(ma_stream_session_stop(smallTail) == 0);
+    assert(ma_stream_session_uninit(smallTail) == 0);
+
+    // Rebuffer below low water, then resume at high water; end-input releases
+    // a later short tail even if it never fills to high water.
+    const auto refill = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(refill, 8, 0, 1, 24000, 0, 4) == 0);
+    assert(ma_stream_session_push(refill, pair, 2) == 0);
+    assert(ma_stream_session_push(refill, pair, 2) == 0);
+    data_callback(nullptr, out, nullptr, 4);
+    data_callback(nullptr, out, nullptr, 2);
+    assert(out[0] == 0 && out[1] == 0);
+    assert(ma_stream_session_buffering(refill) == 1);
+    assert(ma_stream_session_push(refill, pair, 2) == 0);
+    assert(ma_stream_session_buffering(refill) == 1);
+    assert(ma_stream_session_push(refill, pair, 2) == 0);
+    assert(ma_stream_session_buffering(refill) == 0);
+    data_callback(nullptr, out, nullptr, 4);
+    data_callback(nullptr, out, nullptr, 2);
+    assert(ma_stream_session_buffering(refill) == 1);
+    assert(ma_stream_session_push(refill, pair, 2) == 0);
+    assert(ma_stream_session_end_input(refill) == 0);
+    data_callback(nullptr, out, nullptr, 2);
+    assert(out[0] == pair[0] && out[1] == pair[1]);
+    assert(ma_stream_session_stop(refill) == 0);
+    assert(ma_stream_session_uninit(refill) == 0);
 
     // Stop and end-of-input serialize; a late end cannot restart a stopped read.
     for (int i = 0; i < 16; ++i) {

@@ -86,8 +86,10 @@ class AudioSession {
       _init(id, channels * bufferMs * sampleRate ~/ 1000, 0, channels,
           sampleRate, 0);
 
-  /// Init an output gate; queued frames are not consumed until the threshold
-  /// or endInput. This does not imply hardware presentation or gap-free audio.
+  /// Init an output gate with a high-water threshold and quarter-height low
+  /// watermark. A write blocked by a partially full ring can release the gate
+  /// early to ensure progress. endInput releases a short final tail. This does
+  /// not imply hardware presentation or gap-free audio.
   int initBuffered(
       {required int sampleRate,
       required int bufferMs,
@@ -118,7 +120,7 @@ class AudioSession {
     return _endInput!(id);
   }
 
-  /// 1 = startup buffering, 0 = gate released, -1 = invalid/stopped.
+  /// 1 = startup/refill buffering, 0 = gate released, -1 = invalid/stopped.
   int buffering() {
     if (!supportsBufferedStart) {
       throw UnsupportedError('Buffered audio start is unavailable.');

@@ -89,6 +89,10 @@ static GgttsAudioLifecycle lifecycle;
 // Callback only observes this atomic; target is read/written under lifecycle admission.
 static std::atomic<bool> prebuffer_waiting{false};
 static ma_uint32 prebuffer_target_frames = 0;
+static ma_uint32 prebuffer_low_frames = 0;
+static ma_uint32 prebuffer_capacity_frames = 0;
+static std::atomic<bool> prebuffer_ended{false};
+static std::atomic<bool> prebuffer_force_progress{false};
 int64_t ma_stream_pause() { std::lock_guard<std::mutex> lock(lifecycle.mutex()); return lifecycle.legacyAllowed() && control.pause() ? 0 : -1; }
 int64_t ma_stream_resume_controlled() { std::lock_guard<std::mutex> lock(lifecycle.mutex()); return lifecycle.legacyAllowed() && control.resume() ? 0 : -1; }
 int64_t ma_stream_stop_controlled() { return lifecycle.stop(control); }
@@ -170,6 +174,19 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
 #endif
     float * out = (float *)pOutput;
 
+    // Rebuffer at low water while input is still open. Recheck after publishing
+    // the gate: a producer or end_input may have raced the transition.
+    if (prebuffer_target_frames > 0 && !prebuffer_ended.load(std::memory_order_acquire) &&
+        !prebuffer_waiting.load(std::memory_order_acquire) &&
+        !prebuffer_force_progress.load(std::memory_order_acquire) &&
+        ma_pcm_rb_available_read(&_ctx->rb) <= prebuffer_low_frames) {
+        prebuffer_waiting.store(true, std::memory_order_release);
+        if (prebuffer_ended.load(std::memory_order_acquire) ||
+            prebuffer_force_progress.load(std::memory_order_acquire) ||
+            ma_pcm_rb_available_read(&_ctx->rb) >= prebuffer_target_frames)
+            prebuffer_waiting.store(false, std::memory_order_release);
+    }
+
     // The device may already be running, but no queued audio is consumed until
     // the startup threshold or end-of-input releases this gate.
     if (prebuffer_waiting.load(std::memory_order_acquire)) {
@@ -187,6 +204,7 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
 
     _ctx->is_exhaust = false;
     ma_uint32 read_frames = rb_read(out, frame_count);
+    if (read_frames > 0) prebuffer_force_progress.store(false, std::memory_order_release);
     // fade in the read frames, and fade out the rest if any
     write_frames(out, frame_count, read_frames);
 #ifdef GGTTS_TEST_OBSERVE_CALLBACK
@@ -221,6 +239,14 @@ static int64_t push_locked(float* buf, int64_t length) {
 
     // ignore if no buffer remains
     if (ma_pcm_rb_available_write(&_ctx->rb) < frames) {
+        // With all-or-nothing writes a high watermark can be unreachable.
+        // Release only if this write can fit an empty ring and data is queued.
+        if (frames <= prebuffer_capacity_frames &&
+            ma_pcm_rb_available_read(&_ctx->rb) > 0 &&
+            prebuffer_waiting.load(std::memory_order_acquire)) {
+            prebuffer_force_progress.store(true, std::memory_order_release);
+            prebuffer_waiting.store(false, std::memory_order_release);
+        }
         _ctx->full_count++;
         return -1;
     }
@@ -339,6 +365,10 @@ static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, in
     _ctx->fade = fade_on_exhaust != 0;
 
     prebuffer_target_frames = (ma_uint32)prebuffer_frames;
+    prebuffer_low_frames = prebuffer_target_frames / 4;
+    prebuffer_capacity_frames = (ma_uint32)(max_buffer_size / channels);
+    prebuffer_ended.store(false, std::memory_order_release);
+    prebuffer_force_progress.store(false, std::memory_order_release);
     prebuffer_waiting.store(prebuffer_frames > 0, std::memory_order_release);
 
     ma_result start_result = ma_device_start(&_ctx->device);
@@ -392,11 +422,15 @@ int64_t ma_stream_session_init(uint64_t id, int64_t max_buffer_size, int64_t kee
     return lifecycle.initialize(id, [&] { return init_locked(max_buffer_size, keep_buffer_size, channels, sample_rate, fade_on_exhaust); });
 }
 int64_t ma_stream_session_init_buffered(uint64_t id, int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust, int64_t prebuffer_frames) {
+    // The legacy exhaust recovery gate could prevent a short end-of-input tail
+    // from draining. The buffered policy owns recovery and requires zero here.
+    if (keep_buffer_size != 0) return -7;
     return lifecycle.initialize(id, [&] { return init_locked(max_buffer_size, keep_buffer_size, channels, sample_rate, fade_on_exhaust, prebuffer_frames); });
 }
 // A short or empty input must not wait forever for a threshold it cannot reach.
 int64_t ma_stream_session_end_input(uint64_t id) {
     return lifecycle.invokeSession(id, [&] {
+        prebuffer_ended.store(true, std::memory_order_release);
         prebuffer_waiting.store(false, std::memory_order_release);
         return 0;
     });

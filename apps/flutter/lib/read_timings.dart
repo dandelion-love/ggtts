@@ -7,6 +7,7 @@ class ReadTimings {
     int Function()? nowMicros,
     void Function(String)? sink,
     this.maxPieces = 128,
+    this.onPiece,
   }) : _clock = Stopwatch()..start(),
        _nowOverride = nowMicros,
        _sink = sink ?? print;
@@ -15,6 +16,7 @@ class ReadTimings {
   final int Function()? _nowOverride;
   final void Function(String) _sink;
   final int maxPieces;
+  final void Function(int waitMs, int audioMs)? onPiece;
   int _pieces = 0;
   int? _lastCallbackEnd;
 
@@ -77,6 +79,13 @@ class ReadTimings {
       _pieces++;
       if (_pieces <= maxPieces) {
         final audioMs = rate > 0 ? _ms(samples * 1000000 ~/ rate) : 0;
+        if (outcome == 'ok' && rate > 0 && samples > 0) {
+          try {
+            onPiece?.call(_ms(wait), audioMs);
+          } catch (_) {
+            // UI observation must never change a read's outcome.
+          }
+        }
         _emit(
           'ggtts-read event=piece index=$_pieces outcome=$outcome '
           'wait_ms=${_ms(wait)} setup_ms=${_ms(setupUs)} '

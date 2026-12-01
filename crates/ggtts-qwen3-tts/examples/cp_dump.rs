@@ -149,7 +149,8 @@ impl CodePredictor for Capture {
         rng: &mut Philox,
         cancel: Option<&ggtts_core::cancel::CancelSignal>,
     ) -> Result<Option<Vec<i32>>, ggtts_core::engine::EngineError> {
-        if let Some(path) = self.0.borrow_mut().heads.take() {
+        let heads = self.0.borrow_mut().heads.take();
+        if let Some(path) = heads {
             self.dump_heads(model, &path);
         }
         if cancel.is_some_and(|c| c.is_cancelled()) {

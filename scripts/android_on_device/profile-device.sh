@@ -31,6 +31,24 @@ step=${1:?usage: profile-device.sh STEP (check push-build push-models variant pr
 [ -n "${SERIAL:-}" ] || { echo "profile-device.sh: set SERIAL to the one device this run may touch (adb devices -l)" >&2; exit 2; }
 OUT=${OUT:-./profile-out-$SERIAL}
 
+# These values reach the device shell (and TAG also reaches host globbing). Treat them as single safe filename
+# components, never as shell syntax. Wi-Fi adb serials may contain a colon.
+safe_component() { # NAME VALUE ALLOWED_COLON
+    name=$1; value=$2; colon=$3
+    case "$value" in ''|[-.]*) echo "profile-device.sh: invalid $name" >&2; exit 2 ;; esac
+    if [ "$colon" = yes ]; then
+        case "$value" in *[!A-Za-z0-9_.:-]*) echo "profile-device.sh: invalid $name" >&2; exit 2 ;; esac
+    else
+        case "$value" in *[!A-Za-z0-9_.-]*) echo "profile-device.sh: invalid $name" >&2; exit 2 ;; esac
+    fi
+}
+safe_component SERIAL "$SERIAL" yes
+safe_component TAG "$TAG" no
+[ -z "${VARIANT:-}" ] || safe_component VARIANT "$VARIANT" no
+for model_path in "${TALKER:-}" "${CODEC:-}"; do
+    [ -z "$model_path" ] || safe_component model "$(basename "$model_path")" no
+done
+
 # Every adb call goes through a: the serial is on all of them, and MSYS_NO_PATHCONV stops Git Bash rewriting an
 # argument that starts with / (it turned /data/local/tmp/ggtts/ into C:/Program Files/Git/data/local/tmp/ggtts/).
 a() { MSYS_NO_PATHCONV=1 "$ADB" -s "$SERIAL" "$@"; }
@@ -38,8 +56,12 @@ sh_dev() { a shell "$1"; }
 say() { printf '%s\n' "== $*"; }
 
 need_serial_attached() {
-    "$ADB" devices | awk 'NR > 1 && $2 == "device" { print $1 }' | grep -qx "$SERIAL" ||
+    "$ADB" devices | awk -v serial="$SERIAL" 'NR > 1 && $1 == serial && $2 == "device" { found=1 } END { exit !found }' ||
         { echo "profile-device.sh: $SERIAL is not attached and ready (adb devices)" >&2; exit 2; }
+    if [ -n "${EXPECT_MODEL:-}" ]; then
+        model=$(sh_dev 'getprop ro.product.model' | tr -d '\r')
+        [ "$model" = "$EXPECT_MODEL" ] || { echo "profile-device.sh: $SERIAL is $model, expected $EXPECT_MODEL; refusing" >&2; exit 2; }
+    fi
 }
 thermal() { sh_dev 'dumpsys thermalservice 2>/dev/null | awk "/^Thermal Status:/ { print \$3; exit }"' | tr -d '\r'; }
 
@@ -104,6 +126,7 @@ do_profile() {
     t=$(basename "${TALKER:?set TALKER}"); c=$(basename "${CODEC:?set CODEC}")
     v=${VARIANT:-$(picked_variant)}
     [ -n "$v" ] || { echo "profile-device.sh: could not read the ggml CPU variant; set VARIANT" >&2; exit 1; }
+    safe_component VARIANT "$v" no
     say "profile variant=$v tag=$TAG (about 9 minutes: three timed and three untimed renders, 30 s apart)"
     sh_dev "cd $DEV && rm -f $TAG-*; sh frame-profile.sh $v $DEV/models/$t $DEV/models/$c $TAG > frame-profile.stdout 2>&1; echo exit=\$? >> frame-profile.stdout; tail -25 frame-profile.stdout" | tr -d '\r'
     sh_dev "tail -1 $DEV/frame-profile.stdout" | tr -d '\r' | grep -qx 'exit=0' || { echo "profile-device.sh: frame-profile.sh failed; see frame-profile.stdout on the device" >&2; exit 1; }

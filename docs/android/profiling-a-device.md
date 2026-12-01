@@ -32,6 +32,9 @@ export OUT=./profile-out TAG=mydevice                 # TAG names the files; OUT
 sh scripts/android_on_device/profile-device.sh all    # about 12 minutes
 ```
 
+The driver accepts letters, digits, `_`, `-` and `.` in `TAG`, `VARIANT`, and the talker and codec basenames; these values must not begin with `-` or `.`. `SERIAL` also permits `:` for Wi-Fi adb. This keeps device-shell commands literal. When set, `EXPECT_MODEL` is checked for every device step, including a resumed standalone step.
+
+
 `all` runs these steps in order; each also runs alone, so a run that stopped resumes at the step that failed.
 
 | Step | What it does |

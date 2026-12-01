@@ -39,7 +39,7 @@ class PlaybackTimeline extends StatelessWidget {
       children: [
         const Text('Recent audio deliveries'),
         const Text(
-          'Orange: time until the first callback, then between deliveries. Blue: audio accepted into software output. Device playback is not measured.',
+          'Orange: time from stream start to first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Blue: audio accepted into software output. Device playback is not measured.',
         ),
         for (var i = 0; i < recent.length; i++) ...[
           const SizedBox(height: 6),

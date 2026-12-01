@@ -49,6 +49,39 @@ void main() {
     ]);
   });
 
+  test('callback wait excludes delayed output handoff', () {
+    var now = 0;
+    final values = <List<int>>[];
+    final timings = ReadTimings(
+      nowMicros: () => now,
+      sink: (_) {},
+      onPiece: (wait, audio) => values.add([wait, audio]),
+    );
+    timings.beginStream();
+    now += 100000;
+    timings.piece(
+      samples: 1,
+      rate: 1,
+      setup: () {},
+      save: () {},
+      handoff: () {
+        now += 3000000;
+      },
+    );
+    now += 200000;
+    timings.piece(
+      samples: 1,
+      rate: 1,
+      setup: () {},
+      save: () {},
+      handoff: () {},
+    );
+    expect(values, [
+      [100, 1000],
+      [200, 1000],
+    ]);
+  });
+
   test('successful callbacks publish bounded numeric metrics only', () {
     var now = 0;
     final values = <List<int>>[];

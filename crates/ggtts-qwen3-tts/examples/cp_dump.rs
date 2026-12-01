@@ -1,8 +1,8 @@
 //! The code predictor's per-position hidden rows and filtered distributions, for training a drafter offline:
-//! `cp_dump <talker.gguf> <lines.tsv> <out-dir> [--threads N] [--max-frames N] [--check]`.
+//! `cp_dump <talker.gguf> <lines.tsv> <out-dir> [--speaker NAME] [--threads N] [--max-frames N] [--check]`.
 //!
 //! `lines.tsv` holds `id<TAB>seed<TAB>text` per line. Each line is generated once with the default sampler and
-//! speaker `hk_cantonese_speaker`, through a code predictor that runs the speculative predictor's `k = 1` path one row
+//! the speaker given (the model's first speaker by default), through a code predictor that runs the speculative predictor's `k = 1` path one row
 //! at a time ([`TalkerModel::cp_prefill_with_hidden`], then [`TalkerModel::cp_verify`] with one row), drawing every
 //! codebook at its own subsequence as [`GraphCodePredictor`] does, so the codes are the default predictor's.
 //! `--check` proves that on the first line before dumping: the default predictor and the capture predictor must give
@@ -181,12 +181,12 @@ impl CodePredictor for Capture {
     }
 }
 
-fn generate(talker: &mut Talker, text: &str, seed: u64, max_frames: i32) -> Vec<i32> {
+fn generate(talker: &mut Talker, speaker: &str, text: &str, seed: u64, max_frames: i32) -> Vec<i32> {
     talker
         .generate(
             text,
             None,
-            "hk_cantonese_speaker",
+            speaker,
             language_id("zh").unwrap(),
             seed,
             max_frames,
@@ -199,13 +199,14 @@ fn generate(talker: &mut Talker, text: &str, seed: u64, max_frames: i32) -> Vec<
 fn main() {
     let all: Vec<String> = std::env::args().collect();
     let mut args = Vec::new();
-    let (mut threads, mut max_frames, mut check) = (4, 600i32, false);
+    let (mut threads, mut max_frames, mut check, mut speaker) = (4, 600i32, false, None::<String>);
     let mut rest = all[1..].iter();
     while let Some(a) = rest.next() {
         match a.as_str() {
             "--threads" => threads = rest.next().unwrap().parse().unwrap(),
             "--max-frames" => max_frames = rest.next().unwrap().parse().unwrap(),
             "--check" => check = true,
+            "--speaker" => speaker = rest.next().cloned(),
             _ => args.push(a.clone()),
         }
     }
@@ -227,15 +228,17 @@ fn main() {
         })
         .collect();
     let mut talker = Talker::load(Path::new(&args[0]), threads).unwrap();
+    let speaker = speaker.unwrap_or_else(|| talker.speaker_names()[0].clone());
+    eprintln!("speaker {speaker} of {:?}", talker.speaker_names());
     let sink = Rc::new(RefCell::new(Sink {
         heads: Some(out.join("heads.f32")),
         ..Default::default()
     }));
     if check {
         let (_, seed, text) = &lines[0];
-        let reference = generate(&mut talker, text, *seed, max_frames);
+        let reference = generate(&mut talker, &speaker, text, *seed, max_frames);
         talker.set_code_predictor(Box::new(Capture(sink.clone())));
-        let captured = generate(&mut talker, text, *seed, max_frames);
+        let captured = generate(&mut talker, &speaker, text, *seed, max_frames);
         talker.set_code_predictor(Box::new(GraphCodePredictor::default()));
         assert_eq!(reference, captured, "the capture predictor's codes differ from the default predictor's");
         eprintln!("check: {} codes identical to the default predictor's", reference.len());
@@ -254,7 +257,7 @@ fn main() {
     let mut index = BufWriter::new(File::create(out.join("lines.tsv")).unwrap());
     let (mut first, t) = (0usize, Instant::now());
     for (n, (id, seed, text)) in lines.iter().enumerate() {
-        generate(&mut talker, text, *seed, max_frames);
+        generate(&mut talker, &speaker, text, *seed, max_frames);
         let mut s = sink.borrow_mut();
         for x in s.hidden.drain(..) {
             hidden.write_all(&x.to_le_bytes()).unwrap();

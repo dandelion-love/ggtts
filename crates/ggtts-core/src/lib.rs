@@ -18,6 +18,7 @@
 pub mod audio;
 pub mod cancel;
 pub mod capabilities;
+pub mod components;
 pub mod engine;
 pub mod fdpath;
 pub mod feedback;
@@ -37,6 +38,7 @@ pub mod stream;
 pub mod text;
 pub mod textjudge;
 pub mod trace;
+pub mod variants;
 pub mod voices;
 
 /// The release tag embedded at build time, or the workspace version for ordinary local builds.

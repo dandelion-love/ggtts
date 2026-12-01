@@ -142,7 +142,7 @@
           "x-ggtts-phase": "load"
         },
         "model": {
-          "description": "The model GGUF (Qwen3-TTS: the talker; Kitten-TTS 2: the LM); unset is the engine's pinned default.",
+          "description": "The model GGUF (Qwen3-TTS: the talker; Kitten-TTS 2: the LM), or a released model's name (ggtts-render --models lists them); unset is the engine's pinned default.",
           "minLength": 1,
           "type": "string",
           "x-ggtts-c": [
@@ -202,6 +202,34 @@
           "x-ggtts-python": [
             "speaker"
           ]
+        },
+        "subtalker_draft_offsets": {
+          "description": "Qwen3-TTS only: trained offsets for the speculative codebooks' drafter (#685), a safetensors file of draft.{j}.{d}.down and draft.{j}.{d}.up tensors made for this talker. Each draft's hidden row is moved by its offset before the later depth's head, so more drafts are accepted; the verifier is unchanged, so the codes keep their distribution. Needs load.subtalker_speculate above 1; unset drafts from the rows unchanged.",
+          "minLength": 1,
+          "type": "string",
+          "x-ggtts-flags": [
+            "--subtalker-draft-offsets"
+          ],
+          "x-ggtts-phase": "load"
+        },
+        "subtalker_speculate": {
+          "description": "Qwen3-TTS only, CPU only until a CUDA run is recorded: speculative codebooks (#628). The code predictor drafts the next codebooks with the later depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed gives different codes from the same distribution (identity class distribution).",
+          "enum": [
+            "1",
+            "2",
+            "4",
+            "8"
+          ],
+          "x-ggtts-flags": [
+            "--subtalker-speculate"
+          ],
+          "x-ggtts-identity": {
+            "1": "exact",
+            "2": "distribution",
+            "4": "distribution",
+            "8": "distribution"
+          },
+          "x-ggtts-phase": "load"
         },
         "subtalker_temperature": {
           "description": "Qwen3-TTS only: the sub-talker's (code predictor's) temperature, above 0 (greedy decoding of the sub-talker does not terminate on this model); unset is the talker's, as in the reference CLI.",
@@ -483,7 +511,7 @@
           "x-ggtts-phase": "render"
         },
         "trace": {
-          "description": "Where the trace (ggtts-trace/2 JSON lines) goes.",
+          "description": "Where the trace (ggtts-trace/3 JSON lines) goes.",
           "minLength": 1,
           "type": "string",
           "x-ggtts-flags": [
@@ -584,6 +612,16 @@
         ]
       },
       "properties": {
+        "chunk_ceiling": {
+          "description": "The story path's chunk ceiling, in code points (at least 1); unset is the model's profile.",
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer",
+          "x-ggtts-flags": [
+            "--chunk-ceiling"
+          ],
+          "x-ggtts-phase": "render"
+        },
         "edge_s": {
           "description": "Seconds of silence kept at each edge of a chunk; unset is the engine profile's.",
           "minimum": 0.0,
@@ -635,6 +673,20 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "scheduler": {
+          "default": "sequential",
+          "description": "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k before chunk k+1. A variant: the record names the one that ran, with its identity class.",
+          "enum": [
+            "sequential"
+          ],
+          "x-ggtts-flags": [
+            "--scheduler"
+          ],
+          "x-ggtts-identity": {
+            "sequential": "exact"
+          },
+          "x-ggtts-phase": "render"
+        },
         "seed": {
           "description": "The sampler seed of a one-chunk plan only (ggtts-render --text); unset is 20260905.",
           "maximum": 18446744073709551615,
@@ -661,6 +713,15 @@
           "x-ggtts-python": [
             "seed"
           ]
+        },
+        "split_at_sentence_end": {
+          "description": "Every sentence end (one of the model profile's sentence-end marks) closes its chunk; --no-split-at-sentence-end merges sentences up to the ceiling. Unset is the model's profile.",
+          "type": "boolean",
+          "x-ggtts-flags": [
+            "--split-at-sentence-end",
+            "--no-split-at-sentence-end"
+          ],
+          "x-ggtts-phase": "render"
         },
         "steer": {
           "description": "A steering file (safetensors, one F32 vector per talker layer): a path, or an https:// URL or hf://owner/repo[@rev]/path downloaded once into the cache (#sha256=<hex> pins it).",
@@ -713,6 +774,22 @@
           "x-ggtts-flags": [
             "--story"
           ],
+          "x-ggtts-phase": "render"
+        },
+        "stream_unit": {
+          "default": "chunk",
+          "description": "What the output is handed at a time. chunk: each kept chunk, judged and trimmed. frame (qwen3-tts only): the first chunk as its frames are decoded, by the carried-state frame decoder, so on a raw stream, or a levelled one whose hold is short, first audio comes after about a second of frames instead of after the whole first chunk (a levelled stream first writes when its hold is full, so its default 5 s hold gains nothing on a short first chunk); that chunk is drawn once (heard before it is judged, so never redrawn) and not trimmed, and later chunks stream by chunk. Not with a stream that carries evidence. A variant: the record names the one that ran, with its identity class.",
+          "enum": [
+            "chunk",
+            "frame"
+          ],
+          "x-ggtts-flags": [
+            "--stream-unit"
+          ],
+          "x-ggtts-identity": {
+            "chunk": "exact",
+            "frame": "unmeasured"
+          },
           "x-ggtts-phase": "render"
         },
         "text": {

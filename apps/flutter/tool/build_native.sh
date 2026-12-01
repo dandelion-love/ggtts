@@ -46,6 +46,10 @@ android() {
         esac
         out="$app/android/app/src/main/jniLibs/$abi"
         mkdir -p "$out"
+        # ggml's CPU variants and shared libraries (arm64; see scripts/android_build.sh), and none left from an
+        # earlier build that had them.
+        rm -f "$out"/libggml*.so
+        if [ -d "$tdir/$target/release/ggml" ]; then cp "$tdir/$target/release/ggml"/libggml*.so "$out/"; fi
         cp "$tdir/$target/release/libggtts_ffi.so" "$out/"
         cp "$sysroot/usr/lib/$target/libc++_shared.so" "$out/"
         say "android: $out"

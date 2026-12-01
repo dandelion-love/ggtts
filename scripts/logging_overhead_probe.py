@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 MODES = (("error_no_trace", "error", None), ("info_no_trace", "info", None),
          ("debug_no_trace", "debug", None), ("info_trace_1", "info", 1),
          ("info_trace_2", "info", 2))
+# The timing-report formats this reads: the current one first, then the one before it. `/2` added `components`.
+TIMING_READS = ("ggtts-timing/2", "ggtts-timing/1")
+COMPONENTS = ("talker_prefill_ns", "talker_step_ns", "talker_steps", "code_predictor_ns", "code_predictor_calls",
+              "code_predictor_prefill_ns")
 
 
 def sha(path):
@@ -20,6 +24,25 @@ def sha(path):
         for data in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(data)
     return h.hexdigest()
+
+
+def spread(numbers):
+    """Median, range and every sample, so a reader sees the distribution rather than one number."""
+    return {"median": statistics.median(numbers), "min": min(numbers), "max": max(numbers),
+            "samples": list(numbers)}
+
+
+def check_timing(timing):
+    """Refuse a timing report this probe cannot read: an unknown format, or one without its stages."""
+    if timing.get("format") not in TIMING_READS or not timing.get("stages"):
+        raise ValueError("incomplete timing report: format " + repr(timing.get("format")))
+    return timing
+
+
+def component(timing, name):
+    """One `components` field, or None where the report has none: a /1 report, an engine without the component,
+    or an untimed build. Never 0 for an absent value."""
+    return (timing.get("components") or {}).get(name)
 
 
 def main():
@@ -75,8 +98,10 @@ def main():
         if any(item.get("format") != "ggtts-log/1" for item in logs):
             raise RuntimeError(label + ": unexpected log record")
         timing = json.loads(Path(str(base) + ".timing.json").read_text(encoding="utf8"))
-        if timing.get("format") != "ggtts-timing/1" or not timing.get("stages"):
-            raise RuntimeError(label + ": incomplete timing report")
+        try:
+            check_timing(timing)
+        except ValueError as error:
+            raise RuntimeError(label + ": " + str(error)) from error
         trace_tokens, trace_seeds, trace_bytes = None, None, None
         if trace_level:
             trace_path = Path(str(base) + ".trace.jsonl")
@@ -110,16 +135,29 @@ def main():
         raise RuntimeError("traced modes changed codebook-0 tokens or draw seeds")
     summary = {}
     for mode, _, _ in MODES:
-        runs = [row["timing"] for row in rows if row["mode"] == mode]
+        mode_rows = [row for row in rows if row["mode"] == mode]
+        runs = [row["timing"] for row in mode_rows]
         for key in ("render_ms",):
             numbers = [r[key] for r in runs]
-            summary.setdefault(mode, {})[key] = {"median": statistics.median(numbers),
-                                                 "min": min(numbers), "max": max(numbers)}
+            summary.setdefault(mode, {})[key] = spread(numbers)
+        summary[mode]["process_ms"] = spread([row["process_ns"] / 1e6 for row in mode_rows])
+        # Handoff and write costs. A value a report left out is never a zero: it is counted in `missing`, and a
+        # value no run reported is null.
+        for name, pick in (("load_ms", lambda r: r["load_ms"]),
+                           ("first_audio_ms", lambda r: (r["stream"] or {}).get("first_audio_ms")),
+                           ("stream_write_ns", lambda r: (r["stream"] or {}).get("write_ns")),
+                           ("log_records", lambda r: r["logging"]["records"]),
+                           ("log_sink_ns", lambda r: r["logging"]["sink_ns"]),
+                           ("trace_sink_ns", lambda r: (r["trace_sink"] or {}).get("sink_ns")),
+                           *((name, lambda r, n=name: component(r, n)) for name in COMPONENTS)):
+            values = [pick(r) for r in runs]
+            present = [v for v in values if v is not None]
+            summary[mode][name] = (dict(spread(present), missing=len(values) - len(present))
+                                   if present else None)
         speeds = [r["stages"]["generated_frames_per_second"] for r in runs]
         if any(value is None for value in speeds):
             raise RuntimeError(mode + ": generation throughput is unavailable")
-        summary[mode]["frames_per_second"] = {"median": statistics.median(speeds),
-                                               "min": min(speeds), "max": max(speeds)}
+        summary[mode]["frames_per_second"] = spread(speeds)
     baseline = summary["error_no_trace"]["render_ms"]["median"]
     for data in summary.values():
         value = data["render_ms"]["median"]

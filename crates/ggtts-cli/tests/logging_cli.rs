@@ -65,7 +65,18 @@ fn json_logs_are_consistent_and_do_not_contaminate_audio_stdout() {
         .iter()
         .any(|line| line["event"] == "stream_handoff" && line["fields"]["write_ns"].is_number()));
     let timings: serde_json::Value = serde_json::from_slice(&std::fs::read(&timing).unwrap()).unwrap();
-    assert_eq!(timings["format"], "ggtts-timing/1");
+    assert_eq!(timings["format"], "ggtts-timing/2");
+    // The fake engine has no talker or code predictor: every component field is present and null, never 0.
+    let components = timings["components"]
+        .as_object()
+        .expect("ggtts-timing/2 carries components");
+    assert_eq!(components.len(), 6);
+    assert_eq!(
+        timings["scheduler"],
+        serde_json::json!({"name": "sequential", "identity": "exact"}),
+        "the timing report names the scheduler that ran"
+    );
+    assert!(components.values().all(|v| v.is_null()), "{components:?}");
     assert_eq!(timings["trace_sink"]["level"], 2);
     assert!(timings["stages"]["generated_frames_per_second"].as_f64().unwrap() > 0.0);
     assert!(timings["instrument_phase_ms"].is_number());
@@ -181,5 +192,15 @@ fn logging_probe_compares_modes_without_changing_fake_audio() {
     assert_eq!(report["format"], "ggtts-logging-probe/1");
     assert_eq!(report["runs"].as_array().unwrap().len(), 15);
     assert!(report["summary"]["info_trace_2"]["frames_per_second"]["median"].is_number());
+    // Handoff and sink costs are reported per mode; a cost the mode never incurs is null, never zero.
+    let summary = &report["summary"];
+    assert_eq!(summary["error_no_trace"]["log_records"]["median"], 0);
+    assert!(summary["info_no_trace"]["log_records"]["median"].as_f64().unwrap() > 0.0);
+    let sink_samples = summary["info_no_trace"]["log_sink_ns"]["samples"].as_array().unwrap();
+    assert_eq!(sink_samples.len(), 3);
+    assert_eq!(summary["info_no_trace"]["log_sink_ns"]["missing"], 0);
+    assert!(summary["info_no_trace"]["trace_sink_ns"].is_null());
+    assert!(summary["info_trace_1"]["trace_sink_ns"]["median"].is_number());
+    assert!(summary["error_no_trace"]["process_ms"]["median"].is_number());
     let _ = std::fs::remove_dir_all(root);
 }

@@ -92,6 +92,11 @@ and `ggtts-book` renders each chunk through `render_chunk` since
 [#279](https://github.com/dandelion-love/ggtts/issues/279). The path that still diverges is outside them:
 `ggtts-kitten render` calls the engine directly.
 
+**The components inside a render.** [The render pipeline](render-pipeline.md) maps what `render_plan` and
+`render_chunk` run at the chunk level, and the Qwen3-TTS frame loop behind `Engine::generate` and `decode`: each
+component's code, inputs and outputs, the contracts a scheduler must keep, and where each speed or memory change
+plugs in.
+
 ## What every epic and story states
 
 An epic or story that adds or exposes a capability says, in its acceptance criteria:
@@ -132,6 +137,13 @@ staying a silent, unrecorded switch.
 Out of scope: variables that configure the machine or the build rather than a render (`CUDA_HOME`, `GGML_*` build
 variables, ggml's and CUDA's own runtime variables such as `NVIDIA_TF32_OVERRIDE`), and those that locate a tool
 (`GGTTS_PYTHON`, `GGTTS_INSTRUMENTS_DIR`) or serve tests.
+
+`GGTTS_CPU_VARIANT` (`crates/ggtts-ggml-sys/src/lib.rs`, which ggml CPU kernel build a process loads) is machine
+configuration of this kind, not a render variant in the options table: it is fixed at first load for the life of the
+process, so a per-render option would promise what the process cannot change. That is the decision recorded in
+[render-pipeline.md](render-pipeline.md#ggtts_cpu_variant-options-table-or-machine-configuration) (option B); what a
+measurement needs, the variant that ran in each render's provenance, is
+[#614](https://github.com/dandelion-love/ggtts/issues/614).
 
 ## What is allowed meanwhile
 

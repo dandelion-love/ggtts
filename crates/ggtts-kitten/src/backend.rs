@@ -97,13 +97,7 @@ impl Backend {
     pub fn new(device: Device, threads: usize) -> Result<Rc<Self>, String> {
         // SAFETY: constructors; Self owns every handle and frees them in Drop.
         unsafe {
-            let cpu = || {
-                let b = g::ggml_backend_init_by_type(g::GGML_BACKEND_DEVICE_TYPE_CPU, ptr::null());
-                if !b.is_null() {
-                    g::ggml_backend_cpu_set_n_threads(b, threads as i32);
-                }
-                b
-            };
+            let cpu = || g::cpu_backend_init(threads as i32);
             let backend = match device {
                 Device::Cpu => cpu(),
                 Device::Cuda => {

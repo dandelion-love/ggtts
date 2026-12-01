@@ -6,6 +6,11 @@
 //! its rules are in [`trace`](crate::trace).
 //!
 //! An engine also declares its [`Profile`]: the protocol numbers the story path renders its output with.
+//!
+//! A scheduler ([`crate::pipeline::Scheduler`]) drives an engine through its two halves, [`ChunkGenerator`] and
+//! [`ChunkDecoder`] ([`Halves`]). Every engine has them: one that does not hand them out ([`Engine::split`]) is wrapped
+//! whole ([`Joined`]), and one whose generator and decoder own separate state hands out both, so a scheduler can run
+//! them apart.
 
 use crate::cancel::{CancelOutcome, CancelSignal};
 use crate::capabilities::Capabilities;
@@ -196,6 +201,197 @@ pub trait Engine {
     }
     /// Codec tokens to PCM.
     fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError>;
+    /// The engine's two halves as separate borrows, for a scheduler that drives them apart ([`Halves`]). The default
+    /// is `None`: the engine is one object, and [`Halves::of`] wraps it so its generate and decode methods are the
+    /// halves ([`Joined`]). An engine whose generator and decoder own disjoint state returns them here.
+    fn split(&mut self) -> Option<Split<'_>> {
+        None
+    }
+}
+
+/// The generator half of an engine: text to codec tokens for one chunk. The methods are [`Engine`]'s generate
+/// methods, with the same contracts and the same defaults.
+pub trait ChunkGenerator {
+    /// The model family, for the refusals the defaults return.
+    fn family(&self) -> &str;
+    /// [`Engine::generate`].
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError>;
+    /// [`Engine::supports_cancellation`].
+    fn supports_cancellation(&self) -> bool {
+        false
+    }
+    /// [`Engine::generate_cancellable`].
+    fn generate_cancellable(
+        &mut self,
+        _req: &ChunkRequest<'_>,
+        _signal: &CancelSignal,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        Ok(CancelOutcome::Unsupported)
+    }
+    /// [`Engine::generate_traced`].
+    fn generate_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        let _ = events;
+        self.generate(req)
+    }
+    /// [`Engine::generate_hooked`].
+    fn generate_hooked(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+    ) -> Result<Generated, EngineError> {
+        if hooks.wants().any() || !hooks.layers().is_empty() {
+            return Err(EngineError(format!(
+                "the {} engine exports nothing to tensor hooks",
+                self.family()
+            )));
+        }
+        self.generate_traced(req, events)
+    }
+    /// The frame-level component times this half measured since the last call, and resets them
+    /// ([`crate::components`]). `None` by default: an engine without frame-level components, or one built without
+    /// their timers, reports none rather than zeros. The pipeline takes them before and after each draw's generation.
+    fn take_component_times(&mut self) -> Option<crate::components::ComponentTimings> {
+        None
+    }
+    /// [`generate_hooked`](Self::generate_hooked) with each frame handed to `on_frame` as it is generated
+    /// (`render.stream_unit` `frame`, #626), and `cancel` polled as [`generate_cancellable`](Self::generate_cancellable)
+    /// polls it. The tokens are those `generate_hooked` gives at the same seed. The default refuses: an engine that
+    /// cannot hand out frames as it generates them does not stream by frame, and its capabilities say so before
+    /// anything is drawn.
+    fn generate_framed(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(&[u16]),
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        let _ = (req, events, hooks, cancel, on_frame);
+        Err(EngineError(format!(
+            "the {} engine cannot hand out frames as it generates them",
+            self.family()
+        )))
+    }
+}
+
+/// The decoder half of an engine: codec tokens to PCM ([`Engine::decode`]).
+pub trait ChunkDecoder {
+    /// [`Engine::decode`].
+    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError>;
+    /// A decoder for one draw's frames as they arrive (`render.stream_unit` `frame`, #626). The default refuses: an
+    /// engine without one does not stream by frame.
+    fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+        Err(EngineError("this engine has no frame decoder".into()))
+    }
+}
+
+/// One draw's frames in as they are generated, samples out as they are ready ([`ChunkDecoder::frame_stream`]). The
+/// concatenation of every [`push`](Self::push) and the [`finish`](Self::finish) result is the draw's audio.
+pub trait FrameStream {
+    /// The rate of the samples it returns.
+    fn sample_rate(&self) -> u32;
+    /// Add one frame (one code per codebook); the samples newly ready, which may be none.
+    fn push(&mut self, frame: &[u16]) -> Result<Vec<f32>, EngineError>;
+    /// The draw is complete: every sample not yet returned.
+    fn finish(&mut self) -> Result<Vec<f32>, EngineError>;
+}
+
+/// An engine's halves as two borrows that do not alias ([`Engine::split`]).
+pub struct Split<'a> {
+    pub generator: &'a mut dyn ChunkGenerator,
+    pub decoder: &'a mut dyn ChunkDecoder,
+}
+
+/// An engine that does not split, as both halves: generating calls its generate methods and decoding its `decode`,
+/// so a render through [`Halves`] is the render through the engine. The halves share one `&mut`, so only one of them
+/// runs at a time.
+pub struct Joined<'a>(&'a mut dyn Engine);
+
+impl ChunkGenerator for Joined<'_> {
+    fn family(&self) -> &str {
+        &self.0.info().family
+    }
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        self.0.generate(req)
+    }
+    fn supports_cancellation(&self) -> bool {
+        self.0.supports_cancellation()
+    }
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &CancelSignal,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        self.0.generate_cancellable(req, signal)
+    }
+    fn generate_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        self.0.generate_traced(req, events)
+    }
+    fn generate_hooked(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+    ) -> Result<Generated, EngineError> {
+        self.0.generate_hooked(req, events, hooks)
+    }
+}
+
+impl ChunkDecoder for Joined<'_> {
+    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        self.0.decode(codes)
+    }
+}
+
+/// The generator and decoder halves of one engine, as a scheduler drives them: [`Split`] when the engine hands them
+/// out ([`Engine::split`]), otherwise the engine [`Joined`].
+pub enum Halves<'a> {
+    Joined(Joined<'a>),
+    Split(Split<'a>),
+}
+
+impl<'a> Halves<'a> {
+    /// The halves of `engine`: its own split if it has one, else the engine joined.
+    pub fn of(engine: &'a mut dyn Engine) -> Self {
+        // Asked twice: returning the first answer's borrow on one branch and reusing `engine` on the other is a
+        // conditional borrow the borrow checker refuses. A split only borrows fields, so the second ask is free.
+        if engine.split().is_some() {
+            Halves::Split(engine.split().expect("the engine split a moment ago"))
+        } else {
+            Halves::Joined(Joined(engine))
+        }
+    }
+
+    /// Whether the halves are separate borrows, so they can run apart.
+    pub fn is_split(&self) -> bool {
+        matches!(self, Halves::Split(_))
+    }
+
+    /// The generator half.
+    pub fn generator(&mut self) -> &mut dyn ChunkGenerator {
+        match self {
+            Halves::Joined(j) => j,
+            Halves::Split(s) => &mut *s.generator,
+        }
+    }
+
+    /// The decoder half.
+    pub fn decoder(&mut self) -> &mut dyn ChunkDecoder {
+        match self {
+            Halves::Joined(j) => j,
+            Halves::Split(s) => &mut *s.decoder,
+        }
+    }
+
+    /// Both halves at once, for frame-level streaming, where the decoder takes each frame while the generator runs;
+    /// `None` for an engine that does not split.
+    pub fn both(&mut self) -> Option<(&mut dyn ChunkGenerator, &mut dyn ChunkDecoder)> {
+        match self {
+            Halves::Joined(_) => None,
+            Halves::Split(s) => Some((&mut *s.generator, &mut *s.decoder)),
+        }
+    }
 }
 
 #[cfg(test)]

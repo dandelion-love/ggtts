@@ -11,6 +11,7 @@ printf '%s\n' "$*" >> "$MOCK_LOG"
 case "$1 ${2:-}" in
     "api "*) printf '%s\n' "${MOCK_SHA:-abc}" ;;
     "release view")
+        case "$*" in *"--json body"*) printf "%s\n" "${MOCK_BODY:-}"; exit 0 ;; esac
         case "$MOCK_MODE" in
             new|create-fails) exit 1 ;;
             wrong-type) printf 'false\tfalse\n' ;;
@@ -26,6 +27,7 @@ case "$1 ${2:-}" in
         done
         [ "$MOCK_MODE" != create-fails ] ;;
     "release upload") [ "$MOCK_MODE" != duplicate ] ;;
+    "release edit") cat > "$MOCK_EDITED" ;;
     *) echo "unexpected gh call: $*" >&2; exit 2 ;;
 esac
 EOF
@@ -109,6 +111,18 @@ export MOCK_MODE=existing
 : > "$MOCK_LOG"
 run
 grep -Fq 'release upload v0.1.0-rc.6' "$MOCK_LOG"
+
+# Even a stale caller environment cannot announce skipped tests in a new release or alter an existing release.
+export MOCK_EDITED="$tmp/edited.md" APP_TESTS_SKIPPED_NOTE="fixture tests were skipped"
+export MOCK_MODE=new
+: > "$MOCK_LOG"
+run
+if grep -Fq "$APP_TESTS_SKIPPED_NOTE" "$MOCK_NOTES"; then fail "obsolete skip note was published"; fi
+export MOCK_MODE=existing MOCK_BODY="Earlier notes."
+: > "$MOCK_LOG"
+run
+if grep -Fq "release edit" "$MOCK_LOG"; then fail "existing notes were edited"; fi
+unset APP_TESTS_SKIPPED_NOTE MOCK_BODY
 if grep -Fq -- '--clobber' "$MOCK_LOG"; then echo "unexpected overwrite" >&2; exit 1; fi
 for mode in wrong-type draft duplicate create-fails; do
     export MOCK_MODE="$mode"

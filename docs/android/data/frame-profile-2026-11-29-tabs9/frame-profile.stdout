@@ -1,0 +1,17 @@
+== frame-profile variant=android_armv8.6_1 talker=qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf seed=20261129 threads=4
+timed   cf6721647bdc367b
+untimed d033c773746088ed
+rc=0 vmhwm_kb=3211116
+tabs9-timed-1 thermal before=0 after=0 flac 51ee5f8ec63d1c4f
+rc=0 vmhwm_kb=3213744
+tabs9-untimed-1 thermal before=0 after=0 flac 51ee5f8ec63d1c4f
+rc=0 vmhwm_kb=3210780
+tabs9-timed-2 thermal before=0 after=0 flac 51ee5f8ec63d1c4f
+rc=0 vmhwm_kb=3210836
+tabs9-untimed-2 thermal before=0 after=0 flac 51ee5f8ec63d1c4f
+rc=0 vmhwm_kb=3213884
+tabs9-timed-3 thermal before=0 after=0 flac 51ee5f8ec63d1c4f
+rc=0 vmhwm_kb=3213756
+tabs9-untimed-3 thermal before=0 after=0 flac 51ee5f8ec63d1c4f
+distinct flac hashes across the six runs: 1
+FRAME_PROFILE_DONE

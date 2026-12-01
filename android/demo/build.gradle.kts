@@ -45,6 +45,13 @@ tasks.withType<Test>().configureEach {
     // IncomingTest reads MainActivity's onCreate to hold its re-creation guard to it (Launch.takesIntent), and
     // MediaControlsTest reads its showStatus and setBusy to hold the Pause button's refresh to them.
     inputs.file("src/main/kotlin/ggtts/demo/MainActivity.kt").withPathSensitivity(PathSensitivity.RELATIVE)
+    // A failing test prints its whole message in the build log, so a CI failure can be read there (the HTML report
+    // stays on the runner). FeedbackHostBrowserTest's message carries the browser driver's output.
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStandardStreams = false
+    }
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }

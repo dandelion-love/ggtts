@@ -31,8 +31,8 @@ use crate::gguf::{set_name, Gguf, Weights};
 use crate::instruct;
 use crate::tokenizer::Tokenizer;
 
-// Codec logits, hidden state, and selected layer outputs.
-type TalkerOutput = (Vec<f32>, Vec<f32>, Vec<(usize, Vec<f32>)>);
+/// What a talker forward hands back: the codec logits, the hidden row, and the requested layers' outputs.
+pub type TalkerOutput = (Vec<f32>, Vec<f32>, Vec<(usize, Vec<f32>)>);
 
 type T = *mut g::ggml_tensor;
 type Ctx = *mut g::ggml_context;
@@ -336,6 +336,8 @@ pub struct Config {
     pub model_type: String,
     /// Whether the checkpoint takes a style instruction ([`instruct::supports_instruction`]).
     pub supports_instruction: bool,
+    /// The header's `qwen3-tts.model_size` (`1b7`, `0b6`), empty when it has none ([`crate::profile_for`]).
+    pub model_size: String,
 }
 
 struct Layer {
@@ -410,8 +412,156 @@ fn stop_probability(logits: &[f32], eos: i32, s: Sampling) -> f64 {
     }
 }
 
-/// The loaded talker, code predictor and text tokenizer.
+/// The frame-level components behind their interfaces: the talker step ([`TalkerStep`]) and the code predictor
+/// ([`CodePredictor`]), over one [`TalkerModel`]. The generation loop (prompt, prefill, codebook 0, hooks) is
+/// [`Talker`]'s own and calls the components only through these interfaces, so a variant replaces one of them with
+/// [`set_talker_step`](Talker::set_talker_step) or [`set_code_predictor`](Talker::set_code_predictor) and leaves the
+/// rest as it was. The defaults, [`GraphTalkerStep`] and [`GraphCodePredictor`], are the code that ran before the
+/// interfaces existed, unchanged.
+///
+/// `Talker` dereferences to its [`TalkerModel`], so the model's fields and methods (`config`, `tokenizer`,
+/// `speaker_names`, `prefill_hidden`) read as they did.
 pub struct Talker {
+    model: TalkerModel,
+    step: Box<dyn TalkerStep>,
+    predictor: Box<dyn CodePredictor>,
+    /// What the components took since [`Talker::take_component_times`] last ran.
+    times: crate::timers::ComponentTimes,
+    /// The default predictor's prefill time, summed, and how many predictor calls reported one.
+    cp_prefill_ns: u128,
+    cp_prefill_reports: u64,
+}
+
+impl std::ops::Deref for Talker {
+    type Target = TalkerModel;
+    fn deref(&self) -> &TalkerModel {
+        &self.model
+    }
+}
+
+impl std::ops::DerefMut for Talker {
+    fn deref_mut(&mut self) -> &mut TalkerModel {
+        &mut self.model
+    }
+}
+
+/// The talker step: one frame's 16 codes and its overlay row in, the next frame's codebook-0 logits and the talker's
+/// hidden row out, writing the talker's key-value cache at position `n_past`. It draws nothing from the random
+/// stream.
+///
+/// `steer` is the talker's steering rows, `(layer, vector)`, and `layer_indices` the layers whose outputs the caller
+/// asked for; the returned outputs are those layers'.
+pub trait TalkerStep {
+    fn step(
+        &mut self,
+        model: &mut TalkerModel,
+        codes: &[i32],
+        overlay: &[f32],
+        n_past: i64,
+        steer: &[(usize, Vec<f32>)],
+        layer_indices: &[usize],
+    ) -> Result<TalkerOutput, EngineError>;
+}
+
+/// The code predictor: the talker's hidden row and codebook 0 in, codebooks 1 to 15 out, its own prefill and steps
+/// included. It draws from `rng`, the stream codebook 0 was drawn from, in codebook order and nothing else (contract
+/// C5 in `docs/render-pipeline.md`), so the next frame's codebook 0 draws where it did. `Ok(None)` means `cancel` was
+/// seen.
+pub trait CodePredictor {
+    fn predict(
+        &mut self,
+        model: &mut TalkerModel,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError>;
+}
+
+/// Today's talker step: one ggml graph per frame, built and run on the model's CPU or CUDA context
+/// (`forward_step_internal`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GraphTalkerStep;
+
+impl TalkerStep for GraphTalkerStep {
+    fn step(
+        &mut self,
+        model: &mut TalkerModel,
+        codes: &[i32],
+        overlay: &[f32],
+        n_past: i64,
+        steer: &[(usize, Vec<f32>)],
+        layer_indices: &[usize],
+    ) -> Result<TalkerOutput, EngineError> {
+        model.talker_step(codes, overlay, n_past, steer, layer_indices)
+    }
+}
+
+/// Today's code predictor: a prefill graph and 14 step graphs per frame, 15 draws from the shared stream
+/// (`predict_codes_autoregressive`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GraphCodePredictor;
+
+impl CodePredictor for GraphCodePredictor {
+    fn predict(
+        &mut self,
+        model: &mut TalkerModel,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        model.predict_codes(hidden, cb0, sampling, rng, cancel)
+    }
+}
+
+/// One code-predictor graph built once per load and replayed (#635; the mechanism #593's AC2 asks for). It owns its
+/// context and its allocation, so its nodes and data pointers are the same on every call: the same kernels on the
+/// same data as a graph rebuilt per step, without the rebuild, and stable enough for ggml's CUDA backend to replay
+/// it as a CUDA graph.
+struct ReplayGraph {
+    /// The context's memory; it outlives `ctx`.
+    _meta: Meta,
+    ctx: Ctx,
+    gf: *mut g::ggml_cgraph,
+    galloc: g::ggml_gallocr_t,
+    /// What is uploaded per call: the prefill's hidden row and codebook 0, or a step's previous code.
+    inputs: Vec<T>,
+    logits: T,
+}
+
+impl Drop for ReplayGraph {
+    fn drop(&mut self) {
+        // SAFETY: created once by `build_cp_replay`, freed once here.
+        unsafe {
+            if !self.galloc.is_null() {
+                g::ggml_gallocr_free(self.galloc);
+            }
+            g::ggml_free(self.ctx);
+        }
+    }
+}
+
+/// The code predictor's prefill graph and its step graphs, in codebook order (#635).
+struct CpReplay {
+    graphs: Vec<ReplayGraph>,
+}
+
+/// The talker step graph built for one padded KV length over one KV cache (#635). Its inputs are, in order, the
+/// frame's codes, the text overlay, the positions, the M-RoPE positions (null when the model has none) and the mask;
+/// `hidden` is its second output.
+struct TalkerReplay {
+    n_kv_pad: i64,
+    cache_key: usize,
+    graph: ReplayGraph,
+    hidden: T,
+}
+
+/// The loaded talker, code predictor and text tokenizer: the weights, caches and execution context the frame-level
+/// components run on.
+pub struct TalkerModel {
     pub config: Config,
     pub tokenizer: Tokenizer,
     speakers: HashMap<String, i32>,
@@ -431,11 +581,21 @@ pub struct Talker {
     cp_embd: Vec<T>,
     cp_head: Vec<T>,
     cp_output_norm: T,
+    /// The code predictor's graphs, built once and replayed (#635); dropped before the backends they run on.
+    cp_replay: Option<CpReplay>,
+    /// Why the predictor is not replayed, once that was decided (`GGTTS_CP_REPLAY=0`, or an unsupported node).
+    cp_replay_off: Option<String>,
+    /// The talker step graph for the current padded KV length and cache, replayed while both hold (#635).
+    talker_replay: Option<TalkerReplay>,
+    /// Why the talker step is not replayed (`GGTTS_TALKER_REPLAY=0`, or an unsupported node).
+    talker_replay_off: Option<String>,
     cpu: Cpu,
     meta: Meta,
     cp_meta: Meta,
     cache: Option<Cache>,
     cp_cache: Option<Cache>,
+    /// The default code predictor's last prefill time, which its caller collects (#610).
+    cp_prefill_ns: Option<u128>,
     plant: Plant,
 }
 
@@ -655,6 +815,7 @@ impl Talker {
             ),
             mrope_section,
             model_type: String::new(),
+            model_size: String::new(),
             supports_instruction: false,
         };
 
@@ -685,6 +846,7 @@ impl Talker {
         let declared = instruct::MODEL_TYPE_KEYS
             .iter()
             .find_map(|k| gguf.string(k).filter(|s| !s.is_empty()));
+        config.model_size = gguf.string(crate::MODEL_SIZE_KEY).unwrap_or_default();
         let file_name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
         config.model_type = instruct::model_type(declared.as_deref(), &file_name, !speakers.is_empty());
         config.supports_instruction = instruct::supports_instruction(
@@ -795,8 +957,14 @@ impl Talker {
         let output_norm = need("talker.output_norm.weight")?;
         let cp_output_norm = need("code_pred.output_norm.weight")?;
         // SAFETY: every tensor in `tensors` was made in ctx above.
-        let buffer = unsafe { gguf.load_into(ctx, &tensors, device)? };
-        let weights = Weights { ctx, buffer, tensors };
+        // The repacked weights are only ever read by mul_mat (`repackable`).
+        let (buffer, repacked) = unsafe { gguf.load_into_repacked(ctx, &tensors, device, &repackable)? };
+        let weights = Weights {
+            ctx,
+            buffer,
+            repacked,
+            tensors,
+        };
         // The packed tensors get the same bytes, Q then K then V (`transformer_loader_tensors.cpp:436-464`).
         for l in layers.iter().chain(cp_layers.iter()).filter(|l| !l.attn_qkv.is_null()) {
             // SAFETY: all four tensors are allocated in the buffer just filled.
@@ -811,7 +979,7 @@ impl Talker {
                 }
             }
         }
-        Ok(Self {
+        Ok(Self::from_model(TalkerModel {
             config,
             tokenizer,
             speakers,
@@ -831,37 +999,84 @@ impl Talker {
             cp_embd,
             cp_head,
             cp_output_norm,
+            cp_replay: None,
+            cp_replay_off: None,
+            talker_replay: None,
+            talker_replay_off: None,
             cpu: Cpu::on(device, threads, MAX_NODES)?,
             meta: Meta::new(MAX_NODES),
             cp_meta: Meta::new(CODE_PRED_MAX_NODES),
             cache: None,
             cp_cache: None,
+            cp_prefill_ns: None,
             plant,
-        })
+        }))
     }
 
-    pub fn speaker_id(&self, name: &str) -> Option<i32> {
-        self.speakers.get(&name.to_lowercase()).copied()
+    /// The model with the default components: today's talker step and code predictor.
+    fn from_model(model: TalkerModel) -> Self {
+        Self {
+            model,
+            step: Box::new(GraphTalkerStep),
+            predictor: Box::new(GraphCodePredictor),
+            times: Default::default(),
+            cp_prefill_ns: 0,
+            cp_prefill_reports: 0,
+        }
     }
 
-    /// The speaker's id, or the error a user sees for a name the model does not have ([`find_speaker`]).
-    pub fn speaker(&self, name: &str) -> Result<i32, EngineError> {
-        find_speaker(&self.speakers, name)
+    /// The time each component took since the last call, summed over every chunk generated since, and resets
+    /// it. `None` in an `untimed` build, which has no timers: an absent time is never reported as zero.
+    pub fn take_component_times(&mut self) -> Option<crate::timers::ComponentTimes> {
+        let mut t = std::mem::take(&mut self.times);
+        let (prefill, reports) = (
+            std::mem::take(&mut self.cp_prefill_ns),
+            std::mem::take(&mut self.cp_prefill_reports),
+        );
+        t.code_predictor_prefill_ns = (reports == t.code_predictor_calls).then_some(prefill);
+        crate::timers::ENABLED.then_some(t)
     }
 
-    /// The speaker used when none is named ([`default_speaker`]); `None` for a model with no named speakers.
-    pub fn default_speaker(&self) -> Option<String> {
-        default_speaker(&self.speakers)
+    /// Replace the talker step, returning the one it replaces.
+    pub fn set_talker_step(&mut self, step: Box<dyn TalkerStep>) -> Box<dyn TalkerStep> {
+        std::mem::replace(&mut self.step, step)
     }
 
-    /// Whether the engine skips its default-speaker resolution: only under the planted `NoDefaultSpeaker`.
-    pub(crate) fn skips_default_speaker(&self) -> bool {
-        self.plant == Plant::NoDefaultSpeaker
+    /// The code predictor's hidden width: what a drafter offset applies to (#685).
+    pub fn cp_hidden_size(&self) -> usize {
+        self.model.config.cp_hidden_size as usize
     }
 
-    /// The model's speaker names, lower-cased as they are matched, in alphabetical order.
-    pub fn speaker_names(&self) -> Vec<String> {
-        speaker_names(&self.speakers)
+    /// Trained drafter offsets for this talker's code predictor (#685), checked against its hidden width, its
+    /// vocabulary and its identity ([`head_probe`]): offsets trained on another talker are refused.
+    pub fn load_draft_offsets(&mut self, path: &Path) -> Result<DraftOffsets, EngineError> {
+        let c = &self.model.config;
+        let o = DraftOffsets::load(path, c.cp_hidden_size as usize, c.cp_vocab_size as usize)?;
+        let mine = head_probe(&mut self.model)?;
+        let close = o.head_probe.len() == mine.len()
+            && o.head_probe
+                .iter()
+                .zip(&mine)
+                .all(|(a, b)| (a - b).abs() <= HEAD_PROBE_TOLERANCE * (1.0 + b.abs()));
+        if !close {
+            return Err(err(format!(
+                "draft offsets {}: trained on another talker (its head_probe {:?} is not this talker's {:?})",
+                path.display(),
+                o.head_probe,
+                mine
+            )));
+        }
+        Ok(o)
+    }
+
+    /// This talker's identity for drafter offsets ([`head_probe`]).
+    pub fn head_probe(&mut self) -> Result<Vec<f32>, EngineError> {
+        head_probe(&mut self.model)
+    }
+
+    /// Replace the code predictor, returning the one it replaces.
+    pub fn set_code_predictor(&mut self, predictor: Box<dyn CodePredictor>) -> Box<dyn CodePredictor> {
+        std::mem::replace(&mut self.predictor, predictor)
     }
 
     /// Text to codec tokens, as the reference CLI renders `-t <text> --speaker <speaker> -l <lang> --seed <seed>
@@ -890,26 +1105,6 @@ impl Talker {
             sampling,
             None,
             None,
-        )
-    }
-
-    /// The checkpoint type ([`Config::model_type`]).
-    pub fn model_type(&self) -> &str {
-        &self.config.model_type
-    }
-
-    /// Whether the checkpoint takes a style instruction ([`Config::supports_instruction`]).
-    pub fn supports_instruction(&self) -> bool {
-        self.config.supports_instruction
-    }
-
-    /// `Ok` for no instruction or a checkpoint that takes one; the error a user sees otherwise.
-    pub fn check_instruction(&self, instruction: Option<&str>) -> Result<(), EngineError> {
-        instruct::check(
-            instruction,
-            &self.config.model_type,
-            self.config.hidden_size,
-            self.config.supports_instruction,
         )
     }
 
@@ -946,13 +1141,6 @@ impl Talker {
             on_step,
             on_frame,
         )
-    }
-
-    /// `Ok` for steering this talker can apply: every layer in range and every vector of the hidden size.
-    pub fn check_steer(&self, steer: &Steering) -> Result<(), EngineError> {
-        steer
-            .check(self.config.n_layers as usize, self.config.hidden_size as usize)
-            .map_err(|e| err(e.0))
     }
 
     /// [`generate_streamed`](Self::generate_streamed) with steering: each of `steer`'s vectors, times its scale, is
@@ -1059,8 +1247,9 @@ impl Talker {
         )
     }
 
+    /// Every generate entry point's body: layer outputs, step and frame hooks, and a cancel signal, all optional.
     #[allow(clippy::too_many_arguments)]
-    fn generate_steered_inner(
+    pub(crate) fn generate_steered_inner(
         &mut self,
         text: &str,
         instruction: Option<&str>,
@@ -1098,7 +1287,7 @@ impl Talker {
         let spk = self
             .speaker_id(speaker)
             .ok_or_else(|| err(format!("unknown speaker: {speaker}")))?;
-        let speaker_embd = self.embedding_rows(self.codec_embd, &[spk])?;
+        let speaker_embd = self.model.embedding_rows(self.model.codec_embd, &[spk])?;
         let text_tokens = self.tokenizer.encode_for_tts(text.as_bytes())?;
         if text_tokens.len() < 4 {
             return Err(err("need at least 4 text tokens"));
@@ -1137,8 +1326,10 @@ impl Talker {
                 c.codec_think_eos_id,
             ]
         };
-        let codec_prefill_embed = self.embedding_rows(self.codec_embd, &codec_prefill)?;
-        let codec_tail_embed = self.embedding_rows(self.codec_embd, &[c.codec_pad_id, c.codec_bos_id])?;
+        let codec_prefill_embed = self.model.embedding_rows(self.model.codec_embd, &codec_prefill)?;
+        let codec_tail_embed = self
+            .model
+            .embedding_rows(self.model.codec_embd, &[c.codec_pad_id, c.codec_bos_id])?;
         let mut codec_input = codec_prefill_embed;
         codec_input.extend_from_slice(&speaker_embd);
         codec_input.extend_from_slice(&codec_tail_embed);
@@ -1179,6 +1370,8 @@ impl Talker {
             .as_ref()
             .is_some_and(|k| k.n_ctx >= required && k.n_ctx <= (required * 2).max(512));
         if !reuse {
+            // A replayed talker step points into the cache it was built over (#635).
+            self.talker_replay = None;
             self.cache = None;
             self.cache = Some(self.new_cache(
                 g::GGML_TYPE_F16,
@@ -1196,8 +1389,10 @@ impl Talker {
             )?);
         }
 
+        let watch = crate::timers::Stopwatch::start();
         let (mut logits, mut hidden, mut layer_outputs) =
             self.talker_prefill(&prefill, prefill_len, &steer, layer_indices)?;
+        self.times.talker_prefill_ns += watch.ns();
 
         let mut out = Vec::with_capacity(max_len as usize * c.n_codebooks as usize);
         let mut n_past = prefill_len;
@@ -1271,9 +1466,20 @@ impl Talker {
             let thinking = next >= c.codec_think_id && next <= c.codec_think_eos_id;
             frame_codes[0] = next;
             history.push(next);
-            let Some(rest) = self.predict_codes(&hidden, next, sampling, &mut rng, cancel)? else {
+            self.model.cp_prefill_ns = None;
+            let watch = crate::timers::Stopwatch::start();
+            let Some(rest) = self
+                .predictor
+                .predict(&mut self.model, &hidden, next, sampling, &mut rng, cancel)?
+            else {
                 return Ok(ggtts_core::cancel::CancelOutcome::Stopped);
             };
+            self.times.code_predictor_ns += watch.ns();
+            self.times.code_predictor_calls += 1;
+            if let Some(ns) = self.model.cp_prefill_ns.take() {
+                self.cp_prefill_ns += ns;
+                self.cp_prefill_reports += 1;
+            }
             if cancel.is_some_and(|signal| signal.is_cancelled()) {
                 return Ok(ggtts_core::cancel::CancelOutcome::Stopped);
             }
@@ -1296,7 +1502,12 @@ impl Talker {
                 &tts_pad[..]
             };
             let row = row.to_vec();
-            let (l, hid, outputs) = self.talker_step(&frame_codes, &row, n_past, &steer, layer_indices)?;
+            let watch = crate::timers::Stopwatch::start();
+            let (l, hid, outputs) =
+                self.step
+                    .step(&mut self.model, &frame_codes, &row, n_past, &steer, layer_indices)?;
+            self.times.talker_step_ns += watch.ns();
+            self.times.talker_steps += 1;
             logits = l;
             hidden = hid;
             layer_outputs = outputs;
@@ -1309,6 +1520,64 @@ impl Talker {
             codes: out,
             stop,
         }))
+    }
+}
+
+impl TalkerModel {
+    pub fn speaker_id(&self, name: &str) -> Option<i32> {
+        self.speakers.get(&name.to_lowercase()).copied()
+    }
+
+    /// The speaker's id, or the error a user sees for a name the model does not have ([`find_speaker`]).
+    pub fn speaker(&self, name: &str) -> Result<i32, EngineError> {
+        find_speaker(&self.speakers, name)
+    }
+
+    /// The speaker used when none is named ([`default_speaker`]); `None` for a model with no named speakers.
+    pub fn default_speaker(&self) -> Option<String> {
+        default_speaker(&self.speakers)
+    }
+
+    /// Whether the engine skips its default-speaker resolution: only under the planted `NoDefaultSpeaker`.
+    pub(crate) fn skips_default_speaker(&self) -> bool {
+        self.plant == Plant::NoDefaultSpeaker
+    }
+
+    /// The model's speaker names, lower-cased as they are matched, in alphabetical order.
+    pub fn speaker_names(&self) -> Vec<String> {
+        speaker_names(&self.speakers)
+    }
+
+    /// The header's model size ([`Config::model_size`]).
+    pub fn model_size(&self) -> &str {
+        &self.config.model_size
+    }
+
+    /// The checkpoint type ([`Config::model_type`]).
+    pub fn model_type(&self) -> &str {
+        &self.config.model_type
+    }
+
+    /// Whether the checkpoint takes a style instruction ([`Config::supports_instruction`]).
+    pub fn supports_instruction(&self) -> bool {
+        self.config.supports_instruction
+    }
+
+    /// `Ok` for no instruction or a checkpoint that takes one; the error a user sees otherwise.
+    pub fn check_instruction(&self, instruction: Option<&str>) -> Result<(), EngineError> {
+        instruct::check(
+            instruction,
+            &self.config.model_type,
+            self.config.hidden_size,
+            self.config.supports_instruction,
+        )
+    }
+
+    /// `Ok` for steering this talker can apply: every layer in range and every vector of the hidden size.
+    pub fn check_steer(&self, steer: &Steering) -> Result<(), EngineError> {
+        steer
+            .check(self.config.n_layers as usize, self.config.hidden_size as usize)
+            .map_err(|e| err(e.0))
     }
 
     fn new_cache(&self, ty: g::ggml_type, ne: [i64; 3], n_layers: usize, n_ctx: i64) -> Result<Cache, EngineError> {
@@ -1905,6 +2174,11 @@ impl Talker {
         if n_past + 1 > self.cache.as_ref().unwrap().n_ctx {
             return Err(err("context length exceeded"));
         }
+        if steer.is_empty() && layer_indices.is_empty() {
+            if let Some(out) = self.talker_step_replayed(codes, overlay, n_past, n_kv_pad)? {
+                return Ok(out);
+            }
+        }
         // SAFETY: as in talker_prefill.
         unsafe {
             let ctx = self.meta.context();
@@ -2068,6 +2342,20 @@ impl Talker {
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Ok(None);
         }
+        if self.cp_replay.is_none() && self.cp_replay_off.is_none() {
+            if std::env::var("GGTTS_CP_REPLAY").is_ok_and(|v| v == "0") {
+                self.cp_replay_off = Some("GGTTS_CP_REPLAY=0".into());
+            } else {
+                // SAFETY: builds graphs over this model's live weights and cache.
+                match unsafe { self.build_cp_replay() } {
+                    Ok(r) => self.cp_replay = Some(r),
+                    Err(why) => self.cp_replay_off = Some(why),
+                }
+            }
+        }
+        if self.cp_replay.is_some() {
+            return self.predict_codes_replayed(hidden, cb0, sampling, rng, cancel);
+        }
         let c = self.config.clone();
         let h = c.hidden_size as i64;
         let vocab = c.cp_vocab_size as usize;
@@ -2077,6 +2365,7 @@ impl Talker {
         let mut out = vec![0i32; (c.n_codebooks - 1) as usize];
 
         // Prefill: [hidden; codec_embd[cb0]] at positions 0 and 1.
+        let prefill_watch = crate::timers::Stopwatch::start();
         // SAFETY: as in talker_prefill.
         let mut logits = unsafe {
             let ctx = self.cp_meta.context();
@@ -2120,6 +2409,7 @@ impl Talker {
                 },
             )?
         };
+        self.cp_prefill_ns = Some(prefill_watch.ns());
         out[0] = sample_top_k_p(&mut logits, sampling.subtalker(), rng);
 
         for step in 1..out.len() {
@@ -2171,6 +2461,1034 @@ impl Talker {
         }
         Ok(Some(out))
     }
+
+    /// The code predictor's prefill for the speculative predictor (#594): the graph
+    /// [`predict_codes`](Self::predict_codes) runs, which also returns the last row's hidden state (after the output
+    /// norm, before the head) for a drafter. Codebook 1's logits and that hidden row.
+    pub fn cp_prefill_with_hidden(&mut self, hidden: &[f32], cb0: i32) -> Result<(Vec<f32>, Vec<f32>), EngineError> {
+        let c = self.config.clone();
+        let h = c.hidden_size as i64;
+        let hs = c.cp_hidden_size as i64;
+        let vocab = c.cp_vocab_size as usize;
+        let n_ctx = CODE_PRED_CTX;
+        let zero = unsafe { g::ggml_fp32_to_fp16(0.0) };
+        let neg = unsafe { g::ggml_fp32_to_fp16(f32::NEG_INFINITY) };
+        // SAFETY: as in talker_prefill.
+        unsafe {
+            let ctx = self.cp_meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let inp_hidden = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_F32, h);
+            g::ggml_set_input(inp_hidden);
+            let inp_cb0 = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+            g::ggml_set_input(inp_cb0);
+            let pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 2);
+            g::ggml_set_input(pos);
+            let mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_ctx, 2);
+            g::ggml_set_input(mask);
+            let hid2 = g::ggml_reshape_2d(ctx, inp_hidden, h, 1);
+            let cb0_2d = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.codec_embd, inp_cb0), h, 1);
+            let cur = g::ggml_concat(ctx, hid2, cb0_2d, 1);
+            let cur = self.small_to_mtp(ctx, cur);
+            let cur = self.cp_layers(ctx, gf, cur, 2, pos, mask);
+            let last = g::ggml_view_2d(ctx, cur, hs, 1, (*cur).nb[1], hs as usize * 4);
+            let logits = g::ggml_mul_mat(ctx, self.cp_head[0], last);
+            g::ggml_set_output(logits);
+            g::ggml_set_output(cur);
+            g::ggml_build_forward_expand(gf, logits);
+            let mut m = vec![neg; 2 * n_ctx as usize];
+            m[0] = zero;
+            m[n_ctx as usize] = zero;
+            m[n_ctx as usize + 1] = zero;
+            self.run(
+                ctx,
+                gf,
+                || {
+                    g::ggml_backend_tensor_set(inp_hidden, hidden.as_ptr().cast(), 0, hidden.len() * 4);
+                    g::ggml_backend_tensor_set(inp_cb0, (&cb0 as *const i32).cast(), 0, 4);
+                    let p = [0i32, 1];
+                    g::ggml_backend_tensor_set(pos, p.as_ptr().cast(), 0, 8);
+                    g::ggml_backend_tensor_set(mask, m.as_ptr().cast(), 0, m.len() * 2);
+                },
+                || {
+                    let mut l = vec![0f32; vocab];
+                    g::ggml_backend_tensor_get(logits, l.as_mut_ptr().cast(), 0, vocab * 4);
+                    let mut row = vec![0f32; hs as usize];
+                    g::ggml_backend_tensor_get(cur, row.as_mut_ptr().cast(), hs as usize * 4, hs as usize * 4);
+                    (l, row)
+                },
+            )
+        }
+    }
+
+    /// One verify pass of the speculative predictor (#594): `inputs.len()` rows in one graph, so the predictor's
+    /// weights are read once for all of them. Indices are into the frame's 15 residual codes (`out[0]` is codebook 1).
+    /// Row `j` feeds `inputs[j]` (row 0 `out[first - 1]`, the rest drafts of `out[first ..]`) at position
+    /// `first + 1 + j`, embedded with table `first - 1 + j`, and gives the logits of `out[first + j]` from head
+    /// `first + j`: what the step graph of [`predict_codes`](Self::predict_codes) gives one row at a time. Rows past a rejected draft are written to the cache and overwritten by the next
+    /// pass, which the causal mask keeps them out of until then. Each row's logits, and each row's hidden state.
+    pub fn cp_verify(&mut self, first: usize, inputs: &[i32]) -> Result<(Rows, Rows), EngineError> {
+        let c = self.config.clone();
+        let k = inputs.len();
+        let last_codebook = (c.n_codebooks - 1) as usize;
+        if k == 0 || first == 0 || first + k > last_codebook {
+            return Err(err(format!(
+                "a verify pass covers codebooks 1 to {last_codebook}, not {first} to {}",
+                first + k
+            )));
+        }
+        let h = c.hidden_size as i64;
+        let hs = c.cp_hidden_size as i64;
+        let vocab = c.cp_vocab_size as usize;
+        let n_ctx = CODE_PRED_CTX;
+        let zero = unsafe { g::ggml_fp32_to_fp16(0.0) };
+        let neg = unsafe { g::ggml_fp32_to_fp16(f32::NEG_INFINITY) };
+        // SAFETY: as in talker_prefill.
+        unsafe {
+            let ctx = self.cp_meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let mut codes = Vec::with_capacity(k);
+            let mut cur: T = ptr::null_mut();
+            for j in 0..k {
+                let code = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(code);
+                codes.push(code);
+                let row = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.cp_embd[first - 1 + j], code), h, 1);
+                cur = if j == 0 { row } else { g::ggml_concat(ctx, cur, row, 1) };
+            }
+            let pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, k as i64);
+            g::ggml_set_input(pos);
+            let mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_ctx, k as i64);
+            g::ggml_set_input(mask);
+            let cur = self.small_to_mtp(ctx, cur);
+            let cur = self.cp_layers(ctx, gf, cur, k as i64, pos, mask);
+            g::ggml_set_output(cur);
+            let mut heads = Vec::with_capacity(k);
+            for j in 0..k {
+                // One row needs no view: the step graph applies the head to the whole one-row output.
+                let row = if k == 1 {
+                    cur
+                } else {
+                    g::ggml_view_2d(ctx, cur, hs, 1, (*cur).nb[1], j * (*cur).nb[1])
+                };
+                let logits = g::ggml_mul_mat(ctx, self.cp_head[first + j], row);
+                g::ggml_set_output(logits);
+                g::ggml_build_forward_expand(gf, logits);
+                heads.push(logits);
+            }
+            let mut m = vec![neg; k * n_ctx as usize];
+            for j in 0..k {
+                let visible = (n_ctx as usize - 1).min(first + 1 + j);
+                for x in m[j * n_ctx as usize..].iter_mut().take(visible + 1) {
+                    *x = zero;
+                }
+            }
+            let positions: Vec<i32> = (0..k).map(|j| (first + 1 + j) as i32).collect();
+            self.run(
+                ctx,
+                gf,
+                || {
+                    for (t, code) in codes.iter().zip(inputs) {
+                        g::ggml_backend_tensor_set(*t, (code as *const i32).cast(), 0, 4);
+                    }
+                    g::ggml_backend_tensor_set(pos, positions.as_ptr().cast(), 0, k * 4);
+                    g::ggml_backend_tensor_set(mask, m.as_ptr().cast(), 0, m.len() * 2);
+                },
+                || {
+                    let logits = heads
+                        .iter()
+                        .map(|t| {
+                            let mut l = vec![0f32; vocab];
+                            g::ggml_backend_tensor_get(*t, l.as_mut_ptr().cast(), 0, vocab * 4);
+                            l
+                        })
+                        .collect();
+                    let hidden = (0..k)
+                        .map(|j| {
+                            let mut row = vec![0f32; hs as usize];
+                            g::ggml_backend_tensor_get(
+                                cur,
+                                row.as_mut_ptr().cast(),
+                                j * hs as usize * 4,
+                                hs as usize * 4,
+                            );
+                            row
+                        })
+                        .collect();
+                    (logits, hidden)
+                },
+            )
+        }
+    }
+
+    /// The heads of `out[first .. first + n]` applied to one hidden row (#627): each depth's logits as the drafter
+    /// sees them, one GEMV per head and no layer. `hidden` is the code predictor's hidden state after its output norm.
+    pub fn cp_heads_on(&mut self, hidden: &[f32], first: usize, n: usize) -> Result<Vec<Vec<f32>>, EngineError> {
+        let c = self.config.clone();
+        let hs = c.cp_hidden_size as i64;
+        let vocab = c.cp_vocab_size as usize;
+        if hidden.len() != hs as usize || n == 0 || first + n > self.cp_head.len() {
+            return Err(err(format!(
+                "heads {first} to {} on a hidden row of {}: the predictor has {} heads of width {hs}",
+                first + n,
+                hidden.len(),
+                self.cp_head.len()
+            )));
+        }
+        // SAFETY: as in talker_prefill.
+        unsafe {
+            let ctx = self.cp_meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let x = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, hs, 1);
+            g::ggml_set_input(x);
+            let heads: Vec<T> = (0..n)
+                .map(|i| {
+                    let l = g::ggml_mul_mat(ctx, self.cp_head[first + i], x);
+                    g::ggml_set_output(l);
+                    g::ggml_build_forward_expand(gf, l);
+                    l
+                })
+                .collect();
+            self.run(
+                ctx,
+                gf,
+                || g::ggml_backend_tensor_set(x, hidden.as_ptr().cast(), 0, hidden.len() * 4),
+                || {
+                    heads
+                        .iter()
+                        .map(|t| {
+                            let mut l = vec![0f32; vocab];
+                            g::ggml_backend_tensor_get(*t, l.as_mut_ptr().cast(), 0, vocab * 4);
+                            l
+                        })
+                        .collect()
+                },
+            )
+        }
+    }
+}
+
+// ── speculative codebooks (#594) ──
+
+/// One vector per row of a verify pass: each row's logits, or each row's hidden state.
+pub type Rows = Vec<Vec<f32>>;
+
+/// A drafted code for one codebook and the distribution it was drawn from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draft {
+    pub code: i32,
+    /// The drafter's distribution over the vocabulary, normalised, with `q[code] > 0`; `None` when the draft is a
+    /// point mass at `code` (a drafter that takes an argmax).
+    pub q: Option<Vec<f32>>,
+}
+
+/// What a drafter sees before a verify pass.
+#[derive(Debug, Clone, Copy)]
+pub struct DraftContext<'a> {
+    /// The frame's codebook 0.
+    pub cb0: i32,
+    /// The residual codes already drawn, `out[..first]` (`out[0]` is codebook 1).
+    pub codes: &'a [i32],
+    /// The index of the first code to draft (1 to 14): drafts are for `out[first ..]`.
+    pub first: usize,
+    /// The code predictor's hidden state at the row that gave `out[first - 1]`'s logits (after the output norm,
+    /// before the head): what the next depths' heads apply to.
+    pub hidden: &'a [f32],
+    /// The sub-talker's sampler settings, which the verifier filters the predictor's own logits with.
+    pub sampling: Sampling,
+}
+
+/// Drafts the next codebooks of a frame for [`SpeculativeCodePredictor`] to verify (the drafter itself is #627).
+pub trait Drafter {
+    /// Up to `n` drafts for `out[ctx.first ..]`, in order. Every draw it makes comes from `rng`, the
+    /// speculative predictor's private stream, never the frame's shared one.
+    fn draft(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        n: usize,
+        rng: &mut Philox,
+    ) -> Result<Vec<Draft>, EngineError>;
+}
+
+/// Trained offsets for [`HeadDrafter`] (#685): for each drafted code `j` (`out[j]`, 1 to 14) and draft distance `d`
+/// (1 to 7, so the draft is the `d`-th of its pass and reads the row that gave `out[j - d]`), a low-rank residual
+/// `h + up · silu(down · h)` applied to that row before head `j`. Read from a safetensors file of `F32` tensors named
+/// `draft.{j}.{d}.down` (`rank` by the hidden width) and `draft.{j}.{d}.up` (the hidden width by `rank`). A pair the
+/// file does not hold drafts from the row unchanged, as the untrained drafter does. A pair may also carry
+/// `draft.{j}.{d}.anchor` and `draft.{j}.{d}.prev` (the vocabulary by `rank`), embeddings of two codes the drafter holds
+/// when it drafts: `out[j - d]`, the code sampled just before the pass, and `out[j - 1]`, the code right before the
+/// target (that code at `d = 1`, otherwise the drafter's own preceding draft). Their rows are added inside the silu:
+/// `h + up · silu(down · h + anchor[out[j - d]] + prev[out[j - 1]])`. The verifier is unchanged, so the codes keep
+/// their distribution whatever the offsets are; only acceptance moves.
+#[derive(Debug, Clone, Default)]
+pub struct DraftOffsets {
+    pairs: HashMap<(usize, usize), Pair>,
+    hidden: usize,
+    /// The talker the offsets were trained on, as `__metadata__.head_probe` records it: see [`head_probe`].
+    head_probe: Vec<f32>,
+}
+
+/// The tolerance on a recorded [`head_probe`]: the trainer reads it from the same engine path, so it agrees to
+/// rounding; another talker's heads differ in the first digits.
+const HEAD_PROBE_TOLERANCE: f32 = 1e-3;
+
+/// A talker's identity for drafter offsets (#685): each of the code predictor's 15 heads applied to the first basis
+/// vector, summed over the vocabulary. Cheap (15 GEMVs), and a trainer can compute it from the heads `cp_dump` writes
+/// (`heads.f32[j][0][..]`, summed), so a file names the talker it was trained on without hashing the whole GGUF.
+pub fn head_probe(model: &mut TalkerModel) -> Result<Vec<f32>, EngineError> {
+    let hs = model.config.cp_hidden_size as usize;
+    let n = (model.config.n_codebooks - 1) as usize;
+    let mut e = vec![0f32; hs];
+    e[0] = 1.0;
+    Ok(model.cp_heads_on(&e, 0, n)?.iter().map(|r| r.iter().sum()).collect())
+}
+
+/// A safetensors file's tensors by `(code, distance, part)`: values and shape.
+type Tensors<'a> = HashMap<(usize, usize, &'a str), (Vec<f32>, Vec<usize>)>;
+
+#[derive(Debug, Clone, Default)]
+struct Pair {
+    down: Vec<f32>,
+    up: Vec<f32>,
+    rank: usize,
+    /// `anchor` and `prev`, each the vocabulary by `rank`, and the vocabulary size; empty when the pair has none.
+    codes: Option<(Vec<f32>, Vec<f32>, usize)>,
+}
+
+impl DraftOffsets {
+    /// Reads `path`, refusing a file that is not safetensors, holds a tensor other than `F32`, names a pair out of
+    /// range, has `down` and `up` shapes that disagree with each other or with `hidden`, the predictor's width, or
+    /// code tables whose vocabulary is not `vocab`, the predictor's. It must record `head_probe` in its metadata, a
+    /// JSON list of 15 numbers; [`Talker::load_draft_offsets`] checks it against the talker.
+    pub fn load(path: &Path, hidden: usize, vocab: usize) -> Result<Self, EngineError> {
+        let bad = |why: String| err(format!("draft offsets {}: {why}", path.display()));
+        let bytes = std::fs::read(path).map_err(|e| bad(e.to_string()))?;
+        if bytes.len() < 8 {
+            return Err(bad("too short for a safetensors header".into()));
+        }
+        let n = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        let body = bytes
+            .get(8..8usize.saturating_add(n))
+            .ok_or_else(|| bad("the header runs past the end".into()))?;
+        let data = &bytes[8 + n..];
+        let header: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(body).map_err(|e| bad(format!("header: {e}")))?;
+        let mut tensors: Tensors<'_> = HashMap::new();
+        for (name, t) in &header {
+            if name == "__metadata__" {
+                continue;
+            }
+            let parts: Vec<&str> = name.split('.').collect();
+            let (j, d, which) = match parts.as_slice() {
+                ["draft", j, d, which @ ("down" | "up" | "anchor" | "prev")] => (
+                    j.parse::<usize>().map_err(|_| bad(format!("{name}: not a pair")))?,
+                    d.parse::<usize>().map_err(|_| bad(format!("{name}: not a pair")))?,
+                    *which,
+                ),
+                _ => return Err(bad(format!("{name}: not a draft offset tensor"))),
+            };
+            if !(1..15).contains(&j) || !(1..=7).contains(&d) || d > j {
+                return Err(bad(format!("{name}: code {j} at distance {d} is out of range")));
+            }
+            if t["dtype"] != "F32" {
+                return Err(bad(format!("{name}: dtype {}, not F32", t["dtype"])));
+            }
+            let ints = |key: &str| -> Vec<usize> {
+                t[key]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect())
+                    .unwrap_or_default()
+            };
+            let (shape, off) = (ints("shape"), ints("data_offsets"));
+            if shape.len() != 2
+                || off.len() != 2
+                || off[1] < off[0]
+                || off[1] - off[0] != 4 * shape[0] * shape[1]
+                || off[1] > data.len()
+            {
+                return Err(bad(format!("{name}: shape {shape:?} and offsets {off:?} do not agree")));
+            }
+            let v = data[off[0]..off[1]]
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                .collect();
+            tensors.insert((j, d, which), (v, shape));
+        }
+        let mut pairs = HashMap::new();
+        let mut used = 0;
+        for (&(j, d, which), (down, ds)) in &tensors {
+            if which != "down" {
+                continue;
+            }
+            let (u, us) = tensors
+                .get(&(j, d, "up"))
+                .ok_or_else(|| bad(format!("draft.{j}.{d}.down has no up")))?;
+            let rank = ds[0];
+            if ds[1] != hidden || us[0] != hidden || us[1] != rank {
+                return Err(bad(format!(
+                    "draft.{j}.{d}: down {ds:?} and up {us:?} do not fit a hidden width of {hidden}"
+                )));
+            }
+            used += 2;
+            let codes = match (tensors.get(&(j, d, "anchor")), tensors.get(&(j, d, "prev"))) {
+                (None, None) => None,
+                (Some((a, a_s)), Some((p, p_s))) => {
+                    if a_s[0] != vocab {
+                        return Err(bad(format!(
+                            "draft.{j}.{d}: code tables of {} codes, but the talker's code predictor has {vocab}",
+                            a_s[0]
+                        )));
+                    }
+                    if a_s[1] != rank || a_s != p_s {
+                        return Err(bad(format!(
+                            "draft.{j}.{d}: anchor {a_s:?} and prev {p_s:?} must both be the vocabulary by rank {rank}"
+                        )));
+                    }
+                    used += 2;
+                    Some((a.clone(), p.clone(), a_s[0]))
+                }
+                _ => return Err(bad(format!("draft.{j}.{d}: anchor and prev come together"))),
+            };
+            pairs.insert(
+                (j, d),
+                Pair {
+                    down: down.clone(),
+                    up: u.clone(),
+                    rank,
+                    codes,
+                },
+            );
+        }
+        if used != tensors.len() {
+            return Err(bad("a tensor belongs to no down and up pair".into()));
+        }
+        let head_probe: Vec<f32> = header
+            .get("__metadata__")
+            .and_then(|m| m.get("head_probe"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| serde_json::from_str::<Vec<f32>>(s).ok())
+            .ok_or_else(|| bad("its metadata names no talker (head_probe): it cannot be checked against one".into()))?;
+        Ok(Self {
+            pairs,
+            hidden,
+            head_probe,
+        })
+    }
+
+    /// The talker identity the file records ([`head_probe`]).
+    pub fn head_probe(&self) -> &[f32] {
+        &self.head_probe
+    }
+
+    /// The pairs the file holds.
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+
+    /// The row head `j` drafts from at distance `d`: `h` moved by that pair's offset, or `h` itself. `anchor` is
+    /// `out[j - d]` and `prev` is `out[j - 1]` (or the drafter's own preceding draft); a pair without code
+    /// embeddings ignores them, and a code outside a pair's vocabulary adds no row.
+    pub fn apply(&self, j: usize, d: usize, h: &[f32], anchor: i32, prev: i32) -> Vec<f32> {
+        let Some(pair) = self.pairs.get(&(j, d)) else {
+            return h.to_vec();
+        };
+        let (hs, rank) = (self.hidden, pair.rank);
+        let row = |table: &[f32], vocab: usize, code: i32, r: usize| -> f32 {
+            if code >= 0 && (code as usize) < vocab {
+                table[code as usize * rank + r]
+            } else {
+                0.0
+            }
+        };
+        let z: Vec<f32> = (0..rank)
+            .map(|r| {
+                let mut x: f32 = pair.down[r * hs..(r + 1) * hs].iter().zip(h).map(|(a, b)| a * b).sum();
+                if let Some((a, p, vocab)) = &pair.codes {
+                    x += row(a, *vocab, anchor, r) + row(p, *vocab, prev, r);
+                }
+                x / (1.0 + (-x).exp())
+            })
+            .collect();
+        (0..hs)
+            .map(|i| {
+                h[i] + pair.up[i * rank..(i + 1) * rank]
+                    .iter()
+                    .zip(&z)
+                    .map(|(a, b)| a * b)
+                    .sum::<f32>()
+            })
+            .collect()
+    }
+}
+
+/// The drafter of #627: the later depths' own heads applied to the latest hidden row
+/// ([`TalkerModel::cp_heads_on`]), with no new weights and no training. Each draft is drawn from the head's logits
+/// filtered as the verifier filters the predictor's own (temperature, top-k, top-p), and carries that distribution,
+/// so the verifier accepts it with probability `min(1, p / q)`. With `greedy` it takes the argmax instead and drafts a
+/// point mass, drawing nothing. With `offsets` (#685) each draft's row is first moved by its trained offset.
+#[derive(Debug, Clone, Default)]
+pub struct HeadDrafter {
+    pub greedy: bool,
+    pub offsets: Option<std::rc::Rc<DraftOffsets>>,
+}
+
+impl Drafter for HeadDrafter {
+    fn draft(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        n: usize,
+        rng: &mut Philox,
+    ) -> Result<Vec<Draft>, EngineError> {
+        let draw = |mut logits: Vec<f32>, rng: &mut Philox| {
+            if self.greedy {
+                return Draft {
+                    code: argmax(&logits),
+                    q: None,
+                };
+            }
+            let q = filtered(&logits, ctx.sampling);
+            let code = sample_top_k_p(&mut logits, ctx.sampling, rng);
+            Draft { code, q: Some(q) }
+        };
+        let Some(o) = self.offsets.clone() else {
+            let rows = model.cp_heads_on(ctx.hidden, ctx.first, n)?;
+            return Ok(rows.into_iter().map(|logits| draw(logits, rng)).collect());
+        };
+        // Each draft conditions on the one before it, so they are drafted in order.
+        let anchor = ctx.codes[ctx.first - 1];
+        let mut drafts: Vec<Draft> = Vec::with_capacity(n);
+        for i in 0..n {
+            let j = ctx.first + i;
+            let prev = drafts.last().map_or(anchor, |d| d.code);
+            let h = o.apply(j, i + 1, ctx.hidden, anchor, prev);
+            let logits = model.cp_heads_on(&h, j, 1)?.remove(0);
+            drafts.push(draw(logits, rng));
+        }
+        Ok(drafts)
+    }
+}
+
+/// Where the speculative predictor's private stream starts: far past any subsequence the shared stream reaches (a
+/// frame uses 16), so the two never meet. Each frame's private draws start at `PRIVATE_BASE + 64 * base`, `base`
+/// being the shared stream's position at the frame's first code-predictor draw; a frame makes fewer than 64 of them.
+pub const PRIVATE_BASE: i64 = 1 << 48;
+
+/// The code predictor with speculative codebooks (#594): codebooks drafted `k - 1` at a time are checked in one
+/// `k`-row pass ([`TalkerModel::cp_verify`]) and accepted by speculative rejection sampling against the sub-talker's
+/// filtered distribution (temperature, top-k and top-p, as [`sample_top_k_p`] filters it), with a bonus draw when a
+/// pass accepts every draft. The codes are drawn from the same distribution as [`GraphCodePredictor`]'s.
+///
+/// **The draw order (contract C5's speculative clause).** Codebook `j` (1 to 15) of a frame owns the shared stream's
+/// subsequence `base + j - 1`, where `base` is the stream's position when the predictor is called. Its uniform there
+/// is either its sampling draw (codebook 1, the first codebook of each pass and a pass's bonus) or the acceptance
+/// test of its draft. A rejected draft's replacement, and every draw the drafter makes, come from a private stream at
+/// [`PRIVATE_BASE`]` + 64 * base`, in the order they are made. The shared stream is left at `base + 15`, whatever was
+/// accepted, so the next frame's codebook 0 draws where it always did. At `k = 1` there is no draft, every codebook
+/// is drawn at its own subsequence from the same logits, and the codes are [`GraphCodePredictor`]'s bit for bit.
+pub struct SpeculativeCodePredictor {
+    /// Rows per verify pass: `k - 1` drafts and the row that verifies the last of them. 1 is no speculation.
+    pub k: usize,
+    pub drafter: Box<dyn Drafter>,
+    /// Test-only (`plant`): a wrong verifier, for showing that the exactness test sees each.
+    #[cfg(feature = "plant")]
+    pub plant: SpeculativePlant,
+    /// Drafts proposed and accepted, per position, and the passes and frames run, since construction. Shared, so a
+    /// caller can read them after installing the predictor with [`Talker::set_code_predictor`].
+    pub stats: std::rc::Rc<std::cell::RefCell<SpeculativeStats>>,
+}
+
+/// What a [`SpeculativeCodePredictor`] did: per residual code position (`out[0]` is codebook 1), the drafts proposed
+/// and accepted there, and the verify passes and frames run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpeculativeStats {
+    pub proposed: [u64; 15],
+    pub accepted: [u64; 15],
+    pub passes: u64,
+    pub frames: u64,
+}
+
+impl SpeculativeStats {
+    /// Accepted over proposed at one position; `None` where nothing was proposed.
+    pub fn rate(&self, at: usize) -> Option<f64> {
+        (self.proposed[at] > 0).then(|| self.accepted[at] as f64 / self.proposed[at] as f64)
+    }
+
+    /// Codes per verify pass, counting the prefill's code as its own pass: 15 per frame over prefills and passes.
+    pub fn codes_per_pass(&self) -> Option<f64> {
+        let calls = self.passes + self.frames;
+        (calls > 0).then(|| 15.0 * self.frames as f64 / calls as f64)
+    }
+}
+
+impl SpeculativeCodePredictor {
+    pub fn new(k: usize, drafter: Box<dyn Drafter>) -> Self {
+        Self {
+            k: k.max(1),
+            drafter,
+            #[cfg(feature = "plant")]
+            plant: SpeculativePlant::None,
+            stats: Default::default(),
+        }
+    }
+}
+
+/// Test-only (`plant`): verifiers that look right and are not, each of which the exactness test must see.
+#[cfg(feature = "plant")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SpeculativePlant {
+    #[default]
+    None,
+    /// Accept every draft without the rejection test: the drafter's distribution.
+    AcceptEveryDraft,
+    /// Replace a rejected draft with a draw from `p`, not from `max(0, p - q)` (M1).
+    RedrawFromP,
+    /// Accept a draft with probability `p(d)`, ignoring `q` (M2).
+    IgnoreQ,
+}
+
+/// The sub-talker's filtered distribution over the vocabulary: [`sample_top_k_p`]'s weights, normalised.
+fn filtered(logits: &[f32], s: Sampling) -> Vec<f32> {
+    let mut w = logits.to_vec();
+    let sum = sampler_weights(&mut w, s);
+    w.iter_mut().for_each(|x| *x /= sum);
+    w
+}
+
+/// A draw from `p - q` where positive, renormalised: the replacement of a rejected draft.
+fn residual(p: &[f32], draft: &Draft, rng: &mut Philox) -> i32 {
+    let r: Vec<f32> = match &draft.q {
+        Some(q) => p.iter().zip(q).map(|(a, b)| (a - b).max(0.0)).collect(),
+        None => p
+            .iter()
+            .enumerate()
+            .map(|(i, &a)| if i as i32 == draft.code { 0.0 } else { a })
+            .collect(),
+    };
+    let sum: f32 = r.iter().sum();
+    let (w, sum) = if sum > 0.0 { (&r[..], sum) } else { (p, p.iter().sum()) };
+    let target = rng.next_uniform() * sum;
+    let mut acc = 0f32;
+    for (i, &x) in w.iter().enumerate() {
+        acc += x;
+        if acc >= target && x > 0.0 {
+            return i as i32;
+        }
+    }
+    w.iter().rposition(|&x| x > 0.0).unwrap_or(0) as i32
+}
+
+impl CodePredictor for SpeculativeCodePredictor {
+    fn predict(
+        &mut self,
+        model: &mut TalkerModel,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Ok(None);
+        }
+        let n = (model.config.n_codebooks - 1) as usize;
+        let sub = sampling.subtalker();
+        let (seed, base) = (rng.seed, rng.subseq);
+        let slot = |j: usize| Philox {
+            seed,
+            subseq: base + j as i64 - 1,
+        };
+        let mut private = Philox {
+            seed,
+            subseq: PRIVATE_BASE + 64 * base,
+        };
+        let mut out = vec![0i32; n];
+        let (mut logits, mut last_hidden) = model.cp_prefill_with_hidden(hidden, cb0)?;
+        out[0] = sample_top_k_p(&mut logits, sub, &mut slot(1));
+        let mut s = 1;
+        while s < n {
+            if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Ok(None);
+            }
+            let k = self.k.min(n - s);
+            let mut drafts = if k > 1 {
+                let ctx = DraftContext {
+                    cb0,
+                    codes: &out[..s],
+                    first: s,
+                    hidden: &last_hidden,
+                    sampling: sub,
+                };
+                self.drafter.draft(model, ctx, k - 1, &mut private)?
+            } else {
+                Vec::new()
+            };
+            drafts.truncate(k - 1);
+            let mut inputs = vec![out[s - 1]];
+            inputs.extend(drafts.iter().map(|d| d.code));
+            let (rows, hiddens) = model.cp_verify(s, &inputs)?;
+            self.stats.borrow_mut().passes += 1;
+            let mut advanced = rows.len();
+            for (j, row) in rows.into_iter().enumerate() {
+                let codebook = s + j + 1;
+                let Some(draft) = drafts.get(j) else {
+                    // Every draft before this row was accepted: the bonus draw, at this codebook's own subsequence.
+                    let mut row = row;
+                    out[s + j] = sample_top_k_p(&mut row, sub, &mut slot(codebook));
+                    last_hidden = hiddens[j].clone();
+                    break;
+                };
+                self.stats.borrow_mut().proposed[s + j] += 1;
+                let p = filtered(&row, sub);
+                let u = slot(codebook).next_uniform();
+                let q = draft.q.as_ref().map_or(1.0, |q| q[draft.code as usize]);
+                let accept = u * q < p[draft.code as usize];
+                #[cfg(feature = "plant")]
+                let accept = match self.plant {
+                    SpeculativePlant::AcceptEveryDraft => true,
+                    SpeculativePlant::IgnoreQ => u < p[draft.code as usize],
+                    _ => accept,
+                };
+                if accept {
+                    self.stats.borrow_mut().accepted[s + j] += 1;
+                    out[s + j] = draft.code;
+                    continue;
+                }
+                #[cfg(feature = "plant")]
+                if self.plant == SpeculativePlant::RedrawFromP {
+                    let point = Draft { code: -1, q: None };
+                    out[s + j] = residual(&p, &point, &mut private);
+                    last_hidden = hiddens[j].clone();
+                    advanced = j + 1;
+                    break;
+                }
+                out[s + j] = residual(&p, draft, &mut private);
+                last_hidden = hiddens[j].clone();
+                advanced = j + 1;
+                break;
+            }
+            s += advanced;
+        }
+        self.stats.borrow_mut().frames += 1;
+        rng.subseq = base + n as i64;
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+}
+
+impl TalkerModel {
+    /// Why the code predictor is not replayed (`None` while it is, or before its first frame).
+    pub fn code_predictor_replay_off(&self) -> Option<&str> {
+        self.cp_replay_off.as_deref()
+    }
+
+    /// Builds the code predictor's prefill graph and its step graphs once (#635), exactly as `predict_codes` builds
+    /// them per call, each in its own context and allocated once on the compute backend's buffer type. The positions
+    /// and the mask are constants of each graph, so they are set here. `Err` says why not: every node must run on
+    /// the compute backend, since a replayed graph runs there without the scheduler's fallback.
+    unsafe fn build_cp_replay(&mut self) -> Result<CpReplay, String> {
+        if self.cp_cache.is_none() {
+            return Err("the code predictor's cache does not exist yet".into());
+        }
+        let c = self.config.clone();
+        let h = c.hidden_size as i64;
+        let n_ctx = CODE_PRED_CTX;
+        let zero = g::ggml_fp32_to_fp16(0.0);
+        let neg = g::ggml_fp32_to_fp16(f32::NEG_INFINITY);
+        let backend = self.cpu.backend;
+        let n = (c.n_codebooks - 1) as usize;
+        let mut graphs = Vec::with_capacity(n);
+        for step in 0..n {
+            let mut meta = Meta::new(CODE_PRED_MAX_NODES);
+            let ctx = meta.context();
+            if ctx.is_null() {
+                return Err("ggml_init failed for a code-predictor graph".into());
+            }
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let mut rg = ReplayGraph {
+                _meta: meta,
+                ctx,
+                gf,
+                galloc: ptr::null_mut(),
+                inputs: Vec::new(),
+                logits: ptr::null_mut(),
+            };
+            let (pos, mask, posv, maskv);
+            if step == 0 {
+                let inp_hidden = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_F32, h);
+                g::ggml_set_input(inp_hidden);
+                let inp_cb0 = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(inp_cb0);
+                pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 2);
+                g::ggml_set_input(pos);
+                mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_ctx, 2);
+                g::ggml_set_input(mask);
+                let hid2 = g::ggml_reshape_2d(ctx, inp_hidden, h, 1);
+                let cb0_2d = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.codec_embd, inp_cb0), h, 1);
+                let cur = g::ggml_concat(ctx, hid2, cb0_2d, 1);
+                let cur = self.small_to_mtp(ctx, cur);
+                let cur = self.cp_layers(ctx, gf, cur, 2, pos, mask);
+                let hs = c.cp_hidden_size as i64;
+                let last = g::ggml_view_2d(ctx, cur, hs, 1, (*cur).nb[1], hs as usize * 4);
+                rg.logits = g::ggml_mul_mat(ctx, self.cp_head[0], last);
+                rg.inputs = vec![inp_hidden, inp_cb0];
+                posv = vec![0i32, 1];
+                let mut m = vec![neg; 2 * n_ctx as usize];
+                m[0] = zero;
+                m[n_ctx as usize] = zero;
+                m[n_ctx as usize + 1] = zero;
+                maskv = m;
+            } else {
+                let inp_code = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(inp_code);
+                pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(pos);
+                mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_ctx, 1);
+                g::ggml_set_input(mask);
+                let cur = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.cp_embd[step - 1], inp_code), h, 1);
+                let cur = self.small_to_mtp(ctx, cur);
+                let cur = self.cp_layers(ctx, gf, cur, 1, pos, mask);
+                rg.logits = g::ggml_mul_mat(ctx, self.cp_head[step], cur);
+                rg.inputs = vec![inp_code];
+                posv = vec![step as i32 + 1];
+                let mut m = vec![neg; n_ctx as usize];
+                let max_unmasked = (n_ctx as i32 - 1).min(step as i32 + 1);
+                for x in m.iter_mut().take(max_unmasked as usize + 1) {
+                    *x = zero;
+                }
+                maskv = m;
+            }
+            g::ggml_set_output(rg.logits);
+            // The positions and the mask are set once, below, and read on every replay: marked as outputs so the
+            // allocator never lends their memory to a later node of the graph (it reuses an input's memory once its
+            // last reader has run).
+            g::ggml_set_output(pos);
+            g::ggml_set_output(mask);
+            g::ggml_build_forward_expand(gf, rg.logits);
+            for i in 0..g::ggml_graph_n_nodes(gf) {
+                let node = g::ggml_graph_node(gf, i);
+                if !g::ggml_backend_supports_op(backend, node) {
+                    let op = std::ffi::CStr::from_ptr(g::ggml_op_desc(node))
+                        .to_string_lossy()
+                        .into_owned();
+                    return Err(format!(
+                        "the compute backend does not run {op} (code-predictor graph {step})"
+                    ));
+                }
+            }
+            rg.galloc = g::ggml_gallocr_new(g::ggml_backend_get_default_buffer_type(backend));
+            if rg.galloc.is_null() || !g::ggml_gallocr_alloc_graph(rg.galloc, gf) {
+                return Err(format!("could not allocate code-predictor graph {step}"));
+            }
+            g::ggml_backend_tensor_set(pos, posv.as_ptr().cast(), 0, posv.len() * 4);
+            g::ggml_backend_tensor_set(mask, maskv.as_ptr().cast(), 0, maskv.len() * 2);
+            graphs.push(rg);
+        }
+        Ok(CpReplay { graphs })
+    }
+
+    /// The talker step on a replayed graph (#635): `Ok(None)` when it is not replayed, and the per-step path runs.
+    /// The graph is the one `talker_step` builds with no steering and no captured layers, built once per padded KV
+    /// length and KV cache, and rebuilt when either changes (a longer chunk, or a cache reallocated for it).
+    fn talker_step_replayed(
+        &mut self,
+        codes: &[i32],
+        overlay: &[f32],
+        n_past: i64,
+        n_kv_pad: i64,
+    ) -> Result<Option<TalkerOutput>, EngineError> {
+        if self.talker_replay_off.is_some() {
+            return Ok(None);
+        }
+        if std::env::var("GGTTS_TALKER_REPLAY").is_ok_and(|v| v == "0") {
+            self.talker_replay_off = Some("GGTTS_TALKER_REPLAY=0".into());
+            return Ok(None);
+        }
+        let cache_key = self.cache.as_ref().map_or(0, |c| c.k[0] as usize);
+        if self
+            .talker_replay
+            .as_ref()
+            .is_none_or(|r| r.n_kv_pad != n_kv_pad || r.cache_key != cache_key)
+        {
+            self.talker_replay = None;
+            // SAFETY: builds a graph over this model's live weights and cache.
+            match unsafe { self.build_talker_replay(n_kv_pad, cache_key) } {
+                Ok(r) => self.talker_replay = Some(r),
+                Err(why) => {
+                    self.talker_replay_off = Some(why);
+                    return Ok(None);
+                }
+            }
+        }
+        let h = self.config.hidden_size as usize;
+        let vocab = self.config.codec_vocab_size as usize;
+        let backend = self.cpu.backend;
+        let r = self.talker_replay.as_ref().expect("built above");
+        let inp = &r.graph.inputs;
+        // The positions and mask as set_positions builds them, uploaded on the backend's stream.
+        let p = [n_past as i32];
+        let mrope = [n_past as i32, n_past as i32, n_past as i32, 0];
+        let zero = unsafe { g::ggml_fp32_to_fp16(0.0) };
+        let neg = unsafe { g::ggml_fp32_to_fp16(f32::NEG_INFINITY) };
+        let mut mk = vec![neg; n_kv_pad as usize];
+        let last = n_past.min(n_kv_pad - 1);
+        for x in mk.iter_mut().take(last as usize + 1) {
+            *x = zero;
+        }
+        let mut l = vec![0f32; vocab];
+        let mut hid = vec![0f32; h];
+        // SAFETY: the graph and its inputs were allocated by build_talker_replay and live as long as `r`.
+        unsafe {
+            g::ggml_backend_tensor_set_async(backend, inp[0], codes.as_ptr().cast(), 0, codes.len() * 4);
+            g::ggml_backend_tensor_set_async(backend, inp[1], overlay.as_ptr().cast(), 0, overlay.len() * 4);
+            g::ggml_backend_tensor_set_async(backend, inp[2], p.as_ptr().cast(), 0, 4);
+            if !inp[3].is_null() {
+                g::ggml_backend_tensor_set_async(backend, inp[3], mrope.as_ptr().cast(), 0, 16);
+            }
+            g::ggml_backend_tensor_set_async(backend, inp[4], mk.as_ptr().cast(), 0, mk.len() * 2);
+            self.cpu.cap_threads();
+            if g::ggml_backend_graph_compute(backend, r.graph.gf) != g::GGML_STATUS_SUCCESS {
+                return Err(err("graph compute failed"));
+            }
+            g::ggml_backend_tensor_get(r.graph.logits, l.as_mut_ptr().cast(), 0, vocab * 4);
+            g::ggml_backend_tensor_get(r.hidden, hid.as_mut_ptr().cast(), 0, h * 4);
+        }
+        Ok(Some((l, hid, Vec::new())))
+    }
+
+    unsafe fn build_talker_replay(&mut self, n_kv_pad: i64, cache_key: usize) -> Result<TalkerReplay, String> {
+        let h = self.config.hidden_size as i64;
+        let ncb = self.config.n_codebooks as i64;
+        let backend = self.cpu.backend;
+        let mut meta = Meta::new(MAX_NODES);
+        let ctx = meta.context();
+        if ctx.is_null() {
+            return Err("ggml_init failed for the talker step graph".into());
+        }
+        let gf = g::ggml_new_graph_custom(ctx, MAX_NODES, false);
+        let mut rg = ReplayGraph {
+            _meta: meta,
+            ctx,
+            gf,
+            galloc: ptr::null_mut(),
+            inputs: Vec::new(),
+            logits: ptr::null_mut(),
+        };
+        let inp_codes = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, ncb);
+        g::ggml_set_input(inp_codes);
+        let inp_overlay = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, h, 1);
+        g::ggml_set_input(inp_overlay);
+        let idx = g::ggml_view_1d(ctx, inp_codes, 1, 0);
+        let mut cur = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.codec_embd, idx), h, 1);
+        for cb in 1..ncb as usize {
+            let idx = g::ggml_view_1d(ctx, inp_codes, 1, cb * 4);
+            let e = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.cp_embd[cb - 1], idx), h, 1);
+            cur = g::ggml_add(ctx, cur, e);
+        }
+        cur = g::ggml_add(ctx, cur, inp_overlay);
+        let (pos, mrope_pos, mask) = self.talker_inputs(ctx, 1, n_kv_pad);
+        let mut layer_tensors = Vec::new();
+        let hidden = self.talker_layers(
+            ctx,
+            gf,
+            cur,
+            1,
+            n_kv_pad,
+            pos,
+            mrope_pos,
+            mask,
+            false,
+            &[],
+            &[],
+            &mut layer_tensors,
+        );
+        g::ggml_set_output(hidden);
+        rg.logits = g::ggml_mul_mat(ctx, self.codec_head, hidden);
+        g::ggml_set_output(rg.logits);
+        g::ggml_build_forward_expand(gf, rg.logits);
+        rg.inputs = vec![inp_codes, inp_overlay, pos, mrope_pos, mask];
+        for i in 0..g::ggml_graph_n_nodes(gf) {
+            let node = g::ggml_graph_node(gf, i);
+            if !g::ggml_backend_supports_op(backend, node) {
+                let op = std::ffi::CStr::from_ptr(g::ggml_op_desc(node))
+                    .to_string_lossy()
+                    .into_owned();
+                return Err(format!("the compute backend does not run {op} (talker step graph)"));
+            }
+        }
+        rg.galloc = g::ggml_gallocr_new(g::ggml_backend_get_default_buffer_type(backend));
+        if rg.galloc.is_null() || !g::ggml_gallocr_alloc_graph(rg.galloc, gf) {
+            return Err("could not allocate the talker step graph".into());
+        }
+        Ok(TalkerReplay {
+            n_kv_pad,
+            cache_key,
+            graph: rg,
+            hidden,
+        })
+    }
+
+    /// `predict_codes` on the replayed graphs: the same graphs, inputs, draws and cancellation points, with only the
+    /// per-call inputs uploaded (on the backend's stream) before each compute.
+    fn predict_codes_replayed(
+        &mut self,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        let vocab = self.config.cp_vocab_size as usize;
+        let n = (self.config.n_codebooks - 1) as usize;
+        let backend = self.cpu.backend;
+        let mut out = vec![0i32; n];
+        let mut prefill_ns = None;
+        let replay = self.cp_replay.as_ref().expect("replay built");
+        for step in 0..n {
+            if step > 0 && cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Ok(None);
+            }
+            let watch = crate::timers::Stopwatch::start();
+            let rg = &replay.graphs[step];
+            let prev = if step > 0 { out[step - 1] } else { cb0 };
+            let mut logits = vec![0f32; vocab];
+            // SAFETY: the graph and its inputs were allocated by build_cp_replay and live as long as `replay`.
+            unsafe {
+                if step == 0 {
+                    g::ggml_backend_tensor_set_async(
+                        backend,
+                        rg.inputs[0],
+                        hidden.as_ptr().cast(),
+                        0,
+                        hidden.len() * 4,
+                    );
+                    g::ggml_backend_tensor_set_async(backend, rg.inputs[1], (&prev as *const i32).cast(), 0, 4);
+                } else {
+                    g::ggml_backend_tensor_set_async(backend, rg.inputs[0], (&prev as *const i32).cast(), 0, 4);
+                }
+                self.cpu.cap_threads();
+                if g::ggml_backend_graph_compute(backend, rg.gf) != g::GGML_STATUS_SUCCESS {
+                    return Err(err("graph compute failed"));
+                }
+                g::ggml_backend_tensor_get(rg.logits, logits.as_mut_ptr().cast(), 0, vocab * 4);
+            }
+            if step == 0 {
+                prefill_ns = Some(watch.ns());
+            }
+            out[step] = sample_top_k_p(&mut logits, sampling.subtalker(), rng);
+        }
+        self.cp_prefill_ns = prefill_ns;
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
 }
 
 /// Q, K and V for one layer: three projections, or on a CUDA step graph one packed projection viewed three ways
@@ -2196,6 +3514,65 @@ unsafe fn qkv(ctx: Ctx, l: &Layer, cur: T, hd: i64, nh: i64, nkv: i64, n_tokens:
 }
 
 /// `ffn_down_matmul`: an F16 down projection is cast to F32 first.
+/// The matrix weights of the talker and code predictor that only `mul_mat` reads, so they may live in ggml's CPU
+/// repack buffer: the attention and FFN weights, the codec and code-predictor heads, and the text and MTP
+/// projections. Never an embedding table (`get_rows` reads those) or a norm. CUDA's packed Q/K/V copies Q, K and V
+/// out of their buffer, which a repacked weight cannot do, but nothing is repacked on CUDA.
+pub fn repackable(name: &str) -> bool {
+    const LAYER: [&str; 7] = [
+        ".attn_q.weight",
+        ".attn_k.weight",
+        ".attn_v.weight",
+        ".attn_output.weight",
+        ".ffn_gate.weight",
+        ".ffn_up.weight",
+        ".ffn_down.weight",
+    ];
+    ((name.starts_with("talker.blk.") || name.starts_with("code_pred.blk.")) && LAYER.iter().any(|s| name.ends_with(s)))
+        || (name.starts_with("code_pred.lm_head.") && name.ends_with(".weight"))
+        || matches!(
+            name,
+            "talker.codec_head.weight"
+                | "talker.text_proj.fc1.weight"
+                | "talker.text_proj.fc2.weight"
+                | "code_pred.mtp_proj.weight"
+                | "code_pred.small_to_mtp.weight"
+        )
+}
+
+#[cfg(test)]
+mod repack_rule {
+    use super::repackable;
+
+    #[test]
+    fn matrix_weights_repack_and_tables_and_norms_do_not() {
+        for n in [
+            "talker.blk.0.attn_q.weight",
+            "talker.blk.27.ffn_down.weight",
+            "code_pred.blk.4.attn_output.weight",
+            "code_pred.lm_head.14.weight",
+            "talker.codec_head.weight",
+            "talker.text_proj.fc2.weight",
+            "code_pred.mtp_proj.weight",
+        ] {
+            assert!(repackable(n), "{n}");
+        }
+        for n in [
+            "talker.text_embd.weight",
+            "talker.codec_embd.weight",
+            "code_pred.codec_embd.3.weight",
+            "talker.blk.0.attn_norm.weight",
+            "talker.blk.0.attn_q_norm.weight",
+            "talker.output_norm.weight",
+            "talker.text_proj.fc1.bias",
+            "code_pred.mtp_proj.bias",
+            "talker.blk.0.attn_q.bias",
+        ] {
+            assert!(!repackable(n), "{n}");
+        }
+    }
+}
+
 unsafe fn ffn_down(ctx: Ctx, w: T, x: T) -> T {
     let w = if (*w).type_ == g::GGML_TYPE_F16 {
         g::ggml_cast(ctx, w, g::GGML_TYPE_F32)
@@ -2266,7 +3643,7 @@ fn repetition_penalty(logits: &mut [f32], history: &[i32], penalty: f32) {
 }
 
 /// `transformer_sample_top_k_p` (`transformer_sampling.h:113-213`).
-fn sample_top_k_p(logits: &mut [f32], s: Sampling, rng: &mut Philox) -> i32 {
+pub fn sample_top_k_p(logits: &mut [f32], s: Sampling, rng: &mut Philox) -> i32 {
     let n = logits.len();
     if s.temperature <= 0.0 {
         return argmax(logits);

@@ -2,11 +2,11 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
@@ -232,6 +232,7 @@ void renderWorker(Map<String, Object?> request) async {
             'Loaded engine does not support cancellation.',
           );
         }
+        port.send({'loaded': true});
         timings.beginStream();
         try {
           engine.renderStream(
@@ -358,11 +359,13 @@ class _ReadPageState extends State<ReadPage> {
   bool _controlPending = false;
   bool _busy = false;
   bool _preparing = false;
+  bool _allowModelDownload = true;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
   String _status = 'Prepare the model to get started.';
   String? _error;
   String? _speaker;
+  bool? _frameChoice;
   Map<String, Object?>? _schema;
   Map<String, Object?>? _caps;
   Map<String, Object?> _settings = {};
@@ -378,6 +381,10 @@ class _ReadPageState extends State<ReadPage> {
   SavedRead? _diagnosticSaved;
   final List<String> _diagnosticTimings = [];
   ImportedBook? _importedBook;
+  Stopwatch? _readClock;
+  Duration? _loadedAfter;
+  Duration? _firstAudioAfter;
+  Timer? _readTicker;
 
   @override
   void initState() {
@@ -665,6 +672,7 @@ class _ReadPageState extends State<ReadPage> {
         _caps = caps;
         _schema = schema;
         _settings = settings;
+        _frameChoice = null;
         _speaker = names.isEmpty ? null : names.first;
         _status = 'Model ready.';
         debugPrint('ggtts-read: model ready');
@@ -741,11 +749,114 @@ class _ReadPageState extends State<ReadPage> {
     }
   }
 
+  void _startReadClock() {
+    _readTicker?.cancel();
+    _readClock = Stopwatch()..start();
+    _loadedAfter = null;
+    _firstAudioAfter = null;
+    // Redraws the elapsed wait until the first audio arrives.
+    _readTicker = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _stopReadTicker() {
+    _readTicker?.cancel();
+    _readTicker = null;
+    _readClock?.stop();
+  }
+
+  static String _seconds(Duration d) =>
+      '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
+
+  /// Where the wait before the first audio went, measured in the app from the
+  /// Speak press: the model load, then generation up to the first audio piece
+  /// handed to the output. Not a measure of when the speaker became audible.
+  String? _readTimingText() {
+    final clock = _readClock;
+    if (clock == null) return null;
+    final loaded = _loadedAfter;
+    final first = _firstAudioAfter;
+    if (first != null) {
+      return loaded == null
+          ? 'First audio after ${_seconds(first)}'
+          : 'First audio after ${_seconds(first)} '
+                '(model load ${_seconds(loaded)}, '
+                'generation ${_seconds(first - loaded)})';
+    }
+    if (!_busy) return null;
+    final now = clock.elapsed;
+    if (loaded == null) return 'Loading model… ${_seconds(now)}';
+    return 'Model loaded in ${_seconds(loaded)} · '
+        'generating first audio… ${_seconds(now - loaded)}';
+  }
+
+  Future<void> _pasteText() async {
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text;
+      if (!mounted) return;
+      if (text == null || text.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Clipboard has no text.')));
+        return;
+      }
+      setState(() {
+        _text.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        );
+        _importedBook = null;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = 'Could not paste: $error');
+    }
+  }
+
+  void _clearText() {
+    final previous = _text.value;
+    final book = _importedBook;
+    setState(() {
+      _text.clear();
+      _importedBook = null;
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Text cleared.'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () {
+              if (!mounted || _busy) return;
+              setState(() {
+                _text.value = previous;
+                _importedBook = book;
+              });
+            },
+          ),
+        ),
+      );
+  }
+
+  bool get _frameSelected =>
+      _frameChoice ??
+      ((_settings['render'] is Map) &&
+          (_settings['render'] as Map)['stream_unit'] == 'frame');
+
   Future<void> _speak() async {
+    if (_frameSelected && !supportsFrameStreaming(_schema, _caps)) {
+      setState(
+        () => _error = 'Frame streaming is unavailable for this model. Turn it off to continue.',
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
-      _status = 'Loading and reading…';
+      _status = 'Loading model…';
+      _startReadClock();
     });
     final text = _text.text;
     final steering = _steering.text;
@@ -760,7 +871,14 @@ class _ReadPageState extends State<ReadPage> {
       if (!mounted) return;
       _library = library;
       final load = composeLoadDocument(_settings, cache, speaker: speaker);
-      final render = renderOptions(steering: steering);
+      final render = renderOptions(
+        saved: _settings,
+        steering: steering,
+        frameStreaming: _frameChoice,
+        supportsStreamUnit:
+            _schema != null &&
+            hasSchemaOption(_schema!, 'render', 'stream_unit'),
+      );
       final options = <String, Object?>{
         'load_document': load,
         'render_document': render,
@@ -819,8 +937,27 @@ class _ReadPageState extends State<ReadPage> {
             }
             continue;
           }
+          if (message['loaded'] == true) {
+            if (mounted) {
+              setState(() {
+                _loadedAfter ??= _readClock?.elapsed;
+                if (!_audioReady && !_gate.stopRequested) {
+                  _status = 'Generating first audio…';
+                }
+              });
+            }
+            continue;
+          }
           if (message['audioReady'] == true) {
-            if (mounted) setState(() => _audioReady = true);
+            if (mounted) {
+              setState(() {
+                _audioReady = true;
+                _firstAudioAfter ??= _readClock?.elapsed;
+                _readTicker?.cancel();
+                _readTicker = null;
+                if (!_gate.stopRequested) _status = 'Reading...';
+              });
+            }
             continue;
           }
           if (message['stopped'] == true) {
@@ -876,6 +1013,7 @@ class _ReadPageState extends State<ReadPage> {
         });
       }
     } finally {
+      _stopReadTicker();
       if (mounted) {
         setState(() {
           _busy = false;
@@ -1011,6 +1149,7 @@ class _ReadPageState extends State<ReadPage> {
     _sharedInbox?.close();
     _stopPreparation(updateUi: false);
     _stopRead(updateUi: false);
+    _readTicker?.cancel();
     _text.dispose();
     _steering.dispose();
     super.dispose();
@@ -1072,15 +1211,88 @@ class _ReadPageState extends State<ReadPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Text('Model', style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                _preparing
+                    ? 'Preparing…'
+                    : _caps == null
+                    ? 'Not prepared. Prepare once; later reads reuse the files.'
+                    : names.isEmpty
+                    ? 'Ready.'
+                    : 'Ready · ${names.length} '
+                          '${names.length == 1 ? 'voice' : 'voices'}.',
+                key: const Key('model_state'),
+              ),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Allow downloads if needed'),
+                subtitle: const Text(
+                  'Turn off to use selected or cached files only.',
+                ),
+                value: _allowModelDownload,
+                onChanged: _busy
+                    ? null
+                    : (value) =>
+                          setState(() => _allowModelDownload = value ?? false),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _prepare(offline: !_allowModelDownload),
+                    child: Text(
+                      _caps == null ? 'Prepare model' : 'Prepare model again',
+                    ),
+                  ),
+                  if (_preparing)
+                    TextButton(
+                      onPressed: _prepareStopped ? null : _stopPreparation,
+                      child: const Text('Stop preparation'),
+                    ),
+                ],
+              ),
+              const Divider(height: 32),
               if (_importedBook != null)
                 Text('Book: ${_importedBook!.chapterTitles.length} chapters'),
               TextField(
+                key: const Key('text'),
                 controller: _text,
-                maxLines: 5,
+                minLines: 4,
+                maxLines: 12,
+                keyboardType: TextInputType.multiline,
+                enabled: !_busy,
                 onChanged: (_) => setState(() {
                   _importedBook = null;
                 }),
-                decoration: const InputDecoration(labelText: 'Text'),
+                decoration: const InputDecoration(
+                  labelText: 'Text',
+                  alignLabelWithHint: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${_text.text.runes.length} '
+                      '${_text.text.runes.length == 1 ? 'character' : 'characters'}',
+                      key: const Key('char_count'),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : _pasteText,
+                    child: const Text('Paste'),
+                  ),
+                  TextButton(
+                    onPressed: _busy || _text.text.isEmpty ? null : _clearText,
+                    child: const Text('Clear'),
+                  ),
+                ],
               ),
               if (_sharedPending != null) ...[
                 Text(
@@ -1104,7 +1316,7 @@ class _ReadPageState extends State<ReadPage> {
                   ],
                 ),
               ],
-              const SizedBox(height: 16),
+              const SizedBox(height: 8),
               DropdownButtonFormField<String>(
                 key: const Key('voice'),
                 initialValue: speakerAvailable ? _speaker : null,
@@ -1128,55 +1340,73 @@ class _ReadPageState extends State<ReadPage> {
                   helperText: 'Optional; local file or cached URL',
                 ),
               ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _busy ? null : _prepare,
-                child: Text(
-                  _caps == null
-                      ? 'Prepare model (download if needed)'
-                      : 'Prepare model again (download if needed)',
+              SwitchListTile(
+                key: const Key('frame_streaming'),
+                title: const Text('Stream the first chunk by frame'),
+                subtitle: const Text(
+                  'Only the first chunk streams by frame. It is not trimmed or redrawn, and its audio identity is unmeasured. Levelled output can delay first audio.',
                 ),
-              ),
-              OutlinedButton(
-                onPressed: _busy ? null : () => _prepare(offline: true),
-                child: const Text('Prepare offline (selected or cached files)'),
-              ),
-              FilledButton(
-                onPressed:
+                value: _frameSelected,
+                onChanged:
                     !_busy &&
-                        _pendingToken == null &&
                         _caps != null &&
-                        _text.text.isNotEmpty
-                    ? _speak
+                        (supportsFrameStreaming(_schema, _caps) ||
+                            _frameSelected)
+                    ? (value) => setState(() {
+                        _frameChoice = value;
+                        _error = null;
+                      })
                     : null,
-                child: const Text('Speak'),
               ),
-              if (_preparing)
-                TextButton(
-                  onPressed: _prepareStopped ? null : _stopPreparation,
-                  child: const Text('Stop preparation'),
-                ),
-              if (_busy && _control != null) ...[
-                if (!_cancellable)
-                  const Text('Stop is unavailable for this engine.'),
-                if (_cancellable)
-                  TextButton(
-                    onPressed: _gate.stopRequested || _gate.terminal
-                        ? null
-                        : () => _stopRead(),
-                    child: const Text('Stop'),
+              if (_caps != null && !supportsFrameStreaming(_schema, _caps))
+                const Text('Frame streaming is unavailable for this model.'),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton(
+                    onPressed:
+                        !_busy &&
+                            _pendingToken == null &&
+                            _caps != null &&
+                            _text.text.trim().isNotEmpty
+                        ? _speak
+                        : null,
+                    child: const Text('Speak'),
                   ),
-                TextButton(
-                  onPressed:
-                      _audioReady &&
-                          !_controlPending &&
-                          !_gate.stopRequested &&
-                          !_gate.terminal
-                      ? _togglePause
-                      : null,
-                  child: Text(_paused ? 'Resume' : 'Pause'),
+                  if (_busy && _control != null) ...[
+                    if (_cancellable)
+                      TextButton(
+                        onPressed: _gate.stopRequested || _gate.terminal
+                            ? null
+                            : () => _stopRead(),
+                        child: const Text('Stop'),
+                      ),
+                    TextButton(
+                      onPressed:
+                          _audioReady &&
+                              !_controlPending &&
+                              !_gate.stopRequested &&
+                              !_gate.terminal
+                          ? _togglePause
+                          : null,
+                      child: Text(_paused ? 'Resume' : 'Pause'),
+                    ),
+                    if (!_cancellable)
+                      const Text('Stop is unavailable for this engine.'),
+                  ],
+                ],
+              ),
+              if (_readTimingText() != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    _readTimingText()!,
+                    key: const Key('read_timing'),
+                  ),
                 ),
-              ],
               if (_pendingToken != null) ...[
                 FilledButton(
                   onPressed: _busy ? null : _saveRead,

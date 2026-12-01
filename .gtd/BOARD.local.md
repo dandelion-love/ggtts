@@ -42,14 +42,21 @@ The full list is the `software` profile's (`profile_get`).
 This repo has no `project-sync.yml`, so an agent that sets one of these labels also sets Status with
 `project_set_status`, as kit rule 3 says.
 
+The board's Status options are Proposed, Pre-registered, Queued, Running, Awaiting ears, Analyzing, Verdict, Blocked,
+Void, Done and Abandoned. Each label maps to one of them:
+
 | Label | Status column |
 | --- | --- |
-| agent-running | In Progress |
-| waiting-for-review | In Review |
+| agent-proposed | Proposed |
+| agent-ready | Queued |
+| agent-running | Running |
+| waiting-for-review | Analyzing |
 | blocked | Blocked |
 | agent-failed | Blocked |
-| needs:james | Needs owner |
-| agent-proposed | Backlog |
+| needs:james | Blocked |
+
+- **On a claim**, pass `project: "dandelion-love/4"` to `item_claim`. Set Status to Running, and swap `agent-proposed` or `agent-ready` for `agent-running`.
+- **On a hand-back**, set Status to Analyzing and add `waiting-for-review`.
 
 Closed items: Done, set by the server's bot on close. See `.gtd/kit/knowledge/model/board-fields.md`, "Closed is
 Done".

@@ -11,15 +11,80 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v0.1.0-rc.17 (2026-11-30)
+
+### Added
+
+- **The Qwen3-TTS step graphs are replayed, and CUDA graphs are on:** about 2.5x per CUDA frame, with identical output (#635).
+- **The codec decoder can stream with carried state**, decoding each frame once: 4.5x less decoder work. It is opt-in; the prefix decoder stays the default (#597).
+- **Speculative codebooks, an off-by-default load option on every front end.** The code predictor verifies drafted codebooks in one pass by rejection sampling. It is exact, but not faster on desktop CPU (#594, #627, #628).
+- **A render can play its first chunk frame by frame: `render.stream_unit` `frame` (`--stream-unit frame`), Qwen3-TTS only.** By default (`chunk`) nothing is heard until the first chunk has been generated, decoded and judged. With `frame`, the first chunk's audio reaches the stream as its frames are decoded, about a second at a time, so on a raw stream (`--stream-raw`, as the Flutter app streams) first audio comes much sooner on a long first chunk. A levelled stream first writes when its hold is full (`--stream-level-seconds`, 5 s by default), so there `frame` gains only when the hold is short. That chunk is decoded by the carried-state frame decoder, which is close to the batch decode but not bit-identical, and because it is heard before it is judged it is never redrawn and its edge silence is not trimmed; later chunks are rendered as before. The CLI and shared bindings carry it; Flutter supports explicit opt-in; `ggtts-book` refuses it. Kitten-TTS 2 refuses it by name, and the capability statement lists `stream_units`.
+
+- **Every release carries the Android files and the Flutter apps, built by the release workflow.** A tag now attaches the Android command line, AAR and native demo APK, the Flutter app for Android (arm64-v8a and x86_64) and for Windows (x64, zipped), each attested like the other archives. Until now the Android files were built locally and attached by hand, and the Flutter apps were not released. The release refuses to publish if any of them is missing.
+
+## v0.1.0-rc.16 (2026-11-30)
+
+### Added
+
+- **Each Qwen3-TTS model chunks its text by its own profile, read from its GGUF header** (`qwen3-tts.model_size`), so a model given by path gets it too. A `0b6` model closes a chunk at every sentence end (`。！？`); the 1.7B chunks exactly as before. Two render options override it: `render.chunk_ceiling` (`--chunk-ceiling N`, at least 1) and `render.split_at_sentence_end` (`--split-at-sentence-end`, or `--no-split-at-sentence-end` for false). `ggtts-render --story` and the bindings take them; `--text`, `render.seed` and `ggtts-book` refuse them by name.
+- **`render.scheduler` (`--scheduler`), the first render variant.** It names how a plan's chunks are run through the
+  engine; `sequential`, the only value and the default, is how every render has always run, so no output changes. The
+  options schema marks each variant value with its identity class (`x-ggtts-identity`, here `exact`), the provenance
+  record names the scheduler that ran (`"scheduler": {"name": "sequential", "identity": "exact"}`), and the C ABI's
+  capability statement lists the schedulers an engine runs (`schedulers`). Every front end carries it: `ggtts-render`,
+  `ggtts-book`, and the C, Python and Kotlin bindings through their options documents.
+
+### Changed
+
+- **The timing report is `ggtts-timing/2` and the trace is `ggtts-trace/3`.** Both add the Qwen3-TTS frame-level
+  component times: the talker prefill, each talker step, each code-predictor call and the predictor's prefill, each
+  with its call count. The report's `components` fields are `null` on an engine without the component, and the report
+  names the scheduler that ran (`scheduler`), as the provenance record does. The trace
+  adds one `timing` line per measured component per draw, with `calls`. Readers accept `ggtts-timing/1` and
+  `ggtts-trace/2`; `ggtts-trace/1` is no longer read, as `/2` announced. A reader that accepts only `/2` traces
+  or `/1` timing reports must be updated.
+
 ### Fixed
 
-- Concurrent model downloads no longer remove one anothers active temporary files during creation or publication.
+- **Windows builds compile ggml optimized again.** The Windows archives through v0.1.0-rc.15 built ggml with no
+  optimization level, because the build replaced CMake's `/O2 /Ob2` and newer CMake then writes optimization as
+  disabled. On an i9-12900K the v0.1.0-rc.15 Windows CPU archive rendered the 1.7B model at RTF 11.6; the same commit
+  built with the fix renders it at RTF 2.2, with the same frames. Linux and Android builds were not affected.
+
+## v0.1.0-rc.15 (2026-11-29)
+
+### Changed
+
+- **Android arm64 picks ggml's CPU code for the phone at run time.** ggml now ships as shared libraries with its CPU
+  backend in every Android variant (armv8.0 up to armv9.2), and the engine loads the fastest one the CPU can run when
+  it starts, naming it once in the log (tag `ggtts`). Phones with dot product and int8 matrix instructions run the
+  faster kernels, and every other arm64 phone still runs instead of stopping on an illegal instruction. On a Galaxy
+  Z Fold5 the released 1.7B model went from RTF 5.53 to 3.20, with audio byte-identical to a build fixed to the same
+  instructions. `GGTTS_CPU_VARIANT=<name>` forces a variant and is refused if the CPU cannot run it. An app or AAR now
+  ships `libggml.so`, `libggml-base.so` and the variant libraries beside `libggtts_ffi.so`, about 7 MB in all.
+- **Qwen3-TTS talker weights are repacked for ggml's ARM kernels** on arm64 CPUs with dot product: on the Fold5 about
+  8% faster rendering (RTF 3.11 to 2.87 for the 1.7B) and 0.6 to 1.1 s more load time, with the same memory. The
+  audio differs slightly from an unrepacked render, because the kernels sum in another order. `GGTTS_CPU_REPACK=0`
+  turns it off. Desktop builds are unchanged.
+
+### Fixed
+
+- Android demo reports an audio-device write failure at the next chunk instead of waiting for the read to finish.
+- Concurrent model downloads no longer remove one another's active temporary files during creation or publication.
 
 - **Prepared voice JSON passed as a file descriptor is recognized by content**, so Android picked files no longer
   need a `.json` filename. Non-seekable descriptors and non-object JSON are refused.
 
 
 ### Added
+
+- **Named models: `--model hk-cantonese-1.7b` (`load.model`) names a released model instead of a file**, and ggtts
+  downloads, verifies and renders it as it does the default: the same per-user cache, sha256 check, `--offline` rule
+  and report fields. `ggtts-render --models` lists every name with its engine, size, licence, whether it is cached,
+  and which is the default. A name works wherever `load.model` does (the command line, `ggtts-book`, an options
+  document, the C ABI, Python and Kotlin), and a name ggtts does not know is refused, listing the names it does. A
+  value with a path separator or a `.gguf` ending is a path as before, and a local file named like a model is given
+  as `./NAME`. The table is `ggtts_models::RELEASES`; a new release is one entry.
 
 - **Declared voice metadata:** a shared reader recognizes language tags and display names in model GGUFs and prepared voice JSON. Kitten conversion and preparation accept optional `--language` and `--name`; `ggtts-gguf-voices` writes per-speaker metadata to a new talker GGUF while preserving tensor data. Missing declarations remain absent. See `docs/voice-keys.md`.
 

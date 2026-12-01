@@ -1,0 +1,13 @@
+tensors 404
+    1497.9 MB  talker.blk
+     330.6 MB  talker.text_embd
+      83.6 MB  code_pred.blk
+      66.8 MB  code_pred.codec_embd
+      33.4 MB  code_pred.lm_head
+       8.9 MB  talker.text_proj
+       6.7 MB  talker.codec_head
+       6.7 MB  talker.codec_embd
+       2.2 MB  code_pred.mtp_proj
+       0.0 MB  talker.output_norm
+       0.0 MB  code_pred.output_norm
+total MB 2036.88448

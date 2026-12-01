@@ -1,0 +1,12 @@
+run  frames audio_s talker_step_ms talker_prefill_ms cp_ms cp_prefill_ms cp_step_ms cp_steps14_ms host_ms_total host_ms_per_frame gen_ms frame_ms decode_ms decode_s_per_10s render_ms load_ms fps
+fp-timed-1 129.00 10.32 45.36 116.14 71.62 10.98 4.33 60.64 50.90 0.39 15257.41 118.27 10517.41 10.19 25776.00 3868.00 8.45
+fp-timed-2 129.00 10.32 44.67 104.98 69.31 11.81 4.11 57.49 54.19 0.42 14862.85 115.22 10804.95 10.47 25669.00 2558.00 8.68
+fp-timed-3 129.00 10.32 45.18 127.63 70.48 11.05 4.24 59.43 45.23 0.35 15093.03 117.00 11035.92 10.69 26132.00 2652.00 8.55
+MEDIAN frames=129.00 audio_s=10.32 talker_step_ms=45.18 talker_prefill_ms=116.14 cp_ms=70.48 cp_prefill_ms=11.05 cp_step_ms=4.24 cp_steps14_ms=59.43 host_ms_total=50.90 host_ms_per_frame=0.39 gen_ms=15093.03 frame_ms=117.00 decode_ms=10804.95 decode_s_per_10s=10.47 render_ms=25776.00 load_ms=2652.00 fps=8.55
+talker GB/s  = 33.3   (1504.6 MB per step)
+predictor GB/s = 18.3   (1289.6 MB per frame: 15 passes of the block, 15 heads)
+share talker_step: 38.6% of generate per frame (117.0 ms)
+share cp_prefill: 9.4% of generate per frame (117.0 ms)
+share cp_steps14: 50.8% of generate per frame (117.0 ms)
+share host: 0.3% of generate per frame (117.0 ms)
+share of generate+decode per frame: talker 22.5%, predictor 35.1%, decode 41.7%

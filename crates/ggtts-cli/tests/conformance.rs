@@ -98,6 +98,12 @@ const STREAM: &[&str] = &[
     "output.stream_level_seconds",
 ];
 const BOOK: &[&str] = &["book.seed_root", "book.include_skippable"];
+/// The scheduler variant (#609): every front end carries it through the options value to the engine's capabilities,
+/// which refuse a value the engine does not run before anything is drawn.
+const SCHEDULER: &[&str] = &["render.scheduler"];
+/// The stream unit variant (#626): carried to the engine's capabilities as the scheduler is; the fake engine every
+/// probe loads refuses `frame` in their words.
+const STREAM_UNIT: &[&str] = &["render.stream_unit"];
 
 const NOT_A_BOOK: &str = "ggtts-book's own options: ggtts-render renders a text or a story, not a book";
 const ONE_OF: &str = "--text and --story are one or the other";
@@ -129,6 +135,9 @@ const BOOK_REPORTS: &str = "a book writes no timing or duration report";
 const BOOK_LOG: &str = "a book writes no log";
 const BOOK_CODES: &str = "a book writes no codes file: render a chapter's text with ggtts-render --codes";
 const BOOK_TIMINGS: &str = "a book does not take it";
+const BOOK_CHUNK: &str =
+    "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks";
+const TEXT_CHUNK: &str = "--text renders its text as one chunk, unplanned";
 
 /// Every front end of the direction document (`docs/architecture-direction.md`), with `ggtts-render`'s two modes
 /// apart because they carry different options.
@@ -153,6 +162,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.text"], Refused(ONE_OF)),
             (&["render.seed"], Gap(215)),
             (&["render.seed_salt", "render.edge_s"], Carried),
+            (&["render.chunk_ceiling", "render.split_at_sentence_end"], Carried),
             (TRACE, Carried),
             (CODES, Carried),
             (FEEDBACK, Carried),
@@ -162,6 +172,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Carried),
             (&["output.out"], Carried),
             (STREAM, Carried),
+            (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
         ],
     },
@@ -186,6 +198,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.judge"], Refused(TEXT_JUDGE)),
             (&["render.redraw"], Refused(TEXT_REDRAW)),
             (&["render.edge_s"], Gap(180)),
+            (
+                &["render.chunk_ceiling", "render.split_at_sentence_end"],
+                Refused(TEXT_CHUNK),
+            ),
             (TRACE, Carried),
             (CODES, Carried),
             (FEEDBACK, Carried),
@@ -196,6 +212,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream", "output.stream_format"], Carried),
             (&["output.stream_raw"], Carried),
             (&["output.stream_level_seconds"], Refused(TEXT_HOLD)),
+            (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
         ],
     },
@@ -212,6 +230,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
             // Declared here, not probed: a book render needs an EPUB, which this test does not build. The book's own
             // test shows it carried and recorded: the_edge_reaches_every_chapter_and_a_resume_under_another_starts_again.
             (&["render.edge_s"], Carried),
+            (
+                &["render.chunk_ceiling", "render.split_at_sentence_end"],
+                Refused(BOOK_CHUNK),
+            ),
             (&["render.measure_timings"], Refused(BOOK_TIMINGS)),
             (TRACE, Carried),
             (CODES, Refused(BOOK_CODES)),
@@ -222,6 +244,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Carried),
             (&["output.out"], Carried),
             (STREAM, Refused(BOOK_STREAM)),
+            (SCHEDULER, Carried),
+            (STREAM_UNIT, Refused(BOOK_STREAM)),
             (BOOK, Carried),
         ],
     },
@@ -236,7 +260,15 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.seed"], Carried),
             (&["render.judge"], Refused(NO_JUDGE)),
             (STEER, Carried),
-            (&["render.redraw", "render.edge_s"], Carried),
+            (
+                &[
+                    "render.redraw",
+                    "render.edge_s",
+                    "render.chunk_ceiling",
+                    "render.split_at_sentence_end",
+                ],
+                Carried,
+            ),
             (&["render.measure_timings"], Refused(NO_TIMINGS)),
             (TRACE, Carried),
             (CODES, Refused(NO_FILE)),
@@ -248,6 +280,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -275,7 +309,15 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.seed"], Carried),
             (&["render.judge"], Refused(NO_JUDGE)),
             (STEER, Carried),
-            (&["render.edge_s", "render.redraw"], Carried),
+            (
+                &[
+                    "render.edge_s",
+                    "render.redraw",
+                    "render.chunk_ceiling",
+                    "render.split_at_sentence_end",
+                ],
+                Carried,
+            ),
             (&["render.measure_timings"], Refused(NO_TIMINGS)),
             (TRACE, Carried),
             (CODES, Refused(NO_FILE)),
@@ -287,6 +329,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -321,6 +365,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             ),
             (&["render.edge_s"], Carried),
             (&["render.redraw"], Carried),
+            (&["render.chunk_ceiling", "render.split_at_sentence_end"], Carried),
             (&["render.measure_timings"], Refused(NO_TIMINGS)),
             (TRACE, Refused(ANDROID_TRACE)),
             (CODES, Refused(NO_FILE)),
@@ -332,6 +377,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -363,7 +410,16 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.story"], Refused(NO_STORY_FILE)),
             (&["render.seed"], Carried),
             (&["render.judge"], Refused(NO_JUDGE)),
-            (&["render.steer", "render.edge_s", "render.steer_scales"], Carried),
+            (
+                &[
+                    "render.steer",
+                    "render.edge_s",
+                    "render.steer_scales",
+                    "render.chunk_ceiling",
+                    "render.split_at_sentence_end",
+                ],
+                Carried,
+            ),
             // Handed to the binding in the document like the rest, so the app carries them exactly when the Kotlin
             // binding does (its probes on `Recorder`). The app cannot carry more than the binding:
             // `the_app_carries_no_more_than_its_binding` holds the two rows together.
@@ -379,6 +435,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -398,6 +456,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.redraw",
                     "render.judge",
                     "render.edge_s",
+                    "render.chunk_ceiling",
+                    "render.split_at_sentence_end",
                     "render.measure_timings",
                 ],
                 Refused(PARITY_TOOL),
@@ -412,6 +472,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Refused(PARITY_TOOL)),
             (&["output.out"], Refused(PARITY_TOOL)),
             (STREAM, Refused(PARITY_TOOL)),
+            (SCHEDULER, Refused(PARITY_TOOL)),
+            (STREAM_UNIT, Refused(PARITY_TOOL)),
             (BOOK, Refused(PARITY_TOOL)),
         ],
     },
@@ -579,6 +641,197 @@ fn every_front_end_carries_or_refuses_the_introspection() {
         INTROSPECTION_CELLS.len(),
         INTROSPECTION.len(),
         INTROSPECTION_CELLS.len() * INTROSPECTION.len(),
+        probes.len()
+    ));
+}
+
+// ── a named model ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// `load.model` naming a release (`ggtts_models::RELEASES`) instead of a file: a value of an option every front end
+/// already carries, so it is checked here, beside the option cells, as a capability of its own. Each front end carries
+/// it (the name reaches `ggtts_models::select`, the one rule) or refuses it with a reason, never a gap.
+const NAMED_MODEL_CELLS: &[(&str, Cell)] = &[
+    ("render-story", Carried),
+    ("render-text", Carried),
+    ("book", Carried),
+    ("c-abi", Carried),
+    ("python", Carried),
+    ("kotlin", Carried),
+    (
+        "android",
+        Refused("the app never downloads: its models are installed with it, so it names files, not releases"),
+    ),
+    ("kitten", Refused(PARITY_TOOL)),
+];
+
+/// The Flutter app is not a row of [`FRONT_ENDS`] (it has no options table cells yet), but it hands `load.model` to
+/// the C ABI's options document, so it carries a name when its settings check lets one through: a value that reads as
+/// a name is not held to be a readable file. This is the source line that does so (`apps/flutter/lib/settings_store.dart`).
+const FLUTTER_NAMED_MODEL: &str = "if (key == 'model' && readsAsModelName(path)) continue;";
+
+/// What a front end did with `load.model` set to a release name: a load refused because it is an unknown name must
+/// list the known names, and a load of the release itself (offline, on an empty cache) must have resolved it to that
+/// release, not to a file of that name: refused naming the release's first file (a build with engines, which looked it
+/// up in the cache), or for want of the engines (a build without them, which refuses before any lookup and never reads
+/// a path). A name read as a path fails as a missing file instead, naming neither.
+fn named_model_seen(unknown: &str, known: &str) -> bool {
+    let release = ggtts_models::named("hk-cantonese-1.7b").expect("the table names hk-cantonese-1.7b");
+    unknown.contains("hk-cantonese-9b")
+        && unknown.contains(&ggtts_models::known_names())
+        && (known.contains(release.files[0].file_name) || known.contains("ggml"))
+}
+
+/// The probes: each front end driven with an unknown name and with `hk-cantonese-1.7b`, offline, on an empty cache.
+fn named_model_probes() -> Vec<(&'static str, bool)> {
+    let cache = unique_dir("named-model-cache");
+    let cache_s = cache.to_string_lossy().into_owned();
+    let mut out = Vec::new();
+    // ggtts-render, in both modes.
+    for (id, mode) in [("render-story", "--story"), ("render-text", "--text")] {
+        let run = |model: &str| {
+            let dir = scratch(&format!("named-{id}"));
+            let input = if mode == "--story" { "s.txt" } else { "你好。" };
+            let out = Command::new(env!("CARGO_BIN_EXE_ggtts-render"))
+                .args([
+                    "--offline",
+                    "--model",
+                    model,
+                    mode,
+                    input,
+                    "--out",
+                    "o.flac",
+                    "--log-level",
+                    "error",
+                ])
+                .current_dir(&dir)
+                .env("GGTTS_CACHE_DIR", &cache)
+                .env_remove("GGTTS_LOG_LEVEL")
+                .env_remove("GGTTS_LOG_FORMAT")
+                .output()
+                .unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(
+                !out.status.success(),
+                "{id}: an offline render of {model} on an empty cache succeeded"
+            );
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        out.push((id, named_model_seen(&run("hk-cantonese-9b"), &run("hk-cantonese-1.7b"))));
+    }
+    // ggtts-book: its parsed options through the loader it renders with (`ggtts_load::resolve`).
+    {
+        let run = |model: &str| {
+            let args: Vec<String> = ["b.epub", "--offline", "--model", model].map(String::from).to_vec();
+            let (_, mut o) = ggtts_book::options::parse("render", &args, &|_| None).unwrap();
+            let root = cache.clone();
+            ggtts_load::resolve(
+                &mut o.load,
+                &|| Ok(ggtts_models::Cache::new(root.clone())),
+                &ggtts_models::Http::default(),
+                &mut |_| {},
+            )
+            .unwrap_err()
+        };
+        out.push((
+            "book",
+            named_model_seen(&run("hk-cantonese-9b"), &run("hk-cantonese-1.7b")),
+        ));
+    }
+    // The C ABI's load document; a refused name leaves its key, load.model.
+    {
+        use ggtts_ffi::{ggtts_last_error_key, ggtts_load_opts};
+        let run = |model: &str| {
+            let doc = serde_json::json!({"load": {"model": model, "offline": true, "cache_dir": cache_s}});
+            let doc = CString::new(doc.to_string()).unwrap();
+            let mut h = 0u64;
+            let code = unsafe { ggtts_load_opts(doc.as_ptr(), &mut h) };
+            assert_ne!(code, 0, "c-abi: an offline load of {model} on an empty cache succeeded");
+            let key = ggtts_last_error_key();
+            let key = (!key.is_null()).then(|| unsafe { CStr::from_ptr(key) }.to_string_lossy().into_owned());
+            (last_error(), key)
+        };
+        let (unknown, key) = run("hk-cantonese-9b");
+        let (known, _) = run("hk-cantonese-1.7b");
+        out.push((
+            "c-abi",
+            named_model_seen(&unknown, &known) && key.as_deref() == Some("load.model"),
+        ));
+    }
+    // Python, through its core: the model argument.
+    {
+        use ggtts_py::core::{load, LoadRequest};
+        let run = |model: &str| {
+            let req = LoadRequest {
+                model: Some(PathBuf::from(model)),
+                offline: Some(true),
+                options: Some(serde_json::json!({"load": {"cache_dir": cache_s}}).to_string()),
+                ..Default::default()
+            };
+            match load(&req, &mut |_| {}) {
+                Ok(_) => panic!("python: an offline load of {model} on an empty cache succeeded"),
+                Err((_, message)) => message,
+            }
+        };
+        out.push((
+            "python",
+            named_model_seen(&run("hk-cantonese-9b"), &run("hk-cantonese-1.7b")),
+        ));
+    }
+    // Kotlin, through the core under its JNI layer: the model argument.
+    {
+        use ggtts_ffi::kotlin;
+        let run = |model: &str| {
+            let args = kotlin::LoadArgs {
+                model: Some(model.into()),
+                cache_dir: Some(cache_s.clone()),
+                allow_download: Some(false),
+                ..Default::default()
+            };
+            match kotlin::load("{}", &args) {
+                Ok(h) => {
+                    ggtts_ffi::ggtts_free(h);
+                    panic!("kotlin: an offline load of {model} on an empty cache succeeded")
+                }
+                Err((_, message)) => message,
+            }
+        };
+        out.push((
+            "kotlin",
+            named_model_seen(&run("hk-cantonese-9b"), &run("hk-cantonese-1.7b")),
+        ));
+    }
+    let _ = std::fs::remove_dir_all(&cache);
+    out
+}
+
+/// #578 AC2: every front end carries a release name in `load.model` or refuses it with a reason, and every carried
+/// cell is probed and seen. A front end added to [`FRONT_ENDS`] without a row here fails.
+#[test]
+fn every_front_end_carries_or_refuses_a_named_model() {
+    let ids: BTreeSet<&str> = FRONT_ENDS.iter().map(|f| f.id).collect();
+    let rows: BTreeSet<&str> = NAMED_MODEL_CELLS.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, rows, "every front end has one named-model row, and only they do");
+    let probes = named_model_probes();
+    for (id, cell) in NAMED_MODEL_CELLS {
+        match cell {
+            Carried => {
+                let seen = probes.iter().find(|(f, _)| f == id);
+                assert!(
+                    matches!(seen, Some((_, true))),
+                    "{id}: a named model is Carried and the probe saw {seen:?}"
+                );
+            }
+            Refused(why) => assert!(!why.is_empty(), "{id}: a named model is refused with no reason"),
+            Gap(i) => panic!("{id}: a named model is a gap (#{i}): it is carried or refused"),
+        }
+    }
+    assert!(
+        read("apps/flutter/lib/settings_store.dart").contains(FLUTTER_NAMED_MODEL),
+        "the Flutter app's settings check no longer lets a model name through to the C ABI"
+    );
+    report(&format!(
+        "named model: {} front ends, {} probed, and the Flutter settings check",
+        NAMED_MODEL_CELLS.len(),
         probes.len()
     ));
 }
@@ -816,6 +1069,58 @@ fn trace_seeds(path: &Path) -> Vec<u64> {
         .collect()
 }
 
+/// The planted `render.scheduler` value (`ggtts-core`'s test-only `plant` feature, which this crate's tests enable):
+/// declared for the qwen3-tts engine only, so the fake engine every probe loads refuses it in its capabilities' words.
+const PLANTED_SCHEDULER: &str = ggtts_core::variants::planted::SHIFTED_DRAWS.name;
+
+/// The fake engine's refusal of [`PLANTED_SCHEDULER`], as every front end shows it.
+fn scheduler_refusal() -> String {
+    ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal("render.scheduler", Some(PLANTED_SCHEDULER))
+        .to_string()
+}
+
+/// A render document that selects [`PLANTED_SCHEDULER`].
+fn scheduler_document() -> String {
+    format!(r#"{{"render": {{"scheduler": "{PLANTED_SCHEDULER}"}}}}"#)
+}
+
+/// A binding render of [`PLANTED_SCHEDULER`] on the fake engine: carried when the engine's capabilities refuse it by
+/// its key in exactly their words, refused when the binding refuses the key itself, dropped when the render goes ahead.
+fn scheduler_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
+    match r {
+        Err(((_, msg), Some(k))) if k == "render.scheduler" && msg == scheduler_refusal() => Seen::Carried,
+        Err(((_, _), Some(k))) if k == "render.scheduler" => Seen::Refused,
+        Err(e) => panic!("{fe}: render.scheduler gave {e:?}"),
+        Ok(_) => Seen::Dropped,
+    }
+}
+
+/// The fake engine's refusal of `render.stream_unit` `frame`, as every front end shows it: frame streaming is the
+/// qwen3-tts engine's.
+fn stream_unit_refusal() -> String {
+    ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal("render.stream_unit", Some("frame"))
+        .to_string()
+}
+
+/// A render document that streams by frame.
+const STREAM_UNIT_DOCUMENT: &str = r#"{"render": {"stream_unit": "frame"}}"#;
+
+/// A binding render of [`STREAM_UNIT_DOCUMENT`] on the fake engine: carried when the engine's capabilities refuse it
+/// by its key in exactly their words, refused when the binding refuses the key itself, dropped when the render goes
+/// ahead.
+fn stream_unit_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
+    match r {
+        Err(((_, msg), Some(k))) if k == "render.stream_unit" && msg == stream_unit_refusal() => Seen::Carried,
+        Err(((_, _), Some(k))) if k == "render.stream_unit" => Seen::Refused,
+        Err(e) => panic!("{fe}: render.stream_unit gave {e:?}"),
+        Ok(_) => Seen::Dropped,
+    }
+}
+
 /// A value to give a flag of `d` in a probe.
 fn sample_value(d: &Descriptor) -> Option<&'static str> {
     match d.kind {
@@ -836,6 +1141,7 @@ fn sampler_documents() -> Vec<(String, String)> {
         .map(|d| {
             let value = match d.kind {
                 Kind::Choice(c) => format!("{:?}", c[0]),
+                Kind::Path => "\"x\"".to_string(),
                 _ => "1".to_string(),
             };
             (
@@ -1130,6 +1436,12 @@ fn render_probes() -> Vec<Probe> {
         push("render.instruction", by_engine_refusal(&r, "instruction"));
         let r = render(&p("steer"), mode, &["--steer", "none.safetensors"]);
         push("render.steer", by_engine_refusal(&r, "steer"));
+        // The planted qwen3-tts-only scheduler reaches the fake engine's capabilities, which refuse it in their words.
+        let r = render(&p("scheduler"), mode, &["--scheduler", PLANTED_SCHEDULER]);
+        push("render.scheduler", by_engine_refusal(&r, &scheduler_refusal()));
+        // Frame streaming reaches the fake engine's capabilities, which refuse it in their words.
+        let r = render(&p("stream-unit"), mode, &["--stream-unit", "frame"]);
+        push("render.stream_unit", by_engine_refusal(&r, &stream_unit_refusal()));
         let r = render(&p("kitten-head"), mode, &["--kitten-full-head"]);
         push("load.kitten_full_head", by_engine_refusal(&r, "load.kitten_full_head"));
         // The sampler settings, frame cap and language reach the fake engine's capabilities, which refuse each by name.
@@ -1481,6 +1793,25 @@ fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
             (code, _) => panic!("c-abi: steering gave {code}: {}", last_error()),
         },
     );
+    // The planted scheduler reaches the engine's capabilities the same way.
+    push(
+        "render.scheduler",
+        match render(&format!(r#"{{"render": {{"scheduler": "{PLANTED_SCHEDULER}"}}}}"#)) {
+            (GGTTS_ERR_ARG, _) if last_error() == scheduler_refusal() => Seen::Carried,
+            (GGTTS_ERR_ARG, _) if last_error().starts_with("render.scheduler: ") => Seen::Refused,
+            (GGTTS_OK, _) => Seen::Dropped,
+            (code, _) => panic!("c-abi: the scheduler gave {code}: {}", last_error()),
+        },
+    );
+    push(
+        "render.stream_unit",
+        match render(STREAM_UNIT_DOCUMENT) {
+            (GGTTS_ERR_ARG, _) if last_error() == stream_unit_refusal() => Seen::Carried,
+            (GGTTS_ERR_ARG, _) if last_error().starts_with("render.stream_unit: ") => Seen::Refused,
+            (GGTTS_OK, _) => Seen::Dropped,
+            (code, _) => panic!("c-abi: the stream unit gave {code}: {}", last_error()),
+        },
+    );
     // The edge kept at each chunk changes the read's length.
     let (code, n) = render(r#"{"render": {"edge_s": 1.5}}"#);
     assert_eq!(code, GGTTS_OK, "{}", last_error());
@@ -1620,6 +1951,15 @@ fn python_probes() -> Vec<Probe> {
             },
         );
     }
+    // The planted scheduler, in a render document, reaches the engine's capabilities.
+    push(
+        "render.scheduler",
+        scheduler_seen("python", render(&scheduler_document())),
+    );
+    push(
+        "render.stream_unit",
+        stream_unit_seen("python", render(STREAM_UNIT_DOCUMENT)),
+    );
     // The edge kept at each chunk, given in a render document, changes the read's length.
     let edged = render(r#"{"render": {"edge_s": 1.5}}"#).unwrap().0;
     push(
@@ -1951,6 +2291,14 @@ fn kotlin_probes() -> Vec<Probe> {
             },
         );
     }
+    push(
+        "render.scheduler",
+        scheduler_seen("kotlin", render(&scheduler_document())),
+    );
+    push(
+        "render.stream_unit",
+        stream_unit_seen("kotlin", render(STREAM_UNIT_DOCUMENT)),
+    );
     let edged = render(r#"{"render": {"edge_s": 1.5}}"#).unwrap().0;
     push(
         "render.edge_s",
@@ -2553,6 +2901,193 @@ fn book_refusals_are_the_books_own() {
     }
 }
 
+// ── the scheduler variant (#609) ───────────────────────────────────────────────────────────────────────────────────
+
+/// A C ABI render of `text` with the render document `doc` on a fresh fake engine: its samples, or the code, the
+/// message and the refused key.
+fn c_abi_render(doc: &str) -> Keyed<Vec<f32>> {
+    use ggtts_ffi::{ggtts_last_error_key, ggtts_load_opts, ggtts_pcm_free, ggtts_render_opts, GGTTS_OK};
+    let load = CString::new(r#"{"load": {"engine": "fake"}}"#).unwrap();
+    let mut h = 0u64;
+    assert_eq!(
+        unsafe { ggtts_load_opts(load.as_ptr(), &mut h) },
+        GGTTS_OK,
+        "{}",
+        last_error()
+    );
+    let _freed = Freed(h);
+    let (text, doc) = (CString::new("你好。").unwrap(), CString::new(doc).unwrap());
+    let (mut p, mut n, mut r) = (std::ptr::null_mut(), 0usize, 0u32);
+    let code = unsafe {
+        ggtts_render_opts(
+            h,
+            text.as_ptr(),
+            doc.as_ptr(),
+            None,
+            std::ptr::null_mut(),
+            &mut p,
+            &mut n,
+            &mut r,
+        )
+    };
+    if code != GGTTS_OK {
+        let key = unsafe { ggtts_last_error_key().as_ref() }
+            .map(|k| unsafe { CStr::from_ptr(k) }.to_string_lossy().into_owned());
+        return Err(((code, last_error()), key));
+    }
+    let samples = unsafe { std::slice::from_raw_parts(p, n) }.to_vec();
+    unsafe { ggtts_pcm_free(p, n) };
+    Ok(samples)
+}
+
+/// A binding render of [`scheduler_document`], through a front end that may drop `render.scheduler` from the
+/// document before rendering: the probe the planted front end below is run through.
+fn binding_scheduler_seen(fe: &str, drops_it: bool) -> Seen {
+    let doc = if drops_it {
+        "{}".to_string()
+    } else {
+        scheduler_document()
+    };
+    match fe {
+        "c-abi" => scheduler_seen(fe, c_abi_render(&doc)),
+        "python" => {
+            use ggtts_py::core::{guard_keyed, load, LoadRequest};
+            let req = LoadRequest {
+                options: Some(r#"{"load": {"engine": "fake"}}"#.into()),
+                ..Default::default()
+            };
+            scheduler_seen(
+                fe,
+                guard_keyed(|| load(&req, &mut |_| {})?.0.render_with("你好。", None, Some(&doc))),
+            )
+        }
+        "kotlin" => {
+            use ggtts_ffi::kotlin::{load, render_opts, LoadArgs};
+            use ggtts_py::core::guard_keyed;
+            let h = Freed(load(r#"{"load": {"engine": "fake"}}"#, &LoadArgs::default()).unwrap());
+            scheduler_seen(fe, guard_keyed(|| render_opts(h.0, "你好。", Some(&doc), None)))
+        }
+        _ => unreachable!("{fe}"),
+    }
+}
+
+/// #609 AC3: an unknown scheduler, and one the engine cannot run (the planted qwen3-tts-only variant on the fake
+/// engine), are refused under `render.scheduler` on every front end before anything is drawn: no FLAC, no samples and
+/// no `chunk_begin` in the trace. `ggtts-book`'s render is its own test
+/// (`a_scheduler_the_engine_cannot_run_writes_no_chunk`, no chunk written); its parser is checked here. The Android
+/// app hands its document to the Kotlin binding unread, so it refuses as Kotlin does
+/// ([`the_app_carries_no_more_than_its_binding`]).
+#[test]
+fn an_unknown_or_unrunnable_scheduler_is_refused_before_any_draw_on_every_front_end() {
+    let unknown = "no-such-scheduler";
+    for mode in ["story", "text"] {
+        for value in [unknown, PLANTED_SCHEDULER] {
+            let r = render(
+                &format!("scheduler-{mode}-{value}"),
+                mode,
+                &["--scheduler", value, "--trace", "t.jsonl"],
+            );
+            assert!(!r.ok, "render-{mode} {value}: rendered");
+            // ggtts-render names a value it cannot read by the flag it came from, and the engine's refusal by its key.
+            assert!(
+                r.stderr.contains("--scheduler: ") || r.stderr.contains("render.scheduler: "),
+                "render-{mode} {value}: {}",
+                r.stderr
+            );
+            assert!(!r.dir.join("o.flac").exists(), "render-{mode} {value}: wrote a FLAC");
+            assert!(
+                trace_seeds(&r.dir.join("t.jsonl")).is_empty(),
+                "render-{mode} {value}: drew a chunk"
+            );
+            let _ = std::fs::remove_dir_all(&r.dir);
+        }
+    }
+    let args = ["b.epub", "--scheduler", unknown].map(String::from);
+    let e = ggtts_book::options::parse("render", &args, &|_| None).unwrap_err();
+    assert!(e.contains("render.scheduler"), "book: {e}");
+
+    let dir = unique_dir("scheduler-refusals");
+    std::fs::create_dir_all(&dir).unwrap();
+    for value in [unknown, PLANTED_SCHEDULER] {
+        // The C ABI and Python with a trace, so a draw would show; Kotlin takes no trace (it is refused on Android).
+        let traced = |fe: &str| {
+            let trace = dir.join(format!("{fe}-{value}.jsonl"));
+            let doc = format!(
+                r#"{{"render": {{"scheduler": "{value}"}}, "observe": {{"trace": {}}}}}"#,
+                serde_json::to_string(&trace.to_string_lossy()).unwrap()
+            );
+            (trace, doc)
+        };
+        let refused = |fe: &str, r: Keyed<usize>| match r {
+            Err(((_, msg), Some(k))) if k == "render.scheduler" && msg.starts_with("render.scheduler: ") => {}
+            other => panic!("{fe} {value}: {other:?}"),
+        };
+        let (trace, doc) = traced("c-abi");
+        refused("c-abi", c_abi_render(&doc).map(|s| s.len()));
+        assert!(trace_seeds(&trace).is_empty(), "c-abi {value}: drew a chunk");
+        let (trace, doc) = traced("python");
+        {
+            use ggtts_py::core::{guard_keyed, load, LoadRequest};
+            let req = LoadRequest {
+                options: Some(r#"{"load": {"engine": "fake"}}"#.into()),
+                ..Default::default()
+            };
+            let r = guard_keyed(|| load(&req, &mut |_| {})?.0.render_with("你好。", None, Some(&doc)));
+            refused("python", r.map(|(s, _)| s.len()));
+        }
+        assert!(trace_seeds(&trace).is_empty(), "python {value}: drew a chunk");
+        {
+            use ggtts_ffi::kotlin::{load, render_opts, LoadArgs};
+            use ggtts_py::core::guard_keyed;
+            let h = Freed(load(r#"{"load": {"engine": "fake"}}"#, &LoadArgs::default()).unwrap());
+            let doc = format!(r#"{{"render": {{"scheduler": "{value}"}}}}"#);
+            refused(
+                "kotlin",
+                guard_keyed(|| render_opts(h.0, "你好。", Some(&doc), None)).map(|(s, _)| s.len()),
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #609 AC2: a planted front end that drops `render.scheduler` from its document before rendering turns its carried
+/// cell red: the render goes ahead on an engine that cannot run the scheduler. Unplanted, each binding carries it.
+#[test]
+fn a_front_end_that_drops_the_scheduler_fails() {
+    let cells = cells(TABLE, FRONT_ENDS).unwrap();
+    for fe in ["c-abi", "python", "kotlin"] {
+        let cell = cells[&(fe.to_string(), "render.scheduler".to_string())];
+        assert_eq!(cell, Carried, "{fe}");
+        verdict(fe, "render.scheduler", cell, binding_scheduler_seen(fe, false)).unwrap();
+        let e = verdict(fe, "render.scheduler", cell, binding_scheduler_seen(fe, true)).unwrap_err();
+        assert!(
+            e.contains("render.scheduler is Carried in the table, and the probe saw it Dropped"),
+            "{fe}: {e}"
+        );
+    }
+}
+
+/// #609 AC3: the published table and the schema list only the default scheduler, though this test build has the
+/// planted one (it selects it above): the plant is data a `plant` build accepts, never a published value.
+#[test]
+fn the_published_table_and_schema_list_only_the_default_scheduler() {
+    let d = ggtts_core::options::descriptor("render.scheduler").unwrap();
+    assert_eq!(d.kind, Kind::Choice(&["sequential"]));
+    let names: Vec<&str> = d.variants.unwrap().iter().map(|v| v.name).collect();
+    assert_eq!(names, ["sequential"]);
+    let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
+    let row = &committed["properties"]["render"]["properties"]["scheduler"];
+    assert_eq!(row["enum"], serde_json::json!(["sequential"]));
+    assert_eq!(row["x-ggtts-identity"], serde_json::json!({"sequential": "exact"}));
+    assert_eq!(
+        ggtts_core::options::schema()["properties"]["render"]["properties"]["scheduler"],
+        *row
+    );
+    assert!(!read("schemas/ggtts-options-1.schema.json").contains(PLANTED_SCHEDULER));
+    // And this build does have it: the absence above is not for want of compiling it.
+    assert!(ggtts_core::variants::scheduler(PLANTED_SCHEDULER).is_some());
+}
+
 // ── plants: each check shown red ───────────────────────────────────────────────────────────────────────────────────
 
 /// AC2: an option the front ends do not list fails, naming it.
@@ -2923,8 +3458,12 @@ fn item_end(code: &str, from: usize) -> usize {
     b.len()
 }
 
+/// The engine traits: `Engine` and its two halves, which a scheduler drives (`ggtts_core::engine::Halves`).
+const ENGINE_TRAITS: [&str; 3] = ["Engine", "ChunkGenerator", "ChunkDecoder"];
+
 /// The byte ranges of `code` that are not a render by rule: `#[cfg(test)]` items, `impl ... Engine for ...` blocks (an
-/// engine delegating to the one it wraps) and the `Engine` trait's own definition (its default methods).
+/// engine delegating to the one it wraps) and the `Engine` trait's own definition (its default methods), and the same
+/// for the engine's halves ([`ENGINE_TRAITS`]).
 fn excluded(code: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for (i, _) in code.match_indices("#[cfg(test)]") {
@@ -2934,13 +3473,20 @@ fn excluded(code: &str) -> Vec<(usize, usize)> {
         (
             "impl",
             (|w: &[&str]| {
-                w.windows(2)
-                    .any(|p| (p[0] == "Engine" || p[0].ends_with("::Engine")) && p[1] == "for")
+                w.windows(2).any(|p| {
+                    ENGINE_TRAITS
+                        .iter()
+                        .any(|t| p[0] == *t || p[0].ends_with(&format!("::{t}")))
+                        && p[1] == "for"
+                })
             }) as fn(&[&str]) -> bool,
         ),
         ("trait", |w: &[&str]| {
-            w.get(1)
-                .is_some_and(|n| *n == "Engine" || n.starts_with("Engine<") || n.starts_with("Engine:"))
+            w.get(1).is_some_and(|n| {
+                ENGINE_TRAITS
+                    .iter()
+                    .any(|t| *n == *t || n.starts_with(&format!("{t}<")) || n.starts_with(&format!("{t}:")))
+            })
         }),
     ] {
         for (i, _) in code.match_indices(keyword) {
@@ -3142,6 +3688,33 @@ fn a_planted_engine_call_fails_the_render_path() {
     assert!(out_of_scope("crates/ggtts-qwen3-tts/examples/generate.rs"));
     assert!(out_of_scope("crates/ggtts-qwen3-tts/src/talker.rs"));
     assert!(!out_of_scope("crates/ggtts-kitten/src/bin/ggtts-kitten.rs"));
+}
+
+/// A front end that drives an engine's halves itself is a direct engine call too; the halves' own trait definitions
+/// and delegating impls are not.
+#[test]
+fn a_planted_call_through_the_halves_fails_the_render_path() {
+    let planted = "fn speak(engine: &mut dyn Engine, req: &ChunkRequest) {\n    let mut h = Halves::of(engine);\n    \
+                   let g = h.generator().generate(&req).unwrap();\n    let pcm = h.decoder().decode(&g.codes).unwrap();\n}\n";
+    assert_eq!(
+        engine_calls(planted).iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        vec![3, 4]
+    );
+    let (_, mut calls) = scan();
+    calls.insert("crates/ggtts-cli/src/bin/planted.rs".into(), engine_calls(planted));
+    let errors = check_render_path(&calls, &read(EXCEPTIONS));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("crates/ggtts-cli/src/bin/planted.rs calls an engine directly"),
+        "{errors:?}"
+    );
+
+    let not_renders = "impl ChunkGenerator for Joined<'_> {\n    fn generate(&mut self, r: &R) -> G {\n        \
+                       self.0.generate(r)\n    }\n}\nimpl ggtts_core::engine::ChunkDecoder for Joined<'_> {\n    \
+                       fn decode(&mut self, c: &C) -> P {\n        self.0.decode(c)\n    }\n}\n\
+                       pub trait ChunkGenerator {\n    fn generate_traced(&mut self, r: &R, e: &mut E) -> G {\n        \
+                       self.generate(r)\n    }\n}\n";
+    assert_eq!(engine_calls(not_renders), vec![]);
 }
 
 /// An exception whose file no longer calls an engine fails: the list shrinks with the code.

@@ -254,6 +254,14 @@ pub fn with_engine<T>(
 /// Text to the story path's chunks: one paragraph per non-empty line. Empty and punctuation-only text is refused here,
 /// before the engine generates anything.
 pub fn plan(engine: &dyn Engine, text: &str) -> Result<Vec<ggtts_core::text::PlannedChunk>, Fail> {
+    plan_with(engine.profile(), text)
+}
+
+/// [`plan`] with a given chunking profile: a render document's ([`Options::chunk_profile`]).
+pub fn plan_with(
+    profile: &ggtts_core::profile::Profile,
+    text: &str,
+) -> Result<Vec<ggtts_core::text::PlannedChunk>, Fail> {
     let paragraphs: Vec<String> = text
         .lines()
         .map(str::trim)
@@ -263,7 +271,7 @@ pub fn plan(engine: &dyn Engine, text: &str) -> Result<Vec<ggtts_core::text::Pla
     if paragraphs.is_empty() {
         return Err(arg_err("text is empty"));
     }
-    plan_story(engine.profile(), &paragraphs).map_err(|e| arg_err(e.to_string()))
+    plan_story(profile, &paragraphs).map_err(|e| arg_err(e.to_string()))
 }
 
 /// The story options: the seed as the salt, and the instruction the engine was loaded with (`None` renders exactly as
@@ -426,7 +434,7 @@ pub fn refuse_given_twice(o: &Options, given: &[(&str, &str)]) -> Result<(), Fai
 }
 
 /// The options of a story's render an exact seed cannot be given with, and why.
-const EXACT_SEED_EXCLUDES: [(&str, &str); 3] = [
+const EXACT_SEED_EXCLUDES: [(&str, &str); 5] = [
     (
         "render.seed_salt",
         "render.seed renders one chunk at that seed, and render.seed_salt salts a story's seeds (the render call's \
@@ -439,6 +447,14 @@ const EXACT_SEED_EXCLUDES: [(&str, &str); 3] = [
     (
         "render.edge_s",
         "render.seed keeps its one draw whole, untrimmed: an edge is a story's",
+    ),
+    (
+        "render.chunk_ceiling",
+        "render.seed renders the text as one chunk, unplanned: chunking is a story's",
+    ),
+    (
+        "render.split_at_sentence_end",
+        "render.seed renders the text as one chunk, unplanned: chunking is a story's",
     ),
 ];
 
@@ -456,6 +472,9 @@ fn refuse_with_exact_seed(o: &Options) -> Result<(), Fail> {
 /// The engine a load document names: `auto` is the model file's GGUF architecture, or `qwen3-tts` when it gives no
 /// model, as `ggtts-render` resolves it.
 pub fn document_engine(o: &Options) -> Result<String, Fail> {
+    if let Some(release) = select_release(&o.load.engine, o.load.model.as_deref())? {
+        return Ok(release.engine.to_string());
+    }
     match (o.load.engine.as_str(), &o.load.model) {
         ("auto", Some(m)) => {
             gguf_arch::architecture(m).map_err(|e| engine_err(format!("load.model {}: {e}", m.display())))
@@ -521,6 +540,8 @@ pub fn layer_render(defaults: &Options, doc: Options) -> Result<Options, Fail> {
                 "render.seed_salt" => r.seed_salt = None,
                 "render.redraw" => r.redraw = None,
                 "render.edge_s" => r.edge_s = None,
+                "render.chunk_ceiling" => r.chunk_ceiling = None,
+                "render.split_at_sentence_end" => r.split_at_sentence_end = None,
                 other => unreachable!("{other} is in EXACT_SEED_EXCLUDES with no reset here"),
             }
             defaults.marks.sources.remove(key);
@@ -624,7 +645,7 @@ fn render_document_inner(
             refuse_with_exact_seed(options)?;
             ggtts_core::pipeline::exact::chunks(text).map_err(refusal_err)?
         }
-        None => plan(engine, text)?,
+        None => plan_with(&options.chunk_profile(engine.profile()), text)?,
     };
     let mut o = options::check(options, &engine.capabilities())
         .map_err(refusal_err)?
@@ -804,6 +825,15 @@ pub struct Opened {
 /// The engines a build can load by name, besides the test engines.
 pub use crate::ENGINES;
 
+/// The release `load.model` names, for `engine` (`auto` for any), refused under `load.model` as every binding shows it
+/// ([`ggtts_models::select`]).
+pub fn select_release(
+    engine: &str,
+    model: Option<&std::path::Path>,
+) -> Result<Option<&'static ggtts_models::Release>, Fail> {
+    ggtts_models::select(engine, model).map_err(|m| key_err("load.model", format!("load.model: {m}")))
+}
+
 /// Load an engine. `notice` receives the download notice and progress of a default model file. Every refusal comes
 /// before any text is rendered; a setting the engine does not take, and `cuda` on a build without it, before any file
 /// is read or downloaded.
@@ -836,15 +866,18 @@ pub fn open(req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -
         )));
     }
     let mut speaker = speaker.map(String::from);
+    // A model named by release is that release's files, resolved like a default: the name is no path.
+    let named = select_release(name, req.model.as_deref())?;
+    let given_model = if named.is_some() { None } else { req.model.clone() };
     let need = |p: &Option<PathBuf>, what: &str| {
         p.clone()
             .ok_or_else(|| arg_err(format!("the {name} engine needs a {what}")))
     };
-    let (model, codec, mut files) = match (&req.models, ggtts_models::defaults_for(name)) {
-        (Some(models), Some(defaults)) if req.model.is_none() || req.codec.is_none() => {
+    let (model, codec, mut files) = match (&req.models, named.or_else(|| ggtts_models::defaults_for(name))) {
+        (Some(models), Some(defaults)) if given_model.is_none() || req.codec.is_none() => {
             let files = resolve_defaults(
                 defaults,
-                req.model.clone(),
+                given_model,
                 req.codec.clone(),
                 models,
                 cfg!(feature = "ggml"),
@@ -859,6 +892,15 @@ pub fn open(req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -
             (files.model, files.codec, files.files)
         }
         _ => {
+            if let Some(release) = named {
+                return Err(key_err(
+                    "load.model",
+                    format!(
+                        "load.model: {} names a release, and this load takes only file paths (no model cache)",
+                        release.name
+                    ),
+                ));
+            }
             let (model, codec) = match wording.file_checks {
                 FileChecks::InTurn => {
                     let model = need(&req.model, "model")?;
@@ -1144,7 +1186,11 @@ mod tests {
     #[test]
     fn every_excluded_default_is_reset_under_an_exact_seed() {
         let defaults = render_defaults(
-            &Options::from_json(r#"{"render": {"seed_salt": "x", "redraw": 2, "edge_s": 0.3}}"#).unwrap(),
+            &Options::from_json(
+                r#"{"render": {"seed_salt": "x", "redraw": 2, "edge_s": 0.3, "chunk_ceiling": 9,
+                    "split_at_sentence_end": true}}"#,
+            )
+            .unwrap(),
         );
         for (key, _) in EXACT_SEED_EXCLUDES {
             assert!(defaults.marks.sources.contains_key(key), "the fixture sets {key}");

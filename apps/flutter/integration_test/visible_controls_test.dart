@@ -100,9 +100,10 @@ void main() {
     if (mode == 'read') {
       await tester.enterText(find.byType(TextField).first, passage);
       await event('prepare_clicked');
-      await tap(find.text('Prepare offline (selected or cached files)'));
+      await tap(find.text('Allow downloads if needed'));
+      await tap(find.text('Prepare model'));
       await waitFor(
-        find.text('Prepare model again (download if needed)'),
+        find.text('Prepare model again'),
         const Duration(seconds: 120),
       );
       await event('model_prepared');

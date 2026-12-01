@@ -32,7 +32,7 @@
 //! the file's sha256, the layers and the scale.
 //! `--engine auto` (the default) picks the engine from the model's `general.architecture`. `--text` renders one
 //! request at one seed (default 20260905). `--story` reads a story file (title line, then one paragraph per line)
-//! and renders it on the core's story path. On both, `--trace` writes a complete ggtts-trace/2 event stream;
+//! and renders it on the core's story path. On both, `--trace` writes a complete ggtts-trace/3 event stream;
 //! tracing is read-only, so the FLAC is the same with or without it. Engines need the `ggml` feature (and
 //! `--device cuda` the `cuda` feature); without it only `--version` and the fake engine work.
 //!
@@ -202,12 +202,12 @@ impl StreamTiming {
 const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac \
 [--engine auto|qwen3-tts|kitten-tts-2|fake] [--threads N (capped at the CPUs allowed)] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
-[--subtalker-top-p X] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] \
+[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
-[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--redraw N [--judge asr-qwen,model=DIR]]) \
+[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler sequential] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
 [--instrument-device cpu|cuda|auto] [--on-instrument-error continue|abort] [--instrument-timeout S] [--report DIR] [--run ID] \
-[--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --version";
+[--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --version";
 
 /// Which stream to ask for, printed by `--help`.
 const STREAMS: &str = concat!(
@@ -225,7 +225,9 @@ const STREAMS: &str = concat!(
 const MODELS_HELP: &str =
     "\nmodel files: a path given with --model or --codec is used as it is. A file not given is the engine's \
 default, pinned by sha256 and downloaded once into the per-user cache (GGTTS_CACHE_DIR overrides where). With no \
---model the engine is qwen3-tts and the speaker hk_voice_343. --offline never downloads.";
+--model the engine is qwen3-tts and the speaker hk_voice_343. --model NAME names a released model instead of a path, \
+downloaded and verified the same way; --models lists the names, with size, licence and whether each is cached. A \
+file whose name is a model's name is given as ./NAME. --offline never downloads.";
 
 /// The engine a render with no `--model` uses: the one whose default files `ggtts_models` pins.
 const DEFAULT_ENGINE: &str = "qwen3-tts";
@@ -509,8 +511,13 @@ fn resolve_models_with(
     notice: &mut dyn std::io::Write,
 ) -> Result<Vec<ggtts_models::ModelFile>, String> {
     let a = &mut a.load;
+    // A model named by release is that release's files, resolved like a default ([`ggtts_models::select`]).
+    let named = ggtts_models::select(name, a.model.as_deref()).map_err(|m| format!("--model: {m}"))?;
+    if named.is_some() {
+        a.model = None;
+    }
     let given = [a.model.clone(), a.codec.clone(), a.voice.clone()];
-    let Some(defaults) = ggtts_models::defaults_for(name) else {
+    let Some(defaults) = named.or_else(|| ggtts_models::defaults_for(name)) else {
         if a.model.is_none() && name != "fake" {
             return Err(format!(
                 "--model is required: the {name} engine has no default model files"
@@ -827,6 +834,16 @@ fn render_with_models(
     if a.render.edge_s.is_some() && a.render.text.is_some() {
         return Err("--edge-s (render.edge_s): --text keeps its draw whole, with no edge trimmed".into());
     }
+    // Chunking is a story's: --text renders its text as one chunk, unplanned.
+    if a.render.chunk_ceiling.is_some() && a.render.text.is_some() {
+        return Err("--chunk-ceiling (render.chunk_ceiling): --text renders its text as one chunk, unplanned".into());
+    }
+    if a.render.split_at_sentence_end.is_some() && a.render.text.is_some() {
+        return Err(
+            "--split-at-sentence-end (render.split_at_sentence_end): --text renders its text as one chunk, unplanned"
+                .into(),
+        );
+    }
     // Redraws are a story's: the one-chunk --text plan keeps its one draw, so a --redraw there would do nothing.
     if a.render.redraw.is_some() && a.render.text.is_some() {
         return Err(
@@ -853,7 +870,10 @@ fn render_with_models(
             return Err(format!("--duration-report: {} is not a directory", parent.display()));
         }
     }
+    let named = ggtts_models::select(&a.load.engine, a.load.model.as_deref()).map_err(|m| format!("--model: {m}"))?;
     let name = match (a.load.engine.as_str(), &a.load.model) {
+        // A release name: that release's engine.
+        ("auto", Some(_)) if named.is_some() => named.map(|r| r.engine.to_string()).unwrap_or_default(),
         ("auto", Some(model)) => gguf_arch::architecture(model).map_err(|e| format!("{}: {e}", model.display()))?,
         // No model: the default engine, on its default files.
         ("auto", None) => DEFAULT_ENGINE.to_string(),
@@ -871,18 +891,24 @@ fn render_with_models(
     load_steering(&mut a, log)?;
     // Validate and plan before opening output files or loading model weights.
     let preplanned = if let Some((title, paragraphs)) = story_input {
-        let profile = match name.as_str() {
+        // A Qwen3-TTS model given as a file plans with the chunking its header declares; one not yet downloaded
+        // plans with the default and is planned again once loaded, below.
+        let base = match name.as_str() {
             "fake" => *ggtts_fake::FakeEngine::default().profile(),
-            "qwen3-tts" => ggtts_qwen3_tts::PROFILE,
+            "qwen3-tts" => match a.load.model.as_deref().filter(|m| m.is_file()) {
+                Some(m) => ggtts_qwen3_tts::profile_of_file(m).map_err(|e| format!("{}: {e}", m.display()))?,
+                None => ggtts_qwen3_tts::PROFILE,
+            },
             #[cfg(feature = "ggml")]
             "kitten-tts-2" => ggtts_kitten::engine::PROFILE,
             _ => return Err(format!("no available profile for architecture {name:?}")),
         };
+        let profile = a.chunk_profile(&base);
         let chunks = plan_story(&profile, &paragraphs).map_err(|e| e.to_string())?;
         if chunks.is_empty() {
             return Err("the story has no chunk to render".into());
         }
-        Some((title, chunks))
+        Some((title, chunks, paragraphs, profile))
     } else {
         None
     };
@@ -950,7 +976,16 @@ fn render_with_models(
             String::new(),
             ggtts_core::pipeline::exact::chunks(text).map_err(|r| r.to_string())?,
         ),
-        None => preplanned.expect("a story was planned before loading"),
+        None => {
+            let (title, chunks, paragraphs, planned_with) = preplanned.expect("a story was planned before loading");
+            // The loaded model's own chunking wins over the one guessed before loading (a model downloaded by name).
+            let profile = a.chunk_profile(engine.profile());
+            if profile == planned_with {
+                (title, chunks)
+            } else {
+                (title, plan_story(&profile, &paragraphs).map_err(|e| e.to_string())?)
+            }
+        }
     };
     let read = {
         let profile = *engine.profile();
@@ -1332,6 +1367,8 @@ fn render_with_models(
             "judge_ns": a.render.story.as_ref().map(|_| t.judge_ns as u64),
             "generated_frames_per_second": (t.generate_ns > 0).then(|| frames_generated as f64 * 1e9 / t.generate_ns as f64)
         }));
+        let components =
+            ggtts_core::components::ComponentTimings::report(stage_times.as_ref().and_then(|t| t.components.as_ref()));
         let trace = trace_stats.map(|(level, s): (u8, ggtts_core::trace::TraceSinkStats)| {
             serde_json::json!({
                 "level": level, "events": s.events_written, "sink_ns": s.sink_ns as u64, "flush_ns": s.flush_ns as u64
@@ -1348,7 +1385,7 @@ fn render_with_models(
         let audio_seconds = (rate > 0).then(|| samples.len() as f64 / f64::from(rate));
         let report = with_reported(serde_json::json!({
             "models": model_files,
-            "format": "ggtts-timing/1", "engine": engine_info.family, "backend": engine_info.backend,
+            "format": "ggtts-timing/2", "components": components, "scheduler": record["scheduler"].clone(), "engine": engine_info.family, "backend": engine_info.backend,
             "parity": engine_info.parity, "load_ms": load_ms as u64, "render_ms": render_ms as u64,
             "audio_seconds": audio_seconds, "frames_generated": frames_generated, "stages": stage,
             "render_rtf": audio_seconds.filter(|s| *s > 0.0).map(|s| render_ms as f64 / 1000.0 / s),
@@ -1489,6 +1526,18 @@ fn engine_lines() -> Vec<String> {
         .collect()
 }
 
+/// `--models`: a header and one line per release this build can download ([`ggtts_models::listing`]), checked against
+/// the per-user cache (`GGTTS_CACHE_DIR` overrides where), tab-separated.
+fn list_models(env: &dyn Fn(&str) -> Option<String>) -> Result<Vec<String>, String> {
+    let root = match env(ggtts_models::CACHE_ENV).filter(|v| !v.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => ggtts_models::Cache::default_root()?,
+    };
+    let mut lines = vec!["name\tengine\tsize\tlicence\tcache\tdefault".to_string()];
+    lines.extend(ggtts_models::listing(&ggtts_models::Cache::new(root))?);
+    Ok(lines)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let env = |name: &str| std::env::var(name).ok();
@@ -1522,6 +1571,18 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Some("--models") => match list_models(&env) {
+            Ok(lines) => {
+                for line in lines {
+                    println!("{line}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(ggtts_instruments::runner::EXIT_RENDER_FAILED)
+            }
+        },
         Some("-h") | Some("--help") => {
             println!("{USAGE}\n\n{STREAMS}");
             println!("{MODELS_HELP}");
@@ -1624,18 +1685,24 @@ mod tests {
     }
 
     /// AC1 of #289: the flags `USAGE` names are the table's flags of every section `ggtts-render` takes (each row by
-    /// its first spelling), and every spelling of those rows is accepted. A `ggtts-book` flag is refused.
+    /// its first spelling, and a three-state boolean by its `--no-` spelling too), and every spelling of those rows is
+    /// accepted. A `ggtts-book` flag is refused.
     #[test]
     fn usage_names_every_table_flag_ggtts_render_takes_and_no_other() {
         use std::collections::BTreeSet;
         let usage: BTreeSet<&str> = USAGE
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .filter(|w| w.starts_with("--") && *w != "--version")
+            .filter(|w| w.starts_with("--") && *w != "--version" && *w != "--models")
             .collect();
+        // Each row by its first spelling, and a three-state boolean by its negative spelling too (`--no-<flag>`).
         let table: BTreeSet<&str> = options::TABLE
             .iter()
             .filter(|d| accepts(d))
-            .filter_map(|d| d.flags.first().copied())
+            .flat_map(|d| {
+                let first = d.flags.first().copied();
+                let negative = d.flags.iter().copied().find(|f| f.starts_with("--no-"));
+                first.into_iter().chain(negative)
+            })
             .collect();
         assert_eq!(usage, table, "USAGE and the table's ggtts-render flags differ");
         let sample = |d: &options::Descriptor| match d.kind {
@@ -1931,7 +1998,7 @@ mod tests {
             "--engine",
             "qwen3-tts",
             "--model",
-            "unused",
+            "unused.gguf",
             "--codec",
             "unused-codec",
             "--text",
@@ -2450,7 +2517,7 @@ mod tests {
         // The fake engine needs no model; a given one is still recorded.
         let mut a = Options::default();
         assert!(resolve_models(&mut a, "fake", log).unwrap().is_empty());
-        let mut a = opts(&["--model", "m.bin"]);
+        let mut a = opts(&["--model", "m.gguf"]);
         let files = resolve_models(&mut a, "fake", log).unwrap();
         assert_eq!(
             (files[0].role.as_str(), files[0].source),
@@ -2904,7 +2971,7 @@ mod tests {
             assert!(!seen.is_empty(), "{tag}: no request");
             assert!(seen.iter().all(|r| *r == expect), "{tag}: {seen:?}");
             for (report, schema_name) in [
-                ("timing.json", "ggtts-timing-1.schema.json"),
+                ("timing.json", "ggtts-timing-2.schema.json"),
                 ("duration.json", "ggtts-duration-1.schema.json"),
             ] {
                 let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(report)).unwrap()).unwrap();
@@ -2916,7 +2983,7 @@ mod tests {
                 assert!(errors.is_empty(), "{tag} {report}: {errors:?}");
             }
             let trace = std::fs::read_to_string(dir.join("trace.jsonl")).unwrap();
-            let v = schema("ggtts-trace-2.schema.json");
+            let v = schema("ggtts-trace-3.schema.json");
             for (i, line) in trace.lines().enumerate() {
                 let doc: serde_json::Value = serde_json::from_str(line).unwrap();
                 if i == 0 {
@@ -3132,7 +3199,7 @@ mod text_path {
     }
 
     /// #294 AC1: `--text --trace F` writes the pipeline event stream on every engine: the header, `chunk_begin`, the
-    /// engine's `step`s where it emits them, `chunk_end` and `end`, each line valid against ggtts-trace/2.
+    /// engine's `step`s where it emits them, `chunk_end` and `end`, each line valid against ggtts-trace/3.
     #[test]
     fn text_writes_the_pipeline_trace_on_every_engine() {
         let dir = std::env::temp_dir().join(format!("ggtts-render-text-trace-{}", std::process::id()));
@@ -3140,7 +3207,7 @@ mod text_path {
         std::fs::create_dir_all(&dir).unwrap();
         let schema: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-trace-2.schema.json"),
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-trace-3.schema.json"),
             )
             .unwrap(),
         )

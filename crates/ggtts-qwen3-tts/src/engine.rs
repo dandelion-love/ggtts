@@ -1,24 +1,29 @@
 //! The Qwen3-TTS engine behind the core's [`Engine`] trait: the talker and code predictor for
 //! [`generate`](Engine::generate), the codec decoder for [`decode`](Engine::decode), and the
-//! `story-v1/qwen3-tts` profile.
+//! `story-v1/qwen3-tts` profile. The two own separate state, so the engine hands them out as its halves
+//! ([`Engine::split`]): [`QwenGenerator`] and [`QwenDecoder`], which holds the
+//! codec decoder behind its interface ([`CodecDecoder`]).
 
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
+use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::capabilities::Capabilities;
-use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm};
+use ggtts_core::engine::{
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, FrameStream, Generated, Pcm,
+    Split,
+};
 use ggtts_core::hooks::{Hooks, LayerStep, Step, StopTrace, TensorHook, Wants};
 use ggtts_core::profile::Profile;
 use ggtts_core::steer::Steering;
 use ggtts_core::trace::{Event, Events, NullEvents};
 
-use crate::codec::Decoder;
+use crate::codec::{CodecDecoder, Decoder};
 use crate::cpu::Device;
-use crate::stream::IncrementalDecoder;
-use crate::talker::{language_id, Sampling, Talker};
-use crate::PROFILE;
+use crate::stream::{Context, FrameDecoder};
+use crate::talker::{language_id, FrameHook, Generation, Sampling, Talker};
 
 /// What a request is rendered with besides its text and seed. The defaults are the reference CLI's, with the
 /// model's default speaker, on CPU, untraced.
@@ -37,6 +42,12 @@ pub struct Voice {
     /// Write the stop-probability trace here, one JSON object per talker step. It is the core's
     /// [`StopTrace`] tensor hook, which asks for `p_stop` only; the rendered output is the same with or without it.
     pub trace: Option<PathBuf>,
+    /// Codes per speculative code-predictor pass (#628, `load.subtalker_speculate`): 1 is the default predictor;
+    /// above 1 installs [`SpeculativeCodePredictor`](crate::talker::SpeculativeCodePredictor) with the head drafter.
+    pub speculate: usize,
+    /// Trained drafter offsets (#685, `load.subtalker_draft_offsets`) for the head drafter; read when `speculate` is
+    /// above 1, and refused at load when they do not fit the talker.
+    pub draft_offsets: Option<PathBuf>,
 }
 
 impl Default for Voice {
@@ -48,17 +59,34 @@ impl Default for Voice {
             sampling: Sampling::default(),
             device: Device::Cpu,
             trace: None,
+            speculate: 1,
+            draft_offsets: None,
         }
     }
 }
 
+/// The engine as two halves that own separate state ([`Engine::split`]): the generator and the codec decoder.
 pub struct Qwen3Tts {
     info: EngineInfo,
+    /// The chunking profile the talker's header declares ([`crate::profile_for`]).
+    profile: Profile,
+    generator: QwenGenerator,
+    codec: QwenDecoder,
+}
+
+/// The generator half ([`ChunkGenerator`]): the talker and code predictor, with the voice every request renders with
+/// and the voice's own trace.
+pub struct QwenGenerator {
     talker: Talker,
-    decoder: Decoder,
     voice: Voice,
     language_id: i32,
     trace: Option<StopTrace<BufWriter<File>>>,
+}
+
+/// The decoder half ([`ChunkDecoder`]): the codec decoder, whole frames to 24 kHz samples.
+pub struct QwenDecoder {
+    /// The codec decoder, batch and streamed, behind its interface; today's is [`Decoder`].
+    decoder: Box<dyn CodecDecoder>,
 }
 
 impl Qwen3Tts {
@@ -107,6 +135,21 @@ impl Qwen3Tts {
         mut voice: Voice,
         instruction: Option<&str>,
     ) -> Result<Self, EngineError> {
+        // Speculative codebooks (#628): the same distribution in fewer code-predictor passes.
+        let mut talker = talker;
+        if voice.speculate > 1 {
+            let offsets = match &voice.draft_offsets {
+                Some(p) => Some(std::rc::Rc::new(talker.load_draft_offsets(p)?)),
+                None => None,
+            };
+            talker.set_code_predictor(Box::new(crate::talker::SpeculativeCodePredictor::new(
+                voice.speculate,
+                Box::new(crate::talker::HeadDrafter {
+                    offsets,
+                    ..Default::default()
+                }),
+            )));
+        }
         // A checkpoint that takes no instruction refuses one here, in the words every front end shows.
         capabilities_of(&talker)
             .check_instruction(instruction)
@@ -127,6 +170,7 @@ impl Qwen3Tts {
             None => None,
         };
         Ok(Self {
+            profile: crate::profile_for(talker.model_size()),
             info: EngineInfo {
                 family: "qwen3-tts".into(),
                 backend: if voice.device.is_cuda() {
@@ -139,11 +183,15 @@ impl Qwen3Tts {
                 // recorded with the reference on CUDA pass both identity checks.
                 parity: if voice.device.is_cuda() { "unmeasured" } else { "exact" }.into(),
             },
-            talker,
-            decoder: Decoder::load_on(codec, threads, voice.device)?,
-            voice,
-            language_id,
-            trace,
+            codec: QwenDecoder {
+                decoder: Box::new(Decoder::load_on(codec, threads, voice.device)?),
+            },
+            generator: QwenGenerator {
+                talker,
+                voice,
+                language_id,
+                trace,
+            },
         })
     }
 }
@@ -213,34 +261,35 @@ fn own_trace_error(own: &Option<StopTrace<BufWriter<File>>>) -> Result<(), Engin
 impl Qwen3Tts {
     /// The checkpoint type: `base`, `custom_voice` or `voice_design`.
     pub fn model_type(&self) -> &str {
-        self.talker.model_type()
+        self.generator.talker.model_type()
     }
 
     /// Whether the checkpoint takes a style instruction ([`ChunkRequest::instruction`]): custom_voice at 1.7B and
     /// voice_design. A request with an instruction on any other checkpoint is refused.
     pub fn supports_instruction(&self) -> bool {
-        self.talker.supports_instruction()
+        self.generator.talker.supports_instruction()
     }
 
     /// `Ok` for no instruction or a checkpoint that takes one; the error [`generate`](Engine::generate) would
     /// return otherwise, without rendering anything.
     pub fn check_instruction(&self, instruction: Option<&str>) -> Result<(), EngineError> {
-        self.talker.check_instruction(instruction)
+        self.generator.talker.check_instruction(instruction)
     }
 
     /// `Ok` for steering this talker can take ([`ChunkRequest::steer`]): every layer in range and every vector of
     /// the talker's hidden size. The error [`generate`](Engine::generate) would return otherwise, without rendering
     /// anything.
     pub fn check_steer(&self, steer: &Steering) -> Result<(), EngineError> {
-        self.talker.check_steer(steer)
+        self.generator.talker.check_steer(steer)
     }
 
     /// The talker, for checks that drive it directly ([`Talker::prefill_hidden`]).
     pub fn talker_mut(&mut self) -> &mut Talker {
-        &mut self.talker
+        &mut self.generator.talker
     }
 
-    /// Render one request with frame-level streaming: the talker hands each frame to an [`IncrementalDecoder`]
+    /// Render one request with frame-level streaming: the talker hands each frame to the decoder's frame decoder ([`CodecDecoder::stream`]; today's is
+    /// [`IncrementalDecoder`](crate::stream::IncrementalDecoder))
     /// as it is generated, and `sink` gets each batch of ready samples with the number of frames generated so far.
     /// `every` and `hold` are the decoder's (see [`crate::stream`]): at `hold = 32` the concatenated samples were
     /// measured bit-identical to [`decode`](Engine::decode) of the same codes on CPU. Returns the codes, as
@@ -252,17 +301,16 @@ impl Qwen3Tts {
         hold: usize,
         sink: &mut dyn FnMut(&[f32], usize),
     ) -> Result<Generated, EngineError> {
-        let Self {
+        let QwenGenerator {
             talker,
-            decoder,
             voice,
             language_id,
             trace,
-            ..
-        } = self;
+        } = &mut self.generator;
+        let decoder = &mut self.codec.decoder;
         let mut hooks = Hooks::new();
         let wants = wants_of(&hooks, trace.is_some());
-        let mut inc = IncrementalDecoder::new(decoder, every, hold);
+        let mut inc = decoder.stream(every, hold);
         let mut failed: Option<EngineError> = None;
         let mut frames = 0usize;
         let mut hook = |codes: &[i32]| {
@@ -314,16 +362,18 @@ impl Qwen3Tts {
 impl Qwen3Tts {
     /// The speaker every request renders with: the one the voice named, or the model's default resolved at load.
     pub fn speaker(&self) -> &str {
-        &self.voice.speaker
+        &self.generator.voice.speaker
     }
 }
 
+/// The engine is its halves: every generate method is the generator's and `decode` is the codec's, so a render through
+/// [`Engine`] and one through [`Engine::split`] run the same code.
 impl Engine for Qwen3Tts {
     fn capabilities(&self) -> Capabilities {
-        capabilities_of(&self.talker)
+        capabilities_of(&self.generator.talker)
     }
     fn speakers(&self) -> Vec<String> {
-        self.talker.speaker_names()
+        self.generator.talker.speaker_names()
     }
     fn info(&self) -> &EngineInfo {
         &self.info
@@ -338,7 +388,67 @@ impl Engine for Qwen3Tts {
     }
 
     fn profile(&self) -> &Profile {
-        &PROFILE
+        &self.profile
+    }
+
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        self.generator.generate(req)
+    }
+
+    fn generate_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        self.generator.generate_traced(req, events)
+    }
+
+    fn generate_hooked(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+    ) -> Result<Generated, EngineError> {
+        self.generator.generate_hooked(req, events, hooks)
+    }
+
+    fn supports_cancellation(&self) -> bool {
+        self.generator.supports_cancellation()
+    }
+
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &ggtts_core::cancel::CancelSignal,
+    ) -> Result<ggtts_core::cancel::CancelOutcome<Generated>, EngineError> {
+        self.generator.generate_cancellable(req, signal)
+    }
+
+    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        self.codec.decode(codes)
+    }
+
+    fn split(&mut self) -> Option<Split<'_>> {
+        Some(Split {
+            generator: &mut self.generator,
+            decoder: &mut self.codec,
+        })
+    }
+}
+
+impl ChunkGenerator for QwenGenerator {
+    fn family(&self) -> &str {
+        "qwen3-tts"
+    }
+
+    /// The talker's component timers ([`crate::timers`]), as the core reports them; `None` in an `untimed` build.
+    fn take_component_times(&mut self) -> Option<ggtts_core::components::ComponentTimings> {
+        self.talker
+            .take_component_times()
+            .map(|t| ggtts_core::components::ComponentTimings {
+                talker_prefill_ns: Some(t.talker_prefill_ns),
+                talker_step_ns: Some(t.talker_step_ns),
+                talker_steps: Some(t.talker_steps),
+                code_predictor_ns: Some(t.code_predictor_ns),
+                code_predictor_calls: Some(t.code_predictor_calls),
+                code_predictor_prefill_ns: t.code_predictor_prefill_ns,
+            })
     }
 
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
@@ -355,6 +465,90 @@ impl Engine for Qwen3Tts {
         events: &mut dyn Events,
         hooks: &mut Hooks,
     ) -> Result<Generated, EngineError> {
+        match self.generate_with(req, events, hooks, None, None)? {
+            CancelOutcome::Completed(g) => Ok(g),
+            _ => unreachable!("generation without a cancel signal cannot stop or be unsupported"),
+        }
+    }
+
+    fn generate_framed(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(&[u16]),
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        // As generate_cancellable: the voice's own trace cannot be stopped part way.
+        if cancel.is_some() && self.trace.is_some() {
+            return Ok(CancelOutcome::Unsupported);
+        }
+        let mut frame = Vec::with_capacity(16);
+        let mut hook = |codes: &[i32]| {
+            frame.clear();
+            // A code the codec cannot take is refused when the generation's codes are read back, below.
+            frame.extend(codes.iter().map(|&c| u16::try_from(c).unwrap_or(u16::MAX)));
+            on_frame(&frame);
+        };
+        self.generate_with(req, events, hooks, Some(&mut hook), cancel)
+    }
+
+    fn supports_cancellation(&self) -> bool {
+        self.trace.is_none()
+    }
+
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &ggtts_core::cancel::CancelSignal,
+    ) -> Result<ggtts_core::cancel::CancelOutcome<Generated>, EngineError> {
+        use ggtts_core::cancel::CancelOutcome;
+        if self.trace.is_some() {
+            return Ok(CancelOutcome::Unsupported);
+        }
+        match self.talker.generate_cancellable(
+            req.text,
+            req.instruction(),
+            &self.voice.speaker,
+            self.language_id,
+            req.seed,
+            self.voice.max_frames,
+            self.voice.sampling,
+            req.steer,
+            signal,
+        )? {
+            CancelOutcome::Stopped => Ok(CancelOutcome::Stopped),
+            CancelOutcome::Unsupported => Ok(CancelOutcome::Unsupported),
+            CancelOutcome::Completed(g) => Ok(CancelOutcome::Completed(generated_of(g)?)),
+        }
+    }
+}
+
+/// The talker's generation as the core's: frame-major `u16` codes, 16 codebooks.
+fn generated_of(g: Generation) -> Result<Generated, EngineError> {
+    let frames = g
+        .codes
+        .iter()
+        .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Generated {
+        codes: Codes { codebooks: 16, frames },
+        stop: g.stop,
+    })
+}
+
+impl QwenGenerator {
+    /// The body of [`generate_hooked`](ChunkGenerator::generate_hooked) and
+    /// [`generate_framed`](ChunkGenerator::generate_framed): the trace's step events, the hooks' steps and layers,
+    /// and, when given, each frame to `on_frame` and `cancel` polled.
+    fn generate_with(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+        on_frame: Option<&mut FrameHook<'_>>,
+        cancel: Option<&CancelSignal>,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
         let tracing = events.level() > 0;
         let wants = wants_of(hooks, self.trace.is_some() || tracing);
         let layers = hooks.layers();
@@ -392,7 +586,7 @@ impl Engine for Qwen3Tts {
             hooks.borrow_mut().layer(&step);
         };
         let layer_callback = (!layers.is_empty()).then_some(&mut on_layer as &mut _);
-        let g = self.talker.generate_steered_with_layers(
+        let outcome = self.talker.generate_steered_inner(
             req.text,
             req.instruction(),
             &self.voice.speaker,
@@ -404,60 +598,19 @@ impl Engine for Qwen3Tts {
             &layers,
             layer_callback,
             wants.any().then_some((wants, &mut on_step as &mut _)),
-            None,
+            on_frame,
+            cancel,
         )?;
         own_trace_error(&self.trace)?;
-        let frames = g
-            .codes
-            .iter()
-            .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Generated {
-            codes: Codes { codebooks: 16, frames },
-            stop: g.stop,
+        Ok(match outcome {
+            CancelOutcome::Completed(g) => CancelOutcome::Completed(generated_of(g)?),
+            CancelOutcome::Stopped => CancelOutcome::Stopped,
+            CancelOutcome::Unsupported => CancelOutcome::Unsupported,
         })
     }
+}
 
-    fn supports_cancellation(&self) -> bool {
-        self.trace.is_none()
-    }
-
-    fn generate_cancellable(
-        &mut self,
-        req: &ChunkRequest<'_>,
-        signal: &ggtts_core::cancel::CancelSignal,
-    ) -> Result<ggtts_core::cancel::CancelOutcome<Generated>, EngineError> {
-        use ggtts_core::cancel::CancelOutcome;
-        if self.trace.is_some() {
-            return Ok(CancelOutcome::Unsupported);
-        }
-        match self.talker.generate_cancellable(
-            req.text,
-            req.instruction(),
-            &self.voice.speaker,
-            self.language_id,
-            req.seed,
-            self.voice.max_frames,
-            self.voice.sampling,
-            req.steer,
-            signal,
-        )? {
-            CancelOutcome::Stopped => Ok(CancelOutcome::Stopped),
-            CancelOutcome::Unsupported => Ok(CancelOutcome::Unsupported),
-            CancelOutcome::Completed(g) => {
-                let frames = g
-                    .codes
-                    .iter()
-                    .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(CancelOutcome::Completed(Generated {
-                    codes: Codes { codebooks: 16, frames },
-                    stop: g.stop,
-                }))
-            }
-        }
-    }
-
+impl ChunkDecoder for QwenDecoder {
     fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
         if codes.codebooks != 16 {
             return Err(EngineError(format!(
@@ -468,11 +621,50 @@ impl Engine for Qwen3Tts {
         if codes.frames.is_empty() {
             return Ok(Pcm {
                 samples: Vec::new(),
-                sample_rate: self.decoder.config.sample_rate as u32,
+                sample_rate: self.decoder.config().sample_rate as u32,
             });
         }
         let c: Vec<i32> = codes.frames.iter().map(|&x| i32::from(x)).collect();
         self.decoder.decode(&c)
+    }
+
+    /// The carried-state frame decoder ([`Context::Carried`], #597) in blocks of
+    /// [`DEFAULT_EVERY`](crate::stream::DEFAULT_EVERY) frames (about a second), for `render.stream_unit` `frame`.
+    fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+        let sample_rate = self.decoder.config().sample_rate as u32;
+        let inner = self.decoder.stream_in(
+            crate::stream::DEFAULT_EVERY,
+            crate::stream::DEFAULT_HOLD,
+            Context::Carried,
+        )?;
+        Ok(Box::new(CarriedFrames {
+            inner,
+            sample_rate,
+            frame: Vec::with_capacity(16),
+        }))
+    }
+}
+
+/// [`QwenDecoder::frame_stream`]'s stream: the codec's frame decoder, taking the core's `u16` codes.
+struct CarriedFrames<'d> {
+    inner: Box<dyn FrameDecoder + 'd>,
+    sample_rate: u32,
+    frame: Vec<i32>,
+}
+
+impl FrameStream for CarriedFrames<'_> {
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn push(&mut self, frame: &[u16]) -> Result<Vec<f32>, EngineError> {
+        self.frame.clear();
+        self.frame.extend(frame.iter().map(|&c| i32::from(c)));
+        Ok(self.inner.push(&self.frame)?.unwrap_or_default())
+    }
+
+    fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+        self.inner.finish()
     }
 }
 

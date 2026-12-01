@@ -73,6 +73,11 @@ EXPORT int64_t ma_stream_session_buffering(uint64_t id);
 // silence, pre-first-push startup and post-end drain are excluded. A callback
 // racing first push or end-input may be counted on either side of the boundary. This is not a hardware underrun.
 EXPORT int64_t ma_stream_session_buffer_diagnostics(uint64_t id);
+// Coherent 5-u32 snapshot: observed gate entries/releases, gated silence frames,
+// ungated missing frames, then saturation bits for those four fields. Counts
+// exclude pre-first-push and post-end frames. -2 means retry later, -1 invalid.
+// Callback boundaries race with first push and end. Not hardware presentation.
+EXPORT int64_t ma_stream_session_buffer_diagnostics_v2(uint64_t id, uint32_t* out, uint64_t length);
 EXPORT int64_t ma_stream_session_pause(uint64_t id);
 EXPORT int64_t ma_stream_session_resume(uint64_t id);
 EXPORT int64_t ma_stream_session_stop(uint64_t id);

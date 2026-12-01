@@ -1,3 +1,4 @@
+#include "ggtts_buffer_counters.h"
 #define MA_NO_DECODING
 #define MA_NO_ENCODING
 #define MINIAUDIO_IMPLEMENTATION
@@ -98,6 +99,7 @@ static std::atomic<bool> prebuffer_force_progress{false};
 // bits 0..7 observed gate entries, 8..15 releases, 16..31 active shortfall callbacks.
 static_assert(ATOMIC_INT_LOCK_FREE == 2, "callback diagnostics require lock-free 32-bit atomics");
 static std::atomic<uint32_t> prebuffer_diagnostics{0};
+static GgttsBufferCounters prebuffer_frame_counters;
 static bool prebuffer_diagnostics_enabled = false;
 static bool prebuffer_callback_waiting = false;  // callback-only; reset before device start
 static uint32_t increment_field(uint32_t value, unsigned shift, uint32_t maximum) {
@@ -209,9 +211,14 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
             prebuffer_callback_waiting = gate;
         }
     }
+    const bool active = prebuffer_diagnostics_enabled &&
+        prebuffer_first_push.load(std::memory_order_acquire) &&
+        !prebuffer_ended.load(std::memory_order_acquire);
     if (gate) {
-        if (prebuffer_diagnostics_enabled)
+        if (prebuffer_diagnostics_enabled) {
+            prebuffer_frame_counters.record(true, frame_count, 0, active);
             prebuffer_diagnostics.store(diagnostic, std::memory_order_release);
+        }
         memset(out, 0, frame_count * _ctx->channels * sizeof(float));
         return;
     }
@@ -240,8 +247,10 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
         _ctx->is_exhaust = true;
         _ctx->exhaust_count++;
     }
-    if (prebuffer_diagnostics_enabled)
+    if (prebuffer_diagnostics_enabled) {
+        prebuffer_frame_counters.record(false, frame_count, read_frames, active);
         prebuffer_diagnostics.store(diagnostic, std::memory_order_release);
+    }
 }
 
 static int64_t push_locked(float* buf, int64_t length) {
@@ -400,6 +409,7 @@ static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, in
     prebuffer_first_push.store(false, std::memory_order_release);
     prebuffer_force_progress.store(false, std::memory_order_release);
     prebuffer_diagnostics.store(0, std::memory_order_release);
+    prebuffer_frame_counters.reset();
     prebuffer_callback_waiting = false;
     prebuffer_waiting.store(prebuffer_frames > 0, std::memory_order_release);
 
@@ -472,6 +482,12 @@ int64_t ma_stream_session_buffering(uint64_t id) {
 }
 int64_t ma_stream_session_buffer_diagnostics(uint64_t id) {
     return lifecycle.observeSession(id, [&] { return static_cast<int64_t>(prebuffer_diagnostics.load(std::memory_order_acquire)); });
+}
+int64_t ma_stream_session_buffer_diagnostics_v2(uint64_t id, uint32_t* out, uint64_t length) {
+    if (!out || length < GgttsBufferCounters::kFields) return -7;
+    return lifecycle.observeSession(id, [&] {
+        return prebuffer_frame_counters.snapshot(out) ? int64_t(0) : int64_t(-2);
+    });
 }
 int64_t ma_stream_session_pause(uint64_t id) { return lifecycle.invokeSession(id, [&] { return control.pause() ? 0 : -1; }); }
 int64_t ma_stream_session_resume(uint64_t id) { return lifecycle.invokeSession(id, [&] { return control.resume() ? 0 : -1; }); }

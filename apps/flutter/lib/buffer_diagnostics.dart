@@ -1,23 +1,37 @@
-/// Coherent callback-observed software counters packed by the native session.
-/// Maximal fields are saturated (at least that many). These are not audible underruns.
+/// Coherent callback-observed software totals. Durations are derived from
+/// frames, not hardware presentation; saturation bits mean at least the value.
 class BufferDiagnostics {
   const BufferDiagnostics(
-    this.gateEntries,
-    this.gateReleases,
-    this.shortfallCallbacks,
+    this.entries,
+    this.releases,
+    this.gatedFrames,
+    this.missingFrames,
+    this.flags,
   );
-  factory BufferDiagnostics.fromPacked(int value) {
-    if (value < 0 || value > 0xffffffff)
-      throw ArgumentError.value(value, 'value');
-    return BufferDiagnostics(
-      value & 0xff,
-      (value >> 8) & 0xff,
-      (value >> 16) & 0xffff,
-    );
+  static BufferDiagnostics? tryParse(Object? value) {
+    if (value is! List ||
+        value.length != 5 ||
+        value.any((v) => v is! int || v < 0 || v > 0xffffffff))
+      return null;
+    final v = value.cast<int>();
+    if (v[4] > 15) return null;
+    return BufferDiagnostics(v[0], v[1], v[2], v[3], v[4]);
   }
-  final int gateEntries, gateReleases, shortfallCallbacks;
-  String _count(int value, int max) =>
-      value == max ? 'at least $max' : '$value';
+
+  final int entries, releases, gatedFrames, missingFrames, flags;
+  String _count(int value, int bit) =>
+      flags & (1 << bit) != 0 ? 'at least $value' : '$value';
   String get label =>
-      'Software callback observations: ${_count(gateEntries, 255)} gate entries, ${_count(gateReleases, 255)} gate releases, ${_count(shortfallCallbacks, 65535)} active shortfall callbacks. Not audible underruns.';
+      'Software callbacks: ${_count(entries, 0)} gate entries, ${_count(releases, 1)} releases, ${_count(gatedFrames, 2)} gated-silence frames, ${_count(missingFrames, 3)} missing frames. Not hardware or audible underruns.';
+  @override
+  bool operator ==(Object other) =>
+      other is BufferDiagnostics &&
+      entries == other.entries &&
+      releases == other.releases &&
+      gatedFrames == other.gatedFrames &&
+      missingFrames == other.missingFrames &&
+      flags == other.flags;
+  @override
+  int get hashCode =>
+      Object.hash(entries, releases, gatedFrames, missingFrames, flags);
 }

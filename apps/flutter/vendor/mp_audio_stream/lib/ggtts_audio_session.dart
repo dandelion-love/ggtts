@@ -12,6 +12,8 @@ typedef _InitD = int Function(int, int, int, int, int, int);
 typedef _BufferedInitC = Int64 Function(
     Uint64, Int64, Int64, Int64, Int64, Int64, Int64);
 typedef _BufferedInitD = int Function(int, int, int, int, int, int, int);
+typedef _DiagnosticsC = Int64 Function(Uint64, Pointer<Uint32>, Uint64);
+typedef _DiagnosticsD = int Function(int, Pointer<Uint32>, int);
 typedef _PushC = Int64 Function(Uint64, Pointer<Float>, Int64);
 typedef _PushD = int Function(int, Pointer<Float>, int);
 
@@ -33,13 +35,21 @@ class AudioSession {
         _initBuffered = _optionalBufferedInit(lib),
         _endInput = _optionalOp(lib, 'ma_stream_session_end_input'),
         _buffering = _optionalOp(lib, 'ma_stream_session_buffering'),
-        _bufferDiagnostics =
-            _optionalOp(lib, 'ma_stream_session_buffer_diagnostics');
+        _bufferDiagnostics = _optionalDiagnostics(lib);
 
   static _BufferedInitD? _optionalBufferedInit(DynamicLibrary lib) {
     try {
       return lib.lookupFunction<_BufferedInitC, _BufferedInitD>(
           'ma_stream_session_init_buffered');
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  static _DiagnosticsD? _optionalDiagnostics(DynamicLibrary lib) {
+    try {
+      return lib.lookupFunction<_DiagnosticsC, _DiagnosticsD>(
+          'ma_stream_session_buffer_diagnostics_v2');
     } on ArgumentError {
       return null;
     }
@@ -78,7 +88,8 @@ class AudioSession {
   final _OpD _pause, _resume, _stop, _release, _empty, _state, _queued;
   final _PushD _push;
   final _BufferedInitD? _initBuffered;
-  final _OpD? _endInput, _buffering, _bufferDiagnostics;
+  final _OpD? _endInput, _buffering;
+  final _DiagnosticsD? _bufferDiagnostics;
 
   /// All three symbols are required; unsupported libraries never silently fall back.
   bool get supportsBufferedStart =>
@@ -132,7 +143,17 @@ class AudioSession {
 
   /// Packed callback-observed software counters; null means unsupported.
   bool get supportsBufferDiagnostics => _bufferDiagnostics != null;
-  int? bufferDiagnostics() => _bufferDiagnostics?.call(id);
+  List<int>? bufferDiagnostics() {
+    final read = _bufferDiagnostics;
+    if (read == null) return null;
+    final values = calloc<Uint32>(5);
+    try {
+      if (read(id, values, 5) != 0) return null;
+      return List<int>.generate(5, (index) => values[index], growable: false);
+    } finally {
+      calloc.free(values);
+    }
+  }
 
   int pause() => _pause(id);
   int resume() => _resume(id);

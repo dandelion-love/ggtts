@@ -54,10 +54,10 @@ class FakeAudio implements ReadPlayback, BufferedReadPlayback {
   @override
   bool get supportsBufferDiagnostics => supported;
   @override
-  int? bufferDiagnostics() {
+  List<int>? bufferDiagnostics() {
     calls.add('snapshot');
     if (failSnapshot) throw StateError('snapshot failed');
-    return 0x00030201;
+    return [1, 2, 3, 4, 0];
   }
 
   @override
@@ -200,7 +200,12 @@ void main() {
       'release',
     ]);
     expect(
-      messages.any((e) => e is Map && e['finalBufferCounters'] == 0x00030201),
+      messages.any(
+        (e) =>
+            e is Map &&
+            e['finalBufferCounters'] is List &&
+            (e['finalBufferCounters'] as List).join(',') == '1,2,3,4,0',
+      ),
       isTrue,
     );
   });

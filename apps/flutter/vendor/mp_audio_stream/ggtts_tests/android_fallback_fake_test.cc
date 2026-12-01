@@ -1,3 +1,4 @@
+#include "../src/ggtts_buffer_counters.h"
 // Test production session wrappers using fake device/context calls and real ring/control.
 // The only compiled miniaudio backend is null; fake calls never open any device.
 #include "../src/mp_audio_stream.h"
@@ -187,10 +188,17 @@ int main(int argc, char**) {
     assert(ma_stream_session_end_input(measured) == 0);
     data_callback(nullptr, measuredOut, nullptr, 2); // post-end short tail is excluded
     assert(ma_stream_session_buffer_diagnostics(measured) == (2 + (2 << 8) + (1 << 16)));
+    uint32_t framesSnapshot[5] = {};
+    assert(ma_stream_session_buffer_diagnostics_v2(measured, framesSnapshot, 5) == 0);
+    assert(framesSnapshot[0] == 2 && framesSnapshot[1] == 2);
+    assert(framesSnapshot[2] == 2 && framesSnapshot[3] == 2 && framesSnapshot[4] == 0);
+    assert(ma_stream_session_buffer_diagnostics_v2(measured, framesSnapshot, 4) == -7);
     assert(ma_stream_session_stop(measured) == 0);
+    assert(ma_stream_session_buffer_diagnostics_v2(measured, framesSnapshot, 5) == 0);
     assert(ma_stream_session_buffer_diagnostics(measured) == (2 + (2 << 8) + (1 << 16)));
     assert(ma_stream_session_uninit(measured) == 0);
     assert(ma_stream_session_buffer_diagnostics(measured) == -1);
+    assert(ma_stream_session_buffer_diagnostics_v2(measured, framesSnapshot, 5) == -1);
 
     // Observe while a callback writer crosses and saturates gate counts.
     const auto saturating = ma_stream_session_new();
@@ -233,6 +241,38 @@ int main(int argc, char**) {
     assert(ma_stream_session_buffer_diagnostics(baseline) == (int64_t(65535) << 16));
     assert(ma_stream_session_stop(baseline) == 0);
     assert(ma_stream_session_uninit(baseline) == 0);
+
+    // Saturation flags are explicit and snapshots remain coherent under a
+    // single callback writer racing an independent observer.
+    GgttsBufferCounters counters;
+    counters.reset();
+    counters.record(true, UINT32_MAX, 0, true);
+    counters.record(false, UINT32_MAX, 0, true);
+    uint32_t saturation[5] = {};
+    assert(counters.snapshot(saturation));
+    assert(saturation[0] == 1 && saturation[1] == 1);
+    assert(saturation[2] == UINT32_MAX && saturation[3] == UINT32_MAX);
+    assert((saturation[4] & 12u) == 12u);
+    counters.reset();
+    std::atomic<bool> counterDone{false};
+    std::atomic<bool> counterCoherent{true};
+    std::thread counterReader([&] {
+        while (!counterDone.load()) {
+            uint32_t snap[5];
+            if (counters.snapshot(snap) &&
+                (snap[1] > snap[0] || snap[0] - snap[1] > 1)) counterCoherent = false;
+        }
+    });
+    for (int i = 0; i < 10000; ++i) {
+        counters.record(true, 3, 0, true);
+        counters.record(false, 2, 1, true);
+    }
+    counterDone = true;
+    counterReader.join();
+    assert(counterCoherent.load());
+    assert(counters.snapshot(saturation));
+    assert(saturation[0] == 10000 && saturation[1] == 10000);
+    assert(saturation[2] == 30000 && saturation[3] == 10000);
 
     // A short stream releases its buffered frames on end-of-input, including
     // when user pause remains in effect until an explicit Resume.

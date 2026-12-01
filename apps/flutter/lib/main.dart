@@ -393,6 +393,7 @@ Future<void> renderWithSession(
             port.send({
               'finalBufferCounters': (audio as BufferedReadPlayback)
                   .bufferDiagnostics(),
+              'bufferRate': sampleRate,
             });
           } catch (_) {
             // Observation must never prevent audio release.
@@ -750,7 +751,9 @@ class _ReadPageState extends State<ReadPage> {
   AudioPlayer? _diagnosticPlayer;
   SavedRead? _diagnosticSaved;
   final List<String> _diagnosticTimings = [];
-  int? _bufferSnapshot;
+  BufferDiagnostics? _bufferSnapshot;
+  bool _bufferSnapshotUnavailable = false;
+  int? _bufferRate;
   int _bufferSnapshotSequence = 0;
   ImportedBook? _importedBook;
   Stopwatch? _readClock;
@@ -1308,6 +1311,8 @@ class _ReadPageState extends State<ReadPage> {
       return;
     }
     _bufferSnapshot = null;
+    _bufferSnapshotUnavailable = false;
+    _bufferRate = null;
     _bufferSnapshotSequence = 0;
     final queueReadId = ++_queueReadId;
     _queue.begin(queueReadId);
@@ -1440,36 +1445,50 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['readId'] != null) {
-            final value = message['bufferCounters'];
+            final value = BufferDiagnostics.tryParse(message['bufferCounters']);
             final sequence = message['sequence'];
             if (mounted &&
                 _queueReadId == queueReadId &&
                 message['readId'] == queueReadId &&
                 sequence is int &&
                 sequence > _bufferSnapshotSequence &&
-                value is int &&
-                value >= 0 &&
-                value <= 0xffffffff &&
+                value != null &&
                 !_gate.terminal &&
                 !_gate.stopRequested) {
               _bufferSnapshotSequence = sequence;
               if (_bufferSnapshot != value) {
-                setState(() => _bufferSnapshot = value);
-                debugPrint('ggtts-buffer seq=$sequence packed=$value');
+                final rate = message['rate'];
+                setState(() {
+                  _bufferSnapshot = value;
+                  _bufferSnapshotUnavailable = false;
+                  if (rate is int && rate > 0) _bufferRate = rate;
+                });
+                debugPrint(
+                  'ggtts-buffer seq=$sequence rate=$_bufferRate entries=${value.entries} releases=${value.releases} gatedFrames=${value.gatedFrames} missingFrames=${value.missingFrames} flags=${value.flags}',
+                );
               }
             }
             _queue.receive(message);
             continue;
           }
           if (message.containsKey('finalBufferCounters')) {
-            final value = message['finalBufferCounters'];
-            if (mounted &&
-                _queueReadId == queueReadId &&
-                value is int &&
-                value >= 0 &&
-                value <= 0xffffffff) {
-              setState(() => _bufferSnapshot = value);
-              debugPrint('ggtts-buffer final packed=$value');
+            final value = BufferDiagnostics.tryParse(
+              message['finalBufferCounters'],
+            );
+            if (mounted && _queueReadId == queueReadId) {
+              final rate = message['bufferRate'];
+              setState(() {
+                _bufferSnapshot = value;
+                _bufferSnapshotUnavailable = value == null;
+                if (rate is int && rate > 0) _bufferRate = rate;
+              });
+              if (value == null) {
+                debugPrint('ggtts-buffer final unavailable');
+              } else {
+                debugPrint(
+                  'ggtts-buffer final rate=$_bufferRate entries=${value.entries} releases=${value.releases} gatedFrames=${value.gatedFrames} missingFrames=${value.missingFrames} flags=${value.flags}',
+                );
+              }
             }
             continue;
           }
@@ -2082,7 +2101,11 @@ class _ReadPageState extends State<ReadPage> {
                     : const SizedBox.shrink(),
               ),
               if (_bufferSnapshot != null)
-                Text(BufferDiagnostics.fromPacked(_bufferSnapshot!).label),
+                Text(
+                  '${_bufferSnapshot!.label}${_bufferRate == null ? '' : ' Sample rate: $_bufferRate Hz.'}',
+                ),
+              if (_bufferSnapshotUnavailable)
+                const Text('Final software callback counters unavailable.'),
               if (_readTimingText() != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),

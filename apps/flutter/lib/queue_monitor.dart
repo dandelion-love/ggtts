@@ -67,7 +67,7 @@ class QueuePoller {
   }
 }
 
-int? readBufferDiagnosticsSafely(int? Function() read) {
+List<int>? readBufferDiagnosticsSafely(List<int>? Function() read) {
   try {
     return read();
   } catch (_) {

@@ -49,7 +49,7 @@ abstract interface class ReadPlayback {
 abstract interface class BufferedReadPlayback {
   bool get supportsBufferedStart;
   bool get supportsBufferDiagnostics;
-  int? bufferDiagnostics();
+  List<int>? bufferDiagnostics();
   int initBuffered({required int sampleRate, required int prebufferMs});
   int endInput();
 }
@@ -139,7 +139,7 @@ class PlaybackSession implements ReadPlayback, BufferedReadPlayback {
 
   /// Packed atomic software callback counters; null for unsupported output.
   @override
-  int? bufferDiagnostics() => _native?.bufferDiagnostics();
+  List<int>? bufferDiagnostics() => _native?.bufferDiagnostics();
 
   int pause() => _native?.pause() ?? _callInt('pause', '(J)I', [id]);
   int resume() => _native?.resume() ?? _callInt('resume', '(J)I', [id]);

@@ -105,6 +105,53 @@ void main() {
     },
   );
 
+  test(
+    'permission-denied paths cannot replace saved settings',
+    () async {
+      final valid = <String, Object?>{
+        'load': {'threads': 2},
+        'render': {'seed': 42},
+      };
+      await store.save(valid);
+      final savedBytes = await store.file.readAsBytes();
+      for (final key in ['model', 'codec', 'voice']) {
+        final file = File('${directory.path}/denied-$key.gguf');
+        await file.writeAsString('fixture');
+        final denied = await Process.run('chmod', ['000', file.path]);
+        expect(denied.exitCode, 0, reason: 'Could not remove read access');
+        try {
+          await expectLater(
+            file.readAsBytes(),
+            throwsA(
+              isA<FileSystemException>().having(
+                (error) => error.osError?.errorCode,
+                'OS error',
+                13, // EACCES: the file exists but access is denied.
+              ),
+            ),
+          );
+          await expectLater(
+            store.save({
+              'load': {key: file.path, 'threads': 3},
+            }),
+            throwsFormatException,
+          );
+          expect(await store.file.readAsBytes(), savedBytes);
+          expect(await store.load(), valid);
+        } finally {
+          final restored = await Process.run('chmod', ['600', file.path]);
+          expect(restored.exitCode, 0, reason: 'Could not restore file access');
+        }
+      }
+    },
+    skip:
+        !Platform.isLinux ||
+            (Platform.isLinux &&
+                Process.runSync('id', ['-u']).stdout.toString().trim() == '0')
+        ? 'Requires a non-root Linux user for real permission denial'
+        : false,
+  );
+
   test('a released model name is saved for the engine to resolve', () async {
     // The engine downloads a known name and refuses an unknown one, listing
     // the known names; the settings check holds only file paths to a file.

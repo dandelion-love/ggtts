@@ -5,8 +5,8 @@ import 'dart:isolate';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
-import 'package:ggtts_app/queue_controller_trial.dart';
-import 'package:ggtts_app/queue_shutdown_trial.dart';
+import 'package:ggtts_app/queue_controller.dart';
+import 'package:ggtts_app/queue_shutdown.dart';
 import 'package:ggtts_app/queue_status.dart';
 
 void _stuckMonitor(SendPort ready) {
@@ -150,7 +150,7 @@ void main() {
     );
     await ready.first.timeout(const Duration(seconds: 2));
     ready.close();
-    final result = await stopQueueMonitorTrial(
+    final result = await terminateQueueMonitor(
       monitor,
       exited,
       timeout: const Duration(milliseconds: 100),

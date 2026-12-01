@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'queue_observation.dart';
 import 'queue_status.dart';
 
-/// Trial-only integration controller; owns no native output resources.
+/// Reader queue controller; owns no native output resources.
 class QueueController extends ChangeNotifier {
   QueueController({int Function()? nowUs})
     : _nowUs = nowUs ?? (() => Timeline.now);

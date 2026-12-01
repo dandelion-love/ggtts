@@ -27,7 +27,7 @@ Future<bool> awaitQueueMonitorTermination({
 }
 
 /// Stop the monitor before allowing its owner to release the shared session.
-Future<bool> stopQueueMonitorTrial(
+Future<bool> terminateQueueMonitor(
   Isolate monitor,
   ReceivePort exited, {
   Duration timeout = const Duration(seconds: 3),

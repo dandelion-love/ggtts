@@ -11,10 +11,10 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
 import 'playback_session.dart';
-import 'queue_controller_trial.dart';
+import 'queue_controller.dart';
 import 'queue_monitor.dart';
 import 'queue_status.dart';
-import 'queue_shutdown_trial.dart';
+import 'queue_shutdown.dart';
 import 'diagnostics_server.dart';
 
 import 'package:path_provider/path_provider.dart';
@@ -1331,7 +1331,7 @@ class _ReadPageState extends State<ReadPage> {
           exited?.close();
           return true;
         }
-        return stopQueueMonitorTrial(
+        return terminateQueueMonitor(
           monitor,
           exited,
           onUnsafe: ResidentWorkerClient.fenceUnsafeMonitor,

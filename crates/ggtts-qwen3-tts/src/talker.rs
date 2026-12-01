@@ -1042,6 +1042,11 @@ impl Talker {
         std::mem::replace(&mut self.step, step)
     }
 
+    /// The code predictor's hidden width: what a drafter offset applies to (#685).
+    pub fn cp_hidden_size(&self) -> usize {
+        self.model.config.cp_hidden_size as usize
+    }
+
     /// Trained drafter offsets for this talker's code predictor (#685), checked against its hidden width.
     pub fn load_draft_offsets(&self, path: &Path) -> Result<DraftOffsets, EngineError> {
         DraftOffsets::load(path, self.model.config.cp_hidden_size as usize)

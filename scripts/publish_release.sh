@@ -62,21 +62,13 @@ if state=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrereleas
     }
     # No --clobber: an existing asset is never replaced. A partial upload fails visibly.
     gh release upload "$TAG" "$@" --repo "$GITHUB_REPOSITORY"
-    # A release created before this run (a re-run, or one made by hand) still gets the skip note once.
-    if [ -n "${APP_TESTS_SKIPPED_NOTE:-}" ]; then
-        body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
-        case "$body" in
-            *"$APP_TESTS_SKIPPED_NOTE"*) ;;
-            *) printf '%s\n\n%s\n' "$body" "$APP_TESTS_SKIPPED_NOTE" | gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file - ;;
-        esac
-    fi
+
 else
     notes=$(mktemp)
     trap 'rm -f "$notes"' EXIT
     {
         printf '%s\n\n' "$section"
         printf '%s\n' "---" ""
-        if [ -n "${APP_TESTS_SKIPPED_NOTE:-}" ]; then printf '%s\n\n' "$APP_TESTS_SKIPPED_NOTE"; fi
         printf 'Built from %s. Each archive is named with the ggml commit it is pinned to and carries BUILDINFO.json. Verify one with: gh attestation verify <file> -R %s\n' \
             "$GITHUB_SHA" "$GITHUB_REPOSITORY"
     } > "$notes"

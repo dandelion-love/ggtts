@@ -33,8 +33,20 @@ int playbackBufferMs(int sampleRate) {
   return bounded < targetPlaybackBufferMs ? bounded : targetPlaybackBufferMs;
 }
 
+/// Per-read output operations used by the renderer.
+abstract interface class ReadPlayback {
+  bool get usesPresentationTracking;
+  int init({required int sampleRate});
+  int state();
+  int release();
+  int queuedFrames();
+  int submitted();
+  int head();
+  int push(Float32List samples);
+}
+
 /// Synchronous per-read output. All platforms default to miniaudio.
-class PlaybackSession {
+class PlaybackSession implements ReadPlayback {
   PlaybackSession._(this.id, this._native);
   final int id;
   final AudioSession? _native;
@@ -75,8 +87,10 @@ class PlaybackSession {
       ? PlaybackSession._(id, null)
       : PlaybackSession._(id, AudioSession.attach(id));
 
+  @override
   bool get usesPresentationTracking => _native == null;
 
+  @override
   int init({required int sampleRate}) =>
       _native?.init(
         sampleRate: sampleRate,
@@ -86,7 +100,9 @@ class PlaybackSession {
   int pause() => _native?.pause() ?? _callInt('pause', '(J)I', [id]);
   int resume() => _native?.resume() ?? _callInt('resume', '(J)I', [id]);
   int stop() => _native?.stop() ?? _callInt('stop', '(J)I', [id]);
+  @override
   int release() => _native?.release() ?? _callInt('release', '(J)I', [id]);
+  @override
   int state() {
     final value = _native?.state() ?? _callInt('status', '(J)I', [id]);
     if (value == -2) throw StateError('Android audio was interrupted.');
@@ -94,11 +110,15 @@ class PlaybackSession {
   }
 
   int softwareEmpty() => _native!.softwareEmpty();
+  @override
   int queuedFrames() => _native!.queuedFrames();
+  @override
   int submitted() => _call('submitted', '(J)J', [id]);
+  @override
   int head() => _call('head', '(J)J', [id]);
 
   /// Bounded nonblocking writes, preserving partial-write offsets.
+  @override
   int push(Float32List samples) {
     if (_native != null) return _native.push(samples);
     final deadline = Stopwatch()..start();

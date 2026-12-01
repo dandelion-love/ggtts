@@ -4,8 +4,7 @@
 #   apps/flutter/tool/build_app.sh linux|android [--no-tests]
 #
 # --no-tests skips the app's own test suites (the audio control and null-backend tests, and through them the read
-# fixture tests) and says so loudly. The release passes it while those tests are red (#651); CI's
-# flutter-packaging never does, so it keeps running them.
+# fixture tests) and says so loudly. The Android release and flutter-packaging run them by default.
 set -euo pipefail
 app=$(cd "$(dirname "$0")/.." && pwd)
 platform=${1:-}

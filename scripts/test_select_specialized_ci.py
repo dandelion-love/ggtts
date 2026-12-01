@@ -36,6 +36,61 @@ def logging_fixtures():
             '[dependencies]\nserde_json = "1"\ntracing = "0.1.44"\ntracing-subscriber = "0.3.23"\n')
 
 
+class HistoricalReleaseVerificationTest(unittest.TestCase):
+    def test_only_main_pr_rechecks_historical_release_and_tags_verify_their_assets(self):
+        root = Path(__file__).resolve().parent.parent
+        ci = workflow_sections((root / ".github/workflows/ci.yml").read_text())[1]["release-build"]
+        marker = "      - name: Verify the latest published release as release.yml's verify-published does"
+        self.assertEqual(ci.count(marker), 1)
+        step = ci[ci.index(marker):].split("\n      - name:", 1)[0]
+        self.assertIn("if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.base_ref == 'main'", step)
+        self.assertIn('scripts/release_smoke.sh published "$tag" "$GITHUB_REPOSITORY"', step)
+        # Feature PRs retain their own newly built artifact's real render/smoke.
+        self.assertIn('scripts/release_smoke.sh render dist/release-ci', ci)
+        self.assertIn('scripts/release_smoke.sh container dist/release-ci', ci)
+        self.assertEqual(decide("pull_request", "rc", "feature", True, ["scripts/release_smoke.sh"]), {"package", "release"})
+        self.assertEqual(decide("pull_request", "main", "rc", True, []), set(JOBS))
+        release = (root / ".github/workflows/release.yml").read_text()
+        self.assertIn('tags: ["v*"]', release)
+        verify = workflow_sections(release)[1]["verify-published"]
+        self.assertIn("needs: publish", verify)
+        self.assertIn('scripts/release_smoke.sh published "$TAG" "$GITHUB_REPOSITORY" sums', verify)
+
+    @unittest.skipUnless(os.name != "nt", "published verifier requires POSIX bash")
+    def test_missing_attestation_fails_published_release_verification(self):
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            mock = Path(tmp) / "gh"
+            mock.write_text("""#!/usr/bin/env bash
+set -eu
+case "$1 $2" in
+  'release download')
+    while [ "$1" != '-D' ]; do shift; done
+    mkdir -p "$2"; printf x > "$2/asset.tar.gz" ;;
+  'api '*) echo 'asset.tar.gz sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881' ;;
+  'attestation verify') [ "${MISSING_ATTESTATION:-0}" = 0 ] ;;
+  *) exit 2 ;;
+esac
+""")
+            mock.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"])
+            command = ["bash", str(root / "scripts/release_smoke.sh"), "published", "v1", "test/repo"]
+            sums = Path(tmp) / "sums"
+            sums.mkdir()
+            (sums / "asset.tar.gz.sha256").write_text(
+                "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881  asset.tar.gz\n"
+            )
+            # Promotion verifies GitHub's digest; a tag release also supplies build sums.
+            for args in (command, [*command, str(sums)]):
+                good = subprocess.run(args, env=env, capture_output=True, text=True)
+                self.assertEqual(good.returncode, 0, good.stderr)
+                env["MISSING_ATTESTATION"] = "1"
+                missing = subprocess.run(args, env=env, capture_output=True, text=True)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn("gh attestation verify refused asset.tar.gz", missing.stderr)
+                del env["MISSING_ATTESTATION"]
+
+
 class SelectionTest(unittest.TestCase):
     def test_cuda_compile_runs_on_promotion_and_build_affecting_rc_pushes_only(self):
         # Every pull request into main, whatever it changes; no pull request into any other branch.
@@ -550,6 +605,21 @@ class SelectionTest(unittest.TestCase):
             self.assertEqual(result.stdout.count("=false"), len(JOBS) + 2)
             self.assertIn("cuda=false", result.stdout)
             self.assertIn("tiny=false", result.stdout)
+            self.assertIn("docs_only=true", result.stdout)
+            # Both paths qualify by name, but a rename still requires the full checks.
+            git("mv", "README.md", "CHANGELOG.md")
+            git("commit", "-qm", "rename docs")
+            env.update(BASE_SHA=head, HEAD_SHA=git("rev-parse", "HEAD"))
+            renamed = subprocess.run([sys.executable, str(script)], cwd=d, env=env, capture_output=True, text=True)
+            self.assertEqual(renamed.returncode, 0, renamed.stderr)
+            self.assertIn("docs_only=false", renamed.stdout)
+            git("rm", "CHANGELOG.md")
+            git("commit", "-qm", "delete docs")
+            env.update(BASE_SHA=head, HEAD_SHA=git("rev-parse", "HEAD"))
+            deleted = subprocess.run([sys.executable, str(script)], cwd=d, env=env, capture_output=True, text=True)
+            self.assertEqual(deleted.returncode, 0, deleted.stderr)
+            self.assertIn("docs_only=false", deleted.stdout)
+            env["BASE_SHA"] = base
             (Path(d) / "scripts").mkdir()
             (Path(d) / "scripts" / "android_build.sh").write_text("build")
             git("add", ".")
@@ -602,6 +672,40 @@ class SelectionTest(unittest.TestCase):
             result = subprocess.run([sys.executable, str(script)], cwd=d, env=push, capture_output=True, text=True)
             self.assertIn("cuda=true", result.stdout)
             self.assertIn("tiny=true", result.stdout)
+
+
+class DocsOnlySelectionTest(unittest.TestCase):
+    def test_narrow_allowlist_and_fail_closed(self):
+        from select_specialized_ci import docs_only_pr
+        self.assertTrue(docs_only_pr("pull_request", "rc", ["CHANGELOG.md", "docs/book.md"], False))
+        for event, base, paths, deleted in [
+            ("pull_request", "main", ["README.md"], False),
+            ("pull_request", "", ["README.md"], False),
+            ("push", "rc", ["README.md"], False),
+            ("release", "rc", ["README.md"], False),
+            ("pull_request", "rc", [], False),
+            ("pull_request", "rc", ["README.md"], True),
+            ("pull_request", "rc", ["docs/bindings/c.md"], False),
+            ("pull_request", "rc", ["docs/../Cargo.toml"], False),
+            ("pull_request", "rc", ["README.md", "Cargo.lock"], False),
+            ("pull_request", "rc", [".github/workflows/ci.yml"], False),
+            ("pull_request", "rc", ["scripts/check_changelog.sh"], False),
+        ]:
+            with self.subTest(event=event, base=base, paths=paths, deleted=deleted):
+                self.assertFalse(docs_only_pr(event, base, paths, deleted))
+
+    def test_named_checks_keep_non_rust_validations_and_fail_closed(self):
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml").read_text()
+        _, jobs = workflow_sections(workflow)
+        cond = "needs.specialized-selection.outputs.docs_only != 'true'"
+        for job in ("build-test", "planted-ceiling"):
+            self.assertIn("needs: specialized-selection", jobs[job])
+            self.assertIn(cond, jobs[job])
+            self.assertIn("    if: " + cond, jobs[job])
+        for script in ("scripts/test_publish_release.sh", "scripts/check_doc_examples.py",
+                       "scripts/check_conformance_base.py"):
+            self.assertIn(script, jobs["check"])
+        self.assertIn("docs_only: ${{ steps.select.outputs.docs_only }}", jobs["specialized-selection"])
 
 
 # CI invokes this suite explicitly; include the logging probe launch test.

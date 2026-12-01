@@ -183,7 +183,123 @@ void main() {
       await harness.close();
     }
   });
+  testWidgets('completed read remains recoverable when control close fails', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      failClose: true,
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitText('Read failed.');
+      await harness.waitText('1 unsaved read on this device — manage');
+      expect(find.textContaining('planted close failure'), findsOneWidget);
+      final pending = await tester.runAsync(
+        () => SavedReads(harness.root).completedPending(),
+      );
+      expect(pending, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      final afterUnmount = await tester.runAsync(
+        () => SavedReads(harness.root).completedPending(),
+      );
+      expect(afterUnmount, hasLength(1));
+      expect(afterUnmount!.single.token, pending!.single.token);
+    } finally {
+      await harness.close();
+    }
+  });
 
+  testWidgets('frame choice reaches the render worker with saved options', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, frameCapable: true);
+    try {
+      final choice = find.byKey(const Key('frame_streaming'));
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(request['cancellable'], isTrue);
+      expect((request['render'] as Map)['render'], {
+        'seed': 42,
+        'stream_unit': 'frame',
+      });
+      expect((request['render'] as Map)['output'], {
+        'stream': 'levelled',
+        'stream_level_seconds': 2,
+      });
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('older schema accepts explicit return to default chunk mode', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      unsupportedSavedFrame: true,
+      legacySchema: true,
+    );
+    try {
+      final choice = find.byKey(const Key('frame_streaming'));
+      expect(tester.widget<SwitchListTile>(choice).value, isTrue);
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(
+        (request['render'] as Map)['render'],
+        isNot(contains('stream_unit')),
+      );
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('unsupported saved frame is visible and may be turned off', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, unsupportedSavedFrame: true);
+    try {
+      expect(
+        find.text('Frame streaming is unavailable for this model.'),
+        findsOneWidget,
+      );
+      final choice = find.byKey(const Key('frame_streaming'));
+      expect(tester.widget<SwitchListTile>(choice).value, isTrue);
+      await harness.speak();
+      expect(find.textContaining('Turn it off to continue'), findsOneWidget);
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect((request['render'] as Map)['render']['stream_unit'], 'chunk');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
   testWidgets('stop before first audio and start a second read', (
     tester,
   ) async {
@@ -233,6 +349,11 @@ void main() {
     await harness.waitFor('worker');
     harness.worker!.send('done');
     await harness.waitFor('close');
+    await harness.waitText('Finishing read...');
+    expect(
+      find.text('Audio submitted. Save the read or discard it.'),
+      findsNothing,
+    );
     expect(find.text('Stop'), findsNothing);
     harness.control!.send({'releaseClose': true});
     await harness.waitText('Audio submitted. Save the read or discard it.');
@@ -297,11 +418,15 @@ class Harness {
   static Future<Harness> start(
     WidgetTester tester, {
     bool holdClose = false,
+    bool failClose = false,
     bool cancellable = true,
     bool realPending = false,
     bool failRecovery = false,
     bool delayInitial = false,
     bool delayManagerScan = false,
+    bool frameCapable = false,
+    bool unsupportedSavedFrame = false,
+    bool legacySchema = false,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -323,7 +448,7 @@ class Harness {
     harness = Harness(tester, root, inbox, sub, events);
     if (delayInitial) harness.initialDirectory = Completer<Directory>();
     final eventPort = inbox.sendPort;
-    final fakeControl = makeFakeControl(eventPort, holdClose);
+    final fakeControl = makeFakeControl(eventPort, holdClose, failClose);
     final fakeRender = realPending
         ? makePendingRender(eventPort)
         : makeFakeRender(eventPort);
@@ -331,10 +456,30 @@ class Harness {
       MaterialApp(
         home: ReadPage(
           prepare: (_) async => {
-            'schema': <String, Object?>{},
-            'capabilities': <String, Object?>{'cancellable': cancellable},
+            'schema': !legacySchema && (frameCapable || unsupportedSavedFrame)
+                ? <String, Object?>{
+                    'properties': {
+                      'render': {
+                        'properties': {'stream_unit': {}},
+                      },
+                    },
+                  }
+                : <String, Object?>{},
+            'capabilities': <String, Object?>{
+              'cancellable': cancellable,
+              'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
+            },
           },
-          loadSettings: () async => {},
+          loadSettings: () async => frameCapable
+              ? {
+                  'render': {'seed': 42},
+                  'output': {'stream': 'levelled', 'stream_level_seconds': 2},
+                }
+              : unsupportedSavedFrame
+              ? {
+                  'render': {'stream_unit': 'frame'},
+                }
+              : {},
           readDirectory: () async {
             readDirectoryCalls++;
             if (delayInitial && readDirectoryCalls == 1)
@@ -359,7 +504,6 @@ class Harness {
         ),
       ),
     );
-    await harness.tap('Prepare model');
     await harness.waitText('Model ready.');
     return harness;
   }
@@ -447,7 +591,11 @@ class Harness {
   }
 }
 
-void Function(SendPort) makeFakeControl(SendPort eventPort, bool holdClose) {
+void Function(SendPort) makeFakeControl(
+  SendPort eventPort,
+  bool holdClose,
+  bool failClose,
+) {
   return (SendPort parent) {
     final commands = ReceivePort();
     SendPort? closeReply;
@@ -466,7 +614,7 @@ void Function(SendPort) makeFakeControl(SendPort eventPort, bool holdClose) {
       if (op == 'close' && holdClose) {
         closeReply = reply;
       } else {
-        reply.send(null);
+        reply.send(op == 'close' && failClose ? 'planted close failure' : null);
         if (op == 'close') commands.close();
       }
     });
@@ -477,6 +625,11 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
   return (Map<String, Object?> request) {
     final commands = ReceivePort();
     final parent = request['port'] as SendPort;
+    eventPort.send({
+      'kind': 'render_request',
+      'render': request['render'],
+      'cancellable': request['cancellable'],
+    });
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
       switch (command) {

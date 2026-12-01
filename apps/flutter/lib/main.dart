@@ -11,6 +11,10 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
 import 'playback_session.dart';
+import 'queue_controller.dart';
+import 'queue_monitor.dart';
+import 'queue_status.dart';
+import 'queue_shutdown.dart';
 import 'diagnostics_server.dart';
 
 import 'package:path_provider/path_provider.dart';
@@ -244,6 +248,8 @@ Future<void> renderWithSession(
         options: Map<String, Object?>.from(request['options'] as Map),
       );
       final cancellable = request['cancellable'] == true;
+      var nativeLoadAttempted = false;
+      int? nativeLoadUs;
       try {
         await session.render(
           Map<String, Object?>.from(request['load'] as Map),
@@ -261,8 +267,13 @@ Future<void> renderWithSession(
                   }
                   audioReady = true;
                   sampleRate = piece.rate;
-                  queue = PcmQueue(audio.push);
-                  port.send({'audioReady': true});
+                  queue = PcmQueue(
+                    audio.push,
+                    onFirstHandoff: () {
+                      port.send({'audioHandedOff': true, 'rate': piece.rate});
+                    },
+                  );
+                  port.send({'audioReady': true, 'rate': piece.rate});
                 }
                 if (sampleRate != piece.rate) {
                   throw StateError(
@@ -281,7 +292,15 @@ Future<void> renderWithSession(
             if (state < 0) throw StateError('Audio session is unavailable.');
             return state == 3;
           },
-          measureLoad: (load) => timings.load(load),
+          measureLoad: (load) {
+            nativeLoadAttempted = true;
+            final clock = Stopwatch()..start();
+            try {
+              return timings.load(load);
+            } finally {
+              nativeLoadUs = clock.elapsedMicroseconds;
+            }
+          },
           onReady: (handle) {
             if (cancellable &&
                 session.api.capabilities(handle)['cancellable'] != true) {
@@ -289,13 +308,18 @@ Future<void> renderWithSession(
                 'Loaded engine does not support cancellation.',
               );
             }
-            port.send({'loaded': true});
+            port.send({
+              'loaded': true,
+              'reused': !nativeLoadAttempted,
+              if (nativeLoadUs != null) 'nativeLoadUs': nativeLoadUs,
+            });
             timings.beginStream();
           },
         );
       } finally {
         timings.streamEnded();
       }
+      port.send({'generationEnded': true});
       if (audioReady) {
         timings.drain(() {
           if (audio.usesPresentationTracking) {
@@ -312,7 +336,20 @@ Future<void> renderWithSession(
       if (audio.state() == 3) throw ReadStopped();
     },
     cleanup: () => closeReadResources(
-      closeAudio: () {
+      closeAudio: () async {
+        if (request['queueMonitorManaged'] == true) {
+          final answer = ReceivePort();
+          try {
+            port.send({'monitorCloseRequested': answer.sendPort});
+            final stopped = await answer.first.timeout(
+              const Duration(seconds: 4),
+            );
+            if (stopped != true)
+              throw StateError('Queue monitor did not stop. Restart the app.');
+          } finally {
+            answer.close();
+          }
+        }
         if (audioAttached && audio.release() != 0) {
           throw StateError('Audio cleanup failed.');
         }
@@ -410,6 +447,8 @@ class ResidentWorkerClient {
   // native registry outlives individual worker isolates and reader widgets.
   static bool _unsafeToReload = false;
   static ResidentWorkerClient? _owner;
+  static bool get requiresRestart => _unsafeToReload;
+  static void fenceUnsafeMonitor() => _unsafeToReload = true;
 
   @visibleForTesting
   static void resetFenceForTesting() {
@@ -588,6 +627,7 @@ class ReadPage extends StatefulWidget {
     this.controlEntry,
     this.renderEntry = renderWorker,
     this.residentEntry,
+    this.queueMonitorEntry = queueMonitorWorker,
     this.readDirectory,
     this.pendingScan,
     this.sharedTextInbox,
@@ -604,6 +644,7 @@ class ReadPage extends StatefulWidget {
   final void Function(SendPort)? controlEntry;
   final void Function(Map<String, Object?>) renderEntry;
   final void Function(SendPort)? residentEntry;
+  final void Function(Map<String, Object?>) queueMonitorEntry;
   final Future<Directory> Function()? readDirectory;
   @visibleForTesting
   final Future<List<PendingReadInfo>> Function(SavedReads)? pendingScan;
@@ -626,6 +667,8 @@ bool isMissingCachedModel(Object error) {
 
 class _ReadPageState extends State<ReadPage> {
   late final ResidentWorkerClient _resident;
+  final _queue = QueueController();
+  int _queueReadId = 0;
   final _text = TextEditingController(text: '今日天氣幾好，我哋出去行下啦。');
   final _steering = TextEditingController();
   SendPort? _control;
@@ -667,6 +710,8 @@ class _ReadPageState extends State<ReadPage> {
   ImportedBook? _importedBook;
   Stopwatch? _readClock;
   Duration? _loadedAfter;
+  Duration? _nativeLoadDuration;
+  bool? _modelReused;
   Duration? _firstAudioAfter;
   Timer? _readTicker;
 
@@ -743,6 +788,8 @@ class _ReadPageState extends State<ReadPage> {
               ? 'ready'
               : 'unprepared',
           'timings': List<String>.of(_diagnosticTimings),
+          'queue_state': _queue.visible ? _queue.display.state.name : 'hidden',
+          'queue_seconds': _queue.visible ? _queue.display.queuedSeconds : null,
         };
       case 'text':
         if (_busy) throw StateError('busy');
@@ -927,6 +974,16 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _prepare({bool offline = true}) async {
+    if (ResidentWorkerClient.requiresRestart) {
+      if (mounted)
+        setState(() {
+          _caps = null;
+          _schema = null;
+          _error = 'A session could not be safely closed. Restart the app before another read.';
+          _status = 'Model preparation unavailable.';
+        });
+      return;
+    }
     setState(() {
       _busy = true;
       _preparing = true;
@@ -1114,6 +1171,8 @@ class _ReadPageState extends State<ReadPage> {
     _readTicker?.cancel();
     _readClock = Stopwatch()..start();
     _loadedAfter = null;
+    _nativeLoadDuration = null;
+    _modelReused = null;
     _firstAudioAfter = null;
     // Redraws the elapsed wait until the first audio arrives.
     _readTicker = Timer.periodic(const Duration(milliseconds: 250), (_) {
@@ -1130,26 +1189,30 @@ class _ReadPageState extends State<ReadPage> {
   static String _seconds(Duration d) =>
       '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
 
-  /// Where the wait before the first audio went, measured in the app from the
-  /// Speak press: the model load, then generation up to the first audio piece
-  /// handed to the output. Not a measure of when the speaker became audible.
+  /// UI timing ends when the first PCM is accepted by the software output;
+  /// it does not measure device presentation or audible playback.
   String? _readTimingText() {
     final clock = _readClock;
     if (clock == null) return null;
-    final loaded = _loadedAfter;
+    final ready = _loadedAfter;
     final first = _firstAudioAfter;
+    final origin = _modelReused == true
+        ? 'model reused'
+        : _nativeLoadDuration != null
+        ? 'native model load ${_seconds(_nativeLoadDuration!)}'
+        : 'model ready';
     if (first != null) {
-      return loaded == null
-          ? 'First audio after ${_seconds(first)}'
-          : 'First audio after ${_seconds(first)} '
-                '(model load ${_seconds(loaded)}, '
-                'generation ${_seconds(first - loaded)})';
+      return ready == null
+          ? 'First audio handed to output after ${_seconds(first)}'
+          : 'First audio handed to output after ${_seconds(first)} '
+                '($origin; ready after ${_seconds(ready)}, '
+                'handoff after ready ${_seconds(first - ready)})';
     }
     if (!_busy) return null;
     final now = clock.elapsed;
-    if (loaded == null) return 'Loading model… ${_seconds(now)}';
-    return 'Model loaded in ${_seconds(loaded)} · '
-        'generating first audio… ${_seconds(now - loaded)}';
+    if (ready == null) return 'Preparing read… ${_seconds(now)}';
+    return '$origin · ready after ${_seconds(ready)} · '
+        'waiting for first output handoff… ${_seconds(now - ready)}';
   }
 
   Future<void> _pasteText() async {
@@ -1214,12 +1277,24 @@ class _ReadPageState extends State<ReadPage> {
       return;
     }
     _pendingScanGeneration++;
+    if (ResidentWorkerClient.requiresRestart) {
+      if (mounted)
+        setState(() {
+          _caps = null;
+          _schema = null;
+          _error = 'A session could not be safely closed. Restart the app before another read.';
+          _status = 'Read unavailable.';
+        });
+      return;
+    }
+    final queueReadId = ++_queueReadId;
+    _queue.begin(queueReadId);
     setState(() {
       _busy = true;
       // Earlier completed reads remain in the library until explicitly managed.
       _pendingToken = null;
       _error = null;
-      _status = 'Loading model…';
+      _status = 'Preparing read…';
       _startReadClock();
     });
     final text = _text.text;
@@ -1235,6 +1310,11 @@ class _ReadPageState extends State<ReadPage> {
       final library = SavedReads(readRoot);
       if (!mounted) return;
       _library = library;
+      if (ResidentWorkerClient.requiresRestart) {
+        throw StateError(
+          'A session could not be safely closed. Restart the app.',
+        );
+      }
       final load = composeLoadDocument(_settings, cache, speaker: speaker);
       if (speaker == null) (load['load'] as Map).remove('speaker');
       final render = renderOptions(
@@ -1270,6 +1350,26 @@ class _ReadPageState extends State<ReadPage> {
       _control = control;
       if (mounted) setState(() {});
       final port = ReceivePort();
+      Isolate? queueMonitor;
+      ReceivePort? queueMonitorExit;
+      var monitorShutdownSafe = true;
+      var workerStopped = false;
+      Future<bool> stopQueueMonitor() async {
+        final monitor = queueMonitor;
+        final exited = queueMonitorExit;
+        queueMonitor = null;
+        queueMonitorExit = null;
+        if (monitor == null || exited == null) {
+          exited?.close();
+          return true;
+        }
+        return terminateQueueMonitor(
+          monitor,
+          exited,
+          onUnsafe: ResidentWorkerClient.fenceUnsafeMonitor,
+        );
+      }
+
       try {
         final request = <String, Object?>{
           'port': port.sendPort,
@@ -1281,6 +1381,7 @@ class _ReadPageState extends State<ReadPage> {
           'audio': initial['audio'],
           'token': initial['token'],
           'cancellable': _cancellable,
+          'queueMonitorManaged': true,
           if (_diagnostics != null) 'timingPort': port.sendPort,
         };
         if (widget.renderEntry == renderWorker &&
@@ -1299,10 +1400,24 @@ class _ReadPageState extends State<ReadPage> {
           _gate.requestStop();
           await controlCommand(control, 'stop');
         }
-        var workerStopped = false;
         await for (final dynamic message in port) {
           if (message is! Map) {
             throw StateError('Read worker exited unexpectedly: $message');
+          }
+          if (message['monitorCloseRequested'] is SendPort) {
+            monitorShutdownSafe = await stopQueueMonitor();
+            (message['monitorCloseRequested'] as SendPort).send(
+              monitorShutdownSafe,
+            );
+            continue;
+          }
+          if (message['readId'] != null) {
+            _queue.receive(message);
+            continue;
+          }
+          if (message['generationEnded'] == true) {
+            if (!_gate.stopRequested) _queue.draining();
+            continue;
           }
           if (message['timing'] is String) {
             if (_diagnosticTimings.length < 132) {
@@ -1314,6 +1429,11 @@ class _ReadPageState extends State<ReadPage> {
             if (mounted) {
               setState(() {
                 _loadedAfter ??= _readClock?.elapsed;
+                _modelReused = message['reused'] as bool?;
+                final loadUs = message['nativeLoadUs'];
+                _nativeLoadDuration = loadUs is int
+                    ? Duration(microseconds: loadUs)
+                    : null;
                 if (!_audioReady && !_gate.stopRequested) {
                   _status = 'Generating first audio…';
                 }
@@ -1325,15 +1445,44 @@ class _ReadPageState extends State<ReadPage> {
             if (mounted) {
               setState(() {
                 _audioReady = true;
-                _firstAudioAfter ??= _readClock?.elapsed;
-                _readTicker?.cancel();
-                _readTicker = null;
                 if (!_gate.stopRequested) _status = 'Reading...';
               });
             }
             continue;
           }
+          if (message['audioHandedOff'] == true) {
+            if (mounted && !_gate.stopRequested) {
+              setState(() {
+                _firstAudioAfter ??= _readClock?.elapsed;
+                _readTicker?.cancel();
+                _readTicker = null;
+              });
+            }
+            if (!_gate.stopRequested && message['rate'] is int) {
+              _queue.audioReady();
+              try {
+                final monitorExit = ReceivePort();
+                queueMonitorExit = monitorExit;
+                final monitor = await Isolate.spawn(widget.queueMonitorEntry, {
+                  'port': port.sendPort,
+                  'audio': initial['audio'],
+                  'rate': message['rate'],
+                  'readId': queueReadId,
+                }, onExit: monitorExit.sendPort);
+                queueMonitor = monitor;
+                if (_gate.stopRequested || !mounted) {
+                  monitor.kill(priority: Isolate.beforeNextEvent);
+                }
+              } catch (_) {
+                queueMonitorExit?.close();
+                queueMonitorExit = null;
+                _queue.monitorFailed();
+              }
+            }
+            continue;
+          }
           if (message['stopped'] == true) {
+            _queue.stopped();
             workerStopped = true;
             _gate.finish();
             break;
@@ -1353,16 +1502,34 @@ class _ReadPageState extends State<ReadPage> {
             break;
           }
         }
+        if (_gate.stopRequested || workerStopped) {
+          _queue.stopped();
+        } else {
+          _queue.draining();
+        }
         completedStatus = _gate.stopRequested || workerStopped
             ? 'Read stopped.'
             : 'Audio submitted. Save the read or discard it.';
         if (mounted) setState(() => _status = 'Finishing read...');
       } finally {
         _gate.finish();
+        if (queueMonitor != null) {
+          monitorShutdownSafe = await stopQueueMonitor() && monitorShutdownSafe;
+        }
         _resident.forget(port.sendPort);
         port.close();
         _control = null;
         if (mounted) setState(() {});
+        if (!monitorShutdownSafe) {
+          if (mounted)
+            setState(() {
+              _caps = null;
+              _schema = null;
+            });
+          throw StateError(
+            'Queue monitor did not stop. Restart the app before another read.',
+          );
+        }
         final closeError = await controlCommand(control, 'close');
         if (_gate.stopRequested && _pendingToken != null) {
           final token = _pendingToken!;
@@ -1372,8 +1539,12 @@ class _ReadPageState extends State<ReadPage> {
         if (closeError != null) {
           throw StateError(closeError);
         }
+        if (completedStatus != null && !_gate.stopRequested && !workerStopped) {
+          _queue.completed();
+        }
       }
     } catch (error) {
+      _queue.failed();
       completedStatus = null;
       if (mounted) {
         setState(() {
@@ -1397,11 +1568,20 @@ class _ReadPageState extends State<ReadPage> {
 
   void _stopRead({bool updateUi = true}) {
     if (!_cancellable || !_gate.requestStop()) return;
+    _queue.stopPending();
     if (mounted && updateUi) setState(() => _status = 'Stopping...');
     final control = _control;
+    final originatingGate = _gate;
+    final originatingReadId = _queueReadId;
     if (control != null) {
       controlCommand(control, 'stop').then((error) {
-        if (error != null && mounted) setState(() => _error = error);
+        if (error != null &&
+            mounted &&
+            identical(_gate, originatingGate) &&
+            _queueReadId == originatingReadId &&
+            !originatingGate.terminal) {
+          setState(() => _error = error);
+        }
       });
     }
   }
@@ -1414,15 +1594,25 @@ class _ReadPageState extends State<ReadPage> {
         _gate.terminal) {
       return;
     }
+    final originatingGate = _gate;
+    final originatingReadId = _queueReadId;
+    _queue.pausePending();
     setState(() => _controlPending = true);
     final error = await controlCommand(control, _paused ? 'resume' : 'pause');
-    if (!mounted) return;
+    if (!mounted ||
+        !identical(_gate, originatingGate) ||
+        _queueReadId != originatingReadId ||
+        originatingGate.terminal ||
+        originatingGate.stopRequested)
+      return;
     setState(() {
       _controlPending = false;
       if (error != null) {
+        _queue.paused(_paused);
         _error = error;
       } else if (!_gate.stopRequested) {
         _paused = !_paused;
+        _queue.paused(_paused);
         _status = _paused ? 'Paused.' : 'Reading...';
       }
     });
@@ -1564,6 +1754,7 @@ class _ReadPageState extends State<ReadPage> {
     _cancelEpubImport();
     _stopPreparation(updateUi: false);
     _stopRead(updateUi: false);
+    _queue.dispose();
     unawaited(
       _resident.close().catchError((Object error) {
         debugPrint('ggtts-read: model cleanup failed: $error');
@@ -1820,6 +2011,12 @@ class _ReadPageState extends State<ReadPage> {
                       const Text('Stop is unavailable for this engine.'),
                   ],
                 ],
+              ),
+              AnimatedBuilder(
+                animation: _queue,
+                builder: (context, _) => _queue.visible
+                    ? SoftwareQueueStatus(value: _queue.display)
+                    : const SizedBox.shrink(),
               ),
               if (_readTimingText() != null)
                 Padding(

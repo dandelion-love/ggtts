@@ -198,6 +198,7 @@ void main() {
       await harness.waitText('Read failed.');
       await harness.waitText('1 unsaved read on this device — manage');
       expect(find.textContaining('planted close failure'), findsOneWidget);
+      expect(find.text('Software queue: error'), findsOneWidget);
       final pending = await tester.runAsync(
         () => SavedReads(harness.root).completedPending(),
       );
@@ -310,6 +311,7 @@ void main() {
     await harness.waitFor('stop');
     harness.worker!.send('stopped');
     await harness.waitText('Read stopped.');
+    expect(find.text('Software queue: stopped'), findsOneWidget);
     await harness.waitSpeakReady();
     expect(harness.events.where((e) => e == 'stop'), hasLength(1));
     await harness.speak();
@@ -400,6 +402,93 @@ void main() {
     expect(find.textContaining('cancellation unsupported'), findsOneWidget);
     await harness.close();
   });
+  for (final scenario in ['finished', 'next read', 'stopped']) {
+    for (final reply in [null, 'late pause error']) {
+      testWidgets(
+        'late pause ${reply == null ? 'success' : 'error'} is ignored after $scenario',
+        (tester) async {
+          final harness = await Harness.start(tester, holdPause: true);
+          await harness.speak();
+          await harness.waitFor('worker');
+          harness.worker!.send('audio');
+          await harness.waitButton('Pause');
+          await harness.tap('Pause');
+          await harness.waitFor('pauseReply');
+          final lateReply = harness.pauseReply!;
+          if (scenario == 'stopped') {
+            await harness.tap('Stop');
+            harness.worker!.send('stopped');
+            await harness.waitText('Read stopped.');
+          } else {
+            harness.worker!.send('done');
+            await harness.waitText(
+              'Audio submitted. Save the read or discard it.',
+            );
+            if (scenario == 'next read') {
+              await harness.waitButton('Discard read');
+              await harness.tap('Discard read');
+              await harness.waitText('Read discarded.');
+              await harness.waitSpeakReady();
+              await harness.speak();
+              await harness.waitFor('worker', count: 2);
+              harness.worker!.send('audio');
+              await harness.waitButton('Pause');
+            }
+          }
+          lateReply.send(reply);
+          await harness.tick();
+          expect(find.textContaining('late pause error'), findsNothing);
+          if (scenario == 'finished') {
+            expect(
+              find.text('Audio submitted. Save the read or discard it.'),
+              findsOneWidget,
+            );
+          } else if (scenario == 'stopped') {
+            expect(find.text('Read stopped.'), findsOneWidget);
+          } else {
+            expect(find.text('Reading...'), findsOneWidget);
+            expect(find.text('Pause'), findsOneWidget);
+            harness.worker!.send('stopped');
+            await harness.waitText('Read stopped.');
+          }
+          await harness.close();
+        },
+      );
+    }
+  }
+  for (final nextRead in [false, true]) {
+    testWidgets(
+      'late Stop error is ignored after ${nextRead ? 'next read' : 'terminal'}',
+      (tester) async {
+        final harness = await Harness.start(tester, holdStop: true);
+        await harness.speak();
+        await harness.waitFor('worker');
+        await harness.tap('Stop');
+        await harness.waitFor('stopReply');
+        final lateReply = harness.stopReply!;
+        harness.worker!.send('stopped');
+        await harness.waitText('Read stopped.');
+        if (nextRead) {
+          await harness.waitSpeakReady();
+          await harness.speak();
+          await harness.waitFor('worker', count: 2);
+          harness.worker!.send('audio');
+          await harness.waitButton('Pause');
+        }
+        lateReply.send('late stop error');
+        await harness.tick();
+        expect(find.textContaining('late stop error'), findsNothing);
+        if (nextRead) {
+          expect(find.text('Reading...'), findsOneWidget);
+          harness.worker!.send('stopped');
+          await harness.waitText('Read stopped.');
+        } else {
+          expect(find.text('Read stopped.'), findsOneWidget);
+        }
+        await harness.close();
+      },
+    );
+  }
 }
 
 class Harness {
@@ -414,11 +503,15 @@ class Harness {
   final managerScanStarted = Completer<void>();
   SendPort? worker;
   SendPort? control;
+  SendPort? pauseReply;
+  SendPort? stopReply;
 
   static Future<Harness> start(
     WidgetTester tester, {
     bool holdClose = false,
     bool failClose = false,
+    bool holdPause = false,
+    bool holdStop = false,
     bool cancellable = true,
     bool realPending = false,
     bool failRecovery = false,
@@ -441,6 +534,12 @@ class Harness {
       } else if (event is Map && event['kind'] == 'control') {
         harness.control = event['port'] as SendPort;
         events.add('control');
+      } else if (event is Map && event['kind'] == 'pauseReply') {
+        harness.pauseReply = event['port'] as SendPort;
+        events.add('pauseReply');
+      } else if (event is Map && event['kind'] == 'stopReply') {
+        harness.stopReply = event['port'] as SendPort;
+        events.add('stopReply');
       } else {
         events.add(event);
       }
@@ -448,7 +547,13 @@ class Harness {
     harness = Harness(tester, root, inbox, sub, events);
     if (delayInitial) harness.initialDirectory = Completer<Directory>();
     final eventPort = inbox.sendPort;
-    final fakeControl = makeFakeControl(eventPort, holdClose, failClose);
+    final fakeControl = makeFakeControl(
+      eventPort,
+      holdClose,
+      failClose,
+      holdPause,
+      holdStop,
+    );
     final fakeRender = realPending
         ? makePendingRender(eventPort)
         : makeFakeRender(eventPort);
@@ -595,6 +700,8 @@ void Function(SendPort) makeFakeControl(
   SendPort eventPort,
   bool holdClose,
   bool failClose,
+  bool holdPause,
+  bool holdStop,
 ) {
   return (SendPort parent) {
     final commands = ReceivePort();
@@ -611,7 +718,11 @@ void Function(SendPort) makeFakeControl(
       final op = command['op'] as String;
       eventPort.send(op);
       final reply = command['reply'] as SendPort;
-      if (op == 'close' && holdClose) {
+      if (op == 'stop' && holdStop) {
+        eventPort.send({'kind': 'stopReply', 'port': reply});
+      } else if (op == 'pause' && holdPause) {
+        eventPort.send({'kind': 'pauseReply', 'port': reply});
+      } else if (op == 'close' && holdClose) {
         closeReply = reply;
       } else {
         reply.send(op == 'close' && failClose ? 'planted close failure' : null);

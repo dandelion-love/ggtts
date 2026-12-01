@@ -82,6 +82,10 @@ void main() {
         await waitFor(
           find.text('Audio submitted. Save the read or discard it.'),
         );
+        // The real fixture callback hands off 2048 PCM frames; the same read's
+        // UI receives its sampled spectrum, including silent-but-valid PCM.
+        await waitFor(find.byKey(const Key('spectrum_1')));
+        expect(find.textContaining('Frequency samples:'), findsOneWidget);
         final discard = find.widgetWithText(TextButton, 'Discard read');
         await waitFor(discard);
         // Completion is displayed before the control isolate has closed. Wait

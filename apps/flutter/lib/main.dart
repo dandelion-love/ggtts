@@ -1456,10 +1456,10 @@ class _ReadPageState extends State<ReadPage> {
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
-      final prebufferMs = playbackPrebufferMs(_settings);
-      final hasPrebufferChoice =
-          _settings['output'] is Map &&
-          (_settings['output'] as Map).containsKey('playback_prebuffer_ms');
+      final prebufferMs = effectivePlaybackPrebufferMs(
+        _settings,
+        trialMs: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS'),
+      );
       final options = <String, Object?>{
         'load_document': load,
         'render_document': render,
@@ -1518,11 +1518,7 @@ class _ReadPageState extends State<ReadPage> {
           'token': initial['token'],
           'cancellable': _cancellable,
           'queueMonitorManaged': true,
-          if (hasPrebufferChoice) 'playbackPrebufferMs': prebufferMs,
-          if (const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS') > 0)
-            'trialPrebufferMs': const int.fromEnvironment(
-              'GGTTS_TRIAL_PREBUFFER_MS',
-            ),
+          'playbackPrebufferMs': prebufferMs,
           if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS'))
             'trialBufferDiagnostics': true,
           if (_diagnostics != null) 'timingPort': port.sendPort,
@@ -1655,9 +1651,7 @@ class _ReadPageState extends State<ReadPage> {
               setState(() {
                 _audioReady = true;
                 if (!_gate.stopRequested) {
-                  _status = message['buffered'] == true
-                      ? 'Generating buffered audio…'
-                      : 'Reading...';
+                  _status = 'Reading...';
                 }
               });
             }

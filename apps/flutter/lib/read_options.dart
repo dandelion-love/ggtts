@@ -15,6 +15,23 @@ int playbackPrebufferMs(Map<String, Object?> saved) {
   return value;
 }
 
+/// A saved value, including explicit zero, wins over a diagnostic override.
+int effectivePlaybackPrebufferMs(
+  Map<String, Object?> saved, {
+  int trialMs = 0,
+}) {
+  final value = playbackPrebufferMs(saved);
+  final output = saved['output'];
+  if (output is Map && output.containsKey('playback_prebuffer_ms'))
+    return value;
+  if (trialMs < 0 || trialMs > 20000) {
+    throw const FormatException(
+      'Trial playback prebuffer must be from 0 to 20000.',
+    );
+  }
+  return trialMs;
+}
+
 /// Combine saved options with the explicit action's cache, offline and voice choices.
 Map<String, Object?> composeLoadDocument(
   Map<String, Object?> saved,

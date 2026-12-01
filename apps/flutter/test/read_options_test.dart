@@ -11,6 +11,17 @@ void main() {
     expect(renderOptions(saved: saved)['output'], {'stream': 'raw'});
     expect((saved['output'] as Map)['playback_prebuffer_ms'], 1200);
     expect(playbackPrebufferMs({}), 0);
+    expect(effectivePlaybackPrebufferMs({}, trialMs: 1000), 1000);
+    expect(
+      effectivePlaybackPrebufferMs({
+        'output': {'playback_prebuffer_ms': 0},
+      }, trialMs: 1000),
+      0,
+    );
+    expect(
+      () => effectivePlaybackPrebufferMs({}, trialMs: 20001),
+      throwsFormatException,
+    );
     for (final invalid in [null, -1, 20001, 1.5, '1000']) {
       final doc = <String, Object?>{
         'output': {'playback_prebuffer_ms': invalid},

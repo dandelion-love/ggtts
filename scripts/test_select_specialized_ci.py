@@ -10,7 +10,7 @@ from io import StringIO
 
 from select_specialized_ci import GGML_GATED_CRATES, GGML_GATED_FILES
 from select_specialized_ci import cuda_decision, cuda_drift, cuda_push_path, pushed_paths
-from select_specialized_ci import TINY_JOB, tiny_decision, tiny_path, workflow_touches
+from select_specialized_ci import TINY_JOB, TINY_JOBS, tiny_decision, tiny_path, workflow_touches
 from select_specialized_ci import JOBS, LOGGING_PACKAGES, decide, logging_lockfile_change, main, tomllib, workflow_changes, workflow_sections
 
 
@@ -136,7 +136,7 @@ class SelectionTest(unittest.TestCase):
                   "crates/ggtts-ggml-sys/ggml", "crates/ggtts-ggml-sys/build.rs",
                   "crates/ggtts-instruments/src/runner.rs", "crates/ggtts-cli/tests/no_change_real.rs",
                   "instruments/examples/python/loudness-ends/instrument.py", "scripts/tiny_fixture.sh",
-                  "scripts/cut_tiny_fixture.py", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".gitmodules",
+                  "scripts/cut_tiny_fixture.py", "scripts/check_tiny_partition.py", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".gitmodules",
                   "crates/ggtts-book/tests/steer_tiny.rs")
         for path in engine:
             self.assertTrue(tiny_path(path), path)
@@ -159,6 +159,8 @@ class SelectionTest(unittest.TestCase):
         # An unreadable pushed range runs it; it is never read as "nothing changed".
         self.assertTrue(tiny_decision("push", "", "", False, "refs/heads/rc", None))
         self.assertFalse(tiny_decision("push", "", "", False, "refs/heads/rc", []))
+        self.assertTrue(tiny_decision("push", "", "", False, "refs/heads/rc", [".github/workflows/ci.yml"], workflow_touched=True))
+        self.assertFalse(tiny_decision("push", "", "", False, "refs/heads/rc", [".github/workflows/ci.yml"], workflow_touched=False))
         # A ci.yml edit runs it only when it touches the job, the selection job or the shared header.
         wf = ".github/workflows/ci.yml"
         self.assertTrue(tiny_decision("pull_request", "rc", "f", True, "r", [wf], workflow_touched=True))
@@ -179,6 +181,65 @@ class SelectionTest(unittest.TestCase):
         # Its golden check runs in its own job under the same selection.
         self.assertIn("if: needs.specialized-selection.outputs.tiny == 'true'", jobs["tiny-model-golden"])
         self.assertIn("tiny: ${{ steps.select.outputs.tiny }}", jobs["specialized-selection"])
+
+    def test_tiny_split_keeps_coverage_and_selects_each_job_change(self):
+        root = Path(__file__).resolve().parent.parent
+        text = (root / '.github/workflows/ci.yml').read_text()
+        jobs = workflow_sections(text)[1]
+        cases = {
+            'tiny-model-batch': 'the_stream_is_the_batch_decode_on_the_tiny_model',
+            'tiny-model-speculative': 'speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_model',
+        }
+        for job in TINY_JOBS:
+            self.assertIn(job, jobs)
+            self.assertIn("if: needs.specialized-selection.outputs.tiny == 'true'", jobs[job])
+            self.assertTrue(workflow_touches(text, text.replace('  '+job+':', '  '+job+'-removed:', 1), job))
+            self.assertTrue(workflow_touches(text, text.replace(jobs[job], jobs[job]+'    # change\n', 1), job))
+        broad = jobs[TINY_JOB]
+        for case in (*cases.values(), 'the_carried_stream_is_within_the_golden_tolerance'):
+            self.assertIn('--skip '+case, broad)
+        self.assertEqual(broad.count('--skip '), 3)
+        for job, case in cases.items():
+            block = jobs[job]
+            self.assertIn(case+' -- --exact --ignored --nocapture', block)
+            self.assertIn('set -euo pipefail', block)
+            self.assertIn('test result: ok. 1 passed; 0 failed', block)
+            self.assertIn('scripts/tiny_fixture.sh', block)
+        for preserved in ('stop_trace_tensor_hook_preserves_real_tokens_and_samples',
+                          'a_hook_boundary_logit_mutation_is_detected_on_real_qwen',
+                          'each_event_instrument_preserves_real_qwen_tokens_and_samples',
+                          'steer_tiny', 'is not the pinned file', 'tokens DIFFER'):
+            self.assertIn(preserved, broad)
+
+    def test_tiny_inventory_rejects_suffix_collision_and_missing_cases(self):
+        from check_tiny_partition import SPLIT, check
+        lines = [name + ': test' for name in SPLIT] + ['new_unrelated_case: test']
+        check(lines)
+        with self.assertRaises(ValueError):
+            check(lines + [SPLIT[0] + '_new: test'])
+        with self.assertRaises(ValueError):
+            check(lines[1:])
+        with self.assertRaises(ValueError):
+            check([])
+
+    @unittest.skipUnless(os.name == 'posix', 'requires hosted Linux shell')
+    def test_tiny_exact_steps_fail_closed_on_zero_or_failure(self):
+        root = Path(__file__).resolve().parent.parent
+        jobs = workflow_sections((root / '.github/workflows/ci.yml').read_text())[1]
+        for job in ('tiny-model-batch', 'tiny-model-speculative'):
+            block = jobs[job]
+            marker = '        run: |\n          set -euo pipefail\n          # Cargo exits zero'
+            start = block.index(marker)
+            command = block[start:].split('\n', 1)[1]
+            command = '\n'.join(line[10:] for line in command.splitlines() if line.startswith('          '))
+            for outcome, expected in (('pass', 0), ('zero', 1), ('failure', 1)):
+                with self.subTest(job=job, outcome=outcome), tempfile.TemporaryDirectory() as d:
+                    cargo = Path(d) / 'cargo'
+                    cargo.write_text('#!/bin/sh\ncase "$OUTCOME" in\npass) echo "test result: ok. 1 passed; 0 failed";;\nzero) echo "test result: ok. 0 passed; 0 failed";;\nfailure) echo "test result: FAILED. 0 passed; 1 failed"; exit 1;;\nesac\n')
+                    cargo.chmod(0o755)
+                    env = dict(os.environ, PATH=d+os.pathsep+os.environ['PATH'], OUTCOME=outcome)
+                    result = subprocess.run(['bash', '-c', command], cwd=d, env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, expected == 0, result.stdout + result.stderr)
 
     def test_cuda_compile_cannot_drift_from_the_release_cuda_build(self):
         root = Path(__file__).resolve().parent.parent
@@ -637,6 +698,7 @@ class SelectionTest(unittest.TestCase):
             git("add", ".")
             git("commit", "-qm", "workflow")
             env["BASE_SHA"] = git("rev-parse", "HEAD")
+            workflow_base = env["BASE_SHA"]
             workflow.write_text(workflow.read_text().replace("run: old", "run: new"))
             git("commit", "-qam", "package workflow")
             env["HEAD_SHA"] = git("rev-parse", "HEAD")
@@ -662,9 +724,14 @@ class SelectionTest(unittest.TestCase):
             push["PUSH_AFTER"] = git("rev-parse", "HEAD")
             result = subprocess.run([sys.executable, str(script)], cwd=d, env=push, capture_output=True, text=True)
             self.assertIn("cuda=true", result.stdout.splitlines())
-            # The pushed range touches neither the engine nor the fixture, so the tiny-model job is not selected.
+            # A missing prior workflow fails closed.
+            self.assertIn("tiny=true", result.stdout.splitlines())
+            self.assertEqual(result.stdout.count("=true"), 2)
+            # An unrelated workflow job does not select the tiny proof.
+            push["PUSH_BEFORE"] = workflow_base
+            result = subprocess.run([sys.executable, str(script)], cwd=d, env=push, capture_output=True, text=True)
             self.assertIn("tiny=false", result.stdout.splitlines())
-            self.assertEqual(result.stdout.count("=true"), 1)
+            push["PUSH_BEFORE"] = base
             push["REF"] = "refs/heads/main"
             result = subprocess.run([sys.executable, str(script)], cwd=d, env=push, capture_output=True, text=True)
             self.assertIn("cuda=false", result.stdout)

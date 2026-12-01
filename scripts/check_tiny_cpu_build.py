@@ -21,16 +21,21 @@ def inspect(target, mode):
     if mode not in ('native', 'portable') or rows['GGML_NATIVE'] != ('ON' if mode == 'native' else 'OFF'):
         raise ValueError('unexpected native selection')
     text = flags[0].read_text()
-    lines = [line for line in text.splitlines() if line.startswith('C_FLAGS =')]
-    if len(lines) != 1 or (mode == 'native' and '-march=native' not in lines[0]):
-        raise ValueError('missing expected CPU compiler flags')
-    return rows, lines[0]
+    lines = []
+    for prefix in ('C_FLAGS =', 'CXX_FLAGS ='):
+        found = [line for line in text.splitlines() if line.startswith(prefix)]
+        if len(found) != 1 or not found[0].split('=', 1)[1].strip():
+            raise ValueError('missing ' + prefix + ' CPU compiler flags')
+        if mode == 'native' and '-march=native' not in found[0].split():
+            raise ValueError('missing native selection in ' + prefix)
+        lines.append(found[0])
+    return rows, lines
 
 if __name__ == '__main__':
     try:
         rows, flags = inspect(sys.argv[1], sys.argv[2])
         print('ggml options:', rows)
-        print('CPU compiler flags:', flags)
+        for line in flags: print('CPU compiler flags:', line)
     except (IndexError, OSError, ValueError) as error:
         print('missing or invalid build evidence:', error, file=sys.stderr)
         sys.exit(1)

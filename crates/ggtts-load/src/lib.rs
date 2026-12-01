@@ -248,6 +248,8 @@ pub struct Tuning {
     pub subtalker_top_p: Option<f64>,
     /// Codes per speculative code-predictor pass; unset is off.
     pub subtalker_speculate: Option<usize>,
+    /// Trained drafter offsets for the speculative codebooks; none drafts from the rows unchanged.
+    pub subtalker_draft_offsets: Option<std::path::PathBuf>,
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
@@ -266,6 +268,7 @@ impl Tuning {
             subtalker_top_k: load.subtalker_top_k,
             subtalker_top_p: load.subtalker_top_p,
             subtalker_speculate: load.subtalker_speculate.as_deref().and_then(|k| k.parse().ok()),
+            subtalker_draft_offsets: load.subtalker_draft_offsets.clone(),
             max_frames: load.max_frames,
             language: load
                 .language
@@ -296,6 +299,7 @@ impl Tuning {
         if let Some(k) = self.subtalker_speculate {
             voice.speculate = k;
         }
+        voice.draft_offsets = self.subtalker_draft_offsets.clone();
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
         }
@@ -381,6 +385,11 @@ mod tuning_tests {
         assert_eq!((v.max_frames, v.language.as_str()), (600, "en"));
         assert_eq!(voice(&["--subtalker-speculate", "4"]).speculate, 4);
         assert_eq!(voice(&[]).speculate, 1, "unset is off");
+        assert_eq!(
+            voice(&["--subtalker-speculate", "4", "--subtalker-draft-offsets", "o.safetensors"]).draft_offsets,
+            Some("o.safetensors".into())
+        );
+        assert_eq!(voice(&[]).draft_offsets, None, "unset drafts from the rows unchanged");
         // The sub-talker samples with its own settings, and with the talker's where none is given.
         let sub = s.subtalker();
         assert_eq!(

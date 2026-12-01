@@ -166,7 +166,7 @@ pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr
 
 /// The Qwen3-TTS sampler settings, frame cap and language, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 10] = [
+pub const SAMPLER: [&str; 11] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -175,6 +175,7 @@ pub const SAMPLER: [&str; 10] = [
     "load.subtalker_top_k",
     "load.subtalker_top_p",
     "load.subtalker_speculate",
+    "load.subtalker_draft_offsets",
     "load.max_frames",
     "load.language",
 ];
@@ -383,6 +384,15 @@ pub const TABLE: &[Descriptor] = &[
             Kind::Choice(crate::variants::SPECULATE_NAMES),
             "null"
         )
+    },
+    Descriptor {
+        flags: &["--subtalker-draft-offsets"],
+        help: "Qwen3-TTS only: trained offsets for the speculative codebooks' drafter (#685), a safetensors file of \
+               draft.{j}.{d}.down and draft.{j}.{d}.up tensors made for this talker. Each draft's hidden row is moved \
+               by its offset before the later depth's head, so more drafts are accepted; the verifier is unchanged, \
+               so the codes keep their distribution. Needs load.subtalker_speculate above 1; unset drafts from the \
+               rows unchanged.",
+        ..row("subtalker_draft_offsets", SL, L, Kind::Path, "null")
     },
     Descriptor {
         flags: &["--max-frames"],
@@ -808,6 +818,9 @@ pub struct Load {
     /// when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtalker_speculate: Option<String>,
+    /// Qwen3-TTS's trained drafter offsets for the speculative codebooks (#685); none when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtalker_draft_offsets: Option<PathBuf>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
@@ -834,6 +847,10 @@ impl Load {
         put("subtalker_top_k", self.subtalker_top_k.map(Value::from));
         put("subtalker_top_p", self.subtalker_top_p.map(Value::from));
         put("subtalker_speculate", self.subtalker_speculate.clone().map(Value::from));
+        put(
+            "subtalker_draft_offsets",
+            self.subtalker_draft_offsets.as_ref().map(|p| Value::from(p.display().to_string())),
+        );
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));
         m
@@ -861,6 +878,7 @@ impl Default for Load {
             subtalker_top_k: None,
             subtalker_top_p: None,
             subtalker_speculate: None,
+            subtalker_draft_offsets: None,
             max_frames: None,
             language: None,
         }
@@ -1562,6 +1580,14 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
         return Some(Refusal::new(
             "load.repetition_penalty",
             format!("{p} refused: it must be above 0, since the sampler divides by it"),
+        ));
+    }
+    // Drafter offsets only change what the speculative predictor drafts (#685): without it they would do nothing.
+    if l.subtalker_draft_offsets.is_some() && l.subtalker_speculate.as_deref().unwrap_or("1") == "1" {
+        return Some(Refusal::new(
+            "load.subtalker_draft_offsets",
+            "refused without load.subtalker_speculate above 1: the offsets move what the speculative code predictor \
+             drafts, and it is off",
         ));
     }
     // Speculative codebooks are measured on CPU only (#628): refused on CUDA until a CUDA run is recorded.

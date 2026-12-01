@@ -34,6 +34,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.subtalker_top_k",
     "load.subtalker_top_p",
     "load.subtalker_speculate",
+    "load.subtalker_draft_offsets",
     "load.max_frames",
     "load.language",
     "render.instruction",

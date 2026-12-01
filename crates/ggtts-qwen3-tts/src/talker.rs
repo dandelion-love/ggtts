@@ -1042,6 +1042,38 @@ impl Talker {
         std::mem::replace(&mut self.step, step)
     }
 
+    /// The code predictor's hidden width: what a drafter offset applies to (#685).
+    pub fn cp_hidden_size(&self) -> usize {
+        self.model.config.cp_hidden_size as usize
+    }
+
+    /// Trained drafter offsets for this talker's code predictor (#685), checked against its hidden width, its
+    /// vocabulary and its identity ([`head_probe`]): offsets trained on another talker are refused.
+    pub fn load_draft_offsets(&mut self, path: &Path) -> Result<DraftOffsets, EngineError> {
+        let c = &self.model.config;
+        let o = DraftOffsets::load(path, c.cp_hidden_size as usize, c.cp_vocab_size as usize)?;
+        let mine = head_probe(&mut self.model)?;
+        let close = o.head_probe.len() == mine.len()
+            && o.head_probe
+                .iter()
+                .zip(&mine)
+                .all(|(a, b)| (a - b).abs() <= HEAD_PROBE_TOLERANCE * (1.0 + b.abs()));
+        if !close {
+            return Err(err(format!(
+                "draft offsets {}: trained on another talker (its head_probe {:?} is not this talker's {:?})",
+                path.display(),
+                o.head_probe,
+                mine
+            )));
+        }
+        Ok(o)
+    }
+
+    /// This talker's identity for drafter offsets ([`head_probe`]).
+    pub fn head_probe(&mut self) -> Result<Vec<f32>, EngineError> {
+        head_probe(&mut self.model)
+    }
+
     /// Replace the code predictor, returning the one it replaces.
     pub fn set_code_predictor(&mut self, predictor: Box<dyn CodePredictor>) -> Box<dyn CodePredictor> {
         std::mem::replace(&mut self.predictor, predictor)
@@ -2678,14 +2710,230 @@ pub trait Drafter {
     ) -> Result<Vec<Draft>, EngineError>;
 }
 
+/// Trained offsets for [`HeadDrafter`] (#685): for each drafted code `j` (`out[j]`, 1 to 14) and draft distance `d`
+/// (1 to 7, so the draft is the `d`-th of its pass and reads the row that gave `out[j - d]`), a low-rank residual
+/// `h + up · silu(down · h)` applied to that row before head `j`. Read from a safetensors file of `F32` tensors named
+/// `draft.{j}.{d}.down` (`rank` by the hidden width) and `draft.{j}.{d}.up` (the hidden width by `rank`). A pair the
+/// file does not hold drafts from the row unchanged, as the untrained drafter does. A pair may also carry
+/// `draft.{j}.{d}.anchor` and `draft.{j}.{d}.prev` (the vocabulary by `rank`), embeddings of two codes the drafter holds
+/// when it drafts: `out[j - d]`, the code sampled just before the pass, and `out[j - 1]`, the code right before the
+/// target (that code at `d = 1`, otherwise the drafter's own preceding draft). Their rows are added inside the silu:
+/// `h + up · silu(down · h + anchor[out[j - d]] + prev[out[j - 1]])`. The verifier is unchanged, so the codes keep
+/// their distribution whatever the offsets are; only acceptance moves.
+#[derive(Debug, Clone, Default)]
+pub struct DraftOffsets {
+    pairs: HashMap<(usize, usize), Pair>,
+    hidden: usize,
+    /// The talker the offsets were trained on, as `__metadata__.head_probe` records it: see [`head_probe`].
+    head_probe: Vec<f32>,
+}
+
+/// The tolerance on a recorded [`head_probe`]: the trainer reads it from the same engine path, so it agrees to
+/// rounding; another talker's heads differ in the first digits.
+const HEAD_PROBE_TOLERANCE: f32 = 1e-3;
+
+/// A talker's identity for drafter offsets (#685): each of the code predictor's 15 heads applied to the first basis
+/// vector, summed over the vocabulary. Cheap (15 GEMVs), and a trainer can compute it from the heads `cp_dump` writes
+/// (`heads.f32[j][0][..]`, summed), so a file names the talker it was trained on without hashing the whole GGUF.
+pub fn head_probe(model: &mut TalkerModel) -> Result<Vec<f32>, EngineError> {
+    let hs = model.config.cp_hidden_size as usize;
+    let n = (model.config.n_codebooks - 1) as usize;
+    let mut e = vec![0f32; hs];
+    e[0] = 1.0;
+    Ok(model.cp_heads_on(&e, 0, n)?.iter().map(|r| r.iter().sum()).collect())
+}
+
+/// A safetensors file's tensors by `(code, distance, part)`: values and shape.
+type Tensors<'a> = HashMap<(usize, usize, &'a str), (Vec<f32>, Vec<usize>)>;
+
+#[derive(Debug, Clone, Default)]
+struct Pair {
+    down: Vec<f32>,
+    up: Vec<f32>,
+    rank: usize,
+    /// `anchor` and `prev`, each the vocabulary by `rank`, and the vocabulary size; empty when the pair has none.
+    codes: Option<(Vec<f32>, Vec<f32>, usize)>,
+}
+
+impl DraftOffsets {
+    /// Reads `path`, refusing a file that is not safetensors, holds a tensor other than `F32`, names a pair out of
+    /// range, has `down` and `up` shapes that disagree with each other or with `hidden`, the predictor's width, or
+    /// code tables whose vocabulary is not `vocab`, the predictor's. It must record `head_probe` in its metadata, a
+    /// JSON list of 15 numbers; [`Talker::load_draft_offsets`] checks it against the talker.
+    pub fn load(path: &Path, hidden: usize, vocab: usize) -> Result<Self, EngineError> {
+        let bad = |why: String| err(format!("draft offsets {}: {why}", path.display()));
+        let bytes = std::fs::read(path).map_err(|e| bad(e.to_string()))?;
+        if bytes.len() < 8 {
+            return Err(bad("too short for a safetensors header".into()));
+        }
+        let n = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        let body = bytes
+            .get(8..8usize.saturating_add(n))
+            .ok_or_else(|| bad("the header runs past the end".into()))?;
+        let data = &bytes[8 + n..];
+        let header: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(body).map_err(|e| bad(format!("header: {e}")))?;
+        let mut tensors: Tensors<'_> = HashMap::new();
+        for (name, t) in &header {
+            if name == "__metadata__" {
+                continue;
+            }
+            let parts: Vec<&str> = name.split('.').collect();
+            let (j, d, which) = match parts.as_slice() {
+                ["draft", j, d, which @ ("down" | "up" | "anchor" | "prev")] => (
+                    j.parse::<usize>().map_err(|_| bad(format!("{name}: not a pair")))?,
+                    d.parse::<usize>().map_err(|_| bad(format!("{name}: not a pair")))?,
+                    *which,
+                ),
+                _ => return Err(bad(format!("{name}: not a draft offset tensor"))),
+            };
+            if !(1..15).contains(&j) || !(1..=7).contains(&d) || d > j {
+                return Err(bad(format!("{name}: code {j} at distance {d} is out of range")));
+            }
+            if t["dtype"] != "F32" {
+                return Err(bad(format!("{name}: dtype {}, not F32", t["dtype"])));
+            }
+            let ints = |key: &str| -> Vec<usize> {
+                t[key]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect())
+                    .unwrap_or_default()
+            };
+            let (shape, off) = (ints("shape"), ints("data_offsets"));
+            if shape.len() != 2
+                || off.len() != 2
+                || off[1] < off[0]
+                || off[1] - off[0] != 4 * shape[0] * shape[1]
+                || off[1] > data.len()
+            {
+                return Err(bad(format!("{name}: shape {shape:?} and offsets {off:?} do not agree")));
+            }
+            let v = data[off[0]..off[1]]
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                .collect();
+            tensors.insert((j, d, which), (v, shape));
+        }
+        let mut pairs = HashMap::new();
+        let mut used = 0;
+        for (&(j, d, which), (down, ds)) in &tensors {
+            if which != "down" {
+                continue;
+            }
+            let (u, us) = tensors
+                .get(&(j, d, "up"))
+                .ok_or_else(|| bad(format!("draft.{j}.{d}.down has no up")))?;
+            let rank = ds[0];
+            if ds[1] != hidden || us[0] != hidden || us[1] != rank {
+                return Err(bad(format!(
+                    "draft.{j}.{d}: down {ds:?} and up {us:?} do not fit a hidden width of {hidden}"
+                )));
+            }
+            used += 2;
+            let codes = match (tensors.get(&(j, d, "anchor")), tensors.get(&(j, d, "prev"))) {
+                (None, None) => None,
+                (Some((a, a_s)), Some((p, p_s))) => {
+                    if a_s[0] != vocab {
+                        return Err(bad(format!(
+                            "draft.{j}.{d}: code tables of {} codes, but the talker's code predictor has {vocab}",
+                            a_s[0]
+                        )));
+                    }
+                    if a_s[1] != rank || a_s != p_s {
+                        return Err(bad(format!(
+                            "draft.{j}.{d}: anchor {a_s:?} and prev {p_s:?} must both be the vocabulary by rank {rank}"
+                        )));
+                    }
+                    used += 2;
+                    Some((a.clone(), p.clone(), a_s[0]))
+                }
+                _ => return Err(bad(format!("draft.{j}.{d}: anchor and prev come together"))),
+            };
+            pairs.insert(
+                (j, d),
+                Pair {
+                    down: down.clone(),
+                    up: u.clone(),
+                    rank,
+                    codes,
+                },
+            );
+        }
+        if used != tensors.len() {
+            return Err(bad("a tensor belongs to no down and up pair".into()));
+        }
+        let head_probe: Vec<f32> = header
+            .get("__metadata__")
+            .and_then(|m| m.get("head_probe"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| serde_json::from_str::<Vec<f32>>(s).ok())
+            .ok_or_else(|| bad("its metadata names no talker (head_probe): it cannot be checked against one".into()))?;
+        Ok(Self {
+            pairs,
+            hidden,
+            head_probe,
+        })
+    }
+
+    /// The talker identity the file records ([`head_probe`]).
+    pub fn head_probe(&self) -> &[f32] {
+        &self.head_probe
+    }
+
+    /// The pairs the file holds.
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+
+    /// The row head `j` drafts from at distance `d`: `h` moved by that pair's offset, or `h` itself. `anchor` is
+    /// `out[j - d]` and `prev` is `out[j - 1]` (or the drafter's own preceding draft); a pair without code
+    /// embeddings ignores them, and a code outside a pair's vocabulary adds no row.
+    pub fn apply(&self, j: usize, d: usize, h: &[f32], anchor: i32, prev: i32) -> Vec<f32> {
+        let Some(pair) = self.pairs.get(&(j, d)) else {
+            return h.to_vec();
+        };
+        let (hs, rank) = (self.hidden, pair.rank);
+        let row = |table: &[f32], vocab: usize, code: i32, r: usize| -> f32 {
+            if code >= 0 && (code as usize) < vocab {
+                table[code as usize * rank + r]
+            } else {
+                0.0
+            }
+        };
+        let z: Vec<f32> = (0..rank)
+            .map(|r| {
+                let mut x: f32 = pair.down[r * hs..(r + 1) * hs].iter().zip(h).map(|(a, b)| a * b).sum();
+                if let Some((a, p, vocab)) = &pair.codes {
+                    x += row(a, *vocab, anchor, r) + row(p, *vocab, prev, r);
+                }
+                x / (1.0 + (-x).exp())
+            })
+            .collect();
+        (0..hs)
+            .map(|i| {
+                h[i] + pair.up[i * rank..(i + 1) * rank]
+                    .iter()
+                    .zip(&z)
+                    .map(|(a, b)| a * b)
+                    .sum::<f32>()
+            })
+            .collect()
+    }
+}
+
 /// The drafter of #627: the later depths' own heads applied to the latest hidden row
 /// ([`TalkerModel::cp_heads_on`]), with no new weights and no training. Each draft is drawn from the head's logits
 /// filtered as the verifier filters the predictor's own (temperature, top-k, top-p), and carries that distribution,
 /// so the verifier accepts it with probability `min(1, p / q)`. With `greedy` it takes the argmax instead and drafts a
-/// point mass, drawing nothing.
-#[derive(Debug, Clone, Copy, Default)]
+/// point mass, drawing nothing. With `offsets` (#685) each draft's row is first moved by its trained offset.
+#[derive(Debug, Clone, Default)]
 pub struct HeadDrafter {
     pub greedy: bool,
+    pub offsets: Option<std::rc::Rc<DraftOffsets>>,
 }
 
 impl Drafter for HeadDrafter {
@@ -2696,21 +2944,32 @@ impl Drafter for HeadDrafter {
         n: usize,
         rng: &mut Philox,
     ) -> Result<Vec<Draft>, EngineError> {
-        let rows = model.cp_heads_on(ctx.hidden, ctx.first, n)?;
-        Ok(rows
-            .into_iter()
-            .map(|mut logits| {
-                if self.greedy {
-                    return Draft {
-                        code: argmax(&logits),
-                        q: None,
-                    };
-                }
-                let q = filtered(&logits, ctx.sampling);
-                let code = sample_top_k_p(&mut logits, ctx.sampling, rng);
-                Draft { code, q: Some(q) }
-            })
-            .collect())
+        let draw = |mut logits: Vec<f32>, rng: &mut Philox| {
+            if self.greedy {
+                return Draft {
+                    code: argmax(&logits),
+                    q: None,
+                };
+            }
+            let q = filtered(&logits, ctx.sampling);
+            let code = sample_top_k_p(&mut logits, ctx.sampling, rng);
+            Draft { code, q: Some(q) }
+        };
+        let Some(o) = self.offsets.clone() else {
+            let rows = model.cp_heads_on(ctx.hidden, ctx.first, n)?;
+            return Ok(rows.into_iter().map(|logits| draw(logits, rng)).collect());
+        };
+        // Each draft conditions on the one before it, so they are drafted in order.
+        let anchor = ctx.codes[ctx.first - 1];
+        let mut drafts: Vec<Draft> = Vec::with_capacity(n);
+        for i in 0..n {
+            let j = ctx.first + i;
+            let prev = drafts.last().map_or(anchor, |d| d.code);
+            let h = o.apply(j, i + 1, ctx.hidden, anchor, prev);
+            let logits = model.cp_heads_on(&h, j, 1)?.remove(0);
+            drafts.push(draw(logits, rng));
+        }
+        Ok(drafts)
     }
 }
 
@@ -3384,7 +3643,7 @@ fn repetition_penalty(logits: &mut [f32], history: &[i32], penalty: f32) {
 }
 
 /// `transformer_sample_top_k_p` (`transformer_sampling.h:113-213`).
-fn sample_top_k_p(logits: &mut [f32], s: Sampling, rng: &mut Philox) -> i32 {
+pub fn sample_top_k_p(logits: &mut [f32], s: Sampling, rng: &mut Philox) -> i32 {
     let n = logits.len();
     if s.temperature <= 0.0 {
         return argmax(logits);

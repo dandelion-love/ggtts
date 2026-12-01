@@ -252,7 +252,7 @@ struct Models<'a> {
 /// The settings of one load: a Qwen3-TTS speaker and style instruction, the device, and (version 3 only) how the
 /// default model files are found, `None` for each one not given. An empty string is no setting. `models` is `None`
 /// for [`ggtts_load`], NULL settings and a version-2 struct, which load only the paths given, as they always have.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct Settings<'a> {
     speaker: Option<&'a str>,
     instruction: Option<&'a str>,

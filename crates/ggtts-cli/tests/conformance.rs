@@ -1141,6 +1141,7 @@ fn sampler_documents() -> Vec<(String, String)> {
         .map(|d| {
             let value = match d.kind {
                 Kind::Choice(c) => format!("{:?}", c[0]),
+                Kind::Path => "\"x\"".to_string(),
                 _ => "1".to_string(),
             };
             (

@@ -45,6 +45,9 @@ pub struct Voice {
     /// Codes per speculative code-predictor pass (#628, `load.subtalker_speculate`): 1 is the default predictor;
     /// above 1 installs [`SpeculativeCodePredictor`](crate::talker::SpeculativeCodePredictor) with the head drafter.
     pub speculate: usize,
+    /// Trained drafter offsets (#685, `load.subtalker_draft_offsets`) for the head drafter; read when `speculate` is
+    /// above 1, and refused at load when they do not fit the talker.
+    pub draft_offsets: Option<PathBuf>,
 }
 
 impl Default for Voice {
@@ -57,6 +60,7 @@ impl Default for Voice {
             device: Device::Cpu,
             trace: None,
             speculate: 1,
+            draft_offsets: None,
         }
     }
 }
@@ -134,9 +138,16 @@ impl Qwen3Tts {
         // Speculative codebooks (#628): the same distribution in fewer code-predictor passes.
         let mut talker = talker;
         if voice.speculate > 1 {
+            let offsets = match &voice.draft_offsets {
+                Some(p) => Some(std::rc::Rc::new(talker.load_draft_offsets(p)?)),
+                None => None,
+            };
             talker.set_code_predictor(Box::new(crate::talker::SpeculativeCodePredictor::new(
                 voice.speculate,
-                Box::new(crate::talker::HeadDrafter::default()),
+                Box::new(crate::talker::HeadDrafter {
+                    offsets,
+                    ..Default::default()
+                }),
             )));
         }
         // A checkpoint that takes no instruction refuses one here, in the words every front end shows.

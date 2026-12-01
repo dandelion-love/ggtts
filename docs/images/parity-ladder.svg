@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="300" viewBox="0 0 800 300" role="img" aria-label="Four ascending steps: tokens identical, audio identical, pipeline matches spec, distributions where identity cannot hold">
+  <title>How parity is tested: the ladder</title>
+  <defs>
+    <marker id="arrow-right" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g font-family="sans-serif">
+    <rect x="20" y="200" width="170" height="72" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="105" y="226" text-anchor="middle" font-size="14" font-weight="600" fill="#24292f">1 · Tokens identical</text>
+    <text x="105" y="246" text-anchor="middle" font-size="12" fill="#57606a">codec tokens match</text>
+    <text x="105" y="262" text-anchor="middle" font-size="12" fill="#57606a">the reference runtime</text>
+    <line x1="194" y1="236" x2="211" y2="236" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow-right)"/>
+    <rect x="215" y="150" width="170" height="72" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="300" y="176" text-anchor="middle" font-size="14" font-weight="600" fill="#24292f">2 · Audio identical</text>
+    <text x="300" y="196" text-anchor="middle" font-size="12" fill="#57606a">same tokens,</text>
+    <text x="300" y="212" text-anchor="middle" font-size="12" fill="#57606a">same audio</text>
+    <line x1="389" y1="186" x2="406" y2="186" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow-right)"/>
+    <rect x="410" y="100" width="170" height="72" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="495" y="126" text-anchor="middle" font-size="14" font-weight="600" fill="#24292f">3 · Pipeline matches</text>
+    <text x="495" y="146" text-anchor="middle" font-size="12" fill="#57606a">checked against</text>
+    <text x="495" y="162" text-anchor="middle" font-size="12" fill="#57606a">recorded cases</text>
+    <line x1="584" y1="136" x2="601" y2="136" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow-right)"/>
+    <rect x="605" y="50" width="170" height="72" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="690" y="76" text-anchor="middle" font-size="14" font-weight="600" fill="#24292f">4 · Distributions</text>
+    <text x="690" y="96" text-anchor="middle" font-size="12" fill="#57606a">where identity</text>
+    <text x="690" y="112" text-anchor="middle" font-size="12" fill="#57606a">cannot hold</text>
+  </g>
+</svg>

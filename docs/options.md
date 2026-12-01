@@ -1,5 +1,11 @@
 # Options
 
+For the default model files, cache, offline use and their complete download table, see [Model downloads](model-downloads.md).
+Run `ggtts-render --models` to list the named models, or select one with `--model hk-cantonese-1.7b`.
+The detailed renderer and engine guide is in the [technical reference](rc-technical-reference.md).
+Current trace output is `ggtts-trace/3`; readers also accept `/2`, while `/1` is no longer read.
+
+
 Every option a ggtts front end takes is defined once, in `ggtts_core::options`: a value (`Options`) with a version and
 five sections, and a table (`options::TABLE`) with one row per option. The schema,
 [`schemas/ggtts-options-1.schema.json`](../schemas/ggtts-options-1.schema.json), is generated from the table, and a test

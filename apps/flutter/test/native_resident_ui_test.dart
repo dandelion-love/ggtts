@@ -100,8 +100,6 @@ void main() {
             ),
           ),
         );
-        await tap('Allow downloads if needed');
-        await tap('Prepare model');
         await waitText('Model ready.');
         await tap('Speak');
         for (var i = 0; i < 250 && stage() != 1; i++) {

@@ -82,12 +82,11 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Prepare model'));
     await waitText('Downloading: 1 of 2 MB (50%), 1.0 MB/s');
     await tester.tap(find.text('Stop preparation'));
     await waitText('Model preparation stopped.');
     expect(find.text('Model ready.'), findsNothing);
-    await tester.tap(find.text('Prepare model'));
+    await tester.tap(find.text('Retry preparation'));
     await waitText('Model ready.');
     await tester.pumpWidget(const SizedBox());
   }, skip: !enabled);
@@ -123,8 +122,6 @@ void main() {
           ),
         ),
       );
-      await tap('Allow downloads if needed');
-      await tap('Prepare model');
       await waitText('Model ready.');
       await tap('Speak');
       await waitText('Generating first audio…');

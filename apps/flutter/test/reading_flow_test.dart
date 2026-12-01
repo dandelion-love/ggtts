@@ -36,9 +36,6 @@ bool _speakEnabled(WidgetTester tester) =>
     null;
 
 Future<void> _prepare(WidgetTester tester) async {
-  final button = find.text('Prepare model');
-  await tester.ensureVisible(button);
-  await tester.tap(button);
   await tester.pumpAndSettle();
   expect(find.text('Model ready.'), findsOneWidget);
 }

@@ -108,7 +108,8 @@ void main() {
         'ggtts-resident-ui-',
       );
       Future<void> waitText(String value) async {
-        for (var i = 0; i < 150; i++) {
+        final deadline = Stopwatch()..start();
+        while (deadline.elapsed < const Duration(seconds: 60)) {
           await tester.pump();
           if (find.text(value).evaluate().isNotEmpty) return;
           await tester.runAsync(
@@ -119,7 +120,8 @@ void main() {
       }
 
       Future<void> waitDiscardEnabled() async {
-        for (var i = 0; i < 150; i++) {
+        final deadline = Stopwatch()..start();
+        while (deadline.elapsed < const Duration(seconds: 60)) {
           final button = find.widgetWithText(TextButton, 'Discard read');
           if (button.evaluate().isNotEmpty &&
               tester.widget<TextButton>(button).onPressed != null) {
@@ -141,6 +143,7 @@ void main() {
       }
 
       try {
+        final prepareClock = Stopwatch()..start();
         await tester.pumpWidget(
           MaterialApp(
             home: ReadPage(
@@ -159,9 +162,6 @@ void main() {
         );
         await tester.ensureVisible(find.byKey(const Key('text')));
         await tester.enterText(find.byKey(const Key('text')), '你好。');
-        await tap('Allow downloads if needed');
-        final prepareClock = Stopwatch()..start();
-        await tap('Prepare model');
         await waitText('Model ready.');
         debugPrint(
           'resident-ui-smoke: offline prepare_ms=${prepareClock.elapsedMilliseconds}',
@@ -196,12 +196,12 @@ void main() {
         await waitDiscardEnabled();
         await tap('Discard read');
         await waitText('Read discarded.');
-        await tester.pumpWidget(const SizedBox());
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 100)),
-        );
       } finally {
-        directory.deleteSync(recursive: true);
+        // Dispose requests Stop and asynchronous close. The test cannot await
+        // the widget's close acknowledgement, so retain its temporary files
+        // rather than racing deletion or masking a primary failure.
+        await tester.pumpWidget(const SizedBox());
+        debugPrint('Resident test retained temporary read files');
       }
     },
     timeout: const Timeout(Duration(minutes: 5)),

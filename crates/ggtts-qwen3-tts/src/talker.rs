@@ -1042,6 +1042,11 @@ impl Talker {
         std::mem::replace(&mut self.step, step)
     }
 
+    /// Trained drafter offsets for this talker's code predictor (#685), checked against its hidden width.
+    pub fn load_draft_offsets(&self, path: &Path) -> Result<DraftOffsets, EngineError> {
+        DraftOffsets::load(path, self.model.config.cp_hidden_size as usize)
+    }
+
     /// Replace the code predictor, returning the one it replaces.
     pub fn set_code_predictor(&mut self, predictor: Box<dyn CodePredictor>) -> Box<dyn CodePredictor> {
         std::mem::replace(&mut self.predictor, predictor)
@@ -2678,14 +2683,133 @@ pub trait Drafter {
     ) -> Result<Vec<Draft>, EngineError>;
 }
 
+/// Trained offsets for [`HeadDrafter`] (#685): for each drafted code `j` (`out[j]`, 1 to 14) and draft distance `d`
+/// (1 to 7, so the draft is the `d`-th of its pass and reads the row that gave `out[j - d]`), a low-rank residual
+/// `h + up · silu(down · h)` applied to that row before head `j`. Read from a safetensors file of `F32` tensors named
+/// `draft.{j}.{d}.down` (`rank` by the hidden width) and `draft.{j}.{d}.up` (the hidden width by `rank`). A pair the
+/// file does not hold drafts from the row unchanged, as the untrained drafter does. The verifier is unchanged, so the
+/// codes keep their distribution whatever the offsets are; only acceptance moves.
+#[derive(Debug, Clone, Default)]
+pub struct DraftOffsets {
+    pairs: HashMap<(usize, usize), (Vec<f32>, Vec<f32>, usize)>,
+    hidden: usize,
+}
+
+impl DraftOffsets {
+    /// Reads `path`, refusing a file that is not safetensors, holds a tensor other than `F32`, names a pair out of
+    /// range, or has `down` and `up` shapes that disagree with each other or with `hidden`, the predictor's width.
+    pub fn load(path: &Path, hidden: usize) -> Result<Self, EngineError> {
+        let bad = |why: String| err(format!("draft offsets {}: {why}", path.display()));
+        let bytes = std::fs::read(path).map_err(|e| bad(e.to_string()))?;
+        if bytes.len() < 8 {
+            return Err(bad("too short for a safetensors header".into()));
+        }
+        let n = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        let body = bytes
+            .get(8..8usize.saturating_add(n))
+            .ok_or_else(|| bad("the header runs past the end".into()))?;
+        let data = &bytes[8 + n..];
+        let header: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(body).map_err(|e| bad(format!("header: {e}")))?;
+        let mut tensors: HashMap<(usize, usize, bool), (Vec<f32>, Vec<usize>)> = HashMap::new();
+        for (name, t) in &header {
+            if name == "__metadata__" {
+                continue;
+            }
+            let parts: Vec<&str> = name.split('.').collect();
+            let (j, d, up) = match parts.as_slice() {
+                ["draft", j, d, which @ ("down" | "up")] => (
+                    j.parse::<usize>().map_err(|_| bad(format!("{name}: not a pair")))?,
+                    d.parse::<usize>().map_err(|_| bad(format!("{name}: not a pair")))?,
+                    *which == "up",
+                ),
+                _ => return Err(bad(format!("{name}: not a draft offset tensor"))),
+            };
+            if !(1..15).contains(&j) || !(1..=7).contains(&d) || d > j {
+                return Err(bad(format!("{name}: code {j} at distance {d} is out of range")));
+            }
+            if t["dtype"] != "F32" {
+                return Err(bad(format!("{name}: dtype {}, not F32", t["dtype"])));
+            }
+            let ints = |key: &str| -> Vec<usize> {
+                t[key]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect())
+                    .unwrap_or_default()
+            };
+            let (shape, off) = (ints("shape"), ints("data_offsets"));
+            if shape.len() != 2
+                || off.len() != 2
+                || off[1] < off[0]
+                || off[1] - off[0] != 4 * shape[0] * shape[1]
+                || off[1] > data.len()
+            {
+                return Err(bad(format!("{name}: shape {shape:?} and offsets {off:?} do not agree")));
+            }
+            let v = data[off[0]..off[1]]
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                .collect();
+            tensors.insert((j, d, up), (v, shape));
+        }
+        let mut pairs = HashMap::new();
+        for (&(j, d, up), (down, ds)) in &tensors {
+            if up {
+                continue;
+            }
+            let (u, us) = tensors
+                .get(&(j, d, true))
+                .ok_or_else(|| bad(format!("draft.{j}.{d}.down has no up")))?;
+            let rank = ds[0];
+            if ds[1] != hidden || us[0] != hidden || us[1] != rank {
+                return Err(bad(format!(
+                    "draft.{j}.{d}: down {ds:?} and up {us:?} do not fit a hidden width of {hidden}"
+                )));
+            }
+            pairs.insert((j, d), (down.clone(), u.clone(), rank));
+        }
+        if pairs.len() * 2 != tensors.len() {
+            return Err(bad("an up tensor has no down".into()));
+        }
+        Ok(Self { pairs, hidden })
+    }
+
+    /// The pairs the file holds.
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+
+    /// The row head `j` drafts from at distance `d`: `h` moved by that pair's offset, or `h` itself.
+    pub fn apply(&self, j: usize, d: usize, h: &[f32]) -> Vec<f32> {
+        let Some((down, up, rank)) = self.pairs.get(&(j, d)) else {
+            return h.to_vec();
+        };
+        let hs = self.hidden;
+        let z: Vec<f32> = (0..*rank)
+            .map(|r| {
+                let x: f32 = down[r * hs..(r + 1) * hs].iter().zip(h).map(|(a, b)| a * b).sum();
+                x / (1.0 + (-x).exp())
+            })
+            .collect();
+        (0..hs)
+            .map(|i| h[i] + up[i * rank..(i + 1) * rank].iter().zip(&z).map(|(a, b)| a * b).sum::<f32>())
+            .collect()
+    }
+}
+
 /// The drafter of #627: the later depths' own heads applied to the latest hidden row
 /// ([`TalkerModel::cp_heads_on`]), with no new weights and no training. Each draft is drawn from the head's logits
 /// filtered as the verifier filters the predictor's own (temperature, top-k, top-p), and carries that distribution,
 /// so the verifier accepts it with probability `min(1, p / q)`. With `greedy` it takes the argmax instead and drafts a
-/// point mass, drawing nothing.
-#[derive(Debug, Clone, Copy, Default)]
+/// point mass, drawing nothing. With `offsets` (#685) each draft's row is first moved by its trained offset.
+#[derive(Debug, Clone, Default)]
 pub struct HeadDrafter {
     pub greedy: bool,
+    pub offsets: Option<std::rc::Rc<DraftOffsets>>,
 }
 
 impl Drafter for HeadDrafter {
@@ -2696,7 +2820,16 @@ impl Drafter for HeadDrafter {
         n: usize,
         rng: &mut Philox,
     ) -> Result<Vec<Draft>, EngineError> {
-        let rows = model.cp_heads_on(ctx.hidden, ctx.first, n)?;
+        let rows = match &self.offsets {
+            None => model.cp_heads_on(ctx.hidden, ctx.first, n)?,
+            Some(o) => (0..n)
+                .map(|i| {
+                    let j = ctx.first + i;
+                    let h = o.apply(j, i + 1, ctx.hidden);
+                    model.cp_heads_on(&h, j, 1).map(|mut r| r.remove(0))
+                })
+                .collect::<Result<_, _>>()?,
+        };
         Ok(rows
             .into_iter()
             .map(|mut logits| {

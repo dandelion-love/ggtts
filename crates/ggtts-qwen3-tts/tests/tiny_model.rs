@@ -1213,7 +1213,7 @@ fn speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_mod
         Box::new(SpeculativeCodePredictor::new(4, Box::new(RepeatDrafter))),
         Box::new(planted),
         Box::new(SpeculativeCodePredictor::new(4, Box::new(HeadDrafter::default()))),
-        Box::new(SpeculativeCodePredictor::new(4, Box::new(HeadDrafter { greedy: true }))),
+        Box::new(SpeculativeCodePredictor::new(4, Box::new(HeadDrafter { greedy: true, offsets: None }))),
     ];
     let (r, vocab) = speculative_experiment(arms, TRIALS);
     let [default, k1, uniform, uniform_again, repeat, plant, heads, heads_greedy] = <[_; 8]>::try_from(r).unwrap();

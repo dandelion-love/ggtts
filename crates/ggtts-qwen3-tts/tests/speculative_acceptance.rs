@@ -2,7 +2,8 @@
 //! 21 lines, with the code predictor's time against the default predictor's (K = 1 is the default bit for bit).
 //!
 //! A measurement, not a check: it prints a table and fails only when a render fails or nothing is proposed. Ignored by
-//! default; it needs the published talker:
+//! default; it needs the published talker. `GGTTS_DRAFT_OFFSETS` names trained drafter offsets (#685) to draft with;
+//! `GGTTS_LINES` a file of one text a line to render in place of the fixtures:
 //!
 //! ```text
 //! GGTTS_TALKER=<qwen-talker-1.7b q8_0 gguf> cargo test --release -p ggtts-qwen3-tts --features ggml \
@@ -21,6 +22,14 @@ const CAP: i32 = 600;
 
 /// The CPU fixtures' texts, the instruct fixtures' texts and the story fixture's sentences: 21 lines.
 fn lines() -> Vec<String> {
+    if let Ok(p) = std::env::var("GGTTS_LINES") {
+        return std::fs::read_to_string(p)
+            .unwrap()
+            .lines()
+            .map(|l| l.rsplit('\t').next().unwrap().trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+    }
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
     let tsv = |p: &str| -> Vec<String> {
         std::fs::read_to_string(here.join(p))
@@ -52,11 +61,15 @@ fn head_drafter_acceptance_per_depth_on_the_1_7b() {
         .unwrap_or(4);
     let mut talker = Talker::load(&path, threads).unwrap();
     let speaker = talker.default_speaker().expect("the talker names a default speaker");
+    let offsets = std::env::var("GGTTS_DRAFT_OFFSETS")
+        .ok()
+        .map(|p| std::rc::Rc::new(talker.load_draft_offsets(std::path::Path::new(&p)).unwrap()));
     let lines = lines();
     assert!(lines.len() >= 20, "{} lines", lines.len());
     println!(
-        "{} lines, speaker {speaker}, {threads} threads, seed {SEED}",
-        lines.len()
+        "{} lines, speaker {speaker}, {threads} threads, seed {SEED}, drafter offsets {}",
+        lines.len(),
+        offsets.as_ref().map_or("none".into(), |o| format!("{} pairs", o.len()))
     );
     let render = |talker: &mut Talker| -> (u64, f64, f64) {
         talker.take_component_times();
@@ -91,7 +104,11 @@ fn head_drafter_acceptance_per_depth_on_the_1_7b() {
     println!("\n| K | codes per pass | code predictor ms a frame | vs default | frames | per-depth acceptance (codebook 2 to 15) |");
     println!("|---|---:|---:|---:|---:|---|");
     for k in [2usize, 4, 8] {
-        let spec = SpeculativeCodePredictor::new(k, Box::new(HeadDrafter::default()));
+        let drafter = HeadDrafter {
+            offsets: offsets.clone(),
+            ..Default::default()
+        };
+        let spec = SpeculativeCodePredictor::new(k, Box::new(drafter));
         let stats = spec.stats.clone();
         talker.set_code_predictor(Box::new(spec));
         let (f, _wall, cp) = render(&mut talker);

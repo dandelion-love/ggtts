@@ -48,3 +48,7 @@ required-features = ["ggml"]
 [[example]]
 name = "generate"
 required-features = ["ggml"]
+
+[[example]]
+name = "cp_dump"
+required-features = ["ggml"]

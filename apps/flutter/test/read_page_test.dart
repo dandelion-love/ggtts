@@ -223,6 +223,12 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Model ready.'), findsOneWidget);
+      expect(find.text('Model default'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('voice')));
+      await tester.pumpAndSettle();
+      expect(find.text('voice-a'), findsOneWidget);
+      await tester.tap(find.text('voice-a').last);
+      await tester.pumpAndSettle();
       expect(find.text('voice-a'), findsOneWidget);
       expect(
         tester.widget<TextField>(find.byKey(const Key('steering'))).enabled,

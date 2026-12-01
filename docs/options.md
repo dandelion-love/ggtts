@@ -1,5 +1,11 @@
 # Options
 
+For the default model files, cache, offline use and their complete download table, see [Model downloads](model-downloads.md).
+Run `ggtts-render --models` to list the named models, or select one with `--model hk-cantonese-1.7b`.
+The detailed renderer and engine guide is in the [technical reference](rc-technical-reference.md).
+Current trace output is `ggtts-trace/3`; readers also accept `/2`, while `/1` is no longer read.
+
+
 Every option a ggtts front end takes is defined once, in `ggtts_core::options`: a value (`Options`) with a version and
 five sections, and a table (`options::TABLE`) with one row per option. The schema,
 [`schemas/ggtts-options-1.schema.json`](../schemas/ggtts-options-1.schema.json), is generated from the table, and a test
@@ -61,6 +67,8 @@ unset is the value every render had before these options existed, so a render th
 | `load.subtalker_temperature` | `--subtalker-temperature` | the talker's | the code predictor (codebooks 1 to 15); above 0, for the same reason |
 | `load.subtalker_top_k` | `--subtalker-top-k` | the talker's | 1 is greedy decoding, and is refused |
 | `load.subtalker_top_p` | `--subtalker-top-p` | the talker's | 0 and 1.0 are off |
+| `load.subtalker_speculate` | `--subtalker-speculate` | off (`1`) | speculative codebooks ([#628](https://github.com/dandelion-love/ggtts/issues/628)): `2`, `4` or `8` codes per code-predictor pass, drafted by the later depths' heads and accepted by rejection sampling. A variant option, identity class `distribution`: the same seed gives different codes from the same distribution. Refused beside a greedy sub-talker. |
+| `load.subtalker_draft_offsets` | `--subtalker-draft-offsets` | none | trained offsets for the speculative codebooks' drafter ([#685](https://github.com/dandelion-love/ggtts/issues/685)): a safetensors file of `draft.{j}.{d}.down` and `draft.{j}.{d}.up` tensors made for the talker. Each draft's hidden row is moved by its offset before the later depth's head, so more drafts are accepted; the verifier is unchanged, so the codes keep their distribution. Refused without `load.subtalker_speculate` above 1, and at load when a tensor does not fit the talker. |
 | `load.max_frames` | `--max-frames` | 1200 | the frame cap of one chunk, at 12.5 frames a second |
 | `load.language` | `--language` | `zh` | the reference CLI's `-l` names: `auto`, `en`, `ru`, `zh`, `ja`, `ko`, `de`, `fr`, `es`, `it`, `pt` |
 
@@ -162,6 +170,23 @@ key `render.scheduler`. Each front end:
 An engine states the values it runs (`Capabilities::schedulers`, `schedulers` in the C ABI's statement). An unknown
 value is refused by the parser and one the engine does not run by its capabilities, both under `render.scheduler` and
 before anything is drawn, on every front end. The record names the one that ran: `"scheduler": {"name", "identity"}`.
+
+The second is `render.stream_unit` ([#626](https://github.com/dandelion-love/ggtts/issues/626)): type enum,
+default `chunk` (exact), phase render, flag `--stream-unit`, document key `render.stream_unit`. `chunk` hands the
+output each kept chunk, judged and trimmed, as every render always has. `frame` (qwen3-tts only, class unmeasured)
+hands it the plan's first chunk as its frames are decoded by the carried-state frame decoder, in blocks of about a
+second, so on a raw stream first audio no longer waits for the whole first chunk (a levelled stream writes first
+when its hold is full, by default 5 s of audio, so there `frame` gains only when the hold is short); that chunk is drawn once and not trimmed, and later
+chunks stream by chunk (contract C6's frame clause in [render-pipeline.md](render-pipeline.md)). Each front end:
+
+* `ggtts-render` (`--story` and `--text`): carried, by flag or document;
+* `ggtts-book`: refused, as the stream options are (a book is written as one FLAC per chapter, not streamed);
+* the C ABI, Python and Kotlin: carried through the render document;
+* the Android app: carried, by handing its document to the Kotlin binding.
+
+An engine states the units it runs (`Capabilities::stream_units`, `stream_units` in the C ABI's statement); Kitten-TTS 2
+and the fake engine run `chunk` only and refuse `frame` under `render.stream_unit` before anything is drawn, as does a
+stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
 
 The test-only `plant` feature adds one planted scheduler, which the tests select as data; it is never in the table or
 the schema. `GGTTS_CPU_VARIANT` is not a variant option: it is machine configuration

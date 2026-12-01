@@ -87,7 +87,11 @@ fn filtered(logits: &[f32], s: Sampling) -> Vec<(i32, f32)> {
         let t = sorted[s.top_k as usize - 1];
         w.iter_mut().filter(|x| **x < t).for_each(|x| *x = f32::NEG_INFINITY);
     }
-    assert!(s.top_p >= 1.0 || s.top_p <= 0.0, "cp_dump records top-k only; top-p {} is not supported", s.top_p);
+    assert!(
+        s.top_p >= 1.0 || s.top_p <= 0.0,
+        "cp_dump records top-k only; top-p {} is not supported",
+        s.top_p
+    );
     let max = w.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     let mut p: Vec<(i32, f32)> = w
         .iter()
@@ -104,10 +108,17 @@ fn filtered(logits: &[f32], s: Sampling) -> Vec<(i32, f32)> {
 impl Capture {
     fn record(&self, hidden: &[f32], logits: &[f32], sub: Sampling) {
         let mut s = self.0.borrow_mut();
-        assert!(hidden.iter().chain(logits).all(|x| x.is_finite()), "a non-finite hidden row or logit");
+        assert!(
+            hidden.iter().chain(logits).all(|x| x.is_finite()),
+            "a non-finite hidden row or logit"
+        );
         s.hidden.extend(hidden.iter().map(|&x| f16(x)));
         let p = filtered(logits, sub);
-        assert!(p.len() <= TEACHER_SLOTS, "{} survivors exceed {TEACHER_SLOTS} slots", p.len());
+        assert!(
+            p.len() <= TEACHER_SLOTS,
+            "{} survivors exceed {TEACHER_SLOTS} slots",
+            p.len()
+        );
         for slot in 0..TEACHER_SLOTS {
             let (i, q) = p.get(slot).copied().unwrap_or((-1, 0.0));
             s.teacher.extend(i.to_le_bytes());
@@ -240,7 +251,10 @@ fn main() {
         talker.set_code_predictor(Box::new(Capture(sink.clone())));
         let captured = generate(&mut talker, &speaker, text, *seed, max_frames);
         talker.set_code_predictor(Box::new(GraphCodePredictor::default()));
-        assert_eq!(reference, captured, "the capture predictor's codes differ from the default predictor's");
+        assert_eq!(
+            reference, captured,
+            "the capture predictor's codes differ from the default predictor's"
+        );
         eprintln!("check: {} codes identical to the default predictor's", reference.len());
         // The check's own frames are not part of the dump; the heads it wrote are.
         let mut s = sink.borrow_mut();
@@ -271,7 +285,12 @@ fn main() {
         first += s.frames;
         s.frames = 0;
         if n % 20 == 0 {
-            eprintln!("{} / {} lines, {first} frames, {:.0} s", n + 1, lines.len(), t.elapsed().as_secs_f64());
+            eprintln!(
+                "{} / {} lines, {first} frames, {:.0} s",
+                n + 1,
+                lines.len(),
+                t.elapsed().as_secs_f64()
+            );
         }
     }
     let (hs, vocab) = sink.borrow().dims.unwrap();
@@ -288,5 +307,9 @@ fn main() {
         ),
     )
     .unwrap();
-    eprintln!("cp_dump: {} lines, {first} frames, {:.0} s", lines.len(), t.elapsed().as_secs_f64());
+    eprintln!(
+        "cp_dump: {} lines, {first} frames, {:.0} s",
+        lines.len(),
+        t.elapsed().as_secs_f64()
+    );
 }

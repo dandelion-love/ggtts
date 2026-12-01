@@ -213,7 +213,12 @@ fn drafter_offsets_need_speculation_and_are_recorded() {
         assert_eq!(r.key, "load.subtalker_draft_offsets", "{given:?}");
         assert!(r.message.contains("load.subtalker_speculate above 1"), "{}", r.message);
     }
-    let o = flags(&["--subtalker-speculate", "4", "--subtalker-draft-offsets", "o.safetensors"]);
+    let o = flags(&[
+        "--subtalker-speculate",
+        "4",
+        "--subtalker-draft-offsets",
+        "o.safetensors",
+    ]);
     check(&o, &qwen).unwrap();
     let info = EngineInfo {
         family: "qwen3-tts".into(),

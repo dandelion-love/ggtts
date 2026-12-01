@@ -18,6 +18,7 @@
     "subtalker_top_k": 40,
     "subtalker_top_p": 0.9,
     "subtalker_speculate": "4",
+    "subtalker_draft_offsets": "offsets.safetensors",
     "max_frames": 600,
     "language": "en"
   }

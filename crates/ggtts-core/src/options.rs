@@ -849,7 +849,9 @@ impl Load {
         put("subtalker_speculate", self.subtalker_speculate.clone().map(Value::from));
         put(
             "subtalker_draft_offsets",
-            self.subtalker_draft_offsets.as_ref().map(|p| Value::from(p.display().to_string())),
+            self.subtalker_draft_offsets
+                .as_ref()
+                .map(|p| Value::from(p.display().to_string())),
         );
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));

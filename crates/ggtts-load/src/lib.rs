@@ -386,7 +386,13 @@ mod tuning_tests {
         assert_eq!(voice(&["--subtalker-speculate", "4"]).speculate, 4);
         assert_eq!(voice(&[]).speculate, 1, "unset is off");
         assert_eq!(
-            voice(&["--subtalker-speculate", "4", "--subtalker-draft-offsets", "o.safetensors"]).draft_offsets,
+            voice(&[
+                "--subtalker-speculate",
+                "4",
+                "--subtalker-draft-offsets",
+                "o.safetensors"
+            ])
+            .draft_offsets,
             Some("o.safetensors".into())
         );
         assert_eq!(voice(&[]).draft_offsets, None, "unset drafts from the rows unchanged");

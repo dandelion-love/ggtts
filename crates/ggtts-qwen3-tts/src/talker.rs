@@ -2796,7 +2796,13 @@ impl DraftOffsets {
             })
             .collect();
         (0..hs)
-            .map(|i| h[i] + up[i * rank..(i + 1) * rank].iter().zip(&z).map(|(a, b)| a * b).sum::<f32>())
+            .map(|i| {
+                h[i] + up[i * rank..(i + 1) * rank]
+                    .iter()
+                    .zip(&z)
+                    .map(|(a, b)| a * b)
+                    .sum::<f32>()
+            })
             .collect()
     }
 }

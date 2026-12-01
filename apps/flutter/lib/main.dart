@@ -11,6 +11,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
 import 'playback_session.dart';
+import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'queue_controller.dart';
 import 'queue_monitor.dart';
@@ -236,10 +237,21 @@ Future<void> renderWithSession(
   PcmQueue? queue;
   PendingRead? pending;
   final timingPort = request['timingPort'] as SendPort?;
+  Pcm? spectrumPiece;
   final timings = ReadTimings(
-    onPiece: (wait, audio) => port.send({
-      'pieceMetrics': [wait, audio],
-    }),
+    onPiece: (wait, audio) {
+      List<int>? spectrum;
+      try {
+        final piece = spectrumPiece;
+        if (piece != null) spectrum = sampleSpectrum(piece.samples, piece.rate);
+      } catch (_) {
+        // Visualization must never change reading.
+      }
+      port.send({
+        'pieceMetrics': [wait, audio],
+        if (spectrum != null) 'spectrum': spectrum,
+      });
+    },
     sink: timingPort == null
         ? null
         : (line) => timingPort.send({'timing': line}),
@@ -261,34 +273,39 @@ Future<void> renderWithSession(
           request['text'] as String,
           Map<String, Object?>.from(request['render'] as Map),
           (piece) {
-            timings.piece(
-              samples: piece.samples.length,
-              rate: piece.rate,
-              setup: () {
-                if (!audioReady) {
-                  if (audio.init(sampleRate: piece.rate) != 0) {
-                    if (audio.state() == 3) throw ReadStopped();
-                    throw StateError('Could not initialize audio playback.');
+            spectrumPiece = piece;
+            try {
+              timings.piece(
+                samples: piece.samples.length,
+                rate: piece.rate,
+                setup: () {
+                  if (!audioReady) {
+                    if (audio.init(sampleRate: piece.rate) != 0) {
+                      if (audio.state() == 3) throw ReadStopped();
+                      throw StateError('Could not initialize audio playback.');
+                    }
+                    audioReady = true;
+                    sampleRate = piece.rate;
+                    queue = PcmQueue(
+                      audio.push,
+                      onFirstHandoff: () {
+                        port.send({'audioHandedOff': true, 'rate': piece.rate});
+                      },
+                    );
+                    port.send({'audioReady': true, 'rate': piece.rate});
                   }
-                  audioReady = true;
-                  sampleRate = piece.rate;
-                  queue = PcmQueue(
-                    audio.push,
-                    onFirstHandoff: () {
-                      port.send({'audioHandedOff': true, 'rate': piece.rate});
-                    },
-                  );
-                  port.send({'audioReady': true, 'rate': piece.rate});
-                }
-                if (sampleRate != piece.rate) {
-                  throw StateError(
-                    'Audio sample rate changed during the read.',
-                  );
-                }
-              },
-              save: () => pending!.append(piece),
-              handoff: () => queue!.add(piece.samples),
-            );
+                  if (sampleRate != piece.rate) {
+                    throw StateError(
+                      'Audio sample rate changed during the read.',
+                    );
+                  }
+                },
+                save: () => pending!.append(piece),
+                handoff: () => queue!.add(piece.samples),
+              );
+            } finally {
+              spectrumPiece = null;
+            }
             return true;
           },
           cancellationToken: cancellable ? request['token'] as int : null,
@@ -1468,7 +1485,11 @@ class _ReadPageState extends State<ReadPage> {
               _deliveryTimings.length < 128) {
             setState(
               () => _deliveryTimings.add(
-                DeliveryTiming(metrics[0] as int, metrics[1] as int),
+                DeliveryTiming(
+                  metrics[0] as int,
+                  metrics[1] as int,
+                  spectrum: validateSpectrum(message['spectrum']),
+                ),
               ),
             );
             continue;

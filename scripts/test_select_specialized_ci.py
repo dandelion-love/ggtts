@@ -36,6 +36,61 @@ def logging_fixtures():
             '[dependencies]\nserde_json = "1"\ntracing = "0.1.44"\ntracing-subscriber = "0.3.23"\n')
 
 
+class HistoricalReleaseVerificationTest(unittest.TestCase):
+    def test_only_main_pr_rechecks_historical_release_and_tags_verify_their_assets(self):
+        root = Path(__file__).resolve().parent.parent
+        ci = workflow_sections((root / ".github/workflows/ci.yml").read_text())[1]["release-build"]
+        marker = "      - name: Verify the latest published release as release.yml's verify-published does"
+        self.assertEqual(ci.count(marker), 1)
+        step = ci[ci.index(marker):].split("\n      - name:", 1)[0]
+        self.assertIn("if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.base_ref == 'main'", step)
+        self.assertIn('scripts/release_smoke.sh published "$tag" "$GITHUB_REPOSITORY"', step)
+        # Feature PRs retain their own newly built artifact's real render/smoke.
+        self.assertIn('scripts/release_smoke.sh render dist/release-ci', ci)
+        self.assertIn('scripts/release_smoke.sh container dist/release-ci', ci)
+        self.assertEqual(decide("pull_request", "rc", "feature", True, ["scripts/release_smoke.sh"]), {"package", "release"})
+        self.assertEqual(decide("pull_request", "main", "rc", True, []), set(JOBS))
+        release = (root / ".github/workflows/release.yml").read_text()
+        self.assertIn('tags: ["v*"]', release)
+        verify = workflow_sections(release)[1]["verify-published"]
+        self.assertIn("needs: publish", verify)
+        self.assertIn('scripts/release_smoke.sh published "$TAG" "$GITHUB_REPOSITORY" sums', verify)
+
+    @unittest.skipUnless(os.name != "nt", "published verifier requires POSIX bash")
+    def test_missing_attestation_fails_published_release_verification(self):
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            mock = Path(tmp) / "gh"
+            mock.write_text("""#!/usr/bin/env bash
+set -eu
+case "$1 $2" in
+  'release download')
+    while [ "$1" != '-D' ]; do shift; done
+    mkdir -p "$2"; printf x > "$2/asset.tar.gz" ;;
+  'api '*) echo 'asset.tar.gz sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881' ;;
+  'attestation verify') [ "${MISSING_ATTESTATION:-0}" = 0 ] ;;
+  *) exit 2 ;;
+esac
+""")
+            mock.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"])
+            command = ["bash", str(root / "scripts/release_smoke.sh"), "published", "v1", "test/repo"]
+            sums = Path(tmp) / "sums"
+            sums.mkdir()
+            (sums / "asset.tar.gz.sha256").write_text(
+                "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881  asset.tar.gz\n"
+            )
+            # Promotion verifies GitHub's digest; a tag release also supplies build sums.
+            for args in (command, [*command, str(sums)]):
+                good = subprocess.run(args, env=env, capture_output=True, text=True)
+                self.assertEqual(good.returncode, 0, good.stderr)
+                env["MISSING_ATTESTATION"] = "1"
+                missing = subprocess.run(args, env=env, capture_output=True, text=True)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn("gh attestation verify refused asset.tar.gz", missing.stderr)
+                del env["MISSING_ATTESTATION"]
+
+
 class SelectionTest(unittest.TestCase):
     def test_cuda_compile_runs_on_promotion_and_build_affecting_rc_pushes_only(self):
         # Every pull request into main, whatever it changes; no pull request into any other branch.

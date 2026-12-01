@@ -28,6 +28,31 @@ void main() {
   final enabled =
       Platform.isLinux &&
       Platform.environment['GGTTS_READ_NATIVE_FIXTURE'] == '1';
+  test('fixture queue reports only an initialized active session', () {
+    final native = DynamicLibrary.open(Platform.environment['GGTTS_LIB']!);
+    final queued = native
+        .lookupFunction<Int64 Function(Uint64), int Function(int)>(
+          'ma_stream_session_queued_frames',
+        );
+    expect(queued(0), -1);
+    final session = AudioSession.reserve()!;
+    try {
+      expect(queued(session.id), -1); // Reserved, not initialized.
+      expect(queued(session.id + 1), -1); // Unknown reservation.
+      expect(session.init(sampleRate: 24000), 0);
+      expect(session.queuedFrames(), 0);
+      expect(session.pause(), 0);
+      expect(session.queuedFrames(), 0);
+      expect(session.resume(), 0);
+      expect(session.queuedFrames(), 0);
+      expect(session.stop(), 0);
+      expect(session.queuedFrames(), -1);
+    } finally {
+      expect(session.release(), 0);
+    }
+    expect(queued(session.id), -1); // Stale after release.
+    expect(queued(0), -1); // Zero is never a reservation.
+  }, skip: enabled ? false : 'Requires the Linux native fixture');
   test(
     'real FFI isolates stop blocked generation and paused full output',
     () async {

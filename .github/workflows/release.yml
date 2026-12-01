@@ -591,9 +591,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          # The Flutter app is built with build_app.sh --no-tests while its read fixture tests are red (#651).
-          # Remove this line with the --no-tests in scripts/release_android.sh.
-          APP_TESTS_SKIPPED_NOTE: "The Flutter app's read fixture tests (cancellation, error message) were not run for this build: https://github.com/dandelion-love/ggtts/issues/651"
         run: |
           bash scripts/publish_release.sh dist/*
 

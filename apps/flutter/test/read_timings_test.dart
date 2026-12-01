@@ -49,6 +49,84 @@ void main() {
     ]);
   });
 
+  test('callback wait excludes delayed output handoff', () {
+    var now = 0;
+    final values = <List<int>>[];
+    final timings = ReadTimings(
+      nowMicros: () => now,
+      sink: (_) {},
+      onPiece: (wait, audio) => values.add([wait, audio]),
+    );
+    timings.beginStream();
+    now += 100000;
+    timings.piece(
+      samples: 1,
+      rate: 1,
+      setup: () {},
+      save: () {},
+      handoff: () {
+        now += 3000000;
+      },
+    );
+    now += 200000;
+    timings.piece(
+      samples: 1,
+      rate: 1,
+      setup: () {},
+      save: () {},
+      handoff: () {},
+    );
+    expect(values, [
+      [100, 1000],
+      [200, 1000],
+    ]);
+  });
+
+  test('successful callbacks publish bounded numeric metrics only', () {
+    var now = 0;
+    final values = <List<int>>[];
+    final timings = ReadTimings(
+      nowMicros: () => now,
+      sink: (_) {},
+      maxPieces: 1,
+      onPiece: (wait, audio) => values.add([wait, audio]),
+    );
+    timings.beginStream();
+    now += 500000;
+    timings.piece(
+      samples: 24000,
+      rate: 24000,
+      setup: () {},
+      save: () {},
+      handoff: () {},
+    );
+    timings.piece(
+      samples: 24000,
+      rate: 24000,
+      setup: () {},
+      save: () {},
+      handoff: () {},
+    );
+    expect(values, [
+      [500, 1000],
+    ]);
+    final safe = ReadTimings(
+      nowMicros: () => 0,
+      sink: (_) {},
+      onPiece: (_, _) => throw StateError('observer'),
+    );
+    expect(
+      () => safe.piece(
+        samples: 1,
+        rate: 1,
+        setup: () {},
+        save: () {},
+        handoff: () {},
+      ),
+      returnsNormally,
+    );
+  });
+
   test('failure text is never logged and the original failure propagates', () {
     var now = 0;
     final lines = <String>[];

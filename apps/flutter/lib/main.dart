@@ -976,6 +976,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _prepare({bool offline = true}) async {
+    _epubGeneration++;
     if (ResidentWorkerClient.requiresRestart) {
       if (mounted)
         setState(() {
@@ -1239,6 +1240,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _pasteText() async {
+    _epubGeneration++;
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text;
@@ -1262,6 +1264,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   void _clearText() {
+    _epubGeneration++;
     final previous = _text.value;
     final book = _importedBook;
     setState(() {
@@ -1293,6 +1296,7 @@ class _ReadPageState extends State<ReadPage> {
           (_settings['render'] as Map)['stream_unit'] == 'frame');
 
   Future<void> _speak() async {
+    _epubGeneration++;
     if (_frameSelected && !supportsFrameStreaming(_schema, _caps)) {
       setState(
         () => _error = 'Frame streaming is unavailable for this model. Turn it off to continue.',
@@ -1643,6 +1647,7 @@ class _ReadPageState extends State<ReadPage> {
 
   Future<void> _saveRead() async {
     if (_busy || _pendingToken == null) return;
+    _epubGeneration++;
     _pendingScanGeneration++;
     setState(() {
       _busy = true;
@@ -1667,6 +1672,7 @@ class _ReadPageState extends State<ReadPage> {
 
   Future<void> _discardRead() async {
     if (_busy || _pendingToken == null) return;
+    _epubGeneration++;
     _pendingScanGeneration++;
     setState(() {
       _busy = true;
@@ -1722,6 +1728,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _openReads() async {
+    _epubGeneration++;
     _pendingScanGeneration++;
     try {
       final library = SavedReads(await _readRoot());
@@ -1737,6 +1744,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _openSettings() async {
+    _epubGeneration++;
     try {
       final store = await settingsStore();
       if (!mounted) return;

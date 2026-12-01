@@ -264,6 +264,77 @@ void main() {
     }
   });
 
+  testWidgets('late cancellation failure cannot contaminate a new read', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('ggtts-epub-signal-');
+    final native = Completer<String>();
+    final cancelPicker = Completer<void>();
+    final events = <String>[];
+    final readDirectory = Completer<Directory>();
+    var blockRead = false;
+    final operation = AndroidEpubImport(
+      pick: () async => {'handle': 'owned', 'path': 'snapshot'},
+      release: (_) async {
+        events.add('release');
+        return false;
+      },
+      cancelPicker: () => cancelPicker.future,
+      inspector: () => AndroidEpubInspection.forTesting(
+        () => 5,
+        (_) {},
+        (_) => events.add('free'),
+        (_, _) => native.future,
+      ),
+    );
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadPage(
+            prepare: (_) async => {
+              'schema': <String, Object?>{},
+              'capabilities': <String, Object?>{},
+            },
+            loadSettings: () async => {},
+            readDirectory: () =>
+                blockRead ? readDirectory.future : Future.value(root),
+            androidEpubImport: () => operation,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pump();
+      await tester.pump();
+      await tester.ensureVisible(find.text('Stop EPUB import'));
+      await tester.tap(find.text('Stop EPUB import'));
+      await tester.pump();
+      await tester.pump();
+      expect(events, isEmpty);
+      native.complete(valid);
+      await tester.pump();
+      await tester.pump();
+      expect(events, ['free', 'release']);
+      expect(find.textContaining('temporary EPUB snapshot'), findsOneWidget);
+      blockRead = true;
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Speak'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Speak'));
+      await tester.pump();
+      expect(find.text('Preparing read…'), findsOneWidget);
+      cancelPicker.completeError(StateError('late signal failure'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('late signal failure'), findsNothing);
+      expect(find.textContaining('temporary EPUB snapshot'), findsNothing);
+    } finally {
+      if (!native.isCompleted) native.complete(valid);
+      if (!readDirectory.isCompleted) readDirectory.complete(root);
+      if (!cancelPicker.isCompleted) cancelPicker.complete();
+      await tester.pumpWidget(const SizedBox());
+      root.deleteSync(recursive: true);
+    }
+  });
+
   testWidgets(
     'cancelled native import reports failed cleanup and preserves draft',
     (tester) async {

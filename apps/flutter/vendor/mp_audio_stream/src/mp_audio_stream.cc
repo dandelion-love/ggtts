@@ -92,6 +92,7 @@ static ma_uint32 prebuffer_target_frames = 0;
 static ma_uint32 prebuffer_low_frames = 0;
 static ma_uint32 prebuffer_capacity_frames = 0;
 static std::atomic<bool> prebuffer_ended{false};
+static std::atomic<bool> prebuffer_first_push{false};
 static std::atomic<bool> prebuffer_force_progress{false};
 // One callback writer publishes all three saturating counters together.
 // bits 0..7 observed gate entries, 8..15 releases, 16..31 active shortfall callbacks.
@@ -233,7 +234,8 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
 #endif
 
     if (read_frames < frame_count) {
-        if (prebuffer_diagnostics_enabled && !prebuffer_ended.load(std::memory_order_acquire))
+        if (prebuffer_diagnostics_enabled && prebuffer_first_push.load(std::memory_order_acquire) &&
+            !prebuffer_ended.load(std::memory_order_acquire))
             diagnostic = increment_field(diagnostic, 16, 65535);
         _ctx->is_exhaust = true;
         _ctx->exhaust_count++;
@@ -277,6 +279,7 @@ static int64_t push_locked(float* buf, int64_t length) {
     }
 
     rb_write(buf, frames);
+    if (frames > 0) prebuffer_first_push.store(true, std::memory_order_release);
 
     if (prebuffer_waiting.load(std::memory_order_relaxed) &&
         ma_pcm_rb_available_read(&_ctx->rb) >= prebuffer_target_frames) {
@@ -394,6 +397,7 @@ static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, in
     prebuffer_low_frames = prebuffer_target_frames / 4;
     prebuffer_capacity_frames = (ma_uint32)(max_buffer_size / channels);
     prebuffer_ended.store(false, std::memory_order_release);
+    prebuffer_first_push.store(false, std::memory_order_release);
     prebuffer_force_progress.store(false, std::memory_order_release);
     prebuffer_diagnostics.store(0, std::memory_order_release);
     prebuffer_callback_waiting = false;

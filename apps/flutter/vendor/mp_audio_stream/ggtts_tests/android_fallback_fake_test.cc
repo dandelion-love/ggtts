@@ -221,7 +221,10 @@ int main(int argc, char**) {
     const auto baseline = ma_stream_session_new();
     assert(ma_stream_session_init_buffered(baseline, 8, 0, 1, 24000, 0, 0) == 0);
     assert(ma_stream_session_buffer_diagnostics(baseline) == 0);
-    data_callback(nullptr, measuredOut, nullptr, 2);
+    data_callback(nullptr, measuredOut, nullptr, 2); // pre-first-push excluded
+    assert(ma_stream_session_buffer_diagnostics(baseline) == 0);
+    assert(ma_stream_session_push(baseline, pair, 2) == 0);
+    data_callback(nullptr, measuredOut, nullptr, 4);
     assert(ma_stream_session_buffer_diagnostics(baseline) == (1 << 16));
     for (int i = 0; i < 65540; ++i) data_callback(nullptr, measuredOut, nullptr, 2);
     assert(ma_stream_session_buffer_diagnostics(baseline) == (int64_t(65535) << 16));

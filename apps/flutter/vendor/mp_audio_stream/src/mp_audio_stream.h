@@ -70,7 +70,8 @@ EXPORT int64_t ma_stream_session_buffering(uint64_t id);
 // 8..15 gate releases, 16..31 ungated active-input shortfall callbacks.
 // Fields saturate at their maximum; -1 means invalid/uninitialized/released.
 // A stopped session remains observable until released. Intentional gate
-// silence and post-end drain are excluded. This is not a hardware underrun.
+// silence, pre-first-push startup and post-end drain are excluded. A callback
+// racing first push or end-input may be counted on either side of the boundary. This is not a hardware underrun.
 EXPORT int64_t ma_stream_session_buffer_diagnostics(uint64_t id);
 EXPORT int64_t ma_stream_session_pause(uint64_t id);
 EXPORT int64_t ma_stream_session_resume(uint64_t id);

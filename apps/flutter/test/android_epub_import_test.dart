@@ -29,7 +29,7 @@ void main() {
         inspector: () => throw StateError('must not inspect'),
       );
       final result = operation.run();
-      operation.cancel();
+      await operation.cancel();
       picked.complete({'handle': 'owned', 'path': 'snapshot'});
       expect(await result, isNull);
       expect(events, ['cancel-picker', 'release:owned']);
@@ -59,13 +59,50 @@ void main() {
       final result = operation.run();
       await Future<void>.delayed(Duration.zero);
       final expectation = expectLater(result, throwsStateError);
-      operation.cancel();
+      await operation.cancel();
       expect(events, ['signal:5']);
       native.complete(valid);
       await expectation;
       expect(events, ['signal:5', 'free:5', 'release:owned']);
     },
   );
+
+  test('failed cancellation retains ownership until worker returns', () async {
+    final native = Completer<String>();
+    final events = <String>[];
+    final operation = AndroidEpubImport(
+      pick: () async => {'handle': 'owned', 'path': 'snapshot'},
+      release: (_) async {
+        events.add('release');
+        return true;
+      },
+      cancelPicker: () async => throw StateError('picker signal failed'),
+      inspector: () => AndroidEpubInspection.forTesting(
+        () => 5,
+        (_) => throw StateError('native signal failed'),
+        (_) => events.add('free'),
+        (_, _) => native.future,
+      ),
+    );
+    final result = operation.run();
+    await Future<void>.delayed(Duration.zero);
+    final resultCheck = expectLater(result, throwsStateError);
+    await expectLater(
+      operation.cancel(),
+      throwsA(
+        predicate(
+          (error) =>
+              error is EpubCancellationException &&
+              error.toString().contains('native signal failed') &&
+              error.toString().contains('picker signal failed'),
+        ),
+      ),
+    );
+    expect(events, isEmpty);
+    native.complete(valid);
+    await resultCheck;
+    expect(events, ['free', 'release']);
+  });
 
   test('snapshot cleanup failure is surfaced after cancellation', () async {
     final picked = Completer<Map<String, Object?>?>();
@@ -75,7 +112,7 @@ void main() {
       cancelPicker: () async {},
     );
     final result = operation.run();
-    operation.cancel();
+    await operation.cancel();
     picked.complete({'handle': 'owned', 'path': 'snapshot'});
     await expectLater(result, throwsA(isA<EpubSnapshotCleanupException>()));
   });
@@ -106,6 +143,126 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'failed cancellation signal is visible while worker remains active',
+    (tester) async {
+      final root = Directory.systemTemp.createTempSync('ggtts-epub-signal-');
+      final native = Completer<String>();
+      final events = <String>[];
+      final operation = AndroidEpubImport(
+        pick: () async => {'handle': 'owned', 'path': 'snapshot'},
+        release: (_) async {
+          events.add('release');
+          return false;
+        },
+        cancelPicker: () async {},
+        inspector: () => AndroidEpubInspection.forTesting(
+          () => 5,
+          (_) => throw StateError('signal failure'),
+          (_) => events.add('free'),
+          (_, _) => native.future,
+        ),
+      );
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReadPage(
+              prepare: (_) async => {
+                'schema': <String, Object?>{},
+                'capabilities': <String, Object?>{},
+              },
+              loadSettings: () async => {},
+              readDirectory: () async => root,
+              androidEpubImport: () => operation,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Open EPUB'));
+        await tester.pump();
+        await tester.pump();
+        await tester.ensureVisible(find.text('Stop EPUB import'));
+        await tester.tap(find.text('Stop EPUB import'));
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('signal failure'), findsOneWidget);
+        expect(events, isEmpty);
+        native.complete(valid);
+        await tester.pump();
+        await tester.pump();
+        expect(events, ['free', 'release']);
+        expect(find.textContaining('signal failure'), findsOneWidget);
+        expect(find.textContaining('temporary EPUB snapshot'), findsOneWidget);
+      } finally {
+        if (!native.isCompleted) native.complete(valid);
+        await tester.pumpWidget(const SizedBox());
+        root.deleteSync(recursive: true);
+      }
+    },
+  );
+
+  testWidgets('late cancellation failure preserves prior cleanup error', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('ggtts-epub-signal-');
+    final native = Completer<String>();
+    final cancelPicker = Completer<void>();
+    final events = <String>[];
+    final operation = AndroidEpubImport(
+      pick: () async => {'handle': 'owned', 'path': 'snapshot'},
+      release: (_) async {
+        events.add('release');
+        return false;
+      },
+      cancelPicker: () => cancelPicker.future,
+      inspector: () => AndroidEpubInspection.forTesting(
+        () => 5,
+        (_) {},
+        (_) => events.add('free'),
+        (_, _) => native.future,
+      ),
+    );
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadPage(
+            prepare: (_) async => {
+              'schema': <String, Object?>{},
+              'capabilities': <String, Object?>{},
+            },
+            loadSettings: () async => {},
+            readDirectory: () async => root,
+            androidEpubImport: () => operation,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pump();
+      await tester.pump();
+      await tester.ensureVisible(find.text('Stop EPUB import'));
+      await tester.tap(find.text('Stop EPUB import'));
+      await tester.pump();
+      await tester.pump();
+      expect(events, isEmpty);
+      native.complete(valid);
+      await tester.pump();
+      await tester.pump();
+      expect(events, ['free', 'release']);
+      expect(find.textContaining('temporary EPUB snapshot'), findsOneWidget);
+      cancelPicker.completeError(StateError('late signal failure'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('late signal failure'), findsOneWidget);
+      expect(find.textContaining('temporary EPUB snapshot'), findsOneWidget);
+    } finally {
+      if (!native.isCompleted) native.complete(valid);
+      if (!cancelPicker.isCompleted) cancelPicker.complete();
+      await tester.pumpWidget(const SizedBox());
+      root.deleteSync(recursive: true);
+    }
+  });
 
   testWidgets(
     'cancelled native import reports failed cleanup and preserves draft',

@@ -37,6 +37,7 @@ import 'saved_reads_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
 import 'android_epub_import.dart';
+import 'android_epub_inspection.dart' show EpubTokenCleanupException;
 
 void main() => runApp(const ReadApp());
 
@@ -679,6 +680,7 @@ class _ReadPageState extends State<ReadPage> {
   bool _controlPending = false;
   bool _busy = false;
   bool _epubImporting = false;
+  int _epubGeneration = 0;
   bool _epubCancelled = false;
   AndroidEpubImport? _epubOperation;
   bool _preparing = false;
@@ -1121,6 +1123,7 @@ class _ReadPageState extends State<ReadPage> {
     setState(() {
       _busy = true;
       _epubImporting = true;
+      _epubGeneration++;
       _epubCancelled = false;
       _error = null;
     });
@@ -1147,8 +1150,12 @@ class _ReadPageState extends State<ReadPage> {
       }
     } catch (error) {
       if (mounted &&
-          (!_epubCancelled || error is EpubSnapshotCleanupException)) {
-        setState(() => _error = error.toString());
+          (!_epubCancelled ||
+              error is EpubSnapshotCleanupException ||
+              error is EpubTokenCleanupException)) {
+        setState(
+          () => _error = _error == null ? error.toString() : '$_error; $error',
+        );
       }
     } finally {
       _epubOperation = null;
@@ -1161,10 +1168,26 @@ class _ReadPageState extends State<ReadPage> {
     }
   }
 
-  void _cancelEpubImport() {
+  void _cancelEpubImport({bool updateUi = true}) {
     if (!_epubImporting) return;
     _epubCancelled = true;
-    _epubOperation?.cancel();
+    final operation = _epubOperation;
+    final generation = _epubGeneration;
+    if (operation != null) {
+      unawaited(
+        operation.cancel().catchError((Object error) {
+          if (updateUi && mounted && generation == _epubGeneration) {
+            setState(
+              () => _error = _error == null
+                  ? error.toString()
+                  : '$_error; $error',
+            );
+          } else {
+            debugPrint('ggtts-read: EPUB cancellation failed: $error');
+          }
+        }),
+      );
+    }
   }
 
   void _startReadClock() {
@@ -1751,7 +1774,7 @@ class _ReadPageState extends State<ReadPage> {
     _diagnostics?.close();
     _diagnosticPlayer?.dispose();
     _sharedInbox?.close();
-    _cancelEpubImport();
+    _cancelEpubImport(updateUi: false);
     _stopPreparation(updateUi: false);
     _stopRead(updateUi: false);
     _queue.dispose();
@@ -2046,7 +2069,7 @@ class _ReadPageState extends State<ReadPage> {
               if (_epubImporting &&
                   (Platform.isAndroid || widget.androidEpubImport != null))
                 TextButton(
-                  onPressed: _cancelEpubImport,
+                  onPressed: () => _cancelEpubImport(),
                   child: const Text('Stop EPUB import'),
                 ),
               if (_busy) const LinearProgressIndicator(),

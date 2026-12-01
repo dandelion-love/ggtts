@@ -101,7 +101,12 @@ void main() {
     await expectLater(
       inspection.inspect('snapshot'),
       throwsA(
-        predicate((error) => error.toString().contains('worker failure')),
+        predicate(
+          (error) =>
+              error is EpubTokenCleanupException &&
+              error.toString().contains('worker failure') &&
+              error.toString().contains('cleanup failure'),
+        ),
       ),
     );
   });

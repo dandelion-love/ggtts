@@ -17,6 +17,14 @@ class EpubSnapshotCleanupException implements Exception {
       : '$primary; could not remove the temporary EPUB snapshot.';
 }
 
+class EpubCancellationException implements Exception {
+  EpubCancellationException(this.failures);
+  final List<Object> failures;
+  @override
+  String toString() =>
+      'Could not fully signal EPUB cancellation: ${failures.join('; ')}';
+}
+
 class AndroidEpubImport {
   AndroidEpubImport({
     Future<Map<String, Object?>?> Function()? pick,
@@ -82,17 +90,19 @@ class AndroidEpubImport {
     return _cancelled ? null : book;
   }
 
-  void cancel() {
+  Future<void> cancel() async {
     _cancelled = true;
+    final failures = <Object>[];
     try {
       _activeInspection?.cancel();
-    } catch (_) {
-      /* Wait for worker return regardless. */
+    } catch (error) {
+      failures.add(error);
     }
     try {
-      unawaited(_cancelPicker().catchError((Object _) {}));
-    } catch (_) {
-      // The picker may already have been detached; keep waiting for ownership.
+      await _cancelPicker();
+    } catch (error) {
+      failures.add(error);
     }
+    if (failures.isNotEmpty) throw EpubCancellationException(failures);
   }
 }

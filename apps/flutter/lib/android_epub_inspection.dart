@@ -70,6 +70,15 @@ String inspectEpubNative(String path, int token, {DynamicLibrary? library}) {
   });
 }
 
+class EpubTokenCleanupException implements Exception {
+  EpubTokenCleanupException(this.primary, this.cleanup);
+  final Object? primary;
+  final Object cleanup;
+  @override
+  String toString() =>
+      '${primary == null ? '' : '$primary; '}could not release the EPUB cancellation token: $cleanup';
+}
+
 /// One inspection at a time. Cancellation fences late success; the token is
 /// retained until the worker future completes, even if cancellation is signalled.
 class AndroidEpubInspection {
@@ -111,13 +120,20 @@ class AndroidEpubInspection {
       _token = null;
       try {
         _free(token);
-      } catch (_) {
-        /* Preserve the original failure. */
+      } catch (cleanup) {
+        Error.throwWithStackTrace(
+          EpubTokenCleanupException(error, cleanup),
+          stack,
+        );
       }
       Error.throwWithStackTrace(error, stack);
     }
     _token = null;
-    _free(token);
+    try {
+      _free(token);
+    } catch (cleanup) {
+      throw EpubTokenCleanupException(null, cleanup);
+    }
     return book;
   }
 

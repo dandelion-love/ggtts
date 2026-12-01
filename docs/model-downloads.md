@@ -93,4 +93,3 @@ report directory's `duration.json`, the instrument report's `report.json` and `r
 (which also fills its `model_sha256` and `codec_sha256`). A cached file's hash is the pinned one it was verified
 against. A given file is hashed once per run, after the model loads: about 1.3 s for the 2 GB talker on one desktop
 CPU. It is not cached by size and modification time, so the recorded hash is always of the bytes that were used.
-

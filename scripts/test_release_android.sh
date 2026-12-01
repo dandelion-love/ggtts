@@ -18,4 +18,34 @@ fill; bash "$s" check "$tag" "$d/out"
 for f in "${files[@]}"; do fill; rm "$d/out/$f"; refused "missing $f"; done
 fill; : > "$d/out/${files[3]}"; refused "an empty Flutter APK"
 fill; echo x > "$d/out/stray.apk"; refused "an unexpected file"
+# Exercise the actual release recipe with disposable native and Flutter builders.
+mock="$d/mock"
+mkdir -p "$mock/scripts" "$mock/apps/flutter/tool" "$mock/apps/flutter/build/app/outputs/flutter-apk" \
+    "$mock/crates/ggtts-ggml-sys/src" "$mock/licenses" "$d/bin"
+cp "$s" "$mock/scripts/release_android.sh"
+cp "$root/crates/ggtts-ggml-sys/src/lib.rs" "$mock/crates/ggtts-ggml-sys/src/lib.rs"
+for f in LICENSE THIRD_PARTY.md; do : > "$mock/$f"; done
+for f in Apache-2.0.txt android-crates.txt ggml-LICENSE.txt; do : > "$mock/licenses/$f"; done
+cat > "$d/bin/git" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' fake-commit
+EOF
+cat > "$mock/scripts/android_build.sh" <<'EOF'
+#!/usr/bin/env bash
+set -e
+mkdir -p "$2"
+for f in ggtts-render libggml.so BUILDINFO.json ggtts.aar ggtts-demo-debug.apk; do echo x > "$2/$f"; done
+EOF
+cat > "$mock/apps/flutter/tool/build_app.sh" <<'EOF'
+#!/usr/bin/env bash
+set -e
+[ "$#" -eq 1 ] && [ "$1" = android ] || { echo 'unexpected Flutter arguments' >&2; exit 3; }
+[ "${MOCK_FLUTTER_FAIL:-0}" != 1 ] || exit 4
+echo x > "$(dirname "$0")/../build/app/outputs/flutter-apk/app-release.apk"
+EOF
+chmod +x "$d/bin/git"
+PATH="$d/bin:$PATH" bash "$mock/scripts/release_android.sh" build "$tag" "$d/mock-out"
+if MOCK_FLUTTER_FAIL=1 PATH="$d/bin:$PATH" bash "$mock/scripts/release_android.sh" build "$tag" "$d/fail-out"; then
+    echo "FAILED: release succeeded when Flutter tests failed" >&2; exit 1
+fi
 echo "test_release_android: all cases as expected"

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="360" viewBox="0 0 800 360" role="img" aria-label="Layered diagram: front ends on top, one shared surface in the middle, engines on ggml at the bottom">
+  <title>What it is today: one render surface</title>
+  <defs>
+    <marker id="arrow-down" viewBox="0 0 10 10" refX="5" refY="9" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,0 L5,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g font-family="sans-serif">
+    <rect x="40" y="16" width="720" height="88" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="60" y="42" font-size="14" font-weight="600" fill="#24292f">Front ends</text>
+    <g font-size="13" fill="#24292f" text-anchor="middle">
+      <rect x="56" y="52" width="160" height="38" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+      <text x="136" y="76">ggtts-render</text>
+      <rect x="232" y="52" width="160" height="38" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+      <text x="312" y="76">ggtts-book</text>
+      <rect x="408" y="52" width="160" height="38" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+      <text x="488" y="76">Flutter app</text>
+      <rect x="584" y="52" width="160" height="38" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+      <text x="664" y="76">C / Kotlin / Python</text>
+    </g>
+    <line x1="400" y1="108" x2="400" y2="120" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow-down)"/>
+    <rect x="40" y="124" width="720" height="88" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="60" y="150" font-size="14" font-weight="600" fill="#24292f">One shared surface — ggtts-core::pipeline</text>
+    <g font-size="13" fill="#24292f" text-anchor="middle">
+      <rect x="192" y="160" width="200" height="38" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+      <text x="292" y="184">render_plan</text>
+      <rect x="408" y="160" width="200" height="38" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+      <text x="508" y="184">render_chunk</text>
+    </g>
+    <line x1="400" y1="216" x2="400" y2="228" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow-down)"/>
+    <rect x="40" y="232" width="720" height="88" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text x="60" y="258" font-size="14" font-weight="600" fill="#24292f">Engines on ggml</text>
+    <g font-size="13" fill="#24292f" text-anchor="middle">
+      <rect x="192" y="268" width="200" height="38" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+      <text x="292" y="292">Qwen3-TTS</text>
+      <rect x="408" y="268" width="200" height="38" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+      <text x="508" y="292">Kitten-TTS 2</text>
+    </g>
+    <text x="400" y="348" text-anchor="middle" font-size="13" fill="#57606a">A capability is defined once, as data with a schema. Front ends pass it through.</text>
+  </g>
+</svg>

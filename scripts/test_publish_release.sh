@@ -112,22 +112,16 @@ export MOCK_MODE=existing
 run
 grep -Fq 'release upload v0.1.0-rc.6' "$MOCK_LOG"
 
-# The app-tests skip note: on a new release it is in the notes; on an existing release it is added once, and an
-# existing release that already carries it is left alone.
-export MOCK_EDITED="$tmp/edited.md" APP_TESTS_SKIPPED_NOTE="The app fixture tests were not run for this build: #651"
+# Even a stale caller environment cannot announce skipped tests in a new release or alter an existing release.
+export MOCK_EDITED="$tmp/edited.md" APP_TESTS_SKIPPED_NOTE="fixture tests were skipped"
 export MOCK_MODE=new
 : > "$MOCK_LOG"
 run
-grep -Fq "$APP_TESTS_SKIPPED_NOTE" "$MOCK_NOTES" || fail "a new release lacks the skip note"
+if grep -Fq "$APP_TESTS_SKIPPED_NOTE" "$MOCK_NOTES"; then fail "obsolete skip note was published"; fi
 export MOCK_MODE=existing MOCK_BODY="Earlier notes."
-: > "$MOCK_LOG"; rm -f "$MOCK_EDITED"
-run
-grep -Fq "release edit v0.1.0-rc.6" "$MOCK_LOG" || fail "an existing release was not given the skip note"
-grep -Fq "Earlier notes." "$MOCK_EDITED" && grep -Fq "$APP_TESTS_SKIPPED_NOTE" "$MOCK_EDITED" || fail "the edited notes lost the old text or the note"
-export MOCK_BODY="Earlier notes. $APP_TESTS_SKIPPED_NOTE"
 : > "$MOCK_LOG"
 run
-if grep -Fq "release edit" "$MOCK_LOG"; then fail "the skip note was added twice"; fi
+if grep -Fq "release edit" "$MOCK_LOG"; then fail "existing notes were edited"; fi
 unset APP_TESTS_SKIPPED_NOTE MOCK_BODY
 if grep -Fq -- '--clobber' "$MOCK_LOG"; then echo "unexpected overwrite" >&2; exit 1; fi
 for mode in wrong-type draft duplicate create-fails; do

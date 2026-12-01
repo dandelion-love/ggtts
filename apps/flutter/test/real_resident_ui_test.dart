@@ -27,6 +27,23 @@ class VoiceGuardApi extends CountingApi {
     return super.load(doc, notice, token, withProgress: withProgress);
   }
 
+  // Advertise a synthetic frame capability to exercise UI-to-resident routing
+  // against older real native builds; native frame semantics are not tested here.
+  @override
+  Map<String, Object?> schema() {
+    final value = super.schema();
+    final properties = value['properties'] as Map;
+    final render = properties['render'] as Map;
+    (render['properties'] as Map)['stream_unit'] = <String, Object?>{};
+    return value;
+  }
+
+  @override
+  Map<String, Object?> capabilities(int handle) => {
+    ...super.capabilities(handle),
+    'stream_units': ['chunk', 'frame'],
+  };
+
   @override
   void render(
     int handle,
@@ -39,7 +56,17 @@ class VoiceGuardApi extends CountingApi {
     if (loads != expectedLoads) {
       throw StateError('wrong model load count for voice');
     }
-    super.render(handle, text, options, onPiece, token);
+    final render = Map<String, Object?>.from(options['render'] as Map);
+    final expectedUnit = renders == 0 ? 'frame' : 'chunk';
+    if (render['stream_unit'] != expectedUnit) {
+      throw StateError(
+        'wrong resident render document: expected $expectedUnit',
+      );
+    }
+    // The isolated native binary predates frame streaming. The routing check
+    // above is real; strip the synthetic key before calling this older engine.
+    render.remove('stream_unit');
+    super.render(handle, text, {...options, 'render': render}, onPiece, token);
   }
 }
 
@@ -140,6 +167,9 @@ void main() {
           'resident-ui-smoke: offline prepare_ms=${prepareClock.elapsedMilliseconds}',
         );
         for (var i = 0; i < 2; i++) {
+          await tester.ensureVisible(find.byKey(const Key('frame_streaming')));
+          await tester.tap(find.byKey(const Key('frame_streaming')));
+          await tester.pump();
           final readClock = Stopwatch()..start();
           await tap('Speak');
           await waitText('Audio submitted. Save the read or discard it.');

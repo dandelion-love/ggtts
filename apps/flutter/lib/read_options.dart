@@ -18,6 +18,42 @@ Map<String, Object?> composeLoadDocument(
   load['offline'] = offline;
   if (speaker != null && speaker.isNotEmpty) load['speaker'] = speaker;
   doc['load'] = load;
+  // These are per-render or require model capabilities, which are not yet known.
+  // Keep every other key for the native load validator to accept or refuse.
+  final render = doc['render'];
+  if (render is Map) {
+    final loadRender = Map<String, Object?>.from(render);
+    loadRender.remove('seed');
+    loadRender.remove('stream_unit');
+    if (loadRender.isEmpty) {
+      doc.remove('render');
+    } else {
+      doc['render'] = loadRender;
+    }
+  }
+  final observe = doc['observe'];
+  if (observe is Map) {
+    final loadObserve = Map<String, Object?>.from(observe);
+    loadObserve.remove('trace');
+    loadObserve.remove('trace_level');
+    if (loadObserve.isEmpty) {
+      doc.remove('observe');
+    } else {
+      doc['observe'] = loadObserve;
+    }
+  }
+  final output = doc['output'];
+  if (output is Map) {
+    final loadOutput = Map<String, Object?>.from(output);
+    for (final key in ['stream', 'stream_raw', 'stream_level_seconds']) {
+      loadOutput.remove(key);
+    }
+    if (loadOutput.isEmpty) {
+      doc.remove('output');
+    } else {
+      doc['output'] = loadOutput;
+    }
+  }
   return doc;
 }
 
@@ -27,13 +63,49 @@ Map<String, Object?> loadOptions(
   String? speaker,
 }) => composeLoadDocument({}, cacheDir, offline: offline, speaker: speaker);
 
-Map<String, Object?> renderOptions({String? steering}) => {
-  'render': {
-    if (steering != null && steering.trim().isNotEmpty)
-      'steer': steering.trim(),
-  },
-  'output': {'stream': 'raw'},
-};
+/// Carry the caller's shared render and output options without mutating settings.
+Map<String, Object?> renderOptions({
+  Map<String, Object?> saved = const {},
+  String? steering,
+  bool? frameStreaming,
+  bool supportsStreamUnit = true,
+}) {
+  final snapshot = Map<String, Object?>.from(
+    jsonDecode(jsonEncode(saved)) as Map,
+  );
+  final render = Map<String, Object?>.from((snapshot['render'] as Map?) ?? {});
+  final output = Map<String, Object?>.from((snapshot['output'] as Map?) ?? {});
+  if (steering != null && steering.trim().isNotEmpty) {
+    render['steer'] = steering.trim();
+  }
+  if (!supportsStreamUnit &&
+      (frameStreaming == false ||
+          (frameStreaming == null && render['stream_unit'] == 'chunk'))) {
+    // An older engine has no stream_unit key: its only mode is the default.
+    render.remove('stream_unit');
+  } else if (frameStreaming != null) {
+    render['stream_unit'] = frameStreaming ? 'frame' : 'chunk';
+  }
+  if (!output.containsKey('stream') &&
+      !output.containsKey('stream_raw') &&
+      !output.containsKey('stream_level_seconds')) {
+    output['stream'] = 'raw';
+  }
+  snapshot.remove('load');
+  snapshot['render'] = render;
+  snapshot['output'] = output;
+  return snapshot;
+}
+
+bool supportsFrameStreaming(
+  Map<String, Object?>? schema,
+  Map<String, Object?>? caps,
+) =>
+    schema != null &&
+    caps != null &&
+    hasSchemaOption(schema, 'render', 'stream_unit') &&
+    caps['stream_units'] is List &&
+    (caps['stream_units'] as List).contains('frame');
 
 bool hasSchemaOption(Map<String, Object?> schema, String section, String name) {
   final sections = schema['properties'];

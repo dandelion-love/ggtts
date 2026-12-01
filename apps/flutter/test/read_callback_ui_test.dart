@@ -68,7 +68,21 @@ void main() {
         await waitFor(
           find.text('Audio submitted. Save the read or discard it.'),
         );
-        await waitFor(find.text('Discard read'));
+        final discard = find.widgetWithText(TextButton, 'Discard read');
+        await waitFor(discard);
+        // Completion is displayed before the control isolate has closed. Wait
+        // until cleanup makes the action usable, not merely visible.
+        for (
+          var i = 0;
+          i < 500 && tester.widget<TextButton>(discard).onPressed == null;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(tester.widget<TextButton>(discard).onPressed, isNotNull);
         await tap('Discard read');
         await waitFor(find.text('Read discarded.'));
       } finally {

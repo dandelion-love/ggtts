@@ -1326,7 +1326,6 @@ fn drafter_offsets_of_zero_are_the_untrained_drafter_and_a_bad_file_is_refused()
     small.push(("draft.3.1.anchor".into(), vec![4, 2], vec![0.0; 8]));
     small.push(("draft.3.1.prev".into(), vec![4, 2], vec![0.0; 8]));
     refused("vocab.safetensors", small, "F32", "code predictor has 2048");
-    drop(refused);
     let other: Vec<f32> = probe.iter().map(|x| x + 1.0).collect();
     refused_as(
         "other.safetensors",

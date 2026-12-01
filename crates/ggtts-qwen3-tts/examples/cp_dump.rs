@@ -250,7 +250,7 @@ fn main() {
         let reference = generate(&mut talker, &speaker, text, *seed, max_frames);
         talker.set_code_predictor(Box::new(Capture(sink.clone())));
         let captured = generate(&mut talker, &speaker, text, *seed, max_frames);
-        talker.set_code_predictor(Box::new(GraphCodePredictor::default()));
+        talker.set_code_predictor(Box::new(GraphCodePredictor));
         assert_eq!(
             reference, captured,
             "the capture predictor's codes differ from the default predictor's"

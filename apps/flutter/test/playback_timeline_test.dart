@@ -90,4 +90,32 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('3: 2.345s wait · 0.96s audio'), findsOneWidget);
   });
+  testWidgets('displays only supplied sparse frequency observations', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlaybackTimeline(
+            deliveries: [
+              DeliveryTiming(300, 1000, spectrum: List.filled(32, 100)),
+              const DeliveryTiming(200, 100),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('spectrum_1')), findsOneWidget);
+    expect(find.byKey(const Key('spectrum_2')), findsNothing);
+    expect(
+      find.bySemanticsLabel(
+        'Sparse frequency samples of delivered audio; four fixed frequencies, eight points',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('1: 0.3s wait · 1s audio'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
 }

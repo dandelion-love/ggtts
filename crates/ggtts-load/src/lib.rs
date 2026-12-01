@@ -237,7 +237,7 @@ pub fn load_default(mut req: Request) -> Result<Loaded, String> {
 /// The Qwen3-TTS sampler settings, frame cap and language of a load ([`ggtts_core::options::SAMPLER`]), each unset
 /// when not given. Every front end hands the load section's values here, and [`Tuning::apply`] is the one place they
 /// reach the engine's [`Voice`](ggtts_qwen3_tts::engine::Voice).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Tuning {
     pub temperature: Option<f64>,
     pub top_k: Option<i32>,

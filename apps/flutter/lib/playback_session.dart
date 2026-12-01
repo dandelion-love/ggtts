@@ -45,8 +45,15 @@ abstract interface class ReadPlayback {
   int push(Float32List samples);
 }
 
+/// Optional bounded startup/refill gate on the shared software output session.
+abstract interface class BufferedReadPlayback {
+  bool get supportsBufferedStart;
+  int initBuffered({required int sampleRate, required int prebufferMs});
+  int endInput();
+}
+
 /// Synchronous per-read output. All platforms default to miniaudio.
-class PlaybackSession implements ReadPlayback {
+class PlaybackSession implements ReadPlayback, BufferedReadPlayback {
   PlaybackSession._(this.id, this._native);
   final int id;
   final AudioSession? _native;
@@ -97,6 +104,33 @@ class PlaybackSession implements ReadPlayback {
         bufferMs: playbackBufferMs(sampleRate),
       ) ??
       _callInt('init', '(JI)I', [id, sampleRate]);
+  @override
+  bool get supportsBufferedStart => _native?.supportsBufferedStart ?? false;
+
+  @override
+  int initBuffered({required int sampleRate, required int prebufferMs}) {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError(
+        'Buffered output is unavailable for this audio backend.',
+      );
+    }
+    return _native!.initBuffered(
+      sampleRate: sampleRate,
+      bufferMs: playbackBufferMs(sampleRate),
+      prebufferMs: prebufferMs,
+    );
+  }
+
+  @override
+  int endInput() {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError(
+        'Buffered output is unavailable for this audio backend.',
+      );
+    }
+    return _native!.endInput();
+  }
+
   int pause() => _native?.pause() ?? _callInt('pause', '(J)I', [id]);
   int resume() => _native?.resume() ?? _callInt('resume', '(J)I', [id]);
   int stop() => _native?.stop() ?? _callInt('stop', '(J)I', [id]);

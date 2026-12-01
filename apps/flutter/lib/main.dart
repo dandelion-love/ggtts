@@ -232,6 +232,8 @@ Future<void> renderWithSession(
   int? sampleRate;
   PcmQueue? queue;
   PendingRead? pending;
+  // Trial-only injection; this is not a shared render option or calibrated policy.
+  final trialPrebufferMs = request['trialPrebufferMs'] as int? ?? 0;
   final timingPort = request['timingPort'] as SendPort?;
   final timings = ReadTimings(
     sink: timingPort == null
@@ -260,7 +262,23 @@ Future<void> renderWithSession(
               rate: piece.rate,
               setup: () {
                 if (!audioReady) {
-                  if (audio.init(sampleRate: piece.rate) != 0) {
+                  final int initResult;
+                  if (trialPrebufferMs > 0) {
+                    if (audio is! BufferedReadPlayback ||
+                        !(audio as BufferedReadPlayback)
+                            .supportsBufferedStart) {
+                      throw UnsupportedError(
+                        'Buffered output is unavailable for this audio backend.',
+                      );
+                    }
+                    initResult = (audio as BufferedReadPlayback).initBuffered(
+                      sampleRate: piece.rate,
+                      prebufferMs: trialPrebufferMs,
+                    );
+                  } else {
+                    initResult = audio.init(sampleRate: piece.rate);
+                  }
+                  if (initResult != 0) {
                     if (audio.state() == 3) throw ReadStopped();
                     throw StateError('Could not initialize audio playback.');
                   }
@@ -268,11 +286,18 @@ Future<void> renderWithSession(
                   sampleRate = piece.rate;
                   queue = PcmQueue(
                     audio.push,
+                    maxChunkSamples:
+                        (piece.rate * playbackBufferMs(piece.rate) ~/ 1000)
+                            .clamp(1, 2048),
                     onFirstHandoff: () {
                       port.send({'audioHandedOff': true, 'rate': piece.rate});
                     },
                   );
-                  port.send({'audioReady': true, 'rate': piece.rate});
+                  port.send({
+                    'audioReady': true,
+                    'rate': piece.rate,
+                    if (trialPrebufferMs > 0) 'buffered': true,
+                  });
                 }
                 if (sampleRate != piece.rate) {
                   throw StateError(
@@ -317,6 +342,13 @@ Future<void> renderWithSession(
         );
       } finally {
         timings.streamEnded();
+      }
+      if (audioReady && trialPrebufferMs > 0) {
+        final ended = (audio as BufferedReadPlayback).endInput();
+        if (ended != 0) {
+          if (audio.state() == 3) throw ReadStopped();
+          throw StateError('Could not finish buffered audio input.');
+        }
       }
       port.send({'generationEnded': true});
       if (audioReady) {
@@ -1350,6 +1382,10 @@ class _ReadPageState extends State<ReadPage> {
           'token': initial['token'],
           'cancellable': _cancellable,
           'queueMonitorManaged': true,
+          if (const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS') > 0)
+            'trialPrebufferMs': const int.fromEnvironment(
+              'GGTTS_TRIAL_PREBUFFER_MS',
+            ),
           if (_diagnostics != null) 'timingPort': port.sendPort,
         };
         if (widget.renderEntry == renderWorker &&
@@ -1413,7 +1449,11 @@ class _ReadPageState extends State<ReadPage> {
             if (mounted) {
               setState(() {
                 _audioReady = true;
-                if (!_gate.stopRequested) _status = 'Reading...';
+                if (!_gate.stopRequested) {
+                  _status = message['buffered'] == true
+                      ? 'Generating buffered audio…'
+                      : 'Reading...';
+                }
               });
             }
             continue;

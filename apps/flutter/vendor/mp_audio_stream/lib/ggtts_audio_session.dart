@@ -9,6 +9,9 @@ typedef _OpC = Int64 Function(Uint64);
 typedef _OpD = int Function(int);
 typedef _InitC = Int64 Function(Uint64, Int64, Int64, Int64, Int64, Int64);
 typedef _InitD = int Function(int, int, int, int, int, int);
+typedef _BufferedInitC = Int64 Function(
+    Uint64, Int64, Int64, Int64, Int64, Int64, Int64);
+typedef _BufferedInitD = int Function(int, int, int, int, int, int, int);
 typedef _PushC = Int64 Function(Uint64, Pointer<Float>, Int64);
 typedef _PushD = int Function(int, Pointer<Float>, int);
 
@@ -26,7 +29,27 @@ class AudioSession {
         _state = lib.lookupFunction<_OpC, _OpD>("ma_stream_session_state"),
         _queued =
             lib.lookupFunction<_OpC, _OpD>('ma_stream_session_queued_frames'),
-        _push = lib.lookupFunction<_PushC, _PushD>('ma_stream_session_push');
+        _push = lib.lookupFunction<_PushC, _PushD>('ma_stream_session_push'),
+        _initBuffered = _optionalBufferedInit(lib),
+        _endInput = _optionalOp(lib, 'ma_stream_session_end_input'),
+        _buffering = _optionalOp(lib, 'ma_stream_session_buffering');
+
+  static _BufferedInitD? _optionalBufferedInit(DynamicLibrary lib) {
+    try {
+      return lib.lookupFunction<_BufferedInitC, _BufferedInitD>(
+          'ma_stream_session_init_buffered');
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  static _OpD? _optionalOp(DynamicLibrary lib, String name) {
+    try {
+      return lib.lookupFunction<_OpC, _OpD>(name);
+    } on ArgumentError {
+      return null;
+    }
+  }
 
   static DynamicLibrary _library() {
     if (Platform.isLinux || Platform.isAndroid) {
@@ -52,10 +75,57 @@ class AudioSession {
   final _InitD _init;
   final _OpD _pause, _resume, _stop, _release, _empty, _state, _queued;
   final _PushD _push;
+  final _BufferedInitD? _initBuffered;
+  final _OpD? _endInput, _buffering;
+
+  /// All three symbols are required; unsupported libraries never silently fall back.
+  bool get supportsBufferedStart =>
+      _initBuffered != null && _endInput != null && _buffering != null;
 
   int init({required int sampleRate, int channels = 1, int bufferMs = 5000}) =>
       _init(id, channels * bufferMs * sampleRate ~/ 1000, 0, channels,
           sampleRate, 0);
+
+  /// Init an output gate; queued frames are not consumed until the threshold
+  /// or endInput. This does not imply hardware presentation or gap-free audio.
+  int initBuffered(
+      {required int sampleRate,
+      required int bufferMs,
+      required int prebufferMs,
+      int channels = 1}) {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError('Buffered audio start is unavailable.');
+    }
+    if (sampleRate <= 0 ||
+        channels <= 0 ||
+        bufferMs <= 0 ||
+        prebufferMs < 0 ||
+        prebufferMs > bufferMs) {
+      throw ArgumentError('Invalid audio buffer configuration.');
+    }
+    final frames = prebufferMs * sampleRate ~/ 1000;
+    if (prebufferMs > 0 && frames == 0) {
+      throw ArgumentError('Prebuffer threshold is smaller than one frame.');
+    }
+    return _initBuffered!(id, channels * bufferMs * sampleRate ~/ 1000, 0,
+        channels, sampleRate, 0, frames);
+  }
+
+  int endInput() {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError('Buffered audio start is unavailable.');
+    }
+    return _endInput!(id);
+  }
+
+  /// 1 = startup buffering, 0 = gate released, -1 = invalid/stopped.
+  int buffering() {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError('Buffered audio start is unavailable.');
+    }
+    return _buffering!(id);
+  }
+
   int pause() => _pause(id);
   int resume() => _resume(id);
   int stop() => _stop(id);

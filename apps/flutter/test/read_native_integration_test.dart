@@ -37,6 +37,15 @@ void main() {
     expect(queued(0), -1);
     final session = AudioSession.reserve()!;
     try {
+      expect(session.supportsBufferedStart, false);
+      expect(
+        () => session.initBuffered(
+          sampleRate: 24000,
+          bufferMs: 5000,
+          prebufferMs: 1000,
+        ),
+        throwsUnsupportedError,
+      );
       expect(queued(session.id), -1); // Reserved, not initialized.
       expect(queued(session.id + 1), -1); // Unknown reservation.
       expect(session.init(sampleRate: 24000), 0);

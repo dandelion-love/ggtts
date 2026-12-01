@@ -22,6 +22,7 @@ extern "C" ma_result ggtts_test_ma_context_uninit(ma_context*);
 #include "mp_audio_stream.h"
 #include "ggtts_audio_control.h"
 #include <mutex>
+#include <atomic>
 
 #define DEVICE_FORMAT       ma_format_f32
 
@@ -85,6 +86,9 @@ public:
 static ControlledDevice controlled_device;
 static GgttsAudioControl control(controlled_device);
 static GgttsAudioLifecycle lifecycle;
+// Callback only observes this atomic; target is read/written under lifecycle admission.
+static std::atomic<bool> prebuffer_waiting{false};
+static ma_uint32 prebuffer_target_frames = 0;
 int64_t ma_stream_pause() { std::lock_guard<std::mutex> lock(lifecycle.mutex()); return lifecycle.legacyAllowed() && control.pause() ? 0 : -1; }
 int64_t ma_stream_resume_controlled() { std::lock_guard<std::mutex> lock(lifecycle.mutex()); return lifecycle.legacyAllowed() && control.resume() ? 0 : -1; }
 int64_t ma_stream_stop_controlled() { return lifecycle.stop(control); }
@@ -166,6 +170,13 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
 #endif
     float * out = (float *)pOutput;
 
+    // The device may already be running, but no queued audio is consumed until
+    // the startup threshold or end-of-input releases this gate.
+    if (prebuffer_waiting.load(std::memory_order_acquire)) {
+        memset(out, 0, frame_count * _ctx->channels * sizeof(float));
+        return;
+    }
+
     ma_uint32 plyable_size = ma_pcm_rb_available_read(&_ctx->rb) * _ctx->channels;
 
     if (_ctx->is_exhaust && _ctx->exhaust_recover_size > plyable_size) {
@@ -216,6 +227,11 @@ static int64_t push_locked(float* buf, int64_t length) {
 
     rb_write(buf, frames);
 
+    if (prebuffer_waiting.load(std::memory_order_relaxed) &&
+        ma_pcm_rb_available_read(&_ctx->rb) >= prebuffer_target_frames) {
+        prebuffer_waiting.store(false, std::memory_order_release);
+    }
+
     return 0;
     });
 }
@@ -243,7 +259,7 @@ int64_t ma_stream_uninit_checked() {
 // Preserve the upstream ABI; new callers use the checked variant.
 void ma_stream_uninit() { (void)ma_stream_uninit_checked(); }
 
-static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust)
+static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust, int64_t prebuffer_frames = 0)
 {
     // miniaudio takes 32-bit values, so reject the ones out of range
     if (channels < 1 || channels > MA_MAX_CHANNELS
@@ -254,6 +270,7 @@ static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, in
         return -7;
     }
     const ma_uint32 ch = (ma_uint32)channels;
+    if (prebuffer_frames < 0 || prebuffer_frames > max_buffer_size / channels) return -7;
     const ma_uint32 rate = (ma_uint32)sample_rate;
 
     if (control.state() == GgttsAudioControl::State::running ||
@@ -321,6 +338,9 @@ static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, in
     _ctx->decay = expf(-1.0f / (FADE_SEC * (float)rate));
     _ctx->fade = fade_on_exhaust != 0;
 
+    prebuffer_target_frames = (ma_uint32)prebuffer_frames;
+    prebuffer_waiting.store(prebuffer_frames > 0, std::memory_order_release);
+
     ma_result start_result = ma_device_start(&_ctx->device);
 #if defined(__ANDROID__) || defined(GGTTS_TEST_ANDROID_FALLBACK)
     if (start_result != MA_SUCCESS && _ctx->device.pContext->backend == ma_backend_aaudio) {
@@ -370,6 +390,19 @@ int64_t ma_stream_init(int64_t max_buffer_size, int64_t keep_buffer_size, int64_
 uint64_t ma_stream_session_new() { return lifecycle.reserve(); }
 int64_t ma_stream_session_init(uint64_t id, int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust) {
     return lifecycle.initialize(id, [&] { return init_locked(max_buffer_size, keep_buffer_size, channels, sample_rate, fade_on_exhaust); });
+}
+int64_t ma_stream_session_init_buffered(uint64_t id, int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust, int64_t prebuffer_frames) {
+    return lifecycle.initialize(id, [&] { return init_locked(max_buffer_size, keep_buffer_size, channels, sample_rate, fade_on_exhaust, prebuffer_frames); });
+}
+// A short or empty input must not wait forever for a threshold it cannot reach.
+int64_t ma_stream_session_end_input(uint64_t id) {
+    return lifecycle.invokeSession(id, [&] {
+        prebuffer_waiting.store(false, std::memory_order_release);
+        return 0;
+    });
+}
+int64_t ma_stream_session_buffering(uint64_t id) {
+    return lifecycle.invokeSession(id, [&] { return prebuffer_waiting.load(std::memory_order_acquire) ? 1 : 0; });
 }
 int64_t ma_stream_session_pause(uint64_t id) { return lifecycle.invokeSession(id, [&] { return control.pause() ? 0 : -1; }); }
 int64_t ma_stream_session_resume(uint64_t id) { return lifecycle.invokeSession(id, [&] { return control.resume() ? 0 : -1; }); }

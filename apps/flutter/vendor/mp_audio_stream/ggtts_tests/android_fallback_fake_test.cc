@@ -7,6 +7,10 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <thread>
+#include <atomic>
+
+void data_callback(ma_device*, void*, const void*, ma_uint32);
 
 enum class Failure { none, context, fallback_init, fallback_start, non_aaudio_start, stop_failure };
 static Failure failure = Failure::none;
@@ -142,5 +146,90 @@ int main(int argc, char**) {
     assert(ma_stream_session_stop(next) == 0);
     assert(ma_stream_session_uninit(next) == 0);
     assert(!device_live && !context_live);
+
+    // Startup gating accepts audio without consuming it, unlike user Pause.
+    clear(Failure::none);
+    const auto buffered = ma_stream_session_new();
+    assert(buffered);
+    assert(ma_stream_session_init_buffered(buffered, 64, 0, 1, 24000, 0, 4) == 0);
+    assert(ma_stream_session_buffering(buffered) == 1);
+    float pair[] = {0.25f, -0.5f};
+    float out[4] = {9, 9, 9, 9};
+    assert(ma_stream_session_push(buffered, pair, 2) == 0);
+    data_callback(nullptr, out, nullptr, 2);
+    assert(out[0] == 0 && out[1] == 0);
+    assert(ma_stream_session_queued_frames(buffered) == 2);
+    assert(ma_stream_session_pause(buffered) == 0);
+    assert(ma_stream_session_push(buffered, pair, 2) == -2);
+    assert(ma_stream_session_buffering(buffered) == 1);
+    assert(ma_stream_session_resume(buffered) == 0);
+    assert(ma_stream_session_push(buffered, pair, 2) == 0);
+    assert(ma_stream_session_buffering(buffered) == 0);
+    data_callback(nullptr, out, nullptr, 4);
+    assert(out[0] == pair[0] && out[1] == pair[1] && out[2] == pair[0] && out[3] == pair[1]);
+    assert(ma_stream_session_stop(buffered) == 0);
+    assert(ma_stream_session_uninit(buffered) == 0);
+
+    // A short stream releases its buffered frames on end-of-input, including
+    // when user pause remains in effect until an explicit Resume.
+    const auto shortRead = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(shortRead, 64, 0, 1, 24000, 0, 4) == 0);
+    assert(ma_stream_session_push(shortRead, pair, 2) == 0);
+    assert(ma_stream_session_pause(shortRead) == 0);
+    assert(ma_stream_session_end_input(shortRead) == 0);
+    assert(ma_stream_session_state(shortRead) == 2);
+    assert(ma_stream_session_resume(shortRead) == 0);
+    data_callback(nullptr, out, nullptr, 2);
+    assert(out[0] == pair[0] && out[1] == pair[1]);
+    assert(ma_stream_session_stop(shortRead) == 0);
+    assert(ma_stream_session_uninit(shortRead) == 0);
+
+    const auto empty = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(empty, 64, 0, 1, 24000, 0, 4) == 0);
+    assert(ma_stream_session_end_input(empty) == 0);
+    assert(ma_stream_session_buffering(empty) == 0);
+    assert(ma_stream_session_stop(empty) == 0);
+    assert(ma_stream_session_uninit(empty) == 0);
+
+    // Threshold above capacity refuses before a device opens.
+    const auto invalid = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(invalid, 4, 0, 1, 24000, 0, 5) == -7);
+    assert(ma_stream_session_state(invalid) == 0);
+    assert(ma_stream_session_uninit(invalid) == 0);
+
+    // Writes are nonblocking under backpressure and stop turns a retry into -3.
+    const auto full = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(full, 4, 0, 1, 24000, 0, 4) == 0);
+    assert(ma_stream_session_push(full, pair, 2) == 0);
+    assert(ma_stream_session_push(full, pair, 2) == 0);
+    std::atomic<bool> sawFull{false};
+    std::atomic<int64_t> producerResult{0};
+    std::thread producer([&] {
+        int64_t rc;
+        do {
+            rc = ma_stream_session_push(full, pair, 2);
+            if (rc == -1) { sawFull = true; std::this_thread::yield(); }
+        } while (rc == -1);
+        producerResult = rc;
+    });
+    while (!sawFull.load()) std::this_thread::yield();
+    assert(ma_stream_session_stop(full) == 0);
+    producer.join();
+    assert(producerResult == -3);
+    assert(ma_stream_session_uninit(full) == 0);
+
+    // Stop and end-of-input serialize; a late end cannot restart a stopped read.
+    for (int i = 0; i < 16; ++i) {
+        const auto id = ma_stream_session_new();
+        assert(ma_stream_session_init_buffered(id, 64, 0, 1, 24000, 0, 4) == 0);
+        std::thread finisher([&] { const auto rc = ma_stream_session_end_input(id); assert(rc == 0 || rc == -1); });
+        std::thread stopper([&] { assert(ma_stream_session_stop(id) == 0); });
+        finisher.join();
+        stopper.join();
+        assert(ma_stream_session_state(id) == 3);
+        assert(ma_stream_session_end_input(id) == -1);
+        assert(ma_stream_session_push(id, pair, 2) == -3);
+        assert(ma_stream_session_uninit(id) == 0);
+    }
     std::puts("Android fallback fake device tests passed");
 }

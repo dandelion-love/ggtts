@@ -53,6 +53,15 @@ EXPORT int64_t ma_stream_uninit_checked(void);
 // it does not preempt that native operation.
 EXPORT uint64_t ma_stream_session_new(void);
 EXPORT int64_t ma_stream_session_init(uint64_t id, int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust);
+// Optional startup gate. Device callbacks output silence without consuming queued
+// frames until prebuffer_frames are queued or end_input is called. Threshold is
+// in frames and must be within the ring capacity; zero means immediate playback.
+// Pause remains separate, Stop clears the ring, and no smooth-playback guarantee
+// is made when generation is slower than playback.
+EXPORT int64_t ma_stream_session_init_buffered(uint64_t id, int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust, int64_t prebuffer_frames);
+EXPORT int64_t ma_stream_session_end_input(uint64_t id);
+// 1 buffering, 0 gate released, -1 invalid/stopped.
+EXPORT int64_t ma_stream_session_buffering(uint64_t id);
 EXPORT int64_t ma_stream_session_pause(uint64_t id);
 EXPORT int64_t ma_stream_session_resume(uint64_t id);
 EXPORT int64_t ma_stream_session_stop(uint64_t id);

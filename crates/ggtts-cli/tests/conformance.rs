@@ -90,6 +90,8 @@ const INSTRUMENTS: &[&str] = &[
     "observe.report",
     "observe.run",
 ];
+const PLAYBACK_POLICY: &[&str] = &["output.playback_prebuffer_ms"];
+const NO_PLAYBACK_POLICY: &str = "a playback sink owns buffering; this surface does not play audio";
 const STREAM_LEVEL: &[&str] = &["output.stream_raw", "output.stream_level_seconds"];
 const STREAM: &[&str] = &[
     "output.stream",
@@ -172,6 +174,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Carried),
             (&["output.out"], Carried),
             (STREAM, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
@@ -212,6 +215,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream", "output.stream_format"], Carried),
             (&["output.stream_raw"], Carried),
             (&["output.stream_level_seconds"], Refused(TEXT_HOLD)),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
@@ -244,6 +248,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Carried),
             (&["output.out"], Carried),
             (STREAM, Refused(BOOK_STREAM)),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Refused(BOOK_STREAM)),
             (BOOK, Carried),
@@ -280,6 +285,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
@@ -329,6 +335,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
@@ -377,6 +384,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
@@ -435,6 +443,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
@@ -472,6 +481,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Refused(PARITY_TOOL)),
             (&["output.out"], Refused(PARITY_TOOL)),
             (STREAM, Refused(PARITY_TOOL)),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Refused(PARITY_TOOL)),
             (STREAM_UNIT, Refused(PARITY_TOOL)),
             (BOOK, Refused(PARITY_TOOL)),

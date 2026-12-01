@@ -70,6 +70,7 @@ pub const DEFAULT_ENGINE: &str = "qwen3-tts";
 /// Why a book does not take the option `key` (a schema name), for any option outside [`RENDER_TAKES`].
 pub fn refusal(key: &str) -> &'static str {
     match key {
+        "output.playback_prebuffer_ms" => "a playback sink owns buffering; this surface does not play audio",
         "render.text" | "render.story" => "a book renders its chapters, not a text or a story file",
         "render.seed" | "render.seed_salt" => "a book's seeds come from --seed-root and each chunk's place in the book",
         "output.stream"

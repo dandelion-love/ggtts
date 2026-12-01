@@ -1,6 +1,20 @@
 import 'dart:convert';
 import 'dart:io';
 
+/// Playback is owned by the output sink, not the render binding. Validate the
+/// shared document value before removing it from documents sent to the engine.
+int playbackPrebufferMs(Map<String, Object?> saved) {
+  final output = saved['output'];
+  if (output is! Map || !output.containsKey('playback_prebuffer_ms')) return 0;
+  final value = output['playback_prebuffer_ms'];
+  if (value is! int || value < 0 || value > 20000) {
+    throw const FormatException(
+      'output.playback_prebuffer_ms must be an integer from 0 to 20000.',
+    );
+  }
+  return value;
+}
+
 /// Combine saved options with the explicit action's cache, offline and voice choices.
 Map<String, Object?> composeLoadDocument(
   Map<String, Object?> saved,
@@ -9,6 +23,7 @@ Map<String, Object?> composeLoadDocument(
   String? speaker,
   bool? isAndroid,
 }) {
+  playbackPrebufferMs(saved);
   final doc = Map<String, Object?>.from(jsonDecode(jsonEncode(saved)) as Map);
   final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
   load.putIfAbsent('cache_dir', () => cacheDir);
@@ -45,7 +60,12 @@ Map<String, Object?> composeLoadDocument(
   final output = doc['output'];
   if (output is Map) {
     final loadOutput = Map<String, Object?>.from(output);
-    for (final key in ['stream', 'stream_raw', 'stream_level_seconds']) {
+    for (final key in [
+      'stream',
+      'stream_raw',
+      'stream_level_seconds',
+      'playback_prebuffer_ms',
+    ]) {
       loadOutput.remove(key);
     }
     if (loadOutput.isEmpty) {
@@ -70,11 +90,13 @@ Map<String, Object?> renderOptions({
   bool? frameStreaming,
   bool supportsStreamUnit = true,
 }) {
+  playbackPrebufferMs(saved);
   final snapshot = Map<String, Object?>.from(
     jsonDecode(jsonEncode(saved)) as Map,
   );
   final render = Map<String, Object?>.from((snapshot['render'] as Map?) ?? {});
   final output = Map<String, Object?>.from((snapshot['output'] as Map?) ?? {});
+  output.remove('playback_prebuffer_ms');
   if (steering != null && steering.trim().isNotEmpty) {
     render['steer'] = steering.trim();
   }

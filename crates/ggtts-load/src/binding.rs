@@ -356,6 +356,7 @@ pub fn document_refusal(key: &str, at_load: bool) -> Option<&'static str> {
         }
         ("observe", _) => "instruments are out-of-process programs the CLI runs on a finished file",
         ("output", "out" | "stream_format") => "a binding hands the PCM to its caller and writes no file",
+        ("output", "playback_prebuffer_ms") => "a playback sink owns buffering; this surface does not play audio",
         ("output", "stream" | "stream_raw" | "stream_level_seconds") if at_load => {
             "a stream is per render: give it in the render document"
         }

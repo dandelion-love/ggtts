@@ -686,6 +686,10 @@ pub const TABLE: &[Descriptor] = &[
         help: "Seconds of audio that set the levelled stream's gain; 0 is the first chunk alone; unset is 5.",
         ..row("stream_level_seconds", SU, R, seconds(), "null")
     },
+    Descriptor {
+        help: "Playback sink prebuffer target in milliseconds; 0 or unset disables buffering. Sinks without this policy refuse it.",
+        ..row("playback_prebuffer_ms", SU, R, Kind::Int { min: 0, max: 20000 }, "null")
+    },
     // ── book ──
     Descriptor {
         flags: &["--seed-root"],
@@ -1023,6 +1027,8 @@ pub struct Output {
     pub stream_raw: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_level_seconds: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playback_prebuffer_ms: Option<u32>,
 }
 
 /// The book section: what only a book render takes.

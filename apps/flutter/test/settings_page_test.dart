@@ -50,6 +50,39 @@ class ObservedStore extends FakeStore {
 }
 
 void main() {
+  testWidgets(
+    'playback prebuffer is opt-in, bounded, and preserves output settings',
+    (tester) async {
+      final store = FakeStore()
+        ..document = {
+          'output': {'stream': 'raw'},
+        };
+      await tester.pumpWidget(MaterialApp(home: SettingsPage(store: store)));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('playback_prebuffer_ms'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, '20001');
+      await tester.ensureVisible(find.text('Save settings'));
+      await tester.tap(find.text('Save settings'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('output.playback_prebuffer_ms'),
+        findsOneWidget,
+      );
+      expect(store.document, {
+        'output': {'stream': 'raw'},
+      });
+      await tester.ensureVisible(field);
+      await tester.enterText(field, '1200');
+      await tester.ensureVisible(find.text('Save settings'));
+      await tester.tap(find.text('Save settings'));
+      await tester.pumpAndSettle();
+      expect(store.document['output'], {
+        'stream': 'raw',
+        'playback_prebuffer_ms': 1200,
+      });
+    },
+  );
   testWidgets('a rejected selection reports the error and keeps settings', (
     tester,
   ) async {

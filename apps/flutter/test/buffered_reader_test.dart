@@ -10,6 +10,7 @@ import 'package:ggtts_app/playback_session.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
 
 class FakeEngine implements SharedModelApi {
+  bool rendered = false;
   @override
   int load(
     Map<String, Object?> doc,
@@ -29,6 +30,7 @@ class FakeEngine implements SharedModelApi {
     bool Function(Pcm) onPiece,
     int? token,
   ) {
+    rendered = true;
     onPiece(Pcm(Float32List.fromList([0.1, 0.2, 0.3]), 24000));
   }
 
@@ -113,6 +115,8 @@ Future<(FakeAudio, List<dynamic>)> runReader({
   bool diagnostics = false,
   bool failSnapshot = false,
   int prebufferMs = 1000,
+  int? playbackPrebufferMs,
+  bool expectNoRender = false,
 }) async {
   final root = await Directory.systemTemp.createTemp('ggtts-buffer-test-');
   final port = ReceivePort();
@@ -124,6 +128,7 @@ Future<(FakeAudio, List<dynamic>)> runReader({
     stopOnEnd: stopOnEnd,
     failSnapshot: failSnapshot,
   );
+  final engine = FakeEngine();
   try {
     await renderWithSession(
       {
@@ -137,13 +142,16 @@ Future<(FakeAudio, List<dynamic>)> runReader({
         'cancellable': true,
         'token': 1,
         'trialPrebufferMs': prebufferMs,
+        if (playbackPrebufferMs != null)
+          'playbackPrebufferMs': playbackPrebufferMs,
         'trialBufferDiagnostics': diagnostics,
       },
-      SharedEngineSession(FakeEngine()),
+      SharedEngineSession(engine),
       closeSession: true,
       attachAudio: (_) => audio,
     );
     await Future<void>.delayed(Duration.zero);
+    if (expectNoRender) expect(engine.rendered, isFalse);
     return (audio, messages);
   } finally {
     await subscription.cancel();
@@ -153,6 +161,25 @@ Future<(FakeAudio, List<dynamic>)> runReader({
 }
 
 void main() {
+  test(
+    'shared sink policy overrides trial value, including explicit off',
+    () async {
+      final (audio, _) = await runReader(
+        prebufferMs: 1000,
+        playbackPrebufferMs: 0,
+      );
+      expect(audio.calls.first, 'ordinary-init');
+      expect(audio.calls, isNot(contains('end')));
+    },
+  );
+  test('shared sink policy requests buffered init', () async {
+    final (audio, _) = await runReader(
+      prebufferMs: 0,
+      playbackPrebufferMs: 900,
+    );
+    expect(audio.calls.first, 'buffered-init:900');
+    expect(audio.calls, contains('end'));
+  });
   test('buffered reader signals end after handoff and before drain', () async {
     final (audio, messages) = await runReader();
     expect(audio.calls.take(4), ['buffered-init:1000', 'push', 'end', 'drain']);
@@ -161,7 +188,12 @@ void main() {
     expect(messages.any((e) => e is Map && e['done'] == true), isTrue);
   });
   test('unsupported backend refuses buffered output and cleans up', () async {
-    final (audio, messages) = await runReader(supported: false);
+    final (audio, messages) = await runReader(
+      supported: false,
+      expectNoRender: true,
+      prebufferMs: 0,
+      playbackPrebufferMs: 1000,
+    );
     expect(audio.calls, ['release']);
     expect(
       messages.any(

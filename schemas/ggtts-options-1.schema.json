@@ -556,6 +556,13 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "playback_prebuffer_ms": {
+          "description": "Playback sink prebuffer target in milliseconds; 0 or unset disables buffering. Sinks without this policy refuse it.",
+          "maximum": 20000,
+          "minimum": 0,
+          "type": "integer",
+          "x-ggtts-phase": "render"
+        },
         "stream": {
           "description": "Stream the audio as it is produced, to a file or - for stdout.",
           "pattern": "\\S",

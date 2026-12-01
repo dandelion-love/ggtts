@@ -44,6 +44,17 @@ binding, the C ABI and the Kotlin binding. A test reads each front end's source 
 `ggtts.load` and the render methods, `ggtts_settings` and `ggtts_load_with`, `Ggtts.load`) and fails on a spelling no
 row has.
 
+### Playback buffering
+
+`output.playback_prebuffer_ms` is an optional integer from 0 to 20000. Unset or 0 leaves playback unbuffered;
+there is no calibrated default. A supporting playback sink waits for the chosen amount in its bounded software
+queue before output and may wait again when the queue falls to one quarter of the target. That low-water rule is a
+policy choice, not a measured guarantee. The sink releases a shorter final tail when input ends.
+The Flutter reader validates this option and passes it to its audio sink, not the model's render document. An
+unsupported sink refuses the request; the model bindings, which deliver PCM to a caller rather than playing it,
+also refuse it. A target above a device sink's queue capacity is refused. Buffering increases startup or rebuffer
+waiting and cannot guarantee continuous or audible playback.
+
 ## Phases
 
 A **load** option is fixed when the engine is opened; a **render** option is chosen per render. A render document

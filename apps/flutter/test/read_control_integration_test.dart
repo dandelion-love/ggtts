@@ -10,6 +10,25 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
+  testWidgets(
+    'saved playback policy reaches the sink request, not the engine document',
+    (tester) async {
+      final harness = await Harness.start(tester, playbackPrebufferMs: 1200);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        final request = harness.events.whereType<Map>().firstWhere(
+          (e) => e['kind'] == 'render_request',
+        );
+        expect(request['playbackPrebufferMs'], 1200);
+        expect((request['render'] as Map)['output'], {'stream': 'raw'});
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+      } finally {
+        await harness.close();
+      }
+    },
+  );
   testWidgets('read and recovery-list errors are both visible', (tester) async {
     final harness = await Harness.start(
       tester,
@@ -520,6 +539,7 @@ class Harness {
     bool frameCapable = false,
     bool unsupportedSavedFrame = false,
     bool legacySchema = false,
+    int? playbackPrebufferMs,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -575,7 +595,11 @@ class Harness {
               'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
             },
           },
-          loadSettings: () async => frameCapable
+          loadSettings: () async => playbackPrebufferMs != null
+              ? {
+                  'output': {'playback_prebuffer_ms': playbackPrebufferMs},
+                }
+              : frameCapable
               ? {
                   'render': {'seed': 42},
                   'output': {'stream': 'levelled', 'stream_level_seconds': 2},
@@ -740,6 +764,7 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
       'kind': 'render_request',
       'render': request['render'],
       'cancellable': request['cancellable'],
+      'playbackPrebufferMs': request['playbackPrebufferMs'],
     });
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {

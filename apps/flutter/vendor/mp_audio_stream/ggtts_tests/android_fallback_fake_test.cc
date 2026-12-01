@@ -10,6 +10,7 @@
 #include <vector>
 #include <thread>
 #include <atomic>
+#include <chrono>
 
 void data_callback(ma_device*, void*, const void*, ma_uint32);
 
@@ -309,7 +310,7 @@ int main(int argc, char**) {
     assert(ma_stream_session_push(full, pair, 2) == 0);
     std::atomic<bool> sawFull{false};
     std::atomic<int64_t> producerResult{0};
-    std::thread producer([&] {
+    std::thread concurrent_producer([&] {
         int64_t rc;
         do {
             rc = ma_stream_session_push(full, pair, 2);
@@ -319,7 +320,7 @@ int main(int argc, char**) {
     });
     while (!sawFull.load()) std::this_thread::yield();
     assert(ma_stream_session_stop(full) == 0);
-    producer.join();
+    concurrent_producer.join();
     assert(producerResult == -3);
     assert(ma_stream_session_uninit(full) == 0);
 
@@ -374,6 +375,43 @@ int main(int argc, char**) {
     assert(out[0] == pair[0] && out[1] == pair[1]);
     assert(ma_stream_session_stop(refill) == 0);
     assert(ma_stream_session_uninit(refill) == 0);
+
+    // One producer races the actual audio callback and closes input. Every
+    // nonzero frame must eventually emerge; gated silence is not a lost frame.
+    const auto concurrent = ma_stream_session_new();
+    assert(ma_stream_session_init_buffered(concurrent, 8, 0, 1, 24000, 0, 4) == 0);
+    std::atomic<bool> producer_done{false};
+    std::atomic<bool> timed_out{false};
+    std::atomic<int> heard{0};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    std::thread consumer([&] {
+        while (std::chrono::steady_clock::now() < deadline) {
+            float frame = 0;
+            data_callback(nullptr, &frame, nullptr, 1);
+            if (frame != 0) ++heard;
+            if (producer_done.load() && ma_stream_session_queued_frames(concurrent) == 0) return;
+            std::this_thread::yield();
+        }
+        timed_out = true;
+    });
+    std::thread producer([&] {
+        for (int i = 0; i < 64; ++i) {
+            int64_t rc;
+            do {
+                rc = ma_stream_session_push(concurrent, pair, 2);
+                if (std::chrono::steady_clock::now() >= deadline) { timed_out = true; return; }
+                if (rc == -1) std::this_thread::yield();
+            } while (rc == -1);
+            assert(rc == 0);
+        }
+        assert(ma_stream_session_end_input(concurrent) == 0);
+        producer_done = true;
+    });
+    producer.join();
+    consumer.join();
+    assert(!timed_out && heard == 128);
+    assert(ma_stream_session_stop(concurrent) == 0);
+    assert(ma_stream_session_uninit(concurrent) == 0);
 
     // Stop and end-of-input serialize; a late end cannot restart a stopped read.
     for (int i = 0; i < 16; ++i) {

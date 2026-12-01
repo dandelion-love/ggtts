@@ -236,8 +236,12 @@ Future<void> renderWithSession(
   int? sampleRate;
   PcmQueue? queue;
   PendingRead? pending;
-  // Trial-only injection; this is not a shared render option or calibrated policy.
-  final trialPrebufferMs = request['trialPrebufferMs'] as int? ?? 0;
+  // Sink-owned policy, validated before dispatch. The trial override remains
+  // available for isolated measurements and never overrides a saved choice.
+  final trialPrebufferMs =
+      request['playbackPrebufferMs'] as int? ??
+      request['trialPrebufferMs'] as int? ??
+      0;
   final trialBufferDiagnostics = request['trialBufferDiagnostics'] == true;
   final timingPort = request['timingPort'] as SendPort?;
   final timings = ReadTimings(
@@ -252,6 +256,16 @@ Future<void> renderWithSession(
     generate: () async {
       audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
       audioAttached = true;
+      if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
+        if (audio is! BufferedReadPlayback ||
+            !(audio as BufferedReadPlayback).supportsBufferedStart ||
+            (trialBufferDiagnostics &&
+                !(audio as BufferedReadPlayback).supportsBufferDiagnostics)) {
+          throw UnsupportedError(
+            'Buffered output is unavailable for this audio backend.',
+          );
+        }
+      }
       pending = await SavedReads(Directory(request['library'] as String)).begin(
         text: request['text'] as String,
         options: Map<String, Object?>.from(request['options'] as Map),
@@ -272,6 +286,11 @@ Future<void> renderWithSession(
                 if (!audioReady) {
                   final int initResult;
                   if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
+                    if (trialPrebufferMs > playbackBufferMs(piece.rate)) {
+                      throw StateError(
+                        'Playback prebuffer exceeds this output buffer capacity.',
+                      );
+                    }
                     if (audio is! BufferedReadPlayback ||
                         !(audio as BufferedReadPlayback)
                             .supportsBufferedStart ||
@@ -1420,9 +1439,14 @@ class _ReadPageState extends State<ReadPage> {
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
+      final prebufferMs = playbackPrebufferMs(_settings);
+      final hasPrebufferChoice =
+          _settings['output'] is Map &&
+          (_settings['output'] as Map).containsKey('playback_prebuffer_ms');
       final options = <String, Object?>{
         'load_document': load,
         'render_document': render,
+        'playback_prebuffer_ms': prebufferMs,
       };
       _gate = ReadControlGate();
       _cancellable = _caps?['cancellable'] == true;
@@ -1477,6 +1501,7 @@ class _ReadPageState extends State<ReadPage> {
           'token': initial['token'],
           'cancellable': _cancellable,
           'queueMonitorManaged': true,
+          if (hasPrebufferChoice) 'playbackPrebufferMs': prebufferMs,
           if (const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS') > 0)
             'trialPrebufferMs': const int.fromEnvironment(
               'GGTTS_TRIAL_PREBUFFER_MS',

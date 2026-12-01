@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'settings_store.dart';
 import 'model_picker.dart';
+import 'read_options.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -27,6 +28,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   Map<String, Object?>? _document;
   final _threads = TextEditingController();
+  final _prebuffer = TextEditingController();
   final _cache = TextEditingController();
   final _model = TextEditingController();
   final _codec = TextEditingController();
@@ -78,6 +80,10 @@ class _SettingsPageState extends State<SettingsPage> {
         _codec.text = load['codec'] as String? ?? '';
         _voice.text = load['voice'] as String? ?? '';
         _threads.text = load['threads']?.toString() ?? '';
+        final output = doc['output'];
+        _prebuffer.text = output is Map
+            ? output['playback_prebuffer_ms']?.toString() ?? ''
+            : '';
         _cache.text = load['cache_dir'] as String? ?? '';
       });
     } catch (error) {
@@ -179,6 +185,23 @@ class _SettingsPageState extends State<SettingsPage> {
         load['cache_dir'] = _cache.text.trim();
       }
       doc['load'] = load;
+      final output = Map<String, Object?>.from((doc['output'] as Map?) ?? {});
+      if (_prebuffer.text.trim().isEmpty) {
+        output.remove('playback_prebuffer_ms');
+      } else {
+        final value = int.tryParse(_prebuffer.text.trim());
+        if (value == null)
+          throw const FormatException(
+            'Playback prebuffer must be a whole number.',
+          );
+        output['playback_prebuffer_ms'] = value;
+      }
+      if (output.isEmpty) {
+        doc.remove('output');
+      } else {
+        doc['output'] = output;
+      }
+      playbackPrebufferMs(doc);
       final committedPaths = [
         load['model'],
         load['codec'],
@@ -203,6 +226,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     if (!_saving) _discardUncommitted();
     _threads.dispose();
+    _prebuffer.dispose();
     _cache.dispose();
     _model.dispose();
     _codec.dispose();
@@ -290,6 +314,15 @@ class _SettingsPageState extends State<SettingsPage> {
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'Threads (blank for default)',
+                    ),
+                  ),
+                  TextField(
+                    key: const Key('playback_prebuffer_ms'),
+                    controller: _prebuffer,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Playback prebuffer in ms (blank or 0: off)',
+                      helperText: 'Optional, 0–20000. Requires a compatible output; may increase waiting.',
                     ),
                   ),
                   TextField(

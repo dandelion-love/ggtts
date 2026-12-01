@@ -20,11 +20,42 @@ void main() {
       expect(result[i + 1], greaterThan(result[i + 2]));
       expect(result[i + 1], greaterThan(result[i + 3]));
     }
-    expect(sampleSpectrum(Float32List(128), 24000), everyElement(0));
-    expect(sampleSpectrum(Float32List(127), 24000), isNull);
-    expect(sampleSpectrum(Float32List(128), 8000), isNull);
-    final invalid = Float32List(128)..[0] = double.nan;
+    expect(sampleSpectrum(Float32List(519), 24000), everyElement(0));
+    expect(sampleSpectrum(Float32List(518), 24000), isNull);
+    expect(sampleSpectrum(Float32List(519), 8000), isNull);
+    final invalid = Float32List(519)..[0] = double.nan;
     expect(sampleSpectrum(invalid, 24000), isNull);
+  });
+  test('low frequencies remain separated across phases', () {
+    for (final frequency in [125, 500]) {
+      for (final phase in [0.0, 0.9, 2.1]) {
+        final pcm = Float32List.fromList(
+          List.generate(
+            519,
+            (i) => 0.5 * math.sin(2 * math.pi * frequency * i / 24000 + phase),
+          ),
+        );
+        final spectrum = sampleSpectrum(pcm, 24000)!;
+        final expected = frequency == 125 ? 0 : 1;
+        final other = frequency == 125 ? 1 : 0;
+        expect(spectrum[expected], greaterThan(spectrum[other] * 2));
+      }
+    }
+    final amplitudes = <int>[];
+    for (final phase in [0.0, 0.9, 2.1, 3.0, 4.0, 5.0]) {
+      final pcm = Float32List.fromList(
+        List.generate(
+          519,
+          (i) => 0.5 * math.sin(2 * math.pi * 125 * i / 24000 + phase),
+        ),
+      );
+      amplitudes.add(sampleSpectrum(pcm, 24000)![0]);
+    }
+    expect(
+      amplitudes.reduce(math.max) - amplitudes.reduce(math.min),
+      lessThan(15),
+    );
+    expect(sampleSpectrum(Float32List(519), 48000), isNull);
   });
   test('malformed spectra are refused', () {
     expect(validateSpectrum(List.filled(32, 0)), hasLength(32));

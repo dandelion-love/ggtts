@@ -5,7 +5,7 @@ import 'dart:typed_data';
 /// a continuous spectrogram, or a measurement of device playback.
 const spectrumFrequencies = <int>[125, 500, 2000, 4000];
 const spectrumWindows = 8;
-const spectrumWindowSamples = 128;
+const spectrumWindowSamples = 512;
 final _window = List<double>.generate(
   spectrumWindowSamples,
   (i) => 0.5 - 0.5 * math.cos(2 * math.pi * i / (spectrumWindowSamples - 1)),
@@ -13,7 +13,10 @@ final _window = List<double>.generate(
 );
 
 List<int>? sampleSpectrum(Float32List samples, int rate) {
-  if (rate <= 0 || samples.length < spectrumWindowSamples || rate <= 8000)
+  if (rate <= 0 ||
+      samples.length < spectrumWindowSamples + spectrumWindows - 1 ||
+      rate <= 8000 ||
+      rate > 32000)
     return null;
   final result = <int>[];
   for (var window = 0; window < spectrumWindows; window++) {

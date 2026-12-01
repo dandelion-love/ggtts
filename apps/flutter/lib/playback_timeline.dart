@@ -20,7 +20,7 @@ class PlaybackTimeline extends StatelessWidget {
     final recent = deliveries.sublist(first);
     var scale = 1;
     for (final item in recent) {
-      scale = math.max(scale, item.waitMs + item.audioMs);
+      scale = math.max(scale, math.max(item.waitMs, item.audioMs));
     }
     String seconds(int ms) {
       final whole = ms ~/ 1000;
@@ -38,23 +38,27 @@ class PlaybackTimeline extends StatelessWidget {
         Row(
           children: [
             const Expanded(child: Text('Audio delivery timing')),
-            IconButton(
-              tooltip: 'About audio timings',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.info_outline),
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: const Text('About audio timings'),
-                  content: const Text(
-                    'Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Orange shows wait; blue shows audio accepted into software output. Device playback is not measured.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Close'),
+            Semantics(
+              label: 'About audio timings',
+              button: true,
+              child: IconButton(
+                tooltip: 'About audio timings',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.info_outline),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('About audio timings'),
+                    content: const Text(
+                      'Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Orange shows wait; blue shows audio accepted into software output. Bars compare durations, not playback order. Device playback is not measured.',
                     ),
-                  ],
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Close'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -67,7 +71,8 @@ class PlaybackTimeline extends StatelessWidget {
           const SizedBox(height: 2),
           ExcludeSemantics(
             child: LayoutBuilder(
-              builder: (context, constraints) => Row(
+              builder: (context, constraints) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
                     key: Key('wait_bar_${first + i + 1}'),
@@ -75,6 +80,7 @@ class PlaybackTimeline extends StatelessWidget {
                     height: 5,
                     color: Colors.orange,
                   ),
+                  const SizedBox(height: 2),
                   Container(
                     key: Key('audio_bar_${first + i + 1}'),
                     width: constraints.maxWidth * recent[i].audioMs / scale,

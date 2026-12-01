@@ -6,6 +6,7 @@ void main() {
   testWidgets('compact chart retains accessible numeric values and help', (
     tester,
   ) async {
+    final semantics = tester.ensureSemantics();
     final data = List.generate(7, (i) => DeliveryTiming((i + 1) * 1000, 500));
     await tester.pumpWidget(
       MaterialApp(
@@ -15,11 +16,21 @@ void main() {
     expect(find.text('4: 4s wait · 0.5s audio'), findsNothing);
     expect(find.text('5: 5s wait · 0.5s audio'), findsOneWidget);
     expect(find.text('7: 7s wait · 0.5s audio'), findsOneWidget);
+    expect(find.bySemanticsLabel('7: 7s wait · 0.5s audio'), findsOneWidget);
+    expect(find.bySemanticsLabel('About audio timings'), findsOneWidget);
     final waitWidth = tester.getSize(find.byKey(const Key('wait_bar_7'))).width;
     final audioWidth = tester
         .getSize(find.byKey(const Key('audio_bar_7')))
         .width;
     expect(waitWidth / audioWidth, closeTo(14, 0.01));
+    expect(
+      tester.getTopLeft(find.byKey(const Key('wait_bar_7'))).dx,
+      tester.getTopLeft(find.byKey(const Key('audio_bar_7'))).dx,
+    );
+    expect(
+      tester.getTopLeft(find.byKey(const Key('audio_bar_7'))).dy,
+      greaterThan(tester.getTopLeft(find.byKey(const Key('wait_bar_7'))).dy),
+    );
     await tester.tap(find.byTooltip('About audio timings'));
     await tester.pumpAndSettle();
     expect(
@@ -29,9 +40,14 @@ void main() {
       findsOneWidget,
     );
     expect(
+      find.textContaining('Bars compare durations, not playback order.'),
+      findsOneWidget,
+    );
+    expect(
       find.textContaining('Device playback is not measured.'),
       findsOneWidget,
     );
+    semantics.dispose();
   });
 
   testWidgets('bounded display and empty observations', (tester) async {

@@ -1,12 +1,219 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
+  testWidgets('read and recovery-list errors are both visible', (tester) async {
+    final harness = await Harness.start(
+      tester,
+      failRecovery: true,
+      delayInitial: true,
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('unsupported');
+      await harness.waitSpeakReady();
+      harness.initialDirectory!.complete(harness.root);
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.textContaining('cancellation unsupported'), findsOneWidget);
+      expect(
+        find.textContaining('Could not check unsaved reads'),
+        findsOneWidget,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('stale initial failure cannot replace a later successful scan', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, delayInitial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('unsupported');
+      await harness.waitSpeakReady();
+      harness.initialDirectory!.completeError(StateError('old scan failure'));
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.textContaining('cancellation unsupported'), findsOneWidget);
+      expect(
+        find.textContaining('Could not check unsaved reads'),
+        findsNothing,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('stale manager scan cannot erase newer pending read or count', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      delayManagerScan: true,
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('1 unsaved read on this device — manage');
+      await harness.tap('1 unsaved read on this device — manage');
+      await harness.waitText('Completed reads to recover');
+      await tester.pageBack();
+      await tester.pump();
+      for (var i = 0; i < 100 && !harness.managerScanStarted.isCompleted; i++) {
+        await harness.tick();
+      }
+      expect(harness.managerScanStarted.isCompleted, isTrue);
+      await harness.speak();
+      await harness.waitFor('worker', count: 2);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('2 unsaved reads on this device — manage');
+      harness.managerScan!.complete([]);
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(
+        find.text('2 unsaved reads on this device — manage'),
+        findsOneWidget,
+      );
+      expect(find.text('Save read'), findsOneWidget);
+      expect(find.text('Discard read'), findsOneWidget);
+    } finally {
+      if (harness.managerScan != null && !harness.managerScan!.isCompleted)
+        harness.managerScan!.complete([]);
+      await harness.close();
+    }
+  });
+
+  testWidgets('multiple completed reads survive another failure and restart', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, realPending: true);
+    Future<List<PendingReadInfo>> pendingReads() async => (await tester
+        .runAsync(() => SavedReads(harness.root).completedPending()))!;
+    Future<List<SavedRead>> savedReads() async =>
+        (await tester.runAsync(() => SavedReads(harness.root).list()))!;
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('1 unsaved read on this device — manage');
+      await harness.speak();
+      await harness.waitFor('worker', count: 2);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('2 unsaved reads on this device — manage');
+      await harness.speak();
+      await harness.waitFor('worker', count: 3);
+      harness.worker!.send('unsupported');
+      await harness.waitText('Read failed.');
+      await harness.waitSpeakReady();
+      await harness.speak();
+      await harness.waitFor('worker', count: 4);
+      await harness.tap('Stop');
+      await harness.waitFor('stop');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+      await harness.waitSpeakReady();
+      expect(await pendingReads(), hasLength(2));
+      expect(await savedReads(), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadPage(
+            prepare: (_) async => {
+              'schema': <String, Object?>{},
+              'capabilities': <String, Object?>{},
+            },
+            loadSettings: () async => {},
+            readDirectory: () async => harness.root,
+          ),
+        ),
+      );
+      await harness.waitText('2 unsaved reads on this device — manage');
+      await harness.tap('2 unsaved reads on this device — manage');
+      await harness.waitText('Completed reads to recover');
+      await tester.pump(const Duration(seconds: 1));
+      final pending = await pendingReads();
+      expect(pending, hasLength(2));
+      final first = find.byKey(ValueKey('pending-${pending[0].token}'));
+      await tester.tap(
+        find.descendant(of: first, matching: find.byTooltip('Recover')),
+      );
+      await harness.tick();
+      for (var i = 0; i < 100 && (await savedReads()).isEmpty; i++) {
+        await harness.tick();
+      }
+      expect(await savedReads(), hasLength(1));
+      final second = find.byKey(ValueKey('pending-${pending[1].token}'));
+      final discard = find
+          .descendant(of: second, matching: find.byType(IconButton))
+          .last;
+      for (
+        var i = 0;
+        i < 100 && tester.widget<IconButton>(discard).onPressed == null;
+        i++
+      ) {
+        await harness.tick();
+      }
+      await tester.tap(discard);
+      for (var i = 0; i < 100 && (await pendingReads()).isNotEmpty; i++) {
+        await harness.tick();
+      }
+      expect(await pendingReads(), isEmpty);
+      expect(await savedReads(), hasLength(1));
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('completed read remains recoverable when control close fails', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      failClose: true,
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitText('Read failed.');
+      await harness.waitText('1 unsaved read on this device — manage');
+      expect(find.textContaining('planted close failure'), findsOneWidget);
+      expect(find.text('Software queue: error'), findsOneWidget);
+      final pending = await tester.runAsync(
+        () => SavedReads(harness.root).completedPending(),
+      );
+      expect(pending, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      final afterUnmount = await tester.runAsync(
+        () => SavedReads(harness.root).completedPending(),
+      );
+      expect(afterUnmount, hasLength(1));
+      expect(afterUnmount!.single.token, pending!.single.token);
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets('frame choice reaches the render worker with saved options', (
     tester,
   ) async {
@@ -104,6 +311,7 @@ void main() {
     await harness.waitFor('stop');
     harness.worker!.send('stopped');
     await harness.waitText('Read stopped.');
+    expect(find.text('Software queue: stopped'), findsOneWidget);
     await harness.waitSpeakReady();
     expect(harness.events.where((e) => e == 'stop'), hasLength(1));
     await harness.speak();
@@ -143,6 +351,11 @@ void main() {
     await harness.waitFor('worker');
     harness.worker!.send('done');
     await harness.waitFor('close');
+    await harness.waitText('Finishing read...');
+    expect(
+      find.text('Audio submitted. Save the read or discard it.'),
+      findsNothing,
+    );
     expect(find.text('Stop'), findsNothing);
     harness.control!.send({'releaseClose': true});
     await harness.waitText('Audio submitted. Save the read or discard it.');
@@ -189,6 +402,93 @@ void main() {
     expect(find.textContaining('cancellation unsupported'), findsOneWidget);
     await harness.close();
   });
+  for (final scenario in ['finished', 'next read', 'stopped']) {
+    for (final reply in [null, 'late pause error']) {
+      testWidgets(
+        'late pause ${reply == null ? 'success' : 'error'} is ignored after $scenario',
+        (tester) async {
+          final harness = await Harness.start(tester, holdPause: true);
+          await harness.speak();
+          await harness.waitFor('worker');
+          harness.worker!.send('audio');
+          await harness.waitButton('Pause');
+          await harness.tap('Pause');
+          await harness.waitFor('pauseReply');
+          final lateReply = harness.pauseReply!;
+          if (scenario == 'stopped') {
+            await harness.tap('Stop');
+            harness.worker!.send('stopped');
+            await harness.waitText('Read stopped.');
+          } else {
+            harness.worker!.send('done');
+            await harness.waitText(
+              'Audio submitted. Save the read or discard it.',
+            );
+            if (scenario == 'next read') {
+              await harness.waitButton('Discard read');
+              await harness.tap('Discard read');
+              await harness.waitText('Read discarded.');
+              await harness.waitSpeakReady();
+              await harness.speak();
+              await harness.waitFor('worker', count: 2);
+              harness.worker!.send('audio');
+              await harness.waitButton('Pause');
+            }
+          }
+          lateReply.send(reply);
+          await harness.tick();
+          expect(find.textContaining('late pause error'), findsNothing);
+          if (scenario == 'finished') {
+            expect(
+              find.text('Audio submitted. Save the read or discard it.'),
+              findsOneWidget,
+            );
+          } else if (scenario == 'stopped') {
+            expect(find.text('Read stopped.'), findsOneWidget);
+          } else {
+            expect(find.text('Reading...'), findsOneWidget);
+            expect(find.text('Pause'), findsOneWidget);
+            harness.worker!.send('stopped');
+            await harness.waitText('Read stopped.');
+          }
+          await harness.close();
+        },
+      );
+    }
+  }
+  for (final nextRead in [false, true]) {
+    testWidgets(
+      'late Stop error is ignored after ${nextRead ? 'next read' : 'terminal'}',
+      (tester) async {
+        final harness = await Harness.start(tester, holdStop: true);
+        await harness.speak();
+        await harness.waitFor('worker');
+        await harness.tap('Stop');
+        await harness.waitFor('stopReply');
+        final lateReply = harness.stopReply!;
+        harness.worker!.send('stopped');
+        await harness.waitText('Read stopped.');
+        if (nextRead) {
+          await harness.waitSpeakReady();
+          await harness.speak();
+          await harness.waitFor('worker', count: 2);
+          harness.worker!.send('audio');
+          await harness.waitButton('Pause');
+        }
+        lateReply.send('late stop error');
+        await harness.tick();
+        expect(find.textContaining('late stop error'), findsNothing);
+        if (nextRead) {
+          expect(find.text('Reading...'), findsOneWidget);
+          harness.worker!.send('stopped');
+          await harness.waitText('Read stopped.');
+        } else {
+          expect(find.text('Read stopped.'), findsOneWidget);
+        }
+        await harness.close();
+      },
+    );
+  }
 }
 
 class Harness {
@@ -198,17 +498,31 @@ class Harness {
   final ReceivePort inbox;
   final StreamSubscription<dynamic> subscription;
   final List<Object?> events;
+  Completer<Directory>? initialDirectory;
+  Completer<List<PendingReadInfo>>? managerScan;
+  final managerScanStarted = Completer<void>();
   SendPort? worker;
   SendPort? control;
+  SendPort? pauseReply;
+  SendPort? stopReply;
 
   static Future<Harness> start(
     WidgetTester tester, {
     bool holdClose = false,
+    bool failClose = false,
+    bool holdPause = false,
+    bool holdStop = false,
     bool cancellable = true,
+    bool realPending = false,
+    bool failRecovery = false,
+    bool delayInitial = false,
+    bool delayManagerScan = false,
     bool frameCapable = false,
     bool unsupportedSavedFrame = false,
     bool legacySchema = false,
   }) async {
+    var readDirectoryCalls = 0;
+    var pendingScanCalls = 0;
     final root = Directory.systemTemp.createTempSync('ggtts-read-test-');
     final inbox = ReceivePort();
     final events = <Object?>[];
@@ -220,14 +534,29 @@ class Harness {
       } else if (event is Map && event['kind'] == 'control') {
         harness.control = event['port'] as SendPort;
         events.add('control');
+      } else if (event is Map && event['kind'] == 'pauseReply') {
+        harness.pauseReply = event['port'] as SendPort;
+        events.add('pauseReply');
+      } else if (event is Map && event['kind'] == 'stopReply') {
+        harness.stopReply = event['port'] as SendPort;
+        events.add('stopReply');
       } else {
         events.add(event);
       }
     });
     harness = Harness(tester, root, inbox, sub, events);
+    if (delayInitial) harness.initialDirectory = Completer<Directory>();
     final eventPort = inbox.sendPort;
-    final fakeControl = makeFakeControl(eventPort, holdClose);
-    final fakeRender = makeFakeRender(eventPort);
+    final fakeControl = makeFakeControl(
+      eventPort,
+      holdClose,
+      failClose,
+      holdPause,
+      holdStop,
+    );
+    final fakeRender = realPending
+        ? makePendingRender(eventPort)
+        : makeFakeRender(eventPort);
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
@@ -256,13 +585,30 @@ class Harness {
                   'render': {'stream_unit': 'frame'},
                 }
               : {},
-          readDirectory: () async => root,
+          readDirectory: () async {
+            readDirectoryCalls++;
+            if (delayInitial && readDirectoryCalls == 1)
+              return await harness.initialDirectory!.future;
+            if (failRecovery && readDirectoryCalls > 2)
+              throw StateError('recovery unavailable');
+            return root;
+          },
+          pendingScan: delayManagerScan
+              ? (library) {
+                  pendingScanCalls++;
+                  if (pendingScanCalls == 3) {
+                    harness.managerScan = Completer<List<PendingReadInfo>>();
+                    harness.managerScanStarted.complete();
+                    return harness.managerScan!.future;
+                  }
+                  return library.completedPending();
+                }
+              : null,
           controlEntry: fakeControl,
           renderEntry: fakeRender,
         ),
       ),
     );
-    await harness.tap('Prepare model');
     await harness.waitText('Model ready.');
     return harness;
   }
@@ -332,12 +678,31 @@ class Harness {
 
   Future<void> close() async {
     await tester.pumpWidget(const SizedBox());
+    for (var i = 0; i < 10; i++) {
+      await tick();
+    }
     inbox.close();
-    root.deleteSync(recursive: true);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 50; i++) {
+        try {
+          await root.delete(recursive: true);
+          return;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+      await root.delete(recursive: true);
+    });
   }
 }
 
-void Function(SendPort) makeFakeControl(SendPort eventPort, bool holdClose) {
+void Function(SendPort) makeFakeControl(
+  SendPort eventPort,
+  bool holdClose,
+  bool failClose,
+  bool holdPause,
+  bool holdStop,
+) {
   return (SendPort parent) {
     final commands = ReceivePort();
     SendPort? closeReply;
@@ -353,10 +718,14 @@ void Function(SendPort) makeFakeControl(SendPort eventPort, bool holdClose) {
       final op = command['op'] as String;
       eventPort.send(op);
       final reply = command['reply'] as SendPort;
-      if (op == 'close' && holdClose) {
+      if (op == 'stop' && holdStop) {
+        eventPort.send({'kind': 'stopReply', 'port': reply});
+      } else if (op == 'pause' && holdPause) {
+        eventPort.send({'kind': 'pauseReply', 'port': reply});
+      } else if (op == 'close' && holdClose) {
         closeReply = reply;
       } else {
-        reply.send(null);
+        reply.send(op == 'close' && failClose ? 'planted close failure' : null);
         if (op == 'close') commands.close();
       }
     });
@@ -390,6 +759,28 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
           parent.send({'error': 'cancellation unsupported'});
           commands.close();
       }
+    });
+  };
+}
+
+void Function(Map<String, Object?>) makePendingRender(SendPort eventPort) {
+  return (request) {
+    final commands = ReceivePort();
+    final parent = request['port'] as SendPort;
+    eventPort.send({'kind': 'worker', 'port': commands.sendPort});
+    commands.listen((dynamic command) async {
+      if (command == 'done') {
+        final pending = await SavedReads(
+          Directory(request['library'] as String),
+        ).begin(text: request['text'] as String, options: {});
+        pending.append(Pcm(Float32List.fromList([0.1, -0.1]), 24000));
+        parent.send({'done': true, 'token': pending.finish()});
+      } else if (command == 'unsupported') {
+        parent.send({'error': 'planted failure'});
+      } else {
+        parent.send({'stopped': true});
+      }
+      commands.close();
     });
   };
 }

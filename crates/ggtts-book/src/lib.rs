@@ -17,6 +17,7 @@ mod dom;
 mod error;
 pub mod export;
 pub mod flac;
+pub mod inspect;
 pub mod manifest;
 pub mod mp4;
 pub mod options;

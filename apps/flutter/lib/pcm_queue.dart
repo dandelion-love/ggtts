@@ -6,11 +6,17 @@ class ReadStopped implements Exception {}
 
 /// Write bounded PCM pieces, applying backpressure when the output buffer is full.
 class PcmQueue {
-  PcmQueue(this._push, {void Function(Duration)? pause, this.maxRetries = 1000})
-    : _pause = pause ?? sleep;
+  PcmQueue(
+    this._push, {
+    void Function(Duration)? pause,
+    this.maxRetries = 1000,
+    this.onFirstHandoff,
+  }) : _pause = pause ?? sleep;
   final int Function(Float32List) _push;
   final void Function(Duration) _pause;
   final int maxRetries;
+  final void Function()? onFirstHandoff;
+  bool _handedOff = false;
 
   void add(Float32List samples) {
     for (var offset = 0; offset < samples.length; offset += 2048) {
@@ -19,7 +25,13 @@ class PcmQueue {
       var attempts = 0;
       while (true) {
         final result = _push(chunk);
-        if (result == 0) break;
+        if (result == 0) {
+          if (!_handedOff && chunk.isNotEmpty) {
+            _handedOff = true;
+            onFirstHandoff?.call();
+          }
+          break;
+        }
         if (result == -3) throw ReadStopped();
         // A paused session retains samples; do not consume the full-buffer
         // retry budget while waiting for resume or stop.

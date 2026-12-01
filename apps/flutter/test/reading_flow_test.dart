@@ -36,9 +36,6 @@ bool _speakEnabled(WidgetTester tester) =>
     null;
 
 Future<void> _prepare(WidgetTester tester) async {
-  final button = find.text('Prepare model');
-  await tester.ensureVisible(button);
-  await tester.tap(button);
   await tester.pumpAndSettle();
   expect(find.text('Model ready.'), findsOneWidget);
 }
@@ -70,9 +67,17 @@ void Function(Map<String, Object?>) _fakeRender(SendPort events) =>
       commands.listen((dynamic command) {
         switch (command) {
           case 'loaded':
-            parent.send({'loaded': true});
+            parent.send({'loaded': true, 'reused': true});
+          case 'loadedNative':
+            parent.send({
+              'loaded': true,
+              'reused': false,
+              'nativeLoadUs': 250000,
+            });
           case 'audio':
             parent.send({'audioReady': true});
+          case 'handoff':
+            parent.send({'audioHandedOff': true});
           case 'done':
             parent.send({
               'done': true,
@@ -165,7 +170,7 @@ void main() {
     expect(find.text('今日去邊度？'), findsOneWidget, reason: 'text kept');
   });
 
-  testWidgets('read shows load time, then time to first audio, and keeps it', (
+  testWidgets('read shows reuse and waits for the first output handoff', (
     tester,
   ) async {
     final root = Directory.systemTemp.createTempSync('ggtts-flow-test-');
@@ -208,33 +213,36 @@ void main() {
       }
       expect(worker, isNotNull);
       expect(
-        await timingWhen((t) => t.startsWith('Loading model… ')),
-        matches(RegExp(r'^Loading model… \d+\.\d s$')),
+        await timingWhen((t) => t.startsWith('Preparing read… ')),
+        matches(RegExp(r'^Preparing read… \d+\.\d s$')),
       );
-      expect(find.text('Loading model…'), findsOneWidget);
+      expect(find.text('Preparing read…'), findsOneWidget);
 
       worker!.send('loaded');
       final generating = await timingWhen(
-        (t) => t.contains('generating first audio'),
+        (t) => t.contains('waiting for first output handoff'),
       );
       expect(
         generating,
         matches(
           RegExp(
-            r'^Model loaded in \d+\.\d s · generating first audio… \d+\.\d s$',
+            r'^model reused · ready after \d+\.\d s · waiting for first output handoff… \d+\.\d s$',
           ),
         ),
       );
       expect(find.text('Generating first audio…'), findsOneWidget);
 
       worker!.send('audio');
+      await tick();
+      expect(find.textContaining('First audio handed to output'), findsNothing);
+      worker!.send('handoff');
       final first = await timingWhen((t) => t.startsWith('First audio'));
       expect(
         first,
         matches(
           RegExp(
-            r'^First audio after \d+\.\d s \(model load \d+\.\d s, '
-            r'generation \d+\.\d s\)$',
+            r'^First audio handed to output after \d+\.\d s \(model reused; ready after \d+\.\d s, '
+            r'handoff after ready \d+\.\d s\)$',
           ),
         ),
       );

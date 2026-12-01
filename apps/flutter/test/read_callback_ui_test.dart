@@ -48,7 +48,6 @@ void main() {
             ),
           ),
         );
-        await tap('Prepare model');
         await waitFor(find.text('Model ready.'));
         await tap('Speak');
         await waitFor(find.text('Read failed.'));
@@ -63,6 +62,21 @@ void main() {
           reason: 'first callback reached audio',
         );
         expect(root.listSync(), isEmpty);
+        // The failure message can appear before the recovery scan and control
+        // cleanup finish. Retry only once the button can accept the tap.
+        final speak = find.widgetWithText(FilledButton, 'Speak');
+        await waitFor(speak);
+        for (
+          var i = 0;
+          i < 500 && tester.widget<FilledButton>(speak).onPressed == null;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(tester.widget<FilledButton>(speak).onPressed, isNotNull);
         mode(2);
         await tap('Speak');
         await waitFor(

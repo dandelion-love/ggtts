@@ -159,7 +159,7 @@ void main() {
     await tester.tap(find.text('Use shared text'));
     await tester.pumpAndSettle();
     expect(field().controller!.text, second);
-    expect(preparations, 0);
+    expect(preparations, 1);
     await tester.pumpWidget(const SizedBox());
     expect(inbox.closed, isTrue);
   });
@@ -178,7 +178,6 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Prepare model'));
     await tester.pump();
     inbox.send('new text');
     await tester.pump();

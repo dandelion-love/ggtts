@@ -11,6 +11,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
 import 'playback_session.dart';
+import 'playback_timeline.dart';
 import 'queue_controller.dart';
 import 'queue_monitor.dart';
 import 'queue_status.dart';
@@ -234,6 +235,9 @@ Future<void> renderWithSession(
   PendingRead? pending;
   final timingPort = request['timingPort'] as SendPort?;
   final timings = ReadTimings(
+    onPiece: (wait, audio) => port.send({
+      'pieceMetrics': [wait, audio],
+    }),
     sink: timingPort == null
         ? null
         : (line) => timingPort.send({'timing': line}),
@@ -700,6 +704,7 @@ class _ReadPageState extends State<ReadPage> {
   AudioPlayer? _diagnosticPlayer;
   SavedRead? _diagnosticSaved;
   final List<String> _diagnosticTimings = [];
+  final List<DeliveryTiming> _deliveryTimings = [];
   ImportedBook? _importedBook;
   Stopwatch? _readClock;
   Duration? _loadedAfter;
@@ -1255,6 +1260,7 @@ class _ReadPageState extends State<ReadPage> {
         });
       return;
     }
+    _deliveryTimings.clear();
     final queueReadId = ++_queueReadId;
     _queue.begin(queueReadId);
     setState(() {
@@ -1385,6 +1391,24 @@ class _ReadPageState extends State<ReadPage> {
           }
           if (message['generationEnded'] == true) {
             if (!_gate.stopRequested) _queue.draining();
+            continue;
+          }
+          final metrics = message['pieceMetrics'];
+          if (metrics is List &&
+              metrics.length == 2 &&
+              metrics[0] is int &&
+              metrics[1] is int &&
+              (metrics[0] as int) >= 0 &&
+              (metrics[1] as int) >= 0 &&
+              mounted &&
+              !_gate.terminal &&
+              !_gate.stopRequested &&
+              _deliveryTimings.length < 128) {
+            setState(
+              () => _deliveryTimings.add(
+                DeliveryTiming(metrics[0] as int, metrics[1] as int),
+              ),
+            );
             continue;
           }
           if (message['timing'] is String) {
@@ -1983,6 +2007,7 @@ class _ReadPageState extends State<ReadPage> {
                     ? SoftwareQueueStatus(value: _queue.display)
                     : const SizedBox.shrink(),
               ),
+              PlaybackTimeline(deliveries: _deliveryTimings),
               if (_readTimingText() != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),

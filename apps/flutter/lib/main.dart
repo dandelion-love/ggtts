@@ -37,6 +37,8 @@ import 'saved_reads.dart';
 import 'saved_reads_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
+import 'android_epub_import.dart';
+import 'android_epub_inspection.dart' show EpubTokenCleanupException;
 
 void main() => runApp(const ReadApp());
 
@@ -634,6 +636,7 @@ class ReadPage extends StatefulWidget {
     this.readDirectory,
     this.pendingScan,
     this.sharedTextInbox,
+    this.androidEpubImport,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -651,6 +654,8 @@ class ReadPage extends StatefulWidget {
   @visibleForTesting
   final Future<List<PendingReadInfo>> Function(SavedReads)? pendingScan;
   final SharedTextInbox? sharedTextInbox;
+  @visibleForTesting
+  final AndroidEpubImport Function()? androidEpubImport;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -678,6 +683,10 @@ class _ReadPageState extends State<ReadPage> {
   bool _paused = false;
   bool _controlPending = false;
   bool _busy = false;
+  bool _epubImporting = false;
+  int _epubGeneration = 0;
+  bool _epubCancelled = false;
+  AndroidEpubImport? _epubOperation;
   bool _preparing = false;
   bool _missingCachedModel = false;
   String? _modelLocation;
@@ -972,6 +981,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _prepare({bool offline = true}) async {
+    _epubGeneration++;
     if (ResidentWorkerClient.requiresRestart) {
       if (mounted)
         setState(() {
@@ -1118,25 +1128,71 @@ class _ReadPageState extends State<ReadPage> {
   Future<void> _openEpub() async {
     setState(() {
       _busy = true;
+      _epubImporting = true;
+      _epubGeneration++;
+      _epubCancelled = false;
       _error = null;
     });
     try {
-      final file = await openFile(
-        acceptedTypeGroups: [
-          const XTypeGroup(label: 'EPUB', extensions: ['epub']),
-        ],
-      );
-      if (file == null) return;
-      final book = await inspectEpub(file.path);
-      if (mounted)
+      ImportedBook? book;
+      if (Platform.isAndroid || widget.androidEpubImport != null) {
+        final operation =
+            widget.androidEpubImport?.call() ?? AndroidEpubImport();
+        _epubOperation = operation;
+        book = await operation.run();
+      } else {
+        final file = await openFile(
+          acceptedTypeGroups: [
+            const XTypeGroup(label: 'EPUB', extensions: ['epub']),
+          ],
+        );
+        if (file != null) book = await inspectEpub(file.path);
+      }
+      if (book != null && mounted && !_epubCancelled) {
         setState(() {
-          _text.text = book.text;
+          _text.text = book!.text;
           _importedBook = book;
         });
+      }
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted &&
+          (!_epubCancelled ||
+              error is EpubSnapshotCleanupException ||
+              error is EpubTokenCleanupException)) {
+        setState(
+          () => _error = _error == null ? error.toString() : '$_error; $error',
+        );
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _epubOperation = null;
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _epubImporting = false;
+        });
+      }
+    }
+  }
+
+  void _cancelEpubImport({bool updateUi = true}) {
+    if (!_epubImporting) return;
+    _epubCancelled = true;
+    final operation = _epubOperation;
+    final generation = _epubGeneration;
+    if (operation != null) {
+      unawaited(
+        operation.cancel().catchError((Object error) {
+          if (updateUi && mounted && generation == _epubGeneration) {
+            setState(
+              () => _error = _error == null
+                  ? error.toString()
+                  : '$_error; $error',
+            );
+          } else {
+            debugPrint('ggtts-read: EPUB cancellation failed: $error');
+          }
+        }),
+      );
     }
   }
 
@@ -1189,6 +1245,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _pasteText() async {
+    _epubGeneration++;
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text;
@@ -1212,6 +1269,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   void _clearText() {
+    _epubGeneration++;
     final previous = _text.value;
     final book = _importedBook;
     setState(() {
@@ -1243,6 +1301,7 @@ class _ReadPageState extends State<ReadPage> {
           (_settings['render'] as Map)['stream_unit'] == 'frame');
 
   Future<void> _speak() async {
+    _epubGeneration++;
     if (_frameSelected && !supportsFrameStreaming(_schema, _caps)) {
       setState(
         () => _error = 'Frame streaming is unavailable for this model. Turn it off to continue.',
@@ -1612,6 +1671,7 @@ class _ReadPageState extends State<ReadPage> {
 
   Future<void> _saveRead() async {
     if (_busy || _pendingToken == null) return;
+    _epubGeneration++;
     _pendingScanGeneration++;
     setState(() {
       _busy = true;
@@ -1636,6 +1696,7 @@ class _ReadPageState extends State<ReadPage> {
 
   Future<void> _discardRead() async {
     if (_busy || _pendingToken == null) return;
+    _epubGeneration++;
     _pendingScanGeneration++;
     setState(() {
       _busy = true;
@@ -1691,6 +1752,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _openReads() async {
+    _epubGeneration++;
     _pendingScanGeneration++;
     try {
       final library = SavedReads(await _readRoot());
@@ -1706,6 +1768,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _openSettings() async {
+    _epubGeneration++;
     try {
       final store = await settingsStore();
       if (!mounted) return;
@@ -1743,6 +1806,7 @@ class _ReadPageState extends State<ReadPage> {
     _diagnostics?.close();
     _diagnosticPlayer?.dispose();
     _sharedInbox?.close();
+    _cancelEpubImport(updateUi: false);
     _stopPreparation(updateUi: false);
     _stopRead(updateUi: false);
     _queue.dispose();
@@ -1774,7 +1838,9 @@ class _ReadPageState extends State<ReadPage> {
       appBar: AppBar(
         title: const Text('ggtts'),
         actions: [
-          if (Platform.isWindows)
+          if (Platform.isWindows ||
+              Platform.isAndroid ||
+              widget.androidEpubImport != null)
             IconButton(
               tooltip: 'Open EPUB',
               onPressed: _busy ? null : _openEpub,
@@ -2033,6 +2099,12 @@ class _ReadPageState extends State<ReadPage> {
                   child: const Text('Discard read'),
                 ),
               ],
+              if (_epubImporting &&
+                  (Platform.isAndroid || widget.androidEpubImport != null))
+                TextButton(
+                  onPressed: () => _cancelEpubImport(),
+                  child: const Text('Stop EPUB import'),
+                ),
               if (_busy) const LinearProgressIndicator(),
               Text(_status, key: const Key('status')),
               if (_pendingError != null)

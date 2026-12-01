@@ -19,6 +19,7 @@ import java.security.MessageDigest
 
 class MainActivity : FlutterActivity() {
     private val modelPicker by lazy { ModelFilePicker(this) }
+    private val epubPicker by lazy { EpubFilePicker(this) }
     private val sharedText = SharedTextQueue()
     private var sharedTextChannel: MethodChannel? = null
 
@@ -53,6 +54,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         modelPicker.close()
+        epubPicker.close()
         closeActive?.invoke()
         super.onDestroy()
     }
@@ -68,6 +70,15 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method != "pick") result.notImplemented()
                 else modelPicker.pick(call.argument<String>("kind"), result)
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/epub_picker")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pick" -> epubPicker.pick(result)
+                    "cancel" -> { epubPicker.cancel(); result.success(null) }
+                    "release" -> result.success(epubPicker.release(call.argument<String>("handle")))
+                    else -> result.notImplemented()
+                }
             }
         AndroidPlaybackBridge.configure(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_feedback")
@@ -99,6 +110,7 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         modelPicker.result(requestCode, resultCode, data)
+        epubPicker.result(requestCode, resultCode, data)
     }
 
     private fun showPage(page: String, digest: String, result: MethodChannel.Result) {

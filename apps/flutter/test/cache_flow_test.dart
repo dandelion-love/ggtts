@@ -1,6 +1,20 @@
+import 'dart:io';
+
+import 'package:ggtts_app/settings_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+
+class MemorySettings extends SettingsStore {
+  MemorySettings() : super(File('/unused'));
+  Map<String, Object?> document = {};
+  @override
+  Future<Map<String, Object?>> load() async => document;
+  @override
+  Future<void> save(Map<String, Object?> value) async {
+    document = value;
+  }
+}
 
 void main() {
   const missing =
@@ -66,6 +80,48 @@ void main() {
     await tester.tap(download);
     await tester.pumpAndSettle();
     expect(offline, [true, false]);
+    expect(find.text('Model ready.'), findsOneWidget);
+  });
+
+  testWidgets('missing model and codec offer local files without a download', (
+    tester,
+  ) async {
+    const model = '/chosen/model.gguf';
+    const codec = '/chosen/codec.gguf';
+    final store = MemorySettings();
+    final loads = <Map>[];
+    const bothMissing =
+        'talker talker.gguf is not in the cache (/cache/talker.gguf) and offline mode does not download it from https://example.test/talker.gguf; codec codec.gguf is not in the cache (/cache/codec.gguf) and offline mode does not download it from https://example.test/codec.gguf (downloading is off: set load.offline to false to allow it)';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadPage(
+          loadSettings: store.load,
+          openSettingsStore: () async => store,
+          prepare: (doc) async {
+            final load = doc['load'] as Map;
+            loads.add(Map.of(load));
+            if (load['model'] == null)
+              throw StateError('ggtts error -3: $bothMissing');
+            return ready;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('is not in the cache'), findsNothing);
+    expect(find.text('Use existing model files'), findsOneWidget);
+    expect(find.text('Download missing model files'), findsOneWidget);
+    await tester.tap(find.text('Use existing model files'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('model_path')), model);
+    await tester.enterText(find.byKey(const Key('codec_path')), codec);
+    await tester.ensureVisible(find.text('Save settings'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(loads, hasLength(2));
+    expect(loads.last['model'], model);
+    expect(loads.last['codec'], codec);
+    expect(loads.every((load) => load['offline'] == true), isTrue);
     expect(find.text('Model ready.'), findsOneWidget);
   });
 

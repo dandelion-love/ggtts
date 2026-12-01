@@ -1193,6 +1193,45 @@ impl<const LIMIT: usize> std::io::Write for LimitedBookOutput<LIMIT> {
     }
 }
 
+// Open without following a final symlink; Unix nonblocking open prevents a FIFO from hanging before fstat.
+// The app passes only private snapshots. The file descriptor, not a race-prone path stat, determines its type.
+fn open_book_snapshot(path: &str) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let kind = file.metadata()?.file_type();
+    if !kind.is_file() || kind.is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "EPUB input must be a regular file",
+        ));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK};
+        // Reject named pipes and device handles even when their attributes resemble a file.
+        if unsafe { GetFileType(file.as_raw_handle() as _) } != FILE_TYPE_DISK {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "EPUB input must be a disk file",
+            ));
+        }
+    }
+    Ok(file)
+}
+
 fn read_book_input(file: &mut impl std::io::Read, signal: &ggtts_core::cancel::CancelSignal) -> Result<Vec<u8>, Fail> {
     const LIMIT: usize = 32 * 1024 * 1024;
     let mut bytes = Vec::new();
@@ -1241,14 +1280,8 @@ pub unsafe extern "C" fn ggtts_book_inspect(path: *const c_char, token: u64, jso
         };
         check()?;
         const OUTPUT: usize = 16 * 1024 * 1024;
-        let mut file = std::fs::File::open(path).map_err(|e| (GGTTS_ERR_ARG, format!("could not open EPUB: {e}")))?;
-        if !file
-            .metadata()
-            .map_err(|e| (GGTTS_ERR_ARG, format!("could not inspect EPUB file: {e}")))?
-            .is_file()
-        {
-            return Err((GGTTS_ERR_ARG, "EPUB input must be a regular file".into()));
-        }
+        let mut file =
+            open_book_snapshot(path).map_err(|e| (GGTTS_ERR_ARG, format!("could not open EPUB snapshot: {e}")))?;
         let bytes = read_book_input(&mut file, &signal)?;
         check()?;
         let limits = ggtts_book::Limits {

@@ -456,7 +456,9 @@ dependencies = [
  "ggtts-load",
  "ggtts-models",
  "jni",
+ "libc",
  "serde_json",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

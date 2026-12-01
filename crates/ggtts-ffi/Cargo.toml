@@ -23,6 +23,12 @@ ggtts-models.workspace = true
 serde_json.workspace = true
 jni = { version = "0.21", optional = true, default-features = false }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 zip = { version = "2.4", default-features = false, features = ["deflate-flate2", "flate2"] }
 ggtts-fake.workspace = true

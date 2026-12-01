@@ -929,8 +929,9 @@ jobs:
             SMOKE_TAG=$tag SMOKE_COMMIT=$GITHUB_SHA scripts/release_smoke.sh container dist/release-ci \
               ubuntu:22.04@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11
           fi
+      # Historical published assets are checked on promotion; ordinary PRs still build and smoke their new artifacts.
       - name: Verify the latest published release as release.yml's verify-published does (sha256 and attestations, with contents read)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.base_ref == 'main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -1,5 +1,6 @@
 // Software queue workers do not claim audible presentation.
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:isolate';
 
 import 'adaptive_trial.dart';
@@ -56,6 +57,11 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
         return result;
       },
       onFirstHandoff: () {
+        status.send({
+          'adaptiveFirstHandoffDirect': true,
+          'adaptiveReadId': args['readId'],
+          'monoUs': developer.Timeline.now,
+        });
         report.send({'adaptiveFirstHandoff': true});
       },
     );

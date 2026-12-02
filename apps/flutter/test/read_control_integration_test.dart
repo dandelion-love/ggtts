@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -10,6 +11,46 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
+  testWidgets(
+    'adaptive direct handoff is fenced and precedes delayed renderer relay',
+    (tester) async {
+      final harness = await Harness.start(tester, adaptiveTrial: true);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('direct-future');
+        harness.worker!.send('direct-old');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          find.textContaining('First audio handed to output'),
+          findsNothing,
+        );
+        harness.worker!.send('direct-handoff');
+        for (
+          var i = 0;
+          i < 30 &&
+              find
+                  .textContaining('First audio handed to output')
+                  .evaluate()
+                  .isEmpty;
+          i++
+        ) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await harness.tick();
+        }
+        final found = find.textContaining('First audio handed to output');
+        expect(found, findsOneWidget);
+        final value = tester.widget<Text>(found).data;
+        harness.worker!.send('delayed-relay');
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(tester.widget<Text>(found).data, value);
+        harness.worker!.send('adaptive-safe-failure');
+        await harness.waitSpeakReady();
+      } finally {
+        await harness.close();
+      }
+    },
+  );
   testWidgets('expected monitor shutdown before ID does not signal Stop', (
     tester,
   ) async {
@@ -1065,6 +1106,26 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
             eventPort.send('adaptive-detached');
             ack.close();
           });
+        case 'direct-future':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'monoUs': developer.Timeline.now + 60000000,
+          });
+        case 'direct-old':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': -1,
+            'monoUs': developer.Timeline.now,
+          });
+        case 'direct-handoff':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'monoUs': developer.Timeline.now,
+          });
+        case 'delayed-relay':
+          parent.send({'audioHandedOff': true});
         case 'audio':
           parent.send({'audioReady': true});
         case 'stopped':

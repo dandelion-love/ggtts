@@ -1,5 +1,7 @@
 // A thin read-aloud screen over the shared ggtts options-document ABI.
 import 'dart:async';
+import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:ui' as ui;
@@ -974,6 +976,7 @@ class _ReadPageState extends State<ReadPage> {
   final List<DeliveryTiming> _deliveryTimings = [];
   ImportedBook? _importedBook;
   Stopwatch? _readClock;
+  int? _readStartMonoUs;
   Duration? _loadedAfter;
   Duration? _nativeLoadDuration;
   bool? _modelReused;
@@ -1457,6 +1460,7 @@ class _ReadPageState extends State<ReadPage> {
 
   void _startReadClock() {
     _readTicker?.cancel();
+    _readStartMonoUs = developer.Timeline.now;
     _readClock = Stopwatch()..start();
     _loadedAfter = null;
     _nativeLoadDuration = null;
@@ -1739,6 +1743,26 @@ class _ReadPageState extends State<ReadPage> {
           if (message is! Map) {
             throw StateError('Read worker exited unexpectedly: $message');
           }
+          if (message['adaptiveFirstHandoffDirect'] == true) {
+            final mono = message['monoUs'];
+            final start = _readStartMonoUs;
+            if (mounted &&
+                _adaptiveTrial &&
+                !_gate.stopRequested &&
+                !_gate.terminal &&
+                message['adaptiveReadId'] == _queueReadId &&
+                mono is int &&
+                start != null &&
+                mono >= start &&
+                mono <= developer.Timeline.now) {
+              setState(() {
+                _firstAudioAfter ??= Duration(microseconds: mono - start);
+                _readTicker?.cancel();
+                _readTicker = null;
+              });
+            }
+            continue;
+          }
           if (message['adaptiveMonitorStopping'] is int &&
               message['ack'] is SendPort) {
             final sameRead = message['adaptiveReadId'] == _queueReadId;
@@ -1913,7 +1937,7 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['audioHandedOff'] == true) {
-            if (mounted && !_gate.stopRequested) {
+            if (mounted && !_gate.stopRequested && !_adaptiveTrial) {
               setState(() {
                 _firstAudioAfter ??= _readClock?.elapsed;
                 _readTicker?.cancel();
@@ -2219,6 +2243,26 @@ class _ReadPageState extends State<ReadPage> {
     }
   }
 
+  // A change solely to this reader-owned output option does not affect the
+  // native model configuration. Compare everything else conservatively.
+  String _settingsWithoutAdaptiveWait(Map<String, Object?> document) {
+    final copy = Map<String, Object?>.from(document);
+    if (copy['load'] is Map && (copy['load'] as Map).isEmpty) {
+      copy.remove('load');
+    }
+    final output = copy['output'];
+    if (output is Map) {
+      final remaining = Map<String, Object?>.from(output)
+        ..remove('adaptive_buffer_ms');
+      if (remaining.isEmpty) {
+        copy.remove('output');
+      } else {
+        copy['output'] = remaining;
+      }
+    }
+    return jsonEncode(copy);
+  }
+
   Future<void> _openSettings() async {
     _epubGeneration++;
     try {
@@ -2235,6 +2279,15 @@ class _ReadPageState extends State<ReadPage> {
         ),
       );
       if (changed == true && mounted) {
+        final updated = await store.load();
+        if (!mounted) return;
+        if (_caps != null &&
+            _schema != null &&
+            _settingsWithoutAdaptiveWait(updated) ==
+                _settingsWithoutAdaptiveWait(_settings)) {
+          setState(() => _settings = updated);
+          return;
+        }
         setState(() {
           _busy = true;
           _caps = null;

@@ -82,6 +82,19 @@ void main() {
         expect(tester.widget<SwitchListTile>(frame).value, isTrue);
         final saved = await tester.runAsync(store.load);
         expect((saved!['output'] as Map)['adaptive_buffer_ms'], 5000);
+        await tester.tap(find.byIcon(Icons.settings));
+        await tester.pumpAndSettle();
+        final threads = find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              w.decoration?.labelText == 'Threads (blank for default)',
+        );
+        await tester.ensureVisible(threads);
+        await tester.enterText(threads, '4');
+        await tester.ensureVisible(find.text('Save settings'));
+        await tester.tap(find.text('Save settings'));
+        await tester.pumpAndSettle();
+        expect(prepares, 2);
       } finally {}
     },
   );

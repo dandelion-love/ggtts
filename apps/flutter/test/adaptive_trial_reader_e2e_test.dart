@@ -8,7 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/adaptive_trial.dart';
 import 'package:ggtts_app/adaptive_trial_output.dart';
 import 'package:ggtts_app/ggtts.dart';
-import 'package:ggtts_app/main.dart' show renderWithSession, renderWorker, controlWorkerAdaptive, controlCommand;
+import 'package:ggtts_app/main.dart'
+    show renderWithSession, renderWorker, controlWorkerAdaptive, controlCommand;
 import 'package:ggtts_app/playback_session.dart';
 import 'package:ggtts_app/pcm_queue.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
@@ -31,6 +32,57 @@ void _waitingMonitor(Map<String, Object?> args) async {
   control.close(); // hard monitor death without expected shutdown
 }
 
+void _delayedActivationConsumer(Map<String, Object?> args) async {
+  final report = args['report'] as SendPort;
+  final monitor = args['monitor'] as SendPort;
+  final activation = ReceivePort();
+  final ready = ReceivePort();
+  final allow = ReceivePort();
+  report.send({
+    'adaptiveConsumerReady': true,
+    'activationPort': activation.sendPort,
+    'readyAck': ready.sendPort,
+  });
+  await ready.first;
+  await activation.first;
+  (args['testControl'] as SendPort).send(allow.sendPort);
+  await allow.first;
+  final finishing = ReceivePort();
+  monitor.send({'consumerFinishing': finishing.sendPort});
+  await finishing.first;
+  final done = ReceivePort();
+  report.send({'adaptiveConsumerEnded': true, 'ack': done.sendPort});
+  await done.first;
+  activation.close();
+  ready.close();
+  allow.close();
+  finishing.close();
+  done.close();
+}
+
+void _delayedShutdownMonitor(Map<String, Object?> args) {
+  final commands = ReceivePort();
+  (args['report'] as SendPort).send({
+    'adaptiveMonitorReady': commands.sendPort,
+  });
+  commands.listen((dynamic value) async {
+    if (value is! Map) return;
+    if (value['consumerFinishing'] is SendPort) {
+      (value['consumerFinishing'] as SendPort).send(true);
+    } else if (value['shutdown'] is SendPort) {
+      final release = ReceivePort();
+      (args['testControl'] as SendPort).send(release.sendPort);
+      await release.first;
+      final receipt = ReceivePort();
+      (value['shutdown'] as SendPort).send(receipt.sendPort);
+      await receipt.first;
+      receipt.close();
+      release.close();
+      commands.close();
+    }
+  });
+}
+
 void _fullProducer(Map<String, Object?> args) {
   final report = args['port'] as SendPort;
   final api = AdaptiveTrialApi(openGgtts());
@@ -46,22 +98,385 @@ void _fullProducer(Map<String, Object?> args) {
 void main() {
   final enabled =
       Platform.isLinux && Platform.environment['GGTTS_ADAPTIVE_E2E'] == '1';
-  test('independent Stop fences pre-rate clock before PCM allocation', () async {
-    final events = ReceivePort();
-    final exit = ReceivePort();
+  test(
+    'control Pause and Resume invalidate the pre-first-PCM clock interval',
+    () async {
+      final events = ReceivePort();
+      final exit = ReceivePort();
+      final api = AdaptiveTrialApi(openGgtts());
+      final isolate = await Isolate.spawn(
+        controlWorkerAdaptive,
+        events.sendPort,
+        onExit: exit.sendPort,
+      );
+      try {
+        final ready =
+            await events.first.timeout(const Duration(seconds: 5)) as Map;
+        final port = ready['port'] as SendPort;
+        final clock = ready['adaptiveClock'] as int;
+        api.clockStart(clock);
+        expect(await controlCommand(port, 'pause'), isNull);
+        expect(await controlCommand(port, 'resume'), isNull);
+        final id = api.create(
+          rate: 24000,
+          cap: 100,
+          min: 1,
+          initial: 2,
+          horizon: 10,
+          hysteresis: 1,
+          waitMs: 500,
+          stallMs: 1000,
+          rateWindowMs: 10,
+          rateStaleMs: 100,
+        );
+        try {
+          api.clockBind(clock, id);
+          expect(api.clockTick(clock, 4, end: true), isFalse);
+        } finally {
+          api.free(id);
+        }
+        expect(await controlCommand(port, 'stop'), isNull);
+        expect(await controlCommand(port, 'close'), isNull);
+        await exit.first.timeout(const Duration(seconds: 5));
+      } finally {
+        isolate.kill();
+        events.close();
+        exit.close();
+      }
+    },
+    skip: !enabled,
+  );
+
+  test(
+    'independent Stop fences pre-rate clock before PCM allocation',
+    () async {
+      final events = ReceivePort();
+      final exit = ReceivePort();
+      final api = AdaptiveTrialApi(openGgtts());
+      final isolate = await Isolate.spawn(
+        controlWorkerAdaptive,
+        events.sendPort,
+        onExit: exit.sendPort,
+      );
+      try {
+        final ready =
+            await events.first.timeout(const Duration(seconds: 5)) as Map;
+        expect(ready['error'], isNull, reason: '$ready');
+        final port = ready['port'] as SendPort;
+        final clock = ready['adaptiveClock'] as int;
+        api.clockStart(clock);
+        expect(await controlCommand(port, 'stop'), isNull);
+        expect(() => api.clockStart(clock), throwsA(isA<ReadStopped>()));
+        expect(await controlCommand(port, 'close'), isNull);
+        await exit.first.timeout(const Duration(seconds: 5));
+      } finally {
+        isolate.kill();
+        events.close();
+        exit.close();
+      }
+    },
+    skip: !enabled,
+  );
+
+  test(
+    'first PCM activation accepts 16, 24 and 48 kHz and stops safely',
+    () async {
+      final api = AdaptiveTrialApi(openGgtts());
+      for (final rate in [16000, 24000, 48000]) {
+        final audio = PlaybackSession.reserve()!;
+        final report = ReceivePort();
+        final clock = api.clockNew();
+        final output = await AdaptiveTrialOutput.start(
+          audio: audio.id,
+          readId: rate,
+          clock: clock,
+          forward: report.sendPort,
+        );
+        try {
+          api.clockStart(clock);
+          final id = output.activate(rate, 5000);
+          expect(id, greaterThan(0));
+          api.clockTick(clock, 0, end: true);
+          api.clockStop(clock);
+          output.stop();
+          audio.stop();
+          await output.close().timeout(const Duration(seconds: 8));
+        } finally {
+          api.clockFree(clock);
+          audio.release();
+          report.close();
+        }
+      }
+    },
+    skip: !enabled,
+  );
+
+  test(
+    'Stop between bind and worker publication fences the new queue',
+    () async {
+      final api = AdaptiveTrialApi(openGgtts());
+      final audio = PlaybackSession.reserve()!;
+      final report = ReceivePort();
+      final clock = api.clockNew();
+      final output = await AdaptiveTrialOutput.start(
+        audio: audio.id,
+        readId: 93,
+        clock: clock,
+        forward: report.sendPort,
+        onCreated: (_) => api.clockStop(clock),
+      );
+      try {
+        api.clockStart(clock);
+        final id = output.activate(24000, 5000);
+        expect(
+          () => api.push(id, Float32List.fromList([1]), 24000),
+          throwsA(isA<ReadStopped>()),
+        );
+        output.stop();
+        await output.close().timeout(const Duration(seconds: 8));
+      } finally {
+        api.clockFree(clock);
+        audio.release();
+        report.close();
+      }
+    },
+    skip: !enabled,
+  );
+
+  test(
+    'Stop before bind refuses and releases a late first PCM allocation',
+    () async {
+      final api = AdaptiveTrialApi(openGgtts());
+      final audio = PlaybackSession.reserve()!;
+      final report = ReceivePort();
+      final clock = api.clockNew();
+      final output = await AdaptiveTrialOutput.start(
+        audio: audio.id,
+        readId: 92,
+        clock: clock,
+        forward: report.sendPort,
+      );
+      try {
+        api.clockStart(clock);
+        api.clockStop(clock);
+        expect(() => output.activate(24000, 5000), throwsA(isA<ReadStopped>()));
+        output.stop();
+        await output.close().timeout(const Duration(seconds: 8));
+      } finally {
+        api.clockFree(clock);
+        audio.release();
+        report.close();
+      }
+    },
+    skip: !enabled,
+  );
+
+  test(
+    'cleanup waits for delayed activated consumer before freeing ID',
+    () async {
+      final api = AdaptiveTrialApi(openGgtts());
+      final audio = PlaybackSession.reserve()!;
+      final report = ReceivePort();
+      final control = ReceivePort();
+      final clock = api.clockNew();
+      final output = await AdaptiveTrialOutput.start(
+        audio: audio.id,
+        readId: 94,
+        clock: clock,
+        forward: report.sendPort,
+        consumerEntry: _delayedActivationConsumer,
+        consumerTestPort: control.sendPort,
+      );
+      try {
+        api.clockStart(clock);
+        final id = output.activate(24000, 5000);
+        final release =
+            await control.first.timeout(const Duration(seconds: 5)) as SendPort;
+        api.clockStop(clock);
+        output.stop();
+        var closed = false;
+        final close = output.close().whenComplete(() => closed = true);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(closed, isFalse);
+        expect(() => api.metrics(id), returnsNormally);
+        release.send(true);
+        await close.timeout(const Duration(seconds: 8));
+        expect(() => api.metrics(id), throwsA(anything));
+      } finally {
+        api.clockFree(clock);
+        audio.release();
+        report.close();
+        control.close();
+      }
+    },
+    skip: !enabled,
+  );
+
+  test(
+    'monitor shutdown waits for its receipt before freeing the queue',
+    () async {
+      final api = AdaptiveTrialApi(openGgtts());
+      final audio = PlaybackSession.reserve()!;
+      final report = ReceivePort();
+      final control = ReceivePort();
+      final clock = api.clockNew();
+      final output = await AdaptiveTrialOutput.start(
+        audio: audio.id,
+        readId: 96,
+        clock: clock,
+        forward: report.sendPort,
+        monitorEntry: _delayedShutdownMonitor,
+        monitorTestPort: control.sendPort,
+      );
+      try {
+        api.clockStart(clock);
+        final id = output.activate(24000, 5000);
+        api.clockStop(clock);
+        output.stop();
+        var closed = false;
+        final close = output.close().whenComplete(() => closed = true);
+        final release =
+            await control.first.timeout(const Duration(seconds: 5)) as SendPort;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(closed, isFalse);
+        expect(() => api.metrics(id), returnsNormally);
+        release.send(true);
+        await close.timeout(const Duration(seconds: 8));
+        expect(() => api.metrics(id), throwsA(anything));
+      } finally {
+        api.clockFree(clock);
+        audio.release();
+        report.close();
+        control.close();
+      }
+    },
+    skip: !enabled,
+  );
+
+  test(
+    'monitor death before ID is reported and prestarted consumer exits',
+    () async {
+      final api = AdaptiveTrialApi(openGgtts());
+      final audio = PlaybackSession.reserve()!;
+      final report = ReceivePort();
+      final messages = StreamIterator<dynamic>(report);
+      final control = ReceivePort();
+      final monitor = control.first;
+      final clock = api.clockNew();
+      final output = await AdaptiveTrialOutput.start(
+        audio: audio.id,
+        readId: 95,
+        clock: clock,
+        forward: report.sendPort,
+        monitorEntry: _waitingMonitor,
+        monitorTestPort: control.sendPort,
+      );
+      try {
+        api.clockStart(clock);
+        (await monitor as SendPort).send(true);
+        var exited = false;
+        while (!exited) {
+          expect(
+            await messages.moveNext().timeout(const Duration(seconds: 5)),
+            isTrue,
+          );
+          final event = messages.current;
+          exited = event is Map && event['adaptiveMonitorExited'] == true;
+        }
+        api.clockStop(clock);
+        output.stop();
+        await expectLater(
+          output.close().timeout(const Duration(seconds: 8)),
+          throwsA(isA<AdaptiveTrialClosedFailure>()),
+        );
+      } finally {
+        api.clockFree(clock);
+        audio.release();
+        await messages.cancel();
+        report.close();
+        control.close();
+      }
+    },
+    skip: !enabled,
+  );
+
+  test('prestarted workers can stop before the first PCM', () async {
+    final audio = PlaybackSession.reserve()!;
+    final report = ReceivePort();
     final api = AdaptiveTrialApi(openGgtts());
-    final isolate = await Isolate.spawn(controlWorkerAdaptive, events.sendPort, onExit: exit.sendPort);
+    final clock = api.clockNew();
+    final output = await AdaptiveTrialOutput.start(
+      audio: audio.id,
+      readId: 91,
+      clock: clock,
+      forward: report.sendPort,
+    );
     try {
-      final ready = await events.first.timeout(const Duration(seconds: 5)) as Map;
-      expect(ready['error'], isNull, reason: '$ready');
-      final port = ready['port'] as SendPort;
-      final clock = ready['adaptiveClock'] as int;
       api.clockStart(clock);
-      expect(await controlCommand(port, 'stop'), isNull);
-      expect(() => api.clockStart(clock), throwsA(isA<ReadStopped>()));
-      expect(await controlCommand(port, 'close'), isNull);
-      await exit.first.timeout(const Duration(seconds: 5));
-    } finally { isolate.kill(); events.close(); exit.close(); }
+      api.clockStop(clock);
+      output.stop();
+      await output.close().timeout(const Duration(seconds: 8));
+      expect(() => output.activate(24000, 5000), throwsA(anything));
+    } finally {
+      api.clockFree(clock);
+      audio.release();
+      report.close();
+    }
+  }, skip: !enabled);
+
+  test('boundary-only EOF safely exits without allocating output', () async {
+    final lib = openGgtts();
+    lib.lookupFunction<_ModeC, _ModeD>('fake_mode')(1);
+    final noPcm = lib.lookupFunction<_ModeC, _ModeD>('fake_no_pcm');
+    noPcm(1);
+    final api = AdaptiveTrialApi(lib);
+    final clock = api.clockNew();
+    final audio = PlaybackSession.reserve()!;
+    final cancel = CancellationApi(lib);
+    final token = cancel.create();
+    final session = SharedEngineSession(GgttsModelApi(Ggtts(lib)));
+    final dir = await Directory.systemTemp.createTemp('ggtts-adaptive-empty-');
+    final port = ReceivePort();
+    final messages = <Map>[];
+    final sub = port.listen((dynamic event) {
+      if (event is Map) messages.add(event);
+    });
+    try {
+      await renderWithSession({
+        'port': port.sendPort,
+        'audio': audio.id,
+        'token': token,
+        'cancellable': true,
+        'adaptiveTrial': true,
+        'adaptiveClock': clock,
+        'adaptiveWaitMs': 3000,
+        'adaptiveReadId': 3,
+        'boundaryEvents': true,
+        'requireBoundaries': true,
+        'load': <String, Object?>{},
+        'render': {
+          'output': {'stream': 'raw'},
+        },
+        'options': <String, Object?>{},
+        'text': 'Test.',
+        'library': dir.path,
+      }, session);
+      await Future<void>.delayed(Duration.zero);
+      expect(messages.any((m) => m['adaptiveId'] != null), isFalse);
+      expect(
+        messages.any((m) => m['adaptiveSafe'] == true),
+        isTrue,
+        reason: '$messages',
+      );
+    } finally {
+      noPcm(0);
+      api.clockFree(clock);
+      cancel.free(token);
+      await session.close();
+      await sub.cancel();
+      port.close();
+      await dir.delete(recursive: true);
+    }
   }, skip: !enabled);
 
   test(
@@ -72,6 +487,7 @@ void main() {
       final audio = PlaybackSession.reserve()!;
       final cancel = CancellationApi(lib);
       final token = cancel.create();
+      final clock = AdaptiveTrialApi(lib).clockNew();
       final session = SharedEngineSession(GgttsModelApi(Ggtts(lib)));
       final dir = await Directory.systemTemp.createTemp(
         'ggtts-adaptive-reader-',
@@ -88,6 +504,8 @@ void main() {
           'token': token,
           'cancellable': true,
           'adaptiveTrial': true,
+          'adaptiveClock': clock,
+          'adaptiveWaitMs': 3000,
           'adaptiveConfig': const {
             'rate': 24000,
             'capacity': 480000,
@@ -121,6 +539,7 @@ void main() {
         );
       } finally {
         await session.close();
+        AdaptiveTrialApi(lib).clockFree(clock);
         cancel.free(token);
         await subscription.cancel();
         port.close();
@@ -140,6 +559,7 @@ void main() {
       final audio = PlaybackSession.reserve()!;
       final cancel = CancellationApi(lib);
       final token = cancel.create();
+      final clock = AdaptiveTrialApi(lib).clockNew();
       final dir = await Directory.systemTemp.createTemp('ggtts-adaptive-stop-');
       final port = ReceivePort();
       final exit = ReceivePort();
@@ -154,6 +574,8 @@ void main() {
           'token': token,
           'cancellable': true,
           'adaptiveTrial': true,
+          'adaptiveClock': clock,
+          'adaptiveWaitMs': 3000,
           'adaptiveConfig': const {
             'rate': 24000,
             'capacity': 480000,
@@ -193,7 +615,7 @@ void main() {
           }
         }
         expect(id, isNotNull);
-        AdaptiveTrialApi(lib).stop(id!);
+        AdaptiveTrialApi(lib).clockStop(clock);
         audio.stop();
         cancel.signal(token);
         var stopped = false;
@@ -225,6 +647,7 @@ void main() {
         if (worker != null && !exited) {
           await exit.first.timeout(const Duration(seconds: 8));
         }
+        AdaptiveTrialApi(lib).clockFree(clock);
         cancel.free(token);
         await stream.cancel();
         port.close();
@@ -434,18 +857,17 @@ void main() {
           await stream.moveNext().timeout(const Duration(seconds: 5)),
           isTrue,
         );
+        int buffered() {
+          final snapshot = output.api.metrics(output.id);
+          return snapshot.pending + snapshot.inFlight;
+        }
+
         final clock = Stopwatch()..start();
-        while (output.api.metrics(output.id).pending +
-                    output.api.metrics(output.id).inFlight <
-                480000 &&
+        while (buffered() < 480000 &&
             clock.elapsed < const Duration(seconds: 5)) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
-        expect(
-          output.api.metrics(output.id).pending +
-              output.api.metrics(output.id).inFlight,
-          480000,
-        );
+        expect(buffered(), 480000);
         killMonitor.send(true);
         var notified = false;
         while (!notified) {

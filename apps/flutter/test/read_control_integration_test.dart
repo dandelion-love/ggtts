@@ -713,6 +713,7 @@ class Harness {
       MaterialApp(
         home: ReadPage(
           adaptiveTrialOverride: adaptiveTrial,
+          allowMissingAdaptiveClockForTesting: adaptiveTrial,
           prepare: (_) async => {
             'schema': !legacySchema && (frameCapable || unsupportedSavedFrame)
                 ? <String, Object?>{

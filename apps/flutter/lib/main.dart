@@ -329,20 +329,21 @@ Future<void> renderWithSession(
       audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
       audioAttached = true;
       if (request['adaptiveTrial'] == true) {
-        final adaptiveConfig = request['adaptiveConfig'];
-        final adaptiveRate = adaptiveConfig is Map
-            ? adaptiveConfig['rate']
-            : null;
-        if (adaptiveRate is! int || adaptiveRate <= 0) {
+        final adaptiveWait = request['adaptiveWaitMs'];
+        final clock = request['adaptiveClock'];
+        if (adaptiveWait is! int ||
+            adaptiveWait <= 0 ||
+            clock is! int ||
+            clock == 0) {
           throw UnsupportedError(
-            'Adaptive software buffering requires an explicit supported sample rate.',
+            'Adaptive software buffering requires an explicit valid wait and native clock.',
           );
         }
         try {
           adaptiveOutput = await AdaptiveTrialOutput.start(
             audio: request['audio'] as int,
             readId: request['adaptiveReadId'] as int,
-            config: Map<String, int>.from(adaptiveConfig as Map),
+            clock: clock,
             forward: port,
             onCreated: (id) => port.send({'adaptiveId': id}),
             beforeMonitorStop: (id) =>
@@ -354,15 +355,6 @@ Future<void> renderWithSession(
           port.send({'adaptiveUnsafe': true});
           rethrow;
         }
-        adaptiveProducer = AdaptiveTrialProducer(
-          AdaptiveFfiProducer(
-            adaptiveOutput!.api,
-            adaptiveOutput!.id,
-            adaptiveRate,
-            request['adaptiveClock'] as int,
-          ),
-          expectedRate: adaptiveRate,
-        );
       }
       pending = await SavedReads(Directory(request['library'] as String)).begin(
         text: request['text'] as String,
@@ -371,6 +363,7 @@ Future<void> renderWithSession(
       final cancellable = request['cancellable'] == true;
       var nativeLoadAttempted = false;
       int? nativeLoadUs;
+      var adaptiveClockRunning = false;
       Object? renderFailure;
       StackTrace? renderFailureStack;
       try {
@@ -437,8 +430,31 @@ Future<void> renderWithSession(
                   return true;
                 }
               : null,
-          onBoundaryEventEntry: adaptiveProducer?.eventEntry,
-          onBoundaryEventExit: adaptiveProducer?.eventExit,
+          onBoundaryEventEntry: request['adaptiveTrial'] == true
+              ? (frames, rate) {
+                  final clock = request['adaptiveClock'] as int;
+                  if (rate != null && adaptiveProducer == null) {
+                    final id = adaptiveOutput!.activate(
+                      rate,
+                      request['adaptiveWaitMs'] as int,
+                    );
+                    adaptiveProducer = AdaptiveTrialProducer(
+                      AdaptiveFfiProducer(adaptiveOutput!.api, id, rate, clock),
+                      expectedRate: rate,
+                    );
+                  }
+                  adaptiveOutput!.api.clockTick(clock, frames, end: true);
+                  adaptiveClockRunning = false;
+                }
+              : null,
+          onBoundaryEventExit: request['adaptiveTrial'] == true
+              ? () {
+                  adaptiveOutput!.api.clockStart(
+                    request['adaptiveClock'] as int,
+                  );
+                  adaptiveClockRunning = true;
+                }
+              : null,
           onBoundaryPcm: request['boundaryEvents'] == true
               ? (provisional) =>
                     port.send({'boundaryPcmProvisional': provisional})
@@ -474,7 +490,10 @@ Future<void> renderWithSession(
               if (nativeLoadUs != null) 'nativeLoadUs': nativeLoadUs,
             });
             timings.beginStream();
-            adaptiveProducer?.generationStart();
+            if (request['adaptiveTrial'] == true) {
+              adaptiveOutput!.api.clockStart(request['adaptiveClock'] as int);
+              adaptiveClockRunning = true;
+            }
           },
         );
       } catch (error, stack) {
@@ -483,7 +502,14 @@ Future<void> renderWithSession(
         rethrow;
       } finally {
         try {
-          adaptiveProducer?.renderReturned();
+          if (adaptiveClockRunning) {
+            adaptiveOutput!.api.clockTick(
+              request['adaptiveClock'] as int,
+              0,
+              end: true,
+            );
+            adaptiveClockRunning = false;
+          }
         } catch (cleanup) {
           final cooperativeStop =
               renderFailure is ReadStopped ||
@@ -531,7 +557,7 @@ Future<void> renderWithSession(
             await adaptiveOutput!.close(
               beforeMonitorStop: () => adaptiveUiHandshake(
                 'adaptiveMonitorStopping',
-                adaptiveOutput!.id,
+                adaptiveOutput!.idOrNull ?? 0,
               ),
               beforeFree: () =>
                   adaptiveUiHandshake('adaptiveDetach', adaptiveOutput!.id),
@@ -848,6 +874,7 @@ class ReadPage extends StatefulWidget {
     this.androidEpubImport,
     this.adaptiveTrialOverride,
     this.adaptiveConfig,
+    this.allowMissingAdaptiveClockForTesting = false,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -872,6 +899,8 @@ class ReadPage extends StatefulWidget {
   final bool? adaptiveTrialOverride;
   @visibleForTesting
   final Map<String, int>? adaptiveConfig;
+  @visibleForTesting
+  final bool allowMissingAdaptiveClockForTesting;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -889,10 +918,15 @@ bool isMissingCachedModel(Object error) {
 class _ReadPageState extends State<ReadPage> {
   late final ResidentWorkerClient _resident;
   final _queue = QueueController();
-  bool get _adaptiveTrial =>
-      widget.adaptiveTrialOverride ?? adaptiveTrialEnabled;
+  bool get _adaptiveTrial {
+    final output = _settings['output'];
+    final wait = output is Map ? output['adaptive_buffer_ms'] : null;
+    return widget.adaptiveTrialOverride ??
+        (adaptiveTrialEnabled || (wait is int && wait > 0));
+  }
+
   int _queueReadId = 0;
-  int? _adaptiveTrialId;
+  int? _adaptiveTrialId, _adaptiveClockId;
   int? _adaptiveRateMillionths;
   bool _adaptiveRateStale = false;
   int? _adaptivePending;
@@ -1546,6 +1580,7 @@ class _ReadPageState extends State<ReadPage> {
     }
     _deliveryTimings.clear();
     _adaptiveTrialId = null;
+    _adaptiveClockId = null;
     _adaptiveRateMillionths = null;
     _adaptiveRateStale = false;
     _adaptivePending = null;
@@ -1629,6 +1664,21 @@ class _ReadPageState extends State<ReadPage> {
       controlEvents.close();
       if (initial['error'] != null) throw StateError(initial['error']);
       final control = initial['port'] as SendPort;
+      if (_adaptiveTrial) {
+        final clock = initial['adaptiveClock'];
+        if (clock is int && clock != 0) {
+          _adaptiveClockId = clock;
+        } else if (!widget.allowMissingAdaptiveClockForTesting ||
+            widget.controlEntry == null) {
+          final cleanup = await controlCommand(control, 'close');
+          if (cleanup != null) {
+            throw StateError(
+              'Adaptive clock is unavailable; control cleanup failed: $cleanup',
+            );
+          }
+          throw UnsupportedError('Adaptive clock is unavailable.');
+        }
+      }
       _control = control;
       if (mounted) setState(() {});
       final port = ReceivePort();
@@ -1668,8 +1718,8 @@ class _ReadPageState extends State<ReadPage> {
           'queueMonitorManaged': true,
           'boundaryEvents': _adaptiveTrial,
           'adaptiveTrial': _adaptiveTrial,
-          if (_adaptiveTrial && widget.adaptiveConfig != null)
-            'adaptiveConfig': widget.adaptiveConfig,
+          if (_adaptiveTrial)
+            'adaptiveWaitMs': adaptiveWait ?? widget.adaptiveConfig?['waitMs'],
           'adaptiveReadId': queueReadId,
           'adaptiveUiManaged': _adaptiveTrial,
           'requireBoundaries': _adaptiveTrial,
@@ -1936,6 +1986,7 @@ class _ReadPageState extends State<ReadPage> {
           ResidentWorkerClient.fenceUnsafeMonitor();
         }
         _control = null;
+        _adaptiveClockId = null;
         if (mounted) setState(() {});
         if (!monitorShutdownSafe) {
           if (mounted)
@@ -1987,9 +2038,15 @@ class _ReadPageState extends State<ReadPage> {
     if (!_cancellable || !_gate.requestStop()) return;
     _queue.stopPending();
     final adaptiveId = _adaptiveTrialId;
-    if (adaptiveId != null) {
+    final adaptiveClock = _adaptiveClockId;
+    if (adaptiveClock != null || adaptiveId != null) {
       try {
-        AdaptiveTrialApi(openGgtts()).stop(adaptiveId);
+        final api = AdaptiveTrialApi(openGgtts());
+        if (adaptiveClock != null) {
+          api.clockStop(adaptiveClock);
+        } else {
+          api.stop(adaptiveId!);
+        }
       } catch (error) {
         ResidentWorkerClient.fenceUnsafeMonitor();
         if (mounted && updateUi) {
@@ -2030,6 +2087,19 @@ class _ReadPageState extends State<ReadPage> {
     setState(() => _controlPending = true);
     final adaptiveId = _adaptiveTrialId;
     final wasPaused = _paused;
+    final adaptiveClock = _adaptiveClockId;
+    if (!wasPaused && adaptiveClock != null) {
+      try {
+        AdaptiveTrialApi(openGgtts()).clockPause(adaptiveClock, true);
+      } catch (error) {
+        setState(() {
+          _controlPending = false;
+          _error = error.toString();
+        });
+        _stopRead();
+        return;
+      }
+    }
     final error = await controlCommand(control, wasPaused ? 'resume' : 'pause');
     if (!mounted ||
         !identical(_gate, originatingGate) ||

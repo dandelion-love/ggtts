@@ -4,7 +4,8 @@
 #endif
 #include "read_native_fixture.c"
 #if FAKE_ABI >= 9 && !defined(OMIT_BOUNDARY)
-static atomic_int bad_boundary, block_after_piece, bad_pcm_rate;
+static atomic_int bad_boundary, block_after_piece, bad_pcm_rate, no_pcm;
+void fake_no_pcm(int value) { atomic_store(&no_pcm, value); }
 void fake_bad_pcm_rate(int value) { atomic_store(&bad_pcm_rate, value); }
 void fake_block_after_piece(int value) { atomic_store(&block_after_piece, value); }
 void fake_bad_boundary(int value) { atomic_store(&bad_boundary, value); }
@@ -19,6 +20,10 @@ int32_t ggtts_render_opts_boundaries_cancellable(uint64_t h, const char *text, c
     if (id != atomic_load(&token_id)) return -2;
     if (!callback) return -1;
     const uint8_t *t = (const uint8_t *)text; size_t n = strlen(text);
+    if (atomic_load(&no_pcm)) {
+        boundary_event end = {1, 2 | 4 | 8, 0, t, n, 0, NULL, 0, 0};
+        return callback(user, &end) ? -5 : 0;
+    }
     float audio[4] = {0.1f, 0.2f, 0.3f, 0.4f};
     boundary_event piece = {0, 1, 0, t, n, 0, audio, 4, 24000};
     if (atomic_load(&bad_pcm_rate)) piece.rate = 0;

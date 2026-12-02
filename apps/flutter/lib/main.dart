@@ -508,6 +508,7 @@ Future<void> renderWithSession(
             throw ReadOutcomeFailure(adaptiveClosedFailure, failure);
           throw failure;
         }
+        if (request['adaptiveTrial'] == true) port.send({'adaptiveSafe': true});
         if (adaptiveClosedFailure != null) throw adaptiveClosedFailure;
       },
       closeModel: () async {
@@ -789,6 +790,7 @@ class ReadPage extends StatefulWidget {
     this.pendingScan,
     this.sharedTextInbox,
     this.androidEpubImport,
+    this.adaptiveTrialOverride,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -809,6 +811,8 @@ class ReadPage extends StatefulWidget {
   final SharedTextInbox? sharedTextInbox;
   @visibleForTesting
   final AndroidEpubImport Function()? androidEpubImport;
+  @visibleForTesting
+  final bool? adaptiveTrialOverride;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -826,6 +830,8 @@ bool isMissingCachedModel(Object error) {
 class _ReadPageState extends State<ReadPage> {
   late final ResidentWorkerClient _resident;
   final _queue = QueueController();
+  bool get _adaptiveTrial =>
+      widget.adaptiveTrialOverride ?? adaptiveTrialEnabled;
   int _queueReadId = 0;
   int? _adaptiveTrialId;
   int? _adaptiveRateMillionths;
@@ -1522,7 +1528,7 @@ class _ReadPageState extends State<ReadPage> {
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
-      if (adaptiveTrialEnabled) {
+      if (_adaptiveTrial) {
         final renderSection = render['render'] as Map<String, Object?>;
         if (!renderSection.containsKey('seed') &&
             !renderSection.containsKey('split_at_sentence_end') &&
@@ -1559,6 +1565,7 @@ class _ReadPageState extends State<ReadPage> {
       Isolate? queueMonitor;
       ReceivePort? queueMonitorExit;
       var monitorShutdownSafe = true;
+      var adaptiveOwnershipSafe = !_adaptiveTrial;
       var workerStopped = false;
       Future<bool> stopQueueMonitor() async {
         final monitor = queueMonitor;
@@ -1588,11 +1595,11 @@ class _ReadPageState extends State<ReadPage> {
           'token': initial['token'],
           'cancellable': _cancellable,
           'queueMonitorManaged': true,
-          'boundaryEvents': adaptiveTrialEnabled,
-          'adaptiveTrial': adaptiveTrialEnabled,
+          'boundaryEvents': _adaptiveTrial,
+          'adaptiveTrial': _adaptiveTrial,
           'adaptiveReadId': queueReadId,
-          'adaptiveUiManaged': adaptiveTrialEnabled,
-          'requireBoundaries': adaptiveTrialEnabled,
+          'adaptiveUiManaged': _adaptiveTrial,
+          'requireBoundaries': _adaptiveTrial,
           if (_diagnostics != null) 'timingPort': port.sendPort,
         };
         if (widget.renderEntry == renderWorker &&
@@ -1614,6 +1621,10 @@ class _ReadPageState extends State<ReadPage> {
         await for (final dynamic message in port) {
           if (message is! Map) {
             throw StateError('Read worker exited unexpectedly: $message');
+          }
+          if (message['adaptiveSafe'] == true) {
+            adaptiveOwnershipSafe = true;
+            continue;
           }
           if (message['adaptiveUnsafe'] == true) {
             monitorShutdownSafe = false;
@@ -1806,6 +1817,10 @@ class _ReadPageState extends State<ReadPage> {
         }
         _resident.forget(port.sendPort);
         port.close();
+        if (!adaptiveOwnershipSafe) {
+          monitorShutdownSafe = false;
+          ResidentWorkerClient.fenceUnsafeMonitor();
+        }
         _control = null;
         if (mounted) setState(() {});
         if (!monitorShutdownSafe) {
@@ -2390,7 +2405,7 @@ class _ReadPageState extends State<ReadPage> {
                 ),
               if (_busy) const LinearProgressIndicator(),
               Text(_status, key: const Key('status')),
-              if (adaptiveTrialEnabled)
+              if (_adaptiveTrial)
                 Text(
                   'Adaptive trial: software queue only; estimated delivered audio per active-render second (includes prefill and planned gaps) '
                   '${adaptiveRateLabel(_adaptiveRateMillionths, _adaptiveRateStale)}; '

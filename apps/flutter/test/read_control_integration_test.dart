@@ -11,6 +11,51 @@ import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
   testWidgets(
+    'safe pre-allocation failure closes control without restart fence',
+    (tester) async {
+      ResidentWorkerClient.resetFenceForTesting();
+      final harness = await Harness.start(tester, adaptiveTrial: true);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('adaptive-safe-failure');
+        await harness.waitText('Read failed.');
+        await harness.waitFor('close');
+        expect(ResidentWorkerClient.requiresRestart, isFalse);
+      } finally {
+        await harness.close();
+        ResidentWorkerClient.resetFenceForTesting();
+      }
+    },
+  );
+  for (final withId in [false, true]) {
+    testWidgets(
+      'adaptive worker death ${withId ? 'after' : 'before'} ID fences ownership',
+      (tester) async {
+        ResidentWorkerClient.resetFenceForTesting();
+        final harness = await Harness.start(tester, adaptiveTrial: true);
+        try {
+          await harness.speak();
+          await harness.waitFor('worker');
+          if (withId) harness.worker!.send('adaptive-id');
+          harness.worker!.send('adaptive-death');
+          await harness.waitText('Read failed.');
+          expect(ResidentWorkerClient.requiresRestart, isTrue);
+          expect(harness.events.where((e) => e == 'close'), isEmpty);
+        } finally {
+          final reply = ReceivePort();
+          harness.control?.send({'op': 'close', 'reply': reply.sendPort});
+          await tester.runAsync(
+            () => reply.first.timeout(const Duration(seconds: 3)),
+          );
+          reply.close();
+          await harness.close();
+          ResidentWorkerClient.resetFenceForTesting();
+        }
+      },
+    );
+  }
+  testWidgets(
     'unsafe adaptive teardown fences the UI and does not close audio control',
     (tester) async {
       ResidentWorkerClient.resetFenceForTesting();
@@ -586,6 +631,7 @@ class Harness {
     bool frameCapable = false,
     bool unsupportedSavedFrame = false,
     bool legacySchema = false,
+    bool adaptiveTrial = false,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -626,6 +672,7 @@ class Harness {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          adaptiveTrialOverride: adaptiveTrial,
           prepare: (_) async => {
             'schema': !legacySchema && (frameCapable || unsupportedSavedFrame)
                 ? <String, Object?>{
@@ -810,6 +857,13 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
       switch (command) {
+        case 'adaptive-safe-failure':
+          parent.send({'adaptiveSafe': true});
+          parent.send({'error': 'safe pre-allocation refusal'});
+          commands.close();
+        case 'adaptive-death':
+          parent.send(null);
+          commands.close();
         case 'adaptive-unsafe':
           parent.send({'adaptiveUnsafe': true});
           parent.send({'error': 'unsafe adaptive cleanup'});

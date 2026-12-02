@@ -217,6 +217,7 @@ void main() {
       );
       await Future<void>.delayed(Duration.zero);
       expect(attached, isFalse);
+      expect(messages.any((m) => m['adaptiveSafe'] == true), isTrue);
       expect(
         messages.any(
           (m) => '${m['error']}'.contains(
@@ -285,7 +286,7 @@ void main() {
           throwsA(
             predicate(
               (e) =>
-                  e is StateError &&
+                  e is AdaptiveTrialClosedFailure &&
                   e.toString().contains('consumer exited') &&
                   !e.toString().contains('timed out'),
             ),

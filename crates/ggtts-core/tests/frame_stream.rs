@@ -137,7 +137,7 @@ impl Engine for Framer {
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            stream_units: vec!["chunk", "frame"],
+            stream_units: vec!["chunk", "frame", "frame_all"],
             ..self.fake.capabilities()
         }
     }
@@ -458,4 +458,573 @@ fn cancelled_frame_event_never_emits_a_later_piece_or_completion() {
     );
     assert!(matches!(result, Err(RenderError::Stopped)));
     assert_eq!(received, 1);
+}
+
+/// Every chunk is delivered during its draw, and gap offsets remain contiguous.
+#[test]
+fn every_chunk_streams_provisionally_without_redraw_or_duplicate_samples() {
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let chunks = plan();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let o = opts(&profile, "frame_all");
+    let mut pieces = Vec::new();
+    let mut sink = |p: ggtts_core::pipeline::StreamPiece<'_>| {
+        log.borrow_mut().push(Seen::Piece(p.chunk));
+        pieces.push((p.chunk, p.start, p.samples.to_vec()));
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let obs = &mut Observers::new(&mut events, &mut hooks);
+    let read = render_plan(
+        &mut engine,
+        &chunks,
+        &seeds,
+        &mut RejectAll,
+        &o,
+        obs,
+        Output::Stream {
+            sink: &mut sink,
+            level: StreamMode::Raw,
+        },
+    )
+    .unwrap();
+    for c in &read.chunks {
+        assert_eq!(c.redraws, 0);
+        assert_eq!(c.span.1 - c.span.0, c.decoded_samples);
+        assert!(pieces.iter().filter(|p| p.0 == c.i).count() > 1);
+    }
+    let observed = log.borrow();
+    for i in 0..3 {
+        assert!(
+            observed.windows(2).any(|pair| pair == [Seen::Piece(i), Seen::Frame]),
+            "chunk {i} must deliver a piece before its final generated frame"
+        );
+    }
+    let mut joined = Vec::new();
+    for (_, start, samples) in &pieces {
+        assert_eq!(*start, joined.len());
+        joined.extend_from_slice(samples);
+    }
+    assert_eq!(joined, read.samples);
+}
+
+#[test]
+fn all_frame_boundary_events_keep_every_chunk_ordered_and_provisional() {
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let chunks = plan();
+    let seeds = StorySeeds {
+        story_id: "frames",
+        salt: "",
+    };
+    let mut events_seen = Vec::new();
+    let mut samples = Vec::new();
+    let mut sink = |event: BoundaryStreamEvent<'_>| {
+        match event {
+            BoundaryStreamEvent::Pcm {
+                chunk,
+                text,
+                start,
+                samples: pcm,
+                provisional,
+                ..
+            } => {
+                assert_eq!(start, samples.len());
+                assert_eq!(text, chunks[chunk].text);
+                samples.extend_from_slice(pcm);
+                events_seen.push((chunk, false, provisional, false));
+            }
+            BoundaryStreamEvent::ChunkComplete {
+                chunk,
+                sentence_end,
+                paragraph_end,
+                end_of_input,
+                ..
+            } => {
+                assert!(sentence_end);
+                assert_eq!(paragraph_end, chunk == 2);
+                events_seen.push((chunk, true, false, end_of_input));
+            }
+        }
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let read = render_plan(
+        &mut engine,
+        &chunks,
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::StreamBoundaries { sink: &mut sink },
+    )
+    .unwrap();
+    assert_eq!(samples, read.samples);
+    let first_complete = events_seen.iter().position(|e| e.0 == 0 && e.1).unwrap();
+    assert!(events_seen[..first_complete].iter().filter(|e| e.0 == 0 && e.2).count() > 1);
+    assert!(events_seen[first_complete + 1..].iter().all(|e| e.0 != 0));
+    for chunk in 0..3 {
+        let end = events_seen.iter().position(|e| e.0 == chunk && e.1).unwrap();
+        assert!(events_seen[..end].iter().filter(|e| e.0 == chunk && e.2).count() > 1);
+        assert!(events_seen[end + 1..].iter().all(|e| e.0 != chunk));
+    }
+    assert_eq!(events_seen.iter().filter(|e| e.1).count(), 3);
+    assert!(events_seen.last().unwrap().3);
+}
+
+#[test]
+fn stopping_on_a_later_frame_never_commits_that_chunk() {
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let signal = CancelSignal::new();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let mut complete = Vec::new();
+    let mut saw_later = false;
+    let mut sink = |event: BoundaryStreamEvent<'_>| {
+        match event {
+            BoundaryStreamEvent::Pcm {
+                chunk: 1,
+                provisional: true,
+                ..
+            } => {
+                saw_later = true;
+                signal.cancel();
+            }
+            BoundaryStreamEvent::ChunkComplete { chunk, .. } => complete.push(chunk),
+            _ => {}
+        }
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks).with_cancel(&signal);
+    let result = render_plan(
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::StreamBoundaries { sink: &mut sink },
+    );
+    assert!(matches!(result, Err(RenderError::Stopped)));
+    assert!(saw_later);
+    assert_eq!(complete, vec![0]);
+}
+
+#[test]
+fn later_frame_sink_failure_never_commits_that_chunk() {
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let mut complete = Vec::new();
+    let mut sink = |event: BoundaryStreamEvent<'_>| {
+        match event {
+            BoundaryStreamEvent::Pcm {
+                chunk: 1,
+                provisional: true,
+                ..
+            } => return Err("planted sink failure".into()),
+            BoundaryStreamEvent::ChunkComplete { chunk, .. } => complete.push(chunk),
+            _ => {}
+        }
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let result = render_plan(
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::StreamBoundaries { sink: &mut sink },
+    );
+    assert!(result.is_err());
+    assert_eq!(complete, vec![0]);
+}
+
+#[test]
+fn all_frame_requires_raw_output_before_any_frame() {
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let result = render_plan(
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::Whole,
+    );
+    assert!(matches!(result, Err(RenderError::Refused(_))));
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn engines_without_all_frame_capability_refuse_it_before_drawing() {
+    let mut engine = FakeEngine::new(HashMap::new(), HashMap::new());
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let mut count = 0;
+    let mut sink = |_: ggtts_core::pipeline::StreamPiece<'_>| {
+        count += 1;
+        Ok(())
+    };
+    let result = render_plan(
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::Stream {
+            sink: &mut sink,
+            level: StreamMode::Raw,
+        },
+    );
+    assert!(matches!(result, Err(RenderError::Refused(_))));
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn all_frame_rejects_scheduler_that_draws_twice_before_keep() {
+    use ggtts_core::pipeline::{render_plan_with, Keep, Scheduler, Work};
+    struct BadScheduler;
+    impl Scheduler for BadScheduler {
+        fn name(&self) -> &'static str {
+            "sequential"
+        }
+        fn run<'o>(&mut self, work: &mut Work<'_, 'o>, _keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+            let _first = work.render_chunk(0)?;
+            let _second = work.render_chunk(0)?;
+            Ok(())
+        }
+    }
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let mut sink = |_: ggtts_core::pipeline::StreamPiece<'_>| Ok(());
+    let result = render_plan_with(
+        &mut BadScheduler,
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::Stream {
+            sink: &mut sink,
+            level: StreamMode::Raw,
+        },
+    );
+    assert!(result.is_err());
+}
+
+#[test]
+fn all_frame_is_advertised_only_by_qwen_and_has_unmeasured_identity() {
+    let caps = Capabilities::of("qwen3-tts").unwrap();
+    assert!(caps.stream_units.contains(&"frame_all"));
+    assert!(!Capabilities::of("kitten-tts-2")
+        .unwrap()
+        .stream_units
+        .contains(&"frame_all"));
+    assert_eq!(
+        ggtts_core::variants::stream_unit("frame_all").unwrap().identity,
+        ggtts_core::variants::Identity::Unmeasured
+    );
+}
+
+#[test]
+fn all_frame_rejects_a_changed_later_callback_rate_before_delivery() {
+    use std::cell::Cell;
+    struct ChangingDecoder(Cell<usize>);
+    struct Rated {
+        inner: Blocks,
+        rate: u32,
+    }
+    impl FrameStream for Rated {
+        fn sample_rate(&self) -> u32 {
+            self.rate
+        }
+        fn push(&mut self, frame: &[u16]) -> Result<Vec<f32>, EngineError> {
+            self.inner.push(frame)
+        }
+        fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+            self.inner.finish()
+        }
+    }
+    impl ChunkDecoder for ChangingDecoder {
+        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+            Decoder.decode(codes)
+        }
+        fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+            let n = self.0.get();
+            self.0.set(n + 1);
+            Ok(Box::new(Rated {
+                inner: Blocks(Vec::new()),
+                rate: if n == 0 { 400 } else { 401 },
+            }))
+        }
+    }
+    struct ChangingEngine {
+        fake: FakeEngine,
+        generator: Generator,
+        decoder: ChangingDecoder,
+    }
+    impl Engine for ChangingEngine {
+        fn info(&self) -> &EngineInfo {
+            self.fake.info()
+        }
+        fn profile(&self) -> &Profile {
+            self.fake.profile()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                stream_units: vec!["chunk", "frame", "frame_all"],
+                ..self.fake.capabilities()
+            }
+        }
+        fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+            self.generator.generate(req)
+        }
+        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+            self.decoder.decode(codes)
+        }
+        fn split(&mut self) -> Option<Split<'_>> {
+            Some(Split {
+                generator: &mut self.generator,
+                decoder: &mut self.decoder,
+            })
+        }
+    }
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = ChangingEngine {
+        fake: FakeEngine::new(HashMap::new(), HashMap::new()),
+        generator: Generator(log),
+        decoder: ChangingDecoder(Cell::new(0)),
+    };
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let mut complete = Vec::new();
+    let mut bad_pcm = false;
+    let mut sink = |event: BoundaryStreamEvent<'_>| {
+        match event {
+            BoundaryStreamEvent::Pcm {
+                chunk: 1,
+                provisional: true,
+                ..
+            } => bad_pcm = true,
+            BoundaryStreamEvent::ChunkComplete { chunk, .. } => complete.push(chunk),
+            _ => {}
+        }
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let result = render_plan(
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::StreamBoundaries { sink: &mut sink },
+    );
+    assert!(result.is_err());
+    assert!(!bad_pcm);
+    assert_eq!(complete, vec![0]);
+}
+
+#[test]
+fn empty_first_frame_still_establishes_the_rate_before_later_delivery() {
+    use std::cell::Cell;
+    struct ChangingDecoder(Cell<usize>);
+    struct Rated {
+        inner: Blocks,
+        rate: u32,
+        empty: bool,
+    }
+    impl FrameStream for Rated {
+        fn sample_rate(&self) -> u32 {
+            self.rate
+        }
+        fn push(&mut self, frame: &[u16]) -> Result<Vec<f32>, EngineError> {
+            if self.empty {
+                Ok(Vec::new())
+            } else {
+                self.inner.push(frame)
+            }
+        }
+        fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+            if self.empty {
+                Ok(Vec::new())
+            } else {
+                self.inner.finish()
+            }
+        }
+    }
+    impl ChunkDecoder for ChangingDecoder {
+        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+            Decoder.decode(codes)
+        }
+        fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+            let n = self.0.get();
+            self.0.set(n + 1);
+            Ok(Box::new(Rated {
+                inner: Blocks(Vec::new()),
+                empty: n == 0,
+                rate: if n == 0 { 400 } else { 401 },
+            }))
+        }
+    }
+    struct ChangingEngine {
+        fake: FakeEngine,
+        generator: Generator,
+        decoder: ChangingDecoder,
+    }
+    impl Engine for ChangingEngine {
+        fn info(&self) -> &EngineInfo {
+            self.fake.info()
+        }
+        fn profile(&self) -> &Profile {
+            self.fake.profile()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                stream_units: vec!["chunk", "frame", "frame_all"],
+                ..self.fake.capabilities()
+            }
+        }
+        fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+            self.generator.generate(req)
+        }
+        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+            self.decoder.decode(codes)
+        }
+        fn split(&mut self) -> Option<Split<'_>> {
+            Some(Split {
+                generator: &mut self.generator,
+                decoder: &mut self.decoder,
+            })
+        }
+    }
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = ChangingEngine {
+        fake: FakeEngine::new(HashMap::new(), HashMap::new()),
+        generator: Generator(log),
+        decoder: ChangingDecoder(Cell::new(0)),
+    };
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let mut complete = Vec::new();
+    let mut bad_pcm = false;
+    let mut sink = |event: BoundaryStreamEvent<'_>| {
+        match event {
+            BoundaryStreamEvent::Pcm {
+                chunk: 1,
+                provisional: true,
+                ..
+            } => bad_pcm = true,
+            BoundaryStreamEvent::ChunkComplete { chunk, .. } => complete.push(chunk),
+            _ => {}
+        }
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let result = render_plan(
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::StreamBoundaries { sink: &mut sink },
+    );
+    assert!(result.is_err());
+    assert!(!bad_pcm);
+    assert_eq!(complete, vec![0]);
+}
+
+#[test]
+fn all_frame_rejects_scheduler_that_skips_the_plan() {
+    use ggtts_core::pipeline::{render_plan_with, Keep, Scheduler, Work};
+    struct SkipsPlan;
+    impl Scheduler for SkipsPlan {
+        fn name(&self) -> &'static str {
+            "sequential"
+        }
+        fn run<'o>(&mut self, _work: &mut Work<'_, 'o>, _keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+            Ok(())
+        }
+    }
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let mut sink = |_: ggtts_core::pipeline::StreamPiece<'_>| Ok(());
+    let result = render_plan_with(
+        &mut SkipsPlan,
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::Stream {
+            sink: &mut sink,
+            level: StreamMode::Raw,
+        },
+    );
+    assert!(result.is_err());
 }

@@ -78,9 +78,14 @@ impl RenderOptions {
         }
     }
 
-    /// Whether the plan's first chunk streams by frame (`render.stream_unit` `frame`).
+    /// Whether any chunk streams by frame (`render.stream_unit` `frame` or `frame_all`).
     pub fn frame_streams(&self) -> bool {
-        self.stream_unit == "frame"
+        matches!(self.stream_unit.as_str(), "frame" | "frame_all")
+    }
+
+    /// Whether every planned chunk streams by frame.
+    pub fn all_frame_streams(&self) -> bool {
+        self.stream_unit == "frame_all"
     }
 }
 
@@ -544,6 +549,8 @@ pub struct Work<'w, 'o> {
     stop_on_abort: bool,
     /// Where the first chunk's samples go as they are decoded, when it streams by frame.
     frame_out: Option<&'w mut FrameOut<'w>>,
+    frame_next: &'w std::cell::Cell<usize>,
+    frame_active: &'w std::cell::Cell<bool>,
 }
 
 /// Where a frame-streamed draw's samples go as they are decoded, with their rate ([`RenderOptions::frame_streams`]).
@@ -567,7 +574,19 @@ impl<'o> Work<'_, 'o> {
 
     /// Chunk `i`'s draws, generated, decoded and judged in order, as [`render_chunk`] renders them.
     pub fn render_chunk(&mut self, i: usize) -> Result<KeptChunk, RenderError> {
-        let frame_out = if i == 0 { self.frame_out.as_deref_mut() } else { None };
+        if self.opts.all_frame_streams() && (i != self.frame_next.get() || self.frame_active.get()) {
+            return Err(RenderError::Engine(EngineError(
+                "frame_all requires ordered sequential chunks".into(),
+            )));
+        }
+        if self.opts.all_frame_streams() {
+            self.frame_active.set(true);
+        }
+        let frame_out = if i == 0 || self.opts.all_frame_streams() {
+            self.frame_out.as_deref_mut()
+        } else {
+            None
+        };
         draw_chunk(
             &mut self.halves,
             &self.profile,
@@ -716,9 +735,16 @@ pub fn render_chunk(
         .map_err(RenderError::Refused)?;
     let profile = *engine.profile();
     let mut halves = Halves::of(engine);
+    if opts.all_frame_streams() {
+        return Err(RenderError::Refused(crate::options::Refusal::new(
+            "render.stream_unit",
+            "frame_all requires an ordered raw PCM stream",
+        )));
+    }
     // A first chunk that streams by frame is drawn as render_plan would draw it; here nothing takes the pieces.
     let mut nowhere = |_: &[f32], _: u32| Ok(());
-    let frame_out: Option<&mut FrameOut<'_>> = (opts.frame_streams() && index == 0).then_some(&mut nowhere);
+    let frame_out: Option<&mut FrameOut<'_>> =
+        (opts.frame_streams() && (index == 0 || opts.all_frame_streams())).then_some(&mut nowhere);
     draw_chunk(
         &mut halves,
         &profile,
@@ -1083,6 +1109,26 @@ pub fn render_plan_with(
         .capabilities()
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
+    if opts.all_frame_streams() && scheduler.name() != "sequential" {
+        return Err(RenderError::Refused(crate::options::Refusal::new(
+            "render.scheduler",
+            "frame_all requires ordered sequential scheduling",
+        )));
+    }
+    if opts.all_frame_streams()
+        && !matches!(
+            output,
+            Output::Stream {
+                level: StreamMode::Raw,
+                ..
+            } | Output::StreamBoundaries { .. }
+        )
+    {
+        return Err(RenderError::Refused(crate::options::Refusal::new(
+            "render.stream_unit",
+            "frame_all requires a raw PCM stream",
+        )));
+    }
     let profile = *engine.profile();
     // Evidence names each piece's kept draw and why it stopped, which a piece streamed by frame precedes.
     if opts.frame_streams() && matches!(output, Output::StreamEvidence { .. }) {
@@ -1109,13 +1155,15 @@ pub fn render_plan_with(
     // The first chunk's pieces, when it streams by frame: handed to the output as they are decoded, at their place
     // in the read (it starts at 0). Its gap follows when the chunk is kept.
     let streamed = std::cell::Cell::new(0usize);
+    let frame_next = std::cell::Cell::new(0usize);
+    let frame_active = std::cell::Cell::new(false);
     let frame_rate = std::cell::Cell::new(0u32);
     let frame_cancel = obs.cancel;
     let mut frame_sink = |piece: &[f32], rate: u32| -> Result<(), RenderError> {
         if frame_cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Err(RenderError::Stopped);
         }
-        if stream.borrow().as_ref().is_some_and(|s| s.evidence()) {
+        if opts.all_frame_streams() || stream.borrow().as_ref().is_some_and(|s| s.evidence()) {
             if rate == 0 || (frame_rate.get() != 0 && frame_rate.get() != rate) {
                 return Err(RenderError::Engine(EngineError(
                     "boundary stream requires one nonzero sample rate".into(),
@@ -1129,8 +1177,8 @@ pub fn render_plan_with(
         let Some(s) = stream.as_mut() else { return Ok(()) };
         s.push(
             PieceIdentity {
-                chunk: 0,
-                text: chunks[0].text.clone(),
+                chunk: frame_next.get(),
+                text: chunks[frame_next.get()].text.clone(),
                 seed: 0,
                 draw: 0,
                 stop: Stop::Eos,
@@ -1153,9 +1201,16 @@ pub fn render_plan_with(
         obs: &mut *obs,
         stop_on_abort,
         frame_out,
+        frame_next: &frame_next,
+        frame_active: &frame_active,
     };
     // Join as each chunk is kept, in plan order, whatever order the scheduler draws in.
     let mut keep = |obs: &mut Observers<'_>, i: usize, kept: KeptChunk| -> Result<(), RenderError> {
+        if opts.all_frame_streams() && (i != frame_next.get() || !frame_active.get()) {
+            return Err(RenderError::Engine(EngineError(
+                "frame_all requires ordered sequential chunks".into(),
+            )));
+        }
         let c = &chunks[i];
         total_frames += kept.frames();
         if let (Some(t), Some(k)) = (timings.as_mut(), kept.timings) {
@@ -1169,14 +1224,19 @@ pub fn render_plan_with(
         }
         let (first, last) = (kept.first().judgement, *kept.kept());
         let mut stream = stream.borrow_mut();
-        if stream.as_ref().is_some_and(|s| s.evidence()) {
+        if opts.all_frame_streams() || stream.as_ref().is_some_and(|s| s.evidence()) {
             if kept.sample_rate != sample_rate
                 || sample_rate == 0
-                || (i == 0 && frame_rate.get() != 0 && frame_rate.get() != sample_rate)
+                || ((i == 0 || opts.all_frame_streams()) && frame_rate.get() != 0 && frame_rate.get() != sample_rate)
             {
                 return Err(RenderError::Engine(EngineError(
                     "stream evidence requires one nonzero sample rate".into(),
                 )));
+            }
+            // An empty first frame draw establishes a sample rate without invoking frame_sink.
+            // Remember it before the next chunk can deliver PCM at a different rate.
+            if opts.all_frame_streams() && frame_rate.get() == 0 {
+                frame_rate.set(sample_rate);
             }
             if last.stop == Stop::Abort {
                 return Err(RenderError::Engine(EngineError(
@@ -1189,11 +1249,12 @@ pub fn render_plan_with(
         samples.extend_from_slice(&kept.samples);
         let span = (start, samples.len());
         // A frame boundary must never claim samples that did not pass through the callback.
-        if i == 0
+        if (i == 0 || opts.all_frame_streams())
             && opts.frame_streams()
-            && stream
-                .as_ref()
-                .is_some_and(|s| matches!(s.sink, StreamSink::Boundaries(_)))
+            && (opts.all_frame_streams()
+                || stream
+                    .as_ref()
+                    .is_some_and(|s| matches!(s.sink, StreamSink::Boundaries(_))))
             && streamed.get() != span.1
         {
             return Err(RenderError::Engine(EngineError(
@@ -1208,7 +1269,11 @@ pub fn render_plan_with(
             return Err(RenderError::Stopped);
         }
         // A chunk streamed by frame has had its samples handed out already: only its gap is left.
-        let from = if i == 0 && opts.frame_streams() { span.1 } else { start };
+        let from = if (i == 0 || opts.all_frame_streams()) && opts.frame_streams() {
+            span.1
+        } else {
+            start
+        };
         if let Some(s) = stream.as_mut().filter(|_| from < samples.len() || from == start) {
             s.push(
                 PieceIdentity {
@@ -1239,6 +1304,11 @@ pub fn render_plan_with(
                 i + 1 == n,
             )?;
         }
+        if opts.all_frame_streams() {
+            streamed.set(samples.len());
+            frame_next.set(i + 1);
+            frame_active.set(false);
+        }
         if tracing {
             obs.events.emit(Event::Emit {
                 chunk: i as u32,
@@ -1263,6 +1333,11 @@ pub fn render_plan_with(
         Ok(())
     };
     scheduler.run(&mut work, &mut keep)?;
+    if opts.all_frame_streams() && (frame_active.get() || frame_next.get() != n) {
+        return Err(RenderError::Engine(EngineError(
+            "frame_all scheduler did not complete every chunk".into(),
+        )));
+    }
     // A read shorter than the hold leaves here, levelled over all of it.
     if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);

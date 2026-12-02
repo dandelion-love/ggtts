@@ -24,9 +24,12 @@
 //! commits its first code and then one more per matched depth, and the codes are the default predictor's. The frame's
 //! codes in the dump are those samples, so walking them down a tree gives the codes per pass the engine would get with
 //! the same drafter (the heads here are the dump's f32 copy of the engine's q8 heads, so a near tie can rank
-//! differently). Trees are grown from the calibration dump's rank statistics: each budget `N` keeps the `N` paths of
-//! highest estimated probability, depth at most `D`. Written to `<out-dir>`: `tree-<N>.json` per budget (the shape the
-//! engine reads) and `report.json`, the table below as numbers.
+//! differently). Sampled schemes use the dump's teacher distributions: a sampled tree's codes per pass come from the
+//! probability that multi-round speculative sampling accepts one of `m` drafts per node, and its branching per budget
+//! is written as `sampled-tree-<N>.json`, the shape `load.subtalker_draft_tree` reads. Ranked trees are grown from the
+//! calibration dump's rank statistics: each budget `N` keeps the `N` paths of highest estimated probability, depth at
+//! most `D`. Written to `<out-dir>`: `tree-<N>.json` and `sampled-tree-<N>.json` per budget (the shapes the engine
+//! reads) and `report.json`, the table below as numbers.
 //!
 //! Codes per pass counts the prefill's code as its own pass, as `SpeculativeStats::codes_per_pass` does:
 //! `15 × frames / (passes + frames)`. A chain of `K - 1` top-1 drafts is the tree `[[0], [0, 0], ...]`.
@@ -699,6 +702,11 @@ fn measure(args: &[String]) {
             .unwrap()
             .1;
         let cpp = simulate_sampled(&test_accept, &best, 4);
+        std::fs::write(
+            out.join(format!("sampled-tree-{n}.json")),
+            serde_json::to_string(&serde_json::json!({"branching": best})).unwrap(),
+        )
+        .unwrap();
         rows.push(
             serde_json::json!({"kind": "sampled-tree", "budget": n, "nodes": sampled_nodes(&best),
             "branching": best, "codes_per_pass": cpp}),

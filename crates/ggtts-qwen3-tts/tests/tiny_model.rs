@@ -901,6 +901,16 @@ mod speculative {
                 })
                 .collect())
         }
+        fn distribution(
+            &mut self,
+            model: &mut TalkerModel,
+            _ctx: DraftContext<'_>,
+            _depth: usize,
+            _prev: i32,
+        ) -> Result<Option<Vec<f32>>, EngineError> {
+            let v = model.config.cp_vocab_size as usize;
+            Ok(Some(vec![1.0 / v as f32; v]))
+        }
     }
 
     /// Drafts each position from a fixed distribution per position (an empirical histogram of the default predictor,
@@ -933,6 +943,16 @@ mod speculative {
                     }
                 })
                 .collect())
+        }
+
+        fn distribution(
+            &mut self,
+            _model: &mut TalkerModel,
+            ctx: DraftContext<'_>,
+            depth: usize,
+            _prev: i32,
+        ) -> Result<Option<Vec<f32>>, EngineError> {
+            Ok(Some(self.0[ctx.first - 1 + depth].clone()))
         }
     }
 
@@ -1690,5 +1710,101 @@ fn a_tree_draws_the_default_codes_and_a_sibling_leak_is_red_on_the_tiny_model() 
     assert!(
         failures.is_empty(),
         "the tree's exactness check was wrong on {failures:?}"
+    );
+}
+
+/// #728 AC2: a tree of sampled drafts, verified by multi-round speculative sampling against the residual, draws each
+/// code from the default's distribution. The same instrument as the chain's: per position, the chi-square of the code
+/// histograms and the two-proportion test of the default's most common code, p at least `P_MIN` over `TRIALS` draws.
+/// Trees of [2, 1] and [4, 1, 1] with the untrained head drafter, [2, 1, 1] with code-conditioned offsets, and [3, 1]
+/// with a sharp drafter (90% of `q` on the default's mode) must pass. Two wrong verifiers must fail, both with the sharp
+/// drafter: one that tests every child against `p`, never updating the residual between rounds, and one that draws a
+/// rejected node's code from `p` instead of the residual.
+#[test]
+#[cfg(feature = "plant")]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn a_sampled_tree_draws_from_the_default_distribution_and_wrong_verifiers_are_red_on_the_tiny_model() {
+    use ggtts_qwen3_tts::talker::{
+        CodePredictor, Drafter, GraphCodePredictor, HeadDrafter, SpeculativeCodePredictor, SpeculativePlant, TreeShape,
+    };
+    use speculative::{homogeneity, mode_heavy, EmpiricalDrafter};
+    use std::rc::Rc;
+
+    const TRIALS: usize = 1200;
+    const P_MIN: f64 = 1e-4;
+    let coded = {
+        let mut talker = Talker::load(&talker_path(), 1).unwrap();
+        let probe = talker.head_probe().unwrap();
+        let dir = std::env::temp_dir().join(format!("ggtts-sampled-tree-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("coded.safetensors");
+        offsets::write_coded(&path, &probe, talker.cp_hidden_size(), 8, 0.05);
+        Rc::new(talker.load_draft_offsets(&path).unwrap())
+    };
+    let tree = |branching: &[usize], drafter: Box<dyn Drafter>, plant| -> Box<dyn CodePredictor> {
+        let mut p = SpeculativeCodePredictor::new(2, drafter);
+        p.tree = Some(Rc::new(TreeShape::sampled(branching.to_vec()).unwrap()));
+        p.plant = plant;
+        Box::new(p)
+    };
+    let head = || Box::new(HeadDrafter::default()) as Box<dyn Drafter>;
+    let (r, vocab) = speculative_experiment(
+        vec![
+            Box::new(GraphCodePredictor),
+            tree(&[2, 1], head(), SpeculativePlant::None),
+            tree(&[2, 1], head(), SpeculativePlant::None),
+            tree(&[4, 1, 1], head(), SpeculativePlant::None),
+            tree(
+                &[2, 1, 1],
+                Box::new(HeadDrafter {
+                    greedy: false,
+                    offsets: Some(coded),
+                }),
+                SpeculativePlant::None,
+            ),
+        ],
+        TRIALS,
+    );
+    let [default, t21, t21_again, t411, t211_coded] = <[_; 5]>::try_from(r).unwrap();
+    assert_eq!(t21, t21_again, "the same seeds and tree gave other codes");
+    let heavy = mode_heavy(&default, vocab);
+    let sharp = |plant| tree(&[3, 1], Box::new(EmpiricalDrafter(heavy.clone())), plant);
+    let (r2, _) = speculative_experiment(
+        vec![
+            sharp(SpeculativePlant::None),
+            sharp(SpeculativePlant::TreeNoResidual),
+            sharp(SpeculativePlant::TreeRedrawFromP),
+        ],
+        TRIALS,
+    );
+    let [t31_sharp, no_residual, redraw_p] = <[_; 3]>::try_from(r2).unwrap();
+    let mut failures = Vec::new();
+    for (name, arm, should_pass) in [
+        ("sampled tree [2, 1], head drafter", &t21, true),
+        ("sampled tree [4, 1, 1], head drafter", &t411, true),
+        ("sampled tree [2, 1, 1], code-conditioned offsets", &t211_coded, true),
+        ("sampled tree [3, 1], sharp drafter", &t31_sharp, true),
+        ("planted: no residual between rounds", &no_residual, false),
+        ("planted: a rejected node drawn from p", &redraw_p, false),
+    ] {
+        assert!(
+            arm.iter().all(|(_, s)| *s == 15),
+            "{name}: a frame left the shared stream away from 15"
+        );
+        let worst = (0..15)
+            .map(|i| homogeneity(&default, arm, i, vocab).0)
+            .fold(1.0, f64::min);
+        let passed = worst >= P_MIN;
+        println!(
+            "{name:<50} worst p over 15 positions {worst:.2e}: {}",
+            if passed { "same distribution" } else { "DIFFERS" }
+        );
+        if passed != should_pass {
+            failures.push(name);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "the sampled tree's check was wrong on {failures:?}"
     );
 }

@@ -177,3 +177,23 @@ fn exact_seed_plan_does_not_claim_a_sentence_boundary() {
     assert!(!boundary.sentence_end);
     assert!(boundary.paragraph_end);
 }
+
+#[test]
+fn qwen_default_and_override_produce_different_actual_planned_boundaries() {
+    let text = vec!["今日好熱。我哋去游水！你嚟唔嚟？".to_string()];
+    let default = plan(&PROFILE, &text, PROFILE.story_ceiling).unwrap();
+    assert_eq!(default.len(), 1, "default 1.7B profile merges these sentences");
+    assert!(default[0].boundary(&PROFILE).sentence_end);
+    let options = Options::from_json(r#"{"render":{"split_at_sentence_end":true}}"#).unwrap();
+    let enabled = options.chunk_profile(&PROFILE);
+    let split = plan(&enabled, &text, enabled.story_ceiling).unwrap();
+    assert_eq!(split.len(), 3);
+    assert!(split.iter().all(|c| c.boundary(&enabled).sentence_end));
+    assert_eq!(
+        split
+            .iter()
+            .map(|c| c.boundary(&enabled).paragraph_end)
+            .collect::<Vec<_>>(),
+        vec![false, false, true]
+    );
+}

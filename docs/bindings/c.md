@@ -26,7 +26,10 @@ text is the planner's rendered text, not an offset into the original source. A s
 exclusive sample end, including any gap, and independent flags for a profile-recognized sentence end, paragraph end
 and end of input. An unset sentence flag means the plan did not recognize one; it does not prove there was no natural
 break or that the chunk was forcibly cut. The exact-seed one-chunk path does not classify sentence punctuation.
-The stream reports no total or percentage. Callback pointers expire on return.
+Qwen 1.7B's default planner may merge several sentences into one chunk; use the shared
+`render.split_at_sentence_end` option when sentence-end splitting is required. The planner can still split long
+sentences before their end, and the exact-seed path remains a single unclassified chunk. Book planning and resume
+semantics are unchanged. The stream reports no total or percentage. Callback pointers expire on return.
 
 First-chunk frame PCM can arrive before judgment and is marked provisional. All output and completion events are
 provisional until the render succeeds; neither completion nor a queued sample proves audible playback. A nonzero

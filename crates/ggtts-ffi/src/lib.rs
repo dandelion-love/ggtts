@@ -1907,6 +1907,7 @@ mod cancellation_ffi_tests {
     struct Boundaries {
         records: Vec<(u32, u32, usize, usize, usize, Vec<u8>)>,
         samples: usize,
+        audio: Vec<f32>,
         stop_on_pcm: bool,
     }
     extern "C" fn record_boundary(user: *mut c_void, e: *const BoundaryEvent) -> i32 {
@@ -1916,8 +1917,16 @@ mod cancellation_ffi_tests {
         c.records.push((e.kind, e.flags, e.chunk, e.start, e.len, text));
         if e.kind == 0 {
             c.samples += e.len;
+            c.audio
+                .extend_from_slice(unsafe { std::slice::from_raw_parts(e.samples, e.len) });
         }
         i32::from(c.stop_on_pcm && e.kind == 0)
+    }
+
+    extern "C" fn collect_plain_audio(user: *mut c_void, samples: *const f32, len: usize, _rate: u32) -> i32 {
+        let out = unsafe { &mut *(user as *mut Vec<f32>) };
+        out.extend_from_slice(unsafe { std::slice::from_raw_parts(samples, len) });
+        0
     }
 
     #[test]
@@ -1969,6 +1978,37 @@ mod cancellation_ffi_tests {
             }
         }
         assert_eq!(offset, c.samples);
+        // FakeEngine keeps per-text state, so compare fresh equivalent engines.
+        let (other_started, _other_waiting) = mpsc::channel();
+        let other_handle = register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started: other_started,
+                    first: false,
+                }),
+                None,
+            ),
+        );
+        let mut legacy = Vec::<f32>::new();
+        assert_eq!(
+            unsafe {
+                ggtts_render_opts_cancellable(
+                    other_handle,
+                    text.as_ptr(),
+                    raw.as_ptr(),
+                    token,
+                    Some(collect_plain_audio),
+                    (&mut legacy as *mut Vec<f32>).cast(),
+                )
+            },
+            GGTTS_OK
+        );
+        assert_eq!(c.audio.len(), legacy.len(), "PCM length differs");
+        let mismatch = c.audio.iter().zip(&legacy).position(|(a, b)| a != b);
+        assert!(mismatch.is_none(), "PCM differs at {mismatch:?}");
+        assert_eq!(ggtts_free(other_handle), GGTTS_OK);
         assert_ne!(c.records.last().unwrap().1 & 8, 0);
         let levelled = CString::new(r#"{"output":{"stream":"levelled"}}"#).unwrap();
         let count = c.records.len();

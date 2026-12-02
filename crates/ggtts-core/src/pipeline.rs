@@ -1188,6 +1188,18 @@ pub fn render_plan_with(
         let start = samples.len();
         samples.extend_from_slice(&kept.samples);
         let span = (start, samples.len());
+        // A frame boundary must never claim samples that did not pass through the callback.
+        if i == 0
+            && opts.frame_streams()
+            && stream
+                .as_ref()
+                .is_some_and(|s| matches!(s.sink, StreamSink::Boundaries(_)))
+            && streamed.get() != span.1
+        {
+            return Err(RenderError::Engine(EngineError(
+                "frame and kept sample counts differ".into(),
+            )));
+        }
         if i + 1 < n {
             let gap = gap_samples(&profile, &c.punct, c.last_in_para, sample_rate);
             samples.resize(samples.len() + gap, 0.0);

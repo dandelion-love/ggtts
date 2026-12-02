@@ -13,6 +13,7 @@ import 'package:ggtts_app/main.dart'
 import 'package:ggtts_app/playback_session.dart';
 import 'package:ggtts_app/pcm_queue.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
+import 'package:ggtts_app/saved_reads.dart';
 
 typedef _ModeC = Void Function(Int32);
 typedef _ModeD = void Function(int);
@@ -525,6 +526,79 @@ void main() {
     }
   }, skip: !enabled);
 
+  test('unrequested native push -3 remains an output error', () async {
+    final lib = openGgtts();
+    lib.lookupFunction<_ModeC, _ModeD>('fake_mode')(1);
+    final audioLib = DynamicLibrary.open('libmp_audio_stream.so');
+    final force = audioLib.lookupFunction<_ModeC, _ModeD>(
+      'fake_audio_force_push',
+    );
+    final api = AdaptiveTrialApi(lib);
+    final clock = api.clockNew();
+    final audio = PlaybackSession.reserve()!;
+    final cancel = CancellationApi(lib);
+    final token = cancel.create();
+    final session = SharedEngineSession(GgttsModelApi(Ggtts(lib)));
+    final dir = await Directory.systemTemp.createTemp(
+      'ggtts-adaptive-output-error-',
+    );
+    final library = SavedReads(dir);
+    final previous = await library.begin(text: 'Previous.', options: {});
+    previous.append(Pcm(Float32List.fromList([0.1, 0.2]), 24000));
+    final previousToken = previous.finish();
+    final port = ReceivePort();
+    final messages = <Map>[];
+    final sub = port.listen((dynamic event) {
+      if (event is Map) messages.add(event);
+    });
+    try {
+      force(-3);
+      await renderWithSession({
+        'port': port.sendPort,
+        'audio': audio.id,
+        'token': token,
+        'cancellable': true,
+        'adaptiveTrial': true,
+        'adaptiveClock': clock,
+        'adaptiveWaitMs': 3000,
+        'adaptiveReadId': 4,
+        'boundaryEvents': true,
+        'requireBoundaries': true,
+        'load': <String, Object?>{},
+        'render': {
+          'output': {'stream': 'raw'},
+        },
+        'options': <String, Object?>{},
+        'text': 'Test.',
+        'library': dir.path,
+      }, session);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        messages.any((m) => m['stopped'] == true),
+        isFalse,
+        reason: '$messages',
+      );
+      expect(
+        messages.any(
+          (m) =>
+              (m['error']?.toString() ?? '').contains('output was interrupted'),
+        ),
+        isTrue,
+        reason: '$messages',
+      );
+      final preserved = await library.completedPending();
+      expect(preserved.map((read) => read.token), [previousToken]);
+    } finally {
+      force(0);
+      api.clockFree(clock);
+      cancel.free(token);
+      await session.close();
+      await sub.cancel();
+      port.close();
+      await dir.delete(recursive: true);
+    }
+  }, skip: !enabled);
+
   test(
     'real reader sends sentence PCM through adaptive producer, consumer and monitor',
     () async {
@@ -974,6 +1048,8 @@ void main() {
   test(
     'Stop wakes an output consumer blocked while paused before queue free',
     () async {
+      final api = AdaptiveTrialApi(openGgtts());
+      final clock = api.clockNew();
       final audio = PlaybackSession.reserve()!;
       final report = ReceivePort();
       final messages = <Map>[];
@@ -994,16 +1070,19 @@ void main() {
           'rateStaleMs': 6000,
         },
         audio: audio.id,
+        clock: clock,
         readId: 1,
         forward: report.sendPort,
       );
       var closed = false;
       try {
+        api.clockBind(clock, output.id);
         expect(audio.init(sampleRate: 24000), 0);
         expect(audio.pause(), 0);
         output.api.push(output.id, Float32List.fromList([1, 2, 3, 4]), 24000);
         output.api.boundary(output.id, 4);
         await Future<void>.delayed(const Duration(milliseconds: 150));
+        api.clockStop(clock);
         output.stop();
         audio.stop();
         await output.close().timeout(const Duration(seconds: 8));
@@ -1017,6 +1096,7 @@ void main() {
             await output.close();
           } catch (_) {}
         }
+        api.clockFree(clock);
         audio.release();
         await subscription.cancel();
         report.close();

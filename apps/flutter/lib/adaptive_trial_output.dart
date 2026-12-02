@@ -15,6 +15,7 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
   final report = args['report'] as SendPort;
   final monitor = args['monitor'] as SendPort;
   final status = args['status'] as SendPort;
+  final clock = args['clock'] as int?;
   int? id = args['id'] as int?;
   int? rate = args['rate'] as int?;
   final activation = ReceivePort();
@@ -44,7 +45,16 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
     final audio = PlaybackSession.attach(args['audio'] as int);
     var submitted = 0;
     final queue = PcmQueue(
-      audio.push,
+      (samples) {
+        if (clock != null && api.clockStopped(clock)) throw ReadStopped();
+        final result = audio.push(samples);
+        // -3 may mean an invalid or interrupted audio session as well as a
+        // concurrent Stop. Do not infer its cause from a later clock snapshot.
+        if (result == -3) {
+          throw StateError('Adaptive audio output was interrupted (push -3).');
+        }
+        return result;
+      },
       onFirstHandoff: () {
         report.send({'adaptiveFirstHandoff': true});
       },
@@ -84,7 +94,7 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
     while (true) {
       final pcm = api.take(id!, takeLimit);
       if (pcm == null) {
-        break; // EOF and Stop are intentionally indistinguishable here.
+        break; // A null result is EOF; native Stop raises ReadStopped.
       }
       queue.add(pcm);
       submitted += pcm.length;
@@ -389,6 +399,7 @@ class AdaptiveTrialOutput {
       if (result._failure != null) throw result._failure!;
       result._consumer = await Isolate.spawn(consumerEntry, {
         'id': id,
+        'clock': clock,
         'rate': rate,
         'audio': audio,
         'monitor': monitor,

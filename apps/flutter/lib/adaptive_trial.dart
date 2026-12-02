@@ -82,6 +82,8 @@ typedef _MetricsC = Int32 Function(Uint64, Pointer<_Metrics>);
 typedef _MetricsD = int Function(int, Pointer<_Metrics>);
 typedef _ClockNewC = Int32 Function(Pointer<Uint64>);
 typedef _ClockNewD = int Function(Pointer<Uint64>);
+typedef _ClockStateC = Int32 Function(Uint64, Pointer<Int32>);
+typedef _ClockStateD = int Function(int, Pointer<Int32>);
 typedef _ClockTickC = Int32 Function(Uint64, Size, Int32, Pointer<Int32>);
 typedef _ClockTickD = int Function(int, int, int, Pointer<Int32>);
 typedef _PcmFreeC = Void Function(Pointer<Float>, Size);
@@ -122,6 +124,9 @@ class AdaptiveTrialApi {
       _clockPause = lib.lookupFunction<_PauseC, _PauseD>(
         'ggtts_adaptive_clock_pause',
       ),
+      _clockState = lib.lookupFunction<_ClockStateC, _ClockStateD>(
+        'ggtts_adaptive_clock_is_stopped',
+      ),
       _clockStop = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_clock_stop'),
       _clockFree = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_clock_free'),
       _pcmFree = lib.lookupFunction<_PcmFreeC, _PcmFreeD>('ggtts_pcm_free');
@@ -156,6 +161,7 @@ class AdaptiveTrialApi {
   final _IdD _clockStart, _clockStop, _clockFree;
   final _OffsetD _clockBind;
   final _ClockTickD _clockTick;
+  final _ClockStateD _clockState;
   final _PauseD _clockPause;
   final _PcmFreeD _pcmFree;
   void _check(int rc, String op) {
@@ -192,7 +198,8 @@ class AdaptiveTrialApi {
       ..rateWindowMs = rateWindowMs
       ..rateStaleMs = rateStaleMs;
     _check(_new(config, out), 'create');
-    if (out.value == 0) throw StateError('Adaptive buffering returned no handle.');
+    if (out.value == 0)
+      throw StateError('Adaptive buffering returned no handle.');
     return out.value;
   });
   void push(int id, Float32List pcm, int rate) => using((a) {
@@ -208,7 +215,8 @@ class AdaptiveTrialApi {
     final len = a<Size>();
     _check(_take(id, limit, ptr, len), 'take');
     if (ptr.value == nullptr) {
-      if (len.value != 0) throw StateError('Invalid adaptive buffering output.');
+      if (len.value != 0)
+        throw StateError('Invalid adaptive buffering output.');
       return null;
     }
     try {
@@ -251,6 +259,11 @@ class AdaptiveTrialApi {
   });
   void clockPause(int clock, bool pause) =>
       _check(_clockPause(clock, pause ? 1 : 0), 'clock pause');
+  bool clockStopped(int clock) => using((a) {
+    final state = a<Int32>();
+    _check(_clockState(clock, state), 'clock status');
+    return state.value != 0;
+  });
   void clockStop(int clock) => _check(_clockStop(clock), 'clock stop');
   void clockFree(int clock) => _check(_clockFree(clock), 'clock free');
 }

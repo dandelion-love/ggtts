@@ -62,5 +62,23 @@ class StageCompareTest(unittest.TestCase):
                                         units_per_frame=2, origin_frame=0)
 
 
+    def test_capture_metadata_fails_closed(self):
+        capture = {'label': 'transformer.0', 'dtype': 'f32', 'byte_order': 'little',
+                   'time_axis': 1, 'origin_frame': 0, 'units_per_frame': 1,
+                   'shape': [1, 2, 1, 1], 'strides': [4, 4, 8, 8],
+                   'data': struct.pack('<2f', 1, 2)}
+        self.assertEqual(module.compare_captures(capture, dict(capture),
+                                                 start_frame=0, end_frame=2)[0], 0)
+        for key, value in [('label', 'different'), ('byte_order', 'big'),
+                           ('dtype', 'f16'), ('units_per_frame', 2), ('origin_frame', 1)]:
+            other = dict(capture, **{key: value})
+            with self.assertRaises(ValueError):
+                module.compare_captures(capture, other, start_frame=0, end_frame=2)
+        incomplete = dict(capture)
+        del incomplete['shape']
+        with self.assertRaises(ValueError):
+            module.compare_captures(incomplete, capture, start_frame=0, end_frame=2)
+
+
 if __name__ == '__main__':
     unittest.main()

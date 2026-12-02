@@ -10,9 +10,9 @@ def compare(left, right, frames, start=0):
         shape, strides, axis, data = tensor
         if len(shape) != 4 or len(strides) != 4 or not 0 <= axis < 4:
             raise ValueError('invalid rank or time axis')
-        if any(not isinstance(n, int) or n <= 0 for n in shape):
+        if any(type(n) is not int or n <= 0 for n in shape):
             raise ValueError('invalid shape')
-        if any(not isinstance(n, int) or n <= 0 or n % 4 for n in strides):
+        if any(type(n) is not int or n <= 0 or n % 4 for n in strides):
             raise ValueError('invalid f32 strides')
         span = 4
         for stride, length in sorted((s, n) for n, s in zip(shape, strides) if n > 1):
@@ -25,7 +25,7 @@ def compare(left, right, frames, start=0):
     rs, rb, ra, rd = right
     if la != ra or any(ls[i] != rs[i] for i in range(4) if i != la):
         raise ValueError('incompatible coordinates')
-    if (not isinstance(start, int) or start < 0 or not isinstance(frames, int)
+    if (type(start) is not int or start < 0 or type(frames) is not int
             or frames <= 0 or start + frames > min(ls[la], rs[ra])):
         raise ValueError('invalid overlap')
     dims = list(ls)
@@ -62,9 +62,32 @@ def compare_codec_frames(left, right, *, start_frame, end_frame, units_per_frame
     The caller must establish that the mapping is valid for both captured stages.
     Nonfinite results must be treated as inconclusive by the caller.
     """
-    if any(not isinstance(v, int) for v in (start_frame, end_frame, units_per_frame, origin_frame)):
+    if any(type(v) is not int for v in (start_frame, end_frame, units_per_frame, origin_frame)):
         raise ValueError('non-integer time mapping')
     if origin_frame < 0 or start_frame < origin_frame or end_frame <= start_frame or units_per_frame <= 0:
         raise ValueError('invalid time mapping')
     return compare(left, right, (end_frame - start_frame) * units_per_frame,
                    start=(start_frame - origin_frame) * units_per_frame)
+
+
+def compare_captures(left, right, *, start_frame, end_frame):
+    """Validate supplied stage metadata before comparing aligned codec frames."""
+    required = ('label', 'dtype', 'byte_order', 'time_axis', 'origin_frame', 'units_per_frame')
+    if any(k not in left or k not in right for k in required):
+        raise ValueError('missing stage metadata')
+    if any(left[k] != right[k] for k in required):
+        raise ValueError('incompatible stage metadata')
+    if not isinstance(left['label'], str) or not left['label']:
+        raise ValueError('invalid stage label')
+    if left['dtype'] != 'f32' or left['byte_order'] != 'little':
+        raise ValueError('unsupported tensor encoding')
+    try:
+        tensors = [(item['shape'], item['strides'], item['time_axis'], item['data'])
+                   for item in (left, right)]
+    except KeyError as error:
+        raise ValueError('missing tensor metadata') from error
+    if not all(isinstance(item[3], bytes) for item in tensors):
+        raise ValueError('tensor payload must be immutable bytes')
+    return compare_codec_frames(*tensors, start_frame=start_frame, end_frame=end_frame,
+                                units_per_frame=left['units_per_frame'],
+                                origin_frame=left['origin_frame'])

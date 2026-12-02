@@ -67,6 +67,40 @@ void main() {
     await temp.delete(recursive: true);
   });
 
+  test('invalid PCM rate cannot reach the allocation hook', () async {
+    final lib = DynamicLibrary.open(newer);
+    final bad = lib.lookupFunction<_ModeC, _ModeD>('fake_bad_pcm_rate');
+    lib.lookupFunction<_ModeC, _ModeD>('fake_mode')(1);
+    bad(1);
+    final cancel = CancellationApi(lib);
+    final token = cancel.create();
+    final session = SharedEngineSession(GgttsModelApi(Ggtts(lib)));
+    var called = false;
+    try {
+      await expectLater(
+        session.render(
+          {},
+          'test',
+          {
+            'output': {'stream': 'raw'},
+          },
+          (_) => true,
+          cancellationToken: token,
+          stopped: () => false,
+          onBoundary: (_) => true,
+          requireBoundaries: true,
+          onBoundaryEventEntry: (_, __) => called = true,
+        ),
+        throwsA(anything),
+      );
+      expect(called, isFalse);
+    } finally {
+      bad(0);
+      await session.close();
+      cancel.free(token);
+    }
+  }, skip: !Platform.isLinux);
+
   test('validated PCM entry exposes rate before piece delivery', () async {
     final lib = DynamicLibrary.open(newer);
     lib.lookupFunction<_ModeC, _ModeD>('fake_mode')(1);

@@ -69,4 +69,5 @@ dart optionsSchema:
 dart capabilities: handle
 dart render: handle, text, options
 dart renderStream: handle, text, options, onPiece, cancellationToken
+dart renderBoundaryStream: handle, text, options, onPiece, onBoundary, cancellationToken, onEventEntry, onEventExit
 dart free: handle

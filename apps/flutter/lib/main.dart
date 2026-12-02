@@ -1457,7 +1457,6 @@ class _ReadPageState extends State<ReadPage> {
           'token': initial['token'],
           'cancellable': _cancellable,
           'queueMonitorManaged': true,
-          'boundaryEvents': true,
           if (_diagnostics != null) 'timingPort': port.sendPort,
         };
         if (widget.renderEntry == renderWorker &&

@@ -126,9 +126,107 @@ void _fullProducer(Map<String, Object?> args) {
   }
 }
 
+// Mimics the render isolate blocked in a synchronous bounded producer push.
+void _blockedHandoffRenderer(Map<String, Object?> args) async {
+  final ui = args['ui'] as SendPort;
+  final events = ReceivePort();
+  final audio = PlaybackSession.reserve()!;
+  final output = await AdaptiveTrialOutput.start(
+    audio: audio.id,
+    readId: 921,
+    forward: ui,
+    config: const {
+      'rate': 24000,
+      'capacity': 24000,
+      'min': 1,
+      'initial': 100,
+      'horizon': 240,
+      'hysteresis': 1,
+      'waitMs': 10,
+      'stallMs': 30000,
+      'rateWindowMs': 100,
+      'rateStaleMs': 1000,
+    },
+  );
+  try {
+    if (audio.init(sampleRate: 24000) != 0) throw StateError('audio init');
+    ui.send({'started': true, 'id': output.id, 'audio': audio.id});
+    try {
+      output.api.push(output.id, Float32List(1000000), 24000);
+      ui.send({'producerReturned': true});
+    } catch (_) {
+      ui.send({'producerStopped': true});
+    }
+    await output.close();
+  } finally {
+    audio.release();
+    events.close();
+    ui.send({'closed': true});
+  }
+}
+
 void main() {
   final enabled =
       Platform.isLinux && Platform.environment['GGTTS_ADAPTIVE_E2E'] == '1';
+  test(
+    'first handoff reaches UI while native producer blocks renderer',
+    () async {
+      final ui = ReceivePort();
+      final messages = StreamIterator<dynamic>(ui);
+      final renderer = await Isolate.spawn(_blockedHandoffRenderer, {
+        'ui': ui.sendPort,
+      });
+      int? id;
+      int? audioId;
+      try {
+        while (id == null) {
+          expect(
+            await messages.moveNext().timeout(const Duration(seconds: 8)),
+            isTrue,
+          );
+          final m = messages.current;
+          if (m is Map && m['started'] == true) {
+            id = m['id'] as int;
+            audioId = m['audio'] as int;
+          }
+        }
+        var direct = false;
+        while (!direct) {
+          expect(
+            await messages.moveNext().timeout(const Duration(seconds: 8)),
+            isTrue,
+          );
+          final m = messages.current;
+          if (m is Map &&
+              (m['producerStopped'] == true || m['producerReturned'] == true))
+            fail('producer was not blocked');
+          if (m is Map && m['adaptiveFirstHandoffDirect'] == true) {
+            expect(m['adaptiveReadId'], 921);
+            expect(m['monoUs'], isA<int>());
+            direct = true;
+          }
+        }
+      } finally {
+        if (id != null) AdaptiveTrialApi(openGgtts()).stop(id);
+        if (audioId != null) PlaybackSession.attach(audioId).stop();
+        try {
+          while (await messages.moveNext().timeout(
+            const Duration(seconds: 8),
+          )) {
+            final m = messages.current;
+            if (m is Map && m['closed'] == true) break;
+          }
+        } finally {
+          renderer.kill(priority: Isolate.beforeNextEvent);
+          await messages.cancel();
+          ui.close();
+        }
+      }
+    },
+    skip: !enabled,
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
+
   test(
     'control Pause and Resume invalidate the pre-first-PCM clock interval',
     () async {

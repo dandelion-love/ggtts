@@ -37,8 +37,10 @@ Future<void> runReadOutcome({
   if (failure != null || stopped) {
     try {
       await discard();
-    } catch (_) {
-      // Keep the original failure and still notify the caller.
+    } catch (error) {
+      // Preserve an earlier failure; a failed discard after Stop must not be
+      // reported as a clean cancellation.
+      failure ??= error;
     }
     if (failure != null) {
       send({'error': failure.toString()});

@@ -74,15 +74,92 @@ void main() {
         );
         expect(api.loads, 1);
         expect(api.frees, 0);
-        print(
-          'stop-retry: loads=${api.loads} frees=${api.frees} '
-          'stopped_pieces=$cancelledPieces retry_pieces=$retryPieces '
-          'retry_samples=$retrySamples',
-        );
       } finally {
         cancellation.free(stoppedToken);
         cancellation.free(retryToken);
         api.free(handle);
+      }
+      expect(api.frees, 1);
+    },
+    timeout: const Timeout(Duration(minutes: 4)),
+    skip: enabled ? false : 'Requires isolated real Qwen configuration',
+  );
+  test(
+    'real resident session retains the stopped Qwen handle',
+    () async {
+      final api = CountingApi(GgttsModelApi(Ggtts(openGgtts())));
+      final session = SharedEngineSession(api);
+      final cancellation = CancellationApi(openGgtts());
+      final stoppedToken = cancellation.create();
+      final retryToken = cancellation.create();
+      var stopped = false;
+      final baseline = <double>[];
+      final retry = <double>[];
+      final doc = <String, Object?>{
+        'load': {
+          'offline': true,
+          'cache_dir': env['GGTTS_CACHE_DIR'],
+          'threads': 2,
+          'max_frames': 120,
+        },
+      };
+      final opts = <String, Object?>{
+        'render': {'seed': 42},
+      };
+      try {
+        await session.render(
+          doc,
+          '你好。',
+          opts,
+          (p) {
+            baseline.addAll(p.samples);
+            return true;
+          },
+          cancellationToken: null,
+          stopped: () => false,
+        );
+        expect(baseline, isNotEmpty);
+        var pieces = 0;
+        await expectLater(
+          session.render(
+            doc,
+            '你好。今天天氣很好。我們一起去公園散步。',
+            opts,
+            (p) {
+              pieces++;
+              if (pieces == 1) {
+                stopped = true;
+                cancellation.signal(stoppedToken);
+              }
+              return true;
+            },
+            cancellationToken: stoppedToken,
+            stopped: () => stopped,
+          ),
+          throwsA(isA<GgttsException>().having((e) => e.code, 'code', -5)),
+        );
+        expect(pieces, 1);
+        expect(api.loads, 1);
+        expect(api.frees, 0);
+        stopped = false;
+        await session.render(
+          doc,
+          '你好。',
+          opts,
+          (p) {
+            retry.addAll(p.samples);
+            return true;
+          },
+          cancellationToken: retryToken,
+          stopped: () => stopped,
+        );
+        expect(retry, orderedEquals(baseline));
+        expect(api.loads, 1);
+        expect(api.frees, 0);
+      } finally {
+        cancellation.free(stoppedToken);
+        cancellation.free(retryToken);
+        await session.close();
       }
       expect(api.frees, 1);
     },

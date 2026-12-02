@@ -81,6 +81,20 @@ void main() {
     expect(events.single['error'], contains('cleanup failure'));
   });
 
+  test('discard failure after stop remains an error', () async {
+    final events = <Map<String, Object?>>[];
+    await runReadOutcome(
+      generate: () async => throw const _Stop(),
+      cleanup: () {},
+      finish: () => throw StateError('must not finish'),
+      discard: () async => throw StateError('discard failure'),
+      isStopped: (e) => e is _Stop,
+      send: events.add,
+    );
+    expect(events.single['error'], contains('discard failure'));
+    expect(events.single.containsKey('stopped'), isFalse);
+  });
+
   test('successful cleanup precedes ready marker and completion', () async {
     final order = <String>[];
     await runReadOutcome(

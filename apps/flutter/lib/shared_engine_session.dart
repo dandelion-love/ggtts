@@ -97,18 +97,49 @@ class SharedEngineSession {
     required FutureOr<bool> Function() stopped,
     void Function(int handle)? onReady,
     int Function(int Function())? measureLoad,
-  }) => _resident.use(
-    loadDocument,
-    (handle) {
-      onReady?.call(handle);
-      api.render(handle, text, renderDocument, onPiece, cancellationToken);
-    },
-    open: (doc) {
-      int load() => api.load(doc, (_) {}, null, withProgress: false);
-      return measureLoad == null ? load() : measureLoad(load);
-    },
-    cancelled: stopped,
-  );
+  }) {
+    var callbackFailed = false;
+    var renderEntered = false;
+    int? renderHandle;
+    final load = loadDocument['load'];
+    final device = load is Map ? load['device'] : null;
+    return _resident.use(
+      loadDocument,
+      (handle) {
+        onReady?.call(handle);
+        renderHandle = handle;
+        renderEntered = true;
+        api.render(handle, text, renderDocument, (piece) {
+          try {
+            final accepted = onPiece(piece);
+            if (!accepted) callbackFailed = true;
+            return accepted;
+          } catch (_) {
+            callbackFailed = true;
+            rethrow;
+          }
+        }, cancellationToken);
+      },
+      open: (doc) {
+        int load() => api.load(doc, (_) {}, null, withProgress: false);
+        return measureLoad == null ? load() : measureLoad(load);
+      },
+      cancelled: stopped,
+      retainOnFailure: (error) async {
+        if (!renderEntered ||
+            callbackFailed ||
+            cancellationToken == null ||
+            error is! GgttsException ||
+            error.code != -5 ||
+            (device != null && device != 'cpu') ||
+            !await stopped()) {
+          return false;
+        }
+        final caps = api.capabilities(renderHandle!);
+        return caps['family'] == 'qwen3-tts' && caps['cancellable'] == true;
+      },
+    );
+  }
 
   Future<void> invalidate() => _resident.invalidate();
   Future<void> close() => _resident.close();

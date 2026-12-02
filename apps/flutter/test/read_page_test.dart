@@ -65,11 +65,16 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final frame = find.byKey(const Key('frame_streaming'));
+        final frame = find.byKey(const Key('stream_unit'));
         await tester.ensureVisible(frame);
         await tester.tap(frame);
         await tester.pumpAndSettle();
-        expect(tester.widget<SwitchListTile>(frame).value, isTrue);
+        await tester.tap(find.text('First chunk by frame').last);
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<DropdownButtonFormField<String>>(frame).initialValue,
+          'frame',
+        );
         await tester.tap(find.byIcon(Icons.settings));
         await tester.pumpAndSettle();
         final wait = find.byKey(const Key('adaptive_buffer_ms'));
@@ -79,7 +84,10 @@ void main() {
         await tester.tap(find.text('Save settings'));
         await tester.pumpAndSettle();
         expect(prepares, 1);
-        expect(tester.widget<SwitchListTile>(frame).value, isTrue);
+        expect(
+          tester.widget<DropdownButtonFormField<String>>(frame).initialValue,
+          'frame',
+        );
         final saved = await tester.runAsync(store.load);
         expect((saved!['output'] as Map)['adaptive_buffer_ms'], 5000);
         await tester.tap(find.byIcon(Icons.settings));

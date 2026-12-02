@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
@@ -9,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
+import 'package:ggtts_app/settings_store.dart';
 
 void main() {
   testWidgets(
@@ -521,10 +523,14 @@ void main() {
   ) async {
     final harness = await Harness.start(tester, frameCapable: true);
     try {
-      final choice = find.byKey(const Key('frame_streaming'));
+      final choice = find.byKey(const Key('stream_unit'));
       await tester.ensureVisible(choice);
       await tester.tap(choice);
-      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('First chunk by frame').last);
+      await tester.pumpAndSettle();
+      await harness.waitStreamUnit('frame');
+      await harness.waitSpeakReady();
       await harness.speak();
       await harness.waitFor('worker');
       final request = harness.events.whereType<Map>().firstWhere(
@@ -554,11 +560,18 @@ void main() {
       legacySchema: true,
     );
     try {
-      final choice = find.byKey(const Key('frame_streaming'));
-      expect(tester.widget<SwitchListTile>(choice).value, isTrue);
+      final choice = find.byKey(const Key('stream_unit'));
+      expect(
+        tester.widget<DropdownButtonFormField<String>>(choice).initialValue,
+        'frame',
+      );
       await tester.ensureVisible(choice);
       await tester.tap(choice);
-      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Complete chunks').last);
+      await tester.pumpAndSettle();
+      await harness.waitStreamUnit('chunk');
+      await harness.waitSpeakReady();
       await harness.speak();
       await harness.waitFor('worker');
       final request = harness.events.whereType<Map>().firstWhere(
@@ -581,16 +594,26 @@ void main() {
     final harness = await Harness.start(tester, unsupportedSavedFrame: true);
     try {
       expect(
-        find.text('Frame streaming is unavailable for this model.'),
+        find.textContaining('streaming mode is unavailable'),
         findsOneWidget,
       );
-      final choice = find.byKey(const Key('frame_streaming'));
-      expect(tester.widget<SwitchListTile>(choice).value, isTrue);
+      final choice = find.byKey(const Key('stream_unit'));
+      expect(
+        tester.widget<DropdownButtonFormField<String>>(choice).initialValue,
+        'frame',
+      );
       await harness.speak();
-      expect(find.textContaining('Turn it off to continue'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('error'))).data,
+        contains('Choose another mode'),
+      );
       await tester.ensureVisible(choice);
       await tester.tap(choice);
-      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Complete chunks').last);
+      await tester.pumpAndSettle();
+      await harness.waitStreamUnit('chunk');
+      await harness.waitSpeakReady();
       await harness.speak();
       await harness.waitFor('worker');
       final request = harness.events.whereType<Map>().firstWhere(
@@ -599,6 +622,79 @@ void main() {
       expect((request['render'] as Map)['render']['stream_unit'], 'chunk');
       harness.worker!.send('stopped');
       await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('all-frame selection is persisted and sent as raw output', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, allFrameCapable: true);
+    try {
+      final choice = find.byKey(const Key('stream_unit'));
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All chunks by frame').last);
+      await tester.pumpAndSettle();
+      await harness.waitStreamUnit('frame_all');
+      await harness.waitSpeakReady();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect((request['render'] as Map)['render']['stream_unit'], 'frame_all');
+      expect((request['render'] as Map)['output']['stream'], 'raw');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets(
+    'unsupported saved all-frame mode refuses instead of falling back',
+    (tester) async {
+      final harness = await Harness.start(
+        tester,
+        savedAllFrame: true,
+        allFrameCapable: true,
+        allFrameSchema: false,
+      );
+      try {
+        expect(
+          find.textContaining('streaming mode is unavailable'),
+          findsOneWidget,
+        );
+        await harness.speak();
+        expect(
+          tester.widget<Text>(find.byKey(const Key('error'))).data,
+          contains('Choose another mode'),
+        );
+        expect(harness.worker, isNull);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  testWidgets('all-frame refuses levelled output before starting', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      savedAllFrame: true,
+      allFrameCapable: true,
+      levelledAllFrame: true,
+    );
+    try {
+      await harness.speak();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('error'))).data,
+        contains('requires raw output'),
+      );
+      expect(harness.worker, isNull);
     } finally {
       await harness.close();
     }
@@ -820,6 +916,10 @@ class Harness {
     bool delayInitial = false,
     bool delayManagerScan = false,
     bool frameCapable = false,
+    bool allFrameCapable = false,
+    bool savedAllFrame = false,
+    bool allFrameSchema = true,
+    bool levelledAllFrame = false,
     bool unsupportedSavedFrame = false,
     bool legacySchema = false,
     bool? adaptiveTrial,
@@ -828,6 +928,31 @@ class Harness {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
     final root = Directory.systemTemp.createTempSync('ggtts-read-test-');
+    final saved = savedAllFrame
+        ? <String, Object?>{
+            'render': {'stream_unit': 'frame_all'},
+            'output': {'stream': levelledAllFrame ? 'levelled' : 'raw'},
+          }
+        : allFrameCapable
+        ? <String, Object?>{
+            'output': {'stream': 'raw'},
+          }
+        : adaptiveWait != null
+        ? <String, Object?>{
+            'output': {'adaptive_buffer_ms': adaptiveWait},
+          }
+        : frameCapable
+        ? <String, Object?>{
+            'render': {'seed': 42},
+            'output': {'stream': 'levelled', 'stream_level_seconds': 2},
+          }
+        : unsupportedSavedFrame
+        ? <String, Object?>{
+            'render': {'stream_unit': 'frame'},
+          }
+        : <String, Object?>{};
+    final settingsFile = File('${root.path}/options.json')
+      ..writeAsStringSync(jsonEncode(saved));
     final inbox = ReceivePort();
     final events = <Object?>[];
     late Harness harness;
@@ -864,38 +989,43 @@ class Harness {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          openSettingsStore: () async => SettingsStore(settingsFile),
           adaptiveTrialOverride: adaptiveTrial,
           allowMissingAdaptiveClockForTesting:
               adaptiveTrial == true || adaptiveWait != null,
           prepare: (_) async => {
-            'schema': !legacySchema && (frameCapable || unsupportedSavedFrame)
+            'schema':
+                !legacySchema &&
+                    (frameCapable ||
+                        unsupportedSavedFrame ||
+                        allFrameCapable ||
+                        savedAllFrame)
                 ? <String, Object?>{
                     'properties': {
                       'render': {
-                        'properties': {'stream_unit': {}},
+                        'properties': {
+                          'stream_unit': {
+                            'enum': [
+                              'chunk',
+                              'frame',
+                              if (allFrameSchema) 'frame_all',
+                            ],
+                          },
+                        },
                       },
                     },
                   }
                 : <String, Object?>{},
             'capabilities': <String, Object?>{
               'cancellable': cancellable,
-              'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
+              'stream_units': allFrameCapable
+                  ? ['chunk', 'frame', 'frame_all']
+                  : frameCapable
+                  ? ['chunk', 'frame']
+                  : ['chunk'],
             },
           },
-          loadSettings: () async => adaptiveWait != null
-              ? {
-                  'output': {'adaptive_buffer_ms': adaptiveWait},
-                }
-              : frameCapable
-              ? {
-                  'render': {'seed': 42},
-                  'output': {'stream': 'levelled', 'stream_level_seconds': 2},
-                }
-              : unsupportedSavedFrame
-              ? {
-                  'render': {'stream_unit': 'frame'},
-                }
-              : {},
+          loadSettings: () async => Map<String, Object?>.from(saved),
           readDirectory: () async {
             readDirectoryCalls++;
             if (delayInitial && readDirectoryCalls == 1)
@@ -970,6 +1100,17 @@ class Harness {
       await tick();
     }
     fail('$text did not become available');
+  }
+
+  Future<void> waitStreamUnit(String expected) async {
+    for (var i = 0; i < 100; i++) {
+      final document = await tester.runAsync(
+        () => SettingsStore(File('${root.path}/options.json')).load(),
+      );
+      if ((document?['render'] as Map?)?['stream_unit'] == expected) return;
+      await tick();
+    }
+    fail('Streaming mode was not saved');
   }
 
   Future<void> waitSpeakReady() async {

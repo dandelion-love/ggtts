@@ -951,7 +951,8 @@ class _ReadPageState extends State<ReadPage> {
   String _status = 'Prepare the model to get started.';
   String? _error;
   String? _speaker;
-  bool? _frameChoice;
+  String? _streamChoice;
+  bool _savingStreamChoice = false;
   Map<String, Object?>? _schema;
   Map<String, Object?>? _caps;
   Map<String, Object?> _settings = {};
@@ -1326,7 +1327,7 @@ class _ReadPageState extends State<ReadPage> {
         _caps = caps;
         _schema = schema;
         _settings = settings;
-        _frameChoice = null;
+        _streamChoice = null;
         final savedLoad = settings['load'];
         final savedSpeaker = savedLoad is Map ? savedLoad['speaker'] : null;
         _speaker = savedSpeaker is String && savedSpeaker.isNotEmpty
@@ -1554,16 +1555,49 @@ class _ReadPageState extends State<ReadPage> {
       );
   }
 
-  bool get _frameSelected =>
-      _frameChoice ??
-      ((_settings['render'] is Map) &&
-          (_settings['render'] as Map)['stream_unit'] == 'frame');
+  String get _streamSelected {
+    final render = _settings['render'];
+    final value = render is Map ? render['stream_unit'] : null;
+    return _streamChoice ?? (value is String ? value : 'chunk');
+  }
+
+  Future<void> _chooseStreamUnit(String unit) async {
+    setState(() => _savingStreamChoice = true);
+    try {
+      final store = await widget.openSettingsStore();
+      final saved = await store.load();
+      final render = Map<String, Object?>.from((saved['render'] as Map?) ?? {});
+      render['stream_unit'] = unit;
+      saved['render'] = render;
+      await store.save(saved);
+      if (!mounted) return;
+      setState(() {
+        _settings = saved;
+        _streamChoice = unit;
+        _error = null;
+      });
+    } catch (error) {
+      if (mounted)
+        setState(() => _error = 'Could not save streaming choice: $error');
+    } finally {
+      if (mounted) setState(() => _savingStreamChoice = false);
+    }
+  }
 
   Future<void> _speak() async {
     _epubGeneration++;
-    if (_frameSelected && !supportsFrameStreaming(_schema, _caps)) {
+    if ((_streamSelected == 'frame' &&
+            !supportsFrameStreaming(_schema, _caps)) ||
+        (_streamSelected == 'frame_all' &&
+            !supportsAllFrameStreaming(_schema, _caps))) {
       setState(
-        () => _error = 'Frame streaming is unavailable for this model. Turn it off to continue.',
+        () => _error = 'Selected streaming mode is unavailable for this model. Choose another mode to continue.',
+      );
+      return;
+    }
+    if (_streamSelected == 'frame_all' && !supportsAllFrameOutput(_settings)) {
+      setState(
+        () => _error = 'All-chunk frame streaming requires raw output. Change output settings to continue.',
       );
       return;
     }
@@ -1625,7 +1659,7 @@ class _ReadPageState extends State<ReadPage> {
       final render = renderOptions(
         saved: _settings,
         steering: steering,
-        frameStreaming: _frameChoice,
+        streamUnit: _streamChoice,
         supportsStreamUnit:
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
@@ -2369,7 +2403,7 @@ class _ReadPageState extends State<ReadPage> {
           ),
           IconButton(
             tooltip: 'Settings',
-            onPressed: _busy ? null : _openSettings,
+            onPressed: _busy || _savingStreamChoice ? null : _openSettings,
             icon: const Icon(Icons.settings),
           ),
         ],
@@ -2400,7 +2434,9 @@ class _ReadPageState extends State<ReadPage> {
                 children: [
                   if (_missingCachedModel)
                     OutlinedButton(
-                      onPressed: _busy ? null : _openSettings,
+                      onPressed: _busy || _savingStreamChoice
+                          ? null
+                          : _openSettings,
                       child: const Text('Use existing model files'),
                     ),
                   if (_missingCachedModel)
@@ -2517,26 +2553,55 @@ class _ReadPageState extends State<ReadPage> {
                   helperText: 'Optional; local file or cached URL',
                 ),
               ),
-              SwitchListTile(
-                key: const Key('frame_streaming'),
-                title: const Text('Stream the first chunk by frame'),
-                subtitle: const Text(
-                  'Only the first chunk streams by frame. It is not trimmed or redrawn, and its audio identity is unmeasured. Levelled output can delay first audio.',
+              DropdownButtonFormField<String>(
+                key: const Key('stream_unit'),
+                initialValue: _streamSelected,
+                decoration: const InputDecoration(
+                  labelText: 'Audio streaming mode',
                 ),
-                value: _frameSelected,
-                onChanged:
-                    !_busy &&
-                        _caps != null &&
-                        (supportsFrameStreaming(_schema, _caps) ||
-                            _frameSelected)
-                    ? (value) => setState(() {
-                        _frameChoice = value;
-                        _error = null;
-                      })
+                items: [
+                  const DropdownMenuItem(
+                    value: 'chunk',
+                    child: Text('Complete chunks'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'frame',
+                    enabled: supportsFrameStreaming(_schema, _caps),
+                    child: const Text('First chunk by frame'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'frame_all',
+                    enabled: supportsAllFrameStreaming(_schema, _caps),
+                    child: const Text('All chunks by frame'),
+                  ),
+                  if (!const [
+                    'chunk',
+                    'frame',
+                    'frame_all',
+                  ].contains(_streamSelected))
+                    DropdownMenuItem(
+                      value: _streamSelected,
+                      enabled: false,
+                      child: Text('Unavailable: $_streamSelected'),
+                    ),
+                ],
+                onChanged: !_busy && !_savingStreamChoice && _caps != null
+                    ? (value) {
+                        if (value != null) _chooseStreamUnit(value);
+                      }
                     : null,
               ),
-              if (_caps != null && !supportsFrameStreaming(_schema, _caps))
-                const Text('Frame streaming is unavailable for this model.'),
+              const Text(
+                'Frame audio is provisional until its chunk completes; streamed chunks are not trimmed or redrawn. All-chunk streaming requires raw output and may sound different.',
+              ),
+              if (_caps != null &&
+                  ((_streamSelected == 'frame' &&
+                          !supportsFrameStreaming(_schema, _caps)) ||
+                      (_streamSelected == 'frame_all' &&
+                          !supportsAllFrameStreaming(_schema, _caps))))
+                const Text(
+                  'Selected streaming mode is unavailable for this model. Choose another mode to continue.',
+                ),
               const SizedBox(height: 16),
               Wrap(
                 spacing: 8,
@@ -2545,7 +2610,10 @@ class _ReadPageState extends State<ReadPage> {
                 children: [
                   FilledButton(
                     onPressed:
-                        !_busy && _caps != null && _text.text.trim().isNotEmpty
+                        !_busy &&
+                            !_savingStreamChoice &&
+                            _caps != null &&
+                            _text.text.trim().isNotEmpty
                         ? _speak
                         : null,
                     child: const Text('Speak'),

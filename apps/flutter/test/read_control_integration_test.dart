@@ -12,6 +12,13 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/settings_store.dart';
 
+class RejectingChoiceStore extends SettingsStore {
+  RejectingChoiceStore(super.file);
+  @override
+  Future<void> save(Map<String, Object?> document) async =>
+      throw StateError('planted save failure');
+}
+
 void main() {
   testWidgets(
     'adaptive direct handoff is fenced and precedes delayed renderer relay',
@@ -561,10 +568,7 @@ void main() {
     );
     try {
       final choice = find.byKey(const Key('stream_unit'));
-      expect(
-        tester.widget<DropdownButtonFormField<String>>(choice).initialValue,
-        'frame',
-      );
+      expect(tester.widget<DropdownButton<String>>(choice).value, 'frame');
       await tester.ensureVisible(choice);
       await tester.tap(choice);
       await tester.pumpAndSettle();
@@ -598,10 +602,7 @@ void main() {
         findsOneWidget,
       );
       final choice = find.byKey(const Key('stream_unit'));
-      expect(
-        tester.widget<DropdownButtonFormField<String>>(choice).initialValue,
-        'frame',
-      );
+      expect(tester.widget<DropdownButton<String>>(choice).value, 'frame');
       await harness.speak();
       expect(
         tester.widget<Text>(find.byKey(const Key('error'))).data,
@@ -695,6 +696,52 @@ void main() {
         contains('requires raw output'),
       );
       expect(harness.worker, isNull);
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('failed streaming save preserves actual render mode', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      frameCapable: true,
+      failChoiceSave: true,
+    );
+    try {
+      final choice = find.byKey(const Key('stream_unit'));
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('First chunk by frame').last);
+      await tester.pumpAndSettle();
+      for (
+        var i = 0;
+        i < 100 &&
+            find
+                .textContaining('Could not save streaming choice')
+                .evaluate()
+                .isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(tester.widget<DropdownButton<String>>(choice).value, 'chunk');
+      expect(
+        find.textContaining('Could not save streaming choice'),
+        findsOneWidget,
+      );
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(
+        (request['render'] as Map)['render'],
+        isNot(contains('stream_unit')),
+      );
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
     } finally {
       await harness.close();
     }
@@ -920,6 +967,7 @@ class Harness {
     bool savedAllFrame = false,
     bool allFrameSchema = true,
     bool levelledAllFrame = false,
+    bool failChoiceSave = false,
     bool unsupportedSavedFrame = false,
     bool legacySchema = false,
     bool? adaptiveTrial,
@@ -989,7 +1037,9 @@ class Harness {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
-          openSettingsStore: () async => SettingsStore(settingsFile),
+          openSettingsStore: () async => failChoiceSave
+              ? RejectingChoiceStore(settingsFile)
+              : SettingsStore(settingsFile),
           adaptiveTrialOverride: adaptiveTrial,
           allowMissingAdaptiveClockForTesting:
               adaptiveTrial == true || adaptiveWait != null,

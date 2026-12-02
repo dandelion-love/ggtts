@@ -2553,12 +2553,11 @@ class _ReadPageState extends State<ReadPage> {
                   helperText: 'Optional; local file or cached URL',
                 ),
               ),
-              DropdownButtonFormField<String>(
+              const Text('Audio streaming mode'),
+              DropdownButton<String>(
                 key: const Key('stream_unit'),
-                initialValue: _streamSelected,
-                decoration: const InputDecoration(
-                  labelText: 'Audio streaming mode',
-                ),
+                value: _streamSelected,
+                isExpanded: true,
                 items: [
                   const DropdownMenuItem(
                     value: 'chunk',

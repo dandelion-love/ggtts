@@ -10,10 +10,12 @@ import 'package:ggtts_app/main.dart';
 class MemoryAdaptiveSettings extends SettingsStore {
   MemoryAdaptiveSettings() : super(File('unused'));
   Map<String, Object?> value = {};
+  bool failSave = false;
   @override
   Future<Map<String, Object?>> load() async => Map.of(value);
   @override
   Future<void> save(Map<String, Object?> document) async {
+    if (failSave) throw StateError('planted save failure');
     value = Map.of(document);
   }
 }
@@ -71,10 +73,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('First chunk by frame').last);
         await tester.pumpAndSettle();
-        expect(
-          tester.widget<DropdownButtonFormField<String>>(frame).initialValue,
-          'frame',
-        );
+        expect(tester.widget<DropdownButton<String>>(frame).value, 'frame');
         await tester.tap(find.byIcon(Icons.settings));
         await tester.pumpAndSettle();
         final wait = find.byKey(const Key('adaptive_buffer_ms'));
@@ -84,10 +83,7 @@ void main() {
         await tester.tap(find.text('Save settings'));
         await tester.pumpAndSettle();
         expect(prepares, 1);
-        expect(
-          tester.widget<DropdownButtonFormField<String>>(frame).initialValue,
-          'frame',
-        );
+        expect(tester.widget<DropdownButton<String>>(frame).value, 'frame');
         final saved = await tester.runAsync(store.load);
         expect((saved!['output'] as Map)['adaptive_buffer_ms'], 5000);
         await tester.tap(find.byIcon(Icons.settings));
@@ -106,6 +102,44 @@ void main() {
       } finally {}
     },
   );
+  testWidgets('failed stream choice save keeps displayed and stored mode', (
+    tester,
+  ) async {
+    final store = MemoryAdaptiveSettings()..failSave = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadPage(
+          loadSettings: store.load,
+          openSettingsStore: () async => store,
+          prepare: (_) async => {
+            'schema': {
+              'properties': {
+                'render': {
+                  'properties': {'stream_unit': {}},
+                },
+              },
+            },
+            'capabilities': {
+              'stream_units': ['chunk', 'frame'],
+            },
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final choice = find.byKey(const Key('stream_unit'));
+    await tester.ensureVisible(choice);
+    await tester.tap(choice);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('First chunk by frame').last);
+    await tester.pumpAndSettle();
+    expect(tester.widget<DropdownButton<String>>(choice).value, 'chunk');
+    expect(
+      find.textContaining('Could not save streaming choice'),
+      findsOneWidget,
+    );
+    expect(store.value, isEmpty);
+  });
   testWidgets('offline preparation uses selected paths and can read', (
     tester,
   ) async {
@@ -322,9 +356,7 @@ void main() {
       );
       expect(
         tester
-            .widget<DropdownButtonFormField<String>>(
-              find.byKey(const Key('voice')),
-            )
+            .widget<DropdownButton<String>>(find.byKey(const Key('voice')))
             .onChanged,
         isNotNull,
       );

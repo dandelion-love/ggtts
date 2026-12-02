@@ -358,12 +358,37 @@ pub type Sink<'a> = &'a mut dyn FnMut(StreamPiece<'_>) -> Result<(), String>;
 /// Receives a kept draw and its delivered samples; an error stops the render.
 pub type EvidenceSink<'a> = &'a mut dyn FnMut(StreamEvidencePiece<'_>) -> Result<(), String>;
 
+/// A raw streaming event. Frame PCM is provisional until the matching completion;
+/// completion does not mean playback, or that the entire render will succeed.
+pub enum BoundaryStreamEvent<'a> {
+    Pcm {
+        chunk: usize,
+        text: &'a str,
+        start: usize,
+        samples: &'a [f32],
+        sample_rate: u32,
+        provisional: bool,
+    },
+    ChunkComplete {
+        chunk: usize,
+        text: &'a str,
+        end: usize,
+        sentence_end: bool,
+        paragraph_end: bool,
+        end_of_input: bool,
+    },
+}
+
+pub type BoundarySink<'a> = &'a mut dyn FnMut(BoundaryStreamEvent<'_>) -> Result<(), String>;
+
 /// Where a read goes besides the returned [`Read`].
 pub enum Output<'a> {
     /// Only the returned read.
     Whole,
     /// Each piece to `sink` as soon as its chunk is kept (and, levelled, as soon as the hold allows).
     Stream { sink: Sink<'a>, level: StreamMode },
+    /// Raw PCM with ordered planned boundaries.
+    StreamBoundaries { sink: BoundarySink<'a> },
     /// Stream with kept draw identity, rejecting aborts and mixed or zero rates.
     StreamEvidence { sink: EvidenceSink<'a>, level: StreamMode },
 }
@@ -1071,6 +1096,9 @@ pub fn render_plan_with(
         Output::Whole => None,
         Output::Stream { sink, level } => Some(Streamer::new(StreamSink::Plain(sink), level, &profile)),
         Output::StreamEvidence { sink, level } => Some(Streamer::new(StreamSink::Evidence(sink), level, &profile)),
+        Output::StreamBoundaries { sink } => {
+            Some(Streamer::new(StreamSink::Boundaries(sink), StreamMode::Raw, &profile))
+        }
     });
     check_layer_hooks(engine, obs)?;
     let n = chunks.len();
@@ -1081,7 +1109,16 @@ pub fn render_plan_with(
     // The first chunk's pieces, when it streams by frame: handed to the output as they are decoded, at their place
     // in the read (it starts at 0). Its gap follows when the chunk is kept.
     let streamed = std::cell::Cell::new(0usize);
+    let frame_rate = std::cell::Cell::new(0u32);
     let mut frame_sink = |piece: &[f32], rate: u32| -> Result<(), RenderError> {
+        if stream.borrow().as_ref().is_some_and(|s| s.evidence()) {
+            if rate == 0 || (frame_rate.get() != 0 && frame_rate.get() != rate) {
+                return Err(RenderError::Engine(EngineError(
+                    "boundary stream requires one nonzero sample rate".into(),
+                )));
+            }
+            frame_rate.set(rate);
+        }
         let start = streamed.get();
         streamed.set(start + piece.len());
         let mut stream = stream.borrow_mut();
@@ -1095,6 +1132,7 @@ pub fn render_plan_with(
                 stop: Stop::Eos,
                 start,
                 speech_end: start + piece.len(),
+                provisional: true,
             },
             piece,
             rate,
@@ -1128,7 +1166,10 @@ pub fn render_plan_with(
         let (first, last) = (kept.first().judgement, *kept.kept());
         let mut stream = stream.borrow_mut();
         if stream.as_ref().is_some_and(|s| s.evidence()) {
-            if kept.sample_rate != sample_rate || sample_rate == 0 {
+            if kept.sample_rate != sample_rate
+                || sample_rate == 0
+                || (i == 0 && frame_rate.get() != 0 && frame_rate.get() != sample_rate)
+            {
                 return Err(RenderError::Engine(EngineError(
                     "stream evidence requires one nonzero sample rate".into(),
                 )));
@@ -1162,9 +1203,24 @@ pub fn render_plan_with(
                     stop: last.stop,
                     start: from,
                     speech_end: span.1,
+                    provisional: false,
                 },
                 &samples[from..],
                 sample_rate,
+            )?;
+        }
+        if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err(RenderError::Stopped);
+        }
+        if let Some(s) = stream.as_mut() {
+            let boundary = c.boundary(&profile);
+            s.complete(
+                i,
+                &c.text,
+                samples.len(),
+                boundary.sentence_end,
+                boundary.paragraph_end,
+                i + 1 == n,
             )?;
         }
         if tracing {
@@ -1231,6 +1287,7 @@ pub fn render_plan_with(
 enum StreamSink<'a> {
     Plain(Sink<'a>),
     Evidence(EvidenceSink<'a>),
+    Boundaries(BoundarySink<'a>),
 }
 struct PieceIdentity {
     chunk: usize,
@@ -1240,6 +1297,7 @@ struct PieceIdentity {
     stop: Stop,
     start: usize,
     speech_end: usize,
+    provisional: bool,
 }
 struct Streamer<'a> {
     sink: StreamSink<'a>,
@@ -1263,7 +1321,7 @@ impl<'a> Streamer<'a> {
         }
     }
     fn evidence(&self) -> bool {
-        matches!(self.sink, StreamSink::Evidence(_))
+        matches!(self.sink, StreamSink::Evidence(_) | StreamSink::Boundaries(_))
     }
     fn deliver(&mut self, id: &PieceIdentity, samples: &[f32], sample_rate: u32) -> Result<(), RenderError> {
         match &mut self.sink {
@@ -1272,6 +1330,14 @@ impl<'a> Streamer<'a> {
                 start: id.start,
                 samples,
                 sample_rate,
+            }),
+            StreamSink::Boundaries(sink) => sink(BoundaryStreamEvent::Pcm {
+                chunk: id.chunk,
+                text: &id.text,
+                start: id.start,
+                samples,
+                sample_rate,
+                provisional: id.provisional,
             }),
             StreamSink::Evidence(sink) => sink(StreamEvidencePiece {
                 chunk: id.chunk,
@@ -1286,6 +1352,28 @@ impl<'a> Streamer<'a> {
             }),
         }
         .map_err(RenderError::Sink)
+    }
+    fn complete(
+        &mut self,
+        chunk: usize,
+        text: &str,
+        end: usize,
+        sentence_end: bool,
+        paragraph_end: bool,
+        end_of_input: bool,
+    ) -> Result<(), RenderError> {
+        if let StreamSink::Boundaries(sink) = &mut self.sink {
+            sink(BoundaryStreamEvent::ChunkComplete {
+                chunk,
+                text,
+                end,
+                sentence_end,
+                paragraph_end,
+                end_of_input,
+            })
+            .map_err(RenderError::Sink)?;
+        }
+        Ok(())
     }
     fn push(&mut self, id: PieceIdentity, samples: &[f32], sample_rate: u32) -> Result<(), RenderError> {
         let Some(lv) = self.leveller.as_mut() else {

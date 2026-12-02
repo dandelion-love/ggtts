@@ -363,3 +363,65 @@ fn a_stream_that_carries_evidence_refuses_frame() {
     }
     assert!(log.borrow().is_empty(), "nothing was generated");
 }
+
+#[test]
+fn boundary_events_keep_frame_pcm_before_completion_and_in_order() {
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let chunks = plan();
+    let seeds = StorySeeds {
+        story_id: "frames",
+        salt: "",
+    };
+    let mut events_seen = Vec::new();
+    let mut samples = Vec::new();
+    let mut sink = |event: BoundaryStreamEvent<'_>| {
+        match event {
+            BoundaryStreamEvent::Pcm {
+                chunk,
+                text,
+                start,
+                samples: pcm,
+                provisional,
+                ..
+            } => {
+                assert_eq!(start, samples.len());
+                assert_eq!(text, chunks[chunk].text);
+                samples.extend_from_slice(pcm);
+                events_seen.push((chunk, false, provisional, false));
+            }
+            BoundaryStreamEvent::ChunkComplete {
+                chunk,
+                sentence_end,
+                paragraph_end,
+                end_of_input,
+                ..
+            } => {
+                assert!(sentence_end);
+                assert_eq!(paragraph_end, chunk == 2);
+                events_seen.push((chunk, true, false, end_of_input));
+            }
+        }
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let read = render_plan(
+        &mut engine,
+        &chunks,
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame"),
+        &mut obs,
+        Output::StreamBoundaries { sink: &mut sink },
+    )
+    .unwrap();
+    assert_eq!(samples, read.samples);
+    let first_complete = events_seen.iter().position(|e| e.0 == 0 && e.1).unwrap();
+    assert!(events_seen[..first_complete].iter().filter(|e| e.0 == 0 && e.2).count() > 1);
+    assert!(events_seen[first_complete + 1..].iter().all(|e| e.0 != 0));
+    assert_eq!(events_seen.iter().filter(|e| e.1).count(), 3);
+    assert!(events_seen.last().unwrap().3);
+}

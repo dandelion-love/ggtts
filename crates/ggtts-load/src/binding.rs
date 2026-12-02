@@ -606,7 +606,7 @@ pub fn render_document(
     options: &Options,
     on_piece: Option<PieceSink<'_>>,
 ) -> Result<(Vec<f32>, u32), Fail> {
-    render_document_inner(engine, text, options, on_piece, None, None)
+    render_document_inner(engine, text, options, on_piece, None, None, None)
 }
 
 /// A streaming document render with an explicit one-shot cancellation signal.
@@ -617,7 +617,7 @@ pub fn render_document_cancellable(
     on_piece: PieceSink<'_>,
     signal: &ggtts_core::cancel::CancelSignal,
 ) -> Result<(Vec<f32>, u32), Fail> {
-    render_document_inner(engine, text, options, Some(on_piece), None, Some(signal))
+    render_document_inner(engine, text, options, Some(on_piece), None, None, Some(signal))
 }
 
 /// Render using the evidence stream; evidence is provisional until this call succeeds.
@@ -627,7 +627,24 @@ pub fn render_document_evidence(
     options: &Options,
     sink: EvidenceSink<'_>,
 ) -> Result<(Vec<f32>, u32), Fail> {
-    render_document_inner(engine, text, options, None, Some(sink), None)
+    render_document_inner(engine, text, options, None, Some(sink), None, None)
+}
+
+/// Raw PCM and planned chunk boundaries, with the same one-shot cancellation signal.
+pub fn render_document_boundaries_cancellable(
+    engine: &mut dyn Engine,
+    text: &str,
+    options: &Options,
+    sink: &mut dyn FnMut(ggtts_core::pipeline::BoundaryStreamEvent<'_>) -> bool,
+    signal: &ggtts_core::cancel::CancelSignal,
+) -> Result<(Vec<f32>, u32), Fail> {
+    if stream_mode(options) != StreamMode::Raw {
+        return Err(key_err(
+            "output.stream",
+            "output.stream: boundary events require raw streaming",
+        ));
+    }
+    render_document_inner(engine, text, options, None, None, Some(sink), Some(signal))
 }
 
 fn render_document_inner(
@@ -636,6 +653,7 @@ fn render_document_inner(
     options: &Options,
     on_piece: Option<PieceSink<'_>>,
     evidence: Option<EvidenceSink<'_>>,
+    boundaries: Option<&mut dyn FnMut(ggtts_core::pipeline::BoundaryStreamEvent<'_>) -> bool>,
     cancel: Option<&ggtts_core::cancel::CancelSignal>,
 ) -> Result<(Vec<f32>, u32), Fail> {
     let exact_seed = options.render.seed;
@@ -690,8 +708,8 @@ fn render_document_inner(
         Some(g) => g,
         None => &story,
     };
-    let read = match (on_piece, evidence) {
-        (None, Some(f)) => {
+    let read = match (on_piece, evidence, boundaries) {
+        (None, Some(f), None) => {
             let mut sink = |p: ggtts_core::pipeline::StreamEvidencePiece<'_>| {
                 if f(p) {
                     Ok(())
@@ -705,7 +723,7 @@ fn render_document_inner(
             };
             render_plan(engine, &chunks, seeds, &mut DurationJudge, &opts, &mut obs, output)
         }
-        (None, None) => render_plan(
+        (None, None, None) => render_plan(
             engine,
             &chunks,
             seeds,
@@ -714,7 +732,7 @@ fn render_document_inner(
             &mut obs,
             Output::Whole,
         ),
-        (Some(f), None) => {
+        (Some(f), None, None) => {
             let mut sink = |p: StreamPiece<'_>| {
                 if cancel.is_some_and(|signal| signal.is_cancelled()) {
                     return Err(STOPPED.to_string());
@@ -731,7 +749,25 @@ fn render_document_inner(
             };
             render_plan(engine, &chunks, seeds, &mut DurationJudge, &opts, &mut obs, output)
         }
-        (Some(_), Some(_)) => unreachable!("only one stream sink"),
+        (None, None, Some(f)) => {
+            let mut sink = |event: ggtts_core::pipeline::BoundaryStreamEvent<'_>| {
+                if cancel.is_some_and(|signal| signal.is_cancelled()) || !f(event) {
+                    Err(STOPPED.to_string())
+                } else {
+                    Ok(())
+                }
+            };
+            render_plan(
+                engine,
+                &chunks,
+                seeds,
+                &mut DurationJudge,
+                &opts,
+                &mut obs,
+                Output::StreamBoundaries { sink: &mut sink },
+            )
+        }
+        _ => unreachable!("only one stream sink"),
     }
     .map_err(render_error)?;
     if cancel.is_some_and(|signal| signal.is_cancelled()) {

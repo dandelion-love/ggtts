@@ -153,3 +153,27 @@ fn a_ceiling_below_one_is_refused_by_name() {
         .to_string();
     assert!(e.contains("chunk_ceiling") || e.contains("--chunk-ceiling"), "{e}");
 }
+
+#[test]
+fn planned_boundary_distinguishes_sentence_paragraph_and_ambiguous_cuts() {
+    let p = split();
+    let paragraphs = vec!["甲乙丙丁戊己庚辛。短句！".to_string(), "無標點".to_string()];
+    let chunks = plan(&p, &paragraphs, 4).unwrap();
+    let flags: Vec<_> = chunks.iter().map(|c| c.boundary(&p)).collect();
+    assert_eq!(
+        flags
+            .iter()
+            .map(|b| (b.sentence_end, b.paragraph_end))
+            .collect::<Vec<_>>(),
+        vec![(false, false), (true, false), (true, true), (false, true)]
+    );
+    assert!(!ends_sentence(&p, "."));
+}
+
+#[test]
+fn exact_seed_plan_does_not_claim_a_sentence_boundary() {
+    let chunks = ggtts_core::pipeline::exact::chunks("句子。").unwrap();
+    let boundary = chunks[0].boundary(&PROFILE);
+    assert!(!boundary.sentence_end);
+    assert!(boundary.paragraph_end);
+}

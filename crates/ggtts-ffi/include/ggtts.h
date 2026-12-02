@@ -16,7 +16,8 @@
  *   5  ggtts_options_schema, ggtts_capabilities and ggtts_string_free, ggtts_last_error_key
  *   6  one-shot cancellation tokens and ggtts_render_opts_cancellable
  *   7  ggtts_load_opts_with_progress
- *   8  ggtts_load_opts_cancellable */
+ *   8  ggtts_load_opts_cancellable
+ *   9  ggtts_render_opts_boundaries_cancellable */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -27,7 +28,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 8
+#define GGTTS_ABI_VERSION 9
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -134,6 +135,28 @@ int32_t ggtts_cancel_signal(uint64_t token);
 int32_t ggtts_cancel_free(uint64_t token);
 int32_t ggtts_render_opts_cancellable(uint64_t handle, const char *text,
     const char *options_json, uint64_t token, ggtts_piece_fn on_piece, void *user);
+/* Version 9: ordered raw PCM and planned chunk completion. The text is UTF-8,
+ * not NUL-terminated; all pointers are borrowed only for the callback. PCM start
+ * is a sample offset, not bytes; on completion it is the end of all preceding
+ * PCM including gaps. First-chunk frame PCM is provisional:
+ * it is delivered before judgment; all output is provisional until success.
+ * Completion flags identify profile-recognized sentence, paragraph and input
+ * ends independently. A missing sentence flag means no boundary was recognized
+ * by this plan; it is not proof of a forced cut or absence of a sentence.
+ * Exact-seed one-chunk plans do not classify sentence punctuation.
+ * Levelled streams are refused; callback return nonzero stops. */
+typedef struct ggtts_boundary_event {
+    uint32_t kind, flags; /* kind: PCM=0, complete=1; flags: provisional=1, sentence=2, paragraph=4, input=8 */
+    size_t chunk;
+    const uint8_t *text;
+    size_t text_len, start;
+    const float *samples;
+    size_t len;
+    uint32_t rate;
+} ggtts_boundary_event;
+typedef int32_t (*ggtts_boundary_fn)(void *user, const ggtts_boundary_event *event);
+int32_t ggtts_render_opts_boundaries_cancellable(uint64_t handle, const char *text,
+    const char *options_json, uint64_t token, ggtts_boundary_fn callback, void *user);
 void ggtts_pcm_free(float *pcm, size_t len);
 int32_t ggtts_free(uint64_t handle);
 const char *ggtts_last_error(void);

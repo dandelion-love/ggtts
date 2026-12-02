@@ -1233,6 +1233,11 @@ pub fn render_plan_with(
                     "stream evidence requires one nonzero sample rate".into(),
                 )));
             }
+            // An empty first frame draw establishes a sample rate without invoking frame_sink.
+            // Remember it before the next chunk can deliver PCM at a different rate.
+            if opts.all_frame_streams() && frame_rate.get() == 0 {
+                frame_rate.set(sample_rate);
+            }
             if last.stop == Stop::Abort {
                 return Err(RenderError::Engine(EngineError(
                     "aborted draw cannot provide complete stream evidence".into(),

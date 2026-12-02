@@ -5,7 +5,7 @@ index 1a7a73d..debd90d 100644
 @@ -713,6 +713,93 @@ impl Decoder {
          }
      }
- 
+@@BLANK_CONTEXT@@
 +    #[cfg(feature = "plant")]
 +    pub fn decode_stage_probe(&mut self, codes: &[i32]) -> Result<(Pcm, Vec<StageCapture>), EngineError> {
 +        if self.cpu.device != crate::cpu::Device::Cpu {
@@ -112,7 +112,7 @@ index 1a7a73d..debd90d 100644
              if !g::ggml_backend_sched_alloc_graph(sched, gf) {
                  g::ggml_free(ctx);
 @@ -845,13 +938,33 @@ impl Decoder {
- 
+@@BLANK_CONTEXT@@
      /// `build_graph_impl` (`decoder_graph.cpp:82-283`).
      unsafe fn build(&self, ctx: Ctx, n: i32) -> (*mut g::ggml_cgraph, [T; 16], T, T, T) {
 -        self.build_with(ctx, n, &mut Seams::batch())
@@ -124,7 +124,7 @@ index 1a7a73d..debd90d 100644
 +            None,
 +        )
      }
- 
+@@BLANK_CONTEXT@@
      /// [`build`](Self::build), with every causal seam going through `s`: in batch mode the graph is `build`'s, op for
      /// op; in stream mode each left pad, transposed-conv overlap and key/value window is carried in from the previous
      /// block and out to the next ([`Seams`]).
@@ -218,7 +218,7 @@ index 1a7a73d..debd90d 100644
 @@ -1106,6 +1243,167 @@ unsafe fn trans_conv(ctx: Ctx, w_perm: T, b: T, x: T, stride: i32, kernel: i32,
      y
  }
- 
+@@BLANK_CONTEXT@@
 +/// Plant-only snapshot of one CPU decoder graph node; time coordinate zero is codec frame zero.
 +#[cfg(feature = "plant")]
 +#[derive(Debug)]
@@ -390,7 +390,7 @@ index bdb3246..5e978ef 100644
 @@ -42,6 +42,35 @@ fn report(label: &str, reference: &[f32], actual: &[f32], samples_per_frame: usi
      first.is_some()
  }
- 
+@@BLANK_CONTEXT@@
 +fn check_required_codes_hash(required: Option<&str>, actual: &str) -> Result<(), &'static str> {
 +    if let Some(value) = required {
 +        if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) || value != actual {

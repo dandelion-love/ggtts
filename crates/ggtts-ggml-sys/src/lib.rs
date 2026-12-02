@@ -163,9 +163,12 @@ pub unsafe fn cpu_repack_buffer_type() -> ggml_backend_buffer_type_t {
         return std::ptr::null_mut();
     }
     let f: unsafe extern "C" fn(ggml_backend_dev_t) -> *mut ggml_backend_buffer_type_t = std::mem::transmute(f);
+    // `GGTTS_CPU_EXTRA_BUFT` names another of ggml's extra CPU buffer types instead (`CPU_KLEIDIAI` on a KleidiAI
+    // build), to measure its kernels (#722). Unset is `CPU_REPACK`.
+    let want = std::env::var("GGTTS_CPU_EXTRA_BUFT").unwrap_or_else(|_| "CPU_REPACK".into());
     let mut p = f(dev);
     while !p.is_null() && !(*p).is_null() {
-        if std::ffi::CStr::from_ptr(ggml_backend_buft_name(*p)).to_bytes() == b"CPU_REPACK" {
+        if std::ffi::CStr::from_ptr(ggml_backend_buft_name(*p)).to_bytes() == want.as_bytes() {
             return *p;
         }
         p = p.add(1);

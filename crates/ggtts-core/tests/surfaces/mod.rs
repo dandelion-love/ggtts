@@ -262,6 +262,11 @@ pub fn c_names() -> Vec<String> {
     out.extend(names(between(&h, "int32_t ggtts_cancel_signal(", ");")));
     out.extend(names(between(&h, "int32_t ggtts_cancel_free(", ");")));
     out.extend(names(between(&h, "int32_t ggtts_render_opts_cancellable(", ");")));
+    out.extend(names(between(
+        &h,
+        "int32_t ggtts_render_opts_boundaries_cancellable(",
+        ");",
+    )));
     out.extend(names(between(&h, "int32_t ggtts_render_stream_evidence(", ");")));
     out.extend(names(between(&h, "int32_t ggtts_render_document_evidence(", ");")));
     out.extend(names(between(&h, "int32_t ggtts_capabilities(", ");")));

@@ -18,6 +18,7 @@ c ggtts_cancel_new: out
 c ggtts_cancel_signal: token
 c ggtts_cancel_free: token
 c ggtts_render_opts_cancellable: handle, text, options_json, token, on_piece, user
+c ggtts_render_opts_boundaries_cancellable: handle, text, options_json, token, callback, user
 c ggtts_pcm_free: pcm, len
 c ggtts_free: handle
 c ggtts_last_error:

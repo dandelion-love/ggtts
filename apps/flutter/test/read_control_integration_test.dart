@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -10,6 +11,197 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
+  testWidgets(
+    'adaptive direct handoff is fenced and precedes delayed renderer relay',
+    (tester) async {
+      final harness = await Harness.start(tester, adaptiveTrial: true);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('direct-future');
+        harness.worker!.send('direct-old');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          find.textContaining('First audio handed to output'),
+          findsNothing,
+        );
+        harness.worker!.send('direct-handoff');
+        for (
+          var i = 0;
+          i < 30 &&
+              find
+                  .textContaining('First audio handed to output')
+                  .evaluate()
+                  .isEmpty;
+          i++
+        ) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await harness.tick();
+        }
+        final found = find.textContaining('First audio handed to output');
+        expect(found, findsOneWidget);
+        final value = tester.widget<Text>(found).data;
+        harness.worker!.send('delayed-relay');
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(tester.widget<Text>(found).data, value);
+        harness.worker!.send('adaptive-safe-failure');
+        await harness.waitSpeakReady();
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+  testWidgets('expected monitor shutdown before ID does not signal Stop', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, adaptiveTrial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('adaptive-monitor-stopping');
+      await harness.waitFor('monitor-stopping-ack');
+      harness.worker!.send('adaptive-monitor-exit');
+      harness.worker!.send('adaptive-safe-failure');
+      await harness.waitText('Read failed.');
+      await harness.waitFor('close');
+      expect(harness.events.where((e) => e == 'stop'), isEmpty);
+      expect(ResidentWorkerClient.requiresRestart, isFalse);
+    } finally {
+      await harness.close();
+      ResidentWorkerClient.resetFenceForTesting();
+    }
+  });
+  testWidgets(
+    'unexpected adaptive monitor exit signals Stop and remains a read error',
+    (tester) async {
+      final harness = await Harness.start(tester, adaptiveTrial: true);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('adaptive-monitor-exit');
+        await harness.waitFor('stop');
+        harness.worker!.send('adaptive-safe-failure');
+        await harness.waitText('Read failed.');
+        expect(
+          find.textContaining('safe pre-allocation refusal'),
+          findsOneWidget,
+        );
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+  testWidgets(
+    'safe pre-allocation failure closes control without restart fence',
+    (tester) async {
+      ResidentWorkerClient.resetFenceForTesting();
+      final harness = await Harness.start(tester, adaptiveTrial: true);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('adaptive-safe-failure');
+        await harness.waitText('Read failed.');
+        await harness.waitFor('close');
+        expect(ResidentWorkerClient.requiresRestart, isFalse);
+      } finally {
+        await harness.close();
+        ResidentWorkerClient.resetFenceForTesting();
+      }
+    },
+  );
+  for (final withId in [false, true]) {
+    testWidgets(
+      'adaptive worker death ${withId ? 'after' : 'before'} ID fences ownership',
+      (tester) async {
+        ResidentWorkerClient.resetFenceForTesting();
+        final harness = await Harness.start(tester, adaptiveTrial: true);
+        try {
+          await harness.speak();
+          await harness.waitFor('worker');
+          if (withId) harness.worker!.send('adaptive-id');
+          harness.worker!.send('adaptive-death');
+          await harness.waitText('Read failed.');
+          expect(ResidentWorkerClient.requiresRestart, isTrue);
+          expect(harness.events.where((e) => e == 'close'), isEmpty);
+        } finally {
+          final reply = ReceivePort();
+          harness.control?.send({'op': 'close', 'reply': reply.sendPort});
+          await tester.runAsync(
+            () => reply.first.timeout(const Duration(seconds: 3)),
+          );
+          reply.close();
+          await harness.close();
+          ResidentWorkerClient.resetFenceForTesting();
+        }
+      },
+    );
+  }
+  testWidgets(
+    'unsafe adaptive teardown fences the UI and does not close audio control',
+    (tester) async {
+      ResidentWorkerClient.resetFenceForTesting();
+      final harness = await Harness.start(tester);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('adaptive-unsafe');
+        await harness.waitText('Read failed.');
+        expect(ResidentWorkerClient.requiresRestart, isTrue);
+        expect(harness.events.where((e) => e == 'close'), isEmpty);
+      } finally {
+        final reply = ReceivePort();
+        harness.control?.send({'op': 'close', 'reply': reply.sendPort});
+        await tester.runAsync(
+          () => reply.first.timeout(const Duration(seconds: 3)),
+        );
+        reply.close();
+        await harness.close();
+        ResidentWorkerClient.resetFenceForTesting();
+      }
+    },
+  );
+  testWidgets(
+    'adaptive output failure signals independent Stop and remains an error',
+    (tester) async {
+      final harness = await Harness.start(tester);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('adaptive-failure');
+        await harness.waitFor('stop');
+        harness.worker!.send('stopped');
+        await harness.waitSpeakReady();
+        expect(
+          find.textContaining('planted adaptive output failure'),
+          findsOneWidget,
+        );
+        expect(find.text('Read stopped.'), findsNothing);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+  testWidgets(
+    'detach acknowledgement fences late Stop from the old adaptive id',
+    (tester) async {
+      final harness = await Harness.start(tester);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('adaptive-id');
+        harness.worker!.send('adaptive-detach');
+        await harness.waitFor('adaptive-detached');
+        await harness.tap('Stop');
+        await harness.waitFor('stop');
+        harness.worker!.send('stopped');
+        await harness.waitSpeakReady();
+        expect(find.text('Read stopped.'), findsOneWidget);
+        expect(find.textContaining('Adaptive Stop failed'), findsNothing);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
   testWidgets('read and recovery-list errors are both visible', (tester) async {
     final harness = await Harness.start(
       tester,
@@ -213,6 +405,116 @@ void main() {
       await harness.close();
     }
   });
+
+  testWidgets('combined terminal error survives a late direct failure', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, adaptiveTrial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('adaptive-combined-terminal');
+      await harness.waitText('Read failed.');
+      await harness.tick();
+      expect(
+        find.textContaining('planted adaptive output failure'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('planted adaptive monitor failure'),
+        findsOneWidget,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('adaptive buffering stays off without saved opt-in', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(request['adaptiveTrial'], isFalse);
+      expect(request['adaptiveWaitMs'], isNull);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets(
+    'saved adaptive wait reaches reader and remains outside model documents',
+    (tester) async {
+      final harness = await Harness.start(tester, adaptiveWait: 3000);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        final request = harness.events.whereType<Map>().firstWhere(
+          (e) => e['kind'] == 'render_request',
+        );
+        expect(request['adaptiveWaitMs'], 3000);
+        expect(
+          ((request['render'] as Map)['output'] as Map).containsKey(
+            'adaptive_buffer_ms',
+          ),
+          isFalse,
+        );
+        expect(
+          ((request['load'] as Map)['output'] as Map?)?.containsKey(
+                'adaptive_buffer_ms',
+              ) ??
+              false,
+          isFalse,
+        );
+        expect(
+          ((request['options'] as Map)['output_policy']
+              as Map)['adaptive_buffer_ms'],
+          3000,
+        );
+        harness.worker!.send('adaptive-safe-failure');
+        await harness.waitText('Read failed.');
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  for (final reverse in [false, true]) {
+    testWidgets(
+      'multiple adaptive failures remain visible after cancellation $reverse',
+      (tester) async {
+        final harness = await Harness.start(tester, adaptiveTrial: true);
+        try {
+          await harness.speak();
+          await harness.waitFor('worker');
+          harness.worker!.send(
+            reverse ? 'adaptive-failure-second' : 'adaptive-failure',
+          );
+          harness.worker!.send(
+            reverse ? 'adaptive-failure' : 'adaptive-failure-second',
+          );
+          await harness.waitFor('stop');
+          harness.worker!.send('adaptive-safe-stopped');
+          await harness.waitText('Read failed.');
+          expect(
+            find.textContaining('planted adaptive output failure'),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('planted adaptive monitor failure'),
+            findsOneWidget,
+          );
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+  }
 
   testWidgets('frame choice reaches the render worker with saved options', (
     tester,
@@ -520,6 +822,8 @@ class Harness {
     bool frameCapable = false,
     bool unsupportedSavedFrame = false,
     bool legacySchema = false,
+    bool? adaptiveTrial,
+    int? adaptiveWait,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -560,6 +864,9 @@ class Harness {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          adaptiveTrialOverride: adaptiveTrial,
+          allowMissingAdaptiveClockForTesting:
+              adaptiveTrial == true || adaptiveWait != null,
           prepare: (_) async => {
             'schema': !legacySchema && (frameCapable || unsupportedSavedFrame)
                 ? <String, Object?>{
@@ -575,7 +882,11 @@ class Harness {
               'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
             },
           },
-          loadSettings: () async => frameCapable
+          loadSettings: () async => adaptiveWait != null
+              ? {
+                  'output': {'adaptive_buffer_ms': adaptiveWait},
+                }
+              : frameCapable
               ? {
                   'render': {'seed': 42},
                   'output': {'stream': 'levelled', 'stream_level_seconds': 2},
@@ -739,11 +1050,101 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
     eventPort.send({
       'kind': 'render_request',
       'render': request['render'],
+      'load': request['load'],
+      'options': request['options'],
+      'adaptiveWaitMs': request['adaptiveWaitMs'],
+      'adaptiveTrial': request['adaptiveTrial'],
       'cancellable': request['cancellable'],
     });
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
       switch (command) {
+        case 'adaptive-monitor-stopping':
+          final ack = ReceivePort();
+          parent.send({
+            'adaptiveMonitorStopping': 42,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'ack': ack.sendPort,
+          });
+          ack.first.then((_) {
+            eventPort.send('monitor-stopping-ack');
+            ack.close();
+          });
+        case 'adaptive-monitor-exit':
+          parent.send({
+            'adaptiveMonitorExited': true,
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-safe-failure':
+          parent.send({'adaptiveSafe': true});
+          parent.send({'error': 'safe pre-allocation refusal'});
+          commands.close();
+        case 'adaptive-death':
+          parent.send(null);
+          commands.close();
+        case 'adaptive-unsafe':
+          parent.send({'adaptiveUnsafe': true});
+          parent.send({'error': 'unsafe adaptive cleanup'});
+          commands.close();
+        case 'adaptive-failure':
+          parent.send({
+            'adaptiveFailure': 'planted adaptive output failure',
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-combined-terminal':
+          parent.send({'adaptiveSafe': true});
+          parent.send({
+            'error': 'planted adaptive output failure; additionally: planted adaptive monitor failure',
+          });
+          Future<void>.delayed(const Duration(milliseconds: 25), () {
+            parent.send({
+              'adaptiveFailure': 'planted adaptive monitor failure',
+              'adaptiveReadId': request['adaptiveReadId'],
+            });
+            commands.close();
+          });
+        case 'adaptive-failure-second':
+          parent.send({
+            'adaptiveFailure': 'planted adaptive monitor failure',
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-safe-stopped':
+          parent.send({'adaptiveSafe': true});
+          parent.send({'stopped': true});
+          commands.close();
+        case 'adaptive-id':
+          parent.send({'adaptiveId': 42});
+        case 'adaptive-detach':
+          final ack = ReceivePort();
+          parent.send({
+            'adaptiveDetach': 42,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'ack': ack.sendPort,
+          });
+          ack.first.then((_) {
+            eventPort.send('adaptive-detached');
+            ack.close();
+          });
+        case 'direct-future':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'monoUs': developer.Timeline.now + 60000000,
+          });
+        case 'direct-old':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': -1,
+            'monoUs': developer.Timeline.now,
+          });
+        case 'direct-handoff':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'monoUs': developer.Timeline.now,
+          });
+        case 'delayed-relay':
+          parent.send({'audioHandedOff': true});
         case 'audio':
           parent.send({'audioReady': true});
         case 'stopped':

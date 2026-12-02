@@ -44,6 +44,17 @@ binding, the C ABI and the Kotlin binding. A test reads each front end's source 
 `ggtts.load` and the render methods, `ggtts_settings` and `ggtts_load_with`, `Ggtts.load`) and fails on a spelling no
 row has.
 
+### Adaptive playback buffering
+
+`output.adaptive_buffer_ms` is an optional integer from 0 to 20000; unset or 0
+disables the policy. A supporting playback sink uses a positive value as a
+maximum active wait for a software-buffer release decision. This bound excludes
+user pause and waiting for previously submitted output to advance. It is not a
+guarantee of first audio: generation and model setup may take longer. A sink must reject a
+request it cannot honor, and bindings that do not play audio refuse this option.
+Finite buffering trades startup and refill wait against gaps; it does not prove
+audible continuity or overcome a sustained slower-than-playback generator.
+
 ## Phases
 
 A **load** option is fixed when the engine is opened; a **render** option is chosen per render. A render document

@@ -2,6 +2,48 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/read_options.dart';
 
 void main() {
+  test(
+    'adaptive policy is retained separately and never sent to model calls',
+    () {
+      final saved = <String, Object?>{
+        'output': {'adaptive_buffer_ms': 5000, 'stream': 'raw'},
+      };
+      expect(adaptiveBufferWait(saved), 5000);
+      expect(
+        (composeLoadDocument(saved, '/cache')['output'] as Map?)?.containsKey(
+              'adaptive_buffer_ms',
+            ) ??
+            false,
+        isFalse,
+      );
+      expect(
+        (renderOptions(saved: saved)['output'] as Map).containsKey(
+          'adaptive_buffer_ms',
+        ),
+        isFalse,
+      );
+      expect((saved['output'] as Map)['adaptive_buffer_ms'], 5000);
+      expect(
+        adaptiveBufferWait({
+          'output': {'adaptive_buffer_ms': 0, 'playback_prebuffer_ms': 2},
+        }),
+        0,
+      );
+      expect(
+        () => adaptiveBufferWait({
+          'output': {'adaptive_buffer_ms': 1, 'playback_prebuffer_ms': 2},
+        }),
+        throwsUnsupportedError,
+      );
+      expect(
+        () => adaptiveBufferWait({
+          'output': {'adaptive_buffer_ms': 20001},
+        }),
+        throwsFormatException,
+      );
+    },
+  );
+
   test('render retains saved options and applies only explicit choices', () {
     final saved = <String, Object?>{
       'load': {'threads': 4},

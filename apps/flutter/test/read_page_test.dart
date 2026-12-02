@@ -1,8 +1,22 @@
 import 'dart:async';
 
+import 'dart:io';
+
+import 'package:ggtts_app/settings_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+
+class MemoryAdaptiveSettings extends SettingsStore {
+  MemoryAdaptiveSettings() : super(File('unused'));
+  Map<String, Object?> value = {};
+  @override
+  Future<Map<String, Object?>> load() async => Map.of(value);
+  @override
+  Future<void> save(Map<String, Object?> document) async {
+    value = Map.of(document);
+  }
+}
 
 class FakePrepareCancellation implements PrepareCancellation {
   @override
@@ -21,6 +35,69 @@ class FakePrepareCancellation implements PrepareCancellation {
 }
 
 void main() {
+  testWidgets(
+    'adaptive-only settings preserve prepared model and frame selection',
+    (tester) async {
+      final store = MemoryAdaptiveSettings();
+      var prepares = 0;
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReadPage(
+              loadSettings: store.load,
+              openSettingsStore: () async => store,
+              prepare: (_) async {
+                prepares++;
+                return {
+                  'schema': {
+                    'properties': {
+                      'render': {
+                        'properties': {'stream_unit': {}},
+                      },
+                    },
+                  },
+                  'capabilities': {
+                    'stream_units': ['chunk', 'frame'],
+                  },
+                };
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final frame = find.byKey(const Key('frame_streaming'));
+        await tester.ensureVisible(frame);
+        await tester.tap(frame);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(frame).value, isTrue);
+        await tester.tap(find.byIcon(Icons.settings));
+        await tester.pumpAndSettle();
+        final wait = find.byKey(const Key('adaptive_buffer_ms'));
+        await tester.ensureVisible(wait);
+        await tester.enterText(wait, '5000');
+        await tester.ensureVisible(find.text('Save settings'));
+        await tester.tap(find.text('Save settings'));
+        await tester.pumpAndSettle();
+        expect(prepares, 1);
+        expect(tester.widget<SwitchListTile>(frame).value, isTrue);
+        final saved = await tester.runAsync(store.load);
+        expect((saved!['output'] as Map)['adaptive_buffer_ms'], 5000);
+        await tester.tap(find.byIcon(Icons.settings));
+        await tester.pumpAndSettle();
+        final threads = find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              w.decoration?.labelText == 'Threads (blank for default)',
+        );
+        await tester.ensureVisible(threads);
+        await tester.enterText(threads, '4');
+        await tester.ensureVisible(find.text('Save settings'));
+        await tester.tap(find.text('Save settings'));
+        await tester.pumpAndSettle();
+        expect(prepares, 2);
+      } finally {}
+    },
+  );
   testWidgets('offline preparation uses selected paths and can read', (
     tester,
   ) async {

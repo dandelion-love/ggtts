@@ -294,10 +294,20 @@ Future<void> renderWithSession(
       audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
       audioAttached = true;
       if (request['adaptiveTrial'] == true) {
+        final adaptiveConfig = request['adaptiveConfig'];
+        final adaptiveRate = adaptiveConfig is Map
+            ? adaptiveConfig['rate']
+            : null;
+        if (adaptiveRate is! int || adaptiveRate <= 0) {
+          throw UnsupportedError(
+            'Adaptive software buffering requires an explicit supported sample rate.',
+          );
+        }
         try {
           adaptiveOutput = await AdaptiveTrialOutput.start(
             audio: request['audio'] as int,
             readId: request['adaptiveReadId'] as int,
+            config: Map<String, int>.from(adaptiveConfig as Map),
             forward: port,
             onCreated: (id) => port.send({'adaptiveId': id}),
             beforeMonitorStop: (id) =>
@@ -310,8 +320,12 @@ Future<void> renderWithSession(
           rethrow;
         }
         adaptiveProducer = AdaptiveTrialProducer(
-          AdaptiveFfiProducer(adaptiveOutput!.api, adaptiveOutput!.id),
-          expectedRate: 24000,
+          AdaptiveFfiProducer(
+            adaptiveOutput!.api,
+            adaptiveOutput!.id,
+            adaptiveRate,
+          ),
+          expectedRate: adaptiveRate,
         );
       }
       pending = await SavedReads(Directory(request['library'] as String)).begin(
@@ -797,6 +811,7 @@ class ReadPage extends StatefulWidget {
     this.sharedTextInbox,
     this.androidEpubImport,
     this.adaptiveTrialOverride,
+    this.adaptiveConfig,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -819,6 +834,8 @@ class ReadPage extends StatefulWidget {
   final AndroidEpubImport Function()? androidEpubImport;
   @visibleForTesting
   final bool? adaptiveTrialOverride;
+  @visibleForTesting
+  final Map<String, int>? adaptiveConfig;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -1526,6 +1543,15 @@ class _ReadPageState extends State<ReadPage> {
           'A session could not be safely closed. Restart the app.',
         );
       }
+      final adaptiveWait = adaptiveBufferWait(_settings);
+      if ((adaptiveWait ?? 0) > 0 && !_adaptiveTrial) {
+        throw UnsupportedError(
+          'Adaptive software buffering is unavailable in this reader. Turn it off to continue.',
+        );
+      }
+      if ((adaptiveWait ?? 0) > 0 && widget.adaptiveConfig?['waitMs'] != adaptiveWait) {
+        throw UnsupportedError('Adaptive buffer configuration is unavailable for this selected wait.');
+      }
       final load = composeLoadDocument(_settings, cache, speaker: speaker);
       if (speaker == null) (load['load'] as Map).remove('speaker');
       final render = renderOptions(
@@ -1536,18 +1562,11 @@ class _ReadPageState extends State<ReadPage> {
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
-      if (_adaptiveTrial) {
-        final renderSection = render['render'] as Map<String, Object?>;
-        if (!renderSection.containsKey('seed') &&
-            !renderSection.containsKey('split_at_sentence_end') &&
-            _schema != null &&
-            hasSchemaOption(_schema!, 'render', 'split_at_sentence_end')) {
-          renderSection['split_at_sentence_end'] = true;
-        }
-      }
       final options = <String, Object?>{
         'load_document': load,
         'render_document': render,
+        if (adaptiveWait != null)
+          'output_policy': {'adaptive_buffer_ms': adaptiveWait},
       };
       _gate = ReadControlGate();
       _cancellable = _caps?['cancellable'] == true;
@@ -1605,6 +1624,8 @@ class _ReadPageState extends State<ReadPage> {
           'queueMonitorManaged': true,
           'boundaryEvents': _adaptiveTrial,
           'adaptiveTrial': _adaptiveTrial,
+          if (_adaptiveTrial && widget.adaptiveConfig != null)
+            'adaptiveConfig': widget.adaptiveConfig,
           'adaptiveReadId': queueReadId,
           'adaptiveUiManaged': _adaptiveTrial,
           'requireBoundaries': _adaptiveTrial,
@@ -2460,10 +2481,7 @@ class _ReadPageState extends State<ReadPage> {
                 Text(
                   'Adaptive trial: software queue only; estimated delivered audio per active-render second (includes prefill and planned gaps) '
                   '${adaptiveRateLabel(_adaptiveRateMillionths, _adaptiveRateStale)}; '
-                  'buffer ${_adaptivePending == null ? 'unknown' : '${(_adaptivePending! / 24000).toStringAsFixed(1)} s'}. '
-                  'Trial bounds: 24 kHz, 1 s minimum, 2 s initial, 20 s cap, '
-                  '5 s rate horizon, 3 s maximum wait, 30 s downstream stall. '
-                  'EPUB text is replanned for this read.',
+                  'queued frames ${_adaptivePending ?? 'unknown'}. Software progress is not audible playback.',
                 ),
               if (_pendingError != null)
                 Text(

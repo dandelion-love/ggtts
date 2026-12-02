@@ -1,4 +1,4 @@
-// Local experiment only: this FFI surface is not part of a released ABI.
+// Explicitly enabled integration of the optional ABI-10 software controller.
 import 'dart:ffi';
 import 'dart:typed_data';
 
@@ -34,30 +34,37 @@ class AdaptiveTrialMetrics {
   final int pending, inFlight, target, rateMillionths, pauseEpoch, rateStale;
 }
 
-typedef _NewC = Int32 Function(
-  Uint32,
-  Size,
-  Size,
-  Size,
-  Size,
-  Size,
-  Uint64,
-  Uint64,
-  Pointer<Uint64>,
-);
-typedef _NewD = int Function(
-  int,
-  int,
-  int,
-  int,
-  int,
-  int,
-  int,
-  int,
-  Pointer<Uint64>,
-);
-typedef _PushC = Int32 Function(Uint64, Pointer<Float>, Size);
-typedef _PushD = int Function(int, Pointer<Float>, int);
+final class _Config extends Struct {
+  @Size()
+  external int size;
+  @Uint32()
+  external int rate;
+  @Size()
+  external int cap;
+  @Size()
+  external int min;
+  @Size()
+  external int initial;
+  @Size()
+  external int horizon;
+  @Size()
+  external int hysteresis;
+  @Uint64()
+  external int waitMs;
+  @Uint64()
+  external int stallMs;
+  @Uint64()
+  external int rateWindowMs;
+  @Uint64()
+  external int rateStaleMs;
+}
+
+typedef _NewC = Int32 Function(Pointer<_Config>, Pointer<Uint64>);
+typedef _NewD = int Function(Pointer<_Config>, Pointer<Uint64>);
+typedef _PushC = Int32 Function(Uint64, Pointer<Float>, Size, Uint32);
+typedef _PushD = int Function(int, Pointer<Float>, int, int);
+typedef _AvailableC = Uint32 Function();
+typedef _AvailableD = int Function();
 typedef _TakeC = Int32 Function(
   Uint64,
   Size,
@@ -81,30 +88,51 @@ typedef _PcmFreeD = void Function(Pointer<Float>, int);
 /// Every method is synchronous. Run potentially blocking push/take off the UI isolate.
 /// Each isolate attaches to the same opaque, non-reused native id.
 class AdaptiveTrialApi {
-  AdaptiveTrialApi(DynamicLibrary lib)
-    : _new = lib.lookupFunction<_NewC, _NewD>('ggtts_trial_adaptive_new'),
-      _push = lib.lookupFunction<_PushC, _PushD>('ggtts_trial_adaptive_push'),
-      _take = lib.lookupFunction<_TakeC, _TakeD>('ggtts_trial_adaptive_take'),
+  AdaptiveTrialApi._(DynamicLibrary lib)
+    : _available = lib.lookupFunction<_AvailableC, _AvailableD>(
+        'ggtts_adaptive_available',
+      ),
+      _new = lib.lookupFunction<_NewC, _NewD>('ggtts_adaptive_new'),
+      _push = lib.lookupFunction<_PushC, _PushD>('ggtts_adaptive_push'),
+      _take = lib.lookupFunction<_TakeC, _TakeD>('ggtts_adaptive_take'),
       _boundary = lib.lookupFunction<_OffsetC, _OffsetD>(
-        'ggtts_trial_adaptive_boundary',
+        'ggtts_adaptive_boundary',
       ),
-      _end = lib.lookupFunction<_IdC, _IdD>('ggtts_trial_adaptive_end'),
-      _ack = lib.lookupFunction<_OffsetC, _OffsetD>('ggtts_trial_adaptive_ack'),
-      _pause = lib.lookupFunction<_PauseC, _PauseD>(
-        'ggtts_trial_adaptive_pause',
-      ),
-      _stop = lib.lookupFunction<_IdC, _IdD>('ggtts_trial_adaptive_stop'),
-      _free = lib.lookupFunction<_IdC, _IdD>('ggtts_trial_adaptive_free'),
+      _end = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_end'),
+      _ack = lib.lookupFunction<_OffsetC, _OffsetD>('ggtts_adaptive_ack'),
+      _pause = lib.lookupFunction<_PauseC, _PauseD>('ggtts_adaptive_pause'),
+      _stop = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_stop'),
+      _free = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_free'),
       _metrics = lib.lookupFunction<_MetricsC, _MetricsD>(
-        'ggtts_trial_adaptive_metrics',
+        'ggtts_adaptive_metrics',
       ),
       _generationStart = lib.lookupFunction<_IdC, _IdD>(
-        'ggtts_trial_adaptive_generation_start',
+        'ggtts_adaptive_generation_start',
       ),
       _generationEnd = lib.lookupFunction<_GenerationEndC, _GenerationEndD>(
-        'ggtts_trial_adaptive_generation_end',
+        'ggtts_adaptive_generation_end',
       ),
       _pcmFree = lib.lookupFunction<_PcmFreeC, _PcmFreeD>('ggtts_pcm_free');
+  factory AdaptiveTrialApi(DynamicLibrary lib) {
+    try {
+      final abi = lib.lookupFunction<_AvailableC, _AvailableD>(
+        'ggtts_abi_version',
+      )();
+      if (abi < 10)
+        throw UnsupportedError(
+          'Adaptive software buffering requires native ABI 10.',
+        );
+      final api = AdaptiveTrialApi._(lib);
+      if (api._available() != 1)
+        throw UnsupportedError('Adaptive software buffering is unavailable.');
+      return api;
+    } on ArgumentError {
+      throw UnsupportedError(
+        'Adaptive software buffering is unavailable in this native library.',
+      );
+    }
+  }
+  final _AvailableD _available;
   final _NewD _new;
   final _PushD _push;
   final _TakeD _take;
@@ -129,20 +157,34 @@ class AdaptiveTrialApi {
     required int hysteresis,
     required int waitMs,
     required int stallMs,
+    required int rateWindowMs,
+    required int rateStaleMs,
   }) => using((a) {
+    if (_available() != 1)
+      throw UnsupportedError('Adaptive software buffering unavailable.');
     final out = a<Uint64>();
-    _check(
-      _new(rate, cap, min, initial, horizon, hysteresis, waitMs, stallMs, out),
-      'create',
-    );
+    final config = a<_Config>();
+    config.ref
+      ..size = sizeOf<_Config>()
+      ..rate = rate
+      ..cap = cap
+      ..min = min
+      ..initial = initial
+      ..horizon = horizon
+      ..hysteresis = hysteresis
+      ..waitMs = waitMs
+      ..stallMs = stallMs
+      ..rateWindowMs = rateWindowMs
+      ..rateStaleMs = rateStaleMs;
+    _check(_new(config, out), 'create');
     if (out.value == 0) throw StateError('Adaptive trial returned no handle.');
     return out.value;
   });
-  void push(int id, Float32List pcm) => using((a) {
+  void push(int id, Float32List pcm, int rate) => using((a) {
     if (pcm.isEmpty) return;
     final data = a<Float>(pcm.length);
     data.asTypedList(pcm.length).setAll(0, pcm);
-    _check(_push(id, data, pcm.length), 'push');
+    _check(_push(id, data, pcm.length, rate), 'push');
   });
 
   /// Null means either clean EOF or Stop; callers must consult their own terminal state.
@@ -186,15 +228,16 @@ class AdaptiveTrialApi {
 
 /// Render-isolate side of one native trial queue.
 class AdaptiveFfiProducer implements AdaptiveProducerPort {
-  AdaptiveFfiProducer(this.api, this.id);
+  AdaptiveFfiProducer(this.api, this.id, this.rate);
   final AdaptiveTrialApi api;
   final int id;
+  final int rate;
   @override
   void generationStart() => api.generationStart(id);
   @override
   void generationEnd(int frames) => api.generationEnd(id, frames);
   @override
-  void push(Float32List samples) => api.push(id, samples);
+  void push(Float32List samples) => api.push(id, samples, rate);
   @override
   void sentenceEnd(int end) => api.boundary(id, end);
 }

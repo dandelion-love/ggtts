@@ -35,7 +35,7 @@ void _fullProducer(Map<String, Object?> args) {
   final api = AdaptiveTrialApi(openGgtts());
   report.send('started');
   try {
-    api.push(args['id'] as int, Float32List(500000));
+    api.push(args['id'] as int, Float32List(500000), 24000);
     report.send('unexpected');
   } catch (_) {
     report.send('woken');
@@ -69,6 +69,18 @@ void main() {
           'token': token,
           'cancellable': true,
           'adaptiveTrial': true,
+          'adaptiveConfig': const {
+            'rate': 24000,
+            'capacity': 480000,
+            'min': 24000,
+            'initial': 48000,
+            'horizon': 120000,
+            'hysteresis': 6000,
+            'waitMs': 3000,
+            'stallMs': 30000,
+            'rateWindowMs': 2000,
+            'rateStaleMs': 6000,
+          },
           'adaptiveReadId': 1,
           'boundaryEvents': true,
           'requireBoundaries': true,
@@ -123,6 +135,18 @@ void main() {
           'token': token,
           'cancellable': true,
           'adaptiveTrial': true,
+          'adaptiveConfig': const {
+            'rate': 24000,
+            'capacity': 480000,
+            'min': 24000,
+            'initial': 48000,
+            'horizon': 120000,
+            'hysteresis': 6000,
+            'waitMs': 3000,
+            'stallMs': 30000,
+            'rateWindowMs': 2000,
+            'rateStaleMs': 6000,
+          },
           'adaptiveReadId': 1,
           'boundaryEvents': true,
           'requireBoundaries': true,
@@ -210,6 +234,18 @@ void main() {
           'port': port.sendPort,
           'audio': 1,
           'adaptiveTrial': true,
+          'adaptiveConfig': const {
+            'rate': 24000,
+            'capacity': 480000,
+            'min': 24000,
+            'initial': 48000,
+            'horizon': 120000,
+            'hysteresis': 6000,
+            'waitMs': 3000,
+            'stallMs': 30000,
+            'rateWindowMs': 2000,
+            'rateStaleMs': 6000,
+          },
           'playbackPrebufferMs': 1000,
           'load': <String, Object?>{},
           'render': <String, Object?>{},
@@ -251,6 +287,18 @@ void main() {
       final controls = ReceivePort();
       final consumerPort = controls.first;
       final output = await AdaptiveTrialOutput.start(
+        config: const {
+          'rate': 24000,
+          'capacity': 480000,
+          'min': 24000,
+          'initial': 48000,
+          'horizon': 120000,
+          'hysteresis': 6000,
+          'waitMs': 3000,
+          'stallMs': 30000,
+          'rateWindowMs': 2000,
+          'rateStaleMs': 6000,
+        },
         audio: audio.id,
         readId: 1,
         forward: report.sendPort,
@@ -331,6 +379,18 @@ void main() {
       final controls = ReceivePort();
       final monitorControl = controls.first;
       final output = await AdaptiveTrialOutput.start(
+        config: const {
+          'rate': 24000,
+          'capacity': 480000,
+          'min': 24000,
+          'initial': 48000,
+          'horizon': 120000,
+          'hysteresis': 6000,
+          'waitMs': 3000,
+          'stallMs': 30000,
+          'rateWindowMs': 2000,
+          'rateStaleMs': 6000,
+        },
         audio: audio.id,
         readId: 77,
         forward: report.sendPort,
@@ -391,8 +451,10 @@ void main() {
         expect(stream.current, 'woken');
         await exit.first.timeout(const Duration(seconds: 5));
         exited = true;
-        await expectLater(output.close().timeout(const Duration(seconds: 8)),
-            throwsA(isA<AdaptiveTrialClosedFailure>()));
+        await expectLater(
+          output.close().timeout(const Duration(seconds: 8)),
+          throwsA(isA<AdaptiveTrialClosedFailure>()),
+        );
         outputClosed = true;
       } finally {
         try {
@@ -432,6 +494,18 @@ void main() {
         if (value is Map) messages.add(value);
       });
       final output = await AdaptiveTrialOutput.start(
+        config: const {
+          'rate': 24000,
+          'capacity': 480000,
+          'min': 24000,
+          'initial': 48000,
+          'horizon': 120000,
+          'hysteresis': 6000,
+          'waitMs': 3000,
+          'stallMs': 30000,
+          'rateWindowMs': 2000,
+          'rateStaleMs': 6000,
+        },
         audio: audio.id,
         readId: 1,
         forward: report.sendPort,
@@ -440,7 +514,7 @@ void main() {
       try {
         expect(audio.init(sampleRate: 24000), 0);
         expect(audio.pause(), 0);
-        output.api.push(output.id, Float32List.fromList([1, 2, 3, 4]));
+        output.api.push(output.id, Float32List.fromList([1, 2, 3, 4]), 24000);
         output.api.boundary(output.id, 4);
         await Future<void>.delayed(const Duration(milliseconds: 150));
         output.stop();

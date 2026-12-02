@@ -237,7 +237,14 @@ class AdaptiveTrialUnsafeCleanup implements Exception {
 
 /// Owns trial workers and keeps the native queue alive until both isolates exit.
 class AdaptiveTrialOutput {
-  AdaptiveTrialOutput._(this.api, this.id, this._events, this._forward);
+  AdaptiveTrialOutput._(
+    this.api,
+    this.id,
+    this._events,
+    this._forward,
+    this.rate,
+  );
+  final int rate;
   final AdaptiveTrialApi api;
   final int id;
   final ReceivePort _events;
@@ -250,10 +257,12 @@ class AdaptiveTrialOutput {
   SendPort? _monitorPort;
   Isolate? _monitor, _consumer;
   Object? _failure;
+  bool _monitorStopping = false;
 
   static Future<AdaptiveTrialOutput> start({
     required int audio,
     required int readId,
+    required Map<String, int> config,
     required SendPort forward,
     void Function(Map<String, Object?>) consumerEntry = adaptiveTrialConsumer,
     void Function(Map<String, Object?>) monitorEntry = adaptiveTrialMonitor,
@@ -264,19 +273,31 @@ class AdaptiveTrialOutput {
     Future<void> Function(int id)? beforeFree,
   }) async {
     final api = AdaptiveTrialApi(openGgtts());
-    // Explicit S9 experiment, not a default for arbitrary engines or devices.
+    int requiredValue(String key) {
+      final value = config[key];
+      if (value == null || value <= 0) {
+        throw UnsupportedError(
+          'Adaptive software buffering requires explicit valid configuration: $key.',
+        );
+      }
+      return value;
+    }
+
+    final rate = requiredValue('rate');
     final id = api.create(
-      rate: 24000,
-      cap: 480000,
-      min: 24000,
-      initial: 48000,
-      horizon: 120000,
-      hysteresis: 6000,
-      waitMs: 3000,
-      stallMs: 30000,
+      rate: rate,
+      cap: requiredValue('capacity'),
+      min: requiredValue('min'),
+      initial: requiredValue('initial'),
+      horizon: requiredValue('horizon'),
+      hysteresis: requiredValue('hysteresis'),
+      waitMs: requiredValue('waitMs'),
+      stallMs: requiredValue('stallMs'),
+      rateWindowMs: requiredValue('rateWindowMs'),
+      rateStaleMs: requiredValue('rateStaleMs'),
     );
     final events = ReceivePort();
-    final result = AdaptiveTrialOutput._(api, id, events, forward);
+    final result = AdaptiveTrialOutput._(api, id, events, forward, rate);
     events.listen(result._receive);
     try {
       onCreated?.call(id);
@@ -347,6 +368,9 @@ class AdaptiveTrialOutput {
 
   void _receive(dynamic message) {
     if (message == 'monitor-exit') {
+      if (!_monitorStopping) {
+        _failure ??= StateError('Adaptive monitor exited unexpectedly.');
+      }
       if (!_monitorExit.isCompleted) _monitorExit.complete();
       if (!_monitorReady.isCompleted) {
         _monitorReady.completeError(
@@ -383,7 +407,7 @@ class AdaptiveTrialOutput {
       _consumerReady.complete();
     }
     if (message['adaptiveFirstHandoff'] == true) {
-      _forward.send({'audioHandedOff': true, 'rate': 24000});
+      _forward.send({'audioHandedOff': true, 'rate': rate});
     }
     final error =
         message['adaptiveConsumerError'] ?? message['adaptiveMonitorError'];
@@ -437,6 +461,8 @@ class AdaptiveTrialOutput {
     final monitor = _monitorPort;
     if (monitor != null && !_monitorExit.isCompleted) {
       await beforeMonitorStop?.call();
+      // Preserve an exit already observed while the UI acknowledged shutdown.
+      if (!_monitorExit.isCompleted) _monitorStopping = true;
       final ack = ReceivePort();
       try {
         monitor.send({'shutdown': ack.sendPort});

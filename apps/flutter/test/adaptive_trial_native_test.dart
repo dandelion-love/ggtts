@@ -12,7 +12,7 @@ void _pushWorker(Map<String, Object?> args) {
   final api = AdaptiveTrialApi(DynamicLibrary.open(args['path'] as String));
   reply.send('started');
   try {
-    api.push(args['id'] as int, Float32List(9));
+    api.push(args['id'] as int, Float32List(9), 100);
     reply.send('unexpected-success');
   } catch (_) {
     reply.send('stopped');
@@ -33,9 +33,11 @@ void main() {
       hysteresis: 1,
       waitMs: 500,
       stallMs: 1000,
+      rateWindowMs: 100,
+      rateStaleMs: 600,
     );
     try {
-      api.push(id, Float32List.fromList([1, 2]));
+      api.push(id, Float32List.fromList([1, 2]), 100);
       api.boundary(id, 2);
       expect(api.take(id, 4), [1, 2]);
       expect(api.metrics(id).inFlight, 2);
@@ -59,6 +61,8 @@ void main() {
         hysteresis: 1,
         waitMs: 500,
         stallMs: 1000,
+        rateWindowMs: 100,
+        rateStaleMs: 600,
       );
       final port = ReceivePort();
       final exit = ReceivePort();

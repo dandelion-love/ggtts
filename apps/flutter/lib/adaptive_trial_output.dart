@@ -16,6 +16,7 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
   final monitor = args['monitor'] as SendPort;
   final status = args['status'] as SendPort;
   int? id = args['id'] as int?;
+  int? rate = args['rate'] as int?;
   final activation = ReceivePort();
   final monitorExit = ReceivePort();
   final monitorExited = Completer<void>();
@@ -62,8 +63,9 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
     }
     if (id == null) {
       final first = await activation.first;
-      if (first is int) {
-        id = first;
+      if (first is Map && first['id'] is int && first['rate'] is int) {
+        id = first['id'] as int;
+        rate = first['rate'] as int;
       } else {
         await announceFinishing();
         final doneAck = ReceivePort();
@@ -76,8 +78,11 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
         return;
       }
     }
+    if (rate == null)
+      throw UnsupportedError('Adaptive output rate is unavailable.');
+    final takeLimit = adaptiveOutputChunkFrames(rate);
     while (true) {
-      final pcm = api.take(id!, 2048);
+      final pcm = api.take(id!, takeLimit);
       if (pcm == null) {
         break; // EOF and Stop are intentionally indistinguishable here.
       }
@@ -384,6 +389,7 @@ class AdaptiveTrialOutput {
       if (result._failure != null) throw result._failure!;
       result._consumer = await Isolate.spawn(consumerEntry, {
         'id': id,
+        'rate': rate,
         'audio': audio,
         'monitor': monitor,
         'report': events.sendPort,
@@ -499,6 +505,7 @@ class AdaptiveTrialOutput {
         _monitorPort == null) {
       throw StateError('Adaptive output activation is unavailable.');
     }
+    adaptiveOutputChunkFrames(rate);
     final c = adaptiveConfigFor(rate, waitMs);
     final next = api.create(
       rate: rate,
@@ -522,7 +529,7 @@ class AdaptiveTrialOutput {
     _rate = rate;
     _onCreated?.call(next);
     _monitorPort!.send({'activate': next});
-    _consumerActivation!.send(next);
+    _consumerActivation!.send({'id': next, 'rate': rate});
     return next;
   }
 

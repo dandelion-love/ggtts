@@ -16,6 +16,8 @@ import 'package:ggtts_app/shared_engine_session.dart';
 
 typedef _ModeC = Void Function(Int32);
 typedef _ModeD = void Function(int);
+typedef _CountC = Int32 Function();
+typedef _CountD = int Function();
 void _waitingConsumer(Map<String, Object?> args) async {
   final commands = ReceivePort();
   (args['testControl'] as SendPort).send(commands.sendPort);
@@ -177,6 +179,50 @@ void main() {
     },
     skip: !enabled,
   );
+
+  test('consumer splits writes to fit a small native output ring', () async {
+    final api = AdaptiveTrialApi(openGgtts());
+    final audioLib = DynamicLibrary.open('libmp_audio_stream.so');
+    final limit = audioLib.lookupFunction<_ModeC, _ModeD>(
+      'fake_audio_push_limit',
+    );
+    final largest = audioLib.lookupFunction<_CountC, _CountD>(
+      'fake_audio_largest_push',
+    );
+    final count = audioLib.lookupFunction<_CountC, _CountD>(
+      'fake_audio_push_count',
+    );
+    final frames = audioLib.lookupFunction<_CountC, _CountD>(
+      'fake_audio_pushed_frames',
+    );
+    final audio = PlaybackSession.reserve()!;
+    final report = ReceivePort();
+    final clock = api.clockNew();
+    final output = await AdaptiveTrialOutput.start(
+      audio: audio.id,
+      readId: 97,
+      clock: clock,
+      forward: report.sendPort,
+    );
+    try {
+      expect(audio.init(sampleRate: 100), 0);
+      limit(2000); // playbackBufferMs(100) configures exactly 2,000 mono frames
+      api.clockStart(clock);
+      final id = output.activate(100, 20000);
+      api.clockTick(clock, 3000, end: true);
+      api.push(id, Float32List(3000), 100);
+      await output.finish().timeout(const Duration(seconds: 8));
+      expect(largest(), lessThanOrEqualTo(2000));
+      expect(count(), greaterThanOrEqualTo(2));
+      expect(frames(), 3000);
+      await output.close().timeout(const Duration(seconds: 8));
+    } finally {
+      limit(0);
+      api.clockFree(clock);
+      audio.release();
+      report.close();
+    }
+  }, skip: !enabled);
 
   test(
     'first PCM activation accepts 16, 24 and 48 kHz and stops safely',

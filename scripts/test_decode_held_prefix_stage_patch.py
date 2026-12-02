@@ -20,7 +20,7 @@ class DecodePatchTest(unittest.TestCase):
             output = Path(temp) / 'out.patch'
             self.assertEqual(self.run_decoder(PATCH, output).returncode, 0)
             self.assertEqual(hashlib.sha256(output.read_bytes()).hexdigest(),
-                             '02c4c55c97b8b31180b832f45ef5dc99fd168c41bd4ce179f2f04fe597c201b5')
+                             'f02de98fbf41d26ddde078af5a3bcd05690e8338f1d5588b36911eb20d27bf5f')
             output.write_bytes(b'sentinel')
             self.assertNotEqual(self.run_decoder(PATCH, output).returncode, 0)
             self.assertEqual(output.read_bytes(), b'sentinel')

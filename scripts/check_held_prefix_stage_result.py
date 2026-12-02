@@ -11,20 +11,19 @@ def check(status, log):
     lines = log.splitlines()
     if lines.count(MARKER) != 1:
         raise ValueError('missing or duplicated stage capture marker')
-    if status == 0:
-        if lines.count(f'test {NAME} ... ok') != 1:
-            raise ValueError('missing or duplicated successful test')
-        if sum(line.startswith('test result: ok. 1 passed; 0 failed; 0 ignored;') for line in lines) != 1:
-            raise ValueError('unexpected successful test count')
-    elif status == 101:
-        if lines.count(f'test {NAME} ... FAILED') != 1:
-            raise ValueError('missing or duplicated failed test')
-        if sum('held-prefix output differs from the batch in an emitted interval' in line for line in lines) != 1:
-            raise ValueError('failure is not the original strict assertion')
-        if sum(bool(re.match(r'^test result: FAILED\. 0 passed; 1 failed;', line)) for line in lines) != 1:
-            raise ValueError('unexpected failing test count')
-    else:
-        raise ValueError('probe did not finish with a recognized status')
+    if sum(bool(re.fullmatch(r'codes_sha256=[0-9a-f]{64} codes=1024', line)) for line in lines) != 1:
+        raise ValueError('missing or duplicated synthetic code hash')
+    if lines.count('same-run prefix48 frames 4..16 mismatch confirmed') != 1:
+        raise ValueError('missing or duplicated same-run mismatch marker')
+    if status != 101:
+        raise ValueError('expected strict same-run parity failure')
+    if lines.count(f'test {NAME} ... FAILED') != 1:
+        raise ValueError('missing or duplicated failed test')
+    if sum('held-prefix output differs from the batch in an emitted interval' in line for line in lines) != 1:
+        raise ValueError('failure is not the original strict assertion')
+    if sum(bool(re.match(r'^test result: FAILED\. 0 passed; 1 failed;', line)) for line in lines) != 1:
+        raise ValueError('unexpected failing test count')
+
 
 
 if __name__ == '__main__':

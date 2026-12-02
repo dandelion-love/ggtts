@@ -384,16 +384,19 @@ index 1a7a73d..debd90d 100644
  unsafe fn upsample_block(ctx: Ctx, x: T, u: &Upsample, s: &mut Seams) -> T {
      let seq = (*x).ne[0];
 diff --git a/scripts/held_prefix_probe.rs b/scripts/held_prefix_probe.rs
-index bdb3246..5e978ef 100644
+index bdb3246..e11c798 100644
 --- a/scripts/held_prefix_probe.rs
 +++ b/scripts/held_prefix_probe.rs
-@@ -42,6 +42,35 @@ fn report(label: &str, reference: &[f32], actual: &[f32], samples_per_frame: usi
+@@ -42,6 +42,65 @@ fn report(label: &str, reference: &[f32], actual: &[f32], samples_per_frame: usi
      first.is_some()
  }
 @@BLANK_CONTEXT@@
 +fn check_required_codes_hash(required: Option<&str>, actual: &str) -> Result<(), &'static str> {
 +    if let Some(value) = required {
-+        if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) || value != actual {
++        if value.len() != 64
++            || !value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
++            || value != actual
++        {
 +            return Err("required code hash mismatch or malformed");
 +        }
 +    }
@@ -409,9 +412,36 @@ index bdb3246..5e978ef 100644
 +    assert!(check_required_codes_hash(Some("bad"), &actual).is_err());
 +}
 +
++fn check_required_mismatch(
++    required: Option<&str>,
++    held_differs: bool,
++    target_differs: bool,
++) -> Result<bool, &'static str> {
++    match required {
++        None => Ok(false),
++        Some("1") if held_differs && target_differs => Ok(true),
++        Some("1") => Err("same-run prefix48 interval mismatch not reproduced"),
++        Some(_) => Err("invalid required mismatch setting"),
++    }
++}
++
++#[test]
++fn stage_probe_requires_same_run_mismatch() {
++    assert_eq!(check_required_mismatch(None, false, false), Ok(false));
++    assert_eq!(check_required_mismatch(Some("1"), true, true), Ok(true));
++    assert!(check_required_mismatch(Some("1"), false, false).is_err());
++    assert!(check_required_mismatch(Some("1"), true, false).is_err());
++    for bad in ["", "0", "true", "2"] {
++        assert!(check_required_mismatch(Some(bad), true, true).is_err());
++    }
++}
++
 +fn assert_pcm_bit_identical(reference: &[f32], candidate: &[f32], message: &str) {
 +    assert_eq!(reference.len(), candidate.len(), "{message}: length");
-+    assert!(reference.iter().zip(candidate).all(|(a, b)| a.to_bits() == b.to_bits()), "{message}");
++    assert!(
++        reference.iter().zip(candidate).all(|(a, b)| a.to_bits() == b.to_bits()),
++        "{message}"
++    );
 +}
 +
 +#[test]
@@ -423,7 +453,7 @@ index bdb3246..5e978ef 100644
  #[test]
  fn comparison_detects_bit_difference_even_when_lsb_matches() {
      assert!(!report("equal", &[0.0], &[0.0], 1));
-@@ -94,7 +123,14 @@ fn held_prefix_intervals_and_controls() {
+@@ -94,7 +153,14 @@ fn held_prefix_intervals_and_controls() {
              .collect()
      };
      let bytes: Vec<u8> = codes.iter().flat_map(|c| c.to_le_bytes()).collect();
@@ -439,30 +469,74 @@ index bdb3246..5e978ef 100644
      if let Some(path) = std::env::var_os("GGTTS_PROBE_SAVE_CODES") {
          std::fs::write(path, &bytes).unwrap();
      }
-@@ -119,9 +155,11 @@ fn held_prefix_intervals_and_controls() {
+@@ -115,28 +181,96 @@ fn held_prefix_intervals_and_controls() {
+     assert_ne!(&codes[48 * nc..], &altered_future[48 * nc..]);
+     let altered = decoder.decode(&altered_future).unwrap().samples;
+     assert!(
+-        !report("same-shape changed-future frames 0..28", &batch[..28 * spf], &altered[..28 * spf], spf),
++        !report(
++            "same-shape changed-future frames 0..28",
++            &batch[..28 * spf],
++            &altered[..28 * spf],
++            spf
++        ),
          "earlier output changed when only future codes changed"
      );
      let mut held_differs = false;
++    let mut prefix48_differs = false;
 +    let mut baseline_prefix48: Option<Vec<f32>> = None;
      for (n, start, end) in [(36, 0, 4), (48, 4, 16), (60, 16, 28)] {
          let prefix = decoder.decode(&codes[..n * nc]).unwrap().samples;
          let again = decoder.decode(&codes[..n * nc]).unwrap().samples;
-+        if n == 48 { baseline_prefix48 = Some(prefix.clone()); }
++        if n == 48 {
++            baseline_prefix48 = Some(prefix.clone());
++        }
          assert!(
              !report(&format!("prefix {n} repeat"), &prefix, &again, spf),
              "prefix is not repeatable"
-@@ -137,6 +175,38 @@ fn held_prefix_intervals_and_controls() {
+         );
+-        held_differs |= report(
++        let interval_differs = report(
+             &format!("prefix {n} emitted frames {start}..{end}"),
+             &batch[start * spf..end * spf],
+             &prefix[start * spf..end * spf],
+             spf,
+         );
++        held_differs |= interval_differs;
++        if n == 48 {
++            prefix48_differs = interval_differs;
++        }
+     }
+     let (short, _) = stream_codes(&mut decoder, &codes, 12, 8, Context::Prefix).unwrap();
      let (lost, _) = stream_codes(&mut decoder, &codes, 12, 32, Context::NewFramesOnly).unwrap();
      assert!(report("short-hold negative control", &batch, &short, spf));
      assert!(report("lost-context negative control", &batch, &lost, spf));
++    let require_mismatch = match std::env::var("GGTTS_PROBE_REQUIRE_MISMATCH") {
++        Ok(value) => Some(value),
++        Err(std::env::VarError::NotPresent) => None,
++        Err(std::env::VarError::NotUnicode(_)) => panic!("required mismatch setting is not Unicode"),
++    };
++    if check_required_mismatch(require_mismatch.as_deref(), held_differs, prefix48_differs)
++        .expect("same-run mismatch guard failed")
++    {
++        println!("same-run prefix48 frames 4..16 mismatch confirmed");
++    }
 +    if let Some(folder) = std::env::var_os("GGTTS_PROBE_STAGE_DIR") {
 +        let folder = std::path::PathBuf::from(folder);
 +        std::fs::create_dir(&folder).expect("stage output directory must not already exist");
 +        for frames in [48usize, 64] {
 +            let raw = &codes[..frames * nc];
 +            let plain = decoder.decode(raw).unwrap().samples;
-+            let original = if frames == 64 { &batch } else { baseline_prefix48.as_ref().expect("48-frame baseline") };
-+            assert_pcm_bit_identical(original, &plain, "untapped stage control diverged from original baseline");
++            let original = if frames == 64 {
++                &batch
++            } else {
++                baseline_prefix48.as_ref().expect("48-frame baseline")
++            };
++            assert_pcm_bit_identical(
++                original,
++                &plain,
++                "untapped stage control diverged from original baseline",
++            );
 +            let (tapped, stages) = decoder.decode_stage_probe(raw).unwrap();
 +            let (again, repeated) = decoder.decode_stage_probe(raw).unwrap();
 +            assert_pcm_bit_identical(&plain, &tapped.samples, "tap changed PCM");
@@ -483,7 +557,11 @@ index bdb3246..5e978ef 100644
 +                std::fs::write(folder.join(&file_repeat), &repeat.bytes).unwrap();
 +                manifest.push(serde_json::json!({"label":stage.label,"shape":stage.shape,"strides":stage.strides,"time_axis":stage.time_axis,"origin_frame":stage.origin_frame,"input_frames":stage.input_frames,"units_per_frame":stage.units_per_frame,"dtype":"f32","byte_order":"little","file":file,"repeat_file":file_repeat}));
 +            }
-+            std::fs::write(folder.join(format!("{frames}.json")), serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
++            std::fs::write(
++                folder.join(format!("{frames}.json")),
++                serde_json::to_vec_pretty(&manifest).unwrap(),
++            )
++            .unwrap();
 +        }
 +        println!("stage captures written, per-shape tapped and untapped PCM bit-identical");
 +    }

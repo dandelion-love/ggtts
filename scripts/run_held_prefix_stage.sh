@@ -25,7 +25,7 @@ pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{40\}\)";$/\1/p' "$sc
 git -C crates/ggtts-ggml-sys/ggml archive "$pin" | tar -x -C "$scratch/crates/ggtts-ggml-sys/ggml"
 cd "$scratch"
 sha256sum -c <<'PINS'
-fccbb55f7d777238140a0d6479e3fc3ed0b7d0196142718cf9e6f1bdb4f34d34  scripts/held_prefix_stage.patch.in
+03f670d0836439a1a0f3668f889d77f14167924abb1e80bce21b38fac2f904c0  scripts/held_prefix_stage.patch.in
 7632f4c90a818679be7c2eed555b25772730f9f99fd656fe9d833154b756f383  crates/ggtts-qwen3-tts/src/codec.rs
 aa423ef11b7c3ccdc9a0c7364f1d7acc8c296bb97b362bfef949035bd6c73576  scripts/held_prefix_probe.rs
 PINS
@@ -34,12 +34,14 @@ git apply --check "$scratch/decoded.patch"
 git apply "$scratch/decoded.patch"
 sha256sum -c <<'PINS'
 7b23a31b80083dd6af8ad2c97004ee8a9f486c6d358b1d350acc0309a661d891  crates/ggtts-qwen3-tts/src/codec.rs
-081ccf6ce037bb7cf1ade9ff0616d3af5978c0da5905b38a90e451058f12dbfc  scripts/held_prefix_probe.rs
+28fa231b38adfa5181784a68f5ee266246312e5e8eb7295317cef44f9527c73c  scripts/held_prefix_probe.rs
 PINS
 if [[ "${1:-}" == --verify-only ]]; then echo 'stage injection dry run passed'; exit 0; fi
 export CARGO_TARGET_DIR="$scratch/target"
 export GGTTS_PROBE_STAGE_DIR="$scratch/stages"
-export GGTTS_PROBE_REQUIRE_CODES_SHA256=996f0d7a0ae5cb40719793ec1bce0a6ea2e2f0e90de7350aa8523c707b19b0f0
+unset GGTTS_PROBE_REQUIRE_CODES_SHA256
+export GGTTS_PROBE_REQUIRE_MISMATCH=1
+echo sample_scope=distinct-regenerated
 set +e
 bash scripts/run_held_prefix_probe.sh 2>&1 | tee "$scratch/probe.log"
 probe_status=${PIPESTATUS[0]}
@@ -48,7 +50,7 @@ python3 scripts/check_held_prefix_stage_result.py "$probe_status" "$scratch/prob
 # The ignored real-model invocation does not run these nonignored guard plants.
 plant_file=crates/ggtts-qwen3-tts/tests/held_prefix_probe.rs
 ln scripts/held_prefix_probe.rs "$plant_file" || { echo 'plant test path exists' >&2; exit 1; }
-for plant in stage_probe_rejects_wrong_code_hash stage_tap_rejects_perturbed_pcm; do
+for plant in stage_probe_rejects_wrong_code_hash stage_tap_rejects_perturbed_pcm stage_probe_requires_same_run_mismatch; do
   timeout 120s cargo test --locked -p ggtts-qwen3-tts --features ggml,plant --release \
     --test held_prefix_probe -- --exact "$plant" --list | tee "$scratch/$plant.list"
   python3 scripts/check_held_prefix_stage_plant.py list "$plant" "$scratch/$plant.list"

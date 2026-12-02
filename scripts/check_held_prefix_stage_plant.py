@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 
-NAMES = {'stage_probe_rejects_wrong_code_hash', 'stage_tap_rejects_perturbed_pcm'}
+NAMES = {'stage_probe_rejects_wrong_code_hash', 'stage_tap_rejects_perturbed_pcm', 'stage_probe_requires_same_run_mismatch'}
 
 
 def check(mode, name, output):

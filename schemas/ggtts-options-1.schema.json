@@ -555,6 +555,13 @@
         ]
       },
       "properties": {
+        "adaptive_buffer_ms": {
+          "description": "Adaptive playback gate maximum wait in milliseconds; 0 or unset disables it. Unsupported sinks refuse it.",
+          "maximum": 20000,
+          "minimum": 0,
+          "type": "integer",
+          "x-ggtts-phase": "render"
+        },
         "out": {
           "description": "The FLAC to write.",
           "minLength": 1,

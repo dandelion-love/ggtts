@@ -11,6 +11,30 @@ import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
   testWidgets(
+    'unsafe adaptive teardown fences the UI and does not close audio control',
+    (tester) async {
+      ResidentWorkerClient.resetFenceForTesting();
+      final harness = await Harness.start(tester);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('adaptive-unsafe');
+        await harness.waitText('Read failed.');
+        expect(ResidentWorkerClient.requiresRestart, isTrue);
+        expect(harness.events.where((e) => e == 'close'), isEmpty);
+      } finally {
+        final reply = ReceivePort();
+        harness.control?.send({'op': 'close', 'reply': reply.sendPort});
+        await tester.runAsync(
+          () => reply.first.timeout(const Duration(seconds: 3)),
+        );
+        reply.close();
+        await harness.close();
+        ResidentWorkerClient.resetFenceForTesting();
+      }
+    },
+  );
+  testWidgets(
     'adaptive output failure signals independent Stop and remains an error',
     (tester) async {
       final harness = await Harness.start(tester);
@@ -786,6 +810,10 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
       switch (command) {
+        case 'adaptive-unsafe':
+          parent.send({'adaptiveUnsafe': true});
+          parent.send({'error': 'unsafe adaptive cleanup'});
+          commands.close();
         case 'adaptive-failure':
           parent.send({
             'adaptiveFailure': 'planted adaptive output failure',

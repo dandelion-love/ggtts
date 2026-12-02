@@ -285,7 +285,7 @@ Future<void> renderWithSession(
           );
         } on AdaptiveTrialUnsafeCleanup {
           unsafeAdaptiveCleanup = true;
-          ResidentWorkerClient.fenceUnsafeMonitor();
+          port.send({'adaptiveUnsafe': true});
           rethrow;
         }
         adaptiveProducer = AdaptiveTrialProducer(
@@ -450,6 +450,7 @@ Future<void> renderWithSession(
     },
     cleanup: () => closeReadResources(
       closeAudio: () async {
+        Object? adaptiveClosedFailure;
         if (unsafeAdaptiveCleanup) {
           throw StateError(
             'Adaptive worker cleanup could not be confirmed. Restart the app.',
@@ -480,8 +481,11 @@ Future<void> renderWithSession(
                   : null,
             );
             port.send({'adaptiveClosed': true});
+          } on AdaptiveTrialClosedFailure catch (error) {
+            adaptiveClosedFailure = error.cause;
+            port.send({'adaptiveClosed': true});
           } catch (_) {
-            ResidentWorkerClient.fenceUnsafeMonitor();
+            port.send({'adaptiveUnsafe': true});
             rethrow;
           }
         }
@@ -499,8 +503,12 @@ Future<void> renderWithSession(
           }
         }
         if (audioAttached && audio.release() != 0) {
-          throw StateError('Audio cleanup failed.');
+          final failure = StateError('Audio cleanup failed.');
+          if (adaptiveClosedFailure != null)
+            throw ReadOutcomeFailure(adaptiveClosedFailure, failure);
+          throw failure;
         }
+        if (adaptiveClosedFailure != null) throw adaptiveClosedFailure;
       },
       closeModel: () async {
         if (closeSession) await session.close();
@@ -1606,6 +1614,11 @@ class _ReadPageState extends State<ReadPage> {
         await for (final dynamic message in port) {
           if (message is! Map) {
             throw StateError('Read worker exited unexpectedly: $message');
+          }
+          if (message['adaptiveUnsafe'] == true) {
+            monitorShutdownSafe = false;
+            ResidentWorkerClient.fenceUnsafeMonitor();
+            continue;
           }
           if (message['adaptiveFailure'] is String &&
               message['adaptiveReadId'] == _queueReadId &&

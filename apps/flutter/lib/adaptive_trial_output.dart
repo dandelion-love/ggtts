@@ -198,6 +198,14 @@ void adaptiveTrialMonitor(Map<String, Object?> args) {
   }
 }
 
+/// The queue and workers were safely released; [cause] is an operational error.
+class AdaptiveTrialClosedFailure implements Exception {
+  AdaptiveTrialClosedFailure(this.cause);
+  final Object cause;
+  @override
+  String toString() => cause.toString();
+}
+
 class AdaptiveTrialUnsafeCleanup implements Exception {
   AdaptiveTrialUnsafeCleanup(this.primary, this.cleanup);
   final Object primary, cleanup;
@@ -283,6 +291,11 @@ class AdaptiveTrialOutput {
       } catch (_) {}
       try {
         await result.close();
+      } on AdaptiveTrialClosedFailure catch (cleanup) {
+        Error.throwWithStackTrace(
+          ReadOutcomeFailure(error, cleanup.cause),
+          stack,
+        );
       } catch (cleanup) {
         Error.throwWithStackTrace(
           AdaptiveTrialUnsafeCleanup(error, cleanup),
@@ -404,9 +417,11 @@ class AdaptiveTrialOutput {
     api.free(id);
     _events.close();
     if (_failure != null && stopFailure != null) {
-      throw ReadOutcomeFailure(_failure!, stopFailure);
+      throw AdaptiveTrialClosedFailure(
+        ReadOutcomeFailure(_failure!, stopFailure),
+      );
     }
-    if (_failure != null) throw _failure!;
-    if (stopFailure != null) throw stopFailure;
+    if (_failure != null) throw AdaptiveTrialClosedFailure(_failure!);
+    if (stopFailure != null) throw AdaptiveTrialClosedFailure(stopFailure);
   }
 }

@@ -1333,6 +1333,11 @@ pub fn render_plan_with(
         Ok(())
     };
     scheduler.run(&mut work, &mut keep)?;
+    if opts.all_frame_streams() && (frame_active.get() || frame_next.get() != n) {
+        return Err(RenderError::Engine(EngineError(
+            "frame_all scheduler did not complete every chunk".into(),
+        )));
+    }
     // A read shorter than the hold leaves here, levelled over all of it.
     if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);

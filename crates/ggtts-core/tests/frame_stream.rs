@@ -990,3 +990,41 @@ fn empty_first_frame_still_establishes_the_rate_before_later_delivery() {
     assert!(!bad_pcm);
     assert_eq!(complete, vec![0]);
 }
+
+#[test]
+fn all_frame_rejects_scheduler_that_skips_the_plan() {
+    use ggtts_core::pipeline::{render_plan_with, Keep, Scheduler, Work};
+    struct SkipsPlan;
+    impl Scheduler for SkipsPlan {
+        fn name(&self) -> &'static str {
+            "sequential"
+        }
+        fn run<'o>(&mut self, _work: &mut Work<'_, 'o>, _keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+            Ok(())
+        }
+    }
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let mut sink = |_: ggtts_core::pipeline::StreamPiece<'_>| Ok(());
+    let result = render_plan_with(
+        &mut SkipsPlan,
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::Stream {
+            sink: &mut sink,
+            level: StreamMode::Raw,
+        },
+    );
+    assert!(result.is_err());
+}

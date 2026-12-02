@@ -365,6 +365,43 @@ void main() {
     }
   });
 
+  testWidgets(
+    'saved adaptive wait reaches reader and remains outside model documents',
+    (tester) async {
+      final harness = await Harness.start(tester, adaptiveWait: 3000);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        final request = harness.events.whereType<Map>().firstWhere(
+          (e) => e['kind'] == 'render_request',
+        );
+        expect(request['adaptiveWaitMs'], 3000);
+        expect(
+          ((request['render'] as Map)['output'] as Map).containsKey(
+            'adaptive_buffer_ms',
+          ),
+          isFalse,
+        );
+        expect(
+          ((request['load'] as Map)['output'] as Map?)?.containsKey(
+                'adaptive_buffer_ms',
+              ) ??
+              false,
+          isFalse,
+        );
+        expect(
+          ((request['options'] as Map)['output_policy']
+              as Map)['adaptive_buffer_ms'],
+          3000,
+        );
+        harness.worker!.send('adaptive-safe-failure');
+        await harness.waitText('Read failed.');
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
   testWidgets('frame choice reaches the render worker with saved options', (
     tester,
   ) async {
@@ -671,7 +708,8 @@ class Harness {
     bool frameCapable = false,
     bool unsupportedSavedFrame = false,
     bool legacySchema = false,
-    bool adaptiveTrial = false,
+    bool? adaptiveTrial,
+    int? adaptiveWait,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -713,7 +751,8 @@ class Harness {
       MaterialApp(
         home: ReadPage(
           adaptiveTrialOverride: adaptiveTrial,
-          allowMissingAdaptiveClockForTesting: adaptiveTrial,
+          allowMissingAdaptiveClockForTesting:
+              adaptiveTrial == true || adaptiveWait != null,
           prepare: (_) async => {
             'schema': !legacySchema && (frameCapable || unsupportedSavedFrame)
                 ? <String, Object?>{
@@ -729,7 +768,11 @@ class Harness {
               'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
             },
           },
-          loadSettings: () async => frameCapable
+          loadSettings: () async => adaptiveWait != null
+              ? {
+                  'output': {'adaptive_buffer_ms': adaptiveWait},
+                }
+              : frameCapable
               ? {
                   'render': {'seed': 42},
                   'output': {'stream': 'levelled', 'stream_level_seconds': 2},
@@ -893,6 +936,9 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
     eventPort.send({
       'kind': 'render_request',
       'render': request['render'],
+      'load': request['load'],
+      'options': request['options'],
+      'adaptiveWaitMs': request['adaptiveWaitMs'],
       'cancellable': request['cancellable'],
     });
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});

@@ -1620,12 +1620,6 @@ class _ReadPageState extends State<ReadPage> {
           'Adaptive software buffering is unavailable in this reader. Turn it off to continue.',
         );
       }
-      if ((adaptiveWait ?? 0) > 0 &&
-          widget.adaptiveConfig?['waitMs'] != adaptiveWait) {
-        throw UnsupportedError(
-          'Adaptive buffer configuration is unavailable for this selected wait.',
-        );
-      }
       final load = composeLoadDocument(_settings, cache, speaker: speaker);
       if (speaker == null) (load['load'] as Map).remove('speaker');
       final render = renderOptions(
@@ -2566,7 +2560,7 @@ class _ReadPageState extends State<ReadPage> {
               Text(_status, key: const Key('status')),
               if (_adaptiveTrial)
                 Text(
-                  'Adaptive trial: software queue only; estimated delivered audio per active-render second (includes prefill and planned gaps) '
+                  'Adaptive software buffering; maximum gate wait ${(_settings['output'] is Map ? (_settings['output'] as Map)['adaptive_buffer_ms'] : null) ?? widget.adaptiveConfig?['waitMs'] ?? 'unknown'} ms when audio is available. Estimated delivered audio per active-render second (includes prefill and planned gaps) '
                   '${adaptiveRateLabel(_adaptiveRateMillionths, _adaptiveRateStale)}; '
                   'queued frames ${_adaptivePending ?? 'unknown'}. Software progress is not audible playback.',
                 ),

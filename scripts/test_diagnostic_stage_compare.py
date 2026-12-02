@@ -64,7 +64,7 @@ class StageCompareTest(unittest.TestCase):
 
     def test_capture_metadata_fails_closed(self):
         capture = {'label': 'transformer.0', 'dtype': 'f32', 'byte_order': 'little',
-                   'time_axis': 1, 'origin_frame': 0, 'units_per_frame': 1,
+                   'time_axis': 1, 'origin_frame': 0, 'units_per_frame': 1, 'input_frames': 2,
                    'shape': [1, 2, 1, 1], 'strides': [4, 4, 8, 8],
                    'data': struct.pack('<2f', 1, 2)}
         self.assertEqual(module.compare_captures(capture, dict(capture),
@@ -77,6 +77,8 @@ class StageCompareTest(unittest.TestCase):
         nonfinite = dict(capture, data=struct.pack('<2f', float('nan'), 2))
         with self.assertRaises(ValueError):
             module.compare_captures(capture, nonfinite, start_frame=0, end_frame=2)
+        with self.assertRaises(ValueError):
+            module.compare_captures(capture, dict(capture, input_frames=3), start_frame=0, end_frame=2)
         incomplete = dict(capture)
         del incomplete['shape']
         with self.assertRaises(ValueError):

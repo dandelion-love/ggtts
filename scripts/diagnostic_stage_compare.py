@@ -86,6 +86,20 @@ def compare_captures(left, right, *, start_frame, end_frame):
                    for item in (left, right)]
     except KeyError as error:
         raise ValueError('missing tensor metadata') from error
+    for item in (left, right):
+        try:
+            n = item['input_frames']
+            axis = item['time_axis']
+            origin = item['origin_frame']
+            units = item['units_per_frame']
+            shape = item['shape']
+            if (type(n) is not int or type(axis) is not int or type(origin) is not int
+                    or type(units) is not int or not 0 <= axis < 4 or len(shape) != 4
+                    or n <= origin or origin < 0 or units <= 0
+                    or shape[axis] != (n - origin) * units):
+                raise ValueError('unsupported stage time geometry')
+        except (KeyError, TypeError) as error:
+            raise ValueError('missing or invalid stage time geometry') from error
     if not all(isinstance(item[3], bytes) for item in tensors):
         raise ValueError('tensor payload must be immutable bytes')
     result = compare_codec_frames(*tensors, start_frame=start_frame, end_frame=end_frame,

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Local/hosted research only. Keep the original checkout immutable.
 set -euo pipefail
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --verify-only ) ]]; then echo 'invalid runner argument' >&2; exit 1; fi
 : "${RUNNER_TEMP:?set an existing disposable temporary root}"
 : "${GGTTS_PROBE_REVISION:?set exact committed source revision}"
 : "${GGTTS_TINY_TALKER:?set pinned tiny talker}"
@@ -8,6 +9,7 @@ set -euo pipefail
 [[ -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" ]] || { echo 'unsafe temporary root' >&2; exit 1; }
 [[ "$(git rev-parse HEAD)" == "$GGTTS_PROBE_REVISION" ]] || { echo 'source revision mismatch' >&2; exit 1; }
 root=$(cd "$RUNNER_TEMP" && pwd -P)
+[[ "$root" != / ]] || { echo 'unsafe temporary root' >&2; exit 1; }
 scratch=$(mktemp -d "$root/ggtts-stage.XXXXXXXX")
 case "$scratch" in "$root"/ggtts-stage.*) ;; *) echo 'unsafe scratch directory' >&2; exit 1;; esac
 cleanup() { rm -rf -- "$scratch"; }
@@ -34,7 +36,7 @@ sha256sum -c <<'PINS'
 7b23a31b80083dd6af8ad2c97004ee8a9f486c6d358b1d350acc0309a661d891  crates/ggtts-qwen3-tts/src/codec.rs
 081ccf6ce037bb7cf1ade9ff0616d3af5978c0da5905b38a90e451058f12dbfc  scripts/held_prefix_probe.rs
 PINS
-if [[ "${GGTTS_STAGE_DRY_RUN:-0}" == 1 ]]; then echo 'stage injection dry run passed'; exit 0; fi
+if [[ "${1:-}" == --verify-only ]]; then echo 'stage injection dry run passed'; exit 0; fi
 export CARGO_TARGET_DIR="$scratch/target"
 export GGTTS_PROBE_STAGE_DIR="$scratch/stages"
 export GGTTS_PROBE_REQUIRE_CODES_SHA256=996f0d7a0ae5cb40719793ec1bce0a6ea2e2f0e90de7350aa8523c707b19b0f0
@@ -42,7 +44,7 @@ set +e
 bash scripts/run_held_prefix_probe.sh 2>&1 | tee "$scratch/probe.log"
 probe_status=${PIPESTATUS[0]}
 set -e
-grep -Fxq 'stage captures written, per-shape tapped and untapped PCM bit-identical' "$scratch/probe.log" || { echo 'stage capture incomplete' >&2; exit 1; }
+python3 scripts/check_held_prefix_stage_result.py "$probe_status" "$scratch/probe.log"
 python3 scripts/diagnostic_stage_summary.py "$scratch/stages" --start 4 --end 16 \
   --expected latent,pre_conv,transformer_0,transformer_1,transformer_2,transformer_3,transformer_4,transformer_5,transformer_6,transformer_7,transformer_output,upsample_0,upsample_1,decoder_0,decoder_1,decoder_2,decoder_3
 exit "$probe_status"

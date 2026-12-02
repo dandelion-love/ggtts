@@ -4,6 +4,9 @@
 use ggtts_core::engine::{EngineError, Pcm};
 use ggtts_qwen3_tts::codec::{CodecDecoder, Config};
 use ggtts_qwen3_tts::stream::{stream_codes, Context, FrameDecoder, IncrementalDecoder};
+#[path = "support/early_prefix.rs"]
+mod early_prefix;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -105,4 +108,43 @@ fn no_hold_control_blocks_emit_before_finish_with_full_context() {
         assert_eq!(got, [1., 3., 6., 10., 15., 21., 28., 36.]);
         assert!(calls.borrow().iter().all(|input| input.first() == Some(&1)));
     }
+}
+
+#[test]
+fn early_probe_rejects_suppressed_output_without_calling_finish() {
+    struct Suppressed;
+    impl FrameDecoder for Suppressed {
+        fn push(&mut self, _frame: &[i32]) -> Result<Option<Vec<f32>>, EngineError> {
+            Ok(None)
+        }
+        fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+            panic!("must not call finish")
+        }
+        fn frames(&self) -> usize {
+            0
+        }
+    }
+    assert!(!early_prefix::emits_before_finish(&mut Suppressed, &[1, 2, 3, 4], 1).unwrap());
+    let mut codec = CausalCodec::new(Rc::new(RefCell::new(Vec::new())));
+    let mut stream = codec.stream(4, 0);
+    assert!(early_prefix::emits_before_finish(stream.as_mut(), &[1, 2, 3, 4, 5], 1).unwrap());
+}
+
+#[test]
+fn early_probe_propagates_decoder_errors_and_rejects_partial_frames() {
+    struct Fails;
+    impl FrameDecoder for Fails {
+        fn push(&mut self, _frame: &[i32]) -> Result<Option<Vec<f32>>, EngineError> {
+            Err(EngineError("planted".into()))
+        }
+        fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+            panic!("must not finish")
+        }
+        fn frames(&self) -> usize {
+            0
+        }
+    }
+    assert!(early_prefix::emits_before_finish(&mut Fails, &[1, 2], 1).is_err());
+    assert!(early_prefix::emits_before_finish(&mut Fails, &[1, 2, 3], 2).is_err());
+    assert!(early_prefix::emits_before_finish(&mut Fails, &[1], 0).is_err());
 }

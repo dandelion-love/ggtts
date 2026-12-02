@@ -25,6 +25,9 @@
 //! ```
 #![cfg(feature = "ggml")]
 
+#[path = "support/early_prefix.rs"]
+mod early_prefix;
+
 use std::path::{Path, PathBuf};
 
 use ggtts_core::engine::{ChunkRequest, Engine};
@@ -186,6 +189,18 @@ fn the_stream_is_the_batch_decode_on_the_tiny_model() {
             continue;
         }
         let batch = dec.decode(&codes).unwrap().samples;
+        if !extended_controls {
+            use ggtts_qwen3_tts::codec::CodecDecoder;
+            use ggtts_qwen3_tts::stream::Context;
+            for block in [1, 4] {
+                let mut stream = dec.stream_in(block, 0, Context::Prefix).unwrap();
+                if !early_prefix::emits_before_finish(stream.as_mut(), &codes, nc).unwrap() {
+                    failures.push(format!(
+                        "{name} Prefix every={block} hold=0: no push handed samples back before finish"
+                    ));
+                }
+            }
+        }
         for (context, every, hold, expect) in stream_cases(extended_controls) {
             let (streamed, steps) = stream_codes(&mut dec, &codes, every, hold, context).unwrap();
             let early: usize = steps[..steps.len() - 1].iter().sum();

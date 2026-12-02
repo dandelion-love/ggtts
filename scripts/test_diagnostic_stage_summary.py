@@ -37,6 +37,10 @@ class SummaryTest(unittest.TestCase):
             self.make_capture(directory, 64)
             with self.assertRaises(ValueError):
                 summary.summarize(directory, 4, 16, ['other'])
+            row['repeat_file'] = row['file']
+            (directory / '48.json').write_text(json.dumps([row]))
+            with self.assertRaises(ValueError):
+                summary.summarize(directory, 4, 16, ['layer'])
             row['file'] = '../outside'
             (directory / '48.json').write_text(json.dumps([row]))
             with self.assertRaises(ValueError):

@@ -1786,7 +1786,13 @@ class _ReadPageState extends State<ReadPage> {
               message['adaptiveReadId'] == _queueReadId &&
               !_gate.terminal &&
               !_gate.stopRequested) {
-            _adaptiveFailure ??= message['adaptiveFailure'] as String;
+            final nextFailure = message['adaptiveFailure'] as String;
+            final existingFailure = _adaptiveFailure;
+            if (existingFailure == null) {
+              _adaptiveFailure = nextFailure;
+            } else if (!existingFailure.contains(nextFailure)) {
+              _adaptiveFailure = '$existingFailure; additionally: $nextFailure';
+            }
             final id = _adaptiveTrialId;
             if (id != null) {
               try {

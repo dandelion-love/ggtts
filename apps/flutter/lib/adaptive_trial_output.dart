@@ -487,7 +487,10 @@ class AdaptiveTrialOutput {
     final error =
         message['adaptiveConsumerError'] ?? message['adaptiveMonitorError'];
     if (error != null) {
-      _failure ??= StateError(error.toString());
+      final nextFailure = StateError(error.toString());
+      _failure = _failure == null
+          ? nextFailure
+          : ReadOutcomeFailure(_failure!, nextFailure);
       if (!_monitorReady.isCompleted) _monitorReady.completeError(_failure!);
       if (!_consumerReady.isCompleted && _consumer != null) {
         _consumerReady.complete();

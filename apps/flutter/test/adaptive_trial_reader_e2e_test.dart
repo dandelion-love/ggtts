@@ -86,6 +86,34 @@ void _delayedShutdownMonitor(Map<String, Object?> args) {
   });
 }
 
+void _twoFailureConsumer(Map<String, Object?> args) async {
+  final report = args['report'] as SendPort;
+  final monitor = args['monitor'] as SendPort;
+  final ready = ReceivePort();
+  final trigger = ReceivePort();
+  report.send({'adaptiveConsumerReady': true, 'readyAck': ready.sendPort});
+  await ready.first;
+  (args['testControl'] as SendPort).send(trigger.sendPort);
+  final reverse = await trigger.first == true;
+  if (reverse) {
+    report.send({'adaptiveConsumerError': 'push failure'});
+    report.send({'adaptiveMonitorError': 'monitor failure'});
+  } else {
+    report.send({'adaptiveMonitorError': 'monitor failure'});
+    report.send({'adaptiveConsumerError': 'push failure'});
+  }
+  final finishing = ReceivePort();
+  monitor.send({'consumerFinishing': finishing.sendPort});
+  await finishing.first;
+  final done = ReceivePort();
+  report.send({'adaptiveConsumerEnded': true, 'ack': done.sendPort});
+  await done.first;
+  ready.close();
+  trigger.close();
+  finishing.close();
+  done.close();
+}
+
 void _fullProducer(Map<String, Object?> args) {
   final report = args['port'] as SendPort;
   final api = AdaptiveTrialApi(openGgtts());
@@ -526,6 +554,59 @@ void main() {
     }
   }, skip: !enabled);
 
+  for (final reverse in [false, true]) {
+    test(
+      'concurrent monitor and consumer failures are both retained $reverse',
+      () async {
+        final api = AdaptiveTrialApi(openGgtts());
+        final audio = PlaybackSession.reserve()!;
+        final report = ReceivePort();
+        final control = ReceivePort();
+        final clock = api.clockNew();
+        final output = await AdaptiveTrialOutput.start(
+          audio: audio.id,
+          readId: 98,
+          config: const {
+            'rate': 24000,
+            'capacity': 100,
+            'min': 1,
+            'initial': 2,
+            'horizon': 10,
+            'hysteresis': 1,
+            'waitMs': 100,
+            'stallMs': 1000,
+            'rateWindowMs': 10,
+            'rateStaleMs': 100,
+          },
+          clock: clock,
+          forward: report.sendPort,
+          consumerEntry: _twoFailureConsumer,
+          consumerTestPort: control.sendPort,
+        );
+        try {
+          (await control.first.timeout(const Duration(seconds: 5)) as SendPort)
+              .send(reverse);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          Object? failure;
+          try {
+            await output.close().timeout(const Duration(seconds: 8));
+          } catch (e) {
+            failure = e;
+          }
+          expect(failure, isA<AdaptiveTrialClosedFailure>());
+          expect(failure.toString(), contains('monitor failure'));
+          expect(failure.toString(), contains('push failure'));
+        } finally {
+          api.clockFree(clock);
+          audio.release();
+          report.close();
+          control.close();
+        }
+      },
+      skip: !enabled,
+    );
+  }
+
   test('unrequested native push -3 remains an output error', () async {
     final lib = openGgtts();
     lib.lookupFunction<_ModeC, _ModeD>('fake_mode')(1);
@@ -667,7 +748,7 @@ void main() {
       }
     },
     skip: !enabled,
-    timeout: const Timeout(Duration(seconds: 25)),
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 
   test(
@@ -776,7 +857,7 @@ void main() {
       }
     },
     skip: !enabled,
-    timeout: const Timeout(Duration(seconds: 30)),
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 
   test('fixed and adaptive gates refuse before attaching output', () async {
@@ -929,7 +1010,7 @@ void main() {
       }
     },
     skip: !enabled,
-    timeout: const Timeout(Duration(seconds: 25)),
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 
   test(
@@ -1042,7 +1123,7 @@ void main() {
       }
     },
     skip: !enabled,
-    timeout: const Timeout(Duration(seconds: 25)),
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 
   test(

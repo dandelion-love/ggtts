@@ -365,6 +365,29 @@ void main() {
     }
   });
 
+  testWidgets('combined terminal error survives a late direct failure', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, adaptiveTrial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('adaptive-combined-terminal');
+      await harness.waitText('Read failed.');
+      await harness.tick();
+      expect(
+        find.textContaining('planted adaptive output failure'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('planted adaptive monitor failure'),
+        findsOneWidget,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets(
     'saved adaptive wait reaches reader and remains outside model documents',
     (tester) async {
@@ -401,6 +424,38 @@ void main() {
       }
     },
   );
+
+  for (final reverse in [false, true]) {
+    testWidgets(
+      'multiple adaptive failures remain visible after cancellation $reverse',
+      (tester) async {
+        final harness = await Harness.start(tester, adaptiveTrial: true);
+        try {
+          await harness.speak();
+          await harness.waitFor('worker');
+          harness.worker!.send(
+            reverse ? 'adaptive-failure-second' : 'adaptive-failure',
+          );
+          harness.worker!.send(
+            reverse ? 'adaptive-failure' : 'adaptive-failure-second',
+          );
+          await harness.waitFor('stop');
+          harness.worker!.send('adaptive-safe-stopped');
+          await harness.waitText('Read failed.');
+          expect(
+            find.textContaining('planted adaptive output failure'),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('planted adaptive monitor failure'),
+            findsOneWidget,
+          );
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+  }
 
   testWidgets('frame choice reaches the render worker with saved options', (
     tester,
@@ -976,6 +1031,27 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
             'adaptiveFailure': 'planted adaptive output failure',
             'adaptiveReadId': request['adaptiveReadId'],
           });
+        case 'adaptive-combined-terminal':
+          parent.send({'adaptiveSafe': true});
+          parent.send({
+            'error': 'planted adaptive output failure; additionally: planted adaptive monitor failure',
+          });
+          Future<void>.delayed(const Duration(milliseconds: 25), () {
+            parent.send({
+              'adaptiveFailure': 'planted adaptive monitor failure',
+              'adaptiveReadId': request['adaptiveReadId'],
+            });
+            commands.close();
+          });
+        case 'adaptive-failure-second':
+          parent.send({
+            'adaptiveFailure': 'planted adaptive monitor failure',
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-safe-stopped':
+          parent.send({'adaptiveSafe': true});
+          parent.send({'stopped': true});
+          commands.close();
         case 'adaptive-id':
           parent.send({'adaptiveId': 42});
         case 'adaptive-detach':

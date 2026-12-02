@@ -489,6 +489,24 @@ pub extern "C" fn ggtts_adaptive_clock_pause(id: u64, paused: i32) -> i32 {
         Ok(())
     })
 }
+/// Snapshot only: a later stopped state cannot prove what caused an earlier failure.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_adaptive_clock_is_stopped(id: u64, out: *mut i32) -> i32 {
+    guard(|| {
+        if out.is_null() {
+            return Err((GGTTS_ERR_ARG, "null clock state".into()));
+        }
+        let clock = clock_get(id)?;
+        let s = clock
+            .state
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock poisoned".into()))?;
+        unsafe {
+            *out = i32::from(s.stopped);
+        }
+        Ok(())
+    })
+}
 #[no_mangle]
 pub extern "C" fn ggtts_adaptive_clock_stop(id: u64) -> i32 {
     guard(|| {
@@ -781,5 +799,26 @@ mod tests {
         assert!(state.tick_at(t + Duration::from_millis(30), 0, true).unwrap());
         assert_eq!(state.pending_frames, 0);
         assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+    #[test]
+    fn stopped_query_is_non_mutating_and_fails_closed_on_invalid_id() {
+        let mut clock = 0;
+        let mut stopped = -1;
+        assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut clock) }, 0);
+        assert_eq!(ggtts_adaptive_clock_start(clock), 0);
+        let before = clock_get(clock).unwrap().state.lock().unwrap().since;
+        assert_eq!(unsafe { ggtts_adaptive_clock_is_stopped(clock, &mut stopped) }, 0);
+        assert_eq!(stopped, 0);
+        assert_eq!(clock_get(clock).unwrap().state.lock().unwrap().since, before);
+        assert_eq!(ggtts_adaptive_clock_stop(clock), 0);
+        assert_eq!(unsafe { ggtts_adaptive_clock_is_stopped(clock, &mut stopped) }, 0);
+        assert_eq!(stopped, 1);
+        assert_eq!(ggtts_adaptive_clock_free(clock), 0);
+        stopped = 7;
+        assert_eq!(
+            unsafe { ggtts_adaptive_clock_is_stopped(clock, &mut stopped) },
+            GGTTS_ERR_HANDLE
+        );
+        assert_eq!(stopped, 7);
     }
 }

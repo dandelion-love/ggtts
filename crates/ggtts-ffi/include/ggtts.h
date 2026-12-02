@@ -277,6 +277,8 @@ int32_t ggtts_adaptive_clock_start(uint64_t clock);
 int32_t ggtts_adaptive_clock_bind(uint64_t clock, uint64_t buffer);
 int32_t ggtts_adaptive_clock_tick(uint64_t clock, size_t frames, int32_t end, int32_t *accepted);
 int32_t ggtts_adaptive_clock_pause(uint64_t clock, int32_t pause);
+/* Snapshot only; it cannot prove the cause of an earlier output failure. */
+int32_t ggtts_adaptive_clock_is_stopped(uint64_t clock, int32_t *out);
 int32_t ggtts_adaptive_clock_stop(uint64_t clock);
 int32_t ggtts_adaptive_clock_free(uint64_t clock);
 int32_t ggtts_adaptive_stop(uint64_t id);

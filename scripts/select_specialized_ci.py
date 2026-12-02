@@ -167,6 +167,12 @@ def workflow_changes(before, after):
                     hashlib.sha256(new[name].encode()).hexdigest() ==
                     "a18e78317055dff79d5363427a97dbc43797ab3f64254e0aa1330fe97b33112e"):
                 continue
+            # This exact new diagnostic job is the only other exception.
+            # Modifications, removal and mixed relevant changes fail closed.
+            if (name == "held-prefix-probe" and name not in old and
+                    hashlib.sha256(new[name].encode()).hexdigest() ==
+                    "75e929783e52dca5ef0eec17dddfc1e69fc7f1ed33e4b17f10219ebb96a3cd74"):
+                continue
             selected.update(JOB_MAP.get(name, set(JOBS)))
     return selected
 

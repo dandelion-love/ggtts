@@ -307,6 +307,45 @@ jobs:
           grep -F 'no diagnostic fixture matched exactly once' "$RUNNER_TEMP/no-bus.log" || failed=1
           exit "$failed"
 
+  held-prefix-probe:
+    # One isolated, explicitly selected diagnostic PR; not a promotion gate.
+    if: github.event_name == 'pull_request' && github.base_ref == 'rc' && github.head_ref == 'gtd/issue-654-diagnostic' && github.event.pull_request.head.repo.full_name == github.repository
+    name: held-prefix one-text CPU probe (diagnostic)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GGTTS_TINY_CACHE: ${{ github.workspace }}/ggtts-tiny-cache
+      GGTTS_DEVICE: cpu
+      GGTTS_PROBE_REVISION: ${{ github.event.pull_request.head.sha }}
+      CARGO_TARGET_DIR: ${{ runner.temp }}/held-prefix-probe-target
+      GGTTS_PROBE_BUILD_TIMEOUT: 600
+      GGTTS_PROBE_RUN_TIMEOUT: 600
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify source and pinned ggml
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GGTTS_PROBE_REVISION"
+          rustup show active-toolchain || rustup toolchain install
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{40\}\)";$/\1/p' crates/ggtts-ggml-sys/src/lib.rs)
+          test "$(git -C crates/ggtts-ggml-sys/ggml rev-parse HEAD)" = "$pin"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ggtts-tiny-cache
+          key: ggtts-tiny-${{ hashFiles('crates/ggtts-qwen3-tts/fixtures/tiny/SOURCE') }}
+      - name: Verify fixtures and run only the guarded probe
+        run: |
+          set -euo pipefail
+          python3 scripts/test_check_tiny_cpu_build.py
+          python3 scripts/test_check_held_prefix_probe.py
+          eval "$(scripts/tiny_fixture.sh)"
+          export GGTTS_TINY_TALKER GGTTS_CODEC
+          bash scripts/run_held_prefix_probe.sh
+
   tiny-model:
     needs: specialized-selection
     # The no-change check on a real Qwen3-TTS engine, on CPU: the published v0.0.1 talker cut to one talker layer and

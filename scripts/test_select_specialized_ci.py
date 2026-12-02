@@ -36,6 +36,29 @@ def logging_fixtures():
             '[dependencies]\nserde_json = "1"\ntracing = "0.1.44"\ntracing-subscriber = "0.3.23"\n')
 
 
+class HeldPrefixProbeExceptionTest(unittest.TestCase):
+    def test_only_exact_addition_is_exempt_and_mixed_changes_remain_selected(self):
+        root = Path(__file__).resolve().parent.parent
+        current = (root / '.github/workflows/ci.yml').read_text()
+        job = workflow_sections(current)[1]['held-prefix-probe']
+        before = current.replace('  held-prefix-probe:' + job.split(':', 1)[1], '', 1)
+        self.assertNotIn('held-prefix-probe', workflow_sections(before)[1])
+        self.assertEqual(workflow_changes(before, current), set())
+        changed = current.replace("github.head_ref == 'gtd/issue-654-diagnostic'", "github.head_ref == 'other'")
+        self.assertEqual(workflow_changes(before, changed), set(JOBS))
+        self.assertEqual(workflow_changes(current, before), set(JOBS))
+        mixed = ['.github/workflows/ci.yml', 'crates/ggtts-qwen3-tts/src/codec.rs']
+        self.assertIn('ggml', decide('pull_request', 'rc', 'gtd/issue-654-diagnostic', True, mixed, set()))
+        self.assertTrue(tiny_decision('pull_request', 'rc', 'gtd/issue-654-diagnostic', True, '', mixed, False))
+        ffi = ['.github/workflows/ci.yml', 'crates/ggtts-ffi/src/lib.rs']
+        self.assertTrue({'package', 'binding', 'android', 'ggml'} <= decide('pull_request', 'rc', 'gtd/issue-654-diagnostic', True, ffi, set()))
+        flutter = ['.github/workflows/ci.yml', 'apps/flutter/lib/main.dart']
+        self.assertIn('android', decide('pull_request', 'rc', 'gtd/issue-654-diagnostic', True, flutter, set()))
+        self.assertFalse(tiny_decision('pull_request', 'rc', 'gtd/issue-654-diagnostic', True, '', ['scripts/held_prefix_probe.rs'], False))
+        self.assertEqual(decide('pull_request', 'main', 'rc', True, [], set()), set(JOBS))
+        self.assertTrue(tiny_decision('pull_request', 'main', 'rc', True, '', [], False))
+
+
 class TinyDiagnosticExceptionTest(unittest.TestCase):
     def test_only_the_pinned_job_addition_is_exempt(self):
         root = Path(__file__).resolve().parent.parent

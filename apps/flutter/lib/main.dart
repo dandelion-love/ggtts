@@ -323,7 +323,7 @@ Future<void> renderWithSession(
           request['playbackPrebufferMs'] ?? request['trialPrebufferMs'] ?? 0;
       if (request['adaptiveTrial'] == true && fixedPrebuffer != 0) {
         throw UnsupportedError(
-          'Adaptive trial cannot be combined with fixed playback prebuffer.',
+          'Adaptive buffering cannot be combined with fixed playback prebuffer.',
         );
       }
       audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);

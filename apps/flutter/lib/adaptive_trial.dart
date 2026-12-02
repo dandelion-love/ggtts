@@ -160,7 +160,7 @@ class AdaptiveTrialApi {
   final _PcmFreeD _pcmFree;
   void _check(int rc, String op) {
     if (rc == -5) throw ReadStopped();
-    if (rc != 0) throw StateError('Adaptive trial $op failed ($rc).');
+    if (rc != 0) throw StateError('Adaptive buffering $op failed ($rc).');
   }
 
   int create({
@@ -192,7 +192,7 @@ class AdaptiveTrialApi {
       ..rateWindowMs = rateWindowMs
       ..rateStaleMs = rateStaleMs;
     _check(_new(config, out), 'create');
-    if (out.value == 0) throw StateError('Adaptive trial returned no handle.');
+    if (out.value == 0) throw StateError('Adaptive buffering returned no handle.');
     return out.value;
   });
   void push(int id, Float32List pcm, int rate) => using((a) {
@@ -208,7 +208,7 @@ class AdaptiveTrialApi {
     final len = a<Size>();
     _check(_take(id, limit, ptr, len), 'take');
     if (ptr.value == nullptr) {
-      if (len.value != 0) throw StateError('Invalid adaptive trial output.');
+      if (len.value != 0) throw StateError('Invalid adaptive buffering output.');
       return null;
     }
     try {

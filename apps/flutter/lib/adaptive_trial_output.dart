@@ -1,4 +1,4 @@
-// Local experiment only: these isolates do not claim audible presentation.
+// Software queue workers do not claim audible presentation.
 import 'dart:async';
 import 'dart:isolate';
 
@@ -139,7 +139,7 @@ void adaptiveTrialMonitor(Map<String, Object?> args) {
     final audio = PlaybackSession.attach(args['audio'] as int);
     if (audio.usesPresentationTracking) {
       throw UnsupportedError(
-        'Adaptive trial requires verified software queue progress.',
+        'Adaptive buffering requires verified software queue progress.',
       );
     }
     final progress = SoftwareProgress();

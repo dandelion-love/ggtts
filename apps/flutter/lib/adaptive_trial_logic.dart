@@ -1,4 +1,4 @@
-// Local experiment: observations below describe software output, not sound.
+// These observations describe software output, not sound.
 import 'dart:typed_data';
 
 import 'ggtts.dart';
@@ -33,7 +33,7 @@ class AdaptiveTrialProducer {
   void beginPiece(Pcm piece) {
     if (piece.rate != expectedRate) {
       throw UnsupportedError(
-        'Adaptive trial output rate differs from the configured rate.',
+        'Adaptive buffering output rate differs from the configured rate.',
       );
     }
   }

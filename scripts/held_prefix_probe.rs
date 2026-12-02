@@ -115,7 +115,7 @@ fn held_prefix_intervals_and_controls() {
     assert_ne!(&codes[48 * nc..], &altered_future[48 * nc..]);
     let altered = decoder.decode(&altered_future).unwrap().samples;
     assert!(
-        !report("same-shape changed-future frames 0..16", &batch[..16 * spf], &altered[..16 * spf], spf),
+        !report("same-shape changed-future frames 0..28", &batch[..28 * spf], &altered[..28 * spf], spf),
         "earlier output changed when only future codes changed"
     );
     let mut held_differs = false;

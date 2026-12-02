@@ -17,6 +17,20 @@ cannot be stopped through these bindings.
 ## Raw stream boundaries
 
 ABI 9 adds `ggtts_render_opts_boundaries_cancellable`: check `ggtts_abi_version()` or the optional symbol before use.
+
+ABI 10 adds a separately activated bounded software-output controller. It
+accepts caller-chosen sample rate, capacity, startup and rate-estimation bounds;
+creating a controller does not select or start a device. `ggtts_adaptive_available`
+reports the software controller, not whether a platform output supports it.
+A producer reports active generation time excluding model load, callbacks and
+backpressure; a consumer takes frames and acknowledges only verified cumulative
+downstream software progress. A sentence marker uses its committed absolute
+sample end. The caller fences the actual sink on Stop, joins all users before
+releasing their resources, and surfaces sink/monitor errors. Empty successful
+take is EOF; Stop is `GGTTS_ERR_STOPPED`. Metrics are software estimates, not
+audible playback. Finite buffering cannot ensure continuity when generation
+is slower than playback. The header documents ownership and blocking calls.
+
 It requires a cancellation token, a callback, and raw streaming; a levelled stream is refused before generation.
 It uses the same backend capability checks as the cancellable render; an engine without cancellation or the requested
 frame mode refuses it. Python and Kotlin do not yet expose the event stream.

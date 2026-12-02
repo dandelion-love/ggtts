@@ -31,6 +31,23 @@ c ggtts_capabilities: handle, json
 c ggtts_book_inspect: path, token, json
 c ggtts_string_free: s
 c ggtts_last_error_key:
+c ggtts_adaptive_available:
+c ggtts_adaptive_new: config, out
+c ggtts_adaptive_push: id, pcm, len, rate_hz
+c ggtts_adaptive_take: id, limit, out, len
+c ggtts_adaptive_boundary: id, offset
+c ggtts_adaptive_end: id
+c ggtts_adaptive_ack: id, offset
+c ggtts_adaptive_metrics: id, out
+c ggtts_adaptive_clock_new: out
+c ggtts_adaptive_clock_start: clock
+c ggtts_adaptive_clock_bind: clock, buffer
+c ggtts_adaptive_clock_tick: clock, frames, end, accepted
+c ggtts_adaptive_clock_pause: clock, pause
+c ggtts_adaptive_clock_stop: clock
+c ggtts_adaptive_clock_free: clock
+c ggtts_adaptive_stop: id
+c ggtts_adaptive_free: id
 kotlin load: engine, model, codec, voice, threads
 kotlin loadWith: engine, model, codec, voice, threads, speaker, instruction
 kotlin loadWithModels: engine, model, codec, voice, threads, speaker, instruction, cacheDir, allowDownload

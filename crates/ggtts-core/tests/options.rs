@@ -491,3 +491,21 @@ fn a_flag_or_document_value_the_engine_lacks_is_refused() {
     assert_eq!(r.key, "load.cache_dir");
     assert_eq!(warnings, 0);
 }
+
+#[test]
+fn adaptive_playback_option_is_optional_and_bounded() {
+    assert_eq!(Options::default().output.adaptive_buffer_ms, None);
+    for value in [0, 5000, 20000] {
+        let doc = format!(r#"{{"output":{{"adaptive_buffer_ms":{value}}}}}"#);
+        assert_eq!(
+            Options::from_render_json(&doc).unwrap().output.adaptive_buffer_ms,
+            Some(value)
+        );
+    }
+    for doc in [
+        r#"{"output":{"adaptive_buffer_ms":20001}}"#,
+        r#"{"output":{"adaptive_buffer_ms":-1}}"#,
+    ] {
+        assert!(Options::from_render_json(doc).is_err(), "{doc}");
+    }
+}

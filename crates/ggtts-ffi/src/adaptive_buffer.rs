@@ -1,0 +1,785 @@
+//! Opt-in bounded adaptive software output.
+use super::{guard, Fail, GGTTS_ERR_ARG, GGTTS_ERR_ENGINE, GGTTS_ERR_HANDLE, GGTTS_ERR_STOPPED};
+use ggtts_core::adaptive_buffer::{Config, SharedAdaptiveBuffer};
+use std::collections::HashMap;
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc, Mutex, OnceLock,
+};
+use std::time::Duration;
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+struct Entry {
+    buffer: SharedAdaptiveBuffer,
+    taking: AtomicBool,
+    pushing: AtomicBool,
+    clock_attached: AtomicBool,
+    retired: AtomicBool,
+    lifecycle: Mutex<()>,
+    rate_hz: u32,
+}
+struct TakeGuard<'a>(&'a AtomicBool);
+impl Drop for TakeGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+static ITEMS: OnceLock<Mutex<HashMap<u64, Arc<Entry>>>> = OnceLock::new();
+fn items() -> &'static Mutex<HashMap<u64, Arc<Entry>>> {
+    ITEMS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+fn get(id: u64) -> Result<Arc<Entry>, Fail> {
+    items()
+        .lock()
+        .map_err(|_| (GGTTS_ERR_ENGINE, "adaptive registry poisoned".into()))?
+        .get(&id)
+        .cloned()
+        .ok_or((GGTTS_ERR_HANDLE, "unknown adaptive buffer".into()))
+}
+fn err(e: &'static str) -> Fail {
+    (
+        if e == "buffer stopped" {
+            GGTTS_ERR_STOPPED
+        } else {
+            GGTTS_ERR_ENGINE
+        },
+        e.into(),
+    )
+}
+
+/// Version 1 uses mono frame counts and millisecond durations.
+#[repr(C)]
+pub struct AdaptiveConfig {
+    pub size: usize,
+    pub rate_hz: u32,
+    pub capacity_frames: usize,
+    pub min_frames: usize,
+    pub initial_frames: usize,
+    pub horizon_frames: usize,
+    pub hysteresis_frames: usize,
+    pub max_wait_ms: u64,
+    pub downstream_stall_ms: u64,
+    pub rate_window_min_ms: u64,
+    pub rate_stale_ms: u64,
+}
+/// Write an ID only on success; all fields of this version are required.
+/// The software controller is available; this does not claim a device output backend.
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_available() -> u32 {
+    1
+}
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_adaptive_new(config: *const AdaptiveConfig, out: *mut u64) -> i32 {
+    guard(|| {
+        if config.is_null() || out.is_null() {
+            return Err((GGTTS_ERR_ARG, "null adaptive config or ID".into()));
+        }
+        // Only the leading size field needs to be readable before validation.
+        let size = unsafe { config.cast::<usize>().read() };
+        if size != std::mem::size_of::<AdaptiveConfig>() {
+            return Err((GGTTS_ERR_ARG, "unsupported adaptive config size".into()));
+        }
+        let c = unsafe { &*config };
+        if c.size != std::mem::size_of::<AdaptiveConfig>()
+            || c.rate_hz > 768_000
+            || c.capacity_frames > 10_000_000
+            || [
+                c.max_wait_ms,
+                c.downstream_stall_ms,
+                c.rate_window_min_ms,
+                c.rate_stale_ms,
+            ]
+            .into_iter()
+            .any(|v| v > 3_600_000)
+        {
+            return Err((GGTTS_ERR_ARG, "adaptive configuration out of bounds".into()));
+        }
+        let cfg = Config {
+            rate_hz: c.rate_hz,
+            capacity_frames: c.capacity_frames,
+            min_frames: c.min_frames,
+            initial_frames: c.initial_frames,
+            horizon_frames: c.horizon_frames,
+            hysteresis_frames: c.hysteresis_frames,
+            max_wait: Duration::from_millis(c.max_wait_ms),
+            downstream_stall_after: Duration::from_millis(c.downstream_stall_ms),
+            rate_window_min: Duration::from_millis(c.rate_window_min_ms),
+            rate_no_progress_after: Duration::from_millis(c.rate_stale_ms),
+        };
+        let buffer = Arc::new(Entry {
+            buffer: SharedAdaptiveBuffer::new(cfg).map_err(|e| (GGTTS_ERR_ARG, e.into()))?,
+            taking: AtomicBool::new(false),
+            pushing: AtomicBool::new(false),
+            clock_attached: AtomicBool::new(false),
+            retired: AtomicBool::new(false),
+            lifecycle: Mutex::new(()),
+            rate_hz: c.rate_hz,
+        });
+        let id = NEXT
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| (GGTTS_ERR_ENGINE, "adaptive id exhausted".into()))?;
+        items()
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "adaptive registry poisoned".into()))?
+            .insert(id, buffer);
+        unsafe { *out = id };
+        Ok(())
+    })
+}
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_adaptive_push(id: u64, data: *const f32, len: usize, rate_hz: u32) -> i32 {
+    guard(|| {
+        if data.is_null() || len > isize::MAX as usize / std::mem::size_of::<f32>() {
+            return Err((GGTTS_ERR_ARG, "invalid PCM".into()));
+        }
+        let entry = get(id)?;
+        if rate_hz != entry.rate_hz {
+            return Err((GGTTS_ERR_ARG, "PCM sample rate differs from adaptive buffer".into()));
+        }
+        if entry
+            .pushing
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return Err((GGTTS_ERR_ARG, "adaptive buffer already has a producer".into()));
+        }
+        let _push_guard = TakeGuard(&entry.pushing);
+        let data = unsafe { std::slice::from_raw_parts(data, len) };
+        entry.buffer.push_all(data).map_err(err)
+    })
+}
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_adaptive_take(id: u64, limit: usize, out: *mut *mut f32, len: *mut usize) -> i32 {
+    guard(|| {
+        if out.is_null() || len.is_null() {
+            return Err((GGTTS_ERR_ARG, "null output".into()));
+        }
+        unsafe {
+            *out = std::ptr::null_mut();
+            *len = 0;
+        }
+        let entry = get(id)?;
+        if entry
+            .taking
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return Err((GGTTS_ERR_ARG, "adaptive buffer already has a consumer".into()));
+        }
+        let _take_guard = TakeGuard(&entry.taking);
+        match entry.buffer.take_blocking_status(limit).map_err(err)? {
+            ggtts_core::adaptive_buffer::TakeResult::Stopped => {
+                return Err((GGTTS_ERR_STOPPED, "buffer stopped".into()))
+            }
+            ggtts_core::adaptive_buffer::TakeResult::Finished => {}
+            ggtts_core::adaptive_buffer::TakeResult::Frames(samples) => {
+                let mut samples = samples.into_boxed_slice();
+                unsafe {
+                    *len = samples.len();
+                    *out = samples.as_mut_ptr();
+                }
+                std::mem::forget(samples);
+            }
+        }
+        Ok(())
+    })
+}
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_boundary(id: u64, offset: u64) -> i32 {
+    guard(|| get(id)?.buffer.sentence_end_at(offset).map_err(err))
+}
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_end(id: u64) -> i32 {
+    guard(|| get(id)?.buffer.end_input().map_err(err))
+}
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_ack(id: u64, offset: u64) -> i32 {
+    guard(|| get(id)?.buffer.acknowledge_through(offset).map_err(err))
+}
+/// `rate_millionths == -1` means insufficient samples, not zero rate.
+#[repr(C)]
+pub struct AdaptiveMetrics {
+    pending: usize,
+    in_flight: usize,
+    target: usize,
+    rate_millionths: i64,
+    pause_epoch: u64,
+    rate_stale: i32,
+}
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_adaptive_metrics(id: u64, out: *mut AdaptiveMetrics) -> i32 {
+    guard(|| {
+        if out.is_null() {
+            return Err((GGTTS_ERR_ARG, "null metrics".into()));
+        }
+        let m = get(id)?.buffer.metrics().map_err(err)?;
+        unsafe {
+            *out = AdaptiveMetrics {
+                pending: m.pending_frames,
+                in_flight: m.submitted_unacknowledged_frames,
+                target: m.target_frames,
+                rate_millionths: m.rate.map_or(-1, |v| (v * 1_000_000.0) as i64),
+                pause_epoch: m.pause_epoch,
+                rate_stale: i32::from(m.rate_stale),
+            };
+        }
+        Ok(())
+    })
+}
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_stop(id: u64) -> i32 {
+    guard(|| get(id)?.buffer.stop().map_err(err))
+}
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_free(id: u64) -> i32 {
+    guard(|| {
+        let buffer = items()
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "adaptive registry poisoned".into()))?
+            .remove(&id)
+            .ok_or((GGTTS_ERR_HANDLE, "unknown adaptive buffer".into()))?;
+        let _life = buffer
+            .lifecycle
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "buffer lifecycle poisoned".into()))?;
+        buffer.retired.store(true, Ordering::Release);
+        buffer.buffer.stop().map_err(err)
+    })
+}
+
+// A single pre-rate monotonic clock. The same lock orders tick and pause, so
+// monitor and producer never report overlapping intervals.
+struct ClockState {
+    since: Option<std::time::Instant>,
+    unbound_active: Duration,
+    pending_frames: usize,
+    epoch: u64,
+    started_epoch: u64,
+    paused: bool,
+    stopped: bool,
+    buffer: Option<Arc<Entry>>,
+}
+struct RateClock {
+    state: Mutex<ClockState>,
+}
+static CLOCK_NEXT: AtomicU64 = AtomicU64::new(1);
+static CLOCKS: OnceLock<Mutex<HashMap<u64, Arc<RateClock>>>> = OnceLock::new();
+fn clocks() -> &'static Mutex<HashMap<u64, Arc<RateClock>>> {
+    CLOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+fn clock_get(id: u64) -> Result<Arc<RateClock>, Fail> {
+    clocks()
+        .lock()
+        .map_err(|_| (GGTTS_ERR_ENGINE, "clock registry poisoned".into()))?
+        .get(&id)
+        .cloned()
+        .ok_or((GGTTS_ERR_HANDLE, "unknown adaptive clock".into()))
+}
+impl Drop for RateClock {
+    fn drop(&mut self) {
+        if let Ok(state) = self.state.get_mut() {
+            if let Some(b) = state.buffer.take() {
+                b.clock_attached.store(false, Ordering::Release);
+            }
+        }
+    }
+}
+impl ClockState {
+    fn tick_at(&mut self, now: std::time::Instant, frames: usize, end: bool) -> Result<bool, Fail> {
+        if self.stopped {
+            return Err((GGTTS_ERR_STOPPED, "adaptive clock stopped".into()));
+        }
+        let Some(since) = self.since else {
+            return Ok(false);
+        };
+        let valid = !self.paused && self.started_epoch == self.epoch;
+        // Preserve active generation across boundary-only callbacks before the
+        // first PCM supplies a sample rate; callback work remains excluded.
+        if self.buffer.is_none() {
+            if frames != 0 {
+                return Err((GGTTS_ERR_ARG, "bind a rate before reporting PCM".into()));
+            }
+            if valid {
+                self.unbound_active = self.unbound_active.saturating_add(now.saturating_duration_since(since));
+                self.since = if end { None } else { Some(now) };
+            } else {
+                self.unbound_active = Duration::ZERO;
+                if end {
+                    self.since = None;
+                }
+            }
+            return Ok(false);
+        }
+        let buffer = self.buffer.as_ref().unwrap();
+        if buffer.retired.load(Ordering::Acquire) {
+            return Err((GGTTS_ERR_STOPPED, "adaptive buffer freed".into()));
+        }
+        // Once pause intersects a generation, monitor ticks cannot make the
+        // callback's entire sample valid again. The callback closes it; only
+        // a subsequent explicit start opens a new window.
+        if !valid {
+            self.unbound_active = Duration::ZERO;
+            self.pending_frames = 0;
+            if end {
+                self.since = None;
+            }
+            return Ok(false);
+        }
+        let elapsed = now.saturating_duration_since(since).saturating_add(self.unbound_active);
+        self.unbound_active = Duration::ZERO;
+        self.since = if end { None } else { Some(now) };
+        self.pending_frames = self
+            .pending_frames
+            .checked_add(frames)
+            .ok_or((GGTTS_ERR_ENGINE, "clock frame count overflow".into()))?;
+        if elapsed.is_zero() {
+            return Ok(false);
+        }
+        let epoch = buffer.buffer.metrics().map_err(err)?.pause_epoch;
+        let accepted = buffer
+            .buffer
+            .observe_if_epoch(self.pending_frames, elapsed, epoch)
+            .map_err(err)?;
+        if accepted {
+            self.pending_frames = 0;
+        }
+        Ok(accepted)
+    }
+}
+/// Create before native render, after model load. The handle is independently owned.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_adaptive_clock_new(out: *mut u64) -> i32 {
+    guard(|| {
+        if out.is_null() {
+            return Err((GGTTS_ERR_ARG, "null clock ID".into()));
+        }
+        let id = CLOCK_NEXT
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock IDs exhausted".into()))?;
+        let state = ClockState {
+            since: None,
+            unbound_active: Duration::ZERO,
+            pending_frames: 0,
+            epoch: 0,
+            started_epoch: 0,
+            paused: false,
+            stopped: false,
+            buffer: None,
+        };
+        clocks()
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock registry poisoned".into()))?
+            .insert(
+                id,
+                Arc::new(RateClock {
+                    state: Mutex::new(state),
+                }),
+            );
+        unsafe {
+            *out = id;
+        }
+        Ok(())
+    })
+}
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_clock_start(id: u64) -> i32 {
+    guard(|| {
+        let clock = clock_get(id)?;
+        let mut s = clock
+            .state
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock poisoned".into()))?;
+        if s.stopped {
+            return Err((GGTTS_ERR_STOPPED, "adaptive clock stopped".into()));
+        }
+        if s.since.is_some() {
+            return Err((GGTTS_ERR_ARG, "clock already running".into()));
+        }
+        s.since = Some(std::time::Instant::now());
+        s.started_epoch = s.epoch;
+        Ok(())
+    })
+}
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_clock_bind(id: u64, buffer_id: u64) -> i32 {
+    guard(|| {
+        let buffer = get(buffer_id)?;
+        let clock = clock_get(id)?;
+        let mut s = clock
+            .state
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock poisoned".into()))?;
+        if s.stopped {
+            return Err((GGTTS_ERR_STOPPED, "adaptive clock stopped".into()));
+        }
+        let life = buffer
+            .lifecycle
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "buffer lifecycle poisoned".into()))?;
+        if buffer.retired.load(Ordering::Acquire) {
+            return Err((GGTTS_ERR_HANDLE, "adaptive buffer was freed".into()));
+        }
+        if s.buffer.is_some()
+            || buffer
+                .clock_attached
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+                .is_err()
+        {
+            return Err((GGTTS_ERR_ARG, "clock or buffer already bound".into()));
+        }
+        if let Err(e) = buffer.buffer.pause(s.paused) {
+            buffer.clock_attached.store(false, Ordering::Release);
+            return Err(err(e));
+        }
+        drop(life);
+        s.buffer = Some(buffer);
+        Ok(())
+    })
+}
+/// Monitor uses frames=0/end=0; callback entry uses frames/end=1.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_adaptive_clock_tick(id: u64, frames: usize, end: i32, accepted: *mut i32) -> i32 {
+    guard(|| {
+        if accepted.is_null() || !(0..=1).contains(&end) {
+            return Err((GGTTS_ERR_ARG, "invalid clock tick".into()));
+        }
+        let clock = clock_get(id)?;
+        let mut s = clock
+            .state
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock poisoned".into()))?;
+        let valid = s.tick_at(std::time::Instant::now(), frames, end != 0)?;
+        unsafe {
+            *accepted = i32::from(valid);
+        }
+        Ok(())
+    })
+}
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_clock_pause(id: u64, paused: i32) -> i32 {
+    guard(|| {
+        if !(0..=1).contains(&paused) {
+            return Err((GGTTS_ERR_ARG, "invalid pause value".into()));
+        }
+        let clock = clock_get(id)?;
+        let mut s = clock
+            .state
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock poisoned".into()))?;
+        if s.stopped {
+            return Err((GGTTS_ERR_STOPPED, "adaptive clock stopped".into()));
+        }
+        let pause = paused != 0;
+        if pause != s.paused {
+            let epoch = s
+                .epoch
+                .checked_add(1)
+                .ok_or((GGTTS_ERR_ENGINE, "clock epoch exhausted".into()))?;
+            if let Some(b) = &s.buffer {
+                if b.retired.load(Ordering::Acquire) {
+                    return Err((GGTTS_ERR_STOPPED, "adaptive buffer freed".into()));
+                }
+                b.buffer.pause(pause).map_err(err)?;
+            }
+            s.epoch = epoch;
+            s.paused = pause;
+            s.unbound_active = Duration::ZERO;
+            s.pending_frames = 0;
+        }
+        Ok(())
+    })
+}
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_clock_stop(id: u64) -> i32 {
+    guard(|| {
+        let clock = clock_get(id)?;
+        let mut s = clock
+            .state
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock poisoned".into()))?;
+        s.stopped = true;
+        s.since = None;
+        if let Some(b) = &s.buffer {
+            b.buffer.stop().map_err(err)?;
+        }
+        Ok(())
+    })
+}
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_clock_free(id: u64) -> i32 {
+    guard(|| {
+        let clock = clocks()
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock registry poisoned".into()))?
+            .remove(&id)
+            .ok_or((GGTTS_ERR_HANDLE, "unknown adaptive clock".into()))?;
+        let mut s = clock
+            .state
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock poisoned".into()))?;
+        s.stopped = true;
+        s.since = None;
+        if let Some(b) = &s.buffer {
+            b.buffer.stop().map_err(err)?;
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn config() -> AdaptiveConfig {
+        AdaptiveConfig {
+            size: std::mem::size_of::<AdaptiveConfig>(),
+            rate_hz: 24000,
+            capacity_frames: 8,
+            min_frames: 1,
+            initial_frames: 2,
+            horizon_frames: 12,
+            hysteresis_frames: 1,
+            max_wait_ms: 100,
+            downstream_stall_ms: 1000,
+            rate_window_min_ms: 10,
+            rate_stale_ms: 100,
+        }
+    }
+    #[test]
+    fn validates_config_rate_offsets_and_terminal_state() {
+        let short_size: usize = std::mem::size_of::<usize>();
+        let mut short_id = 73;
+        assert_eq!(
+            unsafe { ggtts_adaptive_new((&short_size as *const usize).cast(), &mut short_id) },
+            GGTTS_ERR_ARG
+        );
+        assert_eq!(short_id, 73);
+        let mut c = config();
+        let mut id = 99;
+        c.size = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&c, &mut id) }, GGTTS_ERR_ARG);
+        assert_eq!(id, 99);
+        c = config();
+        c.capacity_frames = 10_000_001;
+        assert_eq!(unsafe { ggtts_adaptive_new(&c, &mut id) }, GGTTS_ERR_ARG);
+        c = config();
+        assert_eq!(unsafe { ggtts_adaptive_new(&c, &mut id) }, 0);
+        let pcm = [1.0f32, 2.0];
+        assert_eq!(
+            unsafe { ggtts_adaptive_push(id, pcm.as_ptr(), 2, 48000) },
+            GGTTS_ERR_ARG
+        );
+        assert_eq!(unsafe { ggtts_adaptive_push(id, pcm.as_ptr(), 2, 24000) }, 0);
+        assert_ne!(ggtts_adaptive_boundary(id, 1), 0);
+        assert_eq!(ggtts_adaptive_boundary(id, 2), 0);
+        let mut out = std::ptr::null_mut();
+        let mut len = 0;
+        assert_eq!(unsafe { ggtts_adaptive_take(id, 2, &mut out, &mut len) }, 0);
+        assert_eq!(unsafe { std::slice::from_raw_parts(out, len) }, &pcm);
+        unsafe { super::super::ggtts_pcm_free(out, len) };
+        assert_ne!(ggtts_adaptive_ack(id, 3), 0);
+        assert_eq!(ggtts_adaptive_ack(id, 2), 0);
+        assert_eq!(ggtts_adaptive_end(id), 0);
+        assert_eq!(unsafe { ggtts_adaptive_take(id, 2, &mut out, &mut len) }, 0);
+        assert_eq!(len, 0);
+        assert!(out.is_null());
+        assert_eq!(ggtts_adaptive_stop(id), 0);
+        assert_eq!(
+            unsafe { ggtts_adaptive_take(id, 2, &mut out, &mut len) },
+            GGTTS_ERR_STOPPED
+        );
+        assert_eq!(ggtts_adaptive_free(id), 0);
+        assert_eq!(ggtts_adaptive_stop(id), GGTTS_ERR_HANDLE);
+    }
+    #[test]
+    fn concurrent_consumer_is_refused_and_stop_wakes_the_owner() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        let worker = std::thread::spawn(move || {
+            let mut out = std::ptr::null_mut();
+            let mut len = 0;
+            unsafe { ggtts_adaptive_take(id, 2, &mut out, &mut len) }
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !get(id).unwrap().taking.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert!(get(id).unwrap().taking.load(Ordering::Acquire));
+        let mut out = std::ptr::null_mut();
+        let mut len = 0;
+        assert_eq!(unsafe { ggtts_adaptive_take(id, 2, &mut out, &mut len) }, GGTTS_ERR_ARG);
+        assert_eq!(ggtts_adaptive_stop(id), 0);
+        assert_eq!(worker.join().unwrap(), GGTTS_ERR_STOPPED);
+        assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+    #[test]
+    fn free_wakes_blocked_consumer_and_invalidates_id() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        let worker = std::thread::spawn(move || {
+            let mut out = std::ptr::null_mut();
+            let mut len = 0;
+            unsafe { ggtts_adaptive_take(id, 1, &mut out, &mut len) }
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !get(id).unwrap().taking.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert!(get(id).unwrap().taking.load(Ordering::Acquire));
+        assert_eq!(ggtts_adaptive_free(id), 0);
+        assert_eq!(worker.join().unwrap(), GGTTS_ERR_STOPPED);
+        assert_eq!(ggtts_adaptive_free(id), GGTTS_ERR_HANDLE);
+    }
+    #[test]
+    fn concurrent_producer_is_refused_and_stop_wakes_blocked_push() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        let worker = std::thread::spawn(move || {
+            let pcm = [1.0f32; 9];
+            unsafe { ggtts_adaptive_push(id, pcm.as_ptr(), pcm.len(), 24000) }
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !get(id).unwrap().pushing.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert!(get(id).unwrap().pushing.load(Ordering::Acquire));
+        let pcm = [2.0f32];
+        assert_eq!(
+            unsafe { ggtts_adaptive_push(id, pcm.as_ptr(), 1, 24000) },
+            GGTTS_ERR_ARG
+        );
+        assert_eq!(ggtts_adaptive_stop(id), 0);
+        assert_eq!(worker.join().unwrap(), GGTTS_ERR_STOPPED);
+        assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+    #[test]
+    fn clock_serializes_prefill_and_monitor_ticks_without_double_count() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        let entry = get(id).unwrap();
+        let start = std::time::Instant::now();
+        let mut state = ClockState {
+            since: Some(start),
+            unbound_active: Duration::ZERO,
+            pending_frames: 0,
+            epoch: 0,
+            started_epoch: 0,
+            paused: false,
+            stopped: false,
+            buffer: None,
+        };
+        assert!(!state.tick_at(start + Duration::from_millis(10), 0, false).unwrap());
+        assert_eq!(state.unbound_active, Duration::from_millis(10));
+        assert!(!state.tick_at(start + Duration::from_millis(20), 0, true).unwrap());
+        assert_eq!(state.unbound_active, Duration::from_millis(20));
+        state.since = Some(start + Duration::from_millis(30));
+        state.buffer = Some(entry.clone());
+        assert!(state.tick_at(start + Duration::from_millis(40), 0, false).unwrap());
+        assert!(state.tick_at(start + Duration::from_millis(50), 960, true).unwrap());
+        for n in 0..2 {
+            let t = start + Duration::from_millis(50 + n * 20);
+            state.since = Some(t);
+            assert!(state.tick_at(t + Duration::from_millis(20), 480, true).unwrap());
+        }
+        assert!((entry.buffer.metrics().unwrap().rate.unwrap() - 1.0).abs() < 1e-9);
+        assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+    #[test]
+    fn clock_pause_invalidates_prefill_and_stop_before_bind_wins() {
+        let mut clock = 0;
+        let mut buffer = 0;
+        assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut clock) }, 0);
+        assert_eq!(ggtts_adaptive_clock_start(clock), 0);
+        assert_eq!(ggtts_adaptive_clock_pause(clock, 1), 0);
+        assert_eq!(ggtts_adaptive_clock_pause(clock, 0), 0);
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut buffer) }, 0);
+        assert_eq!(ggtts_adaptive_clock_bind(clock, buffer), 0);
+        let mut accepted = 9;
+        assert_eq!(unsafe { ggtts_adaptive_clock_tick(clock, 0, 0, &mut accepted) }, 0);
+        assert_eq!(accepted, 0, "monitor cannot restore an invalidated window");
+        assert_eq!(unsafe { ggtts_adaptive_clock_tick(clock, 480, 1, &mut accepted) }, 0);
+        assert_eq!(accepted, 0);
+        assert_eq!(ggtts_adaptive_clock_stop(clock), 0);
+        assert_eq!(ggtts_adaptive_clock_free(clock), 0);
+        assert_eq!(ggtts_adaptive_free(buffer), 0);
+        let mut clock = 0;
+        let mut buffer = 0;
+        assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut clock) }, 0);
+        assert_eq!(ggtts_adaptive_clock_start(clock), 0);
+        assert_eq!(ggtts_adaptive_clock_stop(clock), 0);
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut buffer) }, 0);
+        assert_eq!(ggtts_adaptive_clock_bind(clock, buffer), GGTTS_ERR_STOPPED);
+        assert_eq!(ggtts_adaptive_clock_free(clock), 0);
+        assert_eq!(ggtts_adaptive_free(buffer), 0);
+    }
+
+    #[test]
+    fn clock_bind_and_buffer_free_are_linearizable() {
+        use std::sync::{Arc, Barrier};
+        for _ in 0..100 {
+            let mut clock = 0;
+            let mut buffer = 0;
+            assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut clock) }, 0);
+            assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut buffer) }, 0);
+            let barrier = Arc::new(Barrier::new(2));
+            let other = barrier.clone();
+            let freeing = std::thread::spawn(move || {
+                other.wait();
+                ggtts_adaptive_free(buffer)
+            });
+            barrier.wait();
+            let bind = ggtts_adaptive_clock_bind(clock, buffer);
+            assert!([0, GGTTS_ERR_HANDLE].contains(&bind), "unexpected bind code {bind}");
+            assert_eq!(freeing.join().unwrap(), 0);
+            assert_eq!(ggtts_adaptive_clock_free(clock), 0);
+        }
+    }
+
+    #[test]
+    fn pause_across_unbound_windows_discards_prior_active_time() {
+        let mut clock = 0;
+        assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut clock) }, 0);
+        assert_eq!(ggtts_adaptive_clock_start(clock), 0);
+        let c = clock_get(clock).unwrap();
+        {
+            let mut s = c.state.lock().unwrap();
+            let start = std::time::Instant::now();
+            s.since = Some(start);
+            assert!(!s.tick_at(start + Duration::from_millis(10), 0, true).unwrap());
+            assert_eq!(s.unbound_active, Duration::from_millis(10));
+        }
+        assert_eq!(ggtts_adaptive_clock_start(clock), 0);
+        assert_eq!(ggtts_adaptive_clock_pause(clock, 1), 0);
+        assert_eq!(ggtts_adaptive_clock_pause(clock, 0), 0);
+        let mut accepted = 9;
+        assert_eq!(unsafe { ggtts_adaptive_clock_tick(clock, 0, 1, &mut accepted) }, 0);
+        {
+            let s = c.state.lock().unwrap();
+            assert_eq!(s.unbound_active, Duration::ZERO);
+            assert!(s.since.is_none());
+        }
+        assert_eq!(ggtts_adaptive_clock_free(clock), 0);
+    }
+    #[test]
+    fn zero_elapsed_preserves_frames_for_next_active_window() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        let entry = get(id).unwrap();
+        let t = std::time::Instant::now();
+        let mut state = ClockState {
+            since: Some(t),
+            unbound_active: Duration::ZERO,
+            pending_frames: 0,
+            epoch: 0,
+            started_epoch: 0,
+            paused: false,
+            stopped: false,
+            buffer: Some(entry.clone()),
+        };
+        assert!(!state.tick_at(t, 480, true).unwrap());
+        assert_eq!(state.pending_frames, 480);
+        state.since = Some(t + Duration::from_millis(10));
+        assert!(state.tick_at(t + Duration::from_millis(30), 0, true).unwrap());
+        assert_eq!(state.pending_frames, 0);
+        assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+}

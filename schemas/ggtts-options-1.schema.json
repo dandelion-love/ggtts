@@ -212,6 +212,15 @@
           ],
           "x-ggtts-phase": "load"
         },
+        "subtalker_draft_tree": {
+          "description": "Qwen3-TTS only: a tree of drafted codebooks to verify per code-predictor pass, a JSON file (draft_tree                measure writes one per node budget) checked in one pass whose mask lets a node see only its ancestors.                {\"nodes\": [[0], [1], [0, 0], ...]} (#724): candidate-rank paths, each code drawn with the default's                own uniform and the walk descending while the code drawn is a drafted child, so the codes are the                default predictor's (identity class exact). {\"branching\": [4, 1, 1]} (#728): that many children                sampled from the drafter per node at each depth, accepted by multi-round speculative sampling against                the residual, so the codes are drawn from the default's distribution (identity class distribution).                Needs load.subtalker_speculate above 1; it replaces the chain of K drafts.",
+          "minLength": 1,
+          "type": "string",
+          "x-ggtts-flags": [
+            "--subtalker-draft-tree"
+          ],
+          "x-ggtts-phase": "load"
+        },
         "subtalker_speculate": {
           "description": "Qwen3-TTS only, CPU only until a CUDA run is recorded: speculative codebooks (#628). The code predictor drafts the next codebooks with the later depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed gives different codes from the same distribution (identity class distribution).",
           "enum": [

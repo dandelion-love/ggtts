@@ -12,6 +12,24 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/settings_store.dart';
 
+class TrackingChoiceStore extends SettingsStore {
+  TrackingChoiceStore(super.file);
+  int started = 0;
+  int completed = 0;
+  Object? failure;
+  @override
+  Future<void> save(Map<String, Object?> document) async {
+    started++;
+    try {
+      await super.save(document);
+      completed++;
+    } catch (error) {
+      failure = error;
+      rethrow;
+    }
+  }
+}
+
 class RejectingChoiceStore extends SettingsStore {
   RejectingChoiceStore(super.file);
   @override
@@ -943,6 +961,7 @@ class Harness {
   final ReceivePort inbox;
   final StreamSubscription<dynamic> subscription;
   final List<Object?> events;
+  late TrackingChoiceStore choiceStore;
   Completer<Directory>? initialDirectory;
   Completer<List<PendingReadInfo>>? managerScan;
   final managerScanStarted = Completer<void>();
@@ -1022,6 +1041,7 @@ class Harness {
       }
     });
     harness = Harness(tester, root, inbox, sub, events);
+    harness.choiceStore = TrackingChoiceStore(settingsFile);
     if (delayInitial) harness.initialDirectory = Completer<Directory>();
     final eventPort = inbox.sendPort;
     final fakeControl = makeFakeControl(
@@ -1039,7 +1059,7 @@ class Harness {
         home: ReadPage(
           openSettingsStore: () async => failChoiceSave
               ? RejectingChoiceStore(settingsFile)
-              : SettingsStore(settingsFile),
+              : harness.choiceStore,
           adaptiveTrialOverride: adaptiveTrial,
           allowMissingAdaptiveClockForTesting:
               adaptiveTrial == true || adaptiveWait != null,
@@ -1160,7 +1180,22 @@ class Harness {
       if ((document?['render'] as Map?)?['stream_unit'] == expected) return;
       await tick();
     }
-    fail('Streaming mode was not saved');
+    final dropdown = tester.widget<DropdownButton<String>>(
+      find.byKey(const Key('stream_unit')),
+    );
+    final selected = dropdown.value;
+    final disabled = dropdown.onChanged == null;
+    final errors = find
+        .byKey(const Key('error'))
+        .evaluate()
+        .map((e) => (e.widget as Text).data)
+        .toList();
+    final document = await tester.runAsync(
+      () => SettingsStore(File('${root.path}/options.json')).load(),
+    );
+    fail(
+      'Streaming mode was not saved: selected=$selected disabled=$disabled errors=$errors document=$document started=${choiceStore.started} completed=${choiceStore.completed} failure=${choiceStore.failure}',
+    );
   }
 
   Future<void> waitSpeakReady() async {

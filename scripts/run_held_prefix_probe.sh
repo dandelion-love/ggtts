@@ -18,6 +18,14 @@ sha256sum "$GGTTS_TINY_TALKER" "$GGTTS_CODEC"
 timeout "${GGTTS_PROBE_BUILD_TIMEOUT:-300}" cargo test --locked -p ggtts-qwen3-tts \
   --features ggml,plant --release --test held_prefix_probe --no-run
 python3 scripts/check_tiny_cpu_build.py "$CARGO_TARGET_DIR" native
+list_file=$(mktemp)
+run_file=$(mktemp)
+trap 'rm -f "$list_file" "$run_file"' EXIT
+timeout "${GGTTS_PROBE_BUILD_TIMEOUT:-300}" cargo test --locked -p ggtts-qwen3-tts \
+  --features ggml,plant --release --test held_prefix_probe \
+  -- --ignored --exact held_prefix_intervals_and_controls --list | tee "$list_file"
+python3 scripts/check_held_prefix_probe.py list "$list_file"
 timeout "${GGTTS_PROBE_RUN_TIMEOUT:-300}" cargo test --locked -p ggtts-qwen3-tts \
   --features ggml,plant --release --test held_prefix_probe \
-  -- --ignored --exact held_prefix_intervals_and_controls --nocapture
+  -- --ignored --exact held_prefix_intervals_and_controls --nocapture | tee "$run_file"
+python3 scripts/check_held_prefix_probe.py run "$run_file"

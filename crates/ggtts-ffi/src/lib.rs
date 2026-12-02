@@ -1178,10 +1178,145 @@ pub unsafe extern "C" fn ggtts_capabilities(handle: u64, json: *mut *mut c_char)
     })
 }
 
-/// Free a string [`ggtts_capabilities`] returned. NULL is no string.
+struct LimitedBookOutput<const LIMIT: usize>(Vec<u8>);
+
+impl<const LIMIT: usize> std::io::Write for LimitedBookOutput<LIMIT> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > LIMIT - self.0.len() {
+            return Err(std::io::Error::other("EPUB output exceeds app limit"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// Open without following a final symlink; Unix nonblocking open prevents a FIFO from hanging before fstat.
+// The app passes only private snapshots. The file descriptor, not a race-prone path stat, determines its type.
+fn open_book_snapshot(path: &str) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let kind = file.metadata()?.file_type();
+    if !kind.is_file() || kind.is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "EPUB input must be a regular file",
+        ));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK};
+        // Reject named pipes and device handles even when their attributes resemble a file.
+        if unsafe { GetFileType(file.as_raw_handle() as _) } != FILE_TYPE_DISK {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "EPUB input must be a disk file",
+            ));
+        }
+    }
+    Ok(file)
+}
+
+fn read_book_input(file: &mut impl std::io::Read, signal: &ggtts_core::cancel::CancelSignal) -> Result<Vec<u8>, Fail> {
+    const LIMIT: usize = 32 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 65536];
+    loop {
+        if signal.is_cancelled() {
+            return Err((GGTTS_ERR_STOPPED, "book inspection stopped".to_string()));
+        }
+        let n = file
+            .read(&mut chunk)
+            .map_err(|e| (GGTTS_ERR_ARG, format!("could not read EPUB: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        if n > LIMIT - bytes.len() {
+            return Err((GGTTS_ERR_ARG, "EPUB input exceeds app limit".into()));
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    Ok(bytes)
+}
+
+/// Inspect a bounded app-private EPUB snapshot using the shared book planner.
+/// Cancellation is polled while reading and between stages, not during a parser call.
+/// The caller must retain the snapshot until return and free success with ggtts_string_free.
 ///
 /// # Safety
-/// `s` is NULL or exactly what one `ggtts_capabilities` call wrote, freed once.
+/// path must be a valid NUL-terminated UTF-8 string and json writable.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_book_inspect(path: *const c_char, token: u64, json: *mut *mut c_char) -> i32 {
+    guard(|| {
+        if json.is_null() {
+            return Err((GGTTS_ERR_ARG, "json is NULL".into()));
+        }
+        unsafe { *json = std::ptr::null_mut() };
+        let path = unsafe { arg(path, "path")? };
+        let signal = cancel_registry()
+            .get(token)
+            .ok_or((GGTTS_ERR_HANDLE, "unknown cancellation token".into()))?;
+        let check = || {
+            if signal.is_cancelled() {
+                Err((GGTTS_ERR_STOPPED, "book inspection stopped".to_string()))
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
+        const OUTPUT: usize = 16 * 1024 * 1024;
+        let mut file =
+            open_book_snapshot(path).map_err(|e| (GGTTS_ERR_ARG, format!("could not open EPUB snapshot: {e}")))?;
+        let bytes = read_book_input(&mut file, &signal)?;
+        check()?;
+        let limits = ggtts_book::Limits {
+            entry_bytes: OUTPUT as u64,
+            book_bytes: OUTPUT as u64,
+            ..Default::default()
+        };
+        let book = ggtts_book::Book::read_with_limits(bytes, limits)
+            .map_err(|e| (GGTTS_ERR_ARG, format!("could not inspect EPUB: {e}")))?;
+        check()?;
+        let blocks = book
+            .chapters
+            .iter()
+            .try_fold(0usize, |n, c| n.checked_add(c.blocks.len()))
+            .ok_or((GGTTS_ERR_ARG, "EPUB block count exceeds app limit".into()))?;
+        if blocks > 10000 {
+            return Err((GGTTS_ERR_ARG, "EPUB block count exceeds app limit".into()));
+        }
+        let value = ggtts_book::inspect::inspect_book(&book, "qwen3-tts", ggtts_book::plan::DEFAULT_SEED_ROOT)
+            .map_err(|e| (GGTTS_ERR_ARG, e))?;
+        check()?;
+        let mut out = LimitedBookOutput::<OUTPUT>(Vec::new());
+        serde_json::to_writer(&mut out, &value)
+            .map_err(|e| (GGTTS_ERR_ARG, format!("could not serialize EPUB: {e}")))?;
+        check()?;
+        let out = CString::new(out.0).map_err(|_| (GGTTS_ERR_ENGINE, "EPUB result contains NUL".into()))?;
+        unsafe { *json = out.into_raw() };
+        Ok(())
+    })
+}
+
+/// Free a string returned by [`ggtts_capabilities`] or [`ggtts_book_inspect`]. NULL is no string.
+///
+/// # Safety
+/// `s` is NULL or exactly one returned string, freed once.
 #[no_mangle]
 pub unsafe extern "C" fn ggtts_string_free(s: *mut c_char) {
     if !s.is_null() {
@@ -1935,5 +2070,31 @@ mod load_progress_tests {
         assert_eq!(rc, GGTTS_ERR_ARG);
         assert_eq!(untouched, 42);
         assert_eq!(calls, 0);
+    }
+}
+
+#[cfg(test)]
+mod book_inspect_input_tests {
+    use super::*;
+    #[test]
+    fn serialization_refuses_output_over_the_limit() {
+        let mut out = LimitedBookOutput::<8>(Vec::new());
+        assert!(serde_json::to_writer(&mut out, &"123456789").is_err());
+        assert!(out.0.len() <= 8);
+    }
+
+    #[test]
+    fn cancellation_during_input_is_observed_without_returning_partial_bytes() {
+        struct CancelOnRead(ggtts_core::cancel::CancelSignal);
+        impl std::io::Read for CancelOnRead {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                self.0.cancel();
+                buffer[0] = 7;
+                Ok(1)
+            }
+        }
+        let signal = ggtts_core::cancel::CancelSignal::new();
+        let result = read_book_input(&mut CancelOnRead(signal.clone()), &signal);
+        assert!(matches!(result, Err((GGTTS_ERR_STOPPED, _))));
     }
 }

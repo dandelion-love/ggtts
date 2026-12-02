@@ -161,6 +161,12 @@ def workflow_changes(before, after):
     selected = set()
     for name in old.keys() | new.keys():
         if old.get(name) != new.get(name):
+            # One reviewed addition only. Any later edit, removal, header
+            # change, or unrecognized job selects the full matrix as before.
+            if (name == "tiny-cpu-diagnostic" and name not in old and
+                    hashlib.sha256(new[name].encode()).hexdigest() ==
+                    "a18e78317055dff79d5363427a97dbc43797ab3f64254e0aa1330fe97b33112e"):
+                continue
             selected.update(JOB_MAP.get(name, set(JOBS)))
     return selected
 
@@ -375,7 +381,8 @@ def cuda_decision(event, base_ref, ref, paths):
 # and every promotion runs this job. Documentation never selects it.
 TINY_PREFIXES = ("crates/ggtts-qwen3-tts/", "crates/ggtts-core/", "crates/ggtts-ggml-sys/", "crates/ggtts-instruments/",
                  "crates/ggtts-cli/", "instruments/")
-TINY_FILES = {"scripts/tiny_fixture.sh", "scripts/cut_tiny_fixture.py", "scripts/check_tiny_partition.py", "Cargo.toml", "Cargo.lock",
+TINY_FILES = {"scripts/tiny_fixture.sh", "scripts/cut_tiny_fixture.py", "scripts/check_tiny_partition.py",
+              "scripts/select_specialized_ci.py", "scripts/test_select_specialized_ci.py", "Cargo.toml", "Cargo.lock",
               "rust-toolchain.toml", ".gitmodules", "crates/ggtts-book/tests/steer_tiny.rs"}
 TINY_JOB = "tiny-model"
 TINY_GOLDEN_JOB = "tiny-model-golden"

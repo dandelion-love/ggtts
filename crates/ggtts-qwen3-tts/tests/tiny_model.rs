@@ -1140,10 +1140,8 @@ mod speculative {
     }
 }
 
-/// Runs the arms an [`speculative::Experiment`] is given on the first frame of one fixture text: the frame's real
-/// hidden state and codebook 0, every trial from a fresh stream position. The arms' draws, in order.
-#[cfg(feature = "plant")]
 /// Drafter offset files for the tests (#685): the safetensors layout `DraftOffsets::load` reads.
+#[cfg(feature = "plant")]
 mod offsets {
     use std::path::Path;
 
@@ -1240,6 +1238,7 @@ mod offsets {
 /// #685: offsets of zero draft exactly as the untrained head drafter (same codes, same acceptance), offsets that
 /// move the rows change what is drafted, and a file that does not fit the talker is refused with the reason.
 #[test]
+#[cfg(feature = "plant")]
 #[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
 fn drafter_offsets_of_zero_are_the_untrained_drafter_and_a_bad_file_is_refused() {
     use ggtts_qwen3_tts::talker::{HeadDrafter, SpeculativeCodePredictor};
@@ -1340,6 +1339,8 @@ fn drafter_offsets_of_zero_are_the_untrained_drafter_and_a_bad_file_is_refused()
     assert!(talker.load_draft_offsets(&file("missing.safetensors")).is_err());
 }
 
+/// Runs the arms of a speculative experiment on the first frame of one fixture text.
+#[cfg(feature = "plant")]
 fn speculative_experiment(
     arms: Vec<Box<dyn ggtts_qwen3_tts::talker::CodePredictor>>,
     trials: usize,

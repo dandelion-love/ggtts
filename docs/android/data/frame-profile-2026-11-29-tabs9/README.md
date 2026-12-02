@@ -69,6 +69,8 @@ Limits: one tablet, one 129-frame line, 3 runs per arm, 4 threads only, the ther
 temperatures or clocks. The memory bench's per-thread bests are summed, so the ceiling is an upper estimate. The 7 to 18% gaps to the
 Fold5 come from one set of runs on each device.
 
+To repeat this run or add a device, see [Profiling ggtts on an Android device](../../profiling-a-device.md).
+
 ## Files
 
 `tabs9-timed-N.{log,timing.json,mem,rss}` and `tabs9-untimed-N.…` (N = 1 to 3), `frame-profile.stdout` (both binaries' hashes and each

@@ -11,6 +11,8 @@ generated: { by: claude-code/opus-5.5, at: 2026-11-12T07:30:00-07:00 }
 The on-device measurements run `ggtts-render` from `adb shell`, with the same flags as on desktop. This covers the
 token and sample parity, peak memory (`VmHWM`), the timing report, and thermals sampled alongside. The scripts are
 in `scripts/android_on_device/`, and `scripts/android_parity.py` compares the results.
+To profile one generated frame or the memory bandwidth on a device, or to repeat that on another, follow
+[Profiling ggtts on an Android device](../../profiling-a-device.md).
 
 # Why
 

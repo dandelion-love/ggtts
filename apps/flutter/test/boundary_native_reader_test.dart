@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/adaptive_trial.dart';
 import 'package:ggtts_app/main.dart' show renderWithSession;
 import 'package:ggtts_app/playback_session.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
@@ -40,7 +41,7 @@ class _Audio implements ReadPlayback {
 
 void main() {
   late Directory temp;
-  late String newer, older, missing;
+  late String newer, older, missing, noAdaptive;
   setUpAll(() async {
     temp = await Directory.systemTemp.createTemp('ggtts-boundary-reader-');
     Future<String> build(String name, List<String> defs) async {
@@ -62,10 +63,22 @@ void main() {
     newer = await build('abi9', []);
     older = await build('abi8', ['-DFAKE_ABI=8']);
     missing = await build('missing', ['-DOMIT_BOUNDARY']);
+    noAdaptive = await build('abi10-no-adaptive', ['-DFAKE_ABI=10']);
   });
   tearDownAll(() async {
     await temp.delete(recursive: true);
   });
+
+  test('adaptive ABI and missing-symbol detection refuse explicitly', () {
+    expect(
+      () => AdaptiveTrialApi(DynamicLibrary.open(older)),
+      throwsUnsupportedError,
+    );
+    expect(
+      () => AdaptiveTrialApi(DynamicLibrary.open(noAdaptive)),
+      throwsUnsupportedError,
+    );
+  }, skip: !Platform.isLinux);
 
   test('invalid PCM rate cannot reach the allocation hook', () async {
     final lib = DynamicLibrary.open(newer);

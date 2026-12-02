@@ -75,8 +75,22 @@ one file, which share one copy of the weights, and with `--fp16` stores the weig
 Through the shared fp16 file, the 8 fixtures read the same as above against the f32 GGUF: correlation 0.99921 to
 0.99993, RMS 0.00076 to 0.00223, right-padding exact, the planted seam refused on all 8.
 
+## Where the GPU has to split it
+
+The GPU delegate keeps a tensor in textures no wider than 16,384, so any op touching a longer sequence stays off the
+GPU. `scripts/litert/codec_gpu_width.py` reads the 64-frame graph of the shared fp16 file:
+
+* The decoder's lengths along its ladder are 64 frames, then 2,048, 10,240, 40,960 and 122,880 samples (64 x 1,920).
+* 171 of the graph's 1,138 ops touch a tensor wider than 16,384: everything from the transposed convolution of the
+  last-but-one upsampling block on (13 `CONV_2D`, 2 `TRANSPOSE_CONV`, and the activations, pads and reshapes between
+  them), up to the output convolution.
+* At 128 and 192 frames every length doubles or triples, so the block before also crosses the limit (20,480 and
+  30,720 samples), and the GPU part ends one block earlier.
+
+So a GPU arm runs the pre-transformer and the first upsampling blocks on GPU and either the last two (three at 128 and
+192 frames) on CPU, or tiles those blocks in time with overlap, as the luweigen export does with three graphs. The
+split is stated, not built: whether the GPU part is worth a hand-off is #584's measurement.
+
 ## Not yet done
 
-* **GPU:** Google keeps this decoder on CPU because a 1D convolution exceeds the GPU texture width (16,384). The
-  split the GPU needs is not yet measured.
 * **Speed:** nothing here is timed. The phone measurement is #584.

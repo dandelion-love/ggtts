@@ -67,6 +67,46 @@ void main() {
     await temp.delete(recursive: true);
   });
 
+  test('validated PCM entry exposes rate before piece delivery', () async {
+    final lib = DynamicLibrary.open(newer);
+    lib.lookupFunction<_ModeC, _ModeD>('fake_mode')(1);
+    final cancel = CancellationApi(lib);
+    final token = cancel.create();
+    final session = SharedEngineSession(GgttsModelApi(Ggtts(lib)));
+    final events = <String>[];
+    try {
+      await session.render(
+        {},
+        'test',
+        {
+          'output': {'stream': 'raw'},
+        },
+        (pcm) {
+          events.add('piece:${pcm.rate}:${pcm.samples.length}');
+          return true;
+        },
+        cancellationToken: token,
+        stopped: () => false,
+        onBoundary: (_) {
+          events.add('boundary');
+          return true;
+        },
+        requireBoundaries: true,
+        onBoundaryEventEntry: (frames, rate) =>
+            events.add('entry:$frames:$rate'),
+      );
+      expect(events, [
+        'entry:4:24000',
+        'piece:24000:4',
+        'entry:0:null',
+        'boundary',
+      ]);
+    } finally {
+      await session.close();
+      cancel.free(token);
+    }
+  }, skip: !Platform.isLinux);
+
   test(
     'ABI 9 actual reader dispatches copied PCM and ordered markers',
     () async {

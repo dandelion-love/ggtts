@@ -34,7 +34,7 @@ abstract interface class SharedBoundaryModelApi {
     bool Function(Pcm, bool provisional) onPiece,
     bool Function(PlannedAudioBoundary) onBoundary,
     int token, {
-    void Function(int frames)? onEventEntry,
+    void Function(int frames, int? rate)? onEventEntry,
     void Function()? onEventExit,
   });
 }
@@ -80,7 +80,7 @@ class GgttsModelApi implements SharedModelApi, SharedBoundaryModelApi {
     bool Function(Pcm, bool provisional) onPiece,
     bool Function(PlannedAudioBoundary) onBoundary,
     int token, {
-    void Function(int frames)? onEventEntry,
+    void Function(int frames, int? rate)? onEventEntry,
     void Function()? onEventExit,
   }) => engine.renderBoundaryStream(
     handle,
@@ -137,7 +137,7 @@ class SharedEngineSession {
     bool Function(PlannedAudioBoundary)? onBoundary,
     void Function(bool available)? onBoundaryAvailability,
     void Function(bool provisional)? onBoundaryPcm,
-    void Function(int frames)? onBoundaryEventEntry,
+    void Function(int frames, int? rate)? onBoundaryEventEntry,
     void Function()? onBoundaryEventExit,
     bool requireBoundaries = false,
   }) {
@@ -206,9 +206,9 @@ class SharedEngineSession {
                 }
               },
               cancellationToken,
-              onEventEntry: (frames) {
+              onEventEntry: (frames, rate) {
                 try {
-                  onBoundaryEventEntry?.call(frames);
+                  onBoundaryEventEntry?.call(frames, rate);
                 } catch (_) {
                   callbackFailed = true;
                   rethrow;

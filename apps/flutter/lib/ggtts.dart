@@ -488,7 +488,7 @@ class Ggtts {
     bool Function(Pcm, bool provisional) onPiece,
     bool Function(PlannedAudioBoundary) onBoundary, {
     required int cancellationToken,
-    void Function(int frames)? onEventEntry,
+    void Function(int frames, int? rate)? onEventEntry,
     void Function()? onEventExit,
   }) {
     final render = _boundaryRender;
@@ -514,12 +514,32 @@ class Ggtts {
         if ((e.kind != 0 && e.kind != 1) || e.len > 0x7fffffff) {
           throw StateError('Invalid native boundary event.');
         }
-        onEventEntry?.call(e.kind == 0 ? e.len : 0);
         if (e.chunk != expectedChunk ||
             e.textLen > 1048576 ||
             (e.text == nullptr && e.textLen != 0)) {
           throw StateError('Invalid native chunk identity.');
         }
+        if (e.kind == 0) {
+          if (e.start != expectedEnd ||
+              e.rate == 0 ||
+              (expectedRate != null && e.rate != expectedRate) ||
+              (e.samples == nullptr && e.len != 0) ||
+              e.flags & ~1 != 0) {
+            throw StateError('Invalid native boundary PCM.');
+          }
+        } else if (e.start != expectedEnd ||
+            e.len != 0 ||
+            e.samples != nullptr ||
+            e.rate != 0 ||
+            e.flags & ~14 != 0) {
+          throw StateError('Invalid native chunk completion.');
+        }
+        // Cheap structural validation precedes the timing hook; text and PCM
+        // copies and consumer backpressure are outside active generation.
+        onEventEntry?.call(
+          e.kind == 0 ? e.len : 0,
+          e.kind == 0 ? e.rate : null,
+        );
         final chunkText = e.textLen == 0
             ? ''
             : utf8.decode(e.text.asTypedList(e.textLen));
@@ -528,14 +548,6 @@ class Ggtts {
           throw StateError('Native chunk text changed during delivery.');
         }
         if (e.kind == 0) {
-          if (e.start != expectedEnd ||
-              e.rate == 0 ||
-              (expectedRate != null && e.rate != expectedRate) ||
-              e.len > 0x7fffffff ||
-              (e.samples == nullptr && e.len != 0) ||
-              e.flags & ~1 != 0) {
-            throw StateError('Invalid native boundary PCM.');
-          }
           final samples = e.len == 0
               ? Float32List(0)
               : Float32List.fromList(e.samples.asTypedList(e.len));
@@ -544,14 +556,6 @@ class Ggtts {
           final accepted = onPiece(Pcm(samples, e.rate), e.flags & 1 != 0);
           if (accepted) onEventExit?.call();
           return accepted ? 0 : 1;
-        }
-        if (e.kind != 1 ||
-            e.start != expectedEnd ||
-            e.len != 0 ||
-            e.samples != nullptr ||
-            e.rate != 0 ||
-            e.flags & ~14 != 0) {
-          throw StateError('Invalid native chunk completion.');
         }
         final marker = PlannedAudioBoundary(
           e.chunk,

@@ -38,7 +38,7 @@ class AdaptiveTrialProducer {
     }
   }
 
-  void eventEntry(int frames) => _generationEnd(frames);
+  void eventEntry(int frames, [int? rate]) => _generationEnd(frames);
   void eventExit() => generationStart();
 
   void pushPiece(Pcm piece) {

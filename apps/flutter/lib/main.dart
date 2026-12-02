@@ -309,6 +309,28 @@ Future<void> renderWithSession(
             return true;
           },
           cancellationToken: cancellable ? request['token'] as int : null,
+          onBoundary: request['boundaryEvents'] == true
+              ? (boundary) {
+                  port.send({
+                    'boundary': {
+                      'chunk': boundary.chunk,
+                      'end': boundary.end,
+                      'sentence': boundary.sentenceEnd,
+                      'paragraph': boundary.paragraphEnd,
+                      'input': boundary.inputEnd,
+                    },
+                  });
+                  return true;
+                }
+              : null,
+          onBoundaryPcm: request['boundaryEvents'] == true
+              ? (provisional) =>
+                    port.send({'boundaryPcmProvisional': provisional})
+              : null,
+          onBoundaryAvailability: request['boundaryEvents'] == true
+              ? (available) => port.send({'boundaryAvailable': available})
+              : null,
+          requireBoundaries: request['requireBoundaries'] == true,
           stopped: () {
             final state = audio.state();
             if (state < 0) throw StateError('Audio session is unavailable.');
@@ -1435,6 +1457,7 @@ class _ReadPageState extends State<ReadPage> {
           'token': initial['token'],
           'cancellable': _cancellable,
           'queueMonitorManaged': true,
+          'boundaryEvents': true,
           if (_diagnostics != null) 'timingPort': port.sendPort,
         };
         if (widget.renderEntry == renderWorker &&

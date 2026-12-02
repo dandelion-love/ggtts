@@ -24,7 +24,20 @@ abstract interface class SharedModelApi {
   void free(int handle);
 }
 
-class GgttsModelApi implements SharedModelApi {
+/// Optional shared native stream; existing model APIs remain compatible.
+abstract interface class SharedBoundaryModelApi {
+  bool get supportsBoundaryEvents;
+  void renderBoundaries(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm, bool provisional) onPiece,
+    bool Function(PlannedAudioBoundary) onBoundary,
+    int token,
+  );
+}
+
+class GgttsModelApi implements SharedModelApi, SharedBoundaryModelApi {
   GgttsModelApi(this.engine);
   final Ggtts engine;
 
@@ -53,6 +66,24 @@ class GgttsModelApi implements SharedModelApi {
     text,
     options,
     onPiece,
+    cancellationToken: token,
+  );
+  @override
+  bool get supportsBoundaryEvents => engine.supportsBoundaryEvents;
+  @override
+  void renderBoundaries(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm, bool provisional) onPiece,
+    bool Function(PlannedAudioBoundary) onBoundary,
+    int token,
+  ) => engine.renderBoundaryStream(
+    handle,
+    text,
+    options,
+    onPiece,
+    onBoundary,
     cancellationToken: token,
   );
   @override
@@ -97,6 +128,10 @@ class SharedEngineSession {
     required FutureOr<bool> Function() stopped,
     void Function(int handle)? onReady,
     int Function(int Function())? measureLoad,
+    bool Function(PlannedAudioBoundary)? onBoundary,
+    void Function(bool available)? onBoundaryAvailability,
+    void Function(bool provisional)? onBoundaryPcm,
+    bool requireBoundaries = false,
   }) {
     var callbackFailed = false;
     var renderEntered = false;
@@ -110,7 +145,7 @@ class SharedEngineSession {
         renderHandle = handle;
         renderEntered = true;
         try {
-          api.render(handle, text, renderDocument, (piece) {
+          bool acceptPiece(Pcm piece) {
             try {
               final accepted = onPiece(piece);
               if (!accepted) callbackFailed = true;
@@ -119,7 +154,60 @@ class SharedEngineSession {
               callbackFailed = true;
               rethrow;
             }
-          }, cancellationToken);
+          }
+
+          final output = renderDocument['output'];
+          final raw =
+              output is Map &&
+              (output['stream'] == 'raw' || output['stream_raw'] == true);
+          final boundaryApi = api;
+          final available =
+              onBoundary != null &&
+              cancellationToken != null &&
+              raw &&
+              boundaryApi is SharedBoundaryModelApi &&
+              (boundaryApi as SharedBoundaryModelApi).supportsBoundaryEvents;
+          onBoundaryAvailability?.call(available);
+          if (requireBoundaries && !available) {
+            throw UnsupportedError(
+              'Natural-boundary buffering is unavailable for this library or output mode.',
+            );
+          }
+          if (available) {
+            (boundaryApi as SharedBoundaryModelApi).renderBoundaries(
+              handle,
+              text,
+              renderDocument,
+              (piece, provisional) {
+                try {
+                  onBoundaryPcm?.call(provisional);
+                  return acceptPiece(piece);
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
+              (boundary) {
+                try {
+                  final accepted = onBoundary(boundary);
+                  if (!accepted) callbackFailed = true;
+                  return accepted;
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
+              cancellationToken,
+            );
+          } else {
+            api.render(
+              handle,
+              text,
+              renderDocument,
+              acceptPiece,
+              cancellationToken,
+            );
+          }
         } catch (error, stack) {
           // Callback refusal or an exception can also surface as native -5.
           // Keep that error distinct from cooperative token cancellation.

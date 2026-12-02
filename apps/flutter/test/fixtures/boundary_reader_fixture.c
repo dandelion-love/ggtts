@@ -1,0 +1,28 @@
+/* Trial-only ABI-9 fixture; legacy exports come from the existing fixture. */
+#ifndef FAKE_ABI
+#define FAKE_ABI 9
+#endif
+#include "read_native_fixture.c"
+#if FAKE_ABI >= 9 && !defined(OMIT_BOUNDARY)
+static atomic_int bad_boundary;
+void fake_bad_boundary(int value) { atomic_store(&bad_boundary, value); }
+typedef struct boundary_event {
+    uint32_t kind, flags; size_t chunk; const uint8_t *text; size_t text_len, start;
+    const float *samples; size_t len; uint32_t rate;
+} boundary_event;
+typedef int32_t (*boundary_fn)(void *, const boundary_event *);
+int32_t ggtts_render_opts_boundaries_cancellable(uint64_t h, const char *text, const char *doc,
+    uint64_t id, boundary_fn callback, void *user) {
+    (void)h; (void)doc;
+    if (id != atomic_load(&token_id)) return -2;
+    if (!callback) return -1;
+    const uint8_t *t = (const uint8_t *)text; size_t n = strlen(text);
+    float audio[4] = {0.1f, 0.2f, 0.3f, 0.4f};
+    boundary_event piece = {0, 1, 0, t, n, 0, audio, 4, 24000};
+    if (callback(user, &piece) || atomic_load(&cancelled)) return -5;
+    boundary_event end = {1, 2 | 4 | 8, 0, t, n, 4, NULL, 0, 0};
+    if (atomic_load(&bad_boundary)) end.start = 5;
+    if (callback(user, &end) || atomic_load(&cancelled)) return -5;
+    return 0;
+}
+#endif

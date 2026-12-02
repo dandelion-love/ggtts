@@ -265,6 +265,23 @@ Future<void> renderWithSession(
         ? null
         : (line) => timingPort.send({'timing': line}),
   );
+  Future<void> adaptiveUiHandshake(String kind, int id) async {
+    if (request['adaptiveUiManaged'] != true) return;
+    final ack = ReceivePort();
+    try {
+      port.send({
+        kind: id,
+        'adaptiveReadId': request['adaptiveReadId'],
+        'ack': ack.sendPort,
+      });
+      if (await ack.first.timeout(const Duration(seconds: 5)) != true) {
+        throw StateError('Adaptive UI handshake was not acknowledged.');
+      }
+    } finally {
+      ack.close();
+    }
+  }
+
   await runReadOutcome(
     generate: () async {
       final fixedPrebuffer =
@@ -282,6 +299,10 @@ Future<void> renderWithSession(
             audio: request['audio'] as int,
             readId: request['adaptiveReadId'] as int,
             forward: port,
+            onCreated: (id) => port.send({'adaptiveId': id}),
+            beforeMonitorStop: (id) =>
+                adaptiveUiHandshake('adaptiveMonitorStopping', id),
+            beforeFree: (id) => adaptiveUiHandshake('adaptiveDetach', id),
           );
         } on AdaptiveTrialUnsafeCleanup {
           unsafeAdaptiveCleanup = true;
@@ -292,7 +313,6 @@ Future<void> renderWithSession(
           AdaptiveFfiProducer(adaptiveOutput!.api, adaptiveOutput!.id),
           expectedRate: 24000,
         );
-        port.send({'adaptiveId': adaptiveOutput!.id});
       }
       pending = await SavedReads(Directory(request['library'] as String)).begin(
         text: request['text'] as String,
@@ -459,26 +479,12 @@ Future<void> renderWithSession(
         if (adaptiveOutput != null) {
           try {
             await adaptiveOutput!.close(
-              beforeFree: request['adaptiveUiManaged'] == true
-                  ? () async {
-                      final ack = ReceivePort();
-                      try {
-                        port.send({
-                          'adaptiveDetach': adaptiveOutput!.id,
-                          'ack': ack.sendPort,
-                        });
-                        final accepted = await ack.first.timeout(
-                          const Duration(seconds: 5),
-                        );
-                        if (accepted != true)
-                          throw StateError(
-                            'Adaptive UI detach was not acknowledged.',
-                          );
-                      } finally {
-                        ack.close();
-                      }
-                    }
-                  : null,
+              beforeMonitorStop: () => adaptiveUiHandshake(
+                'adaptiveMonitorStopping',
+                adaptiveOutput!.id,
+              ),
+              beforeFree: () =>
+                  adaptiveUiHandshake('adaptiveDetach', adaptiveOutput!.id),
             );
             port.send({'adaptiveClosed': true});
           } on AdaptiveTrialClosedFailure catch (error) {
@@ -838,6 +844,7 @@ class _ReadPageState extends State<ReadPage> {
   bool _adaptiveRateStale = false;
   int? _adaptivePending;
   String? _adaptiveFailure;
+  bool _adaptiveMonitorClosing = false;
   final _text = TextEditingController(text: '今日天氣幾好，我哋出去行下啦。');
   final _steering = TextEditingController();
   SendPort? _control;
@@ -1490,6 +1497,7 @@ class _ReadPageState extends State<ReadPage> {
     _adaptiveRateStale = false;
     _adaptivePending = null;
     _adaptiveFailure = null;
+    _adaptiveMonitorClosing = false;
     final queueReadId = ++_queueReadId;
     _queue.begin(queueReadId);
     setState(() {
@@ -1622,6 +1630,40 @@ class _ReadPageState extends State<ReadPage> {
           if (message is! Map) {
             throw StateError('Read worker exited unexpectedly: $message');
           }
+          if (message['adaptiveMonitorStopping'] is int &&
+              message['ack'] is SendPort) {
+            final sameRead = message['adaptiveReadId'] == _queueReadId;
+            if (sameRead) _adaptiveMonitorClosing = true;
+            (message['ack'] as SendPort).send(sameRead);
+            continue;
+          }
+          if (message['adaptiveMonitorExited'] == true &&
+              message['adaptiveReadId'] == _queueReadId &&
+              !_adaptiveMonitorClosing &&
+              !_gate.terminal &&
+              !_gate.stopRequested) {
+            _adaptiveFailure ??=
+                'Adaptive progress monitor exited unexpectedly.';
+            final id = _adaptiveTrialId;
+            if (id != null) {
+              try {
+                AdaptiveTrialApi(openGgtts()).stop(id);
+              } catch (_) {
+                ResidentWorkerClient.fenceUnsafeMonitor();
+              }
+            }
+            controlCommand(control, 'stop').then((error) {
+              if (error != null &&
+                  mounted &&
+                  _queueReadId == queueReadId &&
+                  !_gate.terminal) {
+                setState(
+                  () => _error = '${_adaptiveFailure!}; Stop failed: $error',
+                );
+              }
+            });
+            continue;
+          }
           if (message['adaptiveSafe'] == true) {
             adaptiveOwnershipSafe = true;
             continue;
@@ -1636,6 +1678,14 @@ class _ReadPageState extends State<ReadPage> {
               !_gate.terminal &&
               !_gate.stopRequested) {
             _adaptiveFailure ??= message['adaptiveFailure'] as String;
+            final id = _adaptiveTrialId;
+            if (id != null) {
+              try {
+                AdaptiveTrialApi(openGgtts()).stop(id);
+              } catch (_) {
+                ResidentWorkerClient.fenceUnsafeMonitor();
+              }
+            }
             controlCommand(control, 'stop').then((error) {
               if (error != null &&
                   mounted &&
@@ -1649,14 +1699,15 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['adaptiveDetach'] is int && message['ack'] is SendPort) {
-            if (_adaptiveTrialId == message['adaptiveDetach'])
+            final sameRead = message['adaptiveReadId'] == _queueReadId;
+            if (sameRead && _adaptiveTrialId == message['adaptiveDetach'])
               _adaptiveTrialId = null;
-            (message['ack'] as SendPort).send(true);
+            (message['ack'] as SendPort).send(sameRead);
             continue;
           }
           if (message['adaptiveId'] is int) {
             _adaptiveTrialId = message['adaptiveId'] as int;
-            if (_gate.stopRequested) {
+            if (_gate.stopRequested || _adaptiveFailure != null) {
               AdaptiveTrialApi(openGgtts()).stop(_adaptiveTrialId!);
             } else if (_paused || _controlPending) {
               AdaptiveTrialApi(openGgtts()).pause(_adaptiveTrialId!, true);

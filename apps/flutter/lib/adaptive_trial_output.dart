@@ -16,6 +16,27 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
   final monitor = args['monitor'] as SendPort;
   final status = args['status'] as SendPort;
   final id = args['id'] as int;
+  final monitorExit = ReceivePort();
+  final monitorExited = Completer<void>();
+  monitorExit.listen((_) {
+    if (!monitorExited.isCompleted) monitorExited.complete();
+  });
+  Future<void> announceFinishing() async {
+    final ack = ReceivePort();
+    try {
+      monitor.send({'consumerFinishing': ack.sendPort});
+      final accepted = await Future.any<bool>([
+        ack.first.then((_) => true),
+        monitorExited.future.then((_) => false),
+      ]);
+      if (!accepted) {
+        throw StateError('Adaptive monitor exited before consumer completion.');
+      }
+    } finally {
+      ack.close();
+    }
+  }
+
   try {
     final api = AdaptiveTrialApi(openGgtts());
     final audio = PlaybackSession.attach(args['audio'] as int);
@@ -26,7 +47,17 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
         report.send({'adaptiveFirstHandoff': true});
       },
     );
-    report.send({'adaptiveConsumerReady': true});
+    final readyAck = ReceivePort();
+    try {
+      report.send({
+        'adaptiveConsumerReady': true,
+        'monitorExitPort': monitorExit.sendPort,
+        'readyAck': readyAck.sendPort,
+      });
+      await readyAck.first;
+    } finally {
+      readyAck.close();
+    }
     while (true) {
       final pcm = api.take(id, 2048);
       if (pcm == null) {
@@ -36,13 +67,7 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
       submitted += pcm.length;
       monitor.send({'submitted': submitted});
     }
-    final monitorAck = ReceivePort();
-    try {
-      monitor.send({'consumerFinishing': monitorAck.sendPort});
-      await monitorAck.first.timeout(const Duration(seconds: 5));
-    } finally {
-      monitorAck.close();
-    }
+    await announceFinishing();
     final ack = ReceivePort();
     report.send({'adaptiveConsumerEnded': true, 'ack': ack.sendPort});
     try {
@@ -63,14 +88,9 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
     try {
       PlaybackSession.attach(args['audio'] as int).stop();
     } catch (_) {}
-    final monitorAck = ReceivePort();
     try {
-      monitor.send({'consumerFinishing': monitorAck.sendPort});
-      await monitorAck.first.timeout(const Duration(seconds: 5));
-    } catch (_) {
-    } finally {
-      monitorAck.close();
-    }
+      await announceFinishing();
+    } catch (_) {}
     final ack = ReceivePort();
     report.send({
       if (error is! ReadStopped) 'adaptiveConsumerError': error.toString(),
@@ -82,6 +102,8 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
     } finally {
       ack.close();
     }
+  } finally {
+    monitorExit.close();
   }
 }
 
@@ -234,7 +256,12 @@ class AdaptiveTrialOutput {
     required int readId,
     required SendPort forward,
     void Function(Map<String, Object?>) consumerEntry = adaptiveTrialConsumer,
+    void Function(Map<String, Object?>) monitorEntry = adaptiveTrialMonitor,
     SendPort? consumerTestPort,
+    SendPort? monitorTestPort,
+    void Function(int id)? onCreated,
+    Future<void> Function(int id)? beforeMonitorStop,
+    Future<void> Function(int id)? beforeFree,
   }) async {
     final api = AdaptiveTrialApi(openGgtts());
     // Explicit S9 experiment, not a default for arbitrary engines or devices.
@@ -252,16 +279,23 @@ class AdaptiveTrialOutput {
     final result = AdaptiveTrialOutput._(api, id, events, forward);
     events.listen(result._receive);
     try {
-      result._monitor = await Isolate.spawn(adaptiveTrialMonitor, {
+      onCreated?.call(id);
+      result._monitor = await Isolate.spawn(monitorEntry, {
         'id': id,
         'audio': audio,
         'report': events.sendPort,
         'status': forward,
         'readId': readId,
+        'testControl': monitorTestPort,
       });
       result._monitor!.addOnExitListener(
         events.sendPort,
         response: 'monitor-exit',
+      );
+      // The UI remains responsive while this renderer is blocked in FFI.
+      result._monitor!.addOnExitListener(
+        forward,
+        response: {'adaptiveMonitorExited': true, 'adaptiveReadId': readId},
       );
       final monitor = await result._monitorReady.future.timeout(
         const Duration(seconds: 5),
@@ -290,7 +324,12 @@ class AdaptiveTrialOutput {
         api.stop(id);
       } catch (_) {}
       try {
-        await result.close();
+        await result.close(
+          beforeMonitorStop: beforeMonitorStop == null
+              ? null
+              : () => beforeMonitorStop(id),
+          beforeFree: beforeFree == null ? null : () => beforeFree(id),
+        );
       } on AdaptiveTrialClosedFailure catch (cleanup) {
         Error.throwWithStackTrace(
           ReadOutcomeFailure(error, cleanup.cause),
@@ -337,6 +376,10 @@ class AdaptiveTrialOutput {
     }
     if (message['adaptiveConsumerReady'] == true &&
         !_consumerReady.isCompleted) {
+      final exitPort = message['monitorExitPort'];
+      if (exitPort is SendPort) _monitor?.addOnExitListener(exitPort);
+      final ack = message['readyAck'];
+      if (ack is SendPort) ack.send(true);
       _consumerReady.complete();
     }
     if (message['adaptiveFirstHandoff'] == true) {
@@ -375,7 +418,10 @@ class AdaptiveTrialOutput {
   void stop() => api.stop(id);
 
   /// Never free the queue until both worker exits have been acknowledged.
-  Future<void> close({Future<void> Function()? beforeFree}) async {
+  Future<void> close({
+    Future<void> Function()? beforeMonitorStop,
+    Future<void> Function()? beforeFree,
+  }) async {
     Object? stopFailure;
     try {
       api.stop(id);
@@ -390,6 +436,7 @@ class AdaptiveTrialOutput {
     }
     final monitor = _monitorPort;
     if (monitor != null && !_monitorExit.isCompleted) {
+      await beforeMonitorStop?.call();
       final ack = ReceivePort();
       try {
         monitor.send({'shutdown': ack.sendPort});

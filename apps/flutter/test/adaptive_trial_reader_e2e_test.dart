@@ -22,6 +22,14 @@ void _waitingConsumer(Map<String, Object?> args) async {
   commands.close(); // intentionally die without the normal finish handshake
 }
 
+void _waitingMonitor(Map<String, Object?> args) async {
+  final control = ReceivePort();
+  (args['testControl'] as SendPort).send(control.sendPort);
+  (args['report'] as SendPort).send({'adaptiveMonitorReady': control.sendPort});
+  await control.first;
+  control.close(); // hard monitor death without expected shutdown
+}
+
 void _fullProducer(Map<String, Object?> args) {
   final report = args['port'] as SendPort;
   final api = AdaptiveTrialApi(openGgtts());
@@ -303,6 +311,106 @@ void main() {
           await exit.first.timeout(const Duration(seconds: 5));
         }
         await stream.cancel();
+        events.close();
+        exit.close();
+        controls.close();
+        report.close();
+        audio.release();
+      }
+    },
+    skip: !enabled,
+    timeout: const Timeout(Duration(seconds: 25)),
+  );
+
+  test(
+    'hard monitor death notifies UI and lets it wake a full producer',
+    () async {
+      final audio = PlaybackSession.reserve()!;
+      final report = ReceivePort();
+      final streamReport = StreamIterator<dynamic>(report);
+      final controls = ReceivePort();
+      final monitorControl = controls.first;
+      final output = await AdaptiveTrialOutput.start(
+        audio: audio.id,
+        readId: 77,
+        forward: report.sendPort,
+        monitorEntry: _waitingMonitor,
+        monitorTestPort: controls.sendPort,
+      );
+      final killMonitor =
+          await monitorControl.timeout(const Duration(seconds: 5)) as SendPort;
+      final events = ReceivePort();
+      final exit = ReceivePort();
+      final stream = StreamIterator<dynamic>(events);
+      Isolate? worker;
+      var exited = false;
+      var outputClosed = false;
+      try {
+        expect(audio.init(sampleRate: 24000), 0);
+        worker = await Isolate.spawn(_fullProducer, {
+          'id': output.id,
+          'port': events.sendPort,
+        }, onExit: exit.sendPort);
+        expect(
+          await stream.moveNext().timeout(const Duration(seconds: 5)),
+          isTrue,
+        );
+        final clock = Stopwatch()..start();
+        while (output.api.metrics(output.id).pending +
+                    output.api.metrics(output.id).inFlight <
+                480000 &&
+            clock.elapsed < const Duration(seconds: 5)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(
+          output.api.metrics(output.id).pending +
+              output.api.metrics(output.id).inFlight,
+          480000,
+        );
+        killMonitor.send(true);
+        var notified = false;
+        while (!notified) {
+          expect(
+            await streamReport.moveNext().timeout(const Duration(seconds: 5)),
+            isTrue,
+          );
+          final m = streamReport.current;
+          if (m is Map &&
+              m['adaptiveMonitorExited'] == true &&
+              m['adaptiveReadId'] == 77) {
+            notified = true;
+            // Independent UI reaction: stop native queue and audio while render is blocked.
+            output.stop();
+            audio.stop();
+          }
+        }
+        expect(
+          await stream.moveNext().timeout(const Duration(seconds: 5)),
+          isTrue,
+        );
+        expect(stream.current, 'woken');
+        await exit.first.timeout(const Duration(seconds: 5));
+        exited = true;
+        await expectLater(output.close().timeout(const Duration(seconds: 8)),
+            throwsA(isA<AdaptiveTrialClosedFailure>()));
+        outputClosed = true;
+      } finally {
+        try {
+          output.stop();
+        } catch (_) {}
+        try {
+          audio.stop();
+        } catch (_) {}
+        if (worker != null && !exited) {
+          await exit.first.timeout(const Duration(seconds: 5));
+        }
+        if (!outputClosed) {
+          try {
+            await output.close();
+          } catch (_) {}
+        }
+        await stream.cancel();
+        await streamReport.cancel();
         events.close();
         exit.close();
         controls.close();

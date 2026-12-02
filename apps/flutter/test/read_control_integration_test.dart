@@ -10,6 +10,46 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
+  testWidgets('expected monitor shutdown before ID does not signal Stop', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, adaptiveTrial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('adaptive-monitor-stopping');
+      await harness.waitFor('monitor-stopping-ack');
+      harness.worker!.send('adaptive-monitor-exit');
+      harness.worker!.send('adaptive-safe-failure');
+      await harness.waitText('Read failed.');
+      await harness.waitFor('close');
+      expect(harness.events.where((e) => e == 'stop'), isEmpty);
+      expect(ResidentWorkerClient.requiresRestart, isFalse);
+    } finally {
+      await harness.close();
+      ResidentWorkerClient.resetFenceForTesting();
+    }
+  });
+  testWidgets(
+    'unexpected adaptive monitor exit signals Stop and remains a read error',
+    (tester) async {
+      final harness = await Harness.start(tester, adaptiveTrial: true);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('adaptive-monitor-exit');
+        await harness.waitFor('stop');
+        harness.worker!.send('adaptive-safe-failure');
+        await harness.waitText('Read failed.');
+        expect(
+          find.textContaining('safe pre-allocation refusal'),
+          findsOneWidget,
+        );
+      } finally {
+        await harness.close();
+      }
+    },
+  );
   testWidgets(
     'safe pre-allocation failure closes control without restart fence',
     (tester) async {
@@ -857,6 +897,22 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
       switch (command) {
+        case 'adaptive-monitor-stopping':
+          final ack = ReceivePort();
+          parent.send({
+            'adaptiveMonitorStopping': 42,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'ack': ack.sendPort,
+          });
+          ack.first.then((_) {
+            eventPort.send('monitor-stopping-ack');
+            ack.close();
+          });
+        case 'adaptive-monitor-exit':
+          parent.send({
+            'adaptiveMonitorExited': true,
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
         case 'adaptive-safe-failure':
           parent.send({'adaptiveSafe': true});
           parent.send({'error': 'safe pre-allocation refusal'});
@@ -877,7 +933,11 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
           parent.send({'adaptiveId': 42});
         case 'adaptive-detach':
           final ack = ReceivePort();
-          parent.send({'adaptiveDetach': 42, 'ack': ack.sendPort});
+          parent.send({
+            'adaptiveDetach': 42,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'ack': ack.sendPort,
+          });
           ack.first.then((_) {
             eventPort.send('adaptive-detached');
             ack.close();

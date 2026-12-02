@@ -41,6 +41,9 @@ class HeldPrefixProbeExceptionTest(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         current = (root / '.github/workflows/ci.yml').read_text()
         job = workflow_sections(current)[1]['held-prefix-probe']
+        job_env = job.split('    env:\n', 1)[1].split('    steps:\n', 1)[0]
+        self.assertNotIn('${{ runner.', job_env)
+        self.assertIn('export CARGO_TARGET_DIR="$RUNNER_TEMP/held-prefix-probe-target"', job)
         before = current.replace('  held-prefix-probe:' + job.split(':', 1)[1], '', 1)
         self.assertNotIn('held-prefix-probe', workflow_sections(before)[1])
         self.assertEqual(workflow_changes(before, current), set())

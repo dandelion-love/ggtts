@@ -317,7 +317,6 @@ jobs:
       GGTTS_TINY_CACHE: ${{ github.workspace }}/ggtts-tiny-cache
       GGTTS_DEVICE: cpu
       GGTTS_PROBE_REVISION: ${{ github.event.pull_request.head.sha }}
-      CARGO_TARGET_DIR: ${{ runner.temp }}/held-prefix-probe-target
       GGTTS_PROBE_BUILD_TIMEOUT: 600
       GGTTS_PROBE_RUN_TIMEOUT: 600
     steps:
@@ -344,6 +343,7 @@ jobs:
           python3 scripts/test_check_held_prefix_probe.py
           eval "$(scripts/tiny_fixture.sh)"
           export GGTTS_TINY_TALKER GGTTS_CODEC
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/held-prefix-probe-target"
           bash scripts/run_held_prefix_probe.sh
 
   tiny-model:

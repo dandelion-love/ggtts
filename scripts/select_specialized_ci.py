@@ -171,7 +171,7 @@ def workflow_changes(before, after):
             # Modifications, removal and mixed relevant changes fail closed.
             if (name == "held-prefix-probe" and name not in old and
                     hashlib.sha256(new[name].encode()).hexdigest() ==
-                    "eac4a252508b481edf3665831a137dc0d076ae0712240ab3d686cf3cf6b7d1a2"):
+                    "0a3e331b61df187f7f23772ba1d2eea40bdacd2aba650d579040cef9c80ea174"):
                 continue
             selected.update(JOB_MAP.get(name, set(JOBS)))
     return selected

@@ -345,6 +345,7 @@ jobs:
           python3 scripts/test_check_held_prefix_stage_result.py
           python3 scripts/test_diagnostic_stage_compare.py
           python3 scripts/test_diagnostic_stage_summary.py
+          bash scripts/test_held_prefix_stage_runner.sh
           eval "$(scripts/tiny_fixture.sh)"
           export GGTTS_TINY_TALKER GGTTS_CODEC
           bash scripts/run_held_prefix_stage.sh

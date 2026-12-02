@@ -8,8 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/adaptive_trial.dart';
 import 'package:ggtts_app/adaptive_trial_output.dart';
 import 'package:ggtts_app/ggtts.dart';
-import 'package:ggtts_app/main.dart' show renderWithSession, renderWorker;
+import 'package:ggtts_app/main.dart' show renderWithSession, renderWorker, controlWorkerAdaptive, controlCommand;
 import 'package:ggtts_app/playback_session.dart';
+import 'package:ggtts_app/pcm_queue.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
 
 typedef _ModeC = Void Function(Int32);
@@ -45,6 +46,24 @@ void _fullProducer(Map<String, Object?> args) {
 void main() {
   final enabled =
       Platform.isLinux && Platform.environment['GGTTS_ADAPTIVE_E2E'] == '1';
+  test('independent Stop fences pre-rate clock before PCM allocation', () async {
+    final events = ReceivePort();
+    final exit = ReceivePort();
+    final api = AdaptiveTrialApi(openGgtts());
+    final isolate = await Isolate.spawn(controlWorkerAdaptive, events.sendPort, onExit: exit.sendPort);
+    try {
+      final ready = await events.first.timeout(const Duration(seconds: 5)) as Map;
+      expect(ready['error'], isNull, reason: '$ready');
+      final port = ready['port'] as SendPort;
+      final clock = ready['adaptiveClock'] as int;
+      api.clockStart(clock);
+      expect(await controlCommand(port, 'stop'), isNull);
+      expect(() => api.clockStart(clock), throwsA(isA<ReadStopped>()));
+      expect(await controlCommand(port, 'close'), isNull);
+      await exit.first.timeout(const Duration(seconds: 5));
+    } finally { isolate.kill(); events.close(); exit.close(); }
+  }, skip: !enabled);
+
   test(
     'real reader sends sentence PCM through adaptive producer, consumer and monitor',
     () async {

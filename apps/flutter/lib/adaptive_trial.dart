@@ -80,8 +80,10 @@ typedef _PauseC = Int32 Function(Uint64, Int32);
 typedef _PauseD = int Function(int, int);
 typedef _MetricsC = Int32 Function(Uint64, Pointer<_Metrics>);
 typedef _MetricsD = int Function(int, Pointer<_Metrics>);
-typedef _GenerationEndC = Int32 Function(Uint64, Size);
-typedef _GenerationEndD = int Function(int, int);
+typedef _ClockNewC = Int32 Function(Pointer<Uint64>);
+typedef _ClockNewD = int Function(Pointer<Uint64>);
+typedef _ClockTickC = Int32 Function(Uint64, Size, Int32, Pointer<Int32>);
+typedef _ClockTickD = int Function(int, int, int, Pointer<Int32>);
 typedef _PcmFreeC = Void Function(Pointer<Float>, Size);
 typedef _PcmFreeD = void Function(Pointer<Float>, int);
 
@@ -100,18 +102,28 @@ class AdaptiveTrialApi {
       ),
       _end = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_end'),
       _ack = lib.lookupFunction<_OffsetC, _OffsetD>('ggtts_adaptive_ack'),
-      _pause = lib.lookupFunction<_PauseC, _PauseD>('ggtts_adaptive_pause'),
       _stop = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_stop'),
       _free = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_free'),
       _metrics = lib.lookupFunction<_MetricsC, _MetricsD>(
         'ggtts_adaptive_metrics',
       ),
-      _generationStart = lib.lookupFunction<_IdC, _IdD>(
-        'ggtts_adaptive_generation_start',
+      _clockNew = lib.lookupFunction<_ClockNewC, _ClockNewD>(
+        'ggtts_adaptive_clock_new',
       ),
-      _generationEnd = lib.lookupFunction<_GenerationEndC, _GenerationEndD>(
-        'ggtts_adaptive_generation_end',
+      _clockStart = lib.lookupFunction<_IdC, _IdD>(
+        'ggtts_adaptive_clock_start',
       ),
+      _clockBind = lib.lookupFunction<_OffsetC, _OffsetD>(
+        'ggtts_adaptive_clock_bind',
+      ),
+      _clockTick = lib.lookupFunction<_ClockTickC, _ClockTickD>(
+        'ggtts_adaptive_clock_tick',
+      ),
+      _clockPause = lib.lookupFunction<_PauseC, _PauseD>(
+        'ggtts_adaptive_clock_pause',
+      ),
+      _clockStop = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_clock_stop'),
+      _clockFree = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_clock_free'),
       _pcmFree = lib.lookupFunction<_PcmFreeC, _PcmFreeD>('ggtts_pcm_free');
   factory AdaptiveTrialApi(DynamicLibrary lib) {
     try {
@@ -138,10 +150,13 @@ class AdaptiveTrialApi {
   final _TakeD _take;
   final _OffsetD _boundary, _ack;
   final _IdD _end, _stop, _free;
-  final _PauseD _pause;
+
   final _MetricsD _metrics;
-  final _IdD _generationStart;
-  final _GenerationEndD _generationEnd;
+  final _ClockNewD _clockNew;
+  final _IdD _clockStart, _clockStop, _clockFree;
+  final _OffsetD _clockBind;
+  final _ClockTickD _clockTick;
+  final _PauseD _clockPause;
   final _PcmFreeD _pcmFree;
   void _check(int rc, String op) {
     if (rc == -5) throw ReadStopped();
@@ -205,7 +220,7 @@ class AdaptiveTrialApi {
   void boundary(int id, int end) => _check(_boundary(id, end), 'boundary');
   void end(int id) => _check(_end(id), 'end');
   void acknowledge(int id, int end) => _check(_ack(id, end), 'acknowledge');
-  void pause(int id, bool value) => _check(_pause(id, value ? 1 : 0), 'pause');
+
   void stop(int id) => _check(_stop(id), 'stop');
   void free(int id) => _check(_free(id), 'free');
   AdaptiveTrialMetrics metrics(int id) => using((a) {
@@ -220,22 +235,37 @@ class AdaptiveTrialApi {
       m.ref.rateStale,
     );
   });
-  void generationStart(int id) =>
-      _check(_generationStart(id), 'generation start');
-  void generationEnd(int id, int frames) =>
-      _check(_generationEnd(id, frames), 'generation end');
+  int clockNew() => using((a) {
+    final out = a<Uint64>();
+    _check(_clockNew(out), 'clock create');
+    if (out.value == 0) throw StateError('Adaptive clock returned no handle.');
+    return out.value;
+  });
+  void clockStart(int clock) => _check(_clockStart(clock), 'clock start');
+  void clockBind(int clock, int buffer) =>
+      _check(_clockBind(clock, buffer), 'clock bind');
+  bool clockTick(int clock, int frames, {required bool end}) => using((a) {
+    final accepted = a<Int32>();
+    _check(_clockTick(clock, frames, end ? 1 : 0, accepted), 'clock tick');
+    return accepted.value != 0;
+  });
+  void clockPause(int clock, bool pause) =>
+      _check(_clockPause(clock, pause ? 1 : 0), 'clock pause');
+  void clockStop(int clock) => _check(_clockStop(clock), 'clock stop');
+  void clockFree(int clock) => _check(_clockFree(clock), 'clock free');
 }
 
 /// Render-isolate side of one native trial queue.
 class AdaptiveFfiProducer implements AdaptiveProducerPort {
-  AdaptiveFfiProducer(this.api, this.id, this.rate);
+  AdaptiveFfiProducer(this.api, this.id, this.rate, this.clock);
   final AdaptiveTrialApi api;
   final int id;
   final int rate;
+  final int clock;
   @override
-  void generationStart() => api.generationStart(id);
+  void generationStart() => api.clockStart(clock);
   @override
-  void generationEnd(int frames) => api.generationEnd(id, frames);
+  void generationEnd(int frames) => api.clockTick(clock, frames, end: true);
   @override
   void push(Float32List samples) => api.push(id, samples, rate);
   @override

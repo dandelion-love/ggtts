@@ -129,23 +129,41 @@ Future<Map<String, Object?>> inspectModel(
 void controlWorker(SendPort parent) => _controlWorker(parent, true);
 void controlWorkerWithoutCancellation(SendPort parent) =>
     _controlWorker(parent, false);
+void controlWorkerAdaptive(SendPort parent) =>
+    _controlWorker(parent, true, adaptive: true);
 
-void _controlWorker(SendPort parent, bool cancellable) {
+void _controlWorker(
+  SendPort parent,
+  bool cancellable, {
+  bool adaptive = false,
+}) {
   final commands = ReceivePort();
   PlaybackSession? audio;
   CancellationApi? cancellation;
   int? token;
+  AdaptiveTrialApi? adaptiveApi;
+  int? clock;
   try {
     if (cancellable) {
       cancellation = CancellationApi(openGgtts());
       token = cancellation.create();
     }
+    if (adaptive) {
+      adaptiveApi = AdaptiveTrialApi(openGgtts());
+      clock = adaptiveApi.clockNew();
+    }
     audio = PlaybackSession.reserve();
     if (audio == null) throw StateError('Audio output is already in use.');
-    parent.send({'port': commands.sendPort, 'audio': audio.id, 'token': token});
+    parent.send({
+      'port': commands.sendPort,
+      'audio': audio.id,
+      'token': token,
+      if (clock != null) 'adaptiveClock': clock,
+    });
   } catch (error) {
     if (audio != null) audio.release();
     if (token != null) cancellation?.free(token);
+    if (clock != null) adaptiveApi?.clockFree(clock);
     parent.send({'error': error.toString()});
     commands.close();
     return;
@@ -153,19 +171,31 @@ void _controlWorker(SendPort parent, bool cancellable) {
   final session = audio;
   final cancel = cancellation;
   final cancelToken = token;
+  final clockId = clock;
+  final clockApi = adaptiveApi;
   commands.listen((dynamic message) {
     final command = message as Map;
     final reply = command['reply'] as SendPort;
     try {
       switch (command['op']) {
         case 'pause':
-          if (session.pause() != 0) throw StateError('Could not pause audio.');
+          if (clockId != null) clockApi!.clockPause(clockId, true);
+          if (session.pause() != 0) {
+            if (clockId != null) clockApi!.clockPause(clockId, false);
+            throw StateError('Could not pause audio.');
+          }
         case 'resume':
           if (session.resume() != 0) {
             throw StateError('Could not resume audio.');
           }
+          if (clockId != null) clockApi!.clockPause(clockId, false);
         case 'stop':
           Object? cancelError;
+          try {
+            if (clockId != null) clockApi!.clockStop(clockId);
+          } catch (error) {
+            cancelError = error;
+          }
           try {
             if (cancel == null || cancelToken == null) {
               throw UnsupportedError(
@@ -174,7 +204,7 @@ void _controlWorker(SendPort parent, bool cancellable) {
             }
             cancel.signal(cancelToken);
           } catch (error) {
-            cancelError = error;
+            cancelError ??= error;
           }
           final stopResult = session.stop();
           if (cancelError != null) throw cancelError;
@@ -192,6 +222,11 @@ void _controlWorker(SendPort parent, bool cancellable) {
           }
           try {
             if (cancel != null && cancelToken != null) cancel.free(cancelToken);
+          } catch (error) {
+            cleanupError ??= error;
+          }
+          try {
+            if (clockId != null) clockApi!.clockFree(clockId);
           } catch (error) {
             cleanupError ??= error;
           }
@@ -324,6 +359,7 @@ Future<void> renderWithSession(
             adaptiveOutput!.api,
             adaptiveOutput!.id,
             adaptiveRate,
+            request['adaptiveClock'] as int,
           ),
           expectedRate: adaptiveRate,
         );
@@ -1549,8 +1585,11 @@ class _ReadPageState extends State<ReadPage> {
           'Adaptive software buffering is unavailable in this reader. Turn it off to continue.',
         );
       }
-      if ((adaptiveWait ?? 0) > 0 && widget.adaptiveConfig?['waitMs'] != adaptiveWait) {
-        throw UnsupportedError('Adaptive buffer configuration is unavailable for this selected wait.');
+      if ((adaptiveWait ?? 0) > 0 &&
+          widget.adaptiveConfig?['waitMs'] != adaptiveWait) {
+        throw UnsupportedError(
+          'Adaptive buffer configuration is unavailable for this selected wait.',
+        );
       }
       final load = composeLoadDocument(_settings, cache, speaker: speaker);
       if (speaker == null) (load['load'] as Map).remove('speaker');
@@ -1575,7 +1614,11 @@ class _ReadPageState extends State<ReadPage> {
       final controlEvents = ReceivePort();
       await Isolate.spawn(
         widget.controlEntry ??
-            (_cancellable ? controlWorker : controlWorkerWithoutCancellation),
+            (_adaptiveTrial
+                ? controlWorkerAdaptive
+                : (_cancellable
+                      ? controlWorker
+                      : controlWorkerWithoutCancellation)),
         controlEvents.sendPort,
         onError: controlEvents.sendPort,
         onExit: controlEvents.sendPort,
@@ -1621,6 +1664,7 @@ class _ReadPageState extends State<ReadPage> {
           'audio': initial['audio'],
           'token': initial['token'],
           'cancellable': _cancellable,
+          if (_adaptiveTrial) 'adaptiveClock': initial['adaptiveClock'],
           'queueMonitorManaged': true,
           'boundaryEvents': _adaptiveTrial,
           'adaptiveTrial': _adaptiveTrial,
@@ -1730,8 +1774,6 @@ class _ReadPageState extends State<ReadPage> {
             _adaptiveTrialId = message['adaptiveId'] as int;
             if (_gate.stopRequested || _adaptiveFailure != null) {
               AdaptiveTrialApi(openGgtts()).stop(_adaptiveTrialId!);
-            } else if (_paused || _controlPending) {
-              AdaptiveTrialApi(openGgtts()).pause(_adaptiveTrialId!, true);
             }
             continue;
           }
@@ -1988,18 +2030,6 @@ class _ReadPageState extends State<ReadPage> {
     setState(() => _controlPending = true);
     final adaptiveId = _adaptiveTrialId;
     final wasPaused = _paused;
-    if (adaptiveId != null && !wasPaused) {
-      try {
-        AdaptiveTrialApi(openGgtts()).pause(adaptiveId, true);
-      } catch (error) {
-        setState(() {
-          _controlPending = false;
-          _error = error.toString();
-        });
-        _stopRead();
-        return;
-      }
-    }
     final error = await controlCommand(control, wasPaused ? 'resume' : 'pause');
     if (!mounted ||
         !identical(_gate, originatingGate) ||
@@ -2008,19 +2038,6 @@ class _ReadPageState extends State<ReadPage> {
         originatingGate.terminal ||
         originatingGate.stopRequested)
       return;
-    if (adaptiveId != null &&
-        (error != null && !wasPaused || error == null && wasPaused)) {
-      try {
-        AdaptiveTrialApi(openGgtts()).pause(adaptiveId, false);
-      } catch (failure) {
-        setState(() {
-          _controlPending = false;
-          _error = failure.toString();
-        });
-        _stopRead();
-        return;
-      }
-    }
     setState(() {
       _controlPending = false;
       if (error != null) {

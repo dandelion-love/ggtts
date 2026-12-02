@@ -1603,3 +1603,92 @@ fn frame_streaming_hands_out_the_carried_stream_of_the_kept_draw_on_the_tiny_mod
         max_lsb(&by_frame.samples, &by_chunk.samples)
     );
 }
+
+/// #724 AC2: a tree verify pass draws the default predictor's codes. It samples each code from its own row with the
+/// default predictor's uniform and descends while the code drawn is a drafted child, so a correct tree gives the
+/// default's codes in (nearly) every trial, the only difference being rounding between a many-row pass and one row at
+/// a time, and passes the same distribution test as the chain arms. A planted mask that lets every node see every
+/// other node of the pass (siblings included) gives nodes the wrong context, and must fail the same check. Trees of 4
+/// and 8 nodes with the untrained head drafter, and of 8 with code-conditioned offsets.
+#[test]
+#[cfg(feature = "plant")]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn a_tree_draws_the_default_codes_and_a_sibling_leak_is_red_on_the_tiny_model() {
+    use ggtts_qwen3_tts::talker::{
+        CodePredictor, GraphCodePredictor, HeadDrafter, SpeculativeCodePredictor, SpeculativePlant, TreeShape,
+    };
+    use speculative::homogeneity;
+    use std::rc::Rc;
+
+    const TRIALS: usize = 1200;
+    const P_MIN: f64 = 1e-4;
+    /// Trials whose 15 codes must equal the default's for a tree to read as exact.
+    const SAME_MIN: f64 = 0.99;
+    let small = Rc::new(TreeShape::new(vec![vec![0], vec![1], vec![0, 0], vec![0, 0, 0]]).unwrap());
+    let wide = Rc::new(
+        TreeShape::new(vec![
+            vec![0],
+            vec![1],
+            vec![2],
+            vec![0, 0],
+            vec![0, 1],
+            vec![1, 0],
+            vec![0, 0, 0],
+            vec![0, 0, 0, 0],
+        ])
+        .unwrap(),
+    );
+    let coded = {
+        let mut talker = Talker::load(&talker_path(), 1).unwrap();
+        let probe = talker.head_probe().unwrap();
+        let dir = std::env::temp_dir().join(format!("ggtts-tree-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("coded.safetensors");
+        offsets::write_coded(&path, &probe, talker.cp_hidden_size(), 8, 0.05);
+        Rc::new(talker.load_draft_offsets(&path).unwrap())
+    };
+    let tree = |shape: &Rc<TreeShape>, offsets, plant| -> Box<dyn CodePredictor> {
+        let mut p = SpeculativeCodePredictor::new(2, Box::new(HeadDrafter { greedy: false, offsets }));
+        p.tree = Some(shape.clone());
+        p.plant = plant;
+        Box::new(p)
+    };
+    let arms: Vec<Box<dyn CodePredictor>> = vec![
+        Box::new(GraphCodePredictor),
+        tree(&small, None, SpeculativePlant::None),
+        tree(&wide, None, SpeculativePlant::None),
+        tree(&wide, Some(coded), SpeculativePlant::None),
+        tree(&wide, None, SpeculativePlant::TreeSiblingLeak),
+    ];
+    let (r, vocab) = speculative_experiment(arms, TRIALS);
+    let [default, t4, t8, t8_coded, leak] = <[_; 5]>::try_from(r).unwrap();
+    let mut failures = Vec::new();
+    for (name, arm, should_pass) in [
+        ("tree, 4 nodes", &t4, true),
+        ("tree, 8 nodes", &t8, true),
+        ("tree, 8 nodes, code-conditioned offsets", &t8_coded, true),
+        ("planted: tree whose nodes see their siblings", &leak, false),
+    ] {
+        assert!(
+            arm.iter().all(|(_, s)| *s == 15),
+            "{name}: a frame left the shared stream away from 15"
+        );
+        let same = arm.iter().zip(&default).filter(|(a, b)| a.0 == b.0).count() as f64 / TRIALS as f64;
+        let worst = (0..15)
+            .map(|i| homogeneity(&default, arm, i, vocab).0)
+            .fold(1.0, f64::min);
+        let passed = worst >= P_MIN && same >= SAME_MIN;
+        println!(
+            "{name:<46} same codes as the default in {:.1}% of trials, worst p {worst:.2e}: {}",
+            100.0 * same,
+            if passed { "exact" } else { "DIFFERS" }
+        );
+        if passed != should_pass {
+            failures.push(name);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "the tree's exactness check was wrong on {failures:?}"
+    );
+}

@@ -48,6 +48,9 @@ pub struct Voice {
     /// Trained drafter offsets (#685, `load.subtalker_draft_offsets`) for the head drafter; read when `speculate` is
     /// above 1, and refused at load when they do not fit the talker.
     pub draft_offsets: Option<PathBuf>,
+    /// A tree of drafted codebooks per verify pass (#724, `load.subtalker_draft_tree`), read when `speculate` is above
+    /// 1 and refused at load when malformed.
+    pub draft_tree: Option<PathBuf>,
 }
 
 impl Default for Voice {
@@ -61,6 +64,7 @@ impl Default for Voice {
             trace: None,
             speculate: 1,
             draft_offsets: None,
+            draft_tree: None,
         }
     }
 }
@@ -142,13 +146,17 @@ impl Qwen3Tts {
                 Some(p) => Some(std::rc::Rc::new(talker.load_draft_offsets(p)?)),
                 None => None,
             };
-            talker.set_code_predictor(Box::new(crate::talker::SpeculativeCodePredictor::new(
+            let mut predictor = crate::talker::SpeculativeCodePredictor::new(
                 voice.speculate,
                 Box::new(crate::talker::HeadDrafter {
                     offsets,
                     ..Default::default()
                 }),
-            )));
+            );
+            if let Some(p) = &voice.draft_tree {
+                predictor.tree = Some(std::rc::Rc::new(crate::talker::TreeShape::load(p)?));
+            }
+            talker.set_code_predictor(Box::new(predictor));
         }
         // A checkpoint that takes no instruction refuses one here, in the words every front end shows.
         capabilities_of(&talker)

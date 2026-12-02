@@ -109,16 +109,25 @@ class SharedEngineSession {
         onReady?.call(handle);
         renderHandle = handle;
         renderEntered = true;
-        api.render(handle, text, renderDocument, (piece) {
-          try {
-            final accepted = onPiece(piece);
-            if (!accepted) callbackFailed = true;
-            return accepted;
-          } catch (_) {
-            callbackFailed = true;
-            rethrow;
+        try {
+          api.render(handle, text, renderDocument, (piece) {
+            try {
+              final accepted = onPiece(piece);
+              if (!accepted) callbackFailed = true;
+              return accepted;
+            } catch (_) {
+              callbackFailed = true;
+              rethrow;
+            }
+          }, cancellationToken);
+        } catch (error, stack) {
+          // Callback refusal or an exception can also surface as native -5.
+          // Keep that error distinct from cooperative token cancellation.
+          if (callbackFailed && error is GgttsException && error.code == -5) {
+            Error.throwWithStackTrace(PcmCallbackFailure(error), stack);
           }
-        }, cancellationToken);
+          rethrow;
+        }
       },
       open: (doc) {
         int load() => api.load(doc, (_) {}, null, withProgress: false);
@@ -143,4 +152,11 @@ class SharedEngineSession {
 
   Future<void> invalidate() => _resident.invalidate();
   Future<void> close() => _resident.close();
+}
+
+class PcmCallbackFailure implements Exception {
+  const PcmCallbackFailure(this.cause);
+  final Object cause;
+  @override
+  String toString() => 'Audio callback failed: $cause';
 }

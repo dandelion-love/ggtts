@@ -41,6 +41,8 @@ void main() {
       );
       expect(events, hasLength(1));
       expect(events.single['error'], contains('generation failed'));
+      expect(events.single['error'], contains('uninit failed'));
+      expect(events.single['error'], contains('discard failed'));
     },
   );
 
@@ -91,6 +93,21 @@ void main() {
       isStopped: (e) => e is _Stop,
       send: events.add,
     );
+    expect(events.single['error'], contains('discard failure'));
+    expect(events.single.containsKey('stopped'), isFalse);
+  });
+
+  test('stop with cleanup and discard failures reports both', () async {
+    final events = <Map<String, Object?>>[];
+    await runReadOutcome(
+      generate: () async => throw const _Stop(),
+      cleanup: () => throw StateError('cleanup failure'),
+      finish: () => throw StateError('must not finish'),
+      discard: () async => throw StateError('discard failure'),
+      isStopped: (e) => e is _Stop,
+      send: events.add,
+    );
+    expect(events.single['error'], contains('cleanup failure'));
     expect(events.single['error'], contains('discard failure'));
     expect(events.single.containsKey('stopped'), isFalse);
   });

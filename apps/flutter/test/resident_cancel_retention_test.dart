@@ -12,6 +12,13 @@ import 'real_shared_engine_session_test.dart' show SilentReadPlayback;
 class TestAudio extends SilentReadPlayback {
   bool stopped = false;
   bool released = false;
+  bool failInit = false;
+  @override
+  int init({required int sampleRate}) {
+    if (failInit) throw GgttsException(-5, 'planted audio callback failure');
+    return super.init(sampleRate: sampleRate);
+  }
+
   @override
   int state() => stopped ? 3 : 0;
   @override
@@ -58,6 +65,57 @@ class Api implements SharedModelApi {
 }
 
 void main() {
+  test(
+    'callback error with native stop code is a read error and evicts',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'resident-callback-test-',
+      );
+      final api = Api();
+      final session = SharedEngineSession(api);
+      final port = ReceivePort();
+      final events = <Map>[];
+      final sub = port.listen((dynamic e) {
+        if (e is Map) events.add(e);
+      });
+      final audio = TestAudio()..failInit = true;
+      api.action = (callback) => callback(Pcm(Float32List(128), 24000));
+      try {
+        await renderWithSession(
+          {
+            'port': port.sendPort,
+            'audio': 0,
+            'library': root.path,
+            'text': 'first',
+            'options': <String, Object?>{},
+            'load': <String, Object?>{},
+            'render': <String, Object?>{},
+            'cancellable': true,
+            'token': 1,
+          },
+          session,
+          attachAudio: (_) => audio,
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          events.any(
+            (e) => (e['error'] ?? '').toString().contains(
+              'planted audio callback failure',
+            ),
+          ),
+          isTrue,
+        );
+        expect(events.any((e) => e['stopped'] == true), isFalse);
+        expect(root.listSync(), isEmpty);
+        expect(api.frees, 1);
+      } finally {
+        await session.close();
+        await sub.cancel();
+        port.close();
+        await root.delete(recursive: true);
+      }
+    },
+  );
   test('stopped partial read is discarded before same-handle retry', () async {
     final root = await Directory.systemTemp.createTemp('resident-stop-test-');
     final api = Api();
@@ -199,7 +257,11 @@ void main() {
             return stopped;
           },
         ),
-        throwsA(anything),
+        throwsA(
+          kind == 'callback throws' || kind == 'callback refuses'
+              ? isA<PcmCallbackFailure>()
+              : isA<GgttsException>(),
+        ),
       );
       expect(api.frees, 1);
       stopped = false;

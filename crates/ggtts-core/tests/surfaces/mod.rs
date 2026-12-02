@@ -452,6 +452,64 @@ fn matching_paren_close(src: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// Remove only the outer named-parameter braces; retain nested defaults and literals.
+fn dart_parameter_names(list: &str) -> Vec<String> {
+    let mut stack: Vec<char> = Vec::new();
+    let mut group_start = None;
+    let mut group_end = None;
+    let mut quote = None;
+    let mut escaped = false;
+    for (i, ch) in list.char_indices() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+            continue;
+        }
+        if ch == '{' && stack.is_empty() && group_start.is_none() {
+            let before = list[..i].trim_end();
+            if before.is_empty() || before.ends_with(',') {
+                group_start = Some(i);
+            }
+        }
+        match ch {
+            '(' | '[' | '<' | '{' => stack.push(ch),
+            ')' | ']' | '>' | '}' => {
+                let expected = match ch {
+                    ')' => '(',
+                    ']' => '[',
+                    '>' => '<',
+                    _ => '{',
+                };
+                if stack.last() == Some(&expected) {
+                    stack.pop();
+                    if ch == '}' && stack.is_empty() && group_start.is_some() {
+                        group_end = Some(i);
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let (Some(start), Some(end)) = (group_start, group_end) {
+        let mut flattened = list.to_owned();
+        flattened.remove(end);
+        flattened.remove(start);
+        names(&flattened)
+    } else {
+        names(list)
+    }
+}
+
 /// The public constructor and methods of the Dart Ggtts binding, in source order.
 pub fn dart_entries(src: &str) -> Vec<Entry> {
     let class = between(src, "class Ggtts {", "\n}\n");
@@ -480,10 +538,28 @@ pub fn dart_entries(src: &str) -> Vec<Entry> {
         out.push(Entry {
             surface: Surface::Dart,
             item,
-            names: names(&decl[open + 1..close]),
+            names: dart_parameter_names(&decl[open + 1..close]),
         });
     }
     out
+}
+
+#[test]
+fn dart_reader_finds_named_parameters_after_nested_callbacks() {
+    let src = "class Ggtts {\n  void renderBoundaryStream(\n    bool Function(Pcm, bool provisional) onPiece,\n    bool Function(Boundary) onBoundary, {\n    required int cancellationToken,\n    void Function(int frames, int? rate)? onEventEntry,\n    void Function()? onEventExit,\n  }) {}\n}\n";
+    assert_eq!(
+        dart_entries(src)[0].line(),
+        "dart renderBoundaryStream: onPiece, onBoundary, cancellationToken, onEventEntry, onEventExit"
+    );
+}
+
+#[test]
+fn dart_reader_finds_named_only_and_nested_default_map_parameters() {
+    let src = r#"class Ggtts {
+  void namedOnly({int first = 1, Map<String, Object> options = const {'key': {'nested': 1}, 'literal': 'a,{b}'}, int last = 2}) {}
+}
+"#;
+    assert_eq!(dart_entries(src)[0].line(), "dart namedOnly: first, options, last");
 }
 
 #[test]

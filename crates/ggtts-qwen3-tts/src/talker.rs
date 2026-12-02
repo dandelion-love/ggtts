@@ -3486,6 +3486,19 @@ pub struct SpeculativeCodePredictor {
     /// Drafts proposed and accepted, per position, and the passes and frames run, since construction. Shared, so a
     /// caller can read them after installing the predictor with [`Talker::set_code_predictor`].
     pub stats: std::rc::Rc<std::cell::RefCell<SpeculativeStats>>,
+    /// Where the predictor's time goes (#722), since construction: shared like `stats`, and kept apart from it so
+    /// two runs' stats still compare equal.
+    pub times: std::rc::Rc<std::cell::RefCell<SpeculativeTimes>>,
+}
+
+/// Nanoseconds a [`SpeculativeCodePredictor`] spent in each part of its frames (#722): the prefill and its draw, the
+/// drafter, the verify graph, and the acceptance (filtering each row, the tests, the replacement and bonus draws).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SpeculativeTimes {
+    pub prefill_ns: u64,
+    pub draft_ns: u64,
+    pub verify_ns: u64,
+    pub accept_ns: u64,
 }
 
 /// What a [`SpeculativeCodePredictor`] did: per residual code position (`out[0]` is codebook 1), the drafts proposed
@@ -3520,6 +3533,7 @@ impl SpeculativeCodePredictor {
             #[cfg(feature = "plant")]
             plant: SpeculativePlant::None,
             stats: Default::default(),
+            times: Default::default(),
         }
     }
 }
@@ -3881,8 +3895,11 @@ impl CodePredictor for SpeculativeCodePredictor {
             subseq: PRIVATE_BASE + 64 * base,
         };
         let mut out = vec![0i32; n];
+        let ns = |t: std::time::Instant| t.elapsed().as_nanos() as u64;
+        let t = std::time::Instant::now();
         let (mut logits, mut last_hidden) = model.cp_prefill_with_hidden(hidden, cb0)?;
         out[0] = sample_top_k_p(&mut logits, sub, &mut slot(1));
+        self.times.borrow_mut().prefill_ns += ns(t);
         if let Some(tree) = self.tree.clone() {
             if tree.is_sampled() {
                 return self.predict_sampled_tree(model, &tree, out, last_hidden, cb0, sub, rng, base, cancel);
@@ -3895,6 +3912,7 @@ impl CodePredictor for SpeculativeCodePredictor {
                 return Ok(None);
             }
             let k = self.k.min(n - s);
+            let t = std::time::Instant::now();
             let mut drafts = if k > 1 {
                 let ctx = DraftContext {
                     cb0,
@@ -3908,9 +3926,13 @@ impl CodePredictor for SpeculativeCodePredictor {
                 Vec::new()
             };
             drafts.truncate(k - 1);
+            self.times.borrow_mut().draft_ns += ns(t);
             let mut inputs = vec![out[s - 1]];
             inputs.extend(drafts.iter().map(|d| d.code));
+            let t = std::time::Instant::now();
             let (rows, hiddens) = model.cp_verify(s, &inputs)?;
+            self.times.borrow_mut().verify_ns += ns(t);
+            let t = std::time::Instant::now();
             self.stats.borrow_mut().passes += 1;
             let mut advanced = rows.len();
             for (j, row) in rows.into_iter().enumerate() {
@@ -3951,6 +3973,7 @@ impl CodePredictor for SpeculativeCodePredictor {
                 advanced = j + 1;
                 break;
             }
+            self.times.borrow_mut().accept_ns += ns(t);
             s += advanced;
         }
         self.stats.borrow_mut().frames += 1;
@@ -4448,10 +4471,12 @@ fn sampler_weights(logits: &mut [f32], s: Sampling) -> f32 {
         *x *= inv;
     }
     if s.top_k > 0 && (s.top_k as usize) < n {
-        // The k-th largest value, as nth_element with std::greater finds it.
+        // The k-th largest value, as nth_element with std::greater finds it: a selection, not a sort (#722). The
+        // value at position k - 1 is the same one a full descending sort puts there, so the weights are unchanged.
         let mut sorted = logits.to_vec();
-        sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
-        let threshold = sorted[s.top_k as usize - 1];
+        let k = s.top_k as usize - 1;
+        sorted.select_nth_unstable_by(k, |a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        let threshold = sorted[k];
         for x in logits.iter_mut() {
             if *x < threshold {
                 *x = f32::NEG_INFINITY;

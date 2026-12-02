@@ -56,3 +56,7 @@ required-features = ["ggml"]
 [[example]]
 name = "draft_tree"
 required-features = ["ggml"]
+
+[[example]]
+name = "cp_verify_bench"
+required-features = ["ggml"]

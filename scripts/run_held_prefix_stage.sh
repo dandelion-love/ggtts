@@ -45,6 +45,18 @@ bash scripts/run_held_prefix_probe.sh 2>&1 | tee "$scratch/probe.log"
 probe_status=${PIPESTATUS[0]}
 set -e
 python3 scripts/check_held_prefix_stage_result.py "$probe_status" "$scratch/probe.log"
+# The ignored real-model invocation does not run these nonignored guard plants.
+plant_file=crates/ggtts-qwen3-tts/tests/held_prefix_probe.rs
+ln scripts/held_prefix_probe.rs "$plant_file" || { echo 'plant test path exists' >&2; exit 1; }
+for plant in stage_probe_rejects_wrong_code_hash stage_tap_rejects_perturbed_pcm; do
+  timeout 120s cargo test --locked -p ggtts-qwen3-tts --features ggml,plant --release \
+    --test held_prefix_probe -- --exact "$plant" --list | tee "$scratch/$plant.list"
+  python3 scripts/check_held_prefix_stage_plant.py list "$plant" "$scratch/$plant.list"
+  timeout 120s cargo test --locked -p ggtts-qwen3-tts --features ggml,plant --release \
+    --test held_prefix_probe -- --exact "$plant" --nocapture | tee "$scratch/$plant.run"
+  python3 scripts/check_held_prefix_stage_plant.py run "$plant" "$scratch/$plant.run"
+done
+rm -- "$plant_file"
 python3 scripts/diagnostic_stage_summary.py "$scratch/stages" --start 4 --end 16 \
   --expected latent,pre_conv,transformer_0,transformer_1,transformer_2,transformer_3,transformer_4,transformer_5,transformer_6,transformer_7,transformer_output,upsample_0,upsample_1,decoder_0,decoder_1,decoder_2,decoder_3
 exit "$probe_status"

@@ -144,7 +144,9 @@ int32_t ggtts_render_opts_cancellable(uint64_t handle, const char *text,
  * ends independently. A missing sentence flag means no boundary was recognized
  * by this plan; it is not proof of a forced cut or absence of a sentence.
  * Exact-seed one-chunk plans do not classify sentence punctuation.
- * Levelled streams are refused; callback return nonzero stops. */
+ * Levelled streams are refused; callback return nonzero stops. Cancellation
+ * cannot preempt a callback; a blocked consumer must wake it on Stop. No
+ * original-input byte spans or total count are provided. */
 typedef struct ggtts_boundary_event {
     uint32_t kind, flags; /* kind: PCM=0, complete=1; flags: provisional=1, sentence=2, paragraph=4, input=8 */
     size_t chunk;

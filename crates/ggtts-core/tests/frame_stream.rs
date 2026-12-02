@@ -425,3 +425,37 @@ fn boundary_events_keep_frame_pcm_before_completion_and_in_order() {
     assert_eq!(events_seen.iter().filter(|e| e.1).count(), 3);
     assert!(events_seen.last().unwrap().3);
 }
+
+#[test]
+fn cancelled_frame_event_never_emits_a_later_piece_or_completion() {
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let profile = *engine.profile();
+    let chunks = plan();
+    let signal = CancelSignal::new();
+    let seeds = StorySeeds {
+        story_id: "frames",
+        salt: "",
+    };
+    let mut received = 0;
+    let mut sink = |event: BoundaryStreamEvent<'_>| {
+        assert!(matches!(event, BoundaryStreamEvent::Pcm { provisional: true, .. }));
+        received += 1;
+        signal.cancel();
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks).with_cancel(&signal);
+    let result = render_plan(
+        &mut engine,
+        &chunks,
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame"),
+        &mut obs,
+        Output::StreamBoundaries { sink: &mut sink },
+    );
+    assert!(matches!(result, Err(RenderError::Stopped)));
+    assert_eq!(received, 1);
+}

@@ -2049,6 +2049,62 @@ mod cancellation_ffi_tests {
         assert_eq!(ggtts_free(handle), GGTTS_OK);
     }
 
+    #[test]
+    fn boundary_stream_refuses_bad_arguments_before_callback() {
+        let (started, _waiting) = mpsc::channel();
+        let handle = register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started,
+                    first: false,
+                }),
+                None,
+            ),
+        );
+        let text = CString::new("test.").unwrap();
+        let malformed = CString::new("{").unwrap();
+        let raw = CString::new(r#"{"output":{"stream":"raw"}}"#).unwrap();
+        let mut token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+        let mut c = Boundaries::default();
+        let user = (&mut c as *mut Boundaries).cast();
+        assert_eq!(
+            unsafe {
+                ggtts_render_opts_boundaries_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    malformed.as_ptr(),
+                    token,
+                    Some(record_boundary),
+                    user,
+                )
+            },
+            GGTTS_ERR_ARG
+        );
+        assert_eq!(
+            unsafe {
+                ggtts_render_opts_boundaries_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    raw.as_ptr(),
+                    0,
+                    Some(record_boundary),
+                    user,
+                )
+            },
+            GGTTS_ERR_HANDLE
+        );
+        assert_eq!(
+            unsafe { ggtts_render_opts_boundaries_cancellable(handle, text.as_ptr(), raw.as_ptr(), token, None, user) },
+            GGTTS_ERR_ARG
+        );
+        assert!(c.records.is_empty());
+        assert_eq!(ggtts_cancel_free(token), GGTTS_OK);
+        assert_eq!(ggtts_free(handle), GGTTS_OK);
+    }
+
     struct BlockedSink {
         entered: mpsc::Sender<()>,
         proceed: mpsc::Receiver<()>,

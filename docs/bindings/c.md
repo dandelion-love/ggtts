@@ -14,6 +14,26 @@ ABI 6 adds one-shot cancellation tokens to the C API. Create a token, pass it to
 option. The Python and Kotlin bindings do not currently expose this cancellation API; their render calls
 cannot be stopped through these bindings.
 
+## Raw stream boundaries
+
+ABI 9 adds `ggtts_render_opts_boundaries_cancellable`: check `ggtts_abi_version()` or the optional symbol before use.
+It requires a cancellation token, a callback, and raw streaming; a levelled stream is refused before generation.
+It uses the same backend capability checks as the cancellable render; an engine without cancellation or the requested
+frame mode refuses it. Python and Kotlin do not yet expose the event stream.
+
+Each PCM event gives the actual planned chunk index, its borrowed UTF-8 text and the sample offset and count; the
+text is the planner's rendered text, not an offset into the original source. A separate completion event gives the
+exclusive sample end, including any gap, and independent flags for a profile-recognized sentence end, paragraph end
+and end of input. An unset sentence flag means the plan did not recognize one; it does not prove there was no natural
+break or that the chunk was forcibly cut. The exact-seed one-chunk path does not classify sentence punctuation.
+The stream reports no total or percentage. Callback pointers expire on return.
+
+First-chunk frame PCM can arrive before judgment and is marked provisional. All output and completion events are
+provisional until the render succeeds; neither completion nor a queued sample proves audible playback. A nonzero
+callback result or a signalled token stops the render cooperatively. An active callback is not preempted: a consumer
+that blocks in the callback must wake it on Stop, and the consumer must fence any result that arrives after its own
+operation ended. The API supplies boundaries; it does not itself buffer complete sentences or guarantee continuity.
+
 ## Get it
 
 **From a release.** Releases after v0.1.0-rc.10 carry the library and the header in every archive on the

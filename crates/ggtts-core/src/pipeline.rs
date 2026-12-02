@@ -1110,7 +1110,11 @@ pub fn render_plan_with(
     // in the read (it starts at 0). Its gap follows when the chunk is kept.
     let streamed = std::cell::Cell::new(0usize);
     let frame_rate = std::cell::Cell::new(0u32);
+    let frame_cancel = obs.cancel;
     let mut frame_sink = |piece: &[f32], rate: u32| -> Result<(), RenderError> {
+        if frame_cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err(RenderError::Stopped);
+        }
         if stream.borrow().as_ref().is_some_and(|s| s.evidence()) {
             if rate == 0 || (frame_rate.get() != 0 && frame_rate.get() != rate) {
                 return Err(RenderError::Engine(EngineError(

@@ -241,10 +241,10 @@ typedef struct ggtts_adaptive_config {
     size_t horizon_frames, hysteresis_frames;
     uint64_t max_wait_ms, downstream_stall_ms, rate_window_min_ms, rate_stale_ms;
 } ggtts_adaptive_config;
-typedef struct ggtts_adaptive_metrics {
+typedef struct ggtts_adaptive_snapshot {
     size_t pending, in_flight, target; int64_t rate_millionths;
     uint64_t pause_epoch; int32_t rate_stale;
-} ggtts_adaptive_metrics;
+} ggtts_adaptive_snapshot;
 uint32_t ggtts_adaptive_available(void);
 int32_t ggtts_adaptive_new(const ggtts_adaptive_config *config, uint64_t *out);
 int32_t ggtts_adaptive_push(uint64_t id, const float *pcm, size_t len, uint32_t rate_hz);
@@ -252,7 +252,7 @@ int32_t ggtts_adaptive_take(uint64_t id, size_t limit, float **out, size_t *len)
 int32_t ggtts_adaptive_boundary(uint64_t id, uint64_t offset);
 int32_t ggtts_adaptive_end(uint64_t id);
 int32_t ggtts_adaptive_ack(uint64_t id, uint64_t offset);
-int32_t ggtts_adaptive_metrics(uint64_t id, ggtts_adaptive_metrics *out);
+int32_t ggtts_adaptive_metrics(uint64_t id, ggtts_adaptive_snapshot *out);
 int32_t ggtts_adaptive_generation_start(uint64_t id);
 int32_t ggtts_adaptive_generation_end(uint64_t id, size_t frames);
 int32_t ggtts_adaptive_observe_epoch(uint64_t id, size_t frames, uint64_t active_us, uint64_t epoch, int32_t *accepted);

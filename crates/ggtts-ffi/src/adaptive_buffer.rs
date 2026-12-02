@@ -12,6 +12,7 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 struct Entry {
     buffer: SharedAdaptiveBuffer,
     taking: AtomicBool,
+    pushing: AtomicBool,
     rate_hz: u32,
 }
 struct TakeGuard<'a>(&'a AtomicBool);
@@ -70,6 +71,11 @@ pub unsafe extern "C" fn ggtts_adaptive_new(config: *const AdaptiveConfig, out: 
         if config.is_null() || out.is_null() {
             return Err((GGTTS_ERR_ARG, "null adaptive config or ID".into()));
         }
+        // Only the leading size field needs to be readable before validation.
+        let size = unsafe { config.cast::<usize>().read() };
+        if size != std::mem::size_of::<AdaptiveConfig>() {
+            return Err((GGTTS_ERR_ARG, "unsupported adaptive config size".into()));
+        }
         let c = unsafe { &*config };
         if c.size != std::mem::size_of::<AdaptiveConfig>()
             || c.rate_hz > 768_000
@@ -100,6 +106,7 @@ pub unsafe extern "C" fn ggtts_adaptive_new(config: *const AdaptiveConfig, out: 
         let buffer = Arc::new(Entry {
             buffer: SharedAdaptiveBuffer::new(cfg).map_err(|e| (GGTTS_ERR_ARG, e.into()))?,
             taking: AtomicBool::new(false),
+            pushing: AtomicBool::new(false),
             rate_hz: c.rate_hz,
         });
         let id = NEXT
@@ -123,6 +130,14 @@ pub unsafe extern "C" fn ggtts_adaptive_push(id: u64, data: *const f32, len: usi
         if rate_hz != entry.rate_hz {
             return Err((GGTTS_ERR_ARG, "PCM sample rate differs from adaptive buffer".into()));
         }
+        if entry
+            .pushing
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return Err((GGTTS_ERR_ARG, "adaptive buffer already has a producer".into()));
+        }
+        let _push_guard = TakeGuard(&entry.pushing);
         let data = unsafe { std::slice::from_raw_parts(data, len) };
         entry.buffer.push_all(data).map_err(err)
     })
@@ -275,6 +290,13 @@ mod tests {
     }
     #[test]
     fn validates_config_rate_offsets_and_terminal_state() {
+        let short_size: usize = std::mem::size_of::<usize>();
+        let mut short_id = 73;
+        assert_eq!(
+            unsafe { ggtts_adaptive_new((&short_size as *const usize).cast(), &mut short_id) },
+            GGTTS_ERR_ARG
+        );
+        assert_eq!(short_id, 73);
         let mut c = config();
         let mut id = 99;
         c.size = 0;
@@ -350,5 +372,27 @@ mod tests {
         assert_eq!(ggtts_adaptive_free(id), 0);
         assert_eq!(worker.join().unwrap(), GGTTS_ERR_STOPPED);
         assert_eq!(ggtts_adaptive_free(id), GGTTS_ERR_HANDLE);
+    }
+    #[test]
+    fn concurrent_producer_is_refused_and_stop_wakes_blocked_push() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        let worker = std::thread::spawn(move || {
+            let pcm = [1.0f32; 9];
+            unsafe { ggtts_adaptive_push(id, pcm.as_ptr(), pcm.len(), 24000) }
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !get(id).unwrap().pushing.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert!(get(id).unwrap().pushing.load(Ordering::Acquire));
+        let pcm = [2.0f32];
+        assert_eq!(
+            unsafe { ggtts_adaptive_push(id, pcm.as_ptr(), 1, 24000) },
+            GGTTS_ERR_ARG
+        );
+        assert_eq!(ggtts_adaptive_stop(id), 0);
+        assert_eq!(worker.join().unwrap(), GGTTS_ERR_STOPPED);
+        assert_eq!(ggtts_adaptive_free(id), 0);
     }
 }

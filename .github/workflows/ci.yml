@@ -356,6 +356,10 @@ jobs:
             echo "GGTTS_TALKER=$GGTTS_TINY_TALKER"
             echo "GGTTS_CODEC=$GGTTS_CODEC"
           } >> "$GITHUB_ENV"
+      - name: Prefix stream case partition and deterministic context plant
+        run: |
+          cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test stream_structure
+          cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model tiny_stream_case_partition_preserves_asserted_cases -- --exact
       - name: The tiny model's own checks (the trace and a quiet hook change no token or sample on 8 texts; the planted drawing hook is red)
         # The golden 1,024-frame carried-stream check runs in its own job, tiny-model-golden, for wall time.
         run: cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model -- --ignored --nocapture --skip the_carried_stream_is_within_the_golden_tolerance

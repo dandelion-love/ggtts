@@ -104,13 +104,17 @@ type StreamCase = (ggtts_qwen3_tts::stream::Context, usize, usize, Expect);
 const CARRIED_TOLERANCE_LSB: i32 = 8192;
 
 /// The cases the streaming check runs. A new frame decoder adds its rows here, with the identity its class declares.
-fn stream_cases() -> Vec<StreamCase> {
+fn stream_cases(extended_controls: bool) -> Vec<StreamCase> {
     use ggtts_qwen3_tts::stream::{Context, DEFAULT_EVERY, DEFAULT_HOLD};
     let mut cases = vec![(Context::Prefix, DEFAULT_EVERY, DEFAULT_HOLD, Expect::Identical)];
     // #597: the carried state, each frame decoded once, at blocks of 1, 4 and 12. No hold: its samples are final.
-    // Beside each, the control: the prefix stream with no hold, whose difference is the reduction length's alone.
+    // The no-hold prefix control reports the reduction-length effect; extra block sizes are diagnostic.
     for block in [1, 4, DEFAULT_EVERY] {
-        cases.push((Context::Prefix, block, 0, Expect::Control));
+        // One block-12 control stays beside the asserted rows on every run.
+        // Blocks 1 and 4 are expensive quantitative controls, not identity assertions.
+        if block == DEFAULT_EVERY || extended_controls {
+            cases.push((Context::Prefix, block, 0, Expect::Control));
+        }
         cases.push((Context::Carried, block, 0, Expect::Within(CARRIED_TOLERANCE_LSB)));
     }
     // Planted: no left context at any seam. It must differ on every text, or the check cannot see a seam.
@@ -165,6 +169,11 @@ fn the_stream_is_the_batch_decode_on_the_tiny_model() {
     let mut dec = Decoder::load(&codec, 4).unwrap();
     let nc = dec.config.n_codebooks as usize;
     let mut failures = Vec::new();
+    let extended_controls = std::env::var("GGTTS_EXTENDED_PREFIX_CONTROLS").as_deref() == Ok("1");
+    eprintln!(
+        "extended no-hold prefix controls: {}",
+        if extended_controls { "enabled" } else { "not run" }
+    );
     for (name, text) in texts() {
         let codes = tiny_codes(&mut engine, &text);
         let n = codes.len() / nc;
@@ -177,7 +186,7 @@ fn the_stream_is_the_batch_decode_on_the_tiny_model() {
             continue;
         }
         let batch = dec.decode(&codes).unwrap().samples;
-        for (context, every, hold, expect) in stream_cases() {
+        for (context, every, hold, expect) in stream_cases(extended_controls) {
             let (streamed, steps) = stream_codes(&mut dec, &codes, every, hold, context).unwrap();
             let early: usize = steps[..steps.len() - 1].iter().sum();
             let same = same_bits(&streamed, &batch);
@@ -1807,4 +1816,27 @@ fn a_sampled_tree_draws_from_the_default_distribution_and_wrong_verifiers_are_re
         failures.is_empty(),
         "the sampled tree's check was wrong on {failures:?}"
     );
+}
+
+#[test]
+fn tiny_stream_case_partition_preserves_asserted_cases() {
+    use ggtts_qwen3_tts::stream::Context;
+    let required = stream_cases(false);
+    let extended = stream_cases(true);
+    assert!(required.contains(&(Context::Prefix, 12, 32, Expect::Identical)));
+    for block in [1, 4, 12] {
+        assert!(required.contains(&(Context::Carried, block, 0, Expect::Within(CARRIED_TOLERANCE_LSB))));
+    }
+    assert!(required.contains(&(Context::Prefix, 12, 0, Expect::Control)));
+    assert!(!required.contains(&(Context::Prefix, 1, 0, Expect::Control)));
+    assert!(!required.contains(&(Context::Prefix, 4, 0, Expect::Control)));
+    assert!(extended.contains(&(Context::Prefix, 1, 0, Expect::Control)));
+    assert!(extended.contains(&(Context::Prefix, 4, 0, Expect::Control)));
+    assert!(required.iter().all(|case| extended.contains(case)));
+    assert_eq!(extended.len(), required.len() + 2);
+    #[cfg(feature = "plant")]
+    {
+        assert!(required.contains(&(Context::NewFramesOnly, 12, 32, Expect::Beyond(0))));
+        assert!(required.contains(&(Context::CarriedReset, 12, 0, Expect::Beyond(CARRIED_TOLERANCE_LSB))));
+    }
 }

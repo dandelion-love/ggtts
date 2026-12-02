@@ -233,3 +233,7 @@ shape, not measurements.
 `scripts/check_doc_paths.py` checks that every repository path on this page exists, and its tests
 (`scripts/test_check_doc_paths.py`) plant a bad path and expect a refusal. Symbol names (`TalkerStep`,
 `render_chunk`) and test names are not checked by it; a change that renames one updates it here.
+
+### Extended prefix-stream measurement
+
+The tiny-model gate retains the strict held-prefix identity assertion, carried-stream checks and planted faults. It also measures the no-hold prefix at block 12. The no-hold prefix measurements at blocks 1 and 4 are diagnostic controls, not tolerance assertions; run the same exact test with `GGTTS_EXTENDED_PREFIX_CONTROLS=1` to include them. The regular run reports when those two measurements did not run. Moving them reduces real-decoder measurements in the gate; deterministic causal fake-codec tests separately check growing prefix inputs, held ranges, tail delivery and detection of the planted loss of context. These checks do not replace real-model fidelity evidence or change the strict C8 assertion.

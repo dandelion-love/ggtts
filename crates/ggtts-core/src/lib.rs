@@ -15,7 +15,6 @@
 //! The pipeline reproduces a reference implementation rule for rule, oddities included, and is checked against
 //! its recorded cases in `fixtures/pipeline/` (`cargo test -p ggtts-core --test pipeline_cases`).
 
-#[cfg(feature = "adaptive-buffer")]
 pub mod adaptive_buffer;
 pub mod audio;
 pub mod cancel;

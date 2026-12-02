@@ -1,7 +1,7 @@
 /* ggtts C-ABI. See docs/android/binding-api.md. Every int32_t function returns GGTTS_OK (0) or a negative code and
  * leaves the calling thread's message in ggtts_last_error(); a panic inside comes back as GGTTS_ERR_PANIC (an abort or
  * a crash in C code still ends the process). Handles are ids, never reused: a call with a freed id or 0 is
- * GGTTS_ERR_HANDLE. No call waits on another: a second call on an engine that is rendering, including one from its own
+ * GGTTS_ERR_HANDLE. Engine calls do not wait on another: a second call on an engine that is rendering, including one from its own
  * stream callback, is GGTTS_ERR_BUSY, and ggtts_free never waits for a render.
  *
  * Versioning: GGTTS_ABI_VERSION goes up by one whenever a function, a struct, a struct field or a code is added, and
@@ -17,7 +17,8 @@
  *   6  one-shot cancellation tokens and ggtts_render_opts_cancellable
  *   7  ggtts_load_opts_with_progress
  *   8  ggtts_load_opts_cancellable
- *   9  ggtts_render_opts_boundaries_cancellable */
+ *   9  ggtts_render_opts_boundaries_cancellable
+ *  10  optional-use bounded adaptive software controller */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -28,7 +29,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 9
+#define GGTTS_ABI_VERSION 10
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -225,6 +226,39 @@ void ggtts_string_free(char *s);
  * NULL after a success or any other error (a missing file, a NULL argument, a document that is not JSON). It is the
  * key ggtts_last_error()'s message starts with. Valid until the thread's next call. */
 const char *ggtts_last_error_key(void);
+
+/* ABI 10: bounded software buffer. This does not report audible playback.
+ * Use one logical producer and one logical consumer. Stop the output session
+ * independently: a successful take does not fence a later device submission.
+ * Acknowledge only proven downstream progress, monotonically and no further
+ * than frames returned by take. IDs stay valid until users stop and join.
+ * Push can block; free stops and wakes waiters. All config fields are required.
+ * Output ID remains unchanged on new failure. take initializes out/len to
+ * null/zero; success with len zero means EOF, GGTTS_ERR_STOPPED means Stop.
+ * The returned PCM is owned by the caller and freed with ggtts_pcm_free. */
+typedef struct ggtts_adaptive_config {
+    size_t size; uint32_t rate_hz; size_t capacity_frames, min_frames, initial_frames;
+    size_t horizon_frames, hysteresis_frames;
+    uint64_t max_wait_ms, downstream_stall_ms, rate_window_min_ms, rate_stale_ms;
+} ggtts_adaptive_config;
+typedef struct ggtts_adaptive_metrics {
+    size_t pending, in_flight, target; int64_t rate_millionths;
+    uint64_t pause_epoch; int32_t rate_stale;
+} ggtts_adaptive_metrics;
+uint32_t ggtts_adaptive_available(void);
+int32_t ggtts_adaptive_new(const ggtts_adaptive_config *config, uint64_t *out);
+int32_t ggtts_adaptive_push(uint64_t id, const float *pcm, size_t len, uint32_t rate_hz);
+int32_t ggtts_adaptive_take(uint64_t id, size_t limit, float **out, size_t *len);
+int32_t ggtts_adaptive_boundary(uint64_t id, uint64_t offset);
+int32_t ggtts_adaptive_end(uint64_t id);
+int32_t ggtts_adaptive_ack(uint64_t id, uint64_t offset);
+int32_t ggtts_adaptive_metrics(uint64_t id, ggtts_adaptive_metrics *out);
+int32_t ggtts_adaptive_generation_start(uint64_t id);
+int32_t ggtts_adaptive_generation_end(uint64_t id, size_t frames);
+int32_t ggtts_adaptive_observe_epoch(uint64_t id, size_t frames, uint64_t active_us, uint64_t epoch, int32_t *accepted);
+int32_t ggtts_adaptive_pause(uint64_t id, int32_t pause);
+int32_t ggtts_adaptive_stop(uint64_t id);
+int32_t ggtts_adaptive_free(uint64_t id);
 
 #ifdef __cplusplus
 }

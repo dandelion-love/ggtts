@@ -47,6 +47,16 @@ mod tests {
             rate_no_progress_after: Duration::from_secs(1),
         }
     }
+    #[test]
+    fn consumer_distinguishes_empty_eof_and_stop() {
+        let eof = SharedAdaptiveBuffer::new(config()).unwrap();
+        eof.end_input().unwrap();
+        assert_eq!(eof.take_blocking_status(1).unwrap(), TakeResult::Finished);
+        let stopped = SharedAdaptiveBuffer::new(config()).unwrap();
+        stopped.stop().unwrap();
+        assert_eq!(stopped.take_blocking_status(1).unwrap(), TakeResult::Stopped);
+    }
+
     fn sample(b: &mut AdaptiveBuffer, frames: usize) {
         b.observe_generation(frames, Duration::from_secs(1));
     }
@@ -851,6 +861,14 @@ impl AdaptiveBuffer {
     }
 }
 
+/// One consumer's next item; finished is not an audible-completion claim.
+#[derive(Debug, PartialEq)]
+pub enum TakeResult {
+    Frames(Vec<f32>),
+    Finished,
+    Stopped,
+}
+
 /// One producer and one consumer may wait concurrently. `stop` wakes both;
 /// no lock is held during a device write. Samples already returned to the
 /// consumer require the output session's own stop fence before submission.
@@ -1015,9 +1033,22 @@ impl SharedAdaptiveBuffer {
         self.changed.notify_all();
         Ok(())
     }
+    /// Wait for output with an explicit terminal state. Only one consumer may
+    /// call this at a time. Stop takes precedence once observed under the lock.
+    pub fn take_blocking_status(&self, limit: usize) -> Result<TakeResult, &'static str> {
+        self.take_inner(limit)
+    }
+
     /// Wait for a chunk to submit, or return `None` after Stop/EOF. Callers
     /// must not equate this handoff with hardware presentation.
     pub fn take_blocking(&self, limit: usize) -> Result<Option<Vec<f32>>, &'static str> {
+        match self.take_inner(limit)? {
+            TakeResult::Frames(v) => Ok(Some(v)),
+            TakeResult::Stopped | TakeResult::Finished => Ok(None),
+        }
+    }
+
+    fn take_inner(&self, limit: usize) -> Result<TakeResult, &'static str> {
         if limit == 0 {
             return Err("zero take limit");
         }
@@ -1025,7 +1056,8 @@ impl SharedAdaptiveBuffer {
         loop {
             b.check_downstream_stall();
             match b.state() {
-                State::Stopped | State::Finished => return Ok(None),
+                State::Stopped => return Ok(TakeResult::Stopped),
+                State::Finished => return Ok(TakeResult::Finished),
                 State::Failed => {
                     let error = b.failure.unwrap_or("buffer failed");
                     self.changed.notify_all();
@@ -1035,7 +1067,7 @@ impl SharedAdaptiveBuffer {
                     let out = b.take(limit);
                     self.changed.notify_all();
                     if !out.is_empty() {
-                        return Ok(Some(out));
+                        return Ok(TakeResult::Frames(out));
                     }
                 }
                 State::Paused => b = self.changed.wait(b).map_err(|_| "buffer lock poisoned")?,

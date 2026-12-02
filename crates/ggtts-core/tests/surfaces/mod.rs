@@ -90,6 +90,21 @@ pub const NOT_OPTIONS: &[(Surface, &str, &str)] = &[
     (Surface::Dart, "onPiece", "the stream's callback, not a value"),
     (
         Surface::Dart,
+        "onBoundary",
+        "the stream's boundary callback, not a value",
+    ),
+    (
+        Surface::Dart,
+        "onEventEntry",
+        "the stream's event-entry callback, not a value",
+    ),
+    (
+        Surface::Dart,
+        "onEventExit",
+        "the stream's event-exit callback, not a value",
+    ),
+    (
+        Surface::Dart,
         "cancellationToken",
         "an opaque cancellation handle, not a render option",
     ),

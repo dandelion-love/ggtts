@@ -14,6 +14,8 @@ def check(status, log):
     if status == 0:
         if lines.count(f'test {NAME} ... ok') != 1:
             raise ValueError('missing or duplicated successful test')
+        if sum(line.startswith('test result: ok. 1 passed; 0 failed; 0 ignored;') for line in lines) != 1:
+            raise ValueError('unexpected successful test count')
     elif status == 101:
         if lines.count(f'test {NAME} ... FAILED') != 1:
             raise ValueError('missing or duplicated failed test')

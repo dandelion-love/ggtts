@@ -429,6 +429,24 @@ void main() {
     }
   });
 
+  testWidgets('adaptive buffering stays off without saved opt-in', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(request['adaptiveTrial'], isFalse);
+      expect(request['adaptiveWaitMs'], isNull);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
   testWidgets(
     'saved adaptive wait reaches reader and remains outside model documents',
     (tester) async {
@@ -1035,6 +1053,7 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
       'load': request['load'],
       'options': request['options'],
       'adaptiveWaitMs': request['adaptiveWaitMs'],
+      'adaptiveTrial': request['adaptiveTrial'],
       'cancellable': request['cancellable'],
     });
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});

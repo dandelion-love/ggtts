@@ -58,9 +58,6 @@ class ReadApp extends StatelessWidget {
   );
 }
 
-// Local S9 experiment; never enabled in normal release builds.
-const bool adaptiveTrialEnabled = bool.fromEnvironment('GGTTS_ADAPTIVE_TRIAL');
-
 /// Kept as the offline default for callers and tests; downloads require an explicit preparation action.
 Map<String, Object?> loadDocument(String cacheDir) => loadOptions(cacheDir);
 
@@ -923,8 +920,7 @@ class _ReadPageState extends State<ReadPage> {
   bool get _adaptiveTrial {
     final output = _settings['output'];
     final wait = output is Map ? output['adaptive_buffer_ms'] : null;
-    return widget.adaptiveTrialOverride ??
-        (adaptiveTrialEnabled || (wait is int && wait > 0));
+    return widget.adaptiveTrialOverride ?? (wait is int && wait > 0);
   }
 
   int _queueReadId = 0;

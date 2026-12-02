@@ -310,7 +310,7 @@ jobs:
   held-prefix-probe:
     # One isolated, explicitly selected diagnostic PR; not a promotion gate.
     if: github.event_name == 'pull_request' && github.base_ref == 'rc' && github.head_ref == 'gtd/issue-654-diagnostic' && github.event.pull_request.head.repo.full_name == github.repository
-    name: held-prefix one-text CPU probe (diagnostic)
+    name: held-prefix same-code CPU comparison (diagnostic)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -341,15 +341,12 @@ jobs:
           set -euo pipefail
           python3 scripts/test_check_tiny_cpu_build.py
           python3 scripts/test_check_held_prefix_probe.py
-          python3 scripts/test_decode_held_prefix_stage_patch.py
-          python3 scripts/test_check_held_prefix_stage_result.py
-          python3 scripts/test_check_held_prefix_stage_plant.py
-          python3 scripts/test_diagnostic_stage_compare.py
-          python3 scripts/test_diagnostic_stage_summary.py
-          bash scripts/test_held_prefix_stage_runner.sh
+          python3 scripts/test_check_native_portable_probe.py
+          python3 scripts/test_run_held_prefix_probe_mode.py
+          python3 scripts/test_run_native_portable_probe.py
           eval "$(scripts/tiny_fixture.sh)"
           export GGTTS_TINY_TALKER GGTTS_CODEC
-          bash scripts/run_held_prefix_stage.sh
+          bash scripts/run_native_portable_probe.sh
 
   tiny-model:
     needs: specialized-selection

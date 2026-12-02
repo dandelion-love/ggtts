@@ -17,6 +17,16 @@ class BuildEvidenceTest(unittest.TestCase):
             flags.write_text('C_FLAGS = -O3 -march=native\nCXX_FLAGS = -O3 -march=native\n')
             self.assertEqual(inspect(root, 'native')[0]['GGML_NATIVE'], 'ON')
             with self.assertRaises(ValueError): inspect(root, 'portable')
+            cache.write_text(cache.read_text().replace('GGML_NATIVE:BOOL=ON', 'GGML_NATIVE:BOOL=OFF'))
+            with self.assertRaises(ValueError): inspect(root, 'portable')  # native flags are forbidden
+            flags.write_text('C_FLAGS = -O3 -mavx2\nCXX_FLAGS = -O3 -mavx2\n')
+            self.assertEqual(inspect(root, 'portable')[0]['GGML_NATIVE'], 'OFF')
+            flags.write_text('C_FLAGS = -O3 -mavx512f\nCXX_FLAGS = -O3 -mavx2\n')
+            with self.assertRaises(ValueError): inspect(root, 'portable')
+            flags.write_text('C_FLAGS = -O3 -mavx2\nCXX_FLAGS = -O3 -march=skylake-avx512\n')
+            with self.assertRaises(ValueError): inspect(root, 'portable')
+            cache.write_text(cache.read_text().replace('GGML_NATIVE:BOOL=OFF', 'GGML_NATIVE:BOOL=ON'))
+            flags.write_text('C_FLAGS = -O3 -march=native\nCXX_FLAGS = -O3 -march=native\n')
             cache.write_text(cache.read_text().replace('GGML_AVX2:BOOL=OFF\n', ''))
             with self.assertRaises(ValueError): inspect(root, 'native')
 

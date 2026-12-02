@@ -43,8 +43,10 @@ class HeldPrefixProbeExceptionTest(unittest.TestCase):
         job = workflow_sections(current)[1]['held-prefix-probe']
         job_env = job.split('    env:\n', 1)[1].split('    steps:\n', 1)[0]
         self.assertNotIn('${{ runner.', job_env)
-        self.assertIn('bash scripts/run_held_prefix_stage.sh', job)
-        self.assertIn('export CARGO_TARGET_DIR="$scratch/target"', (root / 'scripts/run_held_prefix_stage.sh').read_text())
+        self.assertIn('bash scripts/run_native_portable_probe.sh', job)
+        runner = (root / 'scripts/run_native_portable_probe.sh').read_text()
+        self.assertIn('CARGO_TARGET_DIR="$scratch/native-target"', runner)
+        self.assertIn('CARGO_TARGET_DIR="$scratch/portable-target"', runner)
         before = current.replace('  held-prefix-probe:' + job.split(':', 1)[1], '', 1)
         self.assertNotIn('held-prefix-probe', workflow_sections(before)[1])
         self.assertEqual(workflow_changes(before, current), set())

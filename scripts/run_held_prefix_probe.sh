@@ -5,6 +5,12 @@ set -euo pipefail
 : "${GGTTS_CODEC:?set pinned codec}"
 : "${CARGO_TARGET_DIR:?use a dedicated target directory}"
 : "${GGTTS_PROBE_REVISION:?record the caller-supplied source revision}"
+mode=${GGTTS_PROBE_BUILD_MODE:-native}
+case "$mode" in
+  native) [[ -z "${GGML_PORTABLE+x}" ]] || { echo 'native mode has GGML_PORTABLE set' >&2; exit 1; } ;;
+  portable) [[ "${GGML_PORTABLE:-}" == 1 ]] || { echo 'portable mode requires GGML_PORTABLE=1' >&2; exit 1; } ;;
+  *) echo 'unknown probe build mode' >&2; exit 1 ;;
+esac
 
 printf 'caller_supplied_revision=%s\n' "$GGTTS_PROBE_REVISION"
 uname -a
@@ -30,7 +36,7 @@ run_file=$(mktemp)
 
 timeout "${GGTTS_PROBE_BUILD_TIMEOUT:-300}" cargo test --locked -p ggtts-qwen3-tts \
   --features ggml,plant --release --test held_prefix_probe --no-run
-python3 scripts/check_tiny_cpu_build.py "$CARGO_TARGET_DIR" native
+python3 scripts/check_tiny_cpu_build.py "$CARGO_TARGET_DIR" "$mode"
 timeout "${GGTTS_PROBE_BUILD_TIMEOUT:-300}" cargo test --locked -p ggtts-qwen3-tts \
   --features ggml,plant --release --test held_prefix_probe \
   -- --ignored --exact held_prefix_intervals_and_controls --list | tee "$list_file"

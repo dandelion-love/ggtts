@@ -20,6 +20,8 @@ def inspect(target, mode):
         raise ValueError('missing or invalid ggml CPU options')
     if mode not in ('native', 'portable') or rows['GGML_NATIVE'] != ('ON' if mode == 'native' else 'OFF'):
         raise ValueError('unexpected native selection')
+    if mode == 'portable' and rows['GGML_AVX512'] != 'OFF':
+        raise ValueError('portable configuration enables AVX512')
     text = flags[0].read_text()
     lines = []
     for prefix in ('C_FLAGS =', 'CXX_FLAGS ='):
@@ -28,6 +30,8 @@ def inspect(target, mode):
             raise ValueError('missing ' + prefix + ' CPU compiler flags')
         if mode == 'native' and '-march=native' not in found[0].split():
             raise ValueError('missing native selection in ' + prefix)
+        if mode == 'portable' and any(flag == '-march' or flag.startswith(('-march=', '-mavx512')) or flag == '-mtune=native' for flag in found[0].split()):
+            raise ValueError('nonportable CPU flags in ' + prefix)
         lines.append(found[0])
     return rows, lines
 

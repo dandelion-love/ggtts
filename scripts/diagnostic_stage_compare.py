@@ -88,6 +88,9 @@ def compare_captures(left, right, *, start_frame, end_frame):
         raise ValueError('missing tensor metadata') from error
     if not all(isinstance(item[3], bytes) for item in tensors):
         raise ValueError('tensor payload must be immutable bytes')
-    return compare_codec_frames(*tensors, start_frame=start_frame, end_frame=end_frame,
-                                units_per_frame=left['units_per_frame'],
-                                origin_frame=left['origin_frame'])
+    result = compare_codec_frames(*tensors, start_frame=start_frame, end_frame=end_frame,
+                                  units_per_frame=left['units_per_frame'],
+                                  origin_frame=left['origin_frame'])
+    if result[-1]:
+        raise ValueError('nonfinite stage is inconclusive')
+    return result

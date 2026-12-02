@@ -74,6 +74,9 @@ class StageCompareTest(unittest.TestCase):
             other = dict(capture, **{key: value})
             with self.assertRaises(ValueError):
                 module.compare_captures(capture, other, start_frame=0, end_frame=2)
+        nonfinite = dict(capture, data=struct.pack('<2f', float('nan'), 2))
+        with self.assertRaises(ValueError):
+            module.compare_captures(capture, nonfinite, start_frame=0, end_frame=2)
         incomplete = dict(capture)
         del incomplete['shape']
         with self.assertRaises(ValueError):

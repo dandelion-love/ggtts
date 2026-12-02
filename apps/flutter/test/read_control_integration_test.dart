@@ -14,9 +14,20 @@ import 'package:ggtts_app/settings_store.dart';
 
 class TrackingChoiceStore extends SettingsStore {
   TrackingChoiceStore(super.file);
+  int loadsStarted = 0;
+  int loadsCompleted = 0;
   int started = 0;
   int completed = 0;
   Object? failure;
+  final finished = Completer<void>();
+  @override
+  Future<Map<String, Object?>> load() async {
+    loadsStarted++;
+    final result = await super.load();
+    loadsCompleted++;
+    return result;
+  }
+
   @override
   Future<void> save(Map<String, Object?> document) async {
     started++;
@@ -26,6 +37,8 @@ class TrackingChoiceStore extends SettingsStore {
     } catch (error) {
       failure = error;
       rethrow;
+    } finally {
+      if (!finished.isCompleted) finished.complete();
     }
   }
 }
@@ -1173,29 +1186,24 @@ class Harness {
   }
 
   Future<void> waitStreamUnit(String expected) async {
-    for (var i = 0; i < 100; i++) {
-      final document = await tester.runAsync(
-        () => SettingsStore(File('${root.path}/options.json')).load(),
-      );
-      if ((document?['render'] as Map?)?['stream_unit'] == expected) return;
+    for (var i = 0; i < 1000 && !choiceStore.finished.isCompleted; i++) {
       await tick();
     }
-    final dropdown = tester.widget<DropdownButton<String>>(
-      find.byKey(const Key('stream_unit')),
+    expect(
+      choiceStore.finished.isCompleted,
+      isTrue,
+      reason:
+          'load=${choiceStore.loadsStarted}/${choiceStore.loadsCompleted} save=${choiceStore.started}/${choiceStore.completed} failure=${choiceStore.failure}',
     );
-    final selected = dropdown.value;
-    final disabled = dropdown.onChanged == null;
-    final errors = find
-        .byKey(const Key('error'))
-        .evaluate()
-        .map((e) => (e.widget as Text).data)
-        .toList();
+    await choiceStore.finished.future;
+    await tester.pump();
+    expect(choiceStore.started, 1);
+    expect(choiceStore.completed, 1, reason: '${choiceStore.failure}');
+    expect(choiceStore.failure, isNull);
     final document = await tester.runAsync(
       () => SettingsStore(File('${root.path}/options.json')).load(),
     );
-    fail(
-      'Streaming mode was not saved: selected=$selected disabled=$disabled errors=$errors document=$document started=${choiceStore.started} completed=${choiceStore.completed} failure=${choiceStore.failure}',
-    );
+    expect((document?['render'] as Map?)?['stream_unit'], expected);
   }
 
   Future<void> waitSpeakReady() async {

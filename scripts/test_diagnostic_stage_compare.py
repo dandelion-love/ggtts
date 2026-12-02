@@ -1,0 +1,52 @@
+import importlib.util
+import pathlib
+import struct
+import unittest
+
+path = pathlib.Path(__file__).with_name('diagnostic_stage_compare.py')
+spec = importlib.util.spec_from_file_location('stage_compare', path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class StageCompareTest(unittest.TestCase):
+    def test_strided_time_axis_and_bit_difference(self):
+        # Two channels at each time, with padding between time positions.
+        data = struct.pack('<6f', 1, 2, 99, 3, 4, 99)
+        changed = struct.pack('<6f', 1, 2, 99, 3, -0.0, 99)
+        t = ([2, 2, 1, 1], [4, 12, 24, 24], 1, data)
+        other = ([2, 2, 1, 1], [4, 12, 24, 24], 1, changed)
+        self.assertEqual(module.compare(t, other, 1)[0], 0)
+        count, first, first_time, maximum, nonfinite = module.compare(t, other, 2)
+        self.assertEqual((count, first, first_time, maximum, nonfinite), (1, (1, 1, 0, 0), 1, 4.0, False))
+
+    def test_bad_layout_and_short_buffer_refused(self):
+        valid = ([1, 1, 1, 1], [4, 4, 4, 4], 0, bytes(4))
+        for bad in [([1, 1, 1, 1], [1, 4, 4, 4], 0, bytes(4)),
+                    ([1, 1, 1, 1], [4, 4, 4, 4], 0, bytes(3))]:
+            with self.assertRaises(ValueError):
+                module.compare(valid, bad, 1)
+        with self.assertRaises(ValueError):
+            module.compare(valid, valid, 2)
+
+    def test_signed_zero_nonfinite_and_incompatible_shape(self):
+        positive = ([1, 1, 1, 1], [4, 4, 4, 4], 0, struct.pack('<f', 0.0))
+        negative = ([1, 1, 1, 1], [4, 4, 4, 4], 0, struct.pack('<f', -0.0))
+        self.assertEqual(module.compare(positive, negative, 1)[0], 1)
+        nan = ([1, 1, 1, 1], [4, 4, 4, 4], 0, struct.pack('<f', float('nan')))
+        self.assertTrue(module.compare(nan, positive, 1)[-1])
+        other_axis = ([1, 1, 1, 1], [4, 4, 4, 4], 1, bytes(4))
+        with self.assertRaises(ValueError):
+            module.compare(positive, other_axis, 1)
+
+    def test_different_valid_strides_and_overlapping_layout(self):
+        packed = ([2, 2, 1, 1], [4, 8, 16, 16], 1, struct.pack('<4f', 1, 2, 3, 4))
+        padded = ([2, 2, 1, 1], [4, 12, 24, 24], 1, struct.pack('<6f', 1, 2, 99, 3, 4, 99))
+        self.assertEqual(module.compare(packed, padded, 2)[0], 0)
+        overlapping = ([2, 2, 1, 1], [4, 4, 16, 16], 1, bytes(16))
+        with self.assertRaises(ValueError):
+            module.compare(packed, overlapping, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

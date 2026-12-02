@@ -48,5 +48,19 @@ class StageCompareTest(unittest.TestCase):
             module.compare(packed, overlapping, 2)
 
 
+    def test_frame_interval_mapping_and_first_time(self):
+        left = ([1, 6, 1, 1], [4, 4, 24, 24], 1, struct.pack('<6f', 0, 1, 2, 3, 4, 5))
+        right = ([1, 6, 1, 1], [4, 4, 24, 24], 1, struct.pack('<6f', 9, 1, 2, 8, 4, 5))
+        result = module.compare_codec_frames(left, right, start_frame=1, end_frame=2,
+                                             units_per_frame=2, origin_frame=0)
+        self.assertEqual(result[:3], (1, (0, 3, 0, 0), 3))
+        with self.assertRaises(ValueError):
+            module.compare_codec_frames(left, right, start_frame=0, end_frame=1,
+                                        units_per_frame=0, origin_frame=0)
+        with self.assertRaises(ValueError):
+            module.compare_codec_frames(left, right, start_frame=2, end_frame=4,
+                                        units_per_frame=2, origin_frame=0)
+
+
 if __name__ == '__main__':
     unittest.main()

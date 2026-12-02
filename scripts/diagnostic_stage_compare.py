@@ -4,7 +4,7 @@ import math
 import struct
 
 
-def compare(left, right, frames):
+def compare(left, right, frames, start=0):
     """Return bit mismatches for matching coordinates; reject ambiguous layouts."""
     for tensor in (left, right):
         shape, strides, axis, data = tensor
@@ -25,7 +25,8 @@ def compare(left, right, frames):
     rs, rb, ra, rd = right
     if la != ra or any(ls[i] != rs[i] for i in range(4) if i != la):
         raise ValueError('incompatible coordinates')
-    if not isinstance(frames, int) or frames <= 0 or frames > min(ls[la], rs[ra]):
+    if (not isinstance(start, int) or start < 0 or not isinstance(frames, int)
+            or frames <= 0 or start + frames > min(ls[la], rs[ra])):
         raise ValueError('invalid overlap')
     dims = list(ls)
     dims[la] = frames
@@ -37,6 +38,7 @@ def compare(left, right, frames):
     max_abs = 0.0
     nonfinite = False
     for index in itertools.product(*(range(n) for n in dims)):
+        index = tuple(i + start if axis == la else i for axis, i in enumerate(index))
         lo = sum(i * s for i, s in zip(index, lb))
         ro = sum(i * s for i, s in zip(index, rb))
         lbytes, rbytes = ld[lo:lo + 4], rd[ro:ro + 4]
@@ -52,3 +54,17 @@ def compare(left, right, frames):
             if first_time is None or index[la] < first_time:
                 first_time = index[la]
     return count, first, first_time, max_abs, nonfinite
+
+
+def compare_codec_frames(left, right, *, start_frame, end_frame, units_per_frame, origin_frame):
+    """Compare only an explicit input-frame interval with validated time mapping.
+
+    The caller must establish that the mapping is valid for both captured stages.
+    Nonfinite results must be treated as inconclusive by the caller.
+    """
+    if any(not isinstance(v, int) for v in (start_frame, end_frame, units_per_frame, origin_frame)):
+        raise ValueError('non-integer time mapping')
+    if origin_frame < 0 or start_frame < origin_frame or end_frame <= start_frame or units_per_frame <= 0:
+        raise ValueError('invalid time mapping')
+    return compare(left, right, (end_frame - start_frame) * units_per_frame,
+                   start=(start_frame - origin_frame) * units_per_frame)

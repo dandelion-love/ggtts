@@ -770,3 +770,108 @@ fn all_frame_is_advertised_only_by_qwen_and_has_unmeasured_identity() {
         ggtts_core::variants::Identity::Unmeasured
     );
 }
+
+#[test]
+fn all_frame_rejects_a_changed_later_callback_rate_before_delivery() {
+    use std::cell::Cell;
+    struct ChangingDecoder(Cell<usize>);
+    struct Rated {
+        inner: Blocks,
+        rate: u32,
+    }
+    impl FrameStream for Rated {
+        fn sample_rate(&self) -> u32 {
+            self.rate
+        }
+        fn push(&mut self, frame: &[u16]) -> Result<Vec<f32>, EngineError> {
+            self.inner.push(frame)
+        }
+        fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+            self.inner.finish()
+        }
+    }
+    impl ChunkDecoder for ChangingDecoder {
+        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+            Decoder.decode(codes)
+        }
+        fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+            let n = self.0.get();
+            self.0.set(n + 1);
+            Ok(Box::new(Rated {
+                inner: Blocks(Vec::new()),
+                rate: if n == 0 { 400 } else { 401 },
+            }))
+        }
+    }
+    struct ChangingEngine {
+        fake: FakeEngine,
+        generator: Generator,
+        decoder: ChangingDecoder,
+    }
+    impl Engine for ChangingEngine {
+        fn info(&self) -> &EngineInfo {
+            self.fake.info()
+        }
+        fn profile(&self) -> &Profile {
+            self.fake.profile()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                stream_units: vec!["chunk", "frame", "frame_all"],
+                ..self.fake.capabilities()
+            }
+        }
+        fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+            self.generator.generate(req)
+        }
+        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+            self.decoder.decode(codes)
+        }
+        fn split(&mut self) -> Option<Split<'_>> {
+            Some(Split {
+                generator: &mut self.generator,
+                decoder: &mut self.decoder,
+            })
+        }
+    }
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = ChangingEngine {
+        fake: FakeEngine::new(HashMap::new(), HashMap::new()),
+        generator: Generator(log),
+        decoder: ChangingDecoder(Cell::new(0)),
+    };
+    let profile = *engine.profile();
+    let seeds = StorySeeds {
+        story_id: "all-frames",
+        salt: "",
+    };
+    let mut complete = Vec::new();
+    let mut bad_pcm = false;
+    let mut sink = |event: BoundaryStreamEvent<'_>| {
+        match event {
+            BoundaryStreamEvent::Pcm {
+                chunk: 1,
+                provisional: true,
+                ..
+            } => bad_pcm = true,
+            BoundaryStreamEvent::ChunkComplete { chunk, .. } => complete.push(chunk),
+            _ => {}
+        }
+        Ok(())
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let result = render_plan(
+        &mut engine,
+        &plan(),
+        &seeds,
+        &mut RejectAll,
+        &opts(&profile, "frame_all"),
+        &mut obs,
+        Output::StreamBoundaries { sink: &mut sink },
+    );
+    assert!(result.is_err());
+    assert!(!bad_pcm);
+    assert_eq!(complete, vec![0]);
+}

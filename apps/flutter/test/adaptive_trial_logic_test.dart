@@ -17,6 +17,27 @@ class _Producer implements AdaptiveProducerPort {
 }
 
 void main() {
+  test('adaptive frame bounds derive from actual rate and explicit wait', () {
+    for (final rate in [16000, 24000, 48000]) {
+      final c = adaptiveConfigFor(rate, 5000);
+      expect(c['rate'], rate);
+      expect(c['capacity'], rate * 20);
+      expect(c['min'], rate * 5 ~/ 4);
+      expect(c['initial'], rate * 5 ~/ 2);
+      expect(c['horizon'], rate * 5);
+      expect(c['waitMs'], 5000);
+      expect(c['rateStaleMs']! >= c['rateWindowMs']!, isTrue);
+    }
+    final tiny = adaptiveConfigFor(16000, 1);
+    expect(tiny['capacity'], 64);
+    expect(tiny['min'], 4);
+    expect(adaptiveConfigFor(48000, 20000)['capacity'], 3840000);
+    expect(() => adaptiveConfigFor(768000, 20000), throwsUnsupportedError);
+    expect(() => adaptiveConfigFor(0, 5000), throwsUnsupportedError);
+    expect(() => adaptiveConfigFor(24000, 0), throwsUnsupportedError);
+    expect(() => adaptiveConfigFor(768001, 5000), throwsUnsupportedError);
+  });
+
   test('generation clock excludes callback work and boundaries are exact', () {
     final port = _Producer();
     final p = AdaptiveTrialProducer(port, expectedRate: 24000);

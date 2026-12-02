@@ -87,3 +87,33 @@ String adaptiveRateLabel(int? millionths, bool stale) {
   if (millionths == null || millionths < 0) return 'unknown';
   return '${(millionths / 1000000).toStringAsFixed(2)}×';
 }
+
+/// Derive explicit, bounded software policy from an opt-in wait and the actual
+/// first PCM sample rate. These provisional proportions are not calibration or
+/// a guarantee of uninterrupted or audible playback.
+Map<String, int> adaptiveConfigFor(int rate, int waitMs) {
+  if (rate <= 0 || rate > 768000 || waitMs <= 0 || waitMs > 20000) {
+    throw UnsupportedError('Unsupported adaptive sample rate or wait.');
+  }
+  int frames(int numerator, int denominator) =>
+      ((rate * waitMs * numerator + denominator - 1) ~/ denominator).clamp(
+        1,
+        10000001,
+      );
+  final capacity = frames(4, 1000);
+  if (capacity > 10000000) {
+    throw UnsupportedError('Adaptive software buffer capacity is too large.');
+  }
+  return {
+    'rate': rate,
+    'capacity': capacity,
+    'min': frames(1, 4000),
+    'initial': frames(1, 2000),
+    'horizon': frames(1, 1000),
+    'hysteresis': frames(1, 8000),
+    'waitMs': waitMs,
+    'stallMs': (waitMs * 4).clamp(30000, 3600000),
+    'rateWindowMs': (waitMs ~/ 2).clamp(250, 3600000),
+    'rateStaleMs': (waitMs * 2).clamp(1000, 3600000),
+  };
+}

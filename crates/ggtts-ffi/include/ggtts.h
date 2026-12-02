@@ -235,7 +235,21 @@ const char *ggtts_last_error_key(void);
  * Push can block; free stops and wakes waiters. All config fields are required.
  * Output ID remains unchanged on new failure. take initializes out/len to
  * null/zero; success with len zero means EOF, GGTTS_ERR_STOPPED means Stop.
- * The returned PCM is owned by the caller and freed with ggtts_pcm_free. */
+ * The returned PCM is owned by the caller and freed with ggtts_pcm_free.
+ * The input PCM is borrowed until push returns; concurrent push calls and
+ * concurrent take calls are refused. The one producer must order its push,
+ * boundary and end calls; boundary's exclusive offset must equal accepted PCM.
+ * Queue capacity includes taken but unacknowledged samples. Acknowledgement
+ * denotes actual downstream software progress, not device admission or sound.
+ * The controller never takes a device lock or stops a device. Callers must
+ * fence device Stop separately and cancel render on output failure.
+ * Use the single clock below for active generation. Exclude model load,
+ * callback work and backpressure; pause invalidates an in-progress window. Stale or insufficient rate is
+ * unknown (-1), not zero. Metrics do not establish audible presentation.
+ * A non-empty config starts with size; only that field is read if its size is
+ * unsupported. Rates must be 1..768000 Hz, capacity at most 10000000 frames,
+ * and each configured duration at most 3600000 ms. See the config and tests
+ * for all relational bounds. */
 typedef struct ggtts_adaptive_config {
     size_t size; uint32_t rate_hz; size_t capacity_frames, min_frames, initial_frames;
     size_t horizon_frames, hysteresis_frames;
@@ -253,10 +267,18 @@ int32_t ggtts_adaptive_boundary(uint64_t id, uint64_t offset);
 int32_t ggtts_adaptive_end(uint64_t id);
 int32_t ggtts_adaptive_ack(uint64_t id, uint64_t offset);
 int32_t ggtts_adaptive_metrics(uint64_t id, ggtts_adaptive_snapshot *out);
-int32_t ggtts_adaptive_generation_start(uint64_t id);
-int32_t ggtts_adaptive_generation_end(uint64_t id, size_t frames);
-int32_t ggtts_adaptive_observe_epoch(uint64_t id, size_t frames, uint64_t active_us, uint64_t epoch, int32_t *accepted);
-int32_t ggtts_adaptive_pause(uint64_t id, int32_t pause);
+/* One native monotonic clock: create before render, bind after the first PCM
+ * supplies its real rate, tick at callback entry and during long generation.
+ * Ticks before binding do not consume initial elapsed time. Control must use
+ * clock_pause on every pause/resume; crossed windows are discarded. The
+ * producer restarts only after callback copying and backpressure return. */
+int32_t ggtts_adaptive_clock_new(uint64_t *out);
+int32_t ggtts_adaptive_clock_start(uint64_t clock);
+int32_t ggtts_adaptive_clock_bind(uint64_t clock, uint64_t buffer);
+int32_t ggtts_adaptive_clock_tick(uint64_t clock, size_t frames, int32_t end, int32_t *accepted);
+int32_t ggtts_adaptive_clock_pause(uint64_t clock, int32_t pause);
+int32_t ggtts_adaptive_clock_stop(uint64_t clock);
+int32_t ggtts_adaptive_clock_free(uint64_t clock);
 int32_t ggtts_adaptive_stop(uint64_t id);
 int32_t ggtts_adaptive_free(uint64_t id);
 

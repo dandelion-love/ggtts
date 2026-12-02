@@ -39,10 +39,13 @@ c ggtts_adaptive_boundary: id, offset
 c ggtts_adaptive_end: id
 c ggtts_adaptive_ack: id, offset
 c ggtts_adaptive_metrics: id, out
-c ggtts_adaptive_generation_start: id
-c ggtts_adaptive_generation_end: id, frames
-c ggtts_adaptive_observe_epoch: id, frames, active_us, epoch, accepted
-c ggtts_adaptive_pause: id, pause
+c ggtts_adaptive_clock_new: out
+c ggtts_adaptive_clock_start: clock
+c ggtts_adaptive_clock_bind: clock, buffer
+c ggtts_adaptive_clock_tick: clock, frames, end, accepted
+c ggtts_adaptive_clock_pause: clock, pause
+c ggtts_adaptive_clock_stop: clock
+c ggtts_adaptive_clock_free: clock
 c ggtts_adaptive_stop: id
 c ggtts_adaptive_free: id
 kotlin load: engine, model, codec, voice, threads

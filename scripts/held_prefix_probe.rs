@@ -106,6 +106,18 @@ fn held_prefix_intervals_and_controls() {
     assert_eq!(batch.len() % 64, 0);
     let spf = batch.len() / 64;
     assert!(!report("batch repeat", &batch, &repeat, spf), "batch is not repeatable");
+    // Same graph shape, same first 48 frames, different future codes. This is
+    // a causality control, not proof that graph-length differences are numeric.
+    let mut altered_future = codes.clone();
+    for token in &mut altered_future[48 * nc..] {
+        *token = (*token + 1) % decoder.config.codebook_size;
+    }
+    assert_ne!(&codes[48 * nc..], &altered_future[48 * nc..]);
+    let altered = decoder.decode(&altered_future).unwrap().samples;
+    assert!(
+        !report("same-shape changed-future frames 0..16", &batch[..16 * spf], &altered[..16 * spf], spf),
+        "earlier output changed when only future codes changed"
+    );
     let mut held_differs = false;
     for (n, start, end) in [(36, 0, 4), (48, 4, 16), (60, 16, 28)] {
         let prefix = decoder.decode(&codes[..n * nc]).unwrap().samples;

@@ -356,7 +356,9 @@ void main() {
       );
       expect(
         tester
-            .widget<DropdownButton<String>>(find.byKey(const Key('voice')))
+            .widget<DropdownButtonFormField<String>>(
+              find.byKey(const Key('voice')),
+            )
             .onChanged,
         isNotNull,
       );

@@ -44,6 +44,64 @@ void main() {
     },
   );
 
+  test('all-frame requires schema enum, model capability and raw output', () {
+    Map<String, Object?> schema(List<String> values) => {
+      'properties': {
+        'render': {
+          'properties': {
+            'stream_unit': {'enum': values},
+          },
+        },
+      },
+    };
+    final cap = <String, Object?>{
+      'stream_units': ['chunk', 'frame', 'frame_all'],
+    };
+    expect(
+      supportsAllFrameStreaming(schema(['chunk', 'frame', 'frame_all']), cap),
+      isTrue,
+    );
+    expect(supportsAllFrameStreaming(schema(['chunk', 'frame']), cap), isFalse);
+    expect(
+      supportsAllFrameStreaming(schema(['chunk', 'frame', 'frame_all']), {
+        'stream_units': ['chunk', 'frame'],
+      }),
+      isFalse,
+    );
+    expect(
+      supportsAllFrameStreaming({
+        'properties': {
+          'render': {
+            'properties': {'stream_unit': {}},
+          },
+        },
+      }, cap),
+      isFalse,
+    );
+    expect(supportsAllFrameOutput({}), isTrue);
+    expect(
+      supportsAllFrameOutput({
+        'output': {'stream': 'levelled'},
+      }),
+      isFalse,
+    );
+    expect(
+      supportsAllFrameOutput({
+        'output': {'stream': 'raw'},
+      }),
+      isTrue,
+    );
+    expect(
+      (renderOptions(
+            saved: {
+              'render': {'seed': 42},
+            },
+            streamUnit: 'frame_all',
+          )['render']
+          as Map)['stream_unit'],
+      'frame_all',
+    );
+  });
   test('render retains saved options and applies only explicit choices', () {
     final saved = <String, Object?>{
       'load': {'threads': 4},

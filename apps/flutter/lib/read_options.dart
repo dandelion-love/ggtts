@@ -93,6 +93,7 @@ Map<String, Object?> renderOptions({
   Map<String, Object?> saved = const {},
   String? steering,
   bool? frameStreaming,
+  String? streamUnit,
   bool supportsStreamUnit = true,
 }) {
   final snapshot = Map<String, Object?>.from(
@@ -104,13 +105,16 @@ Map<String, Object?> renderOptions({
   if (steering != null && steering.trim().isNotEmpty) {
     render['steer'] = steering.trim();
   }
+  final chosenUnit =
+      streamUnit ??
+      (frameStreaming == null ? null : (frameStreaming ? 'frame' : 'chunk'));
   if (!supportsStreamUnit &&
-      (frameStreaming == false ||
-          (frameStreaming == null && render['stream_unit'] == 'chunk'))) {
+      (chosenUnit == 'chunk' ||
+          (chosenUnit == null && render['stream_unit'] == 'chunk'))) {
     // An older engine has no stream_unit key: its only mode is the default.
     render.remove('stream_unit');
-  } else if (frameStreaming != null) {
-    render['stream_unit'] = frameStreaming ? 'frame' : 'chunk';
+  } else if (chosenUnit != null) {
+    render['stream_unit'] = chosenUnit;
   }
   if (!output.containsKey('stream') &&
       !output.containsKey('stream_raw') &&
@@ -132,6 +136,31 @@ bool supportsFrameStreaming(
     hasSchemaOption(schema, 'render', 'stream_unit') &&
     caps['stream_units'] is List &&
     (caps['stream_units'] as List).contains('frame');
+
+bool supportsAllFrameStreaming(
+  Map<String, Object?>? schema,
+  Map<String, Object?>? caps,
+) {
+  final properties = schema?['properties'];
+  final render = properties is Map ? properties['render'] : null;
+  final fields = render is Map ? render['properties'] : null;
+  final unit = fields is Map ? fields['stream_unit'] : null;
+  return unit is Map &&
+      unit['enum'] is List &&
+      (unit['enum'] as List).contains('frame_all') &&
+      caps?['stream_units'] is List &&
+      (caps!['stream_units'] as List).contains('frame_all');
+}
+
+bool supportsAllFrameOutput(Map<String, Object?> settings) {
+  final output = settings['output'];
+  if (output is! Map) return true;
+  return output['stream_raw'] == true ||
+      output['stream'] == 'raw' ||
+      (!output.containsKey('stream') &&
+          !output.containsKey('stream_raw') &&
+          !output.containsKey('stream_level_seconds'));
+}
 
 bool hasSchemaOption(Map<String, Object?> schema, String section, String name) {
   final sections = schema['properties'];

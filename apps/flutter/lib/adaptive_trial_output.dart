@@ -184,7 +184,7 @@ void adaptiveTrialMonitor(Map<String, Object?> args) {
       }
     });
     var consumerFinishing = false;
-    commands.listen((dynamic raw) {
+    commands.listen((dynamic raw) async {
       try {
         if (raw == 'consumer-exited') {
           if (!consumerFinishing) {
@@ -202,7 +202,13 @@ void adaptiveTrialMonitor(Map<String, Object?> args) {
           progress.submittedThrough(message['submitted'] as int);
         } else if (message['shutdown'] is SendPort) {
           timer?.cancel();
-          (message['shutdown'] as SendPort).send(true);
+          final finish = ReceivePort();
+          try {
+            (message['shutdown'] as SendPort).send(finish.sendPort);
+            await finish.first.timeout(const Duration(seconds: 5));
+          } finally {
+            finish.close();
+          }
           commands.close();
         }
       } catch (error) {
@@ -257,7 +263,6 @@ class AdaptiveTrialOutput {
   SendPort? _monitorPort;
   Isolate? _monitor, _consumer;
   Object? _failure;
-  bool _monitorStopping = false;
 
   static Future<AdaptiveTrialOutput> start({
     required int audio,
@@ -368,9 +373,6 @@ class AdaptiveTrialOutput {
 
   void _receive(dynamic message) {
     if (message == 'monitor-exit') {
-      if (!_monitorStopping) {
-        _failure ??= StateError('Adaptive monitor exited unexpectedly.');
-      }
       if (!_monitorExit.isCompleted) _monitorExit.complete();
       if (!_monitorReady.isCompleted) {
         _monitorReady.completeError(
@@ -459,23 +461,26 @@ class AdaptiveTrialOutput {
       );
     }
     final monitor = _monitorPort;
+    if (monitor != null && _monitorExit.isCompleted && _failure == null) {
+      _failure = StateError('Adaptive monitor exited unexpectedly.');
+    }
     if (monitor != null && !_monitorExit.isCompleted) {
       await beforeMonitorStop?.call();
-      // Preserve an exit already observed while the UI acknowledged shutdown.
-      if (!_monitorExit.isCompleted) _monitorStopping = true;
       final ack = ReceivePort();
       try {
         monitor.send({'shutdown': ack.sendPort});
-        // The monitor may have acknowledged a prior failure and closed its
-        // command port just before this send. Its exit is an equally safe
-        // terminal acknowledgement; failure reporting is itself acknowledged.
-        await Future.any<void>([ack.first.then((_) {}), _monitorExit.future])
-            .timeout(
-              const Duration(seconds: 5),
-              onTimeout: () => throw StateError(
-                'Adaptive monitor shutdown acknowledgement timed out.',
-              ),
-            );
+        // The monitor stays alive until this side receives its acknowledgement.
+        // An exit that wins this race is always an unexpected failure.
+        final result = await Future.any<Object?>([
+          ack.first,
+          _monitorExit.future.then((_) => null),
+        ]).timeout(const Duration(seconds: 5), onTimeout: () =>
+          throw StateError('Adaptive monitor shutdown acknowledgement timed out.'));
+        if (result is SendPort) {
+          result.send(true);
+        } else if (_failure == null) {
+          _failure = StateError('Adaptive monitor exited unexpectedly.');
+        }
       } finally {
         ack.close();
       }

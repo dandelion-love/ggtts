@@ -10,6 +10,48 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
 void main() {
+  testWidgets(
+    'adaptive output failure signals independent Stop and remains an error',
+    (tester) async {
+      final harness = await Harness.start(tester);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('adaptive-failure');
+        await harness.waitFor('stop');
+        harness.worker!.send('stopped');
+        await harness.waitSpeakReady();
+        expect(
+          find.textContaining('planted adaptive output failure'),
+          findsOneWidget,
+        );
+        expect(find.text('Read stopped.'), findsNothing);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+  testWidgets(
+    'detach acknowledgement fences late Stop from the old adaptive id',
+    (tester) async {
+      final harness = await Harness.start(tester);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('adaptive-id');
+        harness.worker!.send('adaptive-detach');
+        await harness.waitFor('adaptive-detached');
+        await harness.tap('Stop');
+        await harness.waitFor('stop');
+        harness.worker!.send('stopped');
+        await harness.waitSpeakReady();
+        expect(find.text('Read stopped.'), findsOneWidget);
+        expect(find.textContaining('Adaptive Stop failed'), findsNothing);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
   testWidgets('read and recovery-list errors are both visible', (tester) async {
     final harness = await Harness.start(
       tester,
@@ -744,6 +786,20 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
       switch (command) {
+        case 'adaptive-failure':
+          parent.send({
+            'adaptiveFailure': 'planted adaptive output failure',
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-id':
+          parent.send({'adaptiveId': 42});
+        case 'adaptive-detach':
+          final ack = ReceivePort();
+          parent.send({'adaptiveDetach': 42, 'ack': ack.sendPort});
+          ack.first.then((_) {
+            eventPort.send('adaptive-detached');
+            ack.close();
+          });
         case 'audio':
           parent.send({'audioReady': true});
         case 'stopped':

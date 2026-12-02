@@ -10,6 +10,9 @@ import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
+import 'adaptive_trial.dart';
+import 'adaptive_trial_logic.dart';
+import 'adaptive_trial_output.dart';
 import 'playback_session.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
@@ -52,6 +55,9 @@ class ReadApp extends StatelessWidget {
     home: const ReadPage(),
   );
 }
+
+// Local S9 experiment; never enabled in normal release builds.
+const bool adaptiveTrialEnabled = bool.fromEnvironment('GGTTS_ADAPTIVE_TRIAL');
 
 /// Kept as the offline default for callers and tests; downloads require an explicit preparation action.
 Map<String, Object?> loadDocument(String cacheDir) => loadOptions(cacheDir);
@@ -236,6 +242,9 @@ Future<void> renderWithSession(
   int? sampleRate;
   PcmQueue? queue;
   PendingRead? pending;
+  AdaptiveTrialOutput? adaptiveOutput;
+  AdaptiveTrialProducer? adaptiveProducer;
+  var unsafeAdaptiveCleanup = false;
   final timingPort = request['timingPort'] as SendPort?;
   Pcm? spectrumPiece;
   final timings = ReadTimings(
@@ -258,8 +267,33 @@ Future<void> renderWithSession(
   );
   await runReadOutcome(
     generate: () async {
+      final fixedPrebuffer =
+          request['playbackPrebufferMs'] ?? request['trialPrebufferMs'] ?? 0;
+      if (request['adaptiveTrial'] == true && fixedPrebuffer != 0) {
+        throw UnsupportedError(
+          'Adaptive trial cannot be combined with fixed playback prebuffer.',
+        );
+      }
       audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
       audioAttached = true;
+      if (request['adaptiveTrial'] == true) {
+        try {
+          adaptiveOutput = await AdaptiveTrialOutput.start(
+            audio: request['audio'] as int,
+            readId: request['adaptiveReadId'] as int,
+            forward: port,
+          );
+        } on AdaptiveTrialUnsafeCleanup {
+          unsafeAdaptiveCleanup = true;
+          ResidentWorkerClient.fenceUnsafeMonitor();
+          rethrow;
+        }
+        adaptiveProducer = AdaptiveTrialProducer(
+          AdaptiveFfiProducer(adaptiveOutput!.api, adaptiveOutput!.id),
+          expectedRate: 24000,
+        );
+        port.send({'adaptiveId': adaptiveOutput!.id});
+      }
       pending = await SavedReads(Directory(request['library'] as String)).begin(
         text: request['text'] as String,
         options: Map<String, Object?>.from(request['options'] as Map),
@@ -267,12 +301,15 @@ Future<void> renderWithSession(
       final cancellable = request['cancellable'] == true;
       var nativeLoadAttempted = false;
       int? nativeLoadUs;
+      Object? renderFailure;
+      StackTrace? renderFailureStack;
       try {
         await session.render(
           Map<String, Object?>.from(request['load'] as Map),
           request['text'] as String,
           Map<String, Object?>.from(request['render'] as Map),
           (piece) {
+            adaptiveProducer?.beginPiece(piece);
             spectrumPiece = piece;
             try {
               timings.piece(
@@ -301,7 +338,13 @@ Future<void> renderWithSession(
                   }
                 },
                 save: () => pending!.append(piece),
-                handoff: () => queue!.add(piece.samples),
+                handoff: () {
+                  if (adaptiveProducer != null) {
+                    adaptiveProducer!.pushPiece(piece);
+                  } else {
+                    queue!.add(piece.samples);
+                  }
+                },
               );
             } finally {
               spectrumPiece = null;
@@ -311,6 +354,7 @@ Future<void> renderWithSession(
           cancellationToken: cancellable ? request['token'] as int : null,
           onBoundary: request['boundaryEvents'] == true
               ? (boundary) {
+                  adaptiveProducer?.boundary(boundary);
                   port.send({
                     'boundary': {
                       'chunk': boundary.chunk,
@@ -323,6 +367,8 @@ Future<void> renderWithSession(
                   return true;
                 }
               : null,
+          onBoundaryEventEntry: adaptiveProducer?.eventEntry,
+          onBoundaryEventExit: adaptiveProducer?.eventExit,
           onBoundaryPcm: request['boundaryEvents'] == true
               ? (provisional) =>
                     port.send({'boundaryPcmProvisional': provisional})
@@ -358,12 +404,35 @@ Future<void> renderWithSession(
               if (nativeLoadUs != null) 'nativeLoadUs': nativeLoadUs,
             });
             timings.beginStream();
+            adaptiveProducer?.generationStart();
           },
         );
+      } catch (error, stack) {
+        renderFailure = error;
+        renderFailureStack = stack;
+        rethrow;
       } finally {
-        timings.streamEnded();
+        try {
+          adaptiveProducer?.renderReturned();
+        } catch (cleanup) {
+          final cooperativeStop =
+              renderFailure is ReadStopped ||
+              renderFailure is ResidentStopped ||
+              (renderFailure is GgttsException && renderFailure.code == -5);
+          if (renderFailure != null &&
+              !(cleanup is ReadStopped && cooperativeStop)) {
+            Error.throwWithStackTrace(
+              ReadOutcomeFailure(renderFailure, cleanup),
+              renderFailureStack!,
+            );
+          }
+          if (renderFailure == null) rethrow;
+        } finally {
+          timings.streamEnded();
+        }
       }
       port.send({'generationEnded': true});
+      if (adaptiveOutput != null) await adaptiveOutput!.finish();
       if (audioReady) {
         timings.drain(() {
           if (audio.usesPresentationTracking) {
@@ -381,6 +450,41 @@ Future<void> renderWithSession(
     },
     cleanup: () => closeReadResources(
       closeAudio: () async {
+        if (unsafeAdaptiveCleanup) {
+          throw StateError(
+            'Adaptive worker cleanup could not be confirmed. Restart the app.',
+          );
+        }
+        if (adaptiveOutput != null) {
+          try {
+            await adaptiveOutput!.close(
+              beforeFree: request['adaptiveUiManaged'] == true
+                  ? () async {
+                      final ack = ReceivePort();
+                      try {
+                        port.send({
+                          'adaptiveDetach': adaptiveOutput!.id,
+                          'ack': ack.sendPort,
+                        });
+                        final accepted = await ack.first.timeout(
+                          const Duration(seconds: 5),
+                        );
+                        if (accepted != true)
+                          throw StateError(
+                            'Adaptive UI detach was not acknowledged.',
+                          );
+                      } finally {
+                        ack.close();
+                      }
+                    }
+                  : null,
+            );
+            port.send({'adaptiveClosed': true});
+          } catch (_) {
+            ResidentWorkerClient.fenceUnsafeMonitor();
+            rethrow;
+          }
+        }
         if (request['queueMonitorManaged'] == true) {
           final answer = ReceivePort();
           try {
@@ -715,6 +819,11 @@ class _ReadPageState extends State<ReadPage> {
   late final ResidentWorkerClient _resident;
   final _queue = QueueController();
   int _queueReadId = 0;
+  int? _adaptiveTrialId;
+  int? _adaptiveRateMillionths;
+  bool _adaptiveRateStale = false;
+  int? _adaptivePending;
+  String? _adaptiveFailure;
   final _text = TextEditingController(text: '今日天氣幾好，我哋出去行下啦。');
   final _steering = TextEditingController();
   SendPort? _control;
@@ -1362,6 +1471,11 @@ class _ReadPageState extends State<ReadPage> {
       return;
     }
     _deliveryTimings.clear();
+    _adaptiveTrialId = null;
+    _adaptiveRateMillionths = null;
+    _adaptiveRateStale = false;
+    _adaptivePending = null;
+    _adaptiveFailure = null;
     final queueReadId = ++_queueReadId;
     _queue.begin(queueReadId);
     setState(() {
@@ -1400,6 +1514,15 @@ class _ReadPageState extends State<ReadPage> {
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
+      if (adaptiveTrialEnabled) {
+        final renderSection = render['render'] as Map<String, Object?>;
+        if (!renderSection.containsKey('seed') &&
+            !renderSection.containsKey('split_at_sentence_end') &&
+            _schema != null &&
+            hasSchemaOption(_schema!, 'render', 'split_at_sentence_end')) {
+          renderSection['split_at_sentence_end'] = true;
+        }
+      }
       final options = <String, Object?>{
         'load_document': load,
         'render_document': render,
@@ -1457,6 +1580,11 @@ class _ReadPageState extends State<ReadPage> {
           'token': initial['token'],
           'cancellable': _cancellable,
           'queueMonitorManaged': true,
+          'boundaryEvents': adaptiveTrialEnabled,
+          'adaptiveTrial': adaptiveTrialEnabled,
+          'adaptiveReadId': queueReadId,
+          'adaptiveUiManaged': adaptiveTrialEnabled,
+          'requireBoundaries': adaptiveTrialEnabled,
           if (_diagnostics != null) 'timingPort': port.sendPort,
         };
         if (widget.renderEntry == renderWorker &&
@@ -1478,6 +1606,55 @@ class _ReadPageState extends State<ReadPage> {
         await for (final dynamic message in port) {
           if (message is! Map) {
             throw StateError('Read worker exited unexpectedly: $message');
+          }
+          if (message['adaptiveFailure'] is String &&
+              message['adaptiveReadId'] == _queueReadId &&
+              !_gate.terminal &&
+              !_gate.stopRequested) {
+            _adaptiveFailure ??= message['adaptiveFailure'] as String;
+            controlCommand(control, 'stop').then((error) {
+              if (error != null &&
+                  mounted &&
+                  _queueReadId == queueReadId &&
+                  !_gate.terminal) {
+                setState(
+                  () => _error = '${_adaptiveFailure!}; Stop failed: $error',
+                );
+              }
+            });
+            continue;
+          }
+          if (message['adaptiveDetach'] is int && message['ack'] is SendPort) {
+            if (_adaptiveTrialId == message['adaptiveDetach'])
+              _adaptiveTrialId = null;
+            (message['ack'] as SendPort).send(true);
+            continue;
+          }
+          if (message['adaptiveId'] is int) {
+            _adaptiveTrialId = message['adaptiveId'] as int;
+            if (_gate.stopRequested) {
+              AdaptiveTrialApi(openGgtts()).stop(_adaptiveTrialId!);
+            } else if (_paused || _controlPending) {
+              AdaptiveTrialApi(openGgtts()).pause(_adaptiveTrialId!, true);
+            }
+            continue;
+          }
+          if (message['adaptiveClosed'] == true) {
+            _adaptiveTrialId = null;
+            continue;
+          }
+          if (message['adaptiveMetrics'] is Map &&
+              message['adaptiveReadId'] == _queueReadId &&
+              mounted &&
+              !_gate.terminal &&
+              !_gate.stopRequested) {
+            final value = message['adaptiveMetrics'] as Map;
+            setState(() {
+              _adaptiveRateMillionths = value['rate'] as int?;
+              _adaptiveRateStale = value['stale'] == true;
+              _adaptivePending = value['pending'] as int?;
+            });
+            continue;
           }
           if (message['monitorCloseRequested'] is SendPort) {
             monitorShutdownSafe = await stopQueueMonitor();
@@ -1579,6 +1756,7 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['stopped'] == true) {
+            if (_adaptiveFailure != null) throw StateError(_adaptiveFailure!);
             _queue.stopped();
             workerStopped = true;
             _gate.finish();
@@ -1666,6 +1844,19 @@ class _ReadPageState extends State<ReadPage> {
   void _stopRead({bool updateUi = true}) {
     if (!_cancellable || !_gate.requestStop()) return;
     _queue.stopPending();
+    final adaptiveId = _adaptiveTrialId;
+    if (adaptiveId != null) {
+      try {
+        AdaptiveTrialApi(openGgtts()).stop(adaptiveId);
+      } catch (error) {
+        ResidentWorkerClient.fenceUnsafeMonitor();
+        if (mounted && updateUi) {
+          setState(
+            () => _error = 'Adaptive Stop failed: $error. Restart the app.',
+          );
+        }
+      }
+    }
     if (mounted && updateUi) setState(() => _status = 'Stopping...');
     final control = _control;
     final originatingGate = _gate;
@@ -1695,13 +1886,41 @@ class _ReadPageState extends State<ReadPage> {
     final originatingReadId = _queueReadId;
     _queue.pausePending();
     setState(() => _controlPending = true);
-    final error = await controlCommand(control, _paused ? 'resume' : 'pause');
+    final adaptiveId = _adaptiveTrialId;
+    final wasPaused = _paused;
+    if (adaptiveId != null && !wasPaused) {
+      try {
+        AdaptiveTrialApi(openGgtts()).pause(adaptiveId, true);
+      } catch (error) {
+        setState(() {
+          _controlPending = false;
+          _error = error.toString();
+        });
+        _stopRead();
+        return;
+      }
+    }
+    final error = await controlCommand(control, wasPaused ? 'resume' : 'pause');
     if (!mounted ||
         !identical(_gate, originatingGate) ||
         _queueReadId != originatingReadId ||
+        (adaptiveId != null && adaptiveId != _adaptiveTrialId) ||
         originatingGate.terminal ||
         originatingGate.stopRequested)
       return;
+    if (adaptiveId != null &&
+        (error != null && !wasPaused || error == null && wasPaused)) {
+      try {
+        AdaptiveTrialApi(openGgtts()).pause(adaptiveId, false);
+      } catch (failure) {
+        setState(() {
+          _controlPending = false;
+          _error = failure.toString();
+        });
+        _stopRead();
+        return;
+      }
+    }
     setState(() {
       _controlPending = false;
       if (error != null) {
@@ -2158,6 +2377,15 @@ class _ReadPageState extends State<ReadPage> {
                 ),
               if (_busy) const LinearProgressIndicator(),
               Text(_status, key: const Key('status')),
+              if (adaptiveTrialEnabled)
+                Text(
+                  'Adaptive trial: software queue only; estimated delivered audio per active-render second (includes prefill and planned gaps) '
+                  '${adaptiveRateLabel(_adaptiveRateMillionths, _adaptiveRateStale)}; '
+                  'buffer ${_adaptivePending == null ? 'unknown' : '${(_adaptivePending! / 24000).toStringAsFixed(1)} s'}. '
+                  'Trial bounds: 24 kHz, 1 s minimum, 2 s initial, 20 s cap, '
+                  '5 s rate horizon, 3 s maximum wait, 30 s downstream stall. '
+                  'EPUB text is replanned for this read.',
+                ),
               if (_pendingError != null)
                 Text(
                   _pendingError!,

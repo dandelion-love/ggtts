@@ -488,6 +488,8 @@ class Ggtts {
     bool Function(Pcm, bool provisional) onPiece,
     bool Function(PlannedAudioBoundary) onBoundary, {
     required int cancellationToken,
+    void Function(int frames)? onEventEntry,
+    void Function()? onEventExit,
   }) {
     final render = _boundaryRender;
     if (render == null) {
@@ -509,6 +511,10 @@ class Ggtts {
           throw StateError('Invalid native boundary event.');
         }
         final e = ptr.ref;
+        if ((e.kind != 0 && e.kind != 1) || e.len > 0x7fffffff) {
+          throw StateError('Invalid native boundary event.');
+        }
+        onEventEntry?.call(e.kind == 0 ? e.len : 0);
         if (e.chunk != expectedChunk ||
             e.textLen > 1048576 ||
             (e.text == nullptr && e.textLen != 0)) {
@@ -535,7 +541,9 @@ class Ggtts {
               : Float32List.fromList(e.samples.asTypedList(e.len));
           expectedRate ??= e.rate;
           expectedEnd += e.len;
-          return onPiece(Pcm(samples, e.rate), e.flags & 1 != 0) ? 0 : 1;
+          final accepted = onPiece(Pcm(samples, e.rate), e.flags & 1 != 0);
+          if (accepted) onEventExit?.call();
+          return accepted ? 0 : 1;
         }
         if (e.kind != 1 ||
             e.start != expectedEnd ||
@@ -556,7 +564,9 @@ class Ggtts {
         expectedChunk++;
         expectedText = null;
         ended = marker.inputEnd;
-        return onBoundary(marker) ? 0 : 1;
+        final accepted = onBoundary(marker);
+        if (accepted) onEventExit?.call();
+        return accepted ? 0 : 1;
       } catch (error, stack) {
         callbackError = error;
         callbackStack = stack;

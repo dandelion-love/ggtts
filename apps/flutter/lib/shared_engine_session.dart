@@ -33,8 +33,10 @@ abstract interface class SharedBoundaryModelApi {
     Map<String, Object?> options,
     bool Function(Pcm, bool provisional) onPiece,
     bool Function(PlannedAudioBoundary) onBoundary,
-    int token,
-  );
+    int token, {
+    void Function(int frames)? onEventEntry,
+    void Function()? onEventExit,
+  });
 }
 
 class GgttsModelApi implements SharedModelApi, SharedBoundaryModelApi {
@@ -77,14 +79,18 @@ class GgttsModelApi implements SharedModelApi, SharedBoundaryModelApi {
     Map<String, Object?> options,
     bool Function(Pcm, bool provisional) onPiece,
     bool Function(PlannedAudioBoundary) onBoundary,
-    int token,
-  ) => engine.renderBoundaryStream(
+    int token, {
+    void Function(int frames)? onEventEntry,
+    void Function()? onEventExit,
+  }) => engine.renderBoundaryStream(
     handle,
     text,
     options,
     onPiece,
     onBoundary,
     cancellationToken: token,
+    onEventEntry: onEventEntry,
+    onEventExit: onEventExit,
   );
   @override
   void free(int handle) => engine.free(handle);
@@ -131,6 +137,8 @@ class SharedEngineSession {
     bool Function(PlannedAudioBoundary)? onBoundary,
     void Function(bool available)? onBoundaryAvailability,
     void Function(bool provisional)? onBoundaryPcm,
+    void Function(int frames)? onBoundaryEventEntry,
+    void Function()? onBoundaryEventExit,
     bool requireBoundaries = false,
   }) {
     var callbackFailed = false;
@@ -198,6 +206,22 @@ class SharedEngineSession {
                 }
               },
               cancellationToken,
+              onEventEntry: (frames) {
+                try {
+                  onBoundaryEventEntry?.call(frames);
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
+              onEventExit: () {
+                try {
+                  onBoundaryEventExit?.call();
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
             );
           } else {
             api.render(

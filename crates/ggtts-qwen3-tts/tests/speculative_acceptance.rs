@@ -189,17 +189,24 @@ fn tree_verify_draws_the_default_codes_on_the_1_7b() {
         println!(
             "{}: {} nodes, depth {}: {:.3} codes per pass over {} frames; {same} of {} lines identical to the default",
             file.display(),
-            shape.nodes().len(),
+            if shape.is_sampled() {
+                format!("sampled {:?}", shape.branching())
+            } else {
+                shape.nodes().len().to_string()
+            },
             shape.depth(),
             s.codes_per_pass().unwrap_or(f64::NAN),
             s.frames,
             lines.len()
         );
-        assert_eq!(
-            same,
-            lines.len(),
-            "{}: a tree drew other codes than the default",
-            file.display()
-        );
+        // A tree of ranked candidates draws the default's codes; one of sampled drafts draws from its distribution.
+        if !shape.is_sampled() {
+            assert_eq!(
+                same,
+                lines.len(),
+                "{}: a tree drew other codes than the default",
+                file.display()
+            );
+        }
     }
 }

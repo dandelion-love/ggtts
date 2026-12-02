@@ -2926,6 +2926,21 @@ pub trait Drafter {
         let _ = (model, ctx, depth, prev, m);
         Ok(None)
     }
+
+    /// The distribution `q` this drafter draws `out[ctx.first - 1 + depth]` from, normalised over the vocabulary, for a
+    /// tree of sampled drafts (#728): the tree samples a node's children from it on the private stream and verifies
+    /// them against it. `prev` is as for [`ranked`](Self::ranked). `None` for a drafter that drafts a point mass,
+    /// which a sampled tree refuses.
+    fn distribution(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        depth: usize,
+        prev: i32,
+    ) -> Result<Option<Vec<f32>>, EngineError> {
+        let _ = (model, ctx, depth, prev);
+        Ok(None)
+    }
 }
 
 /// The shape of a tree verify pass (#724): each node a path of candidate ranks from the root, `[0]` the best
@@ -2935,8 +2950,11 @@ pub trait Drafter {
 /// [`TreeShape::MAX_DEPTH`], and there are at most [`CODE_PRED_TREE_SLOTS`] nodes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeShape {
-    /// Paths, parents before children.
+    /// Paths, parents before children; empty for a sampled tree.
     nodes: Vec<Vec<u8>>,
+    /// A tree of sampled drafts (#728): `branching[d - 1]` children sampled from the drafter's `q` under every node at
+    /// depth `d - 1`, the root being depth 0. Read from `{"branching": [4, 1, 1]}`.
+    branching: Vec<usize>,
 }
 
 impl TreeShape {
@@ -2968,7 +2986,58 @@ impl TreeShape {
                 return Err(err(format!("tree node {p:?} is given twice")));
             }
         }
-        Ok(Self { nodes })
+        Ok(Self {
+            nodes,
+            branching: Vec::new(),
+        })
+    }
+
+    /// The most children a sampled node takes.
+    pub const MAX_BRANCH: usize = 16;
+
+    /// A tree of sampled drafts (#728), refused when a depth has no children or too many, it is too deep, or it
+    /// spends more nodes than the tree slots hold.
+    pub fn sampled(branching: Vec<usize>) -> Result<Self, EngineError> {
+        if branching.is_empty() || branching.len() > Self::MAX_DEPTH {
+            return Err(err(format!(
+                "a sampled tree is 1 to {} deep, not {}",
+                Self::MAX_DEPTH,
+                branching.len()
+            )));
+        }
+        if let Some(b) = branching.iter().find(|&&b| b == 0 || b > Self::MAX_BRANCH) {
+            return Err(err(format!(
+                "a sampled tree gives each node 1 to {} children, not {b}",
+                Self::MAX_BRANCH
+            )));
+        }
+        let mut width = 1usize;
+        let nodes: usize = branching
+            .iter()
+            .map(|&b| {
+                width = width.saturating_mul(b);
+                width
+            })
+            .sum();
+        if nodes > CODE_PRED_TREE_SLOTS {
+            return Err(err(format!(
+                "a sampled tree of {branching:?} spends {nodes} nodes; a pass holds {CODE_PRED_TREE_SLOTS}"
+            )));
+        }
+        Ok(Self {
+            nodes: Vec::new(),
+            branching,
+        })
+    }
+
+    /// The children per node at each depth of a sampled tree; empty for a tree of ranked candidates.
+    pub fn branching(&self) -> &[usize] {
+        &self.branching
+    }
+
+    /// Whether the tree's nodes are sampled drafts (#728) rather than ranked candidates (#724).
+    pub fn is_sampled(&self) -> bool {
+        !self.branching.is_empty()
     }
 
     /// Reads a tree file (see [`TreeShape`]).
@@ -2976,6 +3045,17 @@ impl TreeShape {
         let bad = |why: String| err(format!("draft tree {}: {why}", path.display()));
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).map_err(|e| bad(e.to_string()))?)
             .map_err(|e| bad(e.to_string()))?;
+        if let Some(b) = v.get("branching") {
+            let branching = b
+                .as_array()
+                .and_then(|a| {
+                    a.iter()
+                        .map(|x| x.as_u64().map(|x| x as usize))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .ok_or_else(|| bad(format!("{b}: not a list of children per depth")))?;
+            return Self::sampled(branching).map_err(|e| bad(e.0));
+        }
         let nodes = v["nodes"]
             .as_array()
             .ok_or_else(|| bad("no \"nodes\" list".into()))?
@@ -3000,6 +3080,9 @@ impl TreeShape {
 
     /// The deepest path's length.
     pub fn depth(&self) -> usize {
+        if self.is_sampled() {
+            return self.branching.len();
+        }
         self.nodes.iter().map(Vec::len).max().unwrap_or(0)
     }
 }
@@ -3338,6 +3421,27 @@ impl Drafter for HeadDrafter {
         };
         Ok(Some(top(&logits, m)))
     }
+
+    fn distribution(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        depth: usize,
+        prev: i32,
+    ) -> Result<Option<Vec<f32>>, EngineError> {
+        if self.greedy {
+            return Ok(None);
+        }
+        let j = ctx.first - 1 + depth;
+        let logits = match &self.offsets {
+            Some(o) => {
+                let h = o.apply(j, depth, ctx.hidden, ctx.codes[ctx.first - 1], prev);
+                model.cp_heads_on(&h, j, 1)?.remove(0)
+            }
+            None => model.cp_heads_on(ctx.hidden, j, 1)?.remove(0),
+        };
+        Ok(Some(filtered(&logits, ctx.sampling)))
+    }
 }
 
 /// The `m` best indices of `logits`, highest first, a lower index first among equals.
@@ -3434,6 +3538,10 @@ pub enum SpeculativePlant {
     IgnoreQ,
     /// A tree pass whose mask lets every node see every other node of the pass, siblings included (#724).
     TreeSiblingLeak,
+    /// A sampled tree that tests every child against `p`, never updating the residual between rounds (#728).
+    TreeNoResidual,
+    /// A sampled tree that draws a node's code from `p` when every child is rejected, not from the residual (#728).
+    TreeRedrawFromP,
 }
 
 /// The sub-talker's filtered distribution over the vocabulary: [`sample_top_k_p`]'s weights, normalised.
@@ -3579,6 +3687,175 @@ impl SpeculativeCodePredictor {
     }
 }
 
+/// A draw from `w` (unnormalised, non-negative) with one uniform from `rng`.
+fn draw_from(w: &[f32], rng: &mut Philox) -> i32 {
+    let sum: f32 = w.iter().sum();
+    let target = rng.next_uniform() * sum;
+    let mut acc = 0f32;
+    for (i, &x) in w.iter().enumerate() {
+        acc += x;
+        if acc >= target && x > 0.0 {
+            return i as i32;
+        }
+    }
+    w.iter().rposition(|&x| x > 0.0).unwrap_or(0) as i32
+}
+
+impl SpeculativeCodePredictor {
+    /// The sampled tree pass (#728), after the prefill drew `out[0]`. Each pass samples the children of every node
+    /// from the drafter's `q` on the private stream (`branching[d - 1]` per node at depth `d - 1`), checks the tree in
+    /// one [`TalkerModel::cp_verify_tree`] pass, then walks it by multi-round speculative sampling (SpecInfer): at a
+    /// node whose row gives `p` for the next code, its children are tried in turn, each accepted with
+    /// `min(1, r(x) / q(x))` against the residual `r`, which starts at `p` and becomes `max(r - q, 0)`, normalised,
+    /// after each rejection. An accepted child is descended into; when every child is rejected the code is drawn from
+    /// the last residual and the pass ends; a node without children draws its code from `p` (the bonus). Each code
+    /// then has `p`'s distribution, as in the chain. Uniforms: a code's first test, and a bonus draw, use its
+    /// codebook's own subsequence of the shared stream, as the chain's do; later tests and residual draws come from the
+    /// private stream. The shared stream ends at `base + 15`.
+    #[allow(clippy::too_many_arguments)]
+    fn predict_sampled_tree(
+        &mut self,
+        model: &mut TalkerModel,
+        tree: &TreeShape,
+        mut out: Vec<i32>,
+        mut last_hidden: Vec<f32>,
+        cb0: i32,
+        sub: Sampling,
+        rng: &mut Philox,
+        base: i64,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        let n = out.len();
+        let seed = rng.seed;
+        let slot = |j: usize| Philox {
+            seed,
+            subseq: base + j as i64 - 1,
+        };
+        let mut private = Philox {
+            seed,
+            subseq: PRIVATE_BASE + 64 * base,
+        };
+        #[cfg(feature = "plant")]
+        let plant = self.plant;
+        let branching = tree.branching().to_vec();
+        let mut s = 1;
+        while s < n {
+            if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Ok(None);
+            }
+            let cap = (n - 1 - s).min(branching.len());
+            let ctx = DraftContext {
+                cb0,
+                codes: &out[..s],
+                first: s,
+                hidden: &last_hidden,
+                sampling: sub,
+            };
+            // Breadth first: each parent's children sampled from the q the parent's code conditions.
+            let mut nodes: Vec<(i32, usize, Option<usize>)> = Vec::new();
+            let mut qs: Vec<Vec<f32>> = Vec::new(); // q per parent: index 0 the root's, i + 1 node i's
+            let mut kids: Vec<Vec<usize>> = Vec::new();
+            let mut frontier: Vec<Option<usize>> = vec![None];
+            for depth in 1..=cap {
+                let mut next = Vec::new();
+                for &parent in &frontier {
+                    let prev = parent.map_or(out[s - 1], |p| nodes[p].0);
+                    let q = self
+                        .drafter
+                        .distribution(model, ctx, depth, prev)?
+                        .ok_or_else(|| err("this drafter drafts a point mass, so it cannot sample a tree"))?;
+                    let at = parent.map_or(0, |p| p + 1);
+                    if qs.len() <= at {
+                        qs.resize(at + 1, Vec::new());
+                        kids.resize(at + 1, Vec::new());
+                    }
+                    for _ in 0..branching[depth - 1] {
+                        let code = draw_from(&q, &mut private);
+                        kids[at].push(nodes.len());
+                        next.push(Some(nodes.len()));
+                        nodes.push((code, depth, parent));
+                    }
+                    qs[at] = q;
+                }
+                frontier = next;
+            }
+            qs.resize(nodes.len() + 1, Vec::new());
+            kids.resize(nodes.len() + 1, Vec::new());
+            let (rows, hiddens) = model.cp_verify_tree(s, out[s - 1], &nodes, false)?;
+            self.stats.borrow_mut().passes += 1;
+            // Walk: `at` is the current node's row (0 the root), `j` the code its row draws.
+            let mut at = 0usize;
+            let mut path = Vec::new();
+            let mut j = s;
+            loop {
+                let p = filtered(&rows[at], sub);
+                last_hidden = hiddens[at].clone();
+                if kids[at].is_empty() {
+                    let mut logits = rows[at].clone();
+                    out[j] = sample_top_k_p(&mut logits, sub, &mut slot(j + 1));
+                    j += 1;
+                    break;
+                }
+                let q = &qs[at];
+                let mut r = p.clone();
+                let mut accepted = None;
+                self.stats.borrow_mut().proposed[j] += 1;
+                for (round, &c) in kids[at].iter().enumerate() {
+                    let x = nodes[c].0 as usize;
+                    let u = if round == 0 {
+                        slot(j + 1).next_uniform()
+                    } else {
+                        private.next_uniform()
+                    };
+                    if u * q[x] < r[x] {
+                        accepted = Some(c);
+                        break;
+                    }
+                    #[cfg(feature = "plant")]
+                    if plant == SpeculativePlant::TreeNoResidual {
+                        continue;
+                    }
+                    let mut next: Vec<f32> = r.iter().zip(q).map(|(a, b)| (a - b).max(0.0)).collect();
+                    let sum: f32 = next.iter().sum();
+                    if sum > 0.0 {
+                        next.iter_mut().for_each(|x| *x /= sum);
+                        r = next;
+                    }
+                }
+                match accepted {
+                    Some(c) => {
+                        self.stats.borrow_mut().accepted[j] += 1;
+                        out[j] = nodes[c].0;
+                        j += 1;
+                        path.push(c);
+                        at = c + 1;
+                        if j >= n {
+                            break;
+                        }
+                    }
+                    None => {
+                        #[cfg(feature = "plant")]
+                        if plant == SpeculativePlant::TreeRedrawFromP {
+                            r = p;
+                        }
+                        out[j] = draw_from(&r, &mut private);
+                        j += 1;
+                        break;
+                    }
+                }
+            }
+            model.cp_commit_tree(s, &path)?;
+            s = j;
+        }
+        self.stats.borrow_mut().frames += 1;
+        rng.subseq = base + n as i64;
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+}
+
 impl CodePredictor for SpeculativeCodePredictor {
     fn predict(
         &mut self,
@@ -3607,6 +3884,9 @@ impl CodePredictor for SpeculativeCodePredictor {
         let (mut logits, mut last_hidden) = model.cp_prefill_with_hidden(hidden, cb0)?;
         out[0] = sample_top_k_p(&mut logits, sub, &mut slot(1));
         if let Some(tree) = self.tree.clone() {
+            if tree.is_sampled() {
+                return self.predict_sampled_tree(model, &tree, out, last_hidden, cb0, sub, rng, base, cancel);
+            }
             return self.predict_tree(model, &tree, out, last_hidden, cb0, sub, rng, base, cancel);
         }
         let mut s = 1;

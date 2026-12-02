@@ -62,6 +62,16 @@ class StageCompareTest(unittest.TestCase):
                                         units_per_frame=2, origin_frame=0)
 
 
+    def test_different_graph_lengths_compare_same_absolute_interval(self):
+        base = {'label': 'layer', 'dtype': 'f32', 'byte_order': 'little',
+                'time_axis': 1, 'origin_frame': 0, 'units_per_frame': 1}
+        prefix = dict(base, input_frames=4, shape=[1, 4, 1, 1],
+                      strides=[4, 4, 16, 16], data=struct.pack('<4f', 0, 1, 2, 3))
+        full = dict(base, input_frames=6, shape=[1, 6, 1, 1],
+                    strides=[4, 4, 24, 24], data=struct.pack('<6f', 9, 1, 8, 3, 4, 5))
+        self.assertEqual(module.compare_captures(prefix, full, start_frame=1, end_frame=2)[0], 0)
+        self.assertEqual(module.compare_captures(prefix, full, start_frame=1, end_frame=4)[:3],
+                         (1, (0, 2, 0, 0), 2))
     def test_capture_metadata_fails_closed(self):
         capture = {'label': 'transformer.0', 'dtype': 'f32', 'byte_order': 'little',
                    'time_axis': 1, 'origin_frame': 0, 'units_per_frame': 1, 'input_frames': 2,

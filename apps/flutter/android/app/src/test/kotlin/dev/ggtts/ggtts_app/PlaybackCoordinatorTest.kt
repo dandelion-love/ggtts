@@ -16,6 +16,7 @@ class PlaybackCoordinatorTest {
         var presentationOk = true
         var revision = 0L
         var ready = true
+        var adaptiveRoute: RouteBaseline? = null
         var headHook: (() -> Unit)? = null
         var writeLimit = Int.MAX_VALUE
         var probe: RecoveryProbe? = null
@@ -26,6 +27,8 @@ class PlaybackCoordinatorTest {
         override fun presentationValid() = presentationOk
         override fun routeRevision() = revision
         override fun routeReady() = ready
+        override fun adaptiveObservation() = adaptiveRoute?.adaptiveObservation()
+            ?: longArrayOf(revision, if (presentationOk) 1 else 0, if (ready) 1 else 0)
         override fun recoveryRoute() = probe?.routeId
         override fun recoveryProbe() = probe
         override fun flush() {}
@@ -92,6 +95,50 @@ class PlaybackCoordinatorTest {
         sink.presentationOk = false
         assertEquals(-1L, c.adaptiveProgress(id)[0])
         assertEquals(0, c.release(id))
+    }
+
+    @Test fun sameRouteNotificationKeepsOnlyAdaptiveTrackAccounting() {
+        val sink = Sink()
+        val baseline = RouteBaseline()
+        assertTrue(baseline.initialEvent(7))
+        sink.adaptiveRoute = baseline
+        lateinit var route: () -> Unit
+        val c = PlaybackCoordinator(Focus()) { _, listener -> route = listener; sink }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(4, c.push(id, FloatArray(4)))
+        sink.position = 1
+        assertArrayEquals(longArrayOf(1, 1, 4, 0, 1), c.adaptiveProgress(id))
+        // An underrun can leave the head unchanged; a same-ID callback is
+        // tolerated only for track accounting, not presentation following.
+        assertFalse(baseline.initialEvent(7))
+        route()
+        assertEquals(0, c.trackingValid(id))
+        assertArrayEquals(longArrayOf(1, 1, 4, 0, 1), c.adaptiveProgress(id))
+        sink.position = 3
+        assertArrayEquals(longArrayOf(1, 3, 4, 0, 1), c.adaptiveProgress(id))
+        assertFalse(baseline.initialEvent(8))
+        route()
+        assertFalse(baseline.initialEvent(7))
+        route()
+        assertEquals(-1L, c.adaptiveProgress(id)[0])
+        c.release(id)
+    }
+
+    @Test fun duplicateDuringAdaptiveHeadReadFencesSnapshot() {
+        val sink = Sink()
+        val baseline = RouteBaseline()
+        assertTrue(baseline.initialEvent(7))
+        sink.adaptiveRoute = baseline
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(4, c.push(id, FloatArray(4)))
+        sink.position = 2
+        sink.headHook = { baseline.initialEvent(7) }
+        assertEquals(-1L, c.adaptiveProgress(id)[0])
+        sink.headHook = null
+        c.release(id)
     }
 
     @Test fun routeChangeDisablesFollowingWithoutStoppingPlayback() {

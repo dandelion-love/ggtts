@@ -20,6 +20,8 @@ fn sample(key: &str) -> &'static str {
         "load.language" => "en",
         "load.subtalker_draft_offsets" => "o.safetensors",
         "load.subtalker_draft_tree" => "t.json",
+        "load.codec_runtime" => "ggml",
+        "load.codec_litert" => "c.tflite",
         _ => "2",
     }
 }
@@ -59,6 +61,8 @@ fn each_setting_is_read_from_its_flag_and_from_a_document() {
             "load.subtalker_speculate" => "\"2\"",
             "load.subtalker_draft_offsets" => "\"o.safetensors\"",
             "load.subtalker_draft_tree" => "\"t.json\"",
+            "load.codec_runtime" => "\"ggml\"",
+            "load.codec_litert" => "\"c.tflite\"",
             _ => "2",
         };
         let doc = format!(r#"{{"load": {{"{}": {value}}}}}"#, row.name);
@@ -94,6 +98,9 @@ fn an_engine_without_them_refuses_each_by_its_key() {
         let mut given = vec![row.flags[0], sample(key)];
         if NEEDS_SPECULATION.contains(&key) {
             given.extend(["--subtalker-speculate", "2"]);
+        }
+        if key == "load.codec_litert" {
+            given.extend(["--codec-runtime", "litert-cpu"]);
         }
         check(&flags(&given), &qwen).unwrap_or_else(|e| panic!("{key}: {e}"));
     }
@@ -275,5 +282,36 @@ fn a_draft_tree_needs_speculation_and_is_recorded() {
     assert_eq!(
         record(&o, &info)["sampling"],
         serde_json::json!({"subtalker_speculate": "2", "subtalker_draft_tree": "t.json"})
+    );
+}
+
+/// #583: the codec runtime. litert-gpu is refused with its reason (#747), litert-cpu needs its file and the file needs
+/// litert-cpu, and a build without LiteRT says so under the option's key.
+#[test]
+fn the_codec_runtime_is_refused_where_it_cannot_run() {
+    let qwen = Capabilities::of("qwen3-tts").unwrap();
+    let r = check(
+        &flags(&["--codec-runtime", "litert-gpu", "--codec-litert", "c.tflite"]),
+        &qwen,
+    )
+    .unwrap_err();
+    assert_eq!(r.key, "load.codec_runtime");
+    assert!(r.message.contains("#747"), "{}", r.message);
+    let r = check(&flags(&["--codec-runtime", "litert-cpu"]), &qwen).unwrap_err();
+    assert_eq!(r.key, "load.codec_runtime");
+    assert!(r.message.contains("load.codec_litert"), "{}", r.message);
+    let r = check(&flags(&["--codec-litert", "c.tflite"]), &qwen).unwrap_err();
+    assert_eq!(r.key, "load.codec_litert");
+    let both = flags(&["--codec-runtime", "litert-cpu", "--codec-litert", "c.tflite"]);
+    check(&both, &qwen).unwrap();
+    check(&flags(&["--codec-runtime", "ggml"]), &qwen).unwrap();
+    // A build without LiteRT lists ggml only, and refuses litert-cpu by its key.
+    let unbuilt = qwen.clone().compiled_codec_runtimes(false);
+    assert_eq!(unbuilt.codec_runtimes, vec!["ggml"]);
+    let r = check(&both, &unbuilt).unwrap_err();
+    assert_eq!(r.key, "load.codec_runtime");
+    assert_eq!(
+        qwen.compiled_codec_runtimes(true).codec_runtimes,
+        vec!["ggml", "litert-cpu"]
     );
 }

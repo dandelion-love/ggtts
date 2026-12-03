@@ -38,6 +38,8 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.subtalker_draft_tree",
     "load.max_frames",
     "load.language",
+    "load.codec_runtime",
+    "load.codec_litert",
     "render.instruction",
     "render.steer",
     "render.steer_scale",

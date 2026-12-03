@@ -4,6 +4,9 @@
 
 - Timed the code predictor's k-row verify on LiteRT on the Fold5 (#585): flat from 1 to 8 rows on the CPU, but one row
   costs twice ggml's, so a 4-row pass is 1.6 of ggml's one-row passes and speculative codebooks still do not pay.
+- Rendered with the LiteRT codec decoder inside ggtts on the Fold5 (#583): the decoder is about 1.5x faster than
+  ggml's with the same codes; XNNPACK's weight cache brings its peak memory from 4.6 GB to 3.80 GB, against ggml's
+  3.28 GB and a 3.0 GB budget.
 - Timed the LiteRT codec decoder on the Fold5: its CPU is about 1.7x faster than ggml's decoder with the same audio;
   its GPU is about 5.5x faster again but its audio is wrong (#747). The talker story (#585) should start.
 

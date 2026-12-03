@@ -26,7 +26,8 @@ threads, 60 s of cool-down before each run. For #584 of epic #581.[^epic]
   from the first run (`--codes`). Each signature runs once to warm up, then 5 times; the median is the run's figure.
   The 127-frame chunk goes through `t128`, the smallest signature that holds it, as ggtts would.
 
-The comparison is the decoder alone. LiteRT is not wired into ggtts yet (#583), so there is no end-to-end RTF for it.
+The comparison is the decoder alone: LiteRT was not wired into ggtts yet. The whole render, with end-to-end RTF and
+peak memory, is in [ggtts renders with the LiteRT codec decoder](/research/litert-codec-in-ggtts.md) (#583).
 
 ## Decoder time per second of audio
 
@@ -41,8 +42,8 @@ By signature, LiteRT CPU read 651 to 680 ms per s at `t64` and 696 to 783 at `t1
 fp16 across all three. LiteRT CPU is about **1.7x** faster than ggml's decoder (1,152 against 687), and ggml's own
 three runs spread more than LiteRT's.
 
-Two CPU rounds are left out: in one the app's process went to the little cores mid-run (a `t64` median of 2,013 and a
-single run of 905 s), and the next never finished inside the script's wait. Both were rerun with the screen kept awake
+Two CPU rounds are left out: in one the app's process went to the little cores mid-run (a `t64` median of 2,013 ms per s,
+and one `t128` run of 905 s, 905,070 ms, against about 6.8 s for its other four), and the next never finished inside the script's wait. Both were rerun with the screen kept awake
 (`input keyevent KEYCODE_WAKEUP`), and the reruns read as the first round did.
 
 ## The audio

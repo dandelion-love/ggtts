@@ -364,3 +364,64 @@ fn aborted_first_draw_is_not_retried_by_evidence_stream() {
     assert!(engine.fake.calls.len() > 1 && engine.decodes > 0);
     assert_eq!(delivered, chunks.len());
 }
+
+#[test]
+fn boundary_events_refuse_abort_zero_and_changed_sample_rates() {
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let case = redraw_case();
+    let probe = case.engine();
+    let chunks = case.chunks(&probe);
+    assert!(chunks.len() > 1);
+    let opts = case.opts(&probe);
+    let seeds = StorySeeds {
+        story_id: &case.story_id,
+        salt: &opts.seed_salt,
+    };
+    let mut aborted = AbortEngine(case.engine());
+    let mut events = NullEvents;
+    let mut hooks = Hooks::new();
+    let mut calls = 0;
+    let mut sink = |_: BoundaryStreamEvent<'_>| {
+        calls += 1;
+        Ok(())
+    };
+    let result = render_plan(
+        &mut aborted,
+        &chunks,
+        &seeds,
+        &mut DurationJudge,
+        &opts,
+        &mut Observers::new(&mut events, &mut hooks),
+        Output::StreamBoundaries { sink: &mut sink },
+    );
+    assert!(result.is_err());
+    assert_eq!(calls, 0);
+    for (changed_chunk, rate) in [(0, 0), (1, 16000)] {
+        let mut shapes = case.shape.clone();
+        shapes
+            .entry(chunks[changed_chunk].text.clone())
+            .or_default()
+            .sample_rate = Some(rate);
+        let mut engine = ggtts_fake::FakeEngine::new(case.script.clone(), shapes);
+        let mut events = NullEvents;
+        let mut hooks = Hooks::new();
+        let mut complete = Vec::new();
+        let mut sink = |event: BoundaryStreamEvent<'_>| {
+            if let BoundaryStreamEvent::ChunkComplete { chunk, .. } = event {
+                complete.push(chunk);
+            }
+            Ok(())
+        };
+        let result = render_plan(
+            &mut engine,
+            &chunks,
+            &seeds,
+            &mut DurationJudge,
+            &opts,
+            &mut Observers::new(&mut events, &mut hooks),
+            Output::StreamBoundaries { sink: &mut sink },
+        );
+        assert!(result.is_err(), "rate {rate} must be refused");
+        assert!(complete.iter().all(|&i| i < changed_chunk));
+    }
+}

@@ -127,3 +127,86 @@ fn head_drafter_acceptance_per_depth_on_the_1_7b() {
         );
     }
 }
+
+/// #724: tree verify passes on the 1.7B, one tree file per run of the 21 lines (`GGTTS_DRAFT_TREE`, comma-separated,
+/// as `draft_tree measure` writes them), with `GGTTS_DRAFT_OFFSETS` if given. The codes must be the default
+/// predictor's, line for line: a tree changes how many codes a pass yields, never which. Prints codes per pass, the
+/// figure `draft_tree measure` predicts for the same tree offline.
+#[test]
+#[ignore = "needs GGTTS_TALKER and GGTTS_DRAFT_TREE"]
+fn tree_verify_draws_the_default_codes_on_the_1_7b() {
+    use ggtts_qwen3_tts::talker::TreeShape;
+    let path = PathBuf::from(std::env::var("GGTTS_TALKER").expect("set GGTTS_TALKER"));
+    let trees: Vec<PathBuf> = std::env::var("GGTTS_DRAFT_TREE")
+        .expect("set GGTTS_DRAFT_TREE")
+        .split(',')
+        .map(PathBuf::from)
+        .collect();
+    let mut talker = Talker::load(&path, 4).unwrap();
+    let speaker = talker.default_speaker().expect("the talker names a default speaker");
+    let offsets = std::env::var("GGTTS_DRAFT_OFFSETS")
+        .ok()
+        .map(|p| std::rc::Rc::new(talker.load_draft_offsets(std::path::Path::new(&p)).unwrap()));
+    let lines = lines();
+    let render = |talker: &mut Talker| -> Vec<Vec<i32>> {
+        lines
+            .iter()
+            .map(|text| {
+                talker
+                    .generate_streamed(
+                        text,
+                        None,
+                        &speaker,
+                        language_id("zh").unwrap(),
+                        SEED,
+                        CAP,
+                        Sampling::default(),
+                        None,
+                        None,
+                    )
+                    .unwrap()
+                    .codes
+            })
+            .collect()
+    };
+    let default = render(&mut talker);
+    for file in &trees {
+        let shape = std::rc::Rc::new(TreeShape::load(file).unwrap());
+        let mut spec = SpeculativeCodePredictor::new(
+            2,
+            Box::new(HeadDrafter {
+                offsets: offsets.clone(),
+                ..Default::default()
+            }),
+        );
+        spec.tree = Some(shape.clone());
+        let stats = spec.stats.clone();
+        talker.set_code_predictor(Box::new(spec));
+        let codes = render(&mut talker);
+        talker.set_code_predictor(Box::new(GraphCodePredictor));
+        let same = codes.iter().zip(&default).filter(|(a, b)| a == b).count();
+        let s: SpeculativeStats = stats.borrow().clone();
+        println!(
+            "{}: {} nodes, depth {}: {:.3} codes per pass over {} frames; {same} of {} lines identical to the default",
+            file.display(),
+            if shape.is_sampled() {
+                format!("sampled {:?}", shape.branching())
+            } else {
+                shape.nodes().len().to_string()
+            },
+            shape.depth(),
+            s.codes_per_pass().unwrap_or(f64::NAN),
+            s.frames,
+            lines.len()
+        );
+        // A tree of ranked candidates draws the default's codes; one of sampled drafts draws from its distribution.
+        if !shape.is_sampled() {
+            assert_eq!(
+                same,
+                lines.len(),
+                "{}: a tree drew other codes than the default",
+                file.display()
+            );
+        }
+    }
+}

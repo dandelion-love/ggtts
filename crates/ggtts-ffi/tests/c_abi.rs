@@ -231,11 +231,11 @@ fn the_header_reads_the_same_with_lf_and_crlf_endings() {
 }
 
 #[test]
-fn the_abi_version_is_8_in_the_library_and_the_header() {
-    assert_eq!(ggtts_abi_version(), 8);
-    assert_eq!(GGTTS_ABI_VERSION, 8);
+fn the_abi_version_is_10_in_the_library_and_the_header() {
+    assert_eq!(ggtts_abi_version(), 10);
+    assert_eq!(GGTTS_ABI_VERSION, 10);
     let header = include_str!("../include/ggtts.h");
-    assert_eq!(header_version(header), Some(8), "the header's version");
+    assert_eq!(header_version(header), Some(10), "the header's version");
     // Version 5's functions are declared as the library exports them.
     for decl in [
         "const char *ggtts_options_schema(void);",
@@ -637,4 +637,35 @@ fn free_from_another_thread_never_waits_for_a_render() {
     let (code, pieces) = renderer.join().unwrap();
     assert_eq!(code, GGTTS_OK);
     assert!(pieces >= 2, "the render ran to the end: {pieces} pieces");
+}
+
+/// The actual public header must be valid in both supported C languages.
+#[cfg(target_os = "linux")]
+#[test]
+fn public_header_compiles_as_c_and_cpp() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    for (compiler, language) in [("cc", "c"), ("c++", "c++")] {
+        let mut child = Command::new(compiler)
+            .args([
+                "-x",
+                language,
+                "-fsyntax-only",
+                "-I",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/include"),
+                "-",
+            ])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("C compiler must be available");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(
+                b"#include \"ggtts.h\"\nint main(void) { ggtts_adaptive_snapshot s = {0}; return (int)s.pending; }\n",
+            )
+            .unwrap();
+        assert!(child.wait().unwrap().success(), "{compiler} rejected ggtts.h");
+    }
 }

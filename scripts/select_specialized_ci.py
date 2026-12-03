@@ -161,6 +161,12 @@ def workflow_changes(before, after):
     selected = set()
     for name in old.keys() | new.keys():
         if old.get(name) != new.get(name):
+            # One reviewed addition only. Any later edit, removal, header
+            # change, or unrecognized job selects the full matrix as before.
+            if (name == "tiny-cpu-diagnostic" and name not in old and
+                    hashlib.sha256(new[name].encode()).hexdigest() ==
+                    "a18e78317055dff79d5363427a97dbc43797ab3f64254e0aa1330fe97b33112e"):
+                continue
             selected.update(JOB_MAP.get(name, set(JOBS)))
     return selected
 

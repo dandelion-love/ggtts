@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="LiteRT bench">
+        <!-- The GPU accelerator opens the vendor's OpenCL library, which an app must declare from Android 12. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <activity android:name=".LiteRtBench" android:exported="true" />
+    </application>
+</manifest>

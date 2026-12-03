@@ -90,7 +90,7 @@ const INSTRUMENTS: &[&str] = &[
     "observe.report",
     "observe.run",
 ];
-const PLAYBACK_POLICY: &[&str] = &["output.playback_prebuffer_ms"];
+const PLAYBACK_POLICY: &[&str] = &["output.adaptive_buffer_ms", "output.playback_prebuffer_ms"];
 const NO_PLAYBACK_POLICY: &str = "a playback sink owns buffering; this surface does not play audio";
 const STREAM_LEVEL: &[&str] = &["output.stream_raw", "output.stream_level_seconds"];
 const STREAM: &[&str] = &[

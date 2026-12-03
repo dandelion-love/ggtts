@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'settings_store.dart';
-import 'model_picker.dart';
 import 'read_options.dart';
+import 'model_picker.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -29,6 +29,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Map<String, Object?>? _document;
   final _threads = TextEditingController();
   final _prebuffer = TextEditingController();
+  final _adaptiveWait = TextEditingController();
   final _cache = TextEditingController();
   final _model = TextEditingController();
   final _codec = TextEditingController();
@@ -85,6 +86,9 @@ class _SettingsPageState extends State<SettingsPage> {
             ? output['playback_prebuffer_ms']?.toString() ?? ''
             : '';
         _cache.text = load['cache_dir'] as String? ?? '';
+        _adaptiveWait.text = output is Map
+            ? output['adaptive_buffer_ms']?.toString() ?? ''
+            : '';
       });
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -196,12 +200,26 @@ class _SettingsPageState extends State<SettingsPage> {
           );
         output['playback_prebuffer_ms'] = value;
       }
+      final waitText = _adaptiveWait.text.trim();
+      if (waitText.isEmpty) {
+        output.remove('adaptive_buffer_ms');
+      } else {
+        final wait = int.tryParse(waitText);
+        if (wait == null || wait < 0 || wait > 20000) {
+          throw const FormatException(
+            'Adaptive buffer wait must be a whole number from 0 to 20000 ms.',
+          );
+        }
+        output['adaptive_buffer_ms'] = wait;
+      }
       if (output.isEmpty) {
         doc.remove('output');
       } else {
         doc['output'] = output;
       }
       playbackPrebufferMs(doc);
+      adaptiveBufferWait(doc);
+
       final committedPaths = [
         load['model'],
         load['codec'],
@@ -227,6 +245,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!_saving) _discardUncommitted();
     _threads.dispose();
     _prebuffer.dispose();
+    _adaptiveWait.dispose();
     _cache.dispose();
     _model.dispose();
     _codec.dispose();
@@ -330,6 +349,17 @@ class _SettingsPageState extends State<SettingsPage> {
                     decoration: const InputDecoration(
                       labelText: 'Cache folder (blank for default)',
                     ),
+                  ),
+                  TextField(
+                    key: const Key('adaptive_buffer_ms'),
+                    controller: _adaptiveWait,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Adaptive buffer wait (ms; blank or 0 = off)',
+                    ),
+                  ),
+                  const Text(
+                    'Optional software buffering, up to 20000 ms. This is a gate wait when audio is available; pause and pending downstream output are excluded. Generation can take longer, and continuous or audible playback is not guaranteed. Requires a compatible native library and output.',
                   ),
                   FilledButton(
                     onPressed: _picking || _saving ? null : _save,

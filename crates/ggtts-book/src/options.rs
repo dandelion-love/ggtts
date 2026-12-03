@@ -35,6 +35,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.subtalker_top_p",
     "load.subtalker_speculate",
     "load.subtalker_draft_offsets",
+    "load.subtalker_draft_tree",
     "load.max_frames",
     "load.language",
     "render.instruction",
@@ -71,6 +72,7 @@ pub const DEFAULT_ENGINE: &str = "qwen3-tts";
 pub fn refusal(key: &str) -> &'static str {
     match key {
         "output.playback_prebuffer_ms" => "a playback sink owns buffering; this surface does not play audio",
+        "output.adaptive_buffer_ms" => "a playback sink owns buffering; this surface does not play audio",
         "render.text" | "render.story" => "a book renders its chapters, not a text or a story file",
         "render.seed" | "render.seed_salt" => "a book's seeds come from --seed-root and each chunk's place in the book",
         "output.stream"

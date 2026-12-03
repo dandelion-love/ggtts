@@ -36,6 +36,27 @@ def logging_fixtures():
             '[dependencies]\nserde_json = "1"\ntracing = "0.1.44"\ntracing-subscriber = "0.3.23"\n')
 
 
+class TinyDiagnosticExceptionTest(unittest.TestCase):
+    def test_only_the_pinned_job_addition_is_exempt(self):
+        root = Path(__file__).resolve().parent.parent
+        current = (root / '.github/workflows/ci.yml').read_text()
+        job = workflow_sections(current)[1]['tiny-cpu-diagnostic']
+        before = current.replace('  tiny-cpu-diagnostic:' + job.split(':', 1)[1], '', 1)
+        self.assertNotIn('tiny-cpu-diagnostic', workflow_sections(before)[1])
+        self.assertEqual(workflow_changes(before, current), set())
+        self.assertEqual(workflow_changes(before, current.replace("github.base_ref == 'rc'", "github.base_ref != 'rc'")), set(JOBS))
+        self.assertEqual(workflow_changes(current, before), set(JOBS))
+        self.assertEqual(workflow_changes(before, current.replace('permissions:\n  contents: read', 'permissions:\n  contents: write')), set(JOBS))
+        self.assertTrue(tiny_decision('pull_request', 'main', 'rc', True, '', []))
+        exact = workflow_changes(before, current)
+        mixed = decide('pull_request', 'rc', 'gtd/issue-654', True, ['.github/workflows/ci.yml', 'crates/ggtts-ffi/src/lib.rs'], exact)
+        self.assertTrue({'package', 'binding', 'android', 'ggml'} <= mixed)
+        flutter = decide('pull_request', 'rc', 'gtd/issue-654', True, ['.github/workflows/ci.yml', 'apps/flutter/lib/main.dart'], exact)
+        self.assertIn('android', flutter)
+        self.assertEqual(decide('pull_request', 'main', 'rc', True, [], exact), set(JOBS))
+        self.assertTrue(cuda_decision('pull_request', 'main', '', []))
+
+
 class HistoricalReleaseVerificationTest(unittest.TestCase):
     def test_only_main_pr_rechecks_historical_release_and_tags_verify_their_assets(self):
         root = Path(__file__).resolve().parent.parent

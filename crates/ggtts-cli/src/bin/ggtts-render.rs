@@ -202,7 +202,7 @@ impl StreamTiming {
 const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac \
 [--engine auto|qwen3-tts|kitten-tts-2|fake] [--threads N (capped at the CPUs allowed)] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
-[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] \
+[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
 [--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler sequential] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
@@ -653,6 +653,14 @@ fn render_with_models(
     stream_opener: impl FnOnce(&Options) -> Result<Option<StreamWriter<Box<dyn std::io::Write>>>, String>,
     resolve: impl FnOnce(&mut Options, &str, LogSettings) -> Result<Vec<ggtts_models::ModelFile>, String>,
 ) -> Result<u8, String> {
+    for (key, set) in [
+        ("output.adaptive_buffer_ms", a.output.adaptive_buffer_ms.is_some()),
+        ("output.playback_prebuffer_ms", a.output.playback_prebuffer_ms.is_some()),
+    ] {
+        if set {
+            return Err(format!("{key}: a playback sink owns buffering; this surface does not play audio"));
+        }
+    }
     if let Some(path) = &a.observe.layer_stats {
         if a.output.out.is_none() || a.observe.trace.is_none() || a.observe.codes.is_none() {
             return Err(
@@ -3407,5 +3415,22 @@ mod text_path {
             }
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn refuses_adaptive_playback_before_model_or_output() {
+        let mut options = Options::default();
+        options.output.adaptive_buffer_ms = Some(5000);
+        let result = render_with_loader(options, LogSettings::default(), |_, _, _| panic!("loader must not run"));
+        let error = result.unwrap_err();
+        assert!(error.contains("output.adaptive_buffer_ms"), "{error}");
+    }
+
+    #[test]
+    fn refuses_fixed_playback_prebuffer_before_model_or_output() {
+        let mut options = Options::default();
+        options.output.playback_prebuffer_ms = Some(1000);
+        let result = render_with_loader(options, LogSettings::default(), |_, _, _| panic!("loader must not run"));
+        let error = result.unwrap_err();
+        assert!(error.contains("output.playback_prebuffer_ms"), "{error}");
     }
 }

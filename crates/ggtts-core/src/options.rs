@@ -166,7 +166,7 @@ pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr
 
 /// The Qwen3-TTS sampler settings, frame cap and language, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 11] = [
+pub const SAMPLER: [&str; 12] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -176,6 +176,7 @@ pub const SAMPLER: [&str; 11] = [
     "load.subtalker_top_p",
     "load.subtalker_speculate",
     "load.subtalker_draft_offsets",
+    "load.subtalker_draft_tree",
     "load.max_frames",
     "load.language",
 ];
@@ -395,6 +396,11 @@ pub const TABLE: &[Descriptor] = &[
         ..row("subtalker_draft_offsets", SL, L, Kind::Path, "null")
     },
     Descriptor {
+        flags: &["--subtalker-draft-tree"],
+        help: "Qwen3-TTS only: a tree of drafted codebooks to verify per code-predictor pass, a JSON file (draft_tree                measure writes one per node budget) checked in one pass whose mask lets a node see only its ancestors.                {\"nodes\": [[0], [1], [0, 0], ...]} (#724): candidate-rank paths, each code drawn with the default's                own uniform and the walk descending while the code drawn is a drafted child, so the codes are the                default predictor's (identity class exact). {\"branching\": [4, 1, 1]} (#728): that many children                sampled from the drafter per node at each depth, accepted by multi-round speculative sampling against                the residual, so the codes are drawn from the default's distribution (identity class distribution).                Needs load.subtalker_speculate above 1; it replaces the chain of K drafts.",
+        ..row("subtalker_draft_tree", SL, L, Kind::Path, "null")
+    },
+    Descriptor {
         flags: &["--max-frames"],
         help: "Qwen3-TTS only: the frame cap of one chunk (12.5 frames a second); unset is 1200, as ggtts has always \
                rendered.",
@@ -538,7 +544,9 @@ pub const TABLE: &[Descriptor] = &[
                a levelled one whose hold is short, first audio comes after about a second of frames instead of after the \
                whole first chunk (a levelled stream first writes when its hold is full, so its default 5 s hold gains \
                nothing on a short first chunk); that chunk is drawn once (heard before it is judged, so never redrawn) and \
-               not trimmed, and later chunks stream by chunk. Not with a stream that carries evidence. A variant: the \
+               not trimmed, and later chunks stream by chunk. frame_all (qwen3-tts only) streams every chunk by frame: \
+               it requires sequential scheduling and raw PCM, draws once without trimming or redraw, and its frames are \
+               provisional until the chunk completes. Neither frame mode supports the legacy evidence stream. A variant: the \
                record names the one that ran, with its identity class.",
         ..row("stream_unit", SR, R, Kind::Choice(STREAM_UNIT_NAMES), "\"chunk\"")
     },
@@ -690,6 +698,10 @@ pub const TABLE: &[Descriptor] = &[
         help: "Playback sink prebuffer target in milliseconds; 0 or unset disables buffering. Sinks without this policy refuse it.",
         ..row("playback_prebuffer_ms", SU, R, Kind::Int { min: 0, max: 20000 }, "null")
     },
+    Descriptor {
+        help: "Adaptive playback gate maximum wait in milliseconds; 0 or unset disables it. Unsupported sinks refuse it.",
+        ..row("adaptive_buffer_ms", SU, R, Kind::Int { min: 0, max: 20000 }, "null")
+    },
     // ── book ──
     Descriptor {
         flags: &["--seed-root"],
@@ -825,6 +837,9 @@ pub struct Load {
     /// Qwen3-TTS's trained drafter offsets for the speculative codebooks (#685); none when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtalker_draft_offsets: Option<PathBuf>,
+    /// Qwen3-TTS's tree of drafted codebooks per verify pass (#724); a chain when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtalker_draft_tree: Option<PathBuf>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
@@ -857,6 +872,12 @@ impl Load {
                 .as_ref()
                 .map(|p| Value::from(p.display().to_string())),
         );
+        put(
+            "subtalker_draft_tree",
+            self.subtalker_draft_tree
+                .as_ref()
+                .map(|p| Value::from(p.display().to_string())),
+        );
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));
         m
@@ -885,6 +906,7 @@ impl Default for Load {
             subtalker_top_p: None,
             subtalker_speculate: None,
             subtalker_draft_offsets: None,
+            subtalker_draft_tree: None,
             max_frames: None,
             language: None,
         }
@@ -1029,6 +1051,8 @@ pub struct Output {
     pub stream_level_seconds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub playback_prebuffer_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adaptive_buffer_ms: Option<u32>,
 }
 
 /// The book section: what only a book render takes.
@@ -1588,6 +1612,14 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
         return Some(Refusal::new(
             "load.repetition_penalty",
             format!("{p} refused: it must be above 0, since the sampler divides by it"),
+        ));
+    }
+    // A draft tree replaces the speculative predictor's chain (#724): without speculation it would do nothing.
+    if l.subtalker_draft_tree.is_some() && l.subtalker_speculate.as_deref().unwrap_or("1") == "1" {
+        return Some(Refusal::new(
+            "load.subtalker_draft_tree",
+            "refused without load.subtalker_speculate above 1: the tree is what the speculative code predictor \
+             verifies per pass, and it is off",
         ));
     }
     // Drafter offsets only change what the speculative predictor drafts (#685): without it they would do nothing.

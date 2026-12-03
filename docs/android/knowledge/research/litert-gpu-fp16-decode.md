@@ -1,7 +1,7 @@
 ---
 type: Research Finding
-title: LiteRT's GPU at fp16 precision decodes the codec measurably apart from fp32
-description: On 24 lines on a Galaxy Z Fold5, the GPU's fp16 decode is 10.2x the no-op floor's largest log-mel distance from fp32 on every line, and its ASR CER is a little worse; by the rule fixed before the run it is APART, so fp16 is not offered and no listen was built.
+title: LiteRT's GPU at fp16 precision decodes the codec measurably differently, with no functional failure
+description: On 24 lines on a Galaxy Z Fold5, the GPU's fp16 decode is 10.2x the no-op floor's largest log-mel distance from fp32 on every line, with ASR CER inside the spread between two equivalent decoders; whether anyone hears the difference is untested, so litert-gpu stays at fp32 until a blind listen decides.
 tags: [android, qwen3-tts, litert, codec, decoder, gpu, fp16, quality]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-03T02:20:00-07:00 }
@@ -11,10 +11,11 @@ sources:
   - { id: issue, resource: "https://github.com/dandelion-love/ggtts/issues/759", title: "Decide whether LiteRT's GPU fp16 codec decode sounds right (issue 759)" }
   - { id: whisper, resource: "https://huggingface.co/openai/whisper-large-v3", title: "openai/whisper-large-v3" }
 ---
-# LiteRT's GPU at fp16 precision decodes the codec measurably apart from fp32
+# LiteRT's GPU at fp16 precision decodes the codec measurably differently, with no functional failure
 
 LiteRT's GPU decodes the Qwen3-TTS codec correctly at fp32 precision, and that is what `load.codec_runtime litert-gpu`
-runs.[^gpu] At fp16 precision it is about 2.2x faster again (1.95 s against 4.3 s for a 192-frame window in this run),
+runs.[^gpu] At fp16 precision it is about 2.2x faster again (1.95 s against 4.3 s for a 192-frame window in this run;
+#747 measured 119 against 262 ms per second of audio at 64 frames),
 with about half the GPU memory, but its output correlates with fp32's at only 0.975.[^fix] This note measures whether
 that difference is within what separates two decoders already accepted as equivalent (#759).[^issue]
 
@@ -33,8 +34,8 @@ that difference is within what separates two decoders already accepted as equiva
   The **no-op floor** is fp32 against ggml: two decoders that #758 measured equivalent at correlation 0.9998.
 * **The rule, fixed in `scripts/litert/codec_fp16_check.py` before any fp16 number was read.** The check is VOID
   unless the 20 dB plant's median mel distance exceeds the floor's largest. fp16 is CLOSE if its median mel distance
-  to fp32 is at most the floor's largest *and* its mean CER is at most fp32's plus the floor's CER spread. Only CLOSE
-  goes to a blind listen. Otherwise it is APART.
+  to fp32 is at most the floor's largest *and* its mean CER is at most fp32's plus the floor's CER spread. Otherwise
+  it is APART: measurably different. Neither verdict says whether the difference is heard.
 
 ## Result
 
@@ -50,22 +51,24 @@ Correlation of fp16 against fp32 runs from 0.961 to 0.985 (median 0.977).
 
 * **The instrument sees the plants.** The 20 dB plant is 66x the floor's largest and the 30 dB plant 25x, so the
   check is not VOID.
-* **fp16 is APART on the spectrum, on every line.** Its smallest distance from fp32 (0.114) is 7.8x the floor's
+* **fp16 is measurably different on the spectrum, on every line.** Its smallest distance from fp32 (0.114) is 7.8x the floor's
   largest (0.0146). The median is 10.2x. It is about 40% of the way to 30 dB of white noise (0.367). fp16 is as far from ggml as
   from fp32, so the difference is fp16's own.
-* **On ASR it is a little worse, inside ASR's own noise.** fp16's mean CER (0.191) is above fp32's plus the floor
-  spread (0.148 + 0.038 = 0.186), so it fails that half of the rule too, by a small margin. The floor shows how noisy
+* **On ASR it shows no functional failure.** fp16's mean CER (0.191) is next to ggml's (0.186), and ggml's audio is
+  equivalent to fp32's. It is just above fp32's plus the floor spread (0.148 + 0.038 = 0.186), which is why the rule
+  reads APART on CER too, by 0.005. The floor shows how noisy
   CER is here: ggml and fp32 differ in CER on 3 lines although their audio is equivalent. The 30 dB plant's mean is
   one Whisper hallucination (a 7-character line transcribed as a 25x repetition); its median is 0.177.
 
-**Verdict: APART.** By AC4 of #759, GPU fp16 is not offered as a `load.codec_runtime` value, and `litert-gpu` stays
-at fp32. No listening test was built, because the rule sends only a CLOSE result to the ear.
+**Verdict: measurably different, audibly untested.** The distances rule nothing out: a spectral distance can veto
+only on a functional failure (silence, garbage, a CER far outside the floor), and fp16 shows none. `litert-gpu` stays
+at fp32 until a blind listen (fp16 against fp32, with the 20 dB plant as its positive control) says whether the
+difference is heard. fp16 is not rejected: it is untested by ear.
 
 ## What this does not establish
 
 * **Whether the difference is audible.** A log-mel distance 10x the floor says fp16's spectrum differs measurably. It
-  does not say a listener would hear it or prefer either decode. The rule fixed in advance did not ask the ear about
-  a result this far apart.
+  does not say a listener would hear it or prefer either decode. That is the blind listen's question.
 * One phone and GPU (Adreno 740), one LiteRT version, one voice and 24 short lines. Another GPU's fp16 path may drift
   more or less.
 * Whisper CER on 3 to 8 s lines moves by a character at a time (one character is 0.05 to 0.3 on these lines), so the

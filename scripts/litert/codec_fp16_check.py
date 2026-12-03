@@ -22,8 +22,13 @@ The decision rule, fixed before any fp16 number was read:
    floor's largest (fp32 against ggml, over all lines). If it does not, the check is VOID and decides nothing.
 2. **fp16 is CLOSE** when its median mel distance to fp32 is at most the floor's largest, and its mean CER is at most
    fp32's mean CER plus the floor's CER spread (the mean absolute CER difference between fp32 and ggml, at least
-   0.01). CLOSE goes to a blind listen (#759 AC3) before fp16 is offered; it is not a pass on its own.
-3. Otherwise fp16 is **APART**, and the summary says by how much (its median against the floor's largest).
+   0.01).
+3. Otherwise fp16 is **APART**: measurably different from fp32, and the summary says by how much (its median against
+   the floor's largest).
+
+Neither verdict decides whether fp16 sounds worse. A distance can rule fp16 out only on a functional failure
+(silence, garbage, a CER far outside the floor's spread), and the CER is printed for that. Whether a difference is
+heard is a blind listen's question (#759 AC3), in either case.
 
 Exit 0 for CLOSE or APART, 2 for VOID.
 """

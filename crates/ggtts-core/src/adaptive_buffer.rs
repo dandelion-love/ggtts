@@ -44,7 +44,7 @@ mod tests {
             max_wait: Duration::from_secs(3),
             downstream_stall_after: Duration::from_secs(30),
             rate_window_min: Duration::from_secs(1),
-            rate_no_progress_after: Duration::from_secs(1),
+            rate_no_progress_after: Duration::from_secs(2),
         }
     }
     #[test]
@@ -78,7 +78,7 @@ mod tests {
         assert_eq!(b.target_frames(), 600); // small change stays within hysteresis
         sample(&mut b, 120);
         assert_eq!(b.target_frames(), 100);
-        sample(&mut b, 0);
+        b.observe_generation(0, Duration::from_secs(2));
         assert_eq!(b.estimated_rate(), None);
         assert_eq!(b.target_frames(), 300);
     }
@@ -198,6 +198,81 @@ mod tests {
         assert_eq!(b.target_frames(), 600);
         assert_eq!(b.state(), State::Waiting);
     }
+    #[test]
+    fn late_pcm_invalidates_old_windows_even_without_a_monitor_tick() {
+        let mut c = config();
+        c.rate_hz = 1000;
+        c.rate_window_min = Duration::from_secs(2);
+        c.rate_no_progress_after = Duration::from_secs(10);
+        let mut coalesced = AdaptiveBuffer::new(c).unwrap();
+        let mut monitored = AdaptiveBuffer::new(c).unwrap();
+        for b in [&mut coalesced, &mut monitored] {
+            for _ in 0..3 {
+                b.observe_generation(2000, Duration::from_secs(2));
+            }
+            assert_eq!(b.estimated_rate(), Some(1.0));
+        }
+        coalesced.observe_generation(2200, Duration::from_secs(11));
+        monitored.observe_generation(0, Duration::from_secs(10));
+        monitored.observe_generation(2200, Duration::from_secs(1));
+        assert_eq!(coalesced.estimated_rate(), None);
+        assert_eq!(coalesced.estimated_rate(), monitored.estimated_rate());
+        assert_eq!(coalesced.target_frames(), monitored.target_frames());
+        assert_eq!(coalesced.rate_pending_frames, monitored.rate_pending_frames);
+        assert_eq!(coalesced.rates, monitored.rates);
+        assert!(!coalesced.rate_stale);
+    }
+
+    #[test]
+    fn arrival_at_no_progress_threshold_resets_confidence_but_not_frames() {
+        let mut c = config();
+        c.rate_hz = 1000;
+        c.rate_window_min = Duration::from_secs(2);
+        c.rate_no_progress_after = Duration::from_secs(10);
+        let mut b = AdaptiveBuffer::new(c).unwrap();
+        for _ in 0..3 {
+            b.observe_generation(2000, Duration::from_secs(2));
+        }
+        b.observe_generation(1000, Duration::from_secs(10));
+        assert_eq!(b.estimated_rate(), None);
+        assert_eq!(b.rates.len(), 1);
+        assert!((b.rates[0] - 0.1).abs() < f64::EPSILON);
+        assert_eq!(b.rate_pending_frames, 0);
+        assert_eq!(b.rate_pending_active, Duration::ZERO);
+        assert!(!b.rate_stale);
+    }
+
+    #[test]
+    fn arrival_before_threshold_keeps_confidence_and_zero_time_keeps_frames() {
+        let mut c = config();
+        c.rate_hz = 1000;
+        c.rate_window_min = Duration::from_secs(2);
+        c.rate_no_progress_after = Duration::from_secs(10);
+        let mut b = AdaptiveBuffer::new(c).unwrap();
+        for _ in 0..3 {
+            b.observe_generation(2000, Duration::from_secs(2));
+        }
+        b.observe_generation(100, Duration::ZERO);
+        assert_eq!(b.estimated_rate(), Some(1.0));
+        b.observe_generation(1900, Duration::from_millis(9999));
+        assert_eq!(b.rates.len(), 3);
+        assert!((b.estimated_rate().unwrap() - 2000.0 / 9999.0).abs() < 1e-12);
+        assert_eq!(b.rate_pending_frames, 0);
+    }
+
+    #[test]
+    fn huge_elapsed_interval_saturates_and_recovers_without_panic() {
+        let mut c = config();
+        c.rate_no_progress_after = Duration::from_secs(10);
+        let mut b = AdaptiveBuffer::new(c).unwrap();
+        b.observe_generation(usize::MAX, Duration::ZERO);
+        b.observe_generation(1, Duration::MAX);
+        assert_eq!(b.rates.len(), 1);
+        assert_eq!(b.estimated_rate(), None);
+        assert!(b.rates[0].is_finite());
+        assert_eq!(b.rate_pending_frames, 0);
+    }
+
     #[test]
     fn bounded_partial_push_retry_and_stop_preserve_order() {
         let mut c = config();
@@ -627,20 +702,24 @@ impl AdaptiveBuffer {
         }
         self.rate_pending_frames = self.rate_pending_frames.saturating_add(produced_frames);
         self.since_last_output = self.since_last_output.saturating_add(active);
-        if produced_frames > 0 {
-            self.rate_stale = false;
-            self.since_last_output = Duration::ZERO;
-        }
         self.rate_pending_active = self.rate_pending_active.saturating_add(active);
-        let enough = self.rate_pending_active >= self.cfg.rate_window_min;
+        // Check the interval before the arriving PCM resets the no-output
+        // clock. Otherwise old confidence survives when a monitor tick is late.
         let no_progress = self.since_last_output >= self.cfg.rate_no_progress_after;
         if no_progress {
             self.rates.clear();
             self.target = self.cfg.initial_frames;
             self.rate_stale = true;
-            // Retain the interval for a later long-running chunk's true rate.
-            return;
+            // Retain the whole interval and its frames for the next window.
+            if produced_frames == 0 {
+                return;
+            }
         }
+        if produced_frames > 0 {
+            self.rate_stale = false;
+            self.since_last_output = Duration::ZERO;
+        }
+        let enough = self.rate_pending_active >= self.cfg.rate_window_min;
         // Publish only at an actual arrival, not on a later monitor tick that
         // happens to extend an earlier small burst beyond the window length.
         if !(enough && produced_frames > 0) {

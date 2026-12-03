@@ -52,7 +52,7 @@ pub struct Voice {
     /// 1 and refused at load when malformed.
     pub draft_tree: Option<PathBuf>,
     /// CPU threads for the default code predictor (#585, `load.subtalker_threads`); none runs it on the load's
-    /// threads, as the talker step and the decoder always do.
+    /// threads, as the talker step and the decoder always do. Defaults to [`DEFAULT_CP_THREADS`].
     pub cp_threads: Option<i32>,
     /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu` and
     /// `litert-gpu` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds with the `litert`
@@ -64,6 +64,13 @@ pub struct Voice {
     /// none packs them in memory on every load, at about 0.9 GB more peak memory on a phone (#583).
     pub codec_litert_cache: Option<PathBuf>,
 }
+
+/// The code predictor's threads when `load.subtalker_threads` is not given (#585). On Android, 1: the predictor's
+/// step is about 190 small nodes, and a barrier per node across a phone's cores of different speeds costs more than
+/// the work. A 1.7B q8_0 render took 2.19 s per second of audio against 2.40 on a Galaxy Tab S9, and the predictor's
+/// frame 57 ms against 67 on a Galaxy Z Fold5, with byte-identical audio. Elsewhere, the load's threads: on a desktop
+/// x86 CPU (i9-12900K) one thread made the predictor 3x slower (127 ms a frame against 41.5).
+pub const DEFAULT_CP_THREADS: Option<i32> = if cfg!(target_os = "android") { Some(1) } else { None };
 
 impl Default for Voice {
     fn default() -> Self {
@@ -77,7 +84,7 @@ impl Default for Voice {
             speculate: 1,
             draft_offsets: None,
             draft_tree: None,
-            cp_threads: None,
+            cp_threads: DEFAULT_CP_THREADS,
             codec_runtime: "ggml".into(),
             codec_litert: None,
             codec_litert_cache: None,

@@ -3142,6 +3142,41 @@ fn the_published_table_and_schema_list_only_the_default_scheduler() {
     assert!(ggtts_core::variants::scheduler(PLANTED_SCHEDULER).is_some());
 }
 
+/// #759: the codec runtimes are one list. The table's choice, the committed schema's enum, the Qwen3-TTS capabilities,
+/// the options reference and the CLI's usage line all name the same values, `litert-gpu-fp16` among them, and the
+/// default stays unset (ggml).
+#[test]
+fn every_codec_runtime_is_in_the_table_schema_docs_and_capabilities() {
+    use ggtts_core::options::CODEC_RUNTIMES;
+    assert!(CODEC_RUNTIMES.contains(&"litert-gpu-fp16"));
+    let d = ggtts_core::options::descriptor("load.codec_runtime").unwrap();
+    assert_eq!(d.kind, Kind::Choice(CODEC_RUNTIMES));
+    assert_eq!(d.default, "null", "load.codec_runtime is unset (ggml) by default");
+    let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
+    assert_eq!(
+        committed["properties"]["load"]["properties"]["codec_runtime"]["enum"],
+        serde_json::json!(CODEC_RUNTIMES)
+    );
+    let caps = ggtts_core::capabilities::Capabilities::of("qwen3-tts").unwrap();
+    assert_eq!(caps.codec_runtimes, CODEC_RUNTIMES);
+    let docs = read("docs/options.md");
+    let row = docs
+        .lines()
+        .find(|l| l.starts_with("| `load.codec_runtime` |"))
+        .expect("docs/options.md has a load.codec_runtime row");
+    for runtime in CODEC_RUNTIMES {
+        assert!(
+            row.contains(&format!("`{runtime}`")),
+            "docs/options.md does not name {runtime}"
+        );
+    }
+    let usage = format!("[--codec-runtime {} ", CODEC_RUNTIMES.join("|"));
+    assert!(
+        read("crates/ggtts-cli/src/bin/ggtts-render.rs").contains(&usage),
+        "ggtts-render's usage does not list {usage:?}"
+    );
+}
+
 // ── plants: each check shown red ───────────────────────────────────────────────────────────────────────────────────
 
 /// AC2: an option the front ends do not list fails, naming it.

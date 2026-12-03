@@ -44,7 +44,7 @@ pub struct Capabilities {
     /// The `render.stream_unit` values it runs ([`crate::variants::stream_units_for`]): every engine runs `chunk`.
     pub stream_units: Vec<&'static str>,
     /// The `load.codec_runtime` values it runs ([`crate::options::CODEC_RUNTIMES`]): every engine's own decoder,
-    /// `ggml`, and on Qwen3-TTS `litert-cpu` and `litert-gpu` where LiteRT is built ([`compiled_codec_runtimes`](Self::compiled_codec_runtimes)).
+    /// `ggml`, and on Qwen3-TTS `litert-cpu`, `litert-gpu` and `litert-gpu-fp16` where LiteRT is built ([`compiled_codec_runtimes`](Self::compiled_codec_runtimes)).
     pub codec_runtimes: Vec<&'static str>,
 }
 
@@ -58,8 +58,8 @@ impl Capabilities {
         self
     }
 
-    /// Restrict a loaded engine to the codec runtimes compiled into its binary: `litert-cpu` and `litert-gpu` only
-    /// where LiteRT is built. Not a probe that LiteRT's libraries or a GPU are present: a build with it still refuses
+    /// Restrict a loaded engine to the codec runtimes compiled into its binary: the LiteRT runtimes (`litert-cpu`,
+    /// `litert-gpu`, `litert-gpu-fp16`) only where LiteRT is built. Not a probe that LiteRT's libraries or a GPU are present: a build with it still refuses
     /// at load where they are not.
     pub fn compiled_codec_runtimes(mut self, litert_compiled: bool) -> Self {
         if !litert_compiled {
@@ -103,7 +103,7 @@ impl Capabilities {
                 hooks: both,
                 step_events: true,
                 sampler: true,
-                codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu"],
+                codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
                 ..Self::none(name)
             }),
             "kitten-tts-2" => Some(Self {

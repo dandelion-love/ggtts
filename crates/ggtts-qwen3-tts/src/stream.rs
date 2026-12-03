@@ -56,6 +56,14 @@ use crate::codec::{Carry, CodecDecoder, Decoder};
 
 /// Frames from the decode end that are held back by default: exact on every fixture measured (31 was too, 16 was
 /// not), with a margin above the measured threshold.
+///
+/// The exactness depends on the ggml build's SIMD width, not only on the codec. ggml's f32/f16 dot product takes its
+/// vector loop in steps of `GGML_F32_STEP` elements and adds the remainder in a scalar tail, and the attention's
+/// value product runs that dot over the frame axis. So the last `GGML_F32_STEP - 1` frames of a prefix decode can be
+/// summed in another order than in the longer batch decode. A hold covers that tail only when it is at least the
+/// step: 32 elements on AVX/AVX2 (and SSE), 16 on NEON, but 64 on an AVX-512 build. So the exact claim (contract C8)
+/// holds for builds without AVX-512, which includes `GGML_PORTABLE` builds (ggml's `GGML_NATIVE=OFF` enables AVX2 and
+/// leaves AVX-512 off); a native build on an AVX-512 CPU differed by up to about 2,000 LSB at 16 bits on a hosted runner (#654).
 pub const DEFAULT_HOLD: usize = 32;
 /// Frames between decodes by default: about a second at 12.5 frames per second.
 pub const DEFAULT_EVERY: usize = 12;

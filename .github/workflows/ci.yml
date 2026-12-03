@@ -470,10 +470,16 @@ jobs:
     if: needs.specialized-selection.outputs.tiny == 'true'
     name: tiny-model-batch (batch and streamed decode parity)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The every=1 and every=4 prefix controls re-decode the whole prefix per frame: about 55 minutes on a hosted
+    # runner, too close to 60.
+    timeout-minutes: 90
     env:
       GGTTS_TINY_CACHE: ${{ github.workspace }}/ggtts-tiny-cache
       GGTTS_DEVICE: cpu
+      # #654: the stream is the batch decode bit for bit only on a ggml build without AVX-512 (ggml's dot product
+      # steps 64 elements there, wider than the 32-frame hold). GGML_PORTABLE builds ggml with GGML_NATIVE off, which
+      # enables AVX2 and leaves AVX-512 off, so the check no longer depends on which runner CPU the job draws.
+      GGML_PORTABLE: "1"
       # The tiny model never stops, so every request runs to its cap: 120 frames (10 s) keeps the gate's cases, written
       # for 1200 on the full model, to minutes on a hosted runner. Only those cases read it; the gate leaves it unset.
       GGTTS_NO_CHANGE_MAX_FRAMES: "120"
@@ -507,6 +513,12 @@ jobs:
             echo "GGTTS_TALKER=$GGTTS_TINY_TALKER"
             echo "GGTTS_CODEC=$GGTTS_CODEC"
           } >> "$GITHUB_ENV"
+      - name: The runner CPU and the ISA ggml is built for (#654)
+        run: |
+          set -eu
+          grep -m1 'model name' /proc/cpuinfo
+          echo "runner has: $(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx2|fma|f16c|avx512f)$' | sort | tr '\n' ' ')"
+          echo "ggml build: GGML_PORTABLE=$GGML_PORTABLE (GGML_NATIVE off: AVX2, FMA, F16C on; AVX-512 off)"
       - name: batch and streamed decode parity
         run: |
           set -euo pipefail

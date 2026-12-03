@@ -11,6 +11,15 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v0.1.0 (2026-12-03)
+
+The first stable release includes the changes through [v0.1.0-rc.18](https://github.com/dandelion-love/ggtts/releases/tag/v0.1.0-rc.18) and the earlier release notes.
+
+- The Flutter reader retains completed drafts, imports EPUB, can reuse a prepared model, and offers opt-in frame streaming for all planned Qwen3-TTS chunks. Frame output is provisional and is not redrawn or edge-trimmed.
+- Optional adaptive reader buffering uses generation-rate observations and planned sentence boundaries when available. Its software gate can trade startup or refill latency for reserve; it does not guarantee uninterrupted or audible playback.
+- Android offers the LiteRT CPU codec decoder as an explicit option; ggml remains the default. LiteRT codec decoding does not support the carried decoder used by frame streaming. The LiteRT GPU runtime is refused in this release.
+- C boundary streaming can report committed planned sentence and paragraph boundaries with text offsets alongside PCM. Qwen's optional code-predictor thread setting leaves the default unchanged.
+
 ## v0.1.0-rc.18 (2026-12-03)
 
 ### Added

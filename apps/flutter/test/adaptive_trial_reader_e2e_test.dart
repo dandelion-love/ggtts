@@ -814,6 +814,456 @@ void main() {
   }, skip: !enabled);
 
   test(
+    'empty PCM is accepted without activating output before real samples',
+    () async {
+      final lib = openGgtts();
+      lib.lookupFunction<_ModeC, _ModeD>('fake_mode')(1);
+      final outputSuccess = lib.lookupFunction<_ModeC, _ModeD>(
+        'fake_output_success',
+      );
+      outputSuccess(1);
+      final emptyFirst = lib.lookupFunction<_ModeC, _ModeD>('fake_empty_first');
+      final stage = lib.lookupFunction<_CountC, _CountD>('fake_stage');
+      emptyFirst(2);
+      final audio = PlaybackSession.reserve()!;
+      final cancel = CancellationApi(lib);
+      final token = cancel.create();
+      final api = AdaptiveTrialApi(lib);
+      final clock = api.clockNew();
+      final dir = await Directory.systemTemp.createTemp('ggtts-empty-first-');
+      final port = ReceivePort();
+      final exit = ReceivePort();
+      final messages = <Map>[];
+      final exited = exit.first;
+      final sub = port.listen((dynamic value) {
+        if (value is Map) messages.add(value);
+      });
+      Isolate? worker;
+      try {
+        worker = await Isolate.spawn(renderWorker, {
+          'port': port.sendPort,
+          'audio': audio.id,
+          'token': token,
+          'cancellable': true,
+          'adaptiveTrial': true,
+          'adaptiveClock': clock,
+          'adaptiveWaitMs': 3000,
+          'adaptiveConfig': const {
+            'rate': 24000,
+            'capacity': 480000,
+            'min': 24000,
+            'initial': 48000,
+            'horizon': 120000,
+            'hysteresis': 6000,
+            'waitMs': 3000,
+            'stallMs': 30000,
+            'rateWindowMs': 2000,
+            'rateStaleMs': 6000,
+          },
+          'adaptiveReadId': 1,
+          'boundaryEvents': true,
+          'requireBoundaries': true,
+          'load': <String, Object?>{},
+          'render': {
+            'output': {'stream': 'raw'},
+          },
+          'options': <String, Object?>{},
+          'text': 'Test.',
+          'library': dir.path,
+        }, onExit: exit.sendPort);
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (stage() != 42 && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(stage(), 42, reason: '$messages');
+        while (!messages.any((m) => m.containsKey('boundaryPcmProvisional')) &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(
+          messages.any((m) => m.containsKey('boundaryPcmProvisional')),
+          isTrue,
+        );
+        while (!messages.any(
+              (m) => m['boundary'] is Map && (m['boundary'] as Map)['end'] == 0,
+            ) &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(
+          messages.any(
+            (m) => m['boundary'] is Map && (m['boundary'] as Map)['end'] == 0,
+          ),
+          isTrue,
+        );
+        expect(messages.any((m) => m.containsKey('adaptiveId')), isFalse);
+        expect(messages.any((m) => m['audioReady'] == true), isFalse);
+        api.clockPause(clock, true);
+        api.clockPause(clock, false);
+        emptyFirst(0);
+        await exited.timeout(const Duration(seconds: 30));
+        worker = null;
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          messages.any((m) => m['done'] == true),
+          isTrue,
+          reason: '$messages',
+        );
+        expect(
+          messages.any((m) => m['audioHandedOff'] == true),
+          isTrue,
+          reason: '$messages',
+        );
+      } finally {
+        emptyFirst(0);
+        outputSuccess(0);
+        if (worker != null) {
+          cancel.signal(token);
+          audio.stop();
+          await exited.timeout(const Duration(seconds: 10));
+        }
+        api.clockFree(clock);
+        cancel.free(token);
+        await sub.cancel();
+        port.close();
+        exit.close();
+        await dir.delete(recursive: true);
+      }
+    },
+    skip: !enabled,
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  test(
+    'Stop after an empty PCM prevents activation and removes partial output',
+    () async {
+      final lib = openGgtts();
+      lib.lookupFunction<_ModeC, _ModeD>('fake_mode')(1);
+      final outputSuccess = lib.lookupFunction<_ModeC, _ModeD>(
+        'fake_output_success',
+      );
+      outputSuccess(1);
+      final emptyFirst = lib.lookupFunction<_ModeC, _ModeD>('fake_empty_first');
+      final stage = lib.lookupFunction<_CountC, _CountD>('fake_stage');
+      emptyFirst(2);
+      final audio = PlaybackSession.reserve()!;
+      final cancel = CancellationApi(lib);
+      final token = cancel.create();
+      final api = AdaptiveTrialApi(lib);
+      final clock = api.clockNew();
+      final dir = await Directory.systemTemp.createTemp('ggtts-empty-first-');
+      final port = ReceivePort();
+      final exit = ReceivePort();
+      final messages = <Map>[];
+      final exited = exit.first;
+      final sub = port.listen((dynamic value) {
+        if (value is Map) messages.add(value);
+      });
+      Isolate? worker;
+      try {
+        worker = await Isolate.spawn(renderWorker, {
+          'port': port.sendPort,
+          'audio': audio.id,
+          'token': token,
+          'cancellable': true,
+          'adaptiveTrial': true,
+          'adaptiveClock': clock,
+          'adaptiveWaitMs': 3000,
+          'adaptiveConfig': const {
+            'rate': 24000,
+            'capacity': 480000,
+            'min': 24000,
+            'initial': 48000,
+            'horizon': 120000,
+            'hysteresis': 6000,
+            'waitMs': 3000,
+            'stallMs': 30000,
+            'rateWindowMs': 2000,
+            'rateStaleMs': 6000,
+          },
+          'adaptiveReadId': 1,
+          'boundaryEvents': true,
+          'requireBoundaries': true,
+          'load': <String, Object?>{},
+          'render': {
+            'output': {'stream': 'raw'},
+          },
+          'options': <String, Object?>{},
+          'text': 'Test.',
+          'library': dir.path,
+        }, onExit: exit.sendPort);
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (stage() != 42 && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(stage(), 42, reason: '$messages');
+        while (!messages.any((m) => m.containsKey('boundaryPcmProvisional')) &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(
+          messages.any((m) => m.containsKey('boundaryPcmProvisional')),
+          isTrue,
+        );
+        while (!messages.any(
+              (m) => m['boundary'] is Map && (m['boundary'] as Map)['end'] == 0,
+            ) &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(
+          messages.any(
+            (m) => m['boundary'] is Map && (m['boundary'] as Map)['end'] == 0,
+          ),
+          isTrue,
+        );
+        expect(messages.any((m) => m.containsKey('adaptiveId')), isFalse);
+        expect(messages.any((m) => m['audioReady'] == true), isFalse);
+        api.clockStop(clock);
+        audio.stop();
+        cancel.signal(token);
+        emptyFirst(0);
+        await exited.timeout(const Duration(seconds: 10));
+        worker = null;
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          messages.any((m) => m['stopped'] == true),
+          isTrue,
+          reason: '$messages',
+        );
+        expect(messages.any((m) => m.containsKey('adaptiveId')), isFalse);
+        expect(await dir.list().toList(), isEmpty);
+      } finally {
+        emptyFirst(0);
+        outputSuccess(0);
+        if (worker != null) {
+          cancel.signal(token);
+          audio.stop();
+          await exited.timeout(const Duration(seconds: 10));
+        }
+        api.clockFree(clock);
+        cancel.free(token);
+        await sub.cancel();
+        port.close();
+        exit.close();
+        await dir.delete(recursive: true);
+      }
+    },
+    skip: !enabled,
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  test(
+    'empty-only read fails cleanly without activating output',
+    () async {
+      final lib = openGgtts();
+      lib.lookupFunction<_ModeC, _ModeD>('fake_mode')(1);
+      final outputSuccess = lib.lookupFunction<_ModeC, _ModeD>(
+        'fake_output_success',
+      );
+      outputSuccess(1);
+      final emptyFirst = lib.lookupFunction<_ModeC, _ModeD>('fake_empty_first');
+      final stage = lib.lookupFunction<_CountC, _CountD>('fake_stage');
+      emptyFirst(3);
+      final audio = PlaybackSession.reserve()!;
+      final cancel = CancellationApi(lib);
+      final token = cancel.create();
+      final api = AdaptiveTrialApi(lib);
+      final clock = api.clockNew();
+      final dir = await Directory.systemTemp.createTemp('ggtts-empty-first-');
+      final port = ReceivePort();
+      final exit = ReceivePort();
+      final messages = <Map>[];
+      final exited = exit.first;
+      final sub = port.listen((dynamic value) {
+        if (value is Map) messages.add(value);
+      });
+      Isolate? worker;
+      try {
+        worker = await Isolate.spawn(renderWorker, {
+          'port': port.sendPort,
+          'audio': audio.id,
+          'token': token,
+          'cancellable': true,
+          'adaptiveTrial': true,
+          'adaptiveClock': clock,
+          'adaptiveWaitMs': 3000,
+          'adaptiveConfig': const {
+            'rate': 24000,
+            'capacity': 480000,
+            'min': 24000,
+            'initial': 48000,
+            'horizon': 120000,
+            'hysteresis': 6000,
+            'waitMs': 3000,
+            'stallMs': 30000,
+            'rateWindowMs': 2000,
+            'rateStaleMs': 6000,
+          },
+          'adaptiveReadId': 1,
+          'boundaryEvents': true,
+          'requireBoundaries': true,
+          'load': <String, Object?>{},
+          'render': {
+            'output': {'stream': 'raw'},
+          },
+          'options': <String, Object?>{},
+          'text': 'Test.',
+          'library': dir.path,
+        }, onExit: exit.sendPort);
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (stage() != 42 && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(stage(), 42, reason: '$messages');
+        while (!messages.any((m) => m.containsKey('boundaryPcmProvisional')) &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(
+          messages.any((m) => m.containsKey('boundaryPcmProvisional')),
+          isTrue,
+        );
+        expect(messages.any((m) => m.containsKey('adaptiveId')), isFalse);
+        expect(messages.any((m) => m['audioReady'] == true), isFalse);
+        emptyFirst(0);
+        await exited.timeout(const Duration(seconds: 10));
+        worker = null;
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          messages.any((m) => m['error'] != null),
+          isTrue,
+          reason: '$messages',
+        );
+        expect(messages.any((m) => m['done'] == true), isFalse);
+        expect(messages.any((m) => m.containsKey('adaptiveId')), isFalse);
+        expect(await dir.list().toList(), isEmpty);
+      } finally {
+        emptyFirst(0);
+        outputSuccess(0);
+        if (worker != null) {
+          cancel.signal(token);
+          audio.stop();
+          await exited.timeout(const Duration(seconds: 10));
+        }
+        api.clockFree(clock);
+        cancel.free(token);
+        await sub.cancel();
+        port.close();
+        exit.close();
+        await dir.delete(recursive: true);
+      }
+    },
+    skip: !enabled,
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  test(
+    'empty PCM followed by a rate change fails without activating output',
+    () async {
+      final lib = openGgtts();
+      lib.lookupFunction<_ModeC, _ModeD>('fake_mode')(1);
+      final outputSuccess = lib.lookupFunction<_ModeC, _ModeD>(
+        'fake_output_success',
+      );
+      outputSuccess(1);
+      final emptyFirst = lib.lookupFunction<_ModeC, _ModeD>('fake_empty_first');
+      final stage = lib.lookupFunction<_CountC, _CountD>('fake_stage');
+      emptyFirst(4);
+      final audio = PlaybackSession.reserve()!;
+      final cancel = CancellationApi(lib);
+      final token = cancel.create();
+      final api = AdaptiveTrialApi(lib);
+      final clock = api.clockNew();
+      final dir = await Directory.systemTemp.createTemp('ggtts-empty-first-');
+      final port = ReceivePort();
+      final exit = ReceivePort();
+      final messages = <Map>[];
+      final exited = exit.first;
+      final sub = port.listen((dynamic value) {
+        if (value is Map) messages.add(value);
+      });
+      Isolate? worker;
+      try {
+        worker = await Isolate.spawn(renderWorker, {
+          'port': port.sendPort,
+          'audio': audio.id,
+          'token': token,
+          'cancellable': true,
+          'adaptiveTrial': true,
+          'adaptiveClock': clock,
+          'adaptiveWaitMs': 3000,
+          'adaptiveConfig': const {
+            'rate': 24000,
+            'capacity': 480000,
+            'min': 24000,
+            'initial': 48000,
+            'horizon': 120000,
+            'hysteresis': 6000,
+            'waitMs': 3000,
+            'stallMs': 30000,
+            'rateWindowMs': 2000,
+            'rateStaleMs': 6000,
+          },
+          'adaptiveReadId': 1,
+          'boundaryEvents': true,
+          'requireBoundaries': true,
+          'load': <String, Object?>{},
+          'render': {
+            'output': {'stream': 'raw'},
+          },
+          'options': <String, Object?>{},
+          'text': 'Test.',
+          'library': dir.path,
+        }, onExit: exit.sendPort);
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (stage() != 42 && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(stage(), 42, reason: '$messages');
+        while (!messages.any((m) => m.containsKey('boundaryPcmProvisional')) &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(
+          messages.any((m) => m.containsKey('boundaryPcmProvisional')),
+          isTrue,
+        );
+        expect(messages.any((m) => m.containsKey('adaptiveId')), isFalse);
+        expect(messages.any((m) => m['audioReady'] == true), isFalse);
+        emptyFirst(0);
+        await exited.timeout(const Duration(seconds: 10));
+        worker = null;
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          messages.any((m) => m['error'] != null),
+          isTrue,
+          reason: '$messages',
+        );
+        expect(messages.any((m) => m['done'] == true), isFalse);
+        expect(messages.any((m) => m.containsKey('adaptiveId')), isFalse);
+        expect(await dir.list().toList(), isEmpty);
+      } finally {
+        emptyFirst(0);
+        outputSuccess(0);
+        if (worker != null) {
+          cancel.signal(token);
+          audio.stop();
+          await exited.timeout(const Duration(seconds: 10));
+        }
+        api.clockFree(clock);
+        cancel.free(token);
+        await sub.cancel();
+        port.close();
+        exit.close();
+        await dir.delete(recursive: true);
+      }
+    },
+    skip: !enabled,
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  test(
     'real reader sends sentence PCM through adaptive producer, consumer and monitor',
     () async {
       final lib = openGgtts();

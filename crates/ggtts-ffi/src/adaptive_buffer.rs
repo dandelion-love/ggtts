@@ -898,6 +898,46 @@ mod tests {
         assert_eq!(ggtts_adaptive_free(id), 0);
     }
     #[test]
+    fn empty_events_preserve_unbound_time_until_first_nonempty_record() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        let entry = get(id).unwrap();
+        let t = std::time::Instant::now();
+        let mut c = ClockState {
+            since: Some(t),
+            unbound_active: Duration::ZERO,
+            pending_frames: 0,
+            first_recorded: false,
+            first_frozen: false,
+            epoch: 0,
+            started_epoch: 0,
+            paused: false,
+            stopped: false,
+            buffer: None,
+        };
+        // An empty PCM event and an empty boundary end separate generation
+        // intervals without binding or consuming the first sample.
+        assert!(!c.tick_at(t + Duration::from_millis(10), 0, true).unwrap());
+        c.since = Some(t + Duration::from_millis(20));
+        c.first_frozen = false;
+        assert!(!c.tick_at(t + Duration::from_millis(30), 0, true).unwrap());
+        c.since = Some(t + Duration::from_millis(40));
+        c.first_frozen = false;
+        assert!(!c.tick_at(t + Duration::from_millis(50), 0, true).unwrap());
+        assert_eq!(c.unbound_active, Duration::from_millis(30));
+        c.buffer = Some(entry.clone());
+        assert!(c.record_first(720).unwrap());
+        assert!(c.record_first(720).is_err());
+        for n in 0..2 {
+            c.since = Some(t + Duration::from_secs(1 + n));
+            assert!(c
+                .tick_at(t + Duration::from_secs(1 + n) + Duration::from_millis(10), 240, true)
+                .unwrap());
+        }
+        assert_eq!(entry.buffer.metrics().unwrap().rate, Some(1.0));
+        assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+    #[test]
     fn first_record_discards_prebind_pause_and_rejects_stop() {
         let mut id = 0;
         assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);

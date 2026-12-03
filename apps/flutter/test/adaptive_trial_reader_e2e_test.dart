@@ -168,6 +168,41 @@ void _blockedHandoffRenderer(Map<String, Object?> args) async {
 void main() {
   final enabled =
       Platform.isLinux && Platform.environment['GGTTS_ADAPTIVE_E2E'] == '1';
+  test('ABI 11 missing first-clock symbol fails closed', () {
+    expect(() => AdaptiveTrialApi(openGgtts()), throwsUnsupportedError);
+  }, skip: !enabled || Platform.environment['GGTTS_MISSING_ABI11'] != '1');
+  test('native clock capability follows the loaded ABI', () async {
+    final api = AdaptiveTrialApi(openGgtts());
+    final abi11 = Platform.environment['GGTTS_EXPECT_ABI11'] == '1';
+    expect(api.hasFirstClockRecord, abi11);
+    if (!abi11) return;
+    final clock = api.clockNew();
+    final id = api.create(
+      rate: 24000,
+      cap: 24000,
+      min: 100,
+      initial: 1000,
+      horizon: 2400,
+      hysteresis: 100,
+      waitMs: 1000,
+      stallMs: 30000,
+      rateWindowMs: 10,
+      rateStaleMs: 1000,
+    );
+    try {
+      api.clockStart(clock);
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      expect(api.clockTick(clock, 0, end: true), isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      api.clockBind(clock, id);
+      api.clockRecordFirst(clock, 240);
+      expect(() => api.clockRecordFirst(clock, 240), throwsStateError);
+    } finally {
+      api.clockStop(clock);
+      api.clockFree(clock);
+      api.free(id);
+    }
+  }, skip: !enabled);
   test(
     'first handoff reaches UI while native producer blocks renderer',
     () async {

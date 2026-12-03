@@ -59,6 +59,10 @@ void main() {
       };
       await tester.pumpWidget(MaterialApp(home: SettingsPage(store: store)));
       await tester.pumpAndSettle();
+      expect(
+        find.textContaining('gate may wait while earlier audio remains'),
+        findsOneWidget,
+      );
       final field = find.byKey(const Key('adaptive_buffer_ms'));
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
       await tester.ensureVisible(field);

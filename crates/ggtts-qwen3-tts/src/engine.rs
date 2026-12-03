@@ -51,11 +51,11 @@ pub struct Voice {
     /// A tree of drafted codebooks per verify pass (#724, `load.subtalker_draft_tree`), read when `speculate` is above
     /// 1 and refused at load when malformed.
     pub draft_tree: Option<PathBuf>,
-    /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu` is
-    /// [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds with the `litert`
+    /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu` and
+    /// `litert-gpu` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds with the `litert`
     /// feature.
     pub codec_runtime: String,
-    /// The codec decoder exported to LiteRT (`load.codec_litert`), for `codec_runtime` litert-cpu.
+    /// The codec decoder exported to LiteRT (`load.codec_litert`), for `codec_runtime` litert-cpu or litert-gpu.
     pub codec_litert: Option<PathBuf>,
     /// Where LiteRT keeps the decoder's packed weights between loads (`<cache root>/litert`, from `load.cache_dir`);
     /// none packs them in memory on every load, at about 0.9 GB more peak memory on a phone (#583).
@@ -196,6 +196,7 @@ impl Qwen3Tts {
                 backend: match (voice.device.is_cuda(), voice.codec_runtime.as_str()) {
                     (true, _) => "ggml-cuda",
                     (false, "litert-cpu") => "ggml-cpu+litert-cpu",
+                    (false, "litert-gpu") => "ggml-cpu+litert-gpu",
                     (false, _) => "ggml-cpu",
                 }
                 .into(),
@@ -222,50 +223,58 @@ impl Qwen3Tts {
     }
 }
 
-/// The codec decoder `voice.codec_runtime` names (#583): ggml's, or LiteRT's on the CPU over `voice.codec_litert`
-/// with the codec GGUF's configuration. A runtime this build lacks is an error naming the option, never a fallback.
+/// The codec decoder `voice.codec_runtime` names (#583, #758): ggml's, or LiteRT's on the CPU or the GPU over
+/// `voice.codec_litert` with the codec GGUF's configuration. A runtime this build lacks is an error naming the
+/// option, never a fallback.
 fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn CodecDecoder>, EngineError> {
     match voice.codec_runtime.as_str() {
         "ggml" => Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?)),
-        "litert-cpu" => {
+        runtime @ ("litert-cpu" | "litert-gpu") => {
             if voice.device.is_cuda() {
-                return Err(EngineError(
-                    "load.codec_runtime litert-cpu: the talker runs on cuda; LiteRT's decoder is for --device cpu"
-                        .into(),
-                ));
+                return Err(EngineError(format!(
+                    "load.codec_runtime {runtime}: the talker runs on cuda; LiteRT's decoder is for --device cpu"
+                )));
             }
             let Some(tflite) = &voice.codec_litert else {
-                return Err(EngineError(
-                    "load.codec_runtime litert-cpu needs load.codec_litert, the codec decoder exported to LiteRT"
-                        .into(),
-                ));
+                return Err(EngineError(format!(
+                    "load.codec_runtime {runtime} needs load.codec_litert, the codec decoder exported to LiteRT"
+                )));
             };
-            litert_decoder(codec, tflite, threads, voice.codec_litert_cache.as_deref())
+            litert_decoder(runtime, codec, tflite, threads, voice.codec_litert_cache.as_deref())
         }
         other => Err(EngineError(format!(
-            "load.codec_runtime {other}: not a codec runtime this engine runs (ggml, litert-cpu)"
+            "load.codec_runtime {other}: not a codec runtime this engine runs (ggml, litert-cpu, litert-gpu)"
         ))),
     }
 }
 
 #[cfg(all(feature = "litert", unix))]
 fn litert_decoder(
+    runtime: &str,
     codec: &Path,
     tflite: &Path,
     threads: i32,
     cache: Option<&Path>,
 ) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    let accel = crate::litert::Accel::of_runtime(runtime)
+        .ok_or_else(|| EngineError(format!("load.codec_runtime {runtime}: not a LiteRT runtime")))?;
     let config = crate::codec::Config::of_file(codec)?;
     Ok(Box::new(crate::litert::LiteRtDecoder::load(
-        tflite, config, threads, cache,
+        tflite, config, accel, threads, cache,
     )?))
 }
 
 #[cfg(not(all(feature = "litert", unix)))]
-fn litert_decoder(_: &Path, _: &Path, _: i32, _: Option<&Path>) -> Result<Box<dyn CodecDecoder>, EngineError> {
-    Err(EngineError(
-        "load.codec_runtime litert-cpu: this build of ggtts has no LiteRT (built without the litert feature)".into(),
-    ))
+fn litert_decoder(
+    runtime: &str,
+    _: &Path,
+    _: &Path,
+    _: i32,
+    _: Option<&Path>,
+) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    Err(EngineError(format!(
+        "load.codec_runtime {runtime}: this build of ggtts has no LiteRT (built without the litert feature)"
+    )))
 }
 
 /// What a Qwen3-TTS engine on `talker` supports: everything the family does, except a style instruction on a

@@ -45,9 +45,11 @@ api=${ANDROID_API:-24}
 # The one feature string: the cargo build uses it, and BUILDINFO's features are read from it (see `features_json`).
 features=ggtts-cli/ggml,ggtts-cli/litert,ggtts-ggml-sys/bindgen
 # The Android library: the C-ABI with its JNI entry points, over ggml. `litert` adds the codec decoder on LiteRT
-# (#583, load.codec_runtime litert-cpu); it opens libLiteRt.so at load with dlopen, so it links nothing new.
+# (#583, #758, load.codec_runtime litert-cpu and litert-gpu); it opens libLiteRt.so at load with dlopen, so it links
+# nothing new, and LiteRT opens its GPU accelerator libLiteRtClGlAccelerator.so from beside it.
 ffi_features=ggtts-ffi/ggml,ggtts-ffi/jni,ggtts-ffi/litert,ggtts-ggml-sys/bindgen
-# LiteRT's runtime library, shipped beside libggtts_ffi.so when `litert` is built (scripts/litert_runtime.sh pins it).
+# LiteRT's runtime and GPU accelerator libraries, shipped beside libggtts_ffi.so when `litert` is built
+# (scripts/litert_runtime.sh pins them).
 litert_built() { case ",$ffi_features," in *,ggtts-ffi/litert,*) return 0 ;; *) return 1 ;; esac; }
 # Gradle for android/, pinned by version and by the sha256 Gradle publishes for that distribution.
 gradle_version=8.11.1
@@ -304,8 +306,9 @@ print(" ".join(i.filename for i in z.infolist() if not i.is_dir() and z.open(i).
     # baseline, dot-product and int8-matrix variants: the library does not load without the first two, and a phone
     # falls back to slower code without the others.
     local ggml_needed="" litert_needed=""
-    # A build with `litert` must pack LiteRT's runtime, or load.codec_runtime litert-cpu fails on the phone.
-    if litert_built; then litert_needed=lib/arm64-v8a/libLiteRt.so; fi
+    # A build with `litert` must pack LiteRT's runtime and its GPU accelerator, or load.codec_runtime litert-cpu or
+    # litert-gpu fails on the phone.
+    if litert_built; then litert_needed="lib/arm64-v8a/libLiteRt.so lib/arm64-v8a/libLiteRtClGlAccelerator.so"; fi
     if grep -q '^lib/arm64-v8a/libggml.*\.so$' <<<"$entries"; then
         ggml_needed="libggml.so libggml-base.so libggml-cpu-android_armv8.0_1.so libggml-cpu-android_armv8.2_1.so
                      libggml-cpu-android_armv8.6_1.so"
@@ -478,7 +481,9 @@ app() { # OUT_DIR
     ship_ggml "$tdir" "$jni/arm64-v8a" > /dev/null
     ship_libs "$lib" "$jni/arm64-v8a" > /dev/null
     if litert_built; then
-        cp "$(bash "$root/scripts/litert_runtime.sh" dir)/arm64-v8a/libLiteRt.so" "$jni/arm64-v8a/"
+        local lr
+        lr=$(bash "$root/scripts/litert_runtime.sh" dir)
+        cp "$lr/arm64-v8a/libLiteRt.so" "$lr/arm64-v8a/libLiteRtClGlAccelerator.so" "$jni/arm64-v8a/"
     fi
     check_align "$jni"/arm64-v8a/*.so
     local meta="$tdir/android-meta"
@@ -523,6 +528,11 @@ app() { # OUT_DIR
     if litert_built; then
         plant_zip drop "$out/ggtts-demo-debug.apk" "$p/no-litert.apk" lib/arm64-v8a/libLiteRt.so
         if check_apk "$p/no-litert.apk" 2>/dev/null; then say "planted: an APK without libLiteRt.so passed"; return 1; fi
+        plant_zip drop "$out/ggtts-demo-debug.apk" "$p/no-litert-gpu.apk" lib/arm64-v8a/libLiteRtClGlAccelerator.so
+        if check_apk "$p/no-litert-gpu.apk" 2>/dev/null; then
+            say "planted: an APK without libLiteRtClGlAccelerator.so passed"
+            return 1
+        fi
     fi
     plant_zip add "$out/ggtts-demo-debug.apk" "$p/with-model.apk" assets/model.gguf
     if check_apk "$p/with-model.apk" 2>/dev/null; then say "planted: an APK carrying a .gguf passed"; return 1; fi
@@ -566,7 +576,7 @@ app() { # OUT_DIR
     say "planted: an AAR without the library, an AAR without its notices, an APK with a .gguf, an APK with GGUF bytes" \
         "under another name, a manifest asking for INTERNET and a 4 KB-aligned library are all refused (a comment" \
         "naming INTERNET is not)"
-    if litert_built; then say "planted: an APK without libLiteRt.so is refused"; fi
+    if litert_built; then say "planted: an APK without libLiteRt.so, and one without libLiteRtClGlAccelerator.so, are refused"; fi
     say "built $out/ggtts.aar and $out/ggtts-demo-debug.apk"
 }
 

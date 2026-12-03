@@ -1,4 +1,4 @@
-//! The codec decoder on Google's LiteRT runtime (#583): `load.codec_runtime = "litert-cpu"`.
+//! The codec decoder on Google's LiteRT runtime (#583, #758): `load.codec_runtime = "litert-cpu"` or `"litert-gpu"`.
 //!
 //! The decoder is the codec's LiteRT export (`scripts/litert/codec_export_shared.py`): one `.tflite` file whose
 //! signatures `t<N>` each take codes `[1, 16, N]` int32 and give samples `[1, 1, N * 1920]` float32. A chunk of `F`
@@ -19,7 +19,19 @@
 //! `litert/`), the same options name a weight cache file (`weight_cache_file_path`): XNNPACK packs each weight once,
 //! writes it there on the first load and maps it on later ones ([`cache_file`]).
 //!
-//! The GPU accelerator is not offered: on the phones measured its decode of this codec is wrong (#747).
+//! On the GPU ([`Accel::Gpu`], #758) the decoder runs at fp32 precision: the GPU options' `precision = 2`
+//! (`litert/c/options/litert_gpu_options.cc`). The accelerators asked for are the GPU and the CPU, in that order, as
+//! LiteRT's own GPU examples ask: the GPU delegate takes about 990 of each window's 1,160 ops, and the CPU runs the
+//! rest (the codebook lookup and the dequantize of the fp16 weights), which the GPU delegate does not support. With
+//! the GPU alone, compiling fails (status 504 on a Galaxy Z Fold5). fp16 precision drifts from ggml's output (correlation 0.974 on a
+//! Galaxy Z Fold5) and is not offered until it is shown to sound right (#759). The GPU accelerator is a second
+//! library, `libLiteRtClGlAccelerator.so` from `com.google.ai.edge.litert:litert-gpu`, which LiteRT opens itself from
+//! the directory named by the environment's runtime library option, set here to the directory `libLiteRt.so` was
+//! opened from. Two refusals keep the GPU from ever decoding silently wrong or silently on the CPU:
+//! * no accelerator with GPU support registered (the library is absent or failed to load): refused, never a run on the CPU alone;
+//! * the decoder file has no `gpufix1` signature: refused. LiteRT 2.4.1's GPU delegate decodes the codec as first
+//!   exported wrong without any error, and `codec_export_shared.py` marks a file exported with the two rewrites that
+//!   fix it (#747, `docs/android/knowledge/research/litert-gpu-codec-fix.md`).
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
@@ -30,14 +42,66 @@ use ggtts_core::engine::{EngineError, Pcm};
 use crate::codec::{CodecDecoder, Config};
 use crate::stream::{Context, FrameDecoder, IncrementalDecoder};
 
-/// The option this decoder answers to, in every error it gives.
+/// The option this decoder answers to, in every error it gives (on the GPU, reworded to [`Accel::option`]).
 const OPTION: &str = "load.codec_runtime litert-cpu";
+
+/// The signature a decoder file exported with the GPU fixes carries (`codec_export_shared.py`'s `GPU_FIX_MARKER`).
+pub const GPU_FIX_MARKER: &str = "gpufix1";
+
+/// Where LiteRT runs the decoder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Accel {
+    /// XNNPACK on the CPU, with the thread count and weight cache.
+    Cpu,
+    /// The GPU accelerator, at fp32 precision.
+    Gpu,
+}
+
+impl Accel {
+    /// The `load.codec_runtime` value.
+    pub fn runtime(self) -> &'static str {
+        match self {
+            Accel::Cpu => "litert-cpu",
+            Accel::Gpu => "litert-gpu",
+        }
+    }
+
+    /// The option, as every error names it.
+    pub fn option(self) -> &'static str {
+        match self {
+            Accel::Cpu => OPTION,
+            Accel::Gpu => "load.codec_runtime litert-gpu",
+        }
+    }
+
+    /// The `load.codec_runtime` value's accelerator, or None for a value that is not LiteRT's.
+    pub fn of_runtime(runtime: &str) -> Option<Self> {
+        match runtime {
+            "litert-cpu" => Some(Accel::Cpu),
+            "litert-gpu" => Some(Accel::Gpu),
+            _ => None,
+        }
+    }
+
+    /// An error made under the CPU's option, reworded to name this accelerator's.
+    fn reword(self, e: EngineError) -> EngineError {
+        match self {
+            Accel::Cpu => e,
+            Accel::Gpu => EngineError(e.0.replacen(OPTION, self.option(), 1)),
+        }
+    }
+}
 
 /// The library opened at load.
 pub const LIBRARY: &str = "libLiteRt.so";
 
 const STATUS_OK: c_int = 0;
 const HW_CPU: c_int = 1;
+const HW_GPU: c_int = 2;
+/// `kLiteRtEnvOptionTagRuntimeLibraryDir` (`litert/c/litert_environment_options.h`).
+const ENV_RUNTIME_LIBRARY_DIR: c_int = 22;
+/// `kLiteRtAnyTypeString` (`litert/c/litert_any.h`).
+const ANY_STRING: c_int = 8;
 const LOCK_READ: c_int = 0;
 const LOCK_WRITE: c_int = 1;
 const ELEMENT_FLOAT32: c_int = 1;
@@ -63,10 +127,28 @@ impl RankedTensorType {
     }
 }
 
+/// `LiteRtEnvOption`: a tag, then at offset 8 a `LiteRtAny` (its type, then an 8-byte union at offset 8 within it).
+/// 24 bytes, as the header's own static assertions fix it on 64-bit targets.
+#[repr(C)]
+struct EnvOption {
+    tag: c_int,
+    any: Any,
+}
+
+/// `LiteRtAny` holding a string.
+#[repr(C)]
+struct Any {
+    any_type: c_int,
+    value: *const c_char,
+}
+
 /// The C API entry points, from the opened library.
 struct Api {
     lib: Handle,
-    create_environment: unsafe extern "C" fn(c_int, *const c_void, *mut Handle) -> c_int,
+    create_environment: unsafe extern "C" fn(c_int, *const EnvOption, *mut Handle) -> c_int,
+    num_accelerators: unsafe extern "C" fn(Handle, *mut usize) -> c_int,
+    accelerator: unsafe extern "C" fn(Handle, usize, *mut Handle) -> c_int,
+    accelerator_hardware: unsafe extern "C" fn(Handle, *mut c_int) -> c_int,
     destroy_environment: unsafe extern "C" fn(Handle),
     create_model_from_file: unsafe extern "C" fn(Handle, *const c_char, *mut Handle) -> c_int,
     destroy_model: unsafe extern "C" fn(Handle),
@@ -106,6 +188,28 @@ fn cpu_options(threads: i32, cache: Option<&Path>) -> String {
         text.push_str(&format!("weight_cache_file_path = \"{quoted}\"\n"));
     }
     text
+}
+
+/// The GPU accelerator's options, as LiteRT's own GPU options encode them (TOML): fp32 precision
+/// (`kLiteRtDelegatePrecisionFp32`).
+fn gpu_options() -> String {
+    "precision = 2\n".to_string()
+}
+
+/// The directory the library `handle` was opened from, found by one of its symbols: where LiteRT looks for its GPU
+/// accelerator. None where the platform cannot say.
+fn library_dir(symbol: *const c_void) -> Option<PathBuf> {
+    // SAFETY: dladdr fills `info` for an address inside a loaded object; the name it gives is owned by the loader.
+    unsafe {
+        let mut info: libc::Dl_info = std::mem::zeroed();
+        if libc::dladdr(symbol, &mut info) == 0 || info.dli_fname.is_null() {
+            return None;
+        }
+        let file = PathBuf::from(CStr::from_ptr(info.dli_fname).to_string_lossy().into_owned());
+        file.parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+    }
 }
 
 /// The weight cache file for `tflite` in `dir`: named by the decoder file's name, and keyed by its full path, size and
@@ -201,6 +305,9 @@ impl Api {
         Ok(Self {
             lib,
             create_environment: sym!("LiteRtCreateEnvironment"),
+            num_accelerators: sym!("LiteRtGetNumAccelerators"),
+            accelerator: sym!("LiteRtGetAccelerator"),
+            accelerator_hardware: sym!("LiteRtGetAcceleratorHardwareSupport"),
             destroy_environment: sym!("LiteRtDestroyEnvironment"),
             create_model_from_file: sym!("LiteRtCreateModelFromFile"),
             destroy_model: sym!("LiteRtDestroyModel"),
@@ -245,9 +352,12 @@ struct Window {
     output: Handle,
 }
 
-/// The codec decoder on LiteRT's CPU accelerator ([`CodecDecoder`]).
+/// The codec decoder on LiteRT's CPU or GPU accelerator ([`CodecDecoder`]).
 pub struct LiteRtDecoder {
     config: Config,
+    accel: Accel,
+    /// The runtime library directory given to the environment, kept for as long as the environment lives.
+    library_dir: Option<CString>,
     api: Api,
     env: Handle,
     model: Handle,
@@ -257,11 +367,18 @@ pub struct LiteRtDecoder {
 }
 
 impl LiteRtDecoder {
-    /// Opens LiteRT's runtime, reads the decoder file `tflite` and compiles it for the CPU with `threads` threads.
-    /// `config` is the codec's, from the codec GGUF the ggml decoder would load ([`Config::of_file`]).
-    /// With `cache`, XNNPACK's packed weights are kept in a file there between loads ([`cache_file`]).
-    pub fn load(tflite: &Path, config: Config, threads: i32, cache: Option<&Path>) -> Result<Self, EngineError> {
-        Self::load_from(LIBRARY, tflite, config, threads, cache)
+    /// Opens LiteRT's runtime, reads the decoder file `tflite` and compiles it for `accel`: on the CPU with `threads`
+    /// threads, on the GPU at fp32. `config` is the codec's, from the codec GGUF the ggml decoder would load
+    /// ([`Config::of_file`]). With `cache`, XNNPACK's packed weights are kept in a file there between loads
+    /// ([`cache_file`]); the GPU uses none.
+    pub fn load(
+        tflite: &Path,
+        config: Config,
+        accel: Accel,
+        threads: i32,
+        cache: Option<&Path>,
+    ) -> Result<Self, EngineError> {
+        Self::load_from(LIBRARY, tflite, config, accel, threads, cache)
     }
 
     /// [`load`](Self::load) with the runtime library named: for a check that a missing library is refused.
@@ -269,6 +386,18 @@ impl LiteRtDecoder {
         library: &str,
         tflite: &Path,
         config: Config,
+        accel: Accel,
+        threads: i32,
+        cache: Option<&Path>,
+    ) -> Result<Self, EngineError> {
+        Self::load_inner(library, tflite, config, accel, threads, cache).map_err(|e| accel.reword(e))
+    }
+
+    fn load_inner(
+        library: &str,
+        tflite: &Path,
+        config: Config,
+        accel: Accel,
         threads: i32,
         cache: Option<&Path>,
     ) -> Result<Self, EngineError> {
@@ -281,13 +410,18 @@ impl LiteRtDecoder {
         let api = Api::open(library)?;
         let mut d = Self {
             config,
+            accel,
+            library_dir: None,
             api,
             env: ptr::null_mut(),
             model: ptr::null_mut(),
             compiled: ptr::null_mut(),
             windows: Vec::new(),
         };
-        let cache = cache.and_then(|dir| cache_file(dir, tflite));
+        let cache = match accel {
+            Accel::Cpu => cache.and_then(|dir| cache_file(dir, tflite)),
+            Accel::Gpu => None,
+        };
         d.compile(tflite, threads, cache.as_deref())?;
         Ok(d)
     }
@@ -295,33 +429,79 @@ impl LiteRtDecoder {
     fn compile(&mut self, tflite: &Path, threads: i32, cache: Option<&Path>) -> Result<(), EngineError> {
         let a = &self.api;
         let path = CString::new(tflite.to_string_lossy().as_bytes()).map_err(|_| err("the path has a NUL byte"))?;
+        let gpu = self.accel == Accel::Gpu;
+        // The GPU accelerator library is looked for beside libLiteRt.so.
+        self.library_dir = if gpu {
+            library_dir(a.create_environment as *const c_void)
+                .and_then(|d| CString::new(d.to_string_lossy().as_bytes()).ok())
+        } else {
+            None
+        };
+        let dir = &self.library_dir;
+        let env_options: Vec<EnvOption> = dir
+            .iter()
+            .map(|d| EnvOption {
+                tag: ENV_RUNTIME_LIBRARY_DIR,
+                any: Any {
+                    any_type: ANY_STRING,
+                    value: d.as_ptr(),
+                },
+            })
+            .collect();
         // SAFETY: each call is given handles LiteRT returned and outlives none of them; every handle made here is
-        // stored in `self` and released in Drop, or released here before returning.
+        // stored in `self` and released in Drop, or released here before returning. `env_options` outlives
+        // CreateEnvironment, and the directory string it points to lives as long as the decoder.
         unsafe {
             check(
-                (a.create_environment)(0, ptr::null(), &mut self.env),
+                (a.create_environment)(env_options.len() as c_int, env_options.as_ptr(), &mut self.env),
                 "CreateEnvironment",
             )?;
+            if gpu && !self.has_gpu_accelerator()? {
+                return Err(err(format!(
+                    "LiteRT registered no GPU accelerator: its library libLiteRtClGlAccelerator.so (from \
+                     com.google.ai.edge.litert:litert-gpu) is absent from {} or could not be loaded; nothing decodes \
+                     on the CPU in its place",
+                    dir.as_ref()
+                        .map_or("the library path".to_string(), |d| d.to_string_lossy().into_owned())
+                )));
+            }
             check(
                 (a.create_model_from_file)(self.env, path.as_ptr(), &mut self.model),
                 "CreateModelFromFile",
             )
             .map_err(|e| EngineError(format!("{} ({})", e.0, tflite.display())))?;
+            if gpu && !self.signature_keys()?.iter().any(|k| k == GPU_FIX_MARKER) {
+                return Err(err(format!(
+                    "{} was exported without the rewrites LiteRT's GPU needs to decode it right (no {GPU_FIX_MARKER} \
+                     signature); export it again with scripts/litert/codec_export_shared.py, which applies them by \
+                     default (#747)",
+                    tflite.display()
+                )));
+            }
             let mut options: Handle = ptr::null_mut();
             check((a.create_options)(&mut options), "CreateOptions")?;
             let compiled = (|| {
-                check((a.set_accelerators)(options, HW_CPU), "SetOptionsHardwareAccelerators")?;
-                let text =
-                    CString::new(cpu_options(threads, cache)).map_err(|_| err("the cache path has a NUL byte"))?;
-                let payload = text.into_raw();
-                let mut opaque: Handle = ptr::null_mut();
-                let s =
-                    (a.create_opaque_options)(c"cpu_options".as_ptr(), payload.cast(), Some(free_cstring), &mut opaque);
-                if s != STATUS_OK {
-                    free_cstring(payload.cast());
-                    return Err(err(format!("LiteRT's CreateOpaqueOptions failed with status {s}")));
+                // On the GPU, the CPU runs the ops the GPU delegate cannot (the codebook lookup and the weights'
+                // dequantize, about 170 of 1,160 per window), as LiteRT's own GPU-and-CPU option list asks.
+                let mut opaque_options = vec![(c"cpu_options", cpu_options(threads, cache))];
+                let hw = if gpu {
+                    opaque_options.insert(0, (c"gpu_options", gpu_options()));
+                    HW_GPU | HW_CPU
+                } else {
+                    HW_CPU
+                };
+                check((a.set_accelerators)(options, hw), "SetOptionsHardwareAccelerators")?;
+                for (name, text) in opaque_options {
+                    let text = CString::new(text).map_err(|_| err("the cache path has a NUL byte"))?;
+                    let payload = text.into_raw();
+                    let mut opaque: Handle = ptr::null_mut();
+                    let s = (a.create_opaque_options)(name.as_ptr(), payload.cast(), Some(free_cstring), &mut opaque);
+                    if s != STATUS_OK {
+                        free_cstring(payload.cast());
+                        return Err(err(format!("LiteRT's CreateOpaqueOptions failed with status {s}")));
+                    }
+                    check((a.add_opaque_options)(options, opaque), "AddOpaqueOptions")?;
                 }
-                check((a.add_opaque_options)(options, opaque), "AddOpaqueOptions")?;
                 let mut compiled: Handle = ptr::null_mut();
                 check(
                     (a.create_compiled_model)(self.env, self.model, options, &mut compiled),
@@ -334,6 +514,45 @@ impl LiteRtDecoder {
             self.windows = self.find_windows()?;
         }
         Ok(())
+    }
+
+    /// Whether an accelerator that supports the GPU registered in this decoder's environment.
+    unsafe fn has_gpu_accelerator(&self) -> Result<bool, EngineError> {
+        let a = &self.api;
+        let mut n = 0usize;
+        // SAFETY: the caller's; the environment is this decoder's.
+        unsafe {
+            check((a.num_accelerators)(self.env, &mut n), "GetNumAccelerators")?;
+            for i in 0..n {
+                let mut acc: Handle = ptr::null_mut();
+                check((a.accelerator)(self.env, i, &mut acc), "GetAccelerator")?;
+                let mut hw: c_int = 0;
+                check((a.accelerator_hardware)(acc, &mut hw), "GetAcceleratorHardwareSupport")?;
+                if hw & HW_GPU != 0 {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// The model's signature keys.
+    unsafe fn signature_keys(&self) -> Result<Vec<String>, EngineError> {
+        let a = &self.api;
+        let mut n = 0usize;
+        let mut keys = Vec::new();
+        // SAFETY: the caller's; the model is this decoder's.
+        unsafe {
+            check((a.num_signatures)(self.model, &mut n), "GetNumModelSignatures")?;
+            for i in 0..n {
+                let mut sig: Handle = ptr::null_mut();
+                check((a.signature)(self.model, i, &mut sig), "GetModelSignature")?;
+                let mut key: *const c_char = ptr::null();
+                check((a.signature_key)(sig, &mut key), "GetSignatureKey")?;
+                keys.push(CStr::from_ptr(key).to_string_lossy().into_owned());
+            }
+        }
+        Ok(keys)
     }
 
     /// Every signature `t<N>` with codes `[1, 16, N]` int32 in and samples `[1, 1, N * k]` float32 out, with its
@@ -502,7 +721,8 @@ impl CodecDecoder for LiteRtDecoder {
     }
 
     fn decode(&mut self, codes: &[i32]) -> Result<Pcm, EngineError> {
-        self.decode_frames(codes)
+        let accel = self.accel;
+        self.decode_frames(codes).map_err(|e| accel.reword(e))
     }
 
     fn stream(&mut self, every: usize, hold: usize) -> Box<dyn FrameDecoder + '_> {
@@ -516,9 +736,9 @@ impl CodecDecoder for LiteRtDecoder {
         context: Context,
     ) -> Result<Box<dyn FrameDecoder + '_>, EngineError> {
         if context.carries_state() {
-            return Err(err(
+            return Err(self.accel.reword(err(
                 "the LiteRT decoder cannot stream with carried state; stream it with the prefix context",
-            ));
+            )));
         }
         Ok(Box::new(IncrementalDecoder::with_context(self, every, hold, context)))
     }
@@ -538,7 +758,7 @@ mod tests {
         let f = std::env::temp_dir().join("ggtts-litert-missing-runtime.tflite");
         std::fs::write(&f, b"not a model").unwrap();
         let config = crate::codec::Config::of_defaults();
-        let e = LiteRtDecoder::load_from("libggtts-no-such-litert.so", &f, config, 4, None)
+        let e = LiteRtDecoder::load_from("libggtts-no-such-litert.so", &f, config, Accel::Cpu, 4, None)
             .err()
             .expect("refused");
         assert!(e.0.starts_with(OPTION), "{}", e.0);
@@ -548,10 +768,33 @@ mod tests {
     #[test]
     fn a_missing_decoder_file_is_an_error_naming_the_option() {
         let config = crate::codec::Config::of_defaults();
-        let e = LiteRtDecoder::load(Path::new("/no/such/codec.tflite"), config, 4, None)
+        let e = LiteRtDecoder::load(Path::new("/no/such/codec.tflite"), config, Accel::Cpu, 4, None)
             .err()
             .expect("refused");
         assert!(e.0.starts_with(OPTION) && e.0.contains("load.codec_litert"), "{}", e.0);
+    }
+
+    /// The binding keys a load failure to `load.codec_runtime` by this prefix (`ggtts-load`'s `codec_runtime_err`),
+    /// which the app's decoder picker needs to offer ggml instead (#758).
+    #[test]
+    fn a_gpu_error_names_the_gpu_option() {
+        let config = crate::codec::Config::of_defaults();
+        let e = LiteRtDecoder::load(Path::new("/no/such/codec.tflite"), config, Accel::Gpu, 4, None)
+            .err()
+            .expect("refused");
+        assert!(e.0.starts_with("load.codec_runtime litert-gpu:"), "{}", e.0);
+        assert!(!e.0.contains("litert-cpu"), "{}", e.0);
+    }
+
+    #[test]
+    fn the_env_option_is_the_headers_24_bytes_and_the_gpu_runs_at_fp32() {
+        assert_eq!(std::mem::size_of::<EnvOption>(), 24);
+        assert_eq!(std::mem::offset_of!(EnvOption, any), 8);
+        assert_eq!(std::mem::offset_of!(Any, value), 8);
+        assert_eq!(gpu_options(), "precision = 2\n");
+        assert_eq!(Accel::of_runtime("litert-gpu"), Some(Accel::Gpu));
+        assert_eq!(Accel::of_runtime("litert-cpu"), Some(Accel::Cpu));
+        assert_eq!(Accel::of_runtime("ggml"), None);
     }
 
     #[test]

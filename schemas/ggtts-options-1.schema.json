@@ -62,7 +62,7 @@
           ]
         },
         "codec_litert": {
-          "description": "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one .tflite file with a signature t<N> per window of N frames; each chunk is decoded whole by the smallest window that holds it. Needs load.codec_runtime litert-cpu; load.codec still names the codec GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
+          "description": "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one .tflite file with a signature t<N> per window of N frames; each chunk is decoded whole by the smallest window that holds it. Needs load.codec_runtime litert-cpu or litert-gpu; load.codec still names the codec GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
           "minLength": 1,
           "type": "string",
           "x-ggtts-flags": [
@@ -71,7 +71,7 @@
           "x-ggtts-phase": "load"
         },
         "codec_runtime": {
-          "description": "Qwen3-TTS only: the runtime the codec decoder runs on. ggml (unset) is ggtts's own decoder; litert-cpu is Google's LiteRT on the CPU (#583), from the file load.codec_litert names, in builds that include LiteRT (capabilities list it). litert-gpu is refused: LiteRT's GPU decode of this codec is wrong on the phones measured (#747).",
+          "description": "Qwen3-TTS only: the runtime the codec decoder runs on. ggml (unset) is ggtts's own decoder; litert-cpu is Google's LiteRT on the CPU (#583) and litert-gpu LiteRT on the GPU at fp32 precision (#758), both from the file load.codec_litert names, in builds that include LiteRT (capabilities list them). litert-gpu needs LiteRT's GPU accelerator library beside its runtime and a decoder file exported with the GPU fixes (#747); it is refused at load without either, never run on the CPU alone.                The CPU runs only the ops the GPU delegate cannot (the codebook lookup and weight dequantize).",
           "enum": [
             "ggml",
             "litert-cpu",

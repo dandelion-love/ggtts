@@ -22,6 +22,10 @@ Both compute the same function, so the CPU's output barely moves (see `apply_gpu
 * `apply_attention_mask_fix`: the transformer gets explicit masks with a finite masked value. With transformers'
   float-minimum masks it returns NaN on the GPU once the sliding window masks anything (128 frames and up).
 `--no-gpu-fix` exports the graph as written, to reproduce the failures.
+
+A file exported with the fixes also carries a signature named `gpufix1` (one int32 in, plus one out) as a marker:
+ggtts's `litert-gpu` decoder refuses a file without it, since the GPU decodes the unfixed graph wrong without any
+error. The CPU decoder ignores it.
 """
 import argparse
 import os
@@ -114,6 +118,16 @@ def apply_gpu_fixes(dec):
     return apply_convnext_fix(dec)
 
 
+GPU_FIX_MARKER = "gpufix1"
+
+
+class Marker(torch.nn.Module):
+    """The `gpufix1` signature's body: nothing but a key the engine can find (`litert.rs`)."""
+
+    def forward(self, x):
+        return x + 1
+
+
 class CodecDecode(torch.nn.Module):
     def __init__(self, dec):
         super().__init__()
@@ -143,13 +157,16 @@ def main():
     for t in sorted(args.frames):
         sample = (torch.zeros(1, 16, t, dtype=torch.int32),)
         conv = litert_torch.signature(f"t{t}", module, sample) if conv is None else conv.signature(f"t{t}", module, sample)
+    if not args.no_gpu_fix:
+        conv = conv.signature(GPU_FIX_MARKER, Marker().eval(), (torch.zeros(1, dtype=torch.int32),))
     kw = {}
     if args.fp16:
         from litert_torch.generative.quantize import quant_recipes
 
         kw["quant_config"] = quant_recipes.full_fp16_recipe()
     conv.convert(**kw).export(args.out)
-    print(f"exported {args.out}: signatures {', '.join(f't{t}' for t in sorted(args.frames))}"
+    marker = "" if args.no_gpu_fix else f", {GPU_FIX_MARKER}"
+    print(f"exported {args.out}: signatures {', '.join(f't{t}' for t in sorted(args.frames))}{marker}"
           f"{', fp16 weights' if args.fp16 else ''}, "
           f"{'as written (no GPU fixes)' if args.no_gpu_fix else f'GPU fixes: masks, {fixed} ConvNeXt blocks'}, "
           f"{os.path.getsize(args.out):,} bytes")

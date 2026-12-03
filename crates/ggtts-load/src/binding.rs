@@ -114,6 +114,19 @@ fn engine_err(msg: impl Into<String>) -> Fail {
     (ERR_ENGINE, msg.into())
 }
 
+/// A Qwen3-TTS load failure, as [`engine_err`], except that a codec runtime that cannot run here (the LiteRT decoder's
+/// errors, `load.codec_runtime litert-gpu: ...`: no GPU accelerator, a library or decoder file missing or unusable) is
+/// a refusal of `load.codec_runtime` ([`key_err`]), so a front end can offer the ggml decoder instead (#758). Its
+/// message reads `load.codec_runtime: litert-gpu: ...`.
+#[cfg_attr(not(feature = "ggml"), allow(dead_code))]
+fn codec_runtime_err(msg: String) -> Fail {
+    const KEY: &str = "load.codec_runtime";
+    match msg.strip_prefix(KEY).and_then(|rest| rest.strip_prefix(' ')) {
+        Some(rest) if rest.starts_with("litert-") => key_err(KEY, format!("{KEY}: {rest}")),
+        _ => engine_err(msg),
+    }
+}
+
 /// The message of a caught panic.
 pub fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
     let msg = p
@@ -1144,7 +1157,7 @@ fn load_real(
                 // one thread at a time.
                 .map(|e| unsafe { Held::assume_send(Box::new(e), instruction) })
                 // The library's unknown-speaker message names the CLI flag, which a binding caller does not have.
-                .map_err(|e| engine_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
+                .map_err(|e| codec_runtime_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
         }
         _ => {
             let voice = voice.ok_or_else(|| arg_err("the kitten-tts-2 engine needs a voice"))?;
@@ -1251,6 +1264,32 @@ mod planted {
 
 #[cfg(test)]
 mod tests {
+
+    /// #758: a LiteRT decoder that cannot load (here, no GPU accelerator) is a refusal of `load.codec_runtime`, with
+    /// its key, so the app's decoder picker can offer ggml; any other load failure stays an engine error with no key.
+    #[test]
+    fn a_litert_load_failure_refuses_the_codec_runtime_by_its_key() {
+        for runtime in ["litert-gpu", "litert-cpu"] {
+            let engine_message = format!("load.codec_runtime {runtime}: LiteRT registered no GPU accelerator");
+            let Err(((code, msg), key)) = super::guard_keyed(|| -> Result<(), super::Fail> {
+                Err(super::codec_runtime_err(engine_message.clone()))
+            }) else {
+                panic!("refused")
+            };
+            assert_eq!(code, super::ERR_ARG, "{msg}");
+            assert_eq!(key.as_deref(), Some("load.codec_runtime"), "{msg}");
+            assert_eq!(
+                msg,
+                format!("load.codec_runtime: {runtime}: LiteRT registered no GPU accelerator")
+            );
+        }
+        let Err(((code, msg), key)) = super::guard_keyed(|| -> Result<(), super::Fail> {
+            Err(super::codec_runtime_err("no speaker \"x\"".into()))
+        }) else {
+            panic!("refused")
+        };
+        assert_eq!((code, key), (super::ERR_ENGINE, None), "{msg}");
+    }
 
     /// Every key EXACT_SEED_EXCLUDES lists is reset, value and mark, when a render document gives render.seed: a key
     /// added to the list without its reset in layer_render fails here, at test time, not in a user's render.

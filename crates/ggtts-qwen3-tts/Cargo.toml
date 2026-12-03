@@ -57,6 +57,10 @@ name = "cp_dump"
 required-features = ["ggml"]
 
 [[example]]
+name = "cp_profile"
+required-features = ["ggml"]
+
+[[example]]
 name = "draft_tree"
 required-features = ["ggml"]
 

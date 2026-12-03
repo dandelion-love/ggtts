@@ -2,6 +2,9 @@
 
 ## 2026-12-02
 
+- Exported the 0.6B talker to LiteRT and timed a step on a Tab S9 (#585): none is faster than ggml q8_0's 16.4 ms.
+  Channelwise int8 (24.8 ms) and Google's blockwise int4 (20.1 ms) miss torch parity; fp16 matches it at 56 ms on the
+  CPU and 33.7 ms on the GPU, flat to 8 rows there. Speculation stays closed.
 - Timed the code predictor's k-row verify on LiteRT on the Fold5 (#585): flat from 1 to 8 rows on the CPU, but one row
   costs twice ggml's, so a 4-row pass is 1.6 of ggml's one-row passes and speculative codebooks still do not pay.
 - Rendered with the LiteRT codec decoder inside ggtts on the Fold5 (#583): the decoder is about 1.5x faster than

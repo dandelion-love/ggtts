@@ -19,6 +19,7 @@ import 'adaptive_trial.dart';
 import 'adaptive_trial_logic.dart';
 import 'adaptive_trial_output.dart';
 import 'playback_session.dart';
+import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'queue_controller.dart';
@@ -304,6 +305,13 @@ Future<void> renderWithSession(
   int? sampleRate;
   PcmQueue? queue;
   PendingRead? pending;
+  // Sink-owned policy, validated before dispatch. The trial override remains
+  // available for isolated measurements and never overrides a saved choice.
+  final trialPrebufferMs =
+      request['playbackPrebufferMs'] as int? ??
+      request['trialPrebufferMs'] as int? ??
+      0;
+  final trialBufferDiagnostics = request['trialBufferDiagnostics'] == true;
   AdaptiveTrialOutput? adaptiveOutput;
   AdaptiveTrialProducer? adaptiveProducer;
   var unsafeAdaptiveCleanup = false;
@@ -360,6 +368,16 @@ Future<void> renderWithSession(
       }
       audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
       audioAttached = true;
+      if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
+        if (audio is! BufferedReadPlayback ||
+            !(audio as BufferedReadPlayback).supportsBufferedStart ||
+            (trialBufferDiagnostics &&
+                !(audio as BufferedReadPlayback).supportsBufferDiagnostics)) {
+          throw UnsupportedError(
+            'Buffered output is unavailable for this audio backend.',
+          );
+        }
+      }
       if (request['adaptiveTrial'] == true) {
         final adaptiveWait = request['adaptiveWaitMs'];
         final clock = request['adaptiveClock'];
@@ -417,7 +435,31 @@ Future<void> renderWithSession(
                 setup: () {
                   if (deferEmpty) return;
                   if (!audioReady) {
-                    if (audio.init(sampleRate: piece.rate) != 0) {
+                    final int initResult;
+                    if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
+                      if (trialPrebufferMs > playbackBufferMs(piece.rate)) {
+                        throw StateError(
+                          'Playback prebuffer exceeds this output buffer capacity.',
+                        );
+                      }
+                      if (audio is! BufferedReadPlayback ||
+                          !(audio as BufferedReadPlayback)
+                              .supportsBufferedStart ||
+                          (trialBufferDiagnostics &&
+                              !(audio as BufferedReadPlayback)
+                                  .supportsBufferDiagnostics)) {
+                        throw UnsupportedError(
+                          'Buffered output is unavailable for this audio backend.',
+                        );
+                      }
+                      initResult = (audio as BufferedReadPlayback).initBuffered(
+                        sampleRate: piece.rate,
+                        prebufferMs: trialPrebufferMs,
+                      );
+                    } else {
+                      initResult = audio.init(sampleRate: piece.rate);
+                    }
+                    if (initResult != 0) {
                       if (audio.state() == 3) throw ReadStopped();
                       throw StateError('Could not initialize audio playback.');
                     }
@@ -425,11 +467,18 @@ Future<void> renderWithSession(
                     sampleRate = piece.rate;
                     queue = PcmQueue(
                       audio.push,
+                      maxChunkSamples:
+                          (piece.rate * playbackBufferMs(piece.rate) ~/ 1000)
+                              .clamp(1, 2048),
                       onFirstHandoff: () {
                         port.send({'audioHandedOff': true, 'rate': piece.rate});
                       },
                     );
-                    port.send({'audioReady': true, 'rate': piece.rate});
+                    port.send({
+                      'audioReady': true,
+                      'rate': piece.rate,
+                      if (trialPrebufferMs > 0) 'buffered': true,
+                    });
                   }
                   if (sampleRate != piece.rate) {
                     throw StateError(
@@ -621,6 +670,13 @@ Future<void> renderWithSession(
           },
         });
       }
+      if (audioReady && (trialPrebufferMs > 0 || trialBufferDiagnostics)) {
+        final ended = (audio as BufferedReadPlayback).endInput();
+        if (ended != 0) {
+          if (audio.state() == 3) throw ReadStopped();
+          throw StateError('Could not finish buffered audio input.');
+        }
+      }
       port.send({'generationEnded': true});
       if (adaptiveOutput != null) await adaptiveOutput!.finish();
       if (audioReady) {
@@ -676,6 +732,20 @@ Future<void> renderWithSession(
               throw StateError('Queue monitor did not stop. Restart the app.');
           } finally {
             answer.close();
+          }
+        }
+        if (audioAttached &&
+            trialBufferDiagnostics &&
+            audio is BufferedReadPlayback) {
+          try {
+            port.send({
+              'finalBufferCounters': (audio as BufferedReadPlayback)
+                  .bufferDiagnostics(),
+              'bufferRate': sampleRate,
+            });
+          } catch (_) {
+            // Observation must never prevent audio release.
+            port.send({'finalBufferCounters': null});
           }
         }
         if (audioAttached && audio.release() != 0) {
@@ -1242,6 +1312,10 @@ class _ReadPageState extends State<ReadPage> {
   AudioPlayer? _diagnosticPlayer;
   SavedRead? _diagnosticSaved;
   final List<String> _diagnosticTimings = [];
+  BufferDiagnostics? _bufferSnapshot;
+  bool _bufferSnapshotUnavailable = false;
+  int? _bufferRate;
+  int _bufferSnapshotSequence = 0;
   Map<String, Object?>? _diagnosticEvidence;
   final List<DeliveryTiming> _deliveryTimings = [];
   bool _showEngineDetails = false;
@@ -2534,6 +2608,10 @@ class _ReadPageState extends State<ReadPage> {
         });
       return;
     }
+    _bufferSnapshot = null;
+    _bufferSnapshotUnavailable = false;
+    _bufferRate = null;
+    _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
     _adaptiveTrialId = null;
     _adaptiveClockId = null;
@@ -2651,9 +2729,14 @@ class _ReadPageState extends State<ReadPage> {
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
+      final prebufferMs = effectivePlaybackPrebufferMs(
+        _settings,
+        trialMs: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS'),
+      );
       final options = <String, Object?>{
         'load_document': load,
         'render_document': render,
+        'playback_prebuffer_ms': prebufferMs,
         if (adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
       };
@@ -2761,6 +2844,9 @@ class _ReadPageState extends State<ReadPage> {
           'cancellable': _cancellable,
           if (_adaptiveTrial) 'adaptiveClock': initial['adaptiveClock'],
           'queueMonitorManaged': true,
+          'playbackPrebufferMs': prebufferMs,
+          if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS'))
+            'trialBufferDiagnostics': true,
           if (observeEvidence) 'observeEvidence': true,
           if (followAudio || followHandoff || followGeneration)
             'followEvidence': true,
@@ -2938,6 +3024,29 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['readId'] != null) {
+            final value = BufferDiagnostics.tryParse(message['bufferCounters']);
+            final sequence = message['sequence'];
+            if (mounted &&
+                _queueReadId == queueReadId &&
+                message['readId'] == queueReadId &&
+                sequence is int &&
+                sequence > _bufferSnapshotSequence &&
+                value != null &&
+                !_gate.terminal &&
+                !_gate.stopRequested) {
+              _bufferSnapshotSequence = sequence;
+              if (_bufferSnapshot != value) {
+                final rate = message['rate'];
+                setState(() {
+                  _bufferSnapshot = value;
+                  _bufferSnapshotUnavailable = false;
+                  if (rate is int && rate > 0) _bufferRate = rate;
+                });
+                debugPrint(
+                  'ggtts-buffer seq=$sequence rate=$_bufferRate entries=${value.entries} releases=${value.releases} gatedFrames=${value.gatedFrames} missingFrames=${value.missingFrames} flags=${value.flags}',
+                );
+              }
+            }
             _queue.receive(message);
             if (followHandoff &&
                 follower != null &&
@@ -3083,6 +3192,27 @@ class _ReadPageState extends State<ReadPage> {
             _updateFollowing(book, follower);
             continue;
           }
+          if (message.containsKey('finalBufferCounters')) {
+            final value = BufferDiagnostics.tryParse(
+              message['finalBufferCounters'],
+            );
+            if (mounted && _queueReadId == queueReadId) {
+              final rate = message['bufferRate'];
+              setState(() {
+                _bufferSnapshot = value;
+                _bufferSnapshotUnavailable = value == null;
+                if (rate is int && rate > 0) _bufferRate = rate;
+              });
+              if (value == null) {
+                debugPrint('ggtts-buffer final unavailable');
+              } else {
+                debugPrint(
+                  'ggtts-buffer final rate=$_bufferRate entries=${value.entries} releases=${value.releases} gatedFrames=${value.gatedFrames} missingFrames=${value.missingFrames} flags=${value.flags}',
+                );
+              }
+            }
+            continue;
+          }
           if (message['generationEnded'] == true) {
             if (!_gate.stopRequested) _queue.draining();
             continue;
@@ -3141,7 +3271,9 @@ class _ReadPageState extends State<ReadPage> {
             if (mounted) {
               setState(() {
                 _audioReady = true;
-                if (!_gate.stopRequested) _status = 'Reading...';
+                if (!_gate.stopRequested) {
+                  _status = 'Reading...';
+                }
               });
             }
             continue;
@@ -3164,6 +3296,10 @@ class _ReadPageState extends State<ReadPage> {
                   'audio': initial['audio'],
                   'rate': message['rate'],
                   'readId': queueReadId,
+                  if (const bool.fromEnvironment(
+                    'GGTTS_TRIAL_BUFFER_DIAGNOSTICS',
+                  ))
+                    'bufferDiagnostics': true,
                 }, onExit: monitorExit.sendPort);
                 queueMonitor = monitor;
                 if (_gate.stopRequested || !mounted) {
@@ -3911,6 +4047,14 @@ class _ReadPageState extends State<ReadPage> {
                               ],
                               if (_queue.visible)
                                 SoftwareQueueStatus(value: _queue.display),
+                              if (_bufferSnapshot != null)
+                                Text(
+                                  '${_bufferSnapshot!.label}${_bufferRate == null ? '' : ' Sample rate: $_bufferRate Hz.'}',
+                                ),
+                              if (_bufferSnapshotUnavailable)
+                                const Text(
+                                  'Final software callback counters unavailable.',
+                                ),
                               if (_busy &&
                                   _follower != null &&
                                   (!_follower!.valid || _follower!.suspended))

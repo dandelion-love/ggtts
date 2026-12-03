@@ -223,6 +223,12 @@ fn a_load_document_gives_what_its_struct_gives_field_by_field() {
 /// AC4 of #280: each is GGTTS_ERR_ARG before anything renders, naming what is wrong.
 #[test]
 fn a_bad_document_is_an_argument_error_before_anything_renders() {
+    for value in [0, 1000] {
+        let doc = format!(r#"{{"load": {{"engine": "fake"}}, "output": {{"playback_prebuffer_ms": {value}}}}}"#);
+        let (code, handle) = load_doc(&doc);
+        assert_eq!((code, handle), (GGTTS_ERR_ARG, 0));
+        assert!(last_error().contains("output.playback_prebuffer_ms"));
+    }
     let (code, h) = load_doc(r#"{"load": {"engine": "fake"}}"#);
     assert_eq!(code, GGTTS_OK, "{}", last_error());
     for (doc, names) in [
@@ -231,6 +237,10 @@ fn a_bad_document_is_an_argument_error_before_anything_renders() {
         (r#"{"load": {"threads": 2}}"#, "load.threads"),
         (r#"{"render": {"redraw": "two"}}"#, "render.redraw"),
         (r#"{"output": {"stream": "louder"}}"#, "output.stream"),
+        (
+            r#"{"output": {"playback_prebuffer_ms": 1000}}"#,
+            "output.playback_prebuffer_ms",
+        ),
         (
             r#"{"output": {"stream": "raw", "stream_level_seconds": 2}}"#,
             "output.stream_level_seconds",

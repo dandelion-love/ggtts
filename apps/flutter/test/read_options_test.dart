@@ -2,6 +2,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/read_options.dart';
 
 void main() {
+  test('playback policy is validated and routed only to the sink', () {
+    final saved = <String, Object?>{
+      'output': {'playback_prebuffer_ms': 1200, 'stream': 'raw'},
+    };
+    expect(playbackPrebufferMs(saved), 1200);
+    expect(composeLoadDocument(saved, '/cache').containsKey('output'), isFalse);
+    expect(renderOptions(saved: saved)['output'], {'stream': 'raw'});
+    expect((saved['output'] as Map)['playback_prebuffer_ms'], 1200);
+    expect(playbackPrebufferMs({}), 0);
+    expect(effectivePlaybackPrebufferMs({}, trialMs: 1000), 1000);
+    expect(
+      effectivePlaybackPrebufferMs({
+        'output': {'playback_prebuffer_ms': 0},
+      }, trialMs: 1000),
+      0,
+    );
+    expect(
+      () => effectivePlaybackPrebufferMs({}, trialMs: 20001),
+      throwsFormatException,
+    );
+    for (final invalid in [null, -1, 20001, 1.5, '1000']) {
+      final doc = <String, Object?>{
+        'output': {'playback_prebuffer_ms': invalid},
+      };
+      expect(() => composeLoadDocument(doc, '/cache'), throwsFormatException);
+      expect(() => renderOptions(saved: doc), throwsFormatException);
+    }
+  });
   test('desktop default leaves cache selection to the engine', () {
     final defaults = composeLoadDocument({}, null, isAndroid: false);
     expect((defaults['load'] as Map).containsKey('cache_dir'), isFalse);

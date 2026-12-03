@@ -377,6 +377,11 @@ pub fn render_command_options(
             "output.adaptive_buffer_ms: a playback sink owns buffering; this surface does not play audio".into(),
         );
     }
+    if options.output.playback_prebuffer_ms.is_some() {
+        return Err(
+            "output.playback_prebuffer_ms: a playback sink owns buffering; this surface does not play audio".into(),
+        );
+    }
     let out = options.output.out.as_deref().ok_or("render needs --out DIR")?;
     let seed_root = options.book.seed_root.as_deref().unwrap_or(DEFAULT_SEED_ROOT);
     let book = Book::open(book_path).map_err(|e| e.to_string())?;

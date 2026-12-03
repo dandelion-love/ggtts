@@ -460,6 +460,58 @@ void main() {
       }
     },
   );
+  testWidgets('trial override matches saved-read metadata and sink request', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(request['playbackPrebufferMs'], 1000);
+      expect((request['options'] as Map)['playback_prebuffer_ms'], 1000);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  }, skip: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS') != 1000);
+  testWidgets('buffered output uses neutral reading status', (tester) async {
+    final harness = await Harness.start(tester, playbackPrebufferMs: 1200);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('bufferedAudio');
+      await harness.waitText('Reading...');
+      expect(find.text('Generating buffered audio…'), findsNothing);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets(
+    'saved playback policy reaches the sink request, not the engine document',
+    (tester) async {
+      final harness = await Harness.start(tester, playbackPrebufferMs: 1200);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        final request = harness.events.whereType<Map>().firstWhere(
+          (e) => e['kind'] == 'render_request',
+        );
+        expect(request['playbackPrebufferMs'], 1200);
+        expect((request['options'] as Map)['playback_prebuffer_ms'], 1200);
+        expect((request['render'] as Map)['output'], {'stream': 'raw'});
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+      } finally {
+        await harness.close();
+      }
+    },
+  );
   testWidgets('read and recovery-list errors are both visible', (tester) async {
     final harness = await Harness.start(
       tester,
@@ -985,6 +1037,7 @@ class Harness {
     bool frameCapable = false,
     bool unsupportedSavedFrame = false,
     bool legacySchema = false,
+    int? playbackPrebufferMs,
     bool book = false,
     bool follow = false,
     bool followGeneration = false,
@@ -1034,7 +1087,11 @@ class Harness {
         ? makePendingRender(eventPort)
         : makeFakeRender(eventPort);
     final choiceStore = MemoryReaderSettings(
-      frameCapable
+      playbackPrebufferMs != null
+          ? {
+              'output': {'playback_prebuffer_ms': playbackPrebufferMs},
+            }
+          : frameCapable
           ? {
               'render': {'seed': 42},
               'output': {'stream': 'levelled', 'stream_level_seconds': 2},
@@ -1261,9 +1318,11 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
       'kind': 'render_request',
       'load': request['load'],
       'render': request['render'],
+      'options': request['options'],
       'text': request['text'],
       'cancellable': request['cancellable'],
       'followEvidence': request['followEvidence'],
+      'playbackPrebufferMs': request['playbackPrebufferMs'],
     });
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
@@ -1379,6 +1438,8 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
           parent.send({'audioHandedOff': true});
         case 'audio':
           parent.send({'audioReady': true});
+        case 'bufferedAudio':
+          parent.send({'audioReady': true, 'buffered': true});
         case 'stopped':
           parent.send({'stopped': true});
           commands.close();

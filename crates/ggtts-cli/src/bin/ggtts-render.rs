@@ -658,6 +658,11 @@ fn render_with_models(
             "output.adaptive_buffer_ms: a playback sink owns buffering; this surface does not play audio".into(),
         );
     }
+    if a.output.playback_prebuffer_ms.is_some() {
+        return Err(
+            "output.playback_prebuffer_ms: a playback sink owns buffering; this surface does not play audio".into(),
+        );
+    }
     if let Some(path) = &a.observe.layer_stats {
         if a.output.out.is_none() || a.observe.trace.is_none() || a.observe.codes.is_none() {
             return Err(

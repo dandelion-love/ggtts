@@ -58,6 +58,15 @@ abstract interface class ReadPlayback {
   int push(Float32List samples);
 }
 
+/// Optional bounded startup/refill gate on the shared software output session.
+abstract interface class BufferedReadPlayback {
+  bool get supportsBufferedStart;
+  bool get supportsBufferDiagnostics;
+  List<int>? bufferDiagnostics();
+  int initBuffered({required int sampleRate, required int prebufferMs});
+  int endInput();
+}
+
 /// Whether the current output still supports trustworthy text following.
 abstract interface class PlaybackTrackingValidity {
   bool trackingValid();
@@ -90,7 +99,8 @@ class PlaybackSession
         ReadPlayback,
         PlaybackTrackingValidity,
         PlaybackRecoverySource,
-        PlaybackHandoffSource {
+        PlaybackHandoffSource,
+        BufferedReadPlayback {
   PlaybackSession._(this.id, this._native);
   final int id;
   final AudioSession? _native;
@@ -182,6 +192,41 @@ class PlaybackSession
         bufferMs: playbackBufferMs(sampleRate),
       ) ??
       _callInt('init', '(JI)I', [id, sampleRate]);
+  @override
+  bool get supportsBufferedStart => _native?.supportsBufferedStart ?? false;
+
+  @override
+  bool get supportsBufferDiagnostics =>
+      _native?.supportsBufferDiagnostics ?? false;
+
+  @override
+  int initBuffered({required int sampleRate, required int prebufferMs}) {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError(
+        'Buffered output is unavailable for this audio backend.',
+      );
+    }
+    return _native!.initBuffered(
+      sampleRate: sampleRate,
+      bufferMs: playbackBufferMs(sampleRate),
+      prebufferMs: prebufferMs,
+    );
+  }
+
+  @override
+  int endInput() {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError(
+        'Buffered output is unavailable for this audio backend.',
+      );
+    }
+    return _native!.endInput();
+  }
+
+  /// Packed atomic software callback counters; null for unsupported output.
+  @override
+  List<int>? bufferDiagnostics() => _native?.bufferDiagnostics();
+
   int pause() => _native?.pause() ?? _callInt('pause', '(J)I', [id]);
   int resume() => _native?.resume() ?? _callInt('resume', '(J)I', [id]);
   int stop() => _native?.stop() ?? _callInt('stop', '(J)I', [id]);

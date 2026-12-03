@@ -11,6 +11,11 @@ typedef _OpC = Int64 Function(Uint64);
 typedef _OpD = int Function(int);
 typedef _InitC = Int64 Function(Uint64, Int64, Int64, Int64, Int64, Int64);
 typedef _InitD = int Function(int, int, int, int, int, int);
+typedef _BufferedInitC = Int64 Function(
+    Uint64, Int64, Int64, Int64, Int64, Int64, Int64);
+typedef _BufferedInitD = int Function(int, int, int, int, int, int, int);
+typedef _DiagnosticsC = Int64 Function(Uint64, Pointer<Uint32>, Uint64);
+typedef _DiagnosticsD = int Function(int, Pointer<Uint32>, int);
 typedef _PushC = Int64 Function(Uint64, Pointer<Float>, Int64);
 typedef _PushD = int Function(int, Pointer<Float>, int);
 
@@ -29,13 +34,43 @@ class AudioSession {
         _queued =
             lib.lookupFunction<_OpC, _OpD>('ma_stream_session_queued_frames'),
         _push = lib.lookupFunction<_PushC, _PushD>('ma_stream_session_push'),
+        _initBuffered = _optionalBufferedInit(lib),
+        _endInput = _optionalOp(lib, 'ma_stream_session_end_input'),
+        _buffering = _optionalOp(lib, 'ma_stream_session_buffering'),
+        _bufferDiagnostics = _optionalDiagnostics(lib),
         _handoff = _optionalHandoff(lib),
         _handoffSupported = _optionalHandoffSupported(lib);
+
+  static _BufferedInitD? _optionalBufferedInit(DynamicLibrary lib) {
+    try {
+      return lib.lookupFunction<_BufferedInitC, _BufferedInitD>(
+          'ma_stream_session_init_buffered');
+    } on ArgumentError {
+      return null;
+    }
+  }
 
   static _OpD? _optionalHandoff(DynamicLibrary lib) {
     try {
       return lib
           .lookupFunction<_OpC, _OpD>('ma_stream_session_handed_off_frames');
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  static _DiagnosticsD? _optionalDiagnostics(DynamicLibrary lib) {
+    try {
+      return lib.lookupFunction<_DiagnosticsC, _DiagnosticsD>(
+          'ma_stream_session_buffer_diagnostics_v2');
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  static _OpD? _optionalOp(DynamicLibrary lib, String name) {
+    try {
+      return lib.lookupFunction<_OpC, _OpD>(name);
     } on ArgumentError {
       return null;
     }
@@ -87,10 +122,74 @@ class AudioSession {
   final _OpD? _handoff;
   final _SupportedD? _handoffSupported;
   final _PushD _push;
+  final _BufferedInitD? _initBuffered;
+  final _OpD? _endInput, _buffering;
+  final _DiagnosticsD? _bufferDiagnostics;
+
+  /// All three symbols are required; unsupported libraries never silently fall back.
+  bool get supportsBufferedStart =>
+      _initBuffered != null && _endInput != null && _buffering != null;
 
   int init({required int sampleRate, int channels = 1, int bufferMs = 5000}) =>
       _init(id, channels * bufferMs * sampleRate ~/ 1000, 0, channels,
           sampleRate, 0);
+
+  /// Init an output gate with a high-water threshold and quarter-height low
+  /// watermark. A write blocked by a partially full ring can release the gate
+  /// early to ensure progress. endInput releases a short final tail. This does
+  /// not imply hardware presentation or gap-free audio.
+  int initBuffered(
+      {required int sampleRate,
+      required int bufferMs,
+      required int prebufferMs,
+      int channels = 1}) {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError('Buffered audio start is unavailable.');
+    }
+    if (sampleRate <= 0 ||
+        channels <= 0 ||
+        bufferMs <= 0 ||
+        prebufferMs < 0 ||
+        prebufferMs > bufferMs) {
+      throw ArgumentError('Invalid audio buffer configuration.');
+    }
+    final frames = prebufferMs * sampleRate ~/ 1000;
+    if (prebufferMs > 0 && frames == 0) {
+      throw ArgumentError('Prebuffer threshold is smaller than one frame.');
+    }
+    return _initBuffered!(id, channels * bufferMs * sampleRate ~/ 1000, 0,
+        channels, sampleRate, 0, frames);
+  }
+
+  int endInput() {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError('Buffered audio start is unavailable.');
+    }
+    return _endInput!(id);
+  }
+
+  /// 1 = startup/refill buffering, 0 = gate released, -1 = invalid/stopped.
+  int buffering() {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError('Buffered audio start is unavailable.');
+    }
+    return _buffering!(id);
+  }
+
+  /// Packed callback-observed software counters; null means unsupported.
+  bool get supportsBufferDiagnostics => _bufferDiagnostics != null;
+  List<int>? bufferDiagnostics() {
+    final read = _bufferDiagnostics;
+    if (read == null) return null;
+    final values = calloc<Uint32>(5);
+    try {
+      if (read(id, values, 5) != 0) return null;
+      return List<int>.generate(5, (index) => values[index], growable: false);
+    } finally {
+      calloc.free(values);
+    }
+  }
+
   int pause() => _pause(id);
   int resume() => _resume(id);
   int stop() => _stop(id);

@@ -40,6 +40,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   Map<String, Object?>? _document;
   final _threads = TextEditingController();
+  final _prebuffer = TextEditingController();
   final _adaptiveWait = TextEditingController();
   final _cache = TextEditingController();
   final _model = TextEditingController();
@@ -173,8 +174,11 @@ class _SettingsPageState extends State<SettingsPage> {
             ? matching.first.id
             : 'manual';
         _threads.text = load['threads']?.toString() ?? '';
-        _cache.text = load['cache_dir'] as String? ?? '';
         final output = doc['output'];
+        _prebuffer.text = output is Map
+            ? output['playback_prebuffer_ms']?.toString() ?? ''
+            : '';
+        _cache.text = load['cache_dir'] as String? ?? '';
         _adaptiveWait.text = output is Map
             ? output['adaptive_buffer_ms']?.toString() ?? ''
             : '';
@@ -407,11 +411,22 @@ class _SettingsPageState extends State<SettingsPage> {
         }
         output['adaptive_buffer_ms'] = wait;
       }
+      if (_prebuffer.text.trim().isEmpty) {
+        output.remove('playback_prebuffer_ms');
+      } else {
+        final value = int.tryParse(_prebuffer.text.trim());
+        if (value == null)
+          throw const FormatException(
+            'Playback prebuffer must be a whole number.',
+          );
+        output['playback_prebuffer_ms'] = value;
+      }
       if (output.isEmpty) {
         doc.remove('output');
       } else {
         doc['output'] = output;
       }
+      playbackPrebufferMs(doc);
       adaptiveBufferWait(doc);
       if (mapEquals(previousLoad, load) && mapEquals(previousOutput, output)) {
         _uncommittedImports.removeAll(
@@ -457,6 +472,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     if (!_saving) _discardUncommitted();
     _threads.dispose();
+    _prebuffer.dispose();
     _adaptiveWait.dispose();
     _cache.dispose();
     _model.dispose();
@@ -689,6 +705,15 @@ class _SettingsPageState extends State<SettingsPage> {
                           labelText:
                               'Adaptive buffer wait (ms; blank or 0 = off)',
                           helperText: 'Optional gate wait, up to 20000 ms.',
+                        ),
+                      ),
+                      TextField(
+                        key: const Key('playback_prebuffer_ms'),
+                        controller: _prebuffer,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Playback prebuffer in ms (blank or 0: off)',
+                          helperText: 'Optional, 0–20000. Requires a compatible output; may increase waiting.',
                         ),
                       ),
                       ExpansionTile(

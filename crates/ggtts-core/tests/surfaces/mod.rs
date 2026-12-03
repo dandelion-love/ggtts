@@ -133,6 +133,25 @@ pub fn known(table: &[Descriptor], surface: Surface, name: &str) -> bool {
         || table.iter().any(|d| spellings(d, surface).contains(&name))
 }
 
+/// Standalone cache-operation parameters are not render/load options.
+/// Scope them to the exact function so other surfaces retain option coverage.
+pub fn operation_parameter(surface: Surface, item: &str, name: &str) -> bool {
+    match (surface, item) {
+        (Surface::C, "ggtts_prefetch_steer") => ["url", "cache_dir", "offline", "path"].contains(&name),
+        (Surface::Dart, "prefetchSteer") => ["url", "cacheDir", "offline"].contains(&name),
+        _ => false,
+    }
+}
+
+#[test]
+fn prefetch_exemptions_do_not_hide_other_parameters() {
+    assert!(operation_parameter(Surface::C, "ggtts_prefetch_steer", "url"));
+    assert!(operation_parameter(Surface::Dart, "prefetchSteer", "offline"));
+    assert!(!operation_parameter(Surface::Dart, "renderEvidence", "offline"));
+    assert!(!operation_parameter(Surface::Dart, "prefetchSteer", "newOption"));
+    assert!(!operation_parameter(Surface::C, "ggtts_render_opts", "url"));
+}
+
 /// The spellings in `found` that no row of `table` has and that are not listed as not options.
 pub fn missing(table: &[Descriptor], surface: Surface, found: &[String]) -> Vec<String> {
     found
@@ -314,7 +333,13 @@ pub fn kotlin_names() -> Vec<String> {
 pub fn dart_names() -> Vec<String> {
     let mut out: Vec<String> = dart_entries(&read("apps/flutter/lib/ggtts.dart"))
         .into_iter()
-        .flat_map(|entry| entry.names)
+        .flat_map(|entry| {
+            let item = entry.item;
+            entry
+                .names
+                .into_iter()
+                .filter(move |name| !operation_parameter(Surface::Dart, &item, name))
+        })
         .collect();
     out.sort();
     out.dedup();

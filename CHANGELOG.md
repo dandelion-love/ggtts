@@ -18,6 +18,10 @@ that a merge places under a released heading is caught.
 - **A draft tree may be sampled: `{"branching": [4, 1, 1]}` in the `load.subtalker_draft_tree` file.** Each node gets that many drafts sampled from the drafter, accepted by multi-round speculative sampling against the residual, so the codes are drawn from the default's distribution, as the chain's are. Offline it yields about 1.95 codes per pass at 16 nodes and 2.0 at 32 on the models measured, against the sampled chain's 1.49; no speed is claimed.
 - **Drafter offsets may be a constant per-distance offset** (`draft.{j}.{d}.bias`), the drafter of position-aware RVQ speculation (arXiv 2609.37007). The `draft_tree` example trains one from `cp_dump` output, measures codes per pass for chains and trees offline, and records a talker's `head_probe` in an older offsets file.
 
+### Fixed
+
+- **The LiteRT codec decoder file now decodes correctly on a phone GPU.** `scripts/litert/codec_export_shared.py` rewrites two parts of the graph by default, with the same function: the ConvNeXt layer scale is folded into a 1x1 conv, and the transformer gets attention masks with a finite masked value. LiteRT 2.4.1's GPU delegate computed both wrong on an Adreno 740: uncorrelated audio at 64 frames, -1.0 everywhere at 128 and 192. With the new file, the GPU at fp32 matches ggml as LiteRT's CPU does, 2.5 to 2.9x faster. `--no-gpu-fix` exports the old graph. Files exported before this decode the same as before on the CPU. ggtts does not decode on the GPU yet (`load.codec_runtime litert-gpu` is still refused).
+
 ## v0.1.0-rc.17 (2026-11-30)
 
 ### Added

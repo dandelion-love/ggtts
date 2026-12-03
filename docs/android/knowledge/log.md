@@ -2,6 +2,11 @@
 
 ## 2026-12-02
 
+- Found why LiteRT's GPU decoded the codec wrong (#747): it computes the ConvNeXt layer-scale broadcast multiply
+  wrong, and returns NaN from the transformer once the sliding window masks anything (float-minimum masks). Both are
+  rewritten in the export by default. The GPU at fp32 now matches ggml at every window and decodes 2.5 to 2.9x faster
+  than LiteRT's CPU. fp16 still drifts (#759). The bench report refuses a speed whose output fails parity.
+
 - Timed the code predictor's k-row verify on LiteRT on the Fold5 (#585): flat from 1 to 8 rows on the CPU, but one row
   costs twice ggml's, so a 4-row pass is 1.6 of ggml's one-row passes and speculative codebooks still do not pay.
 - Rendered with the LiteRT codec decoder inside ggtts on the Fold5 (#583): the decoder is about 1.5x faster than

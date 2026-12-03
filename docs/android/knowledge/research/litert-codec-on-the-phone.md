@@ -56,7 +56,9 @@ and one `t128` run of 905 s, 905,070 ms, against about 6.8 s for its other four)
 
 The CPU figure includes the gap between the fp16 LiteRT weights and ggml's q8_0 codec, and is in line with #582's
 desktop parity against the f32 codec. The GPU result is not a precision fault: fp32 gives the same wrong output. It is
-filed as #747.[^gpu] Until it is fixed, no GPU speed here is usable.
+filed as #747.[^gpu] No GPU speed in this note is usable. **Fixed since:** two ops the GPU computed wrong are
+rewritten in the export, and the GPU at fp32 now matches ggml and decodes 2.5 to 2.9x faster than LiteRT's CPU
+([the fix](/research/litert-gpu-codec-fix.md)).
 
 ## Memory
 
@@ -69,7 +71,8 @@ ships it.
 ## What this says
 
 * **For the decoder, LiteRT's CPU is faster than ggml's,** with the same audio: about 1.7x per second of audio.
-* **Its GPU would be faster again** (about 5.5x over its CPU) **but is broken** on this phone and runtime.
+* **Its GPU would be faster again** (about 5.5x over its CPU) **but is broken** on this phone and runtime. (Since
+  fixed in the export: [the fix](/research/litert-gpu-codec-fix.md).)
 * **#585 (talker and code predictor on LiteRT) should start,** with a small per-stage timing of the code predictor on
   LiteRT's CPU as its first step. The decoder is convolution-heavy and ggml runs its talker at q8_0, so the decoder's
   1.7x does not carry over by itself; the code predictor (12.7 s of this line's 29.8 s render) is where a win would

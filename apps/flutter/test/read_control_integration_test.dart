@@ -107,6 +107,10 @@ void main() {
       ) {
         await harness.tick();
       }
+      expect(
+        find.textContaining('gate may wait while earlier audio remains'),
+        findsOneWidget,
+      );
       expect(find.textContaining('queued frames 23040'), findsOneWidget);
       expect(
         find.textContaining('last observed queued frames 23040'),

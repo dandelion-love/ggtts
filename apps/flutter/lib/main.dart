@@ -2693,7 +2693,7 @@ class _ReadPageState extends State<ReadPage> {
               Text(_status, key: const Key('status')),
               if (_adaptiveTrial)
                 Text(
-                  'Adaptive software buffering; maximum gate wait ${(_settings['output'] is Map ? (_settings['output'] as Map)['adaptive_buffer_ms'] : null) ?? widget.adaptiveConfig?['waitMs'] ?? 'unknown'} ms when audio is available; paused time and pending downstream output are excluded. '
+                  'Adaptive software buffering; maximum gate wait ${(_settings['output'] is Map ? (_settings['output'] as Map)['adaptive_buffer_ms'] : null) ?? widget.adaptiveConfig?['waitMs'] ?? 'unknown'} ms when audio is available; pause time is excluded; the gate may wait while earlier audio remains in the software output queue. '
                   '${_gate.stopRequested || _gate.terminal ? 'Last observed' : 'Estimated'} delivered audio per active-render second (includes prefill and planned gaps) '
                   '${adaptiveRateLabel(_adaptiveRateMillionths, _adaptiveRateStale)}; '
                   '${_gate.stopRequested || _gate.terminal ? 'last observed queued frames' : 'queued frames'} ${_adaptivePending ?? 'unknown'}. Older native libraries may include initial output setup in the rate estimate. Software progress is not audible playback.',

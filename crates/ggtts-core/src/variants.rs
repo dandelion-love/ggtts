@@ -85,7 +85,8 @@ pub const SPECULATE: &[Variant] = &[
 /// default) hands each kept chunk, judged and trimmed. `frame` hands the plan's first chunk as its frames are decoded,
 /// through the engine's carried-state frame decoder, drawn once and untrimmed, and every later chunk as `chunk` does
 /// (contract C6 in `docs/render-pipeline.md`). Its first chunk's samples are the carried decoder's, which are not
-/// bit-identical to the batch decode, so its class is unmeasured.
+/// bit-identical to the batch decode, so its class is unmeasured. `frame_all` opts every chunk into the same
+/// untrimmed, no-redraw frame path; it requires ordered sequential scheduling and raw streaming.
 pub const STREAM_UNITS: &[Variant] = &[
     Variant {
         name: "chunk",
@@ -97,10 +98,15 @@ pub const STREAM_UNITS: &[Variant] = &[
         identity: Identity::Unmeasured,
         engines: Some(&["qwen3-tts"]),
     },
+    Variant {
+        name: "frame_all",
+        identity: Identity::Unmeasured,
+        engines: Some(&["qwen3-tts"]),
+    },
 ];
 
 /// `render.stream_unit`'s values by name, as its table row lists them.
-pub const STREAM_UNIT_NAMES: &[&str] = &["chunk", "frame"];
+pub const STREAM_UNIT_NAMES: &[&str] = &["chunk", "frame", "frame_all"];
 
 /// The stream unit every render runs when none is named.
 pub const DEFAULT_STREAM_UNIT: &str = "chunk";

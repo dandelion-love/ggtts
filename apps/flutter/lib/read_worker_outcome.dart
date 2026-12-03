@@ -24,7 +24,7 @@ Future<void> runReadOutcome({
   try {
     await cleanup();
   } catch (error) {
-    failure ??= error;
+    failure = failure == null ? error : ReadOutcomeFailure(failure, error);
   }
   String? token;
   if (failure == null && !stopped) {
@@ -37,8 +37,8 @@ Future<void> runReadOutcome({
   if (failure != null || stopped) {
     try {
       await discard();
-    } catch (_) {
-      // Keep the original failure and still notify the caller.
+    } catch (error) {
+      failure = failure == null ? error : ReadOutcomeFailure(failure, error);
     }
     if (failure != null) {
       send({'error': failure.toString()});
@@ -48,4 +48,12 @@ Future<void> runReadOutcome({
   } else {
     send({'done': true, 'token': token});
   }
+}
+
+/// Keep both failures visible when a later cleanup also fails.
+class ReadOutcomeFailure implements Exception {
+  const ReadOutcomeFailure(this.first, this.second);
+  final Object first, second;
+  @override
+  String toString() => '$first; additionally: $second';
 }

@@ -62,12 +62,14 @@ class ResidentModel<T extends Object> {
 
   /// Runs a preparation or render on the resident model in submission order.
   /// An operation error evicts the model so a later request cannot reuse a
-  /// potentially invalid native handle.
+  /// potentially invalid native handle. A caller may opt into retention for
+  /// a specifically verified error; a failed decision still evicts.
   Future<R> use<R>(
     Map<String, Object?> document,
     FutureOr<R> Function(T model) action, {
     FutureOr<bool> Function()? cancelled,
     FutureOr<T> Function(Map<String, Object?> document)? open,
+    FutureOr<bool> Function(Object error)? retainOnFailure,
   }) {
     if (_closing) return Future<R>.error(StateError('model worker is closing'));
     if (_poisoned) return Future<R>.error(const ResidentPoisoned());
@@ -101,6 +103,15 @@ class ResidentModel<T extends Object> {
         if (await interrupted()) throw const ResidentStopped();
         return result;
       } catch (error, stack) {
+        var retain = false;
+        if (!_closing && retainOnFailure != null) {
+          try {
+            retain = await retainOnFailure(error);
+          } catch (_) {
+            // An uncertain decision must keep the conservative eviction path.
+          }
+        }
+        if (retain && !_closing) Error.throwWithStackTrace(error, stack);
         return _evictAfterFailure(error, stack);
       }
     });

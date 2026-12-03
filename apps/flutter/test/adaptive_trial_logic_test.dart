@@ -17,6 +17,31 @@ class _Producer implements AdaptiveProducerPort {
 }
 
 void main() {
+  test(
+    'track progress waits for completed submissions and rejects invalid epochs',
+    () {
+      final p = SoftwareProgress();
+      expect(p.observeTrack(head: 7, submitted: 10, revision: 1), isNull);
+      p.submittedThrough(4);
+      expect(p.observeTrack(head: 7, submitted: 10, revision: 1), 4);
+      p.submittedThrough(10);
+      expect(p.observeTrack(head: 7, submitted: 10, revision: 1), 7);
+      expect(
+        () => p.observeTrack(head: 6, submitted: 10, revision: 1),
+        throwsStateError,
+      );
+      expect(
+        () => p.observeTrack(head: 8, submitted: 10, revision: 2),
+        throwsStateError,
+      );
+      expect(
+        () => p.observeTrack(head: 11, submitted: 10, revision: 1),
+        throwsStateError,
+      );
+      expect(p.observeTrack(head: 10, submitted: 10, revision: 1), 10);
+    },
+  );
+
   test('adaptive frame bounds derive from actual rate and explicit wait', () {
     for (final rate in [16000, 24000, 48000]) {
       final c = adaptiveConfigFor(rate, 5000);

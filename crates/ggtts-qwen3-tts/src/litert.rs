@@ -1,4 +1,5 @@
-//! The codec decoder on Google's LiteRT runtime (#583, #758): `load.codec_runtime = "litert-cpu"` or `"litert-gpu"`.
+//! The codec decoder on Google's LiteRT runtime (#583, #758, #759): `load.codec_runtime = "litert-cpu"`, `"litert-gpu"`
+//! or `"litert-gpu-fp16"`.
 //!
 //! The decoder is the codec's LiteRT export (`scripts/litert/codec_export_shared.py`): one `.tflite` file whose
 //! signatures `t<N>` each take codes `[1, 16, N]` int32 and give samples `[1, 1, N * 1920]` float32. A chunk of `F`
@@ -23,8 +24,12 @@
 //! (`litert/c/options/litert_gpu_options.cc`). The accelerators asked for are the GPU and the CPU, in that order, as
 //! LiteRT's own GPU examples ask: the GPU delegate takes about 990 of each window's 1,160 ops, and the CPU runs the
 //! rest (the codebook lookup and the dequantize of the fp16 weights), which the GPU delegate does not support. With
-//! the GPU alone, compiling fails (status 504 on a Galaxy Z Fold5). fp16 precision drifts from ggml's output (correlation 0.974 on a
-//! Galaxy Z Fold5) and is not offered until it is shown to sound right (#759). The GPU accelerator is a second
+//! the GPU alone, compiling fails (status 504 on a Galaxy Z Fold5). fp16 precision is its own runtime,
+//! `litert-gpu-fp16` ([`Accel::GpuFp16`], #759): the same GPU and CPU with `precision = 1`
+//! (`kLiteRtDelegatePrecisionFp16`), opt-in and never the default. Its output drifts from fp32's (correlation about
+//! 0.977 on a Galaxy Z Fold5), and a blind A/B listen heard no difference on 6 of 6 pairs (6 pairs, one voice, one
+//! phone GPU, Adreno 740); it took about 119 ms per second of audio against fp32's 262, with about half the GPU
+//! memory. `litert-gpu` stays at fp32. The GPU accelerator is a second
 //! library, `libLiteRtClGlAccelerator.so` from `com.google.ai.edge.litert:litert-gpu`, which LiteRT opens itself from
 //! the directory named by the environment's runtime library option, set here to the directory `libLiteRt.so` was
 //! opened from. Two refusals keep the GPU from ever decoding silently wrong or silently on the CPU:
@@ -55,6 +60,8 @@ pub enum Accel {
     Cpu,
     /// The GPU accelerator, at fp32 precision.
     Gpu,
+    /// The GPU accelerator, at fp16 precision (#759): opt-in, never what `litert-gpu` runs.
+    GpuFp16,
 }
 
 impl Accel {
@@ -63,6 +70,7 @@ impl Accel {
         match self {
             Accel::Cpu => "litert-cpu",
             Accel::Gpu => "litert-gpu",
+            Accel::GpuFp16 => "litert-gpu-fp16",
         }
     }
 
@@ -71,6 +79,7 @@ impl Accel {
         match self {
             Accel::Cpu => OPTION,
             Accel::Gpu => "load.codec_runtime litert-gpu",
+            Accel::GpuFp16 => "load.codec_runtime litert-gpu-fp16",
         }
     }
 
@@ -79,15 +88,21 @@ impl Accel {
         match runtime {
             "litert-cpu" => Some(Accel::Cpu),
             "litert-gpu" => Some(Accel::Gpu),
+            "litert-gpu-fp16" => Some(Accel::GpuFp16),
             _ => None,
         }
+    }
+
+    /// Whether it runs on the GPU accelerator, at either precision.
+    pub fn is_gpu(self) -> bool {
+        matches!(self, Accel::Gpu | Accel::GpuFp16)
     }
 
     /// An error made under the CPU's option, reworded to name this accelerator's.
     fn reword(self, e: EngineError) -> EngineError {
         match self {
             Accel::Cpu => e,
-            Accel::Gpu => EngineError(e.0.replacen(OPTION, self.option(), 1)),
+            Accel::Gpu | Accel::GpuFp16 => EngineError(e.0.replacen(OPTION, self.option(), 1)),
         }
     }
 }
@@ -190,10 +205,14 @@ fn cpu_options(threads: i32, cache: Option<&Path>) -> String {
     text
 }
 
-/// The GPU accelerator's options, as LiteRT's own GPU options encode them (TOML): fp32 precision
-/// (`kLiteRtDelegatePrecisionFp32`).
-fn gpu_options() -> String {
-    "precision = 2\n".to_string()
+/// The GPU accelerator's options, as LiteRT's own GPU options encode them (TOML): the precision,
+/// `kLiteRtDelegatePrecisionFp32` (2) for `litert-gpu` and `kLiteRtDelegatePrecisionFp16` (1) only for
+/// `litert-gpu-fp16` (#759). Never LiteRT's default (0), which leaves the precision to the delegate.
+fn gpu_options(accel: Accel) -> String {
+    match accel {
+        Accel::GpuFp16 => "precision = 1\n".to_string(),
+        Accel::Cpu | Accel::Gpu => "precision = 2\n".to_string(),
+    }
 }
 
 /// The directory the library `handle` was opened from, found by one of its symbols: where LiteRT looks for its GPU
@@ -420,7 +439,7 @@ impl LiteRtDecoder {
         };
         let cache = match accel {
             Accel::Cpu => cache.and_then(|dir| cache_file(dir, tflite)),
-            Accel::Gpu => None,
+            Accel::Gpu | Accel::GpuFp16 => None,
         };
         d.compile(tflite, threads, cache.as_deref())?;
         Ok(d)
@@ -429,7 +448,7 @@ impl LiteRtDecoder {
     fn compile(&mut self, tflite: &Path, threads: i32, cache: Option<&Path>) -> Result<(), EngineError> {
         let a = &self.api;
         let path = CString::new(tflite.to_string_lossy().as_bytes()).map_err(|_| err("the path has a NUL byte"))?;
-        let gpu = self.accel == Accel::Gpu;
+        let gpu = self.accel.is_gpu();
         // The GPU accelerator library is looked for beside libLiteRt.so.
         self.library_dir = if gpu {
             library_dir(a.create_environment as *const c_void)
@@ -485,7 +504,7 @@ impl LiteRtDecoder {
                 // dequantize, about 170 of 1,160 per window), as LiteRT's own GPU-and-CPU option list asks.
                 let mut opaque_options = vec![(c"cpu_options", cpu_options(threads, cache))];
                 let hw = if gpu {
-                    opaque_options.insert(0, (c"gpu_options", gpu_options()));
+                    opaque_options.insert(0, (c"gpu_options", gpu_options(self.accel)));
                     HW_GPU | HW_CPU
                 } else {
                     HW_CPU
@@ -791,10 +810,26 @@ mod tests {
         assert_eq!(std::mem::size_of::<EnvOption>(), 24);
         assert_eq!(std::mem::offset_of!(EnvOption, any), 8);
         assert_eq!(std::mem::offset_of!(Any, value), 8);
-        assert_eq!(gpu_options(), "precision = 2\n");
+        assert_eq!(gpu_options(Accel::Gpu), "precision = 2\n");
         assert_eq!(Accel::of_runtime("litert-gpu"), Some(Accel::Gpu));
         assert_eq!(Accel::of_runtime("litert-cpu"), Some(Accel::Cpu));
         assert_eq!(Accel::of_runtime("ggml"), None);
+    }
+
+    /// #759: fp16 is its own runtime. `litert-gpu` keeps fp32; only `litert-gpu-fp16` asks LiteRT for fp16, and its
+    /// errors name its own value.
+    #[test]
+    fn fp16_is_only_litert_gpu_fp16() {
+        assert_eq!(Accel::of_runtime("litert-gpu-fp16"), Some(Accel::GpuFp16));
+        assert_eq!(gpu_options(Accel::GpuFp16), "precision = 1\n");
+        assert_eq!(gpu_options(Accel::Gpu), "precision = 2\n");
+        assert!(Accel::Gpu.is_gpu() && Accel::GpuFp16.is_gpu() && !Accel::Cpu.is_gpu());
+        assert_eq!(Accel::GpuFp16.runtime(), "litert-gpu-fp16");
+        let config = crate::codec::Config::of_defaults();
+        let e = LiteRtDecoder::load(Path::new("/no/such/codec.tflite"), config, Accel::GpuFp16, 4, None)
+            .err()
+            .expect("refused");
+        assert!(e.0.starts_with("load.codec_runtime litert-gpu-fp16:"), "{}", e.0);
     }
 
     #[test]

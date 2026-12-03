@@ -77,6 +77,15 @@ void main() {
       codecRuntimeChoices(const ['ggml', 'litert-cpu', 'litert-gpu'], null),
       ['ggml', 'litert-cpu', 'litert-gpu'],
     );
+    expect(
+      codecRuntimeChoices(const [
+        'ggml',
+        'litert-cpu',
+        'litert-gpu',
+        'litert-gpu-fp16',
+      ], null),
+      ['ggml', 'litert-cpu', 'litert-gpu', 'litert-gpu-fp16'],
+    );
     // Before a model is prepared, only the default and the saved choice.
     expect(codecRuntimeChoices(const [], 'litert-cpu'), ['ggml', 'litert-cpu']);
     expect(
@@ -113,11 +122,15 @@ void main() {
       'ggml',
       'litert-cpu',
       'litert-gpu',
+      'litert-gpu-fp16',
     ]);
+    // The fp16 GPU decode is its own entry beside litert-gpu, never the
+    // default (#759).
     expect(await runtimeLabels(tester), [
       'ggml (default)',
       'litert-cpu',
       'litert-gpu',
+      'litert-gpu-fp16',
     ]);
   });
 

@@ -54,11 +54,11 @@ pub struct Voice {
     /// CPU threads for the default code predictor (#585, `load.subtalker_threads`); none runs it on the load's
     /// threads, as the talker step and the decoder always do. Defaults to [`DEFAULT_CP_THREADS`].
     pub cp_threads: Option<i32>,
-    /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu` and
-    /// `litert-gpu` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds with the `litert`
-    /// feature.
+    /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu`, `litert-gpu`
+    /// and `litert-gpu-fp16` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds
+    /// with the `litert` feature.
     pub codec_runtime: String,
-    /// The codec decoder exported to LiteRT (`load.codec_litert`), for `codec_runtime` litert-cpu or litert-gpu.
+    /// The codec decoder exported to LiteRT (`load.codec_litert`), for a LiteRT `codec_runtime`.
     pub codec_litert: Option<PathBuf>,
     /// Where LiteRT keeps the decoder's packed weights between loads (`<cache root>/litert`, from `load.cache_dir`);
     /// none packs them in memory on every load, at about 0.9 GB more peak memory on a phone (#583).
@@ -218,6 +218,7 @@ impl Qwen3Tts {
                     (true, _) => "ggml-cuda",
                     (false, "litert-cpu") => "ggml-cpu+litert-cpu",
                     (false, "litert-gpu") => "ggml-cpu+litert-gpu",
+                    (false, "litert-gpu-fp16") => "ggml-cpu+litert-gpu-fp16",
                     (false, _) => "ggml-cpu",
                 }
                 .into(),
@@ -244,13 +245,13 @@ impl Qwen3Tts {
     }
 }
 
-/// The codec decoder `voice.codec_runtime` names (#583, #758): ggml's, or LiteRT's on the CPU or the GPU over
-/// `voice.codec_litert` with the codec GGUF's configuration. A runtime this build lacks is an error naming the
+/// The codec decoder `voice.codec_runtime` names (#583, #758, #759): ggml's, or LiteRT's on the CPU or the GPU (fp32,
+/// or fp16 only for `litert-gpu-fp16`) over `voice.codec_litert` with the codec GGUF's configuration. A runtime this build lacks is an error naming the
 /// option, never a fallback.
 fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn CodecDecoder>, EngineError> {
     match voice.codec_runtime.as_str() {
         "ggml" => Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?)),
-        runtime @ ("litert-cpu" | "litert-gpu") => {
+        runtime @ ("litert-cpu" | "litert-gpu" | "litert-gpu-fp16") => {
             if voice.device.is_cuda() {
                 return Err(EngineError(format!(
                     "load.codec_runtime {runtime}: the talker runs on cuda; LiteRT's decoder is for --device cpu"
@@ -264,7 +265,7 @@ fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn Co
             litert_decoder(runtime, codec, tflite, threads, voice.codec_litert_cache.as_deref())
         }
         other => Err(EngineError(format!(
-            "load.codec_runtime {other}: not a codec runtime this engine runs (ggml, litert-cpu, litert-gpu)"
+            "load.codec_runtime {other}: not a codec runtime this engine runs (ggml, litert-cpu, litert-gpu, litert-gpu-fp16)"
         ))),
     }
 }

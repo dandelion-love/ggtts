@@ -1271,7 +1271,7 @@ mod tests {
     /// its key, so the app's decoder picker can offer ggml; any other load failure stays an engine error with no key.
     #[test]
     fn a_litert_load_failure_refuses_the_codec_runtime_by_its_key() {
-        for runtime in ["litert-gpu", "litert-cpu"] {
+        for runtime in ["litert-gpu", "litert-gpu-fp16", "litert-cpu"] {
             let engine_message = format!("load.codec_runtime {runtime}: LiteRT registered no GPU accelerator");
             let Err(((code, msg), key)) = super::guard_keyed(|| -> Result<(), super::Fail> {
                 Err(super::codec_runtime_err(engine_message.clone()))

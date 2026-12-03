@@ -165,7 +165,7 @@ const NONE: &[&str] = &[];
 pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt"];
 
 /// The runtimes `load.codec_runtime` names; an engine runs those [`Capabilities::codec_runtimes`] lists.
-pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu"];
+pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"];
 
 /// The Qwen3-TTS sampler settings, frame cap, language and codec runtime, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
@@ -451,14 +451,17 @@ pub const TABLE: &[Descriptor] = &[
                (#758), both from the file load.codec_litert names, in builds that include LiteRT (capabilities list \
                them). litert-gpu needs LiteRT's GPU accelerator library beside its runtime and a decoder file \
                exported with the GPU fixes (#747); it is refused at load without either, never run on the CPU alone. \
-               The CPU runs only the ops the GPU delegate cannot (the codebook lookup and weight dequantize).",
+               The CPU runs only the ops the GPU delegate cannot (the codebook lookup and weight dequantize). \
+               litert-gpu-fp16 is the same GPU decode at fp16 precision (#759), opt-in and never the default: about \
+               2.2x faster than fp32 with about half the GPU memory, measurably different from fp32 on the spectrum, \
+               and heard as no different in a blind A/B listen (6 of 6 pairs; one voice, one phone GPU).",
         ..row("codec_runtime", SL, L, Kind::Choice(CODEC_RUNTIMES), "null")
     },
     Descriptor {
         flags: &["--codec-litert"],
         help: "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one \
                .tflite file with a signature t<N> per window of N frames; each chunk is decoded whole by the \
-               smallest window that holds it. Needs load.codec_runtime litert-cpu or litert-gpu; load.codec still names the codec \
+               smallest window that holds it. Needs a LiteRT load.codec_runtime (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec \
                GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under \
                load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
         ..row("codec_litert", SL, L, Kind::Path, "null")
@@ -894,7 +897,7 @@ pub struct Load {
     /// Qwen3-TTS's codec decoder runtime ([`CODEC_RUNTIMES`]); ggml when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec_runtime: Option<String>,
-    /// Qwen3-TTS's codec decoder as a LiteRT file, for `codec_runtime` litert-cpu or litert-gpu.
+    /// Qwen3-TTS's codec decoder as a LiteRT file, for a LiteRT `codec_runtime`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec_litert: Option<PathBuf>,
 }
@@ -1692,8 +1695,8 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
     if runtime == "ggml" && l.codec_litert.is_some() {
         return Some(Refusal::new(
             "load.codec_litert",
-            "refused without load.codec_runtime litert-cpu or litert-gpu: the file is what the LiteRT decoder runs, \
-             and the codec decodes on ggml",
+            "refused without a LiteRT load.codec_runtime (litert-cpu, litert-gpu or litert-gpu-fp16): the file is \
+             what the LiteRT decoder runs, and the codec decodes on ggml",
         ));
     }
     // A draft tree replaces the speculative predictor's chain (#724): without speculation it would do nothing.

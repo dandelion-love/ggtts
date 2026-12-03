@@ -450,7 +450,8 @@ pub const TABLE: &[Descriptor] = &[
                litert-cpu is Google's LiteRT on the CPU (#583) and litert-gpu LiteRT on the GPU at fp32 precision \
                (#758), both from the file load.codec_litert names, in builds that include LiteRT (capabilities list \
                them). litert-gpu needs LiteRT's GPU accelerator library beside its runtime and a decoder file \
-               exported with the GPU fixes (#747); it is refused at load without either, never run on the CPU alone.                The CPU runs only the ops the GPU delegate cannot (the codebook lookup and weight dequantize).",
+               exported with the GPU fixes (#747); it is refused at load without either, never run on the CPU alone. \
+               The CPU runs only the ops the GPU delegate cannot (the codebook lookup and weight dequantize).",
         ..row("codec_runtime", SL, L, Kind::Choice(CODEC_RUNTIMES), "null")
     },
     Descriptor {

@@ -404,12 +404,17 @@ Future<void> renderWithSession(
           Map<String, Object?>.from(request['render'] as Map),
           (piece) {
             adaptiveProducer?.beginPiece(piece);
+            final deferEmpty =
+                request['adaptiveTrial'] == true &&
+                adaptiveProducer == null &&
+                piece.samples.isEmpty;
             spectrumPiece = piece;
             try {
               timings.piece(
                 samples: piece.samples.length,
                 rate: piece.rate,
                 setup: () {
+                  if (deferEmpty) return;
                   if (!audioReady) {
                     if (audio.init(sampleRate: piece.rate) != 0) {
                       if (audio.state() == 3) throw ReadStopped();
@@ -431,8 +436,11 @@ Future<void> renderWithSession(
                     );
                   }
                 },
-                save: () => pending!.append(piece),
+                save: () {
+                  if (!deferEmpty) pending!.append(piece);
+                },
                 handoff: () {
+                  if (deferEmpty) return;
                   if (adaptiveProducer != null) {
                     adaptiveProducer!.pushPiece(piece);
                   } else {
@@ -495,7 +503,8 @@ Future<void> renderWithSession(
           onBoundaryEventEntry: request['adaptiveTrial'] == true
               ? (frames, rate) {
                   final clock = request['adaptiveClock'] as int;
-                  final first = rate != null && adaptiveProducer == null;
+                  final first =
+                      rate != null && frames > 0 && adaptiveProducer == null;
                   final frozen =
                       first && adaptiveOutput!.api.hasFirstClockRecord;
                   if (frozen) {

@@ -18,7 +18,8 @@
  *   7  ggtts_load_opts_with_progress
  *   8  ggtts_load_opts_cancellable
  *   9  ggtts_render_opts_boundaries_cancellable
- *  10  optional-use bounded adaptive software controller */
+ *  10  optional-use bounded adaptive software controller
+ *  11  first-PCM generation-clock recording */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -29,7 +30,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 10
+#define GGTTS_ABI_VERSION 11
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -275,6 +276,8 @@ int32_t ggtts_adaptive_metrics(uint64_t id, ggtts_adaptive_snapshot *out);
 int32_t ggtts_adaptive_clock_new(uint64_t *out);
 int32_t ggtts_adaptive_clock_start(uint64_t clock);
 int32_t ggtts_adaptive_clock_bind(uint64_t clock, uint64_t buffer);
+/* ABI 11: record first validated PCM against the frozen pre-bind interval once. */
+int32_t ggtts_adaptive_clock_record_first(uint64_t clock, size_t frames);
 int32_t ggtts_adaptive_clock_tick(uint64_t clock, size_t frames, int32_t end, int32_t *accepted);
 int32_t ggtts_adaptive_clock_pause(uint64_t clock, int32_t pause);
 /* Snapshot only; it cannot prove the cause of an earlier output failure. */

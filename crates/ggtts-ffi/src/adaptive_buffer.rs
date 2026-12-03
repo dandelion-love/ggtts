@@ -253,6 +253,8 @@ struct ClockState {
     since: Option<std::time::Instant>,
     unbound_active: Duration,
     pending_frames: usize,
+    first_recorded: bool,
+    first_frozen: bool,
     epoch: u64,
     started_epoch: u64,
     paused: bool,
@@ -285,6 +287,46 @@ impl Drop for RateClock {
     }
 }
 impl ClockState {
+    // First PCM was timestamped before rate-specific activation. No wall time
+    // spent in activation is included in the frozen pre-bind interval.
+    fn record_first(&mut self, frames: usize) -> Result<bool, Fail> {
+        if self.stopped {
+            return Err((GGTTS_ERR_STOPPED, "adaptive clock stopped".into()));
+        }
+        if self.first_recorded || !self.first_frozen || self.since.is_some() {
+            return Err((GGTTS_ERR_ARG, "invalid first PCM clock record".into()));
+        }
+        let buffer = self
+            .buffer
+            .as_ref()
+            .ok_or((GGTTS_ERR_ARG, "clock is not bound".into()))?;
+        if buffer.retired.load(Ordering::Acquire) {
+            return Err((GGTTS_ERR_STOPPED, "adaptive buffer freed".into()));
+        }
+        self.first_recorded = true;
+        if self.paused || self.started_epoch != self.epoch {
+            self.unbound_active = Duration::ZERO;
+            self.pending_frames = 0;
+            return Ok(false);
+        }
+        let elapsed = std::mem::take(&mut self.unbound_active);
+        self.pending_frames = self
+            .pending_frames
+            .checked_add(frames)
+            .ok_or((GGTTS_ERR_ENGINE, "clock frame count overflow".into()))?;
+        if elapsed.is_zero() {
+            return Ok(false);
+        }
+        let epoch = buffer.buffer.metrics().map_err(err)?.pause_epoch;
+        let accepted = buffer
+            .buffer
+            .observe_if_epoch(self.pending_frames, elapsed, epoch)
+            .map_err(err)?;
+        if accepted {
+            self.pending_frames = 0;
+        }
+        Ok(accepted)
+    }
     fn tick_at(&mut self, now: std::time::Instant, frames: usize, end: bool) -> Result<bool, Fail> {
         if self.stopped {
             return Err((GGTTS_ERR_STOPPED, "adaptive clock stopped".into()));
@@ -298,6 +340,9 @@ impl ClockState {
         if self.buffer.is_none() {
             if frames != 0 {
                 return Err((GGTTS_ERR_ARG, "bind a rate before reporting PCM".into()));
+            }
+            if end {
+                self.first_frozen = true;
             }
             if valid {
                 self.unbound_active = self.unbound_active.saturating_add(now.saturating_duration_since(since));
@@ -360,6 +405,8 @@ pub unsafe extern "C" fn ggtts_adaptive_clock_new(out: *mut u64) -> i32 {
             since: None,
             unbound_active: Duration::ZERO,
             pending_frames: 0,
+            first_recorded: false,
+            first_frozen: false,
             epoch: 0,
             started_epoch: 0,
             paused: false,
@@ -396,6 +443,7 @@ pub extern "C" fn ggtts_adaptive_clock_start(id: u64) -> i32 {
             return Err((GGTTS_ERR_ARG, "clock already running".into()));
         }
         s.since = Some(std::time::Instant::now());
+        s.first_frozen = false;
         s.started_epoch = s.epoch;
         Ok(())
     })
@@ -433,6 +481,20 @@ pub extern "C" fn ggtts_adaptive_clock_bind(id: u64, buffer_id: u64) -> i32 {
         }
         drop(life);
         s.buffer = Some(buffer);
+        Ok(())
+    })
+}
+/// ABI 11: after freezing the unbound clock and binding, account the first
+/// validated PCM once without including buffer activation time.
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_clock_record_first(id: u64, frames: usize) -> i32 {
+    guard(|| {
+        let clock = clock_get(id)?;
+        let mut s = clock
+            .state
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock poisoned".into()))?;
+        s.record_first(frames)?;
         Ok(())
     })
 }
@@ -679,6 +741,8 @@ mod tests {
             since: Some(start),
             unbound_active: Duration::ZERO,
             pending_frames: 0,
+            first_recorded: false,
+            first_frozen: false,
             epoch: 0,
             started_epoch: 0,
             paused: false,
@@ -787,6 +851,8 @@ mod tests {
             since: Some(t),
             unbound_active: Duration::ZERO,
             pending_frames: 0,
+            first_recorded: false,
+            first_frozen: false,
             epoch: 0,
             started_epoch: 0,
             paused: false,
@@ -798,6 +864,115 @@ mod tests {
         state.since = Some(t + Duration::from_millis(10));
         assert!(state.tick_at(t + Duration::from_millis(30), 0, true).unwrap());
         assert_eq!(state.pending_frames, 0);
+        assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+    #[test]
+    fn first_record_uses_frozen_elapsed_once_even_after_activation_delay() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        let entry = get(id).unwrap();
+        let t = std::time::Instant::now();
+        let mut c = ClockState {
+            since: Some(t),
+            unbound_active: Duration::ZERO,
+            pending_frames: 0,
+            first_recorded: false,
+            first_frozen: false,
+            epoch: 0,
+            started_epoch: 0,
+            paused: false,
+            stopped: false,
+            buffer: None,
+        };
+        assert!(!c.tick_at(t + Duration::from_millis(10), 0, true).unwrap());
+        c.buffer = Some(entry.clone()); // Simulated activation happens after t+10ms.
+        assert!(c.record_first(240).unwrap());
+        assert!(c.record_first(240).is_err());
+        for n in 0..2 {
+            c.since = Some(t + Duration::from_secs(20 + n));
+            assert!(c
+                .tick_at(t + Duration::from_secs(20 + n) + Duration::from_millis(10), 240, true)
+                .unwrap());
+        }
+        assert_eq!(entry.buffer.metrics().unwrap().rate, Some(1.0));
+        assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+    #[test]
+    fn first_record_discards_prebind_pause_and_rejects_stop() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        let entry = get(id).unwrap();
+        let t = std::time::Instant::now();
+        let mut c = ClockState {
+            since: Some(t),
+            unbound_active: Duration::ZERO,
+            pending_frames: 0,
+            first_recorded: false,
+            first_frozen: false,
+            epoch: 0,
+            started_epoch: 0,
+            paused: false,
+            stopped: false,
+            buffer: None,
+        };
+        c.tick_at(t + Duration::from_millis(10), 0, true).unwrap();
+        c.epoch += 2;
+        c.buffer = Some(entry.clone());
+        assert!(!c.record_first(240).unwrap());
+        assert_eq!(c.unbound_active, Duration::ZERO);
+        assert_eq!(c.pending_frames, 0);
+        c.stopped = true;
+        assert_eq!(c.record_first(240).unwrap_err().0, GGTTS_ERR_STOPPED);
+        assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+    #[test]
+    fn zero_elapsed_first_record_retains_frames_for_next_window() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        let entry = get(id).unwrap();
+        let t = std::time::Instant::now();
+        let mut c = ClockState {
+            since: None,
+            unbound_active: Duration::ZERO,
+            pending_frames: 0,
+            first_recorded: false,
+            first_frozen: true,
+            epoch: 0,
+            started_epoch: 0,
+            paused: false,
+            stopped: false,
+            buffer: Some(entry),
+        };
+        assert!(!c.record_first(240).unwrap());
+        assert_eq!(c.pending_frames, 240);
+        c.since = Some(t);
+        assert!(c.tick_at(t + Duration::from_millis(10), 0, true).unwrap());
+        assert_eq!(c.pending_frames, 0);
+        assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+    #[test]
+    fn first_record_api_rejects_unfrozen_and_discards_real_prebind_pause() {
+        let mut clock = 0;
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut clock) }, 0);
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        assert_eq!(ggtts_adaptive_clock_record_first(clock, 1), GGTTS_ERR_ARG);
+        assert_eq!(ggtts_adaptive_clock_start(clock), 0);
+        let mut accepted = -1;
+        assert_eq!(unsafe { ggtts_adaptive_clock_tick(clock, 0, 1, &mut accepted) }, 0);
+        assert_eq!(ggtts_adaptive_clock_pause(clock, 1), 0);
+        assert_eq!(ggtts_adaptive_clock_pause(clock, 0), 0);
+        assert_eq!(ggtts_adaptive_clock_bind(clock, id), 0);
+        assert_eq!(ggtts_adaptive_clock_record_first(clock, 240), 0);
+        let c = clock_get(clock).unwrap();
+        let s = c.state.lock().unwrap();
+        assert_eq!(s.pending_frames, 0);
+        assert_eq!(s.unbound_active, Duration::ZERO);
+        drop(s);
+        assert_eq!(ggtts_adaptive_clock_record_first(clock, 240), GGTTS_ERR_ARG);
+        assert_eq!(ggtts_adaptive_clock_stop(clock), 0);
+        assert_eq!(ggtts_adaptive_clock_record_first(clock, 240), GGTTS_ERR_STOPPED);
+        assert_eq!(ggtts_adaptive_clock_free(clock), 0);
         assert_eq!(ggtts_adaptive_free(id), 0);
     }
     #[test]

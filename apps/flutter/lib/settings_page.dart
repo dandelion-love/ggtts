@@ -334,7 +334,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ),
                   const Text(
-                    'Optional software buffering, up to 20000 ms. This is a gate wait when audio is available; pause and pending downstream output are excluded. Generation can take longer, and continuous or audible playback is not guaranteed. Requires a compatible native library and output.',
+                    'Optional software buffering, up to 20000 ms. This is a gate wait when audio is available; pause time is excluded; the gate may wait while earlier audio remains in the software output queue. Generation can take longer, and continuous or audible playback is not guaranteed. Requires a compatible native library and output.',
                   ),
                   FilledButton(
                     onPressed: _picking || _saving ? null : _save,

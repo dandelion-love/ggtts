@@ -91,6 +91,112 @@ void main() {
       }
     },
   );
+  testWidgets('terminal adaptive metrics are labeled as last observed', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, adaptiveTrial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('adaptive-metrics');
+      for (
+        var i = 0;
+        i < 100 &&
+            find.textContaining('queued frames 23040').evaluate().isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(
+        find.textContaining('gate may wait while earlier audio remains'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('queued frames 23040'), findsOneWidget);
+      expect(
+        find.textContaining('last observed queued frames 23040'),
+        findsNothing,
+      );
+      await harness.tap('Stop');
+      expect(
+        find.textContaining('last observed queued frames 23040'),
+        findsOneWidget,
+      );
+      harness.worker!.send('adaptive-safe-stopped');
+      await harness.waitText('Read stopped.');
+      expect(
+        find.textContaining('last observed queued frames 23040'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Last observed delivered audio'),
+        findsOneWidget,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('failed adaptive read labels metrics as last observed', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, adaptiveTrial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('adaptive-metrics');
+      for (
+        var i = 0;
+        i < 100 &&
+            find.textContaining('queued frames 23040').evaluate().isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(find.textContaining('queued frames 23040'), findsOneWidget);
+      harness.worker!.send('adaptive-safe-failure');
+      await harness.waitText('Read failed.');
+      expect(
+        find.textContaining('last observed queued frames 23040'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Last observed delivered audio'),
+        findsOneWidget,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('completed adaptive read labels metrics as last observed', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, adaptiveTrial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('adaptive-metrics');
+      for (
+        var i = 0;
+        i < 100 &&
+            find.textContaining('queued frames 23040').evaluate().isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(find.textContaining('queued frames 23040'), findsOneWidget);
+      harness.worker!.send('adaptive-safe-done');
+      await harness.waitText('Audio submitted. Save the read or discard it.');
+      expect(
+        find.textContaining('last observed queued frames 23040'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Last observed delivered audio'),
+        findsOneWidget,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
   testWidgets('expected monitor shutdown before ID does not signal Stop', (
     tester,
   ) async {
@@ -1342,10 +1448,26 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
             'adaptiveFailure': 'planted adaptive monitor failure',
             'adaptiveReadId': request['adaptiveReadId'],
           });
+        case 'adaptive-safe-done':
+          parent.send({'adaptiveSafe': true});
+          parent.send({
+            'done': true,
+            'token': '0123456789abcdef0123456789abcdef',
+          });
+          commands.close();
         case 'adaptive-safe-stopped':
           parent.send({'adaptiveSafe': true});
           parent.send({'stopped': true});
           commands.close();
+        case 'adaptive-metrics':
+          parent.send({
+            'adaptiveMetrics': {
+              'rate': 420000,
+              'stale': false,
+              'pending': 23040,
+            },
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
         case 'adaptive-id':
           parent.send({'adaptiveId': 42});
         case 'adaptive-detach':

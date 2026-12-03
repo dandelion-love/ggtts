@@ -62,22 +62,28 @@ void main() {
       for (
         var i = 0;
         i < 100 &&
-            find.textContaining('Generation speed: 0.42×').evaluate().isEmpty;
+            find
+                .textContaining('Generation: 0.42× real time')
+                .evaluate()
+                .isEmpty;
         i++
       ) {
         await harness.tick();
       }
-      expect(find.textContaining('at or above target (100%)'), findsOneWidget);
+      expect(find.textContaining('100% of target'), findsOneWidget);
       harness.worker!.send('telemetry-old');
       await harness.tick();
-      expect(find.textContaining('at or above target (100%)'), findsOneWidget);
+      expect(find.textContaining('100% of target'), findsOneWidget);
       harness.worker!.send('adaptive-safe-stopped');
       await harness.waitText('Read stopped.');
       expect(
-        find.textContaining('buffer (last observed): at or above target'),
+        find.textContaining('buffer (last observed): 100% of target'),
         findsOneWidget,
       );
-      expect(find.textContaining('Generation speed: 0.42×'), findsOneWidget);
+      expect(
+        find.textContaining('Generation: 0.42× real time'),
+        findsOneWidget,
+      );
     } finally {
       await harness.close();
     }
@@ -94,22 +100,19 @@ void main() {
         for (
           var i = 0;
           i < 100 &&
-              find.textContaining('Generation speed: 0.42×').evaluate().isEmpty;
+              find
+                  .textContaining('Generation: 0.42× real time')
+                  .evaluate()
+                  .isEmpty;
           i++
         ) {
           await harness.tick();
         }
-        expect(
-          find.textContaining('at or above target (100%)'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('100% of target'), findsOneWidget);
         harness.worker!.send('telemetry-delayed');
         await harness.waitFor('delayed-telemetry-sent');
         await harness.tick();
-        expect(
-          find.textContaining('at or above target (100%)'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('100% of target'), findsOneWidget);
         harness.worker!.send('audio');
         harness.worker!.send('direct-handoff');
         await harness.tick();
@@ -117,14 +120,8 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 1200)),
         );
         await tester.pump(const Duration(milliseconds: 300));
-        expect(
-          find.textContaining('buffer (observed): unavailable'),
-          findsOneWidget,
-        );
-        expect(
-          find.textContaining('Generation speed: unavailable'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('buffer: unavailable'), findsOneWidget);
+        expect(find.textContaining('Generation: unavailable'), findsOneWidget);
         harness.worker!.send('adaptive-safe-stopped');
         await harness.waitText('Read stopped.');
       } finally {
@@ -144,12 +141,18 @@ void main() {
       for (
         var i = 0;
         i < 100 &&
-            find.textContaining('Generation speed: 0.42×').evaluate().isEmpty;
+            find
+                .textContaining('Generation: 0.42× real time')
+                .evaluate()
+                .isEmpty;
         i++
       ) {
         await harness.tick();
       }
-      expect(find.textContaining('Generation speed: 0.42×'), findsOneWidget);
+      expect(
+        find.textContaining('Generation: 0.42× real time'),
+        findsOneWidget,
+      );
       harness.worker!.send('adaptive-safe-failure');
       for (
         var i = 0;
@@ -160,7 +163,7 @@ void main() {
       }
       expect(find.byKey(const Key('error')), findsOneWidget);
       expect(
-        find.textContaining('buffer (last observed): at or above target'),
+        find.textContaining('buffer (last observed): 100% of target'),
         findsOneWidget,
       );
     } finally {

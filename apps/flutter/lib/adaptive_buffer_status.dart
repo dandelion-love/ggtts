@@ -29,15 +29,15 @@ class AdaptiveBufferStatus extends StatelessWidget {
     if (!available) {
       amount = 'unavailable';
     } else {
-      final percent = (pending! / target! * 100).toStringAsFixed(0);
+      final percent = (pending! * 100) ~/ target!;
       if (pending == 0) {
-        amount = 'empty (0% of target)';
+        amount = 'empty';
         color = Colors.red;
       } else if (pending! < target!) {
-        amount = 'below target ($percent%)';
+        amount = '$percent% of target';
         color = Colors.amber;
       } else {
-        amount = 'at or above target ($percent%)';
+        amount = '$percent% of target';
         color = Colors.green;
       }
     }
@@ -50,15 +50,15 @@ class AdaptiveBufferStatus extends StatelessWidget {
     } else if (rateMillionths == null || rateMillionths! < 0) {
       speed = 'measuring';
     } else {
-      speed = adaptiveRateLabel(rateMillionths, false);
+      speed = '${adaptiveRateLabel(rateMillionths, false)} real time';
     }
     final qualifier = lastObserved
         ? 'last observed'
         : paused
         ? 'paused'
-        : 'observed';
+        : '';
     return Tooltip(
-      message: 'Pending software render buffer relative to the adaptive target. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation speed is a conservative recent-window estimate and includes generated gap audio.',
+      message: 'Pending software render buffer relative to the adaptive target, rounded down to a whole percent. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation speed is a conservative recent-window estimate and includes generated gap audio.',
       child: Semantics(
         key: const Key('adaptive_buffer_status'),
         child: Row(
@@ -68,7 +68,7 @@ class AdaptiveBufferStatus extends StatelessWidget {
             if (color != null) const SizedBox(width: 6),
             Flexible(
               child: Text(
-                'Software render buffer ($qualifier): $amount · Generation speed: $speed',
+                'Render buffer${qualifier.isEmpty ? '' : ' ($qualifier)'}: $amount · Generation: $speed',
               ),
             ),
           ],

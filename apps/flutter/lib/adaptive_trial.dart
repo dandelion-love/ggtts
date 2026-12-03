@@ -80,6 +80,8 @@ typedef _PauseC = Int32 Function(Uint64, Int32);
 typedef _PauseD = int Function(int, int);
 typedef _MetricsC = Int32 Function(Uint64, Pointer<_Metrics>);
 typedef _MetricsD = int Function(int, Pointer<_Metrics>);
+typedef _ClockFirstC = Int32 Function(Uint64, Size);
+typedef _ClockFirstD = int Function(int, int);
 typedef _ClockNewC = Int32 Function(Pointer<Uint64>);
 typedef _ClockNewD = int Function(Pointer<Uint64>);
 typedef _ClockStateC = Int32 Function(Uint64, Pointer<Int32>);
@@ -130,6 +132,8 @@ class AdaptiveTrialApi {
       _clockStop = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_clock_stop'),
       _clockFree = lib.lookupFunction<_IdC, _IdD>('ggtts_adaptive_clock_free'),
       _pcmFree = lib.lookupFunction<_PcmFreeC, _PcmFreeD>('ggtts_pcm_free');
+  _ClockFirstD? _recordFirst;
+  bool get hasFirstClockRecord => _recordFirst != null;
   factory AdaptiveTrialApi(DynamicLibrary lib) {
     try {
       final abi = lib.lookupFunction<_AvailableC, _AvailableD>(
@@ -140,6 +144,11 @@ class AdaptiveTrialApi {
           'Adaptive software buffering requires native ABI 10.',
         );
       final api = AdaptiveTrialApi._(lib);
+      if (abi >= 11) {
+        api._recordFirst = lib.lookupFunction<_ClockFirstC, _ClockFirstD>(
+          'ggtts_adaptive_clock_record_first',
+        );
+      }
       if (api._available() != 1)
         throw UnsupportedError('Adaptive software buffering is unavailable.');
       return api;
@@ -252,6 +261,8 @@ class AdaptiveTrialApi {
   void clockStart(int clock) => _check(_clockStart(clock), 'clock start');
   void clockBind(int clock, int buffer) =>
       _check(_clockBind(clock, buffer), 'clock bind');
+  void clockRecordFirst(int clock, int frames) =>
+      _check(_recordFirst!(clock, frames), 'first clock record');
   bool clockTick(int clock, int frames, {required bool end}) => using((a) {
     final accepted = a<Int32>();
     _check(_clockTick(clock, frames, end ? 1 : 0, accepted), 'clock tick');

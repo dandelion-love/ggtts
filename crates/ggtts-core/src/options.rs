@@ -169,7 +169,7 @@ pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu"];
 
 /// The Qwen3-TTS sampler settings, frame cap, language and codec runtime, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 14] = [
+pub const SAMPLER: [&str; 15] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -180,6 +180,7 @@ pub const SAMPLER: [&str; 14] = [
     "load.subtalker_speculate",
     "load.subtalker_draft_offsets",
     "load.subtalker_draft_tree",
+    "load.subtalker_threads",
     "load.max_frames",
     "load.language",
     "load.codec_runtime",
@@ -389,6 +390,23 @@ pub const TABLE: &[Descriptor] = &[
             L,
             Kind::Choice(crate::variants::SPECULATE_NAMES),
             "null"
+        )
+    },
+    Descriptor {
+        flags: &["--subtalker-threads"],
+        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is load.threads. Its \
+               step is about 190 small nodes, so on a phone one thread can beat four, where each node's barrier \
+               across cores of different speeds costs more than the work (#585). Applies to the default predictor; \
+               the talker step and the decoder keep load.threads.",
+        ..row(
+            "subtalker_threads",
+            SL,
+            L,
+            Kind::Int {
+                min: 1,
+                max: i32::MAX as i64,
+            },
+            "null",
         )
     },
     Descriptor {
@@ -858,6 +876,9 @@ pub struct Load {
     /// Qwen3-TTS's tree of drafted codebooks per verify pass (#724); a chain when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtalker_draft_tree: Option<PathBuf>,
+    /// Qwen3-TTS's code-predictor CPU threads (#585); `threads` when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtalker_threads: Option<i32>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
@@ -902,6 +923,7 @@ impl Load {
                 .as_ref()
                 .map(|p| Value::from(p.display().to_string())),
         );
+        put("subtalker_threads", self.subtalker_threads.map(Value::from));
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));
         put("codec_runtime", self.codec_runtime.clone().map(Value::from));
@@ -936,6 +958,7 @@ impl Default for Load {
             subtalker_speculate: None,
             subtalker_draft_offsets: None,
             subtalker_draft_tree: None,
+            subtalker_threads: None,
             max_frames: None,
             language: None,
             codec_runtime: None,

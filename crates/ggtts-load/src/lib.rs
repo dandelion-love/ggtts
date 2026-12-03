@@ -302,6 +302,8 @@ pub struct Tuning {
     pub subtalker_draft_offsets: Option<std::path::PathBuf>,
     /// A tree of drafted codebooks per verify pass; none verifies a chain.
     pub subtalker_draft_tree: Option<std::path::PathBuf>,
+    /// CPU threads for the code predictor; unset is the load's threads.
+    pub subtalker_threads: Option<i32>,
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
@@ -329,6 +331,7 @@ impl Tuning {
             subtalker_speculate: load.subtalker_speculate.as_deref().and_then(|k| k.parse().ok()),
             subtalker_draft_offsets: load.subtalker_draft_offsets.clone(),
             subtalker_draft_tree: load.subtalker_draft_tree.clone(),
+            subtalker_threads: load.subtalker_threads,
             max_frames: load.max_frames,
             language: load
                 .language
@@ -364,6 +367,7 @@ impl Tuning {
         }
         voice.draft_offsets = self.subtalker_draft_offsets.clone();
         voice.draft_tree = self.subtalker_draft_tree.clone();
+        voice.cp_threads = self.subtalker_threads;
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
         }

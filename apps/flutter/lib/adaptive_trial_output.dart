@@ -204,6 +204,7 @@ void adaptiveTrialMonitor(
           status.send({
             'adaptiveReadId': args['readId'],
             'adaptiveMetrics': {
+              'observedAtUs': developer.Timeline.now,
               'rate': metrics.rateMillionths,
               'stale': metrics.rateStale != 0,
               'pending': metrics.pending,

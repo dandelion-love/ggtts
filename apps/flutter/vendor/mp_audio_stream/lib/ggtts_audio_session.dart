@@ -5,6 +5,8 @@ import 'package:ffi/ffi.dart';
 
 typedef _NewC = Uint64 Function();
 typedef _NewD = int Function();
+typedef _SupportedC = Int64 Function();
+typedef _SupportedD = int Function();
 typedef _OpC = Int64 Function(Uint64);
 typedef _OpD = int Function(int);
 typedef _InitC = Int64 Function(Uint64, Int64, Int64, Int64, Int64, Int64);
@@ -35,12 +37,23 @@ class AudioSession {
         _initBuffered = _optionalBufferedInit(lib),
         _endInput = _optionalOp(lib, 'ma_stream_session_end_input'),
         _buffering = _optionalOp(lib, 'ma_stream_session_buffering'),
-        _bufferDiagnostics = _optionalDiagnostics(lib);
+        _bufferDiagnostics = _optionalDiagnostics(lib),
+        _handoff = _optionalHandoff(lib),
+        _handoffSupported = _optionalHandoffSupported(lib);
 
   static _BufferedInitD? _optionalBufferedInit(DynamicLibrary lib) {
     try {
       return lib.lookupFunction<_BufferedInitC, _BufferedInitD>(
           'ma_stream_session_init_buffered');
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  static _OpD? _optionalHandoff(DynamicLibrary lib) {
+    try {
+      return lib
+          .lookupFunction<_OpC, _OpD>('ma_stream_session_handed_off_frames');
     } on ArgumentError {
       return null;
     }
@@ -58,6 +71,15 @@ class AudioSession {
   static _OpD? _optionalOp(DynamicLibrary lib, String name) {
     try {
       return lib.lookupFunction<_OpC, _OpD>(name);
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  static _SupportedD? _optionalHandoffSupported(DynamicLibrary lib) {
+    try {
+      return lib.lookupFunction<_SupportedC, _SupportedD>(
+          'ma_stream_handoff_supported');
     } on ArgumentError {
       return null;
     }
@@ -83,9 +105,22 @@ class AudioSession {
     return AudioSession._(_library(), id);
   }
 
+  /// False for older libraries or platforms without lock-free accounting.
+  static bool handoffAvailable() {
+    try {
+      final lib = _library();
+      return _optionalHandoff(lib) != null &&
+          _optionalHandoffSupported(lib)?.call() == 1;
+    } catch (_) {
+      return false;
+    }
+  }
+
   final int id;
   final _InitD _init;
   final _OpD _pause, _resume, _stop, _release, _empty, _state, _queued;
+  final _OpD? _handoff;
+  final _SupportedD? _handoffSupported;
   final _PushD _push;
   final _BufferedInitD? _initBuffered;
   final _OpD? _endInput, _buffering;
@@ -165,6 +200,13 @@ class AudioSession {
 
   /// Queued software frames, not frames presented by hardware; -1 if invalid.
   int queuedFrames() => _queued(id);
+
+  /// Availability does not imply that audio has reached the hardware.
+  bool get supportsHandoff =>
+      _handoff != null && _handoffSupported?.call() == 1;
+
+  /// Source frames supplied to output callbacks, or -1 if unavailable.
+  int handedOffFrames() => _handoff?.call(id) ?? -1;
 
   /// -1 invalid, 0 reserved, 1 running, 2 paused, 3 stopped.
   int state() => _state(id);

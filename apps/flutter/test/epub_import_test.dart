@@ -26,6 +26,62 @@ class InspectorProcess implements Process {
 }
 
 void main() {
+  test('remaining chapter metrics match actual Unicode suffixes', () {
+    const text = 'First 😀\n  \n尾聲 🐈\n ';
+    final book = ImportedBook(
+      text,
+      const ['One', 'Blank', 'Three', 'End'],
+      const [1, 1, 1, 1],
+      chapterOffsets: [
+        0,
+        text.indexOf('  '),
+        text.indexOf('尾'),
+        text.length - 1,
+      ],
+    );
+    final metrics = ChapterTextMetrics(book);
+    for (var i = 0; i < book.chapterOffsets.length; i++) {
+      final suffix = book.fromChapter(i);
+      expect(metrics.characters[i], suffix.runes.length);
+      expect(metrics.readable[i], suffix.trim().isNotEmpty);
+    }
+    expect(metrics.readable.last, isFalse);
+  });
+  test('remaining chapter metrics handle a split surrogate pair', () {
+    const text = 'a😀b';
+    final book = ImportedBook(
+      text,
+      const ['One', 'Two'],
+      const [1, 1],
+      chapterOffsets: const [0, 2],
+    );
+    final metrics = ChapterTextMetrics(book);
+    expect(metrics.characters[0], book.fromChapter(0).runes.length);
+    expect(metrics.characters[1], book.fromChapter(1).runes.length);
+  });
+  test('accepts book text beyond the former one-million-unit limit', () {
+    final text = 'A' * 1100000;
+    final book = ImportedBook.fromJson(
+      jsonEncode({
+        'format': 'ggtts-book-chapters/1',
+        'title': '  A book\nfor readers  ',
+        'chapters': [
+          {
+            'title': 'Long chapter',
+            'skippable': false,
+            'blocks': [
+              {'text': text},
+            ],
+            'chunks': [
+              {'paragraph': 0},
+            ],
+          },
+        ],
+      }),
+    );
+    expect(book.chapterText(0).length, text.length);
+    expect(book.title, 'A book for readers');
+  });
   test('reads planned blocks in chapter order and skips front matter', () {
     final book = ImportedBook.fromJson(
       jsonEncode({
@@ -70,6 +126,10 @@ void main() {
     expect(book.text, '甲乙。\n丙丁。\n第二章。');
     expect(book.chapterTitles, ['One', 'Two']);
     expect(book.chapterChunks, [2, 1]);
+    expect(book.chapterOffsets, [0, '甲乙。\n丙丁。\n'.length]);
+    expect(book.text.substring(book.chapterOffsets[1]), '第二章。');
+    expect(book.chapterText(0), '甲乙。\n丙丁。');
+    expect(book.fromChapter(1), '第二章。');
   });
 
   test('rejects an invalid chapter plan', () {
@@ -89,6 +149,29 @@ void main() {
     });
     expect(() => ImportedBook.fromJson(doc), throwsFormatException);
     expect(() => ImportedBook.fromJson('{}'), throwsFormatException);
+  });
+
+  test('gives untitled readable chapters usable navigation labels', () {
+    final book = ImportedBook.fromJson(
+      jsonEncode({
+        'format': 'ggtts-book-chapters/1',
+        'chapters': [
+          for (final title in [null, '  ', '  The third chapter  '])
+            {
+              'title': title,
+              'skippable': false,
+              'blocks': [
+                {'text': 'Readable text'},
+              ],
+              'chunks': [
+                {'paragraph': 0},
+              ],
+            },
+        ],
+      }),
+    );
+    expect(book.chapterTitles, ['Chapter 1', 'Chapter 2', 'The third chapter']);
+    expect(book.chapterText(2), 'Readable text');
   });
 
   test(

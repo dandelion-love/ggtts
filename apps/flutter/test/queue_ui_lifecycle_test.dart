@@ -219,7 +219,10 @@ void main() {
             () => events.contains('push_started'),
             'first push started',
           );
-          expect(find.text('Software queue: starting'), findsOneWidget);
+          await tester.ensureVisible(find.text('Details'));
+          await tester.tap(find.text('Details'));
+          await tester.pump();
+          expect(find.text('Buffer starting'), findsOneWidget);
           expect(find.textContaining('native model load'), findsOneWidget);
           expect(
             find.textContaining('First audio handed to output'),
@@ -248,7 +251,7 @@ void main() {
 
           if (!stuck)
             await waitFor(
-              () => find.text('Software queue: empty').evaluate().isNotEmpty,
+              () => find.text('Buffer empty').evaluate().isNotEmpty,
               'fresh zero',
             );
           if (stuck) {
@@ -285,13 +288,10 @@ void main() {
               lessThan(events.indexOf('control_closed')),
             );
             await waitFor(
-              () => find
-                  .text('Audio submitted. Save the read or discard it.')
-                  .evaluate()
-                  .isNotEmpty,
+              () => find.text('Ready to save').evaluate().isNotEmpty,
               'completed read',
             );
-            expect(find.text('Software queue: finishing'), findsNothing);
+            expect(find.text('Buffer finishing'), findsNothing);
           }
         } finally {
           File('${directory.path}/push-release').writeAsStringSync('release');

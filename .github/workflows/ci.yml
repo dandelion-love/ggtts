@@ -234,6 +234,79 @@ jobs:
           grep -F 'FAILED render/arm-join-every-mark' out.txt
           echo "red as required: the planted ceiling is seen"
 
+  tiny-cpu-diagnostic:
+    # One explicitly requested diagnostic PR. Normal checks remain unchanged.
+    if: github.event_name == 'pull_request' && github.base_ref == 'rc' && github.head_ref == 'gtd/issue-654' && github.event.pull_request.head.repo.full_name == github.repository
+    name: tiny CPU same-runner comparison (diagnostic)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GGTTS_TINY_CACHE: ${{ github.workspace }}/ggtts-tiny-cache
+      GGTTS_DEVICE: cpu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record CPU and compiler
+        run: |
+          set -eu
+          lscpu
+          cc --version
+          cmake --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version --verbose
+      - name: Fetch pinned ggml
+        run: |
+          set -eu
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{40\}\)";$/\1/p' crates/ggtts-ggml-sys/src/lib.rs)
+          test "$(git -C crates/ggtts-ggml-sys/ggml rev-parse HEAD)" = "$pin"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ggtts-tiny-cache
+          key: ggtts-tiny-${{ hashFiles('crates/ggtts-qwen3-tts/fixtures/tiny/SOURCE') }}
+      - name: Verify pinned fixture
+        run: |
+          set -euo pipefail
+          eval "$(scripts/tiny_fixture.sh)"
+          echo "GGTTS_TINY_TALKER=$GGTTS_TINY_TALKER" >> "$GITHUB_ENV"
+          echo "GGTTS_CODEC=$GGTTS_CODEC" >> "$GITHUB_ENV"
+      - name: Compare native and portable on this runner
+        run: |
+          set -uo pipefail
+          python3 scripts/test_tiny_cpu_diagnostic.py || exit 1
+          python3 scripts/test_check_tiny_cpu_build.py || exit 1
+          python3 scripts/tiny_cpu_diagnostic.py || exit 1
+          unset GGTTS_TINY_DIAGNOSTIC_TEXT
+          failed=0
+          for mode in native portable; do
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/tiny-654-$mode"
+            unset GGML_PORTABLE
+            if [ "$mode" = portable ]; then export GGML_PORTABLE=1; fi
+            echo "=== $mode ==="
+            if cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model the_stream_is_the_batch_decode_on_the_tiny_model -- --exact --ignored --nocapture > "$RUNNER_TEMP/$mode.log" 2>&1; then
+              status=0
+            else
+              status=$?
+              failed=1
+            fi
+            cat "$RUNNER_TEMP/$mode.log"
+            echo "$mode exit=$status"
+            grep -F 'test result: ok. 1 passed;' "$RUNNER_TEMP/$mode.log" || failed=1
+            for case in 'Prefix every=12 hold=32:' 'Prefix every=12 hold=8:' 'NewFramesOnly every=12 hold=32:'; do
+              [ "$(grep -Fc "$case" "$RUNNER_TEMP/$mode.log")" = 1 ] || failed=1
+            done
+            python3 scripts/check_tiny_cpu_build.py "$CARGO_TARGET_DIR" "$mode" || failed=1
+          done
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/tiny-654-native"
+          unset GGML_PORTABLE
+          if GGTTS_TINY_DIAGNOSTIC_TEXT=__missing__ cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model the_stream_is_the_batch_decode_on_the_tiny_model -- --exact --ignored --nocapture > "$RUNNER_TEMP/no-bus.log" 2>&1; then
+            echo 'Missing-fixture plant unexpectedly passed'; failed=1
+          fi
+          cat "$RUNNER_TEMP/no-bus.log"
+          grep -F 'no diagnostic fixture matched exactly once' "$RUNNER_TEMP/no-bus.log" || failed=1
+          exit "$failed"
+
   tiny-model:
     needs: specialized-selection
     # The no-change check on a real Qwen3-TTS engine, on CPU: the published v0.0.1 talker cut to one talker layer and
@@ -283,9 +356,14 @@ jobs:
             echo "GGTTS_TALKER=$GGTTS_TINY_TALKER"
             echo "GGTTS_CODEC=$GGTTS_CODEC"
           } >> "$GITHUB_ENV"
+      - name: Verify the ignored-test split cannot silently omit new tests
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model -- --ignored --list \
+            | python3 scripts/check_tiny_partition.py
       - name: The tiny model's own checks (the trace and a quiet hook change no token or sample on 8 texts; the planted drawing hook is red)
-        # The golden 1,024-frame carried-stream check runs in its own job, tiny-model-golden, for wall time.
-        run: cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model -- --ignored --nocapture --skip the_carried_stream_is_within_the_golden_tolerance
+        # Three long checks run separately under the same selector; the rest remain auto-included.
+        run: cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model -- --ignored --nocapture --skip the_carried_stream_is_within_the_golden_tolerance --skip the_stream_is_the_batch_decode_on_the_tiny_model --skip speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_model
       - name: The promotion gate's CPU instrument proof on the tiny model (the stop trace, the hook-boundary logit plant, every event instrument)
         run: |
           set -euo pipefail
@@ -385,6 +463,120 @@ jobs:
           cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model \
             the_carried_stream_is_within_the_golden_tolerance -- --exact --ignored --nocapture 2>&1 | tee golden.log
           grep -F "test result: ok. 1 passed; 0 failed" golden.log
+
+  tiny-model-batch:
+    needs: specialized-selection
+    # Isolate batch/stream parity to reduce serial job wall time, with the same pinned fixture.
+    if: needs.specialized-selection.outputs.tiny == 'true'
+    name: tiny-model-batch (batch and streamed decode parity)
+    runs-on: ubuntu-latest
+    # The every=1 and every=4 prefix controls re-decode the whole prefix per frame: about 55 minutes on a hosted
+    # runner, too close to 60.
+    timeout-minutes: 90
+    env:
+      GGTTS_TINY_CACHE: ${{ github.workspace }}/ggtts-tiny-cache
+      GGTTS_DEVICE: cpu
+      # #654: the stream is the batch decode bit for bit only on a ggml build without AVX-512 (ggml's dot product
+      # steps 64 elements there, wider than the 32-frame hold). GGML_PORTABLE builds ggml with GGML_NATIVE off, which
+      # enables AVX2 and leaves AVX-512 off, so the check no longer depends on which runner CPU the job draws.
+      GGML_PORTABLE: "1"
+      # The tiny model never stops, so every request runs to its cap: 120 frames (10 s) keeps the gate's cases, written
+      # for 1200 on the full model, to minutes on a hosted runner. Only those cases read it; the gate leaves it unset.
+      GGTTS_NO_CHANGE_MAX_FRAMES: "120"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The event instruments run under this interpreter (GGTTS_PYTHON unset: python3 on PATH).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.10"
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Fetch the ggml submodule at its pin
+        run: |
+          set -eu
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{40\}\)";$/\1/p' crates/ggtts-ggml-sys/src/lib.rs)
+          test "$(git -C crates/ggtts-ggml-sys/ggml rev-parse HEAD)" = "$pin"
+      # The cut and the codec (about 820 MB). The cache only spares the download and the cut: the script checks every
+      # file against SOURCE whether it came from the cache or not, and the tests check them again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ggtts-tiny-cache
+          key: ggtts-tiny-${{ hashFiles('crates/ggtts-qwen3-tts/fixtures/tiny/SOURCE') }}
+      - name: The fixture (the published files at the pinned revision, checked by sha256, cut by script; a mismatch is red)
+        run: |
+          set -euo pipefail
+          eval "$(scripts/tiny_fixture.sh)"
+          {
+            echo "GGTTS_TINY_TALKER=$GGTTS_TINY_TALKER"
+            echo "GGTTS_TALKER=$GGTTS_TINY_TALKER"
+            echo "GGTTS_CODEC=$GGTTS_CODEC"
+          } >> "$GITHUB_ENV"
+      - name: The runner CPU and the ISA ggml is built for (#654)
+        run: |
+          set -eu
+          grep -m1 'model name' /proc/cpuinfo
+          echo "runner has: $(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx2|fma|f16c|avx512f)$' | sort | tr '\n' ' ')"
+          echo "ggml build: GGML_PORTABLE=$GGML_PORTABLE (GGML_NATIVE off: AVX2, FMA, F16C on; AVX-512 off)"
+      - name: batch and streamed decode parity
+        run: |
+          set -euo pipefail
+          # Cargo exits zero when a filter matches no test, so the run must report its one test passed.
+          cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model \
+            the_stream_is_the_batch_decode_on_the_tiny_model -- --exact --ignored --nocapture 2>&1 | tee tiny-model-batch.log
+          grep -F "test result: ok. 1 passed; 0 failed" tiny-model-batch.log
+
+  tiny-model-speculative:
+    needs: specialized-selection
+    # Isolate speculative distribution coverage, with the same pinned fixture.
+    if: needs.specialized-selection.outputs.tiny == 'true'
+    name: tiny-model-speculative (speculative codebook distribution)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GGTTS_TINY_CACHE: ${{ github.workspace }}/ggtts-tiny-cache
+      GGTTS_DEVICE: cpu
+      # The tiny model never stops, so every request runs to its cap: 120 frames (10 s) keeps the gate's cases, written
+      # for 1200 on the full model, to minutes on a hosted runner. Only those cases read it; the gate leaves it unset.
+      GGTTS_NO_CHANGE_MAX_FRAMES: "120"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The event instruments run under this interpreter (GGTTS_PYTHON unset: python3 on PATH).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.10"
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Fetch the ggml submodule at its pin
+        run: |
+          set -eu
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{40\}\)";$/\1/p' crates/ggtts-ggml-sys/src/lib.rs)
+          test "$(git -C crates/ggtts-ggml-sys/ggml rev-parse HEAD)" = "$pin"
+      # The cut and the codec (about 820 MB). The cache only spares the download and the cut: the script checks every
+      # file against SOURCE whether it came from the cache or not, and the tests check them again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ggtts-tiny-cache
+          key: ggtts-tiny-${{ hashFiles('crates/ggtts-qwen3-tts/fixtures/tiny/SOURCE') }}
+      - name: The fixture (the published files at the pinned revision, checked by sha256, cut by script; a mismatch is red)
+        run: |
+          set -euo pipefail
+          eval "$(scripts/tiny_fixture.sh)"
+          {
+            echo "GGTTS_TINY_TALKER=$GGTTS_TINY_TALKER"
+            echo "GGTTS_TALKER=$GGTTS_TINY_TALKER"
+            echo "GGTTS_CODEC=$GGTTS_CODEC"
+          } >> "$GITHUB_ENV"
+      - name: speculative codebook distribution
+        run: |
+          set -euo pipefail
+          # Cargo exits zero when a filter matches no test, so the run must report its one test passed.
+          cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model \
+            speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_model -- --exact --ignored --nocapture 2>&1 | tee tiny-model-speculative.log
+          grep -F "test result: ok. 1 passed; 0 failed" tiny-model-speculative.log
 
   cuda-compile:
     needs: specialized-selection

@@ -30,6 +30,161 @@ void main() {
       expect(() => renderOptions(saved: doc), throwsFormatException);
     }
   });
+  test('desktop default leaves cache selection to the engine', () {
+    final defaults = composeLoadDocument({}, null, isAndroid: false);
+    expect((defaults['load'] as Map).containsKey('cache_dir'), isFalse);
+    final saved = composeLoadDocument(
+      {
+        'load': {'cache_dir': '/chosen'},
+      },
+      null,
+      isAndroid: false,
+    );
+    expect((saved['load'] as Map)['cache_dir'], '/chosen');
+    final isolated = composeLoadDocument({}, '/isolated', isAndroid: false);
+    expect((isolated['load'] as Map)['cache_dir'], '/isolated');
+  });
+  test(
+    'published emotion presets supply their recommended steering settings',
+    () {
+      final saved = <String, Object?>{
+        'render': {
+          'steer': 'old',
+          'steer_scales': [1, 2],
+        },
+      };
+      final result = renderOptions(saved: saved, steeringPreset: 'fear');
+      final render = result['render'] as Map;
+      expect(
+        render['steer'],
+        'hf://jmtl/hk-cantonese-cc0-qwen3-tts-emotion-steering@v0.1.1/presets/fear.safetensors#sha256=42f864c52d0fe00573780d22263ab7ca653ba72692349be1575b779bf5762b74',
+      );
+      expect(render['steer_scale'], 0.1875);
+      expect(render['steer_layers'], [21, 22, 23, 24, 25]);
+      expect(render.containsKey('steer_scales'), isFalse);
+      expect((saved['render'] as Map)['steer'], 'old');
+      expect(
+        () => renderOptions(steeringPreset: 'unknown'),
+        throwsArgumentError,
+      );
+    },
+  );
+  test('each published preset has its expected content hash', () {
+    const hashes = {
+      'angry':
+          'e3dbf5fb02262d2061e55eefb2ba8c0bc04b24ee3db1a496714cb2c2a370334b',
+      'fear':
+          '42f864c52d0fe00573780d22263ab7ca653ba72692349be1575b779bf5762b74',
+      'sad': '6dd269f6f60195fe6b93313d2cd49e4d0d35ee8996a84a999e7bfb18fa7bc260',
+    };
+    for (final entry in hashes.entries) {
+      final render = renderOptions(steeringPreset: entry.key)['render'] as Map;
+      expect(
+        render['steer'],
+        endsWith('/${entry.key}.safetensors#sha256=${entry.value}'),
+      );
+    }
+  });
+  test(
+    'adaptive policy is retained separately and never sent to model calls',
+    () {
+      final saved = <String, Object?>{
+        'output': {'adaptive_buffer_ms': 5000, 'stream': 'raw'},
+      };
+      expect(adaptiveBufferWait(saved), 5000);
+      expect(
+        (composeLoadDocument(saved, '/cache')['output'] as Map?)?.containsKey(
+              'adaptive_buffer_ms',
+            ) ??
+            false,
+        isFalse,
+      );
+      expect(
+        (renderOptions(saved: saved)['output'] as Map).containsKey(
+          'adaptive_buffer_ms',
+        ),
+        isFalse,
+      );
+      expect((saved['output'] as Map)['adaptive_buffer_ms'], 5000);
+      expect(
+        adaptiveBufferWait({
+          'output': {'adaptive_buffer_ms': 0, 'playback_prebuffer_ms': 2},
+        }),
+        0,
+      );
+      expect(
+        () => adaptiveBufferWait({
+          'output': {'adaptive_buffer_ms': 1, 'playback_prebuffer_ms': 2},
+        }),
+        throwsUnsupportedError,
+      );
+      expect(
+        () => adaptiveBufferWait({
+          'output': {'adaptive_buffer_ms': 20001},
+        }),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test('all-frame requires schema enum, model capability and raw output', () {
+    Map<String, Object?> schema(List<String> values) => {
+      'properties': {
+        'render': {
+          'properties': {
+            'stream_unit': {'enum': values},
+          },
+        },
+      },
+    };
+    final cap = <String, Object?>{
+      'stream_units': ['chunk', 'frame', 'frame_all'],
+    };
+    expect(
+      supportsAllFrameStreaming(schema(['chunk', 'frame', 'frame_all']), cap),
+      isTrue,
+    );
+    expect(supportsAllFrameStreaming(schema(['chunk', 'frame']), cap), isFalse);
+    expect(
+      supportsAllFrameStreaming(schema(['chunk', 'frame', 'frame_all']), {
+        'stream_units': ['chunk', 'frame'],
+      }),
+      isFalse,
+    );
+    expect(
+      supportsAllFrameStreaming({
+        'properties': {
+          'render': {
+            'properties': {'stream_unit': {}},
+          },
+        },
+      }, cap),
+      isFalse,
+    );
+    expect(supportsAllFrameOutput({}), isTrue);
+    expect(
+      supportsAllFrameOutput({
+        'output': {'stream': 'levelled'},
+      }),
+      isFalse,
+    );
+    expect(
+      supportsAllFrameOutput({
+        'output': {'stream': 'raw'},
+      }),
+      isTrue,
+    );
+    expect(
+      (renderOptions(
+            saved: {
+              'render': {'seed': 42},
+            },
+            streamUnit: 'frame_all',
+          )['render']
+          as Map)['stream_unit'],
+      'frame_all',
+    );
+  });
   test('render retains saved options and applies only explicit choices', () {
     final saved = <String, Object?>{
       'load': {'threads': 4},

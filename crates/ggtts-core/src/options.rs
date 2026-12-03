@@ -164,9 +164,12 @@ const NONE: &[&str] = &[];
 /// The languages `load.language` takes: the reference CLI's `-l` short names (`src/main.cpp:679-689`).
 pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt"];
 
-/// The Qwen3-TTS sampler settings, frame cap and language, by schema key: what an engine without
+/// The runtimes `load.codec_runtime` names; an engine runs those [`Capabilities::codec_runtimes`] lists.
+pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu"];
+
+/// The Qwen3-TTS sampler settings, frame cap, language and codec runtime, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 11] = [
+pub const SAMPLER: [&str; 15] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -176,8 +179,12 @@ pub const SAMPLER: [&str; 11] = [
     "load.subtalker_top_p",
     "load.subtalker_speculate",
     "load.subtalker_draft_offsets",
+    "load.subtalker_draft_tree",
+    "load.subtalker_threads",
     "load.max_frames",
     "load.language",
+    "load.codec_runtime",
+    "load.codec_litert",
 ];
 
 const fn row(name: &'static str, section: Section, phase: Phase, kind: Kind, default: &'static str) -> Descriptor {
@@ -386,6 +393,23 @@ pub const TABLE: &[Descriptor] = &[
         )
     },
     Descriptor {
+        flags: &["--subtalker-threads"],
+        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is 1 on Android and load.threads elsewhere. Its \
+               step is about 190 small nodes, so on a phone one thread can beat four, where each node's barrier \
+               across cores of different speeds costs more than the work (#585). Applies to the default predictor; \
+               the talker step and the decoder keep load.threads.",
+        ..row(
+            "subtalker_threads",
+            SL,
+            L,
+            Kind::Int {
+                min: 1,
+                max: i32::MAX as i64,
+            },
+            "null",
+        )
+    },
+    Descriptor {
         flags: &["--subtalker-draft-offsets"],
         help: "Qwen3-TTS only: trained offsets for the speculative codebooks' drafter (#685), a safetensors file of \
                draft.{j}.{d}.down and draft.{j}.{d}.up tensors made for this talker. Each draft's hidden row is moved \
@@ -393,6 +417,11 @@ pub const TABLE: &[Descriptor] = &[
                so the codes keep their distribution. Needs load.subtalker_speculate above 1; unset drafts from the \
                rows unchanged.",
         ..row("subtalker_draft_offsets", SL, L, Kind::Path, "null")
+    },
+    Descriptor {
+        flags: &["--subtalker-draft-tree"],
+        help: "Qwen3-TTS only: a tree of drafted codebooks to verify per code-predictor pass, a JSON file (draft_tree                measure writes one per node budget) checked in one pass whose mask lets a node see only its ancestors.                {\"nodes\": [[0], [1], [0, 0], ...]} (#724): candidate-rank paths, each code drawn with the default's                own uniform and the walk descending while the code drawn is a drafted child, so the codes are the                default predictor's (identity class exact). {\"branching\": [4, 1, 1]} (#728): that many children                sampled from the drafter per node at each depth, accepted by multi-round speculative sampling against                the residual, so the codes are drawn from the default's distribution (identity class distribution).                Needs load.subtalker_speculate above 1; it replaces the chain of K drafts.",
+        ..row("subtalker_draft_tree", SL, L, Kind::Path, "null")
     },
     Descriptor {
         flags: &["--max-frames"],
@@ -414,6 +443,25 @@ pub const TABLE: &[Descriptor] = &[
         help: "Qwen3-TTS only: the language token the talker is prompted with, as the reference CLI's -l takes it \
                (auto prompts with none); unset is zh.",
         ..row("language", SL, L, Kind::Choice(LANGUAGES), "null")
+    },
+    Descriptor {
+        flags: &["--codec-runtime"],
+        help: "Qwen3-TTS only: the runtime the codec decoder runs on. ggml (unset) is ggtts's own decoder; \
+               litert-cpu is Google's LiteRT on the CPU (#583) and litert-gpu LiteRT on the GPU at fp32 precision \
+               (#758), both from the file load.codec_litert names, in builds that include LiteRT (capabilities list \
+               them). litert-gpu needs LiteRT's GPU accelerator library beside its runtime and a decoder file \
+               exported with the GPU fixes (#747); it is refused at load without either, never run on the CPU alone. \
+               The CPU runs only the ops the GPU delegate cannot (the codebook lookup and weight dequantize).",
+        ..row("codec_runtime", SL, L, Kind::Choice(CODEC_RUNTIMES), "null")
+    },
+    Descriptor {
+        flags: &["--codec-litert"],
+        help: "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one \
+               .tflite file with a signature t<N> per window of N frames; each chunk is decoded whole by the \
+               smallest window that holds it. Needs load.codec_runtime litert-cpu or litert-gpu; load.codec still names the codec \
+               GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under \
+               load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
+        ..row("codec_litert", SL, L, Kind::Path, "null")
     },
     // ── render ──
     Descriptor {
@@ -538,7 +586,9 @@ pub const TABLE: &[Descriptor] = &[
                a levelled one whose hold is short, first audio comes after about a second of frames instead of after the \
                whole first chunk (a levelled stream first writes when its hold is full, so its default 5 s hold gains \
                nothing on a short first chunk); that chunk is drawn once (heard before it is judged, so never redrawn) and \
-               not trimmed, and later chunks stream by chunk. Not with a stream that carries evidence. A variant: the \
+               not trimmed, and later chunks stream by chunk. frame_all (qwen3-tts only) streams every chunk by frame: \
+               it requires sequential scheduling and raw PCM, draws once without trimming or redraw, and its frames are \
+               provisional until the chunk completes. Neither frame mode supports the legacy evidence stream. A variant: the \
                record names the one that ran, with its identity class.",
         ..row("stream_unit", SR, R, Kind::Choice(STREAM_UNIT_NAMES), "\"chunk\"")
     },
@@ -687,6 +737,10 @@ pub const TABLE: &[Descriptor] = &[
         ..row("stream_level_seconds", SU, R, seconds(), "null")
     },
     Descriptor {
+        help: "Adaptive playback gate maximum wait in milliseconds; 0 or unset disables it. Unsupported sinks refuse it.",
+        ..row("adaptive_buffer_ms", SU, R, Kind::Int { min: 0, max: 20000 }, "null")
+    },
+    Descriptor {
         help: "Playback sink prebuffer target in milliseconds; 0 or unset disables buffering. Sinks without this policy refuse it.",
         ..row("playback_prebuffer_ms", SU, R, Kind::Int { min: 0, max: 20000 }, "null")
     },
@@ -825,12 +879,24 @@ pub struct Load {
     /// Qwen3-TTS's trained drafter offsets for the speculative codebooks (#685); none when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtalker_draft_offsets: Option<PathBuf>,
+    /// Qwen3-TTS's tree of drafted codebooks per verify pass (#724); a chain when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtalker_draft_tree: Option<PathBuf>,
+    /// Qwen3-TTS's code-predictor CPU threads (#585); `threads` when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtalker_threads: Option<i32>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
     /// Qwen3-TTS's prompt language ([`LANGUAGES`]); `zh` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Qwen3-TTS's codec decoder runtime ([`CODEC_RUNTIMES`]); ggml when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec_runtime: Option<String>,
+    /// Qwen3-TTS's codec decoder as a LiteRT file, for `codec_runtime` litert-cpu or litert-gpu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec_litert: Option<PathBuf>,
 }
 
 impl Load {
@@ -857,8 +923,20 @@ impl Load {
                 .as_ref()
                 .map(|p| Value::from(p.display().to_string())),
         );
+        put(
+            "subtalker_draft_tree",
+            self.subtalker_draft_tree
+                .as_ref()
+                .map(|p| Value::from(p.display().to_string())),
+        );
+        put("subtalker_threads", self.subtalker_threads.map(Value::from));
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));
+        put("codec_runtime", self.codec_runtime.clone().map(Value::from));
+        put(
+            "codec_litert",
+            self.codec_litert.as_ref().map(|p| Value::from(p.display().to_string())),
+        );
         m
     }
 }
@@ -885,8 +963,12 @@ impl Default for Load {
             subtalker_top_p: None,
             subtalker_speculate: None,
             subtalker_draft_offsets: None,
+            subtalker_draft_tree: None,
+            subtalker_threads: None,
             max_frames: None,
             language: None,
+            codec_runtime: None,
+            codec_litert: None,
         }
     }
 }
@@ -1027,6 +1109,8 @@ pub struct Output {
     pub stream_raw: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_level_seconds: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adaptive_buffer_ms: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub playback_prebuffer_ms: Option<u32>,
 }
@@ -1533,6 +1617,14 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     if o.load.kitten_full_head && !caps.full_head {
         out.push("load.kitten_full_head");
     }
+    if o.load
+        .codec_runtime
+        .as_deref()
+        .is_some_and(|r| !caps.codec_runtimes.contains(&r))
+        && caps.sampler
+    {
+        out.push("load.codec_runtime");
+    }
     if !caps.sampler {
         let given = o.load.sampling();
         out.extend(SAMPLER.iter().filter(|k| given.contains_key(&k["load.".len()..])));
@@ -1590,6 +1682,28 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
             format!("{p} refused: it must be above 0, since the sampler divides by it"),
         ));
     }
+    let runtime = l.codec_runtime.as_deref().unwrap_or("ggml");
+    if runtime.starts_with("litert-") && l.codec_litert.is_none() {
+        return Some(Refusal::new(
+            "load.codec_runtime",
+            format!("{runtime} needs load.codec_litert, the codec decoder exported to LiteRT"),
+        ));
+    }
+    if runtime == "ggml" && l.codec_litert.is_some() {
+        return Some(Refusal::new(
+            "load.codec_litert",
+            "refused without load.codec_runtime litert-cpu or litert-gpu: the file is what the LiteRT decoder runs, \
+             and the codec decodes on ggml",
+        ));
+    }
+    // A draft tree replaces the speculative predictor's chain (#724): without speculation it would do nothing.
+    if l.subtalker_draft_tree.is_some() && l.subtalker_speculate.as_deref().unwrap_or("1") == "1" {
+        return Some(Refusal::new(
+            "load.subtalker_draft_tree",
+            "refused without load.subtalker_speculate above 1: the tree is what the speculative code predictor \
+             verifies per pass, and it is off",
+        ));
+    }
     // Drafter offsets only change what the speculative predictor drafts (#685): without it they would do nothing.
     if l.subtalker_draft_offsets.is_some() && l.subtalker_speculate.as_deref().unwrap_or("1") == "1" {
         return Some(Refusal::new(
@@ -1630,6 +1744,7 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
         if o.marks.sources.get(key) != Some(&Source::Environment) {
             let value = match key {
                 "load.device" => options.load.device.as_deref(),
+                "load.codec_runtime" => options.load.codec_runtime.as_deref(),
                 "render.scheduler" => Some(options.render.scheduler.as_str()),
                 "render.stream_unit" => Some(options.render.stream_unit.as_str()),
                 _ => None,

@@ -4,11 +4,15 @@ import 'dart:typed_data';
 import 'package:jni/jni.dart';
 import 'package:mp_audio_stream/ggtts_audio_session.dart';
 
-/// The Android AudioTrack/JNI prototype is opt-in until its route ordering and
-/// actual Android execution are verified. Software handoff is not presentation.
+/// Android uses controlled AudioTrack playback to observe the presentation
+/// head. A build can opt out if the platform output is unavailable.
 const bool experimentalAndroidPlayback = bool.fromEnvironment(
   'GGTTS_EXPERIMENTAL_ANDROID_AUDIO',
-  defaultValue: false,
+  defaultValue: true,
+);
+const bool experimentalRouteRecovery = bool.fromEnvironment(
+  'GGTTS_EXPERIMENTAL_ROUTE_RECOVERY',
+  defaultValue: true,
 );
 
 bool useAndroidPlaybackBridge({
@@ -33,6 +37,15 @@ int playbackBufferMs(int sampleRate) {
   return bounded < targetPlaybackBufferMs ? bounded : targetPlaybackBufferMs;
 }
 
+/// Largest mono write guaranteed to fit the configured native software ring.
+/// Uses the exact integer sizing passed to AudioSession.init.
+int adaptiveOutputChunkFrames(int sampleRate) {
+  final frames = playbackBufferMs(sampleRate) * sampleRate ~/ 1000;
+  if (frames <= 0)
+    throw UnsupportedError('Audio output ring capacity is unavailable.');
+  return frames < 2048 ? frames : 2048;
+}
+
 /// Per-read output operations used by the renderer.
 abstract interface class ReadPlayback {
   bool get usesPresentationTracking;
@@ -54,11 +67,44 @@ abstract interface class BufferedReadPlayback {
   int endInput();
 }
 
-/// Synchronous per-read output. All platforms default to miniaudio.
-class PlaybackSession implements ReadPlayback, BufferedReadPlayback {
+/// Whether the current output still supports trustworthy text following.
+abstract interface class PlaybackTrackingValidity {
+  bool trackingValid();
+}
+
+/// Source PCM handed to a software output callback, not heard audio.
+abstract interface class PlaybackHandoffSource {
+  bool get supportsHandoff;
+  int handedOffFrames();
+}
+
+class PlaybackRecoveryCandidate {
+  const PlaybackRecoveryCandidate(
+    this.generation,
+    this.fence,
+    this.head,
+    this.submitted,
+  );
+  final int generation, fence, head, submitted;
+}
+
+abstract interface class PlaybackRecoverySource {
+  int recoveryGeneration();
+  PlaybackRecoveryCandidate? recoveryCandidate();
+}
+
+/// Synchronous per-read output. Other platforms use miniaudio.
+class PlaybackSession
+    implements
+        ReadPlayback,
+        PlaybackTrackingValidity,
+        PlaybackRecoverySource,
+        PlaybackHandoffSource,
+        BufferedReadPlayback {
   PlaybackSession._(this.id, this._native);
   final int id;
   final AudioSession? _native;
+  static bool get nativeHandoffAvailable => AudioSession.handoffAvailable();
   static JClass get _host =>
       JClass.forName('dev/ggtts/ggtts_app/AndroidPlaybackBridge');
 
@@ -98,6 +144,46 @@ class PlaybackSession implements ReadPlayback, BufferedReadPlayback {
 
   @override
   bool get usesPresentationTracking => _native == null;
+
+  @override
+  bool get supportsHandoff => _native?.supportsHandoff ?? false;
+
+  @override
+  int handedOffFrames() => _native?.handedOffFrames() ?? -1;
+
+  @override
+  bool trackingValid() =>
+      _native == null && _callInt('trackingValid', '(J)I', [id]) == 1;
+
+  @override
+  int recoveryGeneration() {
+    if (_native != null || !experimentalRouteRecovery) return -1;
+    try {
+      return _call('recoveryGeneration', '(J)J', [id]);
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  @override
+  PlaybackRecoveryCandidate? recoveryCandidate() {
+    if (_native != null || !experimentalRouteRecovery) return null;
+    try {
+      final generation = recoveryGeneration();
+      if (generation <= 0) return null;
+      final fence = _call('recoveryFence', '(J)J', [id]);
+      final head = _call('recoveryFrame', '(J)J', [id]);
+      final submitted = _call('recoverySubmitted', '(J)J', [id]);
+      if (recoveryGeneration() != generation ||
+          fence < 0 ||
+          head <= fence ||
+          submitted < head)
+        return null;
+      return PlaybackRecoveryCandidate(generation, fence, head, submitted);
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   int init({required int sampleRate}) =>
@@ -151,6 +237,29 @@ class PlaybackSession implements ReadPlayback, BufferedReadPlayback {
     final value = _native?.state() ?? _callInt('status', '(J)I', [id]);
     if (value == -2) throw StateError('Android audio was interrupted.');
     return value;
+  }
+
+  /// Coherent AudioTrack head snapshot at a validated route revision.
+  /// It describes track progress at observation time, not audible output.
+  List<int> adaptiveTrackProgress() {
+    if (_native != null) throw StateError('AudioTrack snapshot unavailable.');
+    final host = _host;
+    try {
+      final values = host.staticMethodId('adaptiveProgress', '(J)[J').call(
+        host,
+        JLongArray.type,
+        [id],
+      );
+      try {
+        if (values.length != 5)
+          throw StateError('Invalid AudioTrack snapshot.');
+        return List<int>.generate(5, (i) => values[i], growable: false);
+      } finally {
+        values.release();
+      }
+    } finally {
+      host.release();
+    }
   }
 
   int softwareEmpty() => _native!.softwareEmpty();

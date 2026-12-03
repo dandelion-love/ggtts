@@ -114,6 +114,19 @@ fn engine_err(msg: impl Into<String>) -> Fail {
     (ERR_ENGINE, msg.into())
 }
 
+/// A Qwen3-TTS load failure, as [`engine_err`], except that a codec runtime that cannot run here (the LiteRT decoder's
+/// errors, `load.codec_runtime litert-gpu: ...`: no GPU accelerator, a library or decoder file missing or unusable) is
+/// a refusal of `load.codec_runtime` ([`key_err`]), so a front end can offer the ggml decoder instead (#758). Its
+/// message reads `load.codec_runtime: litert-gpu: ...`.
+#[cfg_attr(not(feature = "ggml"), allow(dead_code))]
+fn codec_runtime_err(msg: String) -> Fail {
+    const KEY: &str = "load.codec_runtime";
+    match msg.strip_prefix(KEY).and_then(|rest| rest.strip_prefix(' ')) {
+        Some(rest) if rest.starts_with("litert-") => key_err(KEY, format!("{KEY}: {rest}")),
+        _ => engine_err(msg),
+    }
+}
+
 /// The message of a caught panic.
 pub fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
     let msg = p
@@ -356,7 +369,9 @@ pub fn document_refusal(key: &str, at_load: bool) -> Option<&'static str> {
         }
         ("observe", _) => "instruments are out-of-process programs the CLI runs on a finished file",
         ("output", "out" | "stream_format") => "a binding hands the PCM to its caller and writes no file",
-        ("output", "playback_prebuffer_ms") => "a playback sink owns buffering; this surface does not play audio",
+        ("output", "adaptive_buffer_ms" | "playback_prebuffer_ms") => {
+            "a playback sink owns buffering; this surface does not play audio"
+        }
         ("output", "stream" | "stream_raw" | "stream_level_seconds") if at_load => {
             "a stream is per render: give it in the render document"
         }
@@ -607,7 +622,7 @@ pub fn render_document(
     options: &Options,
     on_piece: Option<PieceSink<'_>>,
 ) -> Result<(Vec<f32>, u32), Fail> {
-    render_document_inner(engine, text, options, on_piece, None, None)
+    render_document_inner(engine, text, options, on_piece, None, None, None)
 }
 
 /// A streaming document render with an explicit one-shot cancellation signal.
@@ -618,7 +633,7 @@ pub fn render_document_cancellable(
     on_piece: PieceSink<'_>,
     signal: &ggtts_core::cancel::CancelSignal,
 ) -> Result<(Vec<f32>, u32), Fail> {
-    render_document_inner(engine, text, options, Some(on_piece), None, Some(signal))
+    render_document_inner(engine, text, options, Some(on_piece), None, None, Some(signal))
 }
 
 /// Render using the evidence stream; evidence is provisional until this call succeeds.
@@ -628,7 +643,35 @@ pub fn render_document_evidence(
     options: &Options,
     sink: EvidenceSink<'_>,
 ) -> Result<(Vec<f32>, u32), Fail> {
-    render_document_inner(engine, text, options, None, Some(sink), None)
+    render_document_inner(engine, text, options, None, Some(sink), None, None)
+}
+
+/// Raw PCM and planned chunk boundaries, with the same one-shot cancellation signal.
+pub fn render_document_boundaries_cancellable(
+    engine: &mut dyn Engine,
+    text: &str,
+    options: &Options,
+    sink: &mut dyn FnMut(ggtts_core::pipeline::BoundaryStreamEvent<'_>) -> bool,
+    signal: &ggtts_core::cancel::CancelSignal,
+) -> Result<(Vec<f32>, u32), Fail> {
+    if stream_mode(options) != StreamMode::Raw {
+        return Err(key_err(
+            "output.stream",
+            "output.stream: boundary events require raw streaming",
+        ));
+    }
+    render_document_inner(engine, text, options, None, None, Some(sink), Some(signal))
+}
+
+/// Stream kept-piece evidence with the same one-shot cancellation contract as the ordinary stream.
+pub fn render_document_evidence_cancellable(
+    engine: &mut dyn Engine,
+    text: &str,
+    options: &Options,
+    sink: EvidenceSink<'_>,
+    signal: &ggtts_core::cancel::CancelSignal,
+) -> Result<(Vec<f32>, u32), Fail> {
+    render_document_inner(engine, text, options, None, Some(sink), None, Some(signal))
 }
 
 fn render_document_inner(
@@ -637,6 +680,7 @@ fn render_document_inner(
     options: &Options,
     on_piece: Option<PieceSink<'_>>,
     evidence: Option<EvidenceSink<'_>>,
+    boundaries: Option<&mut dyn FnMut(ggtts_core::pipeline::BoundaryStreamEvent<'_>) -> bool>,
     cancel: Option<&ggtts_core::cancel::CancelSignal>,
 ) -> Result<(Vec<f32>, u32), Fail> {
     let exact_seed = options.render.seed;
@@ -691,9 +735,12 @@ fn render_document_inner(
         Some(g) => g,
         None => &story,
     };
-    let read = match (on_piece, evidence) {
-        (None, Some(f)) => {
+    let read = match (on_piece, evidence, boundaries) {
+        (None, Some(f), None) => {
             let mut sink = |p: ggtts_core::pipeline::StreamEvidencePiece<'_>| {
+                if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                    return Err(STOPPED.to_string());
+                }
                 if f(p) {
                     Ok(())
                 } else {
@@ -706,7 +753,7 @@ fn render_document_inner(
             };
             render_plan(engine, &chunks, seeds, &mut DurationJudge, &opts, &mut obs, output)
         }
-        (None, None) => render_plan(
+        (None, None, None) => render_plan(
             engine,
             &chunks,
             seeds,
@@ -715,7 +762,7 @@ fn render_document_inner(
             &mut obs,
             Output::Whole,
         ),
-        (Some(f), None) => {
+        (Some(f), None, None) => {
             let mut sink = |p: StreamPiece<'_>| {
                 if cancel.is_some_and(|signal| signal.is_cancelled()) {
                     return Err(STOPPED.to_string());
@@ -732,7 +779,25 @@ fn render_document_inner(
             };
             render_plan(engine, &chunks, seeds, &mut DurationJudge, &opts, &mut obs, output)
         }
-        (Some(_), Some(_)) => unreachable!("only one stream sink"),
+        (None, None, Some(f)) => {
+            let mut sink = |event: ggtts_core::pipeline::BoundaryStreamEvent<'_>| {
+                if cancel.is_some_and(|signal| signal.is_cancelled()) || !f(event) {
+                    Err(STOPPED.to_string())
+                } else {
+                    Ok(())
+                }
+            };
+            render_plan(
+                engine,
+                &chunks,
+                seeds,
+                &mut DurationJudge,
+                &opts,
+                &mut obs,
+                Output::StreamBoundaries { sink: &mut sink },
+            )
+        }
+        _ => unreachable!("only one stream sink"),
     }
     .map_err(render_error)?;
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
@@ -869,6 +934,26 @@ pub fn open(req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -
     let mut speaker = speaker.map(String::from);
     // A model named by release is that release's files, resolved like a default: the name is no path.
     let named = select_release(name, req.model.as_deref())?;
+    if named.is_some_and(|release| release.requires_voice) && req.voice.is_none() {
+        return Err(key_err(
+            "load.voice",
+            "load.voice: this model needs a prepared reference voice",
+        ));
+    }
+    #[cfg(feature = "ggml")]
+    if named.is_some_and(|release| release.requires_voice && release.engine == "kitten-tts-2") {
+        let reference = ggtts_kitten::engine::Reference::open(req.voice.as_deref().expect("checked above"))
+            .map_err(|error| key_err("load.voice", format!("load.voice: {error}")))?;
+        if reference.s3.is_none() {
+            return Err(key_err(
+                "load.voice",
+                format!(
+                    "load.voice: the reference has no S3Gen conditioning; {}",
+                    ggtts_kitten::engine::PREPARE_HINT
+                ),
+            ));
+        }
+    }
     let given_model = if named.is_some() { None } else { req.model.clone() };
     let need = |p: &Option<PathBuf>, what: &str| {
         p.clone()
@@ -1074,7 +1159,7 @@ fn load_real(
                 // one thread at a time.
                 .map(|e| unsafe { Held::assume_send(Box::new(e), instruction) })
                 // The library's unknown-speaker message names the CLI flag, which a binding caller does not have.
-                .map_err(|e| engine_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
+                .map_err(|e| codec_runtime_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
         }
         _ => {
             let voice = voice.ok_or_else(|| arg_err("the kitten-tts-2 engine needs a voice"))?;
@@ -1181,6 +1266,32 @@ mod planted {
 
 #[cfg(test)]
 mod tests {
+
+    /// #758: a LiteRT decoder that cannot load (here, no GPU accelerator) is a refusal of `load.codec_runtime`, with
+    /// its key, so the app's decoder picker can offer ggml; any other load failure stays an engine error with no key.
+    #[test]
+    fn a_litert_load_failure_refuses_the_codec_runtime_by_its_key() {
+        for runtime in ["litert-gpu", "litert-cpu"] {
+            let engine_message = format!("load.codec_runtime {runtime}: LiteRT registered no GPU accelerator");
+            let Err(((code, msg), key)) = super::guard_keyed(|| -> Result<(), super::Fail> {
+                Err(super::codec_runtime_err(engine_message.clone()))
+            }) else {
+                panic!("refused")
+            };
+            assert_eq!(code, super::ERR_ARG, "{msg}");
+            assert_eq!(key.as_deref(), Some("load.codec_runtime"), "{msg}");
+            assert_eq!(
+                msg,
+                format!("load.codec_runtime: {runtime}: LiteRT registered no GPU accelerator")
+            );
+        }
+        let Err(((code, msg), key)) = super::guard_keyed(|| -> Result<(), super::Fail> {
+            Err(super::codec_runtime_err("no speaker \"x\"".into()))
+        }) else {
+            panic!("refused")
+        };
+        assert_eq!((code, key), (super::ERR_ENGINE, None), "{msg}");
+    }
 
     /// Every key EXACT_SEED_EXCLUDES lists is reset, value and mark, when a render document gives render.seed: a key
     /// added to the list without its reset in layer_render fails here, at test time, not in a user's render.

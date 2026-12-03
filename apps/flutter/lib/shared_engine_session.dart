@@ -24,7 +24,33 @@ abstract interface class SharedModelApi {
   void free(int handle);
 }
 
-class GgttsModelApi implements SharedModelApi {
+abstract interface class EvidenceModelApi {
+  void renderEvidence(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(EvidencePiece) onPiece,
+    int? token,
+  );
+}
+
+/// Optional shared native stream; existing model APIs remain compatible.
+abstract interface class SharedBoundaryModelApi {
+  bool get supportsBoundaryEvents;
+  void renderBoundaries(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm, bool provisional) onPiece,
+    bool Function(PlannedAudioBoundary) onBoundary,
+    int token, {
+    void Function(int frames, int? rate)? onEventEntry,
+    void Function()? onEventExit,
+  });
+}
+
+class GgttsModelApi
+    implements SharedModelApi, EvidenceModelApi, SharedBoundaryModelApi {
   GgttsModelApi(this.engine);
   final Ggtts engine;
 
@@ -56,6 +82,42 @@ class GgttsModelApi implements SharedModelApi {
     cancellationToken: token,
   );
   @override
+  void renderEvidence(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(EvidencePiece) onPiece,
+    int? token,
+  ) => engine.renderEvidence(
+    handle,
+    text,
+    options,
+    onPiece,
+    cancellationToken: token,
+  );
+  @override
+  bool get supportsBoundaryEvents => engine.supportsBoundaryEvents;
+  @override
+  void renderBoundaries(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm, bool provisional) onPiece,
+    bool Function(PlannedAudioBoundary) onBoundary,
+    int token, {
+    void Function(int frames, int? rate)? onEventEntry,
+    void Function()? onEventExit,
+  }) => engine.renderBoundaryStream(
+    handle,
+    text,
+    options,
+    onPiece,
+    onBoundary,
+    cancellationToken: token,
+    onEventEntry: onEventEntry,
+    onEventExit: onEventExit,
+  );
+  @override
   void free(int handle) => engine.free(handle);
 }
 
@@ -82,6 +144,9 @@ class SharedEngineSession {
     (handle) => {
       'schema': api.schema(),
       'capabilities': api.capabilities(handle),
+      'stream_evidence':
+          api is GgttsModelApi &&
+          (api as GgttsModelApi).engine.supportsEvidence,
     },
     open: (doc) =>
         api.load(doc, onProgress, cancellationToken, withProgress: true),
@@ -97,19 +162,157 @@ class SharedEngineSession {
     required FutureOr<bool> Function() stopped,
     void Function(int handle)? onReady,
     int Function(int Function())? measureLoad,
-  }) => _resident.use(
-    loadDocument,
-    (handle) {
-      onReady?.call(handle);
-      api.render(handle, text, renderDocument, onPiece, cancellationToken);
-    },
-    open: (doc) {
-      int load() => api.load(doc, (_) {}, null, withProgress: false);
-      return measureLoad == null ? load() : measureLoad(load);
-    },
-    cancelled: stopped,
-  );
+    void Function(EvidencePiece)? onEvidence,
+    bool Function(PlannedAudioBoundary)? onBoundary,
+    void Function(bool available)? onBoundaryAvailability,
+    void Function(bool provisional)? onBoundaryPcm,
+    void Function(int frames, int? rate)? onBoundaryEventEntry,
+    void Function()? onBoundaryEventExit,
+    bool requireBoundaries = false,
+  }) {
+    var callbackFailed = false;
+    var renderEntered = false;
+    int? renderHandle;
+    final load = loadDocument['load'];
+    final device = load is Map ? load['device'] : null;
+    return _resident.use(
+      loadDocument,
+      (handle) {
+        onReady?.call(handle);
+        renderHandle = handle;
+        renderEntered = true;
+        try {
+          bool acceptPiece(Pcm piece) {
+            try {
+              final accepted = onPiece(piece);
+              if (!accepted) callbackFailed = true;
+              return accepted;
+            } catch (_) {
+              callbackFailed = true;
+              rethrow;
+            }
+          }
+
+          final output = renderDocument['output'];
+          final raw =
+              output is Map &&
+              (output['stream'] == 'raw' || output['stream_raw'] == true);
+          final boundaryApi = api;
+          final available =
+              onBoundary != null &&
+              cancellationToken != null &&
+              raw &&
+              boundaryApi is SharedBoundaryModelApi &&
+              (boundaryApi as SharedBoundaryModelApi).supportsBoundaryEvents;
+          onBoundaryAvailability?.call(available);
+          if (requireBoundaries && !available) {
+            throw UnsupportedError(
+              'Natural-boundary buffering is unavailable for this library or output mode.',
+            );
+          }
+          if (available) {
+            (boundaryApi as SharedBoundaryModelApi).renderBoundaries(
+              handle,
+              text,
+              renderDocument,
+              (piece, provisional) {
+                try {
+                  onBoundaryPcm?.call(provisional);
+                  return acceptPiece(piece);
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
+              (boundary) {
+                try {
+                  final accepted = onBoundary(boundary);
+                  if (!accepted) callbackFailed = true;
+                  return accepted;
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
+              cancellationToken,
+              onEventEntry: (frames, rate) {
+                try {
+                  onBoundaryEventEntry?.call(frames, rate);
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
+              onEventExit: () {
+                try {
+                  onBoundaryEventExit?.call();
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
+            );
+          } else if (onEvidence != null) {
+            final evidenceApi = api;
+            if (evidenceApi is! EvidenceModelApi) {
+              throw UnsupportedError("Stream evidence is unavailable.");
+            }
+            (evidenceApi as EvidenceModelApi).renderEvidence(
+              handle,
+              text,
+              renderDocument,
+              (piece) {
+                onEvidence(piece);
+                return acceptPiece(piece.pcm);
+              },
+              cancellationToken,
+            );
+          } else {
+            api.render(
+              handle,
+              text,
+              renderDocument,
+              acceptPiece,
+              cancellationToken,
+            );
+          }
+        } catch (error, stack) {
+          // Callback refusal or an exception can also surface as native -5.
+          // Keep that error distinct from cooperative token cancellation.
+          if (callbackFailed && error is GgttsException && error.code == -5) {
+            Error.throwWithStackTrace(PcmCallbackFailure(error), stack);
+          }
+          rethrow;
+        }
+      },
+      open: (doc) {
+        int load() => api.load(doc, (_) {}, null, withProgress: false);
+        return measureLoad == null ? load() : measureLoad(load);
+      },
+      cancelled: stopped,
+      retainOnFailure: (error) async {
+        if (!renderEntered ||
+            callbackFailed ||
+            cancellationToken == null ||
+            error is! GgttsException ||
+            error.code != -5 ||
+            (device != null && device != 'cpu') ||
+            !await stopped()) {
+          return false;
+        }
+        final caps = api.capabilities(renderHandle!);
+        return caps['family'] == 'qwen3-tts' && caps['cancellable'] == true;
+      },
+    );
+  }
 
   Future<void> invalidate() => _resident.invalidate();
   Future<void> close() => _resident.close();
+}
+
+class PcmCallbackFailure implements Exception {
+  const PcmCallbackFailure(this.cause);
+  final Object cause;
+  @override
+  String toString() => 'Audio callback failed: $cause';
 }

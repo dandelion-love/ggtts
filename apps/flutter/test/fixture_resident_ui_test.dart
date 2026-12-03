@@ -91,7 +91,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   }, skip: !enabled);
 
-  testWidgets('resident UI stops before native render and retries', (tester) async {
+  testWidgets('resident UI stops before native render and retries', (
+    tester,
+  ) async {
     final directory = Directory.systemTemp.createTempSync('ggtts-fixture-ui-');
     Future<void> waitText(String value) async {
       for (var i = 0; i < 500; i++) {
@@ -128,7 +130,7 @@ void main() {
       await tap('Stop');
       await waitText('Read stopped.');
       await tap('Speak');
-      await waitText('Audio submitted. Save the read or discard it.');
+      await waitText('Ready to save');
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),

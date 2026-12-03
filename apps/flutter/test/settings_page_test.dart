@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show SemanticsFlag;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/settings_page.dart';
+import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/read_options.dart';
 
@@ -29,6 +31,28 @@ class DelayedStore extends FakeStore {
   }
 }
 
+class FailedSaveStore extends FakeStore {
+  @override
+  Future<void> save(Map<String, Object?> value) async {
+    throw const FileSystemException('private path', '/private/settings.json');
+  }
+}
+
+class FailedLoadStore extends FakeStore {
+  @override
+  Future<Map<String, Object?>> load() async {
+    throw const FormatException('private options contents');
+  }
+}
+
+class AndroidDocumentStore extends FakeStore {
+  @override
+  Future<void> save(Map<String, Object?> value) async {
+    validateSettings(value, allowDocumentUris: true);
+    document = value;
+  }
+}
+
 class ObservedStore extends FakeStore {
   Map<String, Object?>? submitted;
   final checkedPaths = <String>[];
@@ -49,7 +73,419 @@ class ObservedStore extends FakeStore {
   }
 }
 
+Future<void> chooseManual(WidgetTester tester) async {
+  await tester.ensureVisible(find.byKey(const Key('model_source_manual')));
+  await tester.tap(find.byKey(const Key('model_source_manual')));
+  await tester.pumpAndSettle();
+}
+
+Future<List<PublishedModel>> testModels() async => [
+  ...legacyModels,
+  const PublishedModel(
+    id: 'hk-cantonese-0.6b',
+    title: 'Hong Kong Cantonese · Qwen3-TTS 0.6B',
+    description: 'Smaller pre-release · more reading errors',
+    engine: 'qwen3-tts',
+    sizeBytes: 1259738976,
+    voices: 1,
+    isDefault: false,
+  ),
+];
+
 void main() {
+  testWidgets('unchanged reselected owned model is not deleted', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('ggtts-same-model-');
+    addTearDown(() => root.delete(recursive: true));
+    final model = File('${root.path}/model.gguf');
+    model.writeAsStringSync('model');
+    final store = FakeStore()
+      ..document = {
+        'load': {'model': model.path},
+      };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(
+          store: store,
+          loadModels: testModels,
+          pickedFilesAreOwned: true,
+          pickFile: (_) async => model.path,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Choose model file'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    expect(model.existsSync(), isTrue);
+  });
+  testWidgets('save stays available while browsing models', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(store: FakeStore(), loadModels: testModels),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final save = find.text('Save settings');
+    expect(tester.getBottomLeft(save).dy, lessThanOrEqualTo(640));
+    await tester.drag(
+      find.byType(SingleChildScrollView).first,
+      const Offset(0, -300),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(save).dy, lessThanOrEqualTo(640));
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('model choices announce which release is selected', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(store: FakeStore(), loadModels: testModels),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final recommended = find.byKey(const Key('model_source_published'));
+    final compact = find.byKey(const Key('model_source_compact'));
+    expect(tester.getSemantics(recommended).label, contains('Recommended'));
+    expect(
+      tester.getSemantics(recommended).hasFlag(SemanticsFlag.isSelected),
+      isTrue,
+    );
+    expect(
+      tester.getSemantics(compact).hasFlag(SemanticsFlag.isSelected),
+      isFalse,
+    );
+    await tester.tap(compact);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(recommended).hasFlag(SemanticsFlag.isSelected),
+      isFalse,
+    );
+    expect(
+      tester.getSemantics(compact).hasFlag(SemanticsFlag.isSelected),
+      isTrue,
+    );
+    semantics.dispose();
+  });
+  testWidgets('large model catalogs can be searched without losing selection', (
+    tester,
+  ) async {
+    final store = FakeStore();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(
+          store: store,
+          loadModels: () async => [
+            ...legacyModels,
+            for (var i = 0; i < 40; i++)
+              PublishedModel(
+                id: 'release-$i',
+                title: 'Voice release $i',
+                description: 'Variant $i',
+                engine: 'qwen3-tts',
+                sizeBytes: 1000000,
+                voices: 1,
+                isDefault: false,
+              ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final search = find.byKey(const Key('model_search'));
+    expect(find.byKey(const Key('model_source_release-20')), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('more_models')));
+    await tester.tap(find.byKey(const Key('more_models')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('model_source_release-20')), findsOneWidget);
+    await tester.ensureVisible(search);
+    await tester.enterText(search, 'VOICE RELEASE 37');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('model_source_release-37')));
+    await tester.pumpAndSettle();
+    await tester.enterText(search, 'no such model');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching published models.'), findsOneWidget);
+    expect(find.text('Selected: Voice release 37'), findsOneWidget);
+    expect(find.byKey(const Key('model_source_manual')), findsOneWidget);
+    await tester.enterText(search, '');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save settings'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect((store.document['load'] as Map)['model'], 'release-37');
+  });
+  testWidgets('settings remain usable with enlarged text on a narrow screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = FakeStore();
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: SettingsPage(loadModels: testModels, store: store),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'initial settings');
+    await chooseManual(tester);
+    expect(tester.takeException(), isNull, reason: 'manual selection');
+    final threads = find.widgetWithText(
+      TextField,
+      'Threads (blank for default)',
+    );
+    await tester.ensureVisible(threads);
+    await tester.enterText(threads, 'not a number');
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Threads must be a whole number.'), findsOneWidget);
+    expect(tester.takeException(), isNull, reason: 'validation error');
+    await tester.ensureVisible(threads);
+    await tester.enterText(threads, '4');
+    await tester.ensureVisible(find.text('Save settings'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect((store.document['load'] as Map)['threads'], 4);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('save errors are actionable without raw filesystem details', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(store: FailedSaveStore(), loadModels: testModels),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final threads = find.widgetWithText(
+      TextField,
+      'Threads (blank for default)',
+    );
+    await tester.ensureVisible(threads);
+    await tester.enterText(threads, '4');
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Settings could not be saved. Check access to the settings folder and try again.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('/private/settings.json'), findsNothing);
+    expect(find.textContaining('FileSystemException'), findsNothing);
+  });
+  testWidgets('unreadable settings do not expose raw file contents', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(store: FailedLoadStore(), loadModels: testModels),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Settings could not be opened. Check the settings file and try again.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('private options contents'), findsNothing);
+  });
+  testWidgets('runtime controls adapt to narrow windows without losing edits', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = FakeStore();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(loadModels: testModels, store: store),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final threads = find.widgetWithText(
+      TextField,
+      'Threads (blank for default)',
+    );
+    await tester.ensureVisible(threads);
+    await tester.enterText(threads, '4');
+    tester.view.physicalSize = const Size(900, 640);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(threads).controller!.text, '4');
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+    'published Kitten selection requires and retains a prepared voice',
+    (tester) async {
+      final store = FakeStore();
+      Future<List<PublishedModel>> models() async => [
+        ...await testModels(),
+        const PublishedModel(
+          id: 'hk-cantonese-kitten-tq1',
+          title: 'Kitten Cantonese',
+          description: 'Requires a voice',
+          engine: 'kitten-tts-2',
+          sizeBytes: 2342209088,
+          voices: 0,
+          isDefault: false,
+          requiresVoice: true,
+        ),
+      ];
+      Future<void> open() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SettingsPage(store: store, loadModels: models),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      await tester.tap(
+        find.byKey(const Key('model_source_hk-cantonese-kitten-tq1')),
+      );
+      await tester.pump();
+      await tester.ensureVisible(find.text('Save settings'));
+      await tester.tap(find.text('Save settings'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Choose a prepared reference voice'),
+        findsWidgets,
+      );
+      await tester.ensureVisible(find.byKey(const Key('published_voice_path')));
+      await tester.enterText(
+        find.byKey(const Key('published_voice_path')),
+        '/voice.json',
+      );
+      await tester.ensureVisible(find.text('Save settings'));
+      await tester.tap(find.text('Save settings'));
+      await tester.pumpAndSettle();
+      expect(store.document['load'], {
+        'engine': 'kitten-tts-2',
+        'model': 'hk-cantonese-kitten-tq1',
+        'voice': '/voice.json',
+      });
+      await tester.pumpWidget(const SizedBox());
+      await open();
+      expect(find.byKey(const Key('published_voice_path')), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'catalog additions become selectable without Flutter release names',
+    (tester) async {
+      final store = FakeStore();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsPage(
+            store: store,
+            loadModels: () async => [
+              ...await testModels(),
+              const PublishedModel(
+                id: 'new-kitten',
+                title: 'A new model',
+                description: 'Experimental',
+                engine: 'kitten-tts-2',
+                sizeBytes: 1000000000,
+                voices: 1,
+                isDefault: false,
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('model_source_new-kitten')));
+      await tester.ensureVisible(find.text('Save settings'));
+      await tester.tap(find.text('Save settings'));
+      await tester.pumpAndSettle();
+      expect(store.document['load'], {
+        'engine': 'kitten-tts-2',
+        'model': 'new-kitten',
+      });
+    },
+  );
+  testWidgets('compact published model is selectable and survives reopening', (
+    tester,
+  ) async {
+    final store = FakeStore();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(loadModels: testModels, store: store),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('model_source_compact')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Smaller pre-release'), findsOneWidget);
+    await tester.ensureVisible(find.text('Save settings'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(store.document['load'], {'model': 'hk-cantonese-0.6b'});
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(loadModels: testModels, store: store),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('model_source_compact')), findsOneWidget);
+    expect(find.textContaining('Smaller pre-release'), findsOneWidget);
+  });
+  testWidgets('published model replaces manual files with a named release', (
+    tester,
+  ) async {
+    final store = FakeStore()
+      ..document = {
+        'load': {
+          'engine': 'kitten-tts-2',
+          'model': '/old.gguf',
+          'codec': '/codec.gguf',
+        },
+      };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(loadModels: testModels, store: store),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('model_source_published')));
+    await tester.tap(find.byKey(const Key('model_source_published')));
+    await tester.pumpAndSettle();
+    await chooseManual(tester);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('model_path')))
+          .controller!
+          .text,
+      '/old.gguf',
+    );
+    await tester.ensureVisible(find.byKey(const Key('model_source_published')));
+    await tester.tap(find.byKey(const Key('model_source_published')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save settings'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(store.document['load'], {'model': 'hk-cantonese-1.7b'});
+  });
   testWidgets(
     'playback prebuffer is opt-in, bounded, and preserves output settings',
     (tester) async {
@@ -57,7 +493,11 @@ void main() {
         ..document = {
           'output': {'stream': 'raw'},
         };
-      await tester.pumpWidget(MaterialApp(home: SettingsPage(store: store)));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsPage(store: store, loadModels: testModels),
+        ),
+      );
       await tester.pumpAndSettle();
       final field = find.byKey(const Key('playback_prebuffer_ms'));
       await tester.ensureVisible(field);
@@ -92,7 +532,11 @@ void main() {
     };
     store.document = valid;
     final original = utf8.encode(jsonEncode(store.document));
-    await tester.pumpWidget(MaterialApp(home: SettingsPage(store: store)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(loadModels: testModels, store: store),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const Key('model_path')),
@@ -115,7 +559,11 @@ void main() {
     Future<bool> cudaEnabled(List<String> devices) async {
       await tester.pumpWidget(
         MaterialApp(
-          home: SettingsPage(store: FakeStore(), devices: devices),
+          home: SettingsPage(
+            loadModels: testModels,
+            store: FakeStore(),
+            devices: devices,
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -141,7 +589,11 @@ void main() {
     final store = FakeStore();
     await tester.pumpWidget(
       MaterialApp(
-        home: SettingsPage(store: store, devices: const ['cpu']),
+        home: SettingsPage(
+          loadModels: testModels,
+          store: store,
+          devices: const ['cpu'],
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -150,6 +602,9 @@ void main() {
       find.widgetWithText(TextField, 'Threads (blank for default)'),
       '3',
     );
+    await tester.ensureVisible(find.byKey(const Key('cache_override')));
+    await tester.tap(find.byKey(const Key('cache_override')));
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Cache folder (blank for default)'),
       '/cache',
@@ -167,8 +622,13 @@ void main() {
         'load': {'threads': 2},
         'render': {'instruction': 'keep'},
       };
-      await tester.pumpWidget(MaterialApp(home: SettingsPage(store: store)));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsPage(loadModels: testModels, store: store),
+        ),
+      );
       await tester.pumpAndSettle();
+      await chooseManual(tester);
       await tester.tap(find.byKey(const Key('engine')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Kitten-TTS 2').last);
@@ -211,7 +671,11 @@ void main() {
       expect((forRead['load'] as Map)['offline'], true);
 
       await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(MaterialApp(home: SettingsPage(store: store)));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsPage(loadModels: testModels, store: store),
+        ),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('engine')));
       await tester.pumpAndSettle();
@@ -237,7 +701,11 @@ void main() {
     store.document = {
       'load': {'model': '/safe/model.gguf'},
     };
-    await tester.pumpWidget(MaterialApp(home: SettingsPage(store: store)));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(loadModels: testModels, store: store),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const Key('model_path')),
@@ -265,6 +733,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: SettingsPage(
+            loadModels: testModels,
             store: store,
             pickFile: (kind) async {
               expect(kind, 'model');
@@ -319,6 +788,80 @@ void main() {
       );
     },
   );
+  testWidgets('Android manual picker saves the original document URI', (
+    tester,
+  ) async {
+    final store = AndroidDocumentStore();
+    final retained = <Set<String>>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(
+          loadModels: testModels,
+          store: store,
+          pickedFilesAreOwned: true,
+          pickFile: (_) async => 'content://provider/document/model',
+          settleDocumentGrants: (keep) async => retained.add(keep),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await chooseManual(tester);
+    await tester.tap(find.byTooltip('Choose model file'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save settings'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(
+      (store.document['load'] as Map)['model'],
+      'content://provider/document/model',
+    );
+    expect(
+      retained.any(
+        (keep) =>
+            keep.length == 1 &&
+            keep.contains('content://provider/document/model'),
+      ),
+      isTrue,
+    );
+  });
+
+  testWidgets('discarding an unsaved document keeps the existing selection', (
+    tester,
+  ) async {
+    final store = AndroidDocumentStore()
+      ..document = {
+        'load': {'model': 'content://provider/document/old'},
+      };
+    final retained = <Set<String>>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(
+          loadModels: testModels,
+          store: store,
+          pickedFilesAreOwned: true,
+          pickFile: (_) async => 'content://provider/document/new',
+          settleDocumentGrants: (keep) async => retained.add(keep),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Choose model file'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(
+      retained.any(
+        (keep) =>
+            keep.length == 1 &&
+            keep.contains('content://provider/document/old'),
+      ),
+      isTrue,
+    );
+    expect(
+      (store.document['load'] as Map)['model'],
+      'content://provider/document/old',
+    );
+  });
   testWidgets(
     'discard removes a new private import; save in progress preserves it',
     (tester) async {
@@ -337,6 +880,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             home: SettingsPage(
+              loadModels: testModels,
               store: FakeStore(),
               pickedFilesAreOwned: true,
               pickFile: (_) async => discarded.path,
@@ -344,6 +888,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await chooseManual(tester);
         await tester.tap(find.byTooltip('Choose model file'));
         await tester.pumpAndSettle();
         await tester.pumpWidget(const SizedBox());
@@ -357,6 +902,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             home: SettingsPage(
+              loadModels: testModels,
               store: store,
               pickedFilesAreOwned: true,
               pickFile: (_) async => kept.path,
@@ -364,6 +910,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await chooseManual(tester);
         await tester.tap(find.byTooltip('Choose model file'));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Save settings'));

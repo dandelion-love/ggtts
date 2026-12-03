@@ -115,7 +115,7 @@ void main() {
         expect(directory.listSync(), isEmpty);
         mode(1);
         await tap('Speak');
-        await waitText('Audio submitted. Save the read or discard it.');
+        await waitText('Ready to save');
         await tester.pumpWidget(const SizedBox());
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 100)),

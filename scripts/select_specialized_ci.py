@@ -43,7 +43,7 @@ JOB_MAP = {
     "cuda-compile": set(), "specialized-selection": set(JOBS),
     "check": set(), "build-test": set(), "planted-ceiling": set(), "python": {"python"},
     # tiny-model is selected by tiny_decision below, which reads its own block of ci.yml (workflow_touches).
-    "tiny-model": set(), "tiny-model-golden": set(),
+    "tiny-model": set(), "tiny-model-golden": set(), "tiny-model-batch": set(), "tiny-model-speculative": set(),
 }
 
 # Where `feature = "ggml"` gates code: the default build compiles none of it, so only the ggml job runs its tests.
@@ -161,6 +161,12 @@ def workflow_changes(before, after):
     selected = set()
     for name in old.keys() | new.keys():
         if old.get(name) != new.get(name):
+            # One reviewed addition only. Any later edit, removal, header
+            # change, or unrecognized job selects the full matrix as before.
+            if (name == "tiny-cpu-diagnostic" and name not in old and
+                    hashlib.sha256(new[name].encode()).hexdigest() ==
+                    "a18e78317055dff79d5363427a97dbc43797ab3f64254e0aa1330fe97b33112e"):
+                continue
             selected.update(JOB_MAP.get(name, set(JOBS)))
     return selected
 
@@ -375,10 +381,12 @@ def cuda_decision(event, base_ref, ref, paths):
 # and every promotion runs this job. Documentation never selects it.
 TINY_PREFIXES = ("crates/ggtts-qwen3-tts/", "crates/ggtts-core/", "crates/ggtts-ggml-sys/", "crates/ggtts-instruments/",
                  "crates/ggtts-cli/", "instruments/")
-TINY_FILES = {"scripts/tiny_fixture.sh", "scripts/cut_tiny_fixture.py", "Cargo.toml", "Cargo.lock",
+TINY_FILES = {"scripts/tiny_fixture.sh", "scripts/cut_tiny_fixture.py", "scripts/check_tiny_partition.py",
+              "scripts/select_specialized_ci.py", "scripts/test_select_specialized_ci.py", "Cargo.toml", "Cargo.lock",
               "rust-toolchain.toml", ".gitmodules", "crates/ggtts-book/tests/steer_tiny.rs"}
 TINY_JOB = "tiny-model"
 TINY_GOLDEN_JOB = "tiny-model-golden"
+TINY_JOBS = (TINY_JOB, TINY_GOLDEN_JOB, "tiny-model-batch", "tiny-model-speculative")
 
 
 def tiny_path(path):
@@ -411,7 +419,7 @@ def tiny_decision(event, base_ref, head_ref, same_repo, ref, paths, workflow_tou
             return True
         return any(tiny_path(p) or (p == WORKFLOW and workflow_touched) for p in paths or ())
     if event == "push" and ref == "refs/heads/rc":
-        return paths is None or any(tiny_path(p) for p in paths)
+        return paths is None or any(tiny_path(p) or (p == WORKFLOW and workflow_touched) for p in paths)
     return False
 
 
@@ -508,8 +516,8 @@ def main():
             old = subprocess.check_output(["git", "show", f"{merge_base}:{WORKFLOW}"], text=True)
             new = subprocess.check_output(["git", "show", f"{head}:{WORKFLOW}"], text=True)
             workflow_selected = workflow_changes(old, new)
-            # tiny-model-golden is tiny-model's golden check in its own job; an edit to either block runs both.
-            workflow_touched_tiny = workflow_touches(old, new, TINY_JOB) or workflow_touches(old, new, TINY_GOLDEN_JOB)
+            # Any split job changes the proof and must select all of it.
+            workflow_touched_tiny = any(workflow_touches(old, new, job) for job in TINY_JOBS)
         if "Cargo.lock" in paths and CORE_MANIFEST in paths:
             manifests = [path for path in paths if path.endswith("Cargo.toml")]
             if set(manifests) <= {CORE_MANIFEST, CLI_MANIFEST, EVENT_MANIFEST}:
@@ -533,6 +541,14 @@ def main():
     ref = os.environ.get("REF", "")
     pushed = pushed_paths(os.environ.get("PUSH_BEFORE", ""), os.environ.get("PUSH_AFTER", "")) \
         if event == "push" and ref == "refs/heads/rc" else paths
+    if event == "push" and ref == "refs/heads/rc" and pushed is not None and WORKFLOW in pushed:
+        try:
+            before, after = os.environ["PUSH_BEFORE"], os.environ["PUSH_AFTER"]
+            old = subprocess.check_output(["git", "show", f"{before}:{WORKFLOW}"], text=True)
+            new = subprocess.check_output(["git", "show", f"{after}:{WORKFLOW}"], text=True)
+            workflow_touched_tiny = any(workflow_touches(old, new, job) for job in TINY_JOBS)
+        except (KeyError, OSError, subprocess.CalledProcessError, UnicodeError):
+            workflow_touched_tiny = True  # An unavailable comparison never skips the proof.
     cuda = cuda_decision(event, base_ref, ref, pushed)
     print(f"cuda={'true' if cuda else 'false'}")
     if cuda:

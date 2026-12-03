@@ -15,6 +15,26 @@ int playbackPrebufferMs(Map<String, Object?> saved) {
   return value;
 }
 
+/// The reader owns the adaptive software policy; model calls must never see it.
+/// A positive value is an upper bound on a software gate wait, not startup latency.
+int? adaptiveBufferWait(Map<String, Object?> saved) {
+  final output = saved['output'];
+  if (output is! Map || !output.containsKey('adaptive_buffer_ms')) return null;
+  final value = output['adaptive_buffer_ms'];
+  if (value is! int || value < 0 || value > 20000) {
+    throw FormatException(
+      'Adaptive buffer wait must be an integer from 0 to 20000 ms.',
+    );
+  }
+  final fixed = output['playback_prebuffer_ms'];
+  if (value > 0 && fixed is num && fixed > 0) {
+    throw UnsupportedError(
+      'Adaptive buffering cannot be combined with fixed playback prebuffer.',
+    );
+  }
+  return value;
+}
+
 /// A saved value, including explicit zero, wins over a diagnostic override.
 int effectivePlaybackPrebufferMs(
   Map<String, Object?> saved, {
@@ -35,7 +55,7 @@ int effectivePlaybackPrebufferMs(
 /// Combine saved options with the explicit action's cache, offline and voice choices.
 Map<String, Object?> composeLoadDocument(
   Map<String, Object?> saved,
-  String cacheDir, {
+  String? cacheDir, {
   bool offline = true,
   String? speaker,
   bool? isAndroid,
@@ -43,7 +63,7 @@ Map<String, Object?> composeLoadDocument(
   playbackPrebufferMs(saved);
   final doc = Map<String, Object?>.from(jsonDecode(jsonEncode(saved)) as Map);
   final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
-  load.putIfAbsent('cache_dir', () => cacheDir);
+  if (cacheDir != null) load.putIfAbsent('cache_dir', () => cacheDir);
   if (isAndroid ?? Platform.isAndroid) {
     load.putIfAbsent('threads', () => 4);
   }
@@ -82,6 +102,7 @@ Map<String, Object?> composeLoadDocument(
       'stream_raw',
       'stream_level_seconds',
       'playback_prebuffer_ms',
+      'adaptive_buffer_ms',
     ]) {
       loadOutput.remove(key);
     }
@@ -104,7 +125,9 @@ Map<String, Object?> loadOptions(
 Map<String, Object?> renderOptions({
   Map<String, Object?> saved = const {},
   String? steering,
+  String? steeringPreset,
   bool? frameStreaming,
+  String? streamUnit,
   bool supportsStreamUnit = true,
 }) {
   playbackPrebufferMs(saved);
@@ -114,16 +137,38 @@ Map<String, Object?> renderOptions({
   final render = Map<String, Object?>.from((snapshot['render'] as Map?) ?? {});
   final output = Map<String, Object?>.from((snapshot['output'] as Map?) ?? {});
   output.remove('playback_prebuffer_ms');
+  output.remove('adaptive_buffer_ms');
   if (steering != null && steering.trim().isNotEmpty) {
     render['steer'] = steering.trim();
   }
+  if (steeringPreset != null) {
+    const hashes = {
+      'angry':
+          'e3dbf5fb02262d2061e55eefb2ba8c0bc04b24ee3db1a496714cb2c2a370334b',
+      'fear':
+          '42f864c52d0fe00573780d22263ab7ca653ba72692349be1575b779bf5762b74',
+      'sad': '6dd269f6f60195fe6b93313d2cd49e4d0d35ee8996a84a999e7bfb18fa7bc260',
+    };
+    final hash = hashes[steeringPreset];
+    if (hash == null) {
+      throw ArgumentError.value(steeringPreset, 'steeringPreset');
+    }
+    render['steer'] =
+        'hf://jmtl/hk-cantonese-cc0-qwen3-tts-emotion-steering@v0.1.1/presets/$steeringPreset.safetensors#sha256=$hash';
+    render['steer_scale'] = 0.1875;
+    render['steer_layers'] = [21, 22, 23, 24, 25];
+    render.remove('steer_scales');
+  }
+  final chosenUnit =
+      streamUnit ??
+      (frameStreaming == null ? null : (frameStreaming ? 'frame' : 'chunk'));
   if (!supportsStreamUnit &&
-      (frameStreaming == false ||
-          (frameStreaming == null && render['stream_unit'] == 'chunk'))) {
+      (chosenUnit == 'chunk' ||
+          (chosenUnit == null && render['stream_unit'] == 'chunk'))) {
     // An older engine has no stream_unit key: its only mode is the default.
     render.remove('stream_unit');
-  } else if (frameStreaming != null) {
-    render['stream_unit'] = frameStreaming ? 'frame' : 'chunk';
+  } else if (chosenUnit != null) {
+    render['stream_unit'] = chosenUnit;
   }
   if (!output.containsKey('stream') &&
       !output.containsKey('stream_raw') &&
@@ -145,6 +190,31 @@ bool supportsFrameStreaming(
     hasSchemaOption(schema, 'render', 'stream_unit') &&
     caps['stream_units'] is List &&
     (caps['stream_units'] as List).contains('frame');
+
+bool supportsAllFrameStreaming(
+  Map<String, Object?>? schema,
+  Map<String, Object?>? caps,
+) {
+  final properties = schema?['properties'];
+  final render = properties is Map ? properties['render'] : null;
+  final fields = render is Map ? render['properties'] : null;
+  final unit = fields is Map ? fields['stream_unit'] : null;
+  return unit is Map &&
+      unit['enum'] is List &&
+      (unit['enum'] as List).contains('frame_all') &&
+      caps?['stream_units'] is List &&
+      (caps!['stream_units'] as List).contains('frame_all');
+}
+
+bool supportsAllFrameOutput(Map<String, Object?> settings) {
+  final output = settings['output'];
+  if (output is! Map) return true;
+  return output['stream_raw'] == true ||
+      output['stream'] == 'raw' ||
+      (!output.containsKey('stream') &&
+          !output.containsKey('stream_raw') &&
+          !output.containsKey('stream_level_seconds'));
+}
 
 bool hasSchemaOption(Map<String, Object?> schema, String section, String name) {
   final sections = schema['properties'];

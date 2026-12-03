@@ -29,6 +29,7 @@ void main() {
       Platform.isLinux &&
       Platform.environment['GGTTS_READ_NATIVE_FIXTURE'] == '1';
   test('fixture queue reports only an initialized active session', () {
+    expect(AudioSession.handoffAvailable(), isFalse);
     final native = DynamicLibrary.open(Platform.environment['GGTTS_LIB']!);
     final queued = native
         .lookupFunction<Int64 Function(Uint64), int Function(int)>(
@@ -46,6 +47,8 @@ void main() {
         ),
         throwsUnsupportedError,
       );
+      expect(session.supportsHandoff, isFalse); // Fixture predates the export.
+      expect(session.handedOffFrames(), -1);
       expect(queued(session.id), -1); // Reserved, not initialized.
       expect(queued(session.id + 1), -1); // Unknown reservation.
       expect(session.init(sampleRate: 24000), 0);
@@ -172,12 +175,12 @@ void main() {
         : 'Requires ABI 6 fixture via tool/test_read_native_fixture.sh',
   );
   test(
-    'Android default selects the existing native session',
+    'non-Android output selects the existing native session',
     () async {
-      final session = PlaybackSession.reserve(isAndroid: true);
+      final session = PlaybackSession.reserve(isAndroid: false);
       expect(session, isNotNull);
       expect(session!.usesPresentationTracking, isFalse);
-      final attached = PlaybackSession.attach(session.id, isAndroid: true);
+      final attached = PlaybackSession.attach(session.id, isAndroid: false);
       expect(attached.usesPresentationTracking, isFalse);
       expect(attached.state(), 0);
       expect(attached.stop(), 0);

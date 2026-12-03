@@ -1,15 +1,23 @@
 // A thin read-aloud screen over the shared ggtts options-document ABI.
 import 'dart:async';
+import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:developer' show Timeline;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
+import 'adaptive_buffer_status.dart';
+import 'adaptive_trial.dart';
+import 'adaptive_trial_logic.dart';
+import 'adaptive_trial_output.dart';
 import 'playback_session.dart';
 import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
@@ -19,10 +27,26 @@ import 'queue_monitor.dart';
 import 'queue_status.dart';
 import 'queue_shutdown.dart';
 import 'diagnostics_server.dart';
+import 'diagnostic_shared_storage.dart';
+import 'diagnostic_steering.dart';
+import 'download_progress.dart';
+import 'android_shared_model_storage.dart';
+import 'android_manual_model_storage.dart';
+import 'android_model_binding.dart';
+import 'model_catalog.dart';
+import 'shared_model_binding.dart';
+import 'shared_model_install.dart';
+import 'shared_model_inventory.dart';
+import 'verified_model_transfer.dart';
 
 import 'package:path_provider/path_provider.dart';
 
 import 'ggtts.dart';
+import 'chunk_evidence_index.dart';
+import 'evidence_text_alignment.dart';
+import 'reading_follower.dart';
+import 'chapter_picker.dart';
+import 'book_chapter_view.dart';
 import 'resident_model.dart';
 import 'shared_engine_session.dart';
 import 'audio_drain.dart';
@@ -40,7 +64,8 @@ import 'saved_reads_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
 import 'android_epub_import.dart';
-import 'android_epub_inspection.dart' show EpubTokenCleanupException;
+import 'android_epub_inspection.dart'
+    show AndroidEpubInspection, EpubTokenCleanupException;
 
 void main() => runApp(const ReadApp());
 
@@ -57,8 +82,16 @@ class ReadApp extends StatelessWidget {
 /// Kept as the offline default for callers and tests; downloads require an explicit preparation action.
 Map<String, Object?> loadDocument(String cacheDir) => loadOptions(cacheDir);
 
+Future<Directory> readAppSupportDirectory() async {
+  if (const bool.fromEnvironment('GGTTS_DIAGNOSTICS')) {
+    final path = Platform.environment['GGTTS_DIAGNOSTICS_DATA_DIR'];
+    if (path != null && path.isNotEmpty) return Directory(path);
+  }
+  return getApplicationSupportDirectory();
+}
+
 Future<SettingsStore> settingsStore() async => SettingsStore(
-  File('${(await getApplicationSupportDirectory()).path}/options.json'),
+  File('${(await readAppSupportDirectory()).path}/options.json'),
 );
 
 Future<Map<String, Object?>> loadSavedSettings() async =>
@@ -124,23 +157,41 @@ Future<Map<String, Object?>> inspectModel(
 void controlWorker(SendPort parent) => _controlWorker(parent, true);
 void controlWorkerWithoutCancellation(SendPort parent) =>
     _controlWorker(parent, false);
+void controlWorkerAdaptive(SendPort parent) =>
+    _controlWorker(parent, true, adaptive: true);
 
-void _controlWorker(SendPort parent, bool cancellable) {
+void _controlWorker(
+  SendPort parent,
+  bool cancellable, {
+  bool adaptive = false,
+}) {
   final commands = ReceivePort();
   PlaybackSession? audio;
   CancellationApi? cancellation;
   int? token;
+  AdaptiveTrialApi? adaptiveApi;
+  int? clock;
   try {
     if (cancellable) {
       cancellation = CancellationApi(openGgtts());
       token = cancellation.create();
     }
+    if (adaptive) {
+      adaptiveApi = AdaptiveTrialApi(openGgtts());
+      clock = adaptiveApi.clockNew();
+    }
     audio = PlaybackSession.reserve();
     if (audio == null) throw StateError('Audio output is already in use.');
-    parent.send({'port': commands.sendPort, 'audio': audio.id, 'token': token});
+    parent.send({
+      'port': commands.sendPort,
+      'audio': audio.id,
+      'token': token,
+      if (clock != null) 'adaptiveClock': clock,
+    });
   } catch (error) {
     if (audio != null) audio.release();
     if (token != null) cancellation?.free(token);
+    if (clock != null) adaptiveApi?.clockFree(clock);
     parent.send({'error': error.toString()});
     commands.close();
     return;
@@ -148,19 +199,31 @@ void _controlWorker(SendPort parent, bool cancellable) {
   final session = audio;
   final cancel = cancellation;
   final cancelToken = token;
+  final clockId = clock;
+  final clockApi = adaptiveApi;
   commands.listen((dynamic message) {
     final command = message as Map;
     final reply = command['reply'] as SendPort;
     try {
       switch (command['op']) {
         case 'pause':
-          if (session.pause() != 0) throw StateError('Could not pause audio.');
+          if (clockId != null) clockApi!.clockPause(clockId, true);
+          if (session.pause() != 0) {
+            if (clockId != null) clockApi!.clockPause(clockId, false);
+            throw StateError('Could not pause audio.');
+          }
         case 'resume':
           if (session.resume() != 0) {
             throw StateError('Could not resume audio.');
           }
+          if (clockId != null) clockApi!.clockPause(clockId, false);
         case 'stop':
           Object? cancelError;
+          try {
+            if (clockId != null) clockApi!.clockStop(clockId);
+          } catch (error) {
+            cancelError = error;
+          }
           try {
             if (cancel == null || cancelToken == null) {
               throw UnsupportedError(
@@ -169,7 +232,7 @@ void _controlWorker(SendPort parent, bool cancellable) {
             }
             cancel.signal(cancelToken);
           } catch (error) {
-            cancelError = error;
+            cancelError ??= error;
           }
           final stopResult = session.stop();
           if (cancelError != null) throw cancelError;
@@ -187,6 +250,11 @@ void _controlWorker(SendPort parent, bool cancellable) {
           }
           try {
             if (cancel != null && cancelToken != null) cancel.free(cancelToken);
+          } catch (error) {
+            cleanupError ??= error;
+          }
+          try {
+            if (clockId != null) clockApi!.clockFree(clockId);
           } catch (error) {
             cleanupError ??= error;
           }
@@ -244,8 +312,16 @@ Future<void> renderWithSession(
       request['trialPrebufferMs'] as int? ??
       0;
   final trialBufferDiagnostics = request['trialBufferDiagnostics'] == true;
+  AdaptiveTrialOutput? adaptiveOutput;
+  AdaptiveTrialProducer? adaptiveProducer;
+  var unsafeAdaptiveCleanup = false;
   final timingPort = request['timingPort'] as SendPort?;
   Pcm? spectrumPiece;
+  final observeEvidence = request['observeEvidence'] == true;
+  final followEvidence = request['followEvidence'] == true;
+  final evidenceIndex = observeEvidence
+      ? ChunkEvidenceIndex(request['text'] as String)
+      : null;
   final timings = ReadTimings(
     onPiece: (wait, audio) {
       List<int>? spectrum;
@@ -264,8 +340,32 @@ Future<void> renderWithSession(
         ? null
         : (line) => timingPort.send({'timing': line}),
   );
+  Future<void> adaptiveUiHandshake(String kind, int id) async {
+    if (request['adaptiveUiManaged'] != true) return;
+    final ack = ReceivePort();
+    try {
+      port.send({
+        kind: id,
+        'adaptiveReadId': request['adaptiveReadId'],
+        'ack': ack.sendPort,
+      });
+      if (await ack.first.timeout(const Duration(seconds: 5)) != true) {
+        throw StateError('Adaptive UI handshake was not acknowledged.');
+      }
+    } finally {
+      ack.close();
+    }
+  }
+
   await runReadOutcome(
     generate: () async {
+      final fixedPrebuffer =
+          request['playbackPrebufferMs'] ?? request['trialPrebufferMs'] ?? 0;
+      if (request['adaptiveTrial'] == true && fixedPrebuffer != 0) {
+        throw UnsupportedError(
+          'Adaptive buffering cannot be combined with fixed playback prebuffer.',
+        );
+      }
       audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
       audioAttached = true;
       if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
@@ -278,6 +378,34 @@ Future<void> renderWithSession(
           );
         }
       }
+      if (request['adaptiveTrial'] == true) {
+        final adaptiveWait = request['adaptiveWaitMs'];
+        final clock = request['adaptiveClock'];
+        if (adaptiveWait is! int ||
+            adaptiveWait <= 0 ||
+            clock is! int ||
+            clock == 0) {
+          throw UnsupportedError(
+            'Adaptive software buffering requires an explicit valid wait and native clock.',
+          );
+        }
+        try {
+          adaptiveOutput = await AdaptiveTrialOutput.start(
+            audio: request['audio'] as int,
+            readId: request['adaptiveReadId'] as int,
+            clock: clock,
+            forward: port,
+            onCreated: (id) => port.send({'adaptiveId': id}),
+            beforeMonitorStop: (id) =>
+                adaptiveUiHandshake('adaptiveMonitorStopping', id),
+            beforeFree: (id) => adaptiveUiHandshake('adaptiveDetach', id),
+          );
+        } on AdaptiveTrialUnsafeCleanup {
+          unsafeAdaptiveCleanup = true;
+          port.send({'adaptiveUnsafe': true});
+          rethrow;
+        }
+      }
       pending = await SavedReads(Directory(request['library'] as String)).begin(
         text: request['text'] as String,
         options: Map<String, Object?>.from(request['options'] as Map),
@@ -285,18 +413,27 @@ Future<void> renderWithSession(
       final cancellable = request['cancellable'] == true;
       var nativeLoadAttempted = false;
       int? nativeLoadUs;
+      var adaptiveClockRunning = false;
+      Object? renderFailure;
+      StackTrace? renderFailureStack;
       try {
         await session.render(
           Map<String, Object?>.from(request['load'] as Map),
           request['text'] as String,
           Map<String, Object?>.from(request['render'] as Map),
           (piece) {
+            adaptiveProducer?.beginPiece(piece);
+            final deferEmpty =
+                request['adaptiveTrial'] == true &&
+                adaptiveProducer == null &&
+                piece.samples.isEmpty;
             spectrumPiece = piece;
             try {
               timings.piece(
                 samples: piece.samples.length,
                 rate: piece.rate,
                 setup: () {
+                  if (deferEmpty) return;
                   if (!audioReady) {
                     final int initResult;
                     if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
@@ -349,8 +486,17 @@ Future<void> renderWithSession(
                     );
                   }
                 },
-                save: () => pending!.append(piece),
-                handoff: () => queue!.add(piece.samples),
+                save: () {
+                  if (!deferEmpty) pending!.append(piece);
+                },
+                handoff: () {
+                  if (deferEmpty) return;
+                  if (adaptiveProducer != null) {
+                    adaptiveProducer!.pushPiece(piece);
+                  } else {
+                    queue!.add(piece.samples);
+                  }
+                },
               );
             } finally {
               spectrumPiece = null;
@@ -358,6 +504,97 @@ Future<void> renderWithSession(
             return true;
           },
           cancellationToken: cancellable ? request['token'] as int : null,
+          onEvidence: evidenceIndex == null && !followEvidence
+              ? null
+              : (piece) {
+                  // Diagnostic evidence must not alter audio delivery on a mismatch.
+                  try {
+                    evidenceIndex?.add(
+                      chunk: piece.chunk,
+                      text: piece.text,
+                      start: piece.start,
+                      speechEnd: piece.speechEnd,
+                      end: piece.start + piece.pcm.samples.length,
+                      rate: piece.pcm.rate,
+                    );
+                    if (followEvidence) {
+                      port.send({
+                        'followChunk': {
+                          'chunk': piece.chunk,
+                          'text': piece.text,
+                          'start': piece.start,
+                          'speechEnd': piece.speechEnd,
+                          'end': piece.start + piece.pcm.samples.length,
+                          'rate': piece.pcm.rate,
+                        },
+                      });
+                    }
+                  } catch (_) {
+                    // A bad index is diagnostic only and must not interrupt PCM.
+                    evidenceIndex?.invalidate();
+                    if (followEvidence) port.send({'followInvalid': true});
+                  }
+                },
+          onBoundary: request['boundaryEvents'] == true
+              ? (boundary) {
+                  adaptiveProducer?.boundary(boundary);
+                  port.send({
+                    'boundary': {
+                      'chunk': boundary.chunk,
+                      'end': boundary.end,
+                      'sentence': boundary.sentenceEnd,
+                      'paragraph': boundary.paragraphEnd,
+                      'input': boundary.inputEnd,
+                    },
+                  });
+                  return true;
+                }
+              : null,
+          onBoundaryEventEntry: request['adaptiveTrial'] == true
+              ? (frames, rate) {
+                  final clock = request['adaptiveClock'] as int;
+                  final first =
+                      rate != null && frames > 0 && adaptiveProducer == null;
+                  final frozen =
+                      first && adaptiveOutput!.api.hasFirstClockRecord;
+                  if (frozen) {
+                    adaptiveOutput!.api.clockTick(clock, 0, end: true);
+                    adaptiveClockRunning = false;
+                  }
+                  if (first) {
+                    final id = adaptiveOutput!.activate(
+                      rate,
+                      request['adaptiveWaitMs'] as int,
+                    );
+                    adaptiveProducer = AdaptiveTrialProducer(
+                      AdaptiveFfiProducer(adaptiveOutput!.api, id, rate, clock),
+                      expectedRate: rate,
+                    );
+                  }
+                  if (frozen) {
+                    adaptiveOutput!.api.clockRecordFirst(clock, frames);
+                  } else {
+                    adaptiveOutput!.api.clockTick(clock, frames, end: true);
+                    adaptiveClockRunning = false;
+                  }
+                }
+              : null,
+          onBoundaryEventExit: request['adaptiveTrial'] == true
+              ? () {
+                  adaptiveOutput!.api.clockStart(
+                    request['adaptiveClock'] as int,
+                  );
+                  adaptiveClockRunning = true;
+                }
+              : null,
+          onBoundaryPcm: request['boundaryEvents'] == true
+              ? (provisional) =>
+                    port.send({'boundaryPcmProvisional': provisional})
+              : null,
+          onBoundaryAvailability: request['boundaryEvents'] == true
+              ? (available) => port.send({'boundaryAvailable': available})
+              : null,
+          requireBoundaries: request['requireBoundaries'] == true,
           stopped: () {
             final state = audio.state();
             if (state < 0) throw StateError('Audio session is unavailable.');
@@ -385,10 +622,53 @@ Future<void> renderWithSession(
               if (nativeLoadUs != null) 'nativeLoadUs': nativeLoadUs,
             });
             timings.beginStream();
+            if (request['adaptiveTrial'] == true) {
+              adaptiveOutput!.api.clockStart(request['adaptiveClock'] as int);
+              adaptiveClockRunning = true;
+            }
           },
         );
+      } catch (error, stack) {
+        renderFailure = error;
+        renderFailureStack = stack;
+        rethrow;
       } finally {
-        timings.streamEnded();
+        try {
+          if (adaptiveClockRunning) {
+            adaptiveOutput!.api.clockTick(
+              request['adaptiveClock'] as int,
+              0,
+              end: true,
+            );
+            adaptiveClockRunning = false;
+          }
+        } catch (cleanup) {
+          final cooperativeStop =
+              renderFailure is ReadStopped ||
+              renderFailure is ResidentStopped ||
+              (renderFailure is GgttsException && renderFailure.code == -5);
+          if (renderFailure != null &&
+              !(cleanup is ReadStopped && cooperativeStop)) {
+            Error.throwWithStackTrace(
+              ReadOutcomeFailure(renderFailure, cleanup),
+              renderFailureStack!,
+            );
+          }
+          if (renderFailure == null) rethrow;
+        } finally {
+          timings.streamEnded();
+        }
+      }
+      if (observeEvidence) {
+        port.send({
+          'evidence': {
+            'chunks': evidenceIndex!.count,
+            'aligned': evidenceIndex.valid && evidenceIndex.count > 0,
+            'frames': evidenceIndex.frames,
+            'first_text_start': evidenceIndex.atFrame(0)?.text.start,
+            'first_text_end': evidenceIndex.atFrame(0)?.text.end,
+          },
+        });
       }
       if (audioReady && (trialPrebufferMs > 0 || trialBufferDiagnostics)) {
         final ended = (audio as BufferedReadPlayback).endInput();
@@ -398,6 +678,7 @@ Future<void> renderWithSession(
         }
       }
       port.send({'generationEnded': true});
+      if (adaptiveOutput != null) await adaptiveOutput!.finish();
       if (audioReady) {
         timings.drain(() {
           if (audio.usesPresentationTracking) {
@@ -415,6 +696,31 @@ Future<void> renderWithSession(
     },
     cleanup: () => closeReadResources(
       closeAudio: () async {
+        Object? adaptiveClosedFailure;
+        if (unsafeAdaptiveCleanup) {
+          throw StateError(
+            'Adaptive worker cleanup could not be confirmed. Restart the app.',
+          );
+        }
+        if (adaptiveOutput != null) {
+          try {
+            await adaptiveOutput!.close(
+              beforeMonitorStop: () => adaptiveUiHandshake(
+                'adaptiveMonitorStopping',
+                adaptiveOutput!.idOrNull ?? 0,
+              ),
+              beforeFree: () =>
+                  adaptiveUiHandshake('adaptiveDetach', adaptiveOutput!.id),
+            );
+            port.send({'adaptiveClosed': true});
+          } on AdaptiveTrialClosedFailure catch (error) {
+            adaptiveClosedFailure = error.cause;
+            port.send({'adaptiveClosed': true});
+          } catch (_) {
+            port.send({'adaptiveUnsafe': true});
+            rethrow;
+          }
+        }
         if (request['queueMonitorManaged'] == true) {
           final answer = ReceivePort();
           try {
@@ -443,8 +749,13 @@ Future<void> renderWithSession(
           }
         }
         if (audioAttached && audio.release() != 0) {
-          throw StateError('Audio cleanup failed.');
+          final failure = StateError('Audio cleanup failed.');
+          if (adaptiveClosedFailure != null)
+            throw ReadOutcomeFailure(adaptiveClosedFailure, failure);
+          throw failure;
         }
+        if (request['adaptiveTrial'] == true) port.send({'adaptiveSafe': true});
+        if (adaptiveClosedFailure != null) throw adaptiveClosedFailure;
       },
       closeModel: () async {
         if (closeSession) await session.close();
@@ -526,7 +837,12 @@ void residentEngineWorker(
         await renderWithSession(command, session, attachAudio: attachAudio);
       }
     } catch (error) {
-      port.send({'error': error.toString()});
+      port.send({
+        'error': error.toString(),
+        if (error is GgttsException) 'errorCode': error.code,
+        if (error is GgttsException) 'errorMessage': error.message,
+        if (error is GgttsException && error.key != null) 'errorKey': error.key,
+      });
     }
   }
 }
@@ -555,6 +871,38 @@ class ResidentWorkerClient {
   bool _dead = false;
   bool _cleanClose = false;
   Future<void>? _closeFuture;
+  Future<void> Function()? _modelLeaseRelease;
+  Future<void>? _modelLeaseReleaseFuture;
+  bool _leaseTransition = false;
+  bool _leaseSafeToReplace = true;
+
+  /// Adopt only while no resident operation or model can use another lease.
+  /// The callback must release the process-held descriptor lease.
+  void adoptModelLease(Future<void> Function() release) {
+    if (_closed ||
+        _dead ||
+        _unsafeToReload ||
+        _leaseTransition ||
+        !_leaseSafeToReplace ||
+        _active.isNotEmpty ||
+        _modelLeaseRelease != null) {
+      throw StateError('The model worker cannot adopt a lease now.');
+    }
+    _modelLeaseRelease = release;
+    _modelLeaseReleaseFuture = null;
+  }
+
+  Future<void> _releaseHeldModelLease() async {
+    final release = _modelLeaseRelease;
+    if (release == null) return;
+    try {
+      await (_modelLeaseReleaseFuture ??= Future<void>.sync(release));
+      _modelLeaseRelease = null;
+    } catch (_) {
+      _unsafeToReload = true;
+      rethrow;
+    }
+  }
 
   Future<SendPort> _start() async {
     final ready = ReceivePort();
@@ -620,17 +968,27 @@ class ResidentWorkerClient {
 
   Future<void> send(Map<String, Object?> request, SendPort port) async {
     if (_closed) throw StateError('Model worker is closing.');
+    if (_leaseTransition && request['op'] != 'invalidate') {
+      throw StateError('Model files are being released.');
+    }
     if (_unsafeToReload || _dead) {
       throw StateError(
         'Model worker stopped unexpectedly. Restart the app before loading a model again.',
       );
     }
     _active.add(port);
+    if (request['op'] != 'invalidate') _leaseSafeToReplace = false;
     try {
       await _claimOwner();
       if (_closed) throw StateError('Model worker is closing.');
+      if (_leaseTransition && request['op'] != 'invalidate') {
+        throw StateError('Model files are being released.');
+      }
       final commands = await (_startup ??= _start());
       if (_closed || _dead) throw StateError('Model worker is unavailable.');
+      if (_leaseTransition && request['op'] != 'invalidate') {
+        throw StateError('Model files are being released.');
+      }
       commands.send({...request, 'port': port});
     } catch (_) {
       _active.remove(port);
@@ -641,15 +999,32 @@ class ResidentWorkerClient {
   void forget(SendPort port) => _active.remove(port);
 
   Future<void> invalidate() async {
-    if (_startup == null || _dead) return;
+    if (_leaseTransition) throw StateError('Model files are being released.');
+    if (_startup == null && _active.isNotEmpty) {
+      throw StateError('Model worker is starting.');
+    }
+    if (_dead) {
+      if (_modelLeaseRelease != null)
+        throw StateError('Model worker stopped before lease cleanup.');
+      return;
+    }
+    _leaseTransition = true;
     final reply = ReceivePort();
     try {
+      if (_startup == null) {
+        await _releaseHeldModelLease();
+        _leaseSafeToReplace = true;
+        return;
+      }
       await send({'op': 'invalidate'}, reply.sendPort);
       final dynamic result = await reply.first;
       if (result is! Map || result['invalidated'] != true) {
         throw StateError('Could not invalidate model: $result');
       }
+      await _releaseHeldModelLease();
+      _leaseSafeToReplace = true;
     } finally {
+      _leaseTransition = false;
       forget(reply.sendPort);
       reply.close();
     }
@@ -661,7 +1036,11 @@ class ResidentWorkerClient {
     _closed = true;
     final startup = _startup;
     if (startup == null) {
-      if (_owner == this) _owner = null;
+      try {
+        await _releaseHeldModelLease();
+      } finally {
+        if (_owner == this) _owner = null;
+      }
       return;
     }
     final reply = ReceivePort();
@@ -682,6 +1061,7 @@ class ResidentWorkerClient {
       if (!_cleanClose) {
         throw StateError('Model cleanup failed: $result');
       }
+      await _releaseHeldModelLease();
     } finally {
       if (_owner == this) _owner = null;
       _active.remove(reply.sendPort);
@@ -709,6 +1089,31 @@ class _NativePrepareCancellation implements PrepareCancellation {
   void close() => _api.free(token);
 }
 
+class _SharedModelMissing implements Exception {
+  const _SharedModelMissing({this.hasFolder = false});
+  final bool hasFolder;
+}
+
+class _SharedFolderCancelled implements Exception {
+  const _SharedFolderCancelled();
+}
+
+class SharedModelUnavailable implements Exception {
+  const SharedModelUnavailable(this.tree, this.model, this.cause);
+  final Uri tree;
+  final String model;
+  final Object cause;
+  @override
+  String toString() => 'Shared model files could not be opened: $cause';
+}
+
+Future<bool> _prefetchSteering(String url, String? cacheDir) => Isolate.run(() {
+  final engine = Ggtts(openGgtts());
+  if (!engine.supportsSteerPrefetch) return false;
+  engine.prefetchSteer(url, cacheDir: cacheDir);
+  return true;
+});
+
 class ReadPage extends StatefulWidget {
   const ReadPage({
     super.key,
@@ -725,6 +1130,17 @@ class ReadPage extends StatefulWidget {
     this.pendingScan,
     this.sharedTextInbox,
     this.androidEpubImport,
+    this.followPlaybackOverride,
+    this.followHandoffOverride,
+    this.followRecoveryOverride,
+    this.sharedDocumentOverride,
+    this.sharedFolderPicker,
+    this.sharedInventoryStore,
+    this.loadCatalogOverride,
+    this.prefetchSteeringOverride,
+    this.adaptiveTrialOverride,
+    this.adaptiveConfig,
+    this.allowMissingAdaptiveClockForTesting = false,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -745,6 +1161,28 @@ class ReadPage extends StatefulWidget {
   final SharedTextInbox? sharedTextInbox;
   @visibleForTesting
   final AndroidEpubImport Function()? androidEpubImport;
+  @visibleForTesting
+  final bool? followPlaybackOverride;
+  @visibleForTesting
+  final bool? followHandoffOverride;
+  @visibleForTesting
+  final bool? followRecoveryOverride;
+  @visibleForTesting
+  final Future<Map<String, Object?>> Function(Map<String, Object?>, bool)?
+  sharedDocumentOverride;
+  @visibleForTesting
+  final Future<Uri?> Function()? sharedFolderPicker;
+  @visibleForTesting
+  final Future<SharedModelInventoryStore> Function()? sharedInventoryStore;
+  @visibleForTesting
+  final Future<List<PublishedModel>> Function()? loadCatalogOverride;
+  @visibleForTesting
+  final Future<bool> Function(String, String?)? prefetchSteeringOverride;
+  final bool? adaptiveTrialOverride;
+  @visibleForTesting
+  final Map<String, int>? adaptiveConfig;
+  @visibleForTesting
+  final bool allowMissingAdaptiveClockForTesting;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -759,12 +1197,45 @@ bool isMissingCachedModel(Object error) {
   return pattern.hasMatch(message);
 }
 
+@visibleForTesting
+String readFailureMessage(
+  Object error, {
+  required bool restartRequired,
+  required bool hasBook,
+}) {
+  final detail = error.toString();
+  if (restartRequired || detail.contains('Restart the app')) {
+    return 'The audio session could not be closed safely. Restart the app before another read.';
+  }
+  if (detail.contains('Android audio was interrupted.')) {
+    return hasBook
+        ? 'Playback was interrupted. Start again from the selected chapter.'
+        : 'Playback was interrupted. Start the read again.';
+  }
+  return 'The read could not be completed. Check your settings and try again.';
+}
+
 class _ReadPageState extends State<ReadPage> {
+  bool get _routeRecoveryEnabled =>
+      widget.followRecoveryOverride ?? experimentalRouteRecovery;
   late final ResidentWorkerClient _resident;
   final _queue = QueueController();
+  bool get _adaptiveTrial {
+    final output = _settings['output'];
+    final wait = output is Map ? output['adaptive_buffer_ms'] : null;
+    return widget.adaptiveTrialOverride ?? (wait is int && wait > 0);
+  }
+
   int _queueReadId = 0;
+  int? _adaptiveTrialId, _adaptiveClockId;
+  int? _adaptiveRateMillionths;
+  bool _adaptiveRateStale = false;
+  int? _adaptivePending, _adaptiveTarget, _adaptiveMetricsAtUs;
+  String? _adaptiveFailure;
+  bool _adaptiveMonitorClosing = false;
   final _text = TextEditingController(text: '今日天氣幾好，我哋出去行下啦。');
   final _steering = TextEditingController();
+  String? _steeringPreset;
   SendPort? _control;
   ReadControlGate _gate = ReadControlGate();
   bool _audioReady = false;
@@ -777,17 +1248,52 @@ class _ReadPageState extends State<ReadPage> {
   bool _epubCancelled = false;
   AndroidEpubImport? _epubOperation;
   bool _preparing = false;
+  DownloadProgress? _downloadProgress;
   bool _missingCachedModel = false;
+  bool _missingSharedModel = false;
+  bool _sharedFolderChosen = false;
+  SharedModelUnavailable? _unavailableSharedModel;
   String? _modelLocation;
+  // The last loaded engine's capabilities.codec_runtimes, kept after a failed
+  // load so the settings still offer them; the runtime the loaded model decodes
+  // with; and whether the last preparation was refused for the decoder runtime.
+  List<String> _codecRuntimes = const [];
+  String? _activeCodecRuntime;
+  bool _codecRuntimeRefused = false;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
+  ModelTransferCancellation? _modelTransferCancellation;
+  Map<String, Object?>? _sharedModelLoad;
+  bool? _preparedOffline;
   String _status = 'Prepare the model to get started.';
   String? _error;
+  String? _errorDetails;
+  String? _detailsErrorLabel;
+  bool _showErrorDetails = false;
+  String? _countedText;
+  ImportedBook? _countedBook;
+  ChapterTextMetrics? _chapterMetrics;
+  int? _countedChapter;
+  ImportedBook? _visibleChapterBook;
+  int? _visibleChapterIndex;
+  String? _visibleChapterText;
+  int _countedCharacters = 0;
+  bool _countedReadable = false;
   String? _speaker;
-  bool? _frameChoice;
+  String? _streamChoice;
+  bool _savingStreamChoice = false;
   Map<String, Object?>? _schema;
   Map<String, Object?>? _caps;
+  bool _supportsEvidence = false;
+  ReadingFollower? _follower;
+  EvidenceTextRange? _followingRange;
+  bool _followReading = true;
+  bool _followingGeneration = false;
+  bool _followingHandoff = false;
+  bool _followObservationFresh = false;
   Map<String, Object?> _settings = {};
+  bool _settingsKnown = false;
+  List<PublishedModel> _catalog = legacyModels;
   SavedReads? _library;
   String? _pendingToken;
   int? _pendingCount;
@@ -798,6 +1304,10 @@ class _ReadPageState extends State<ReadPage> {
   bool _sharedPolling = false;
   bool _sharedRepoll = false;
   final _diagnosticBoundary = GlobalKey();
+  final _diagnosticChapterBoundary = GlobalKey();
+  final _diagnosticSettingsBoundary = GlobalKey();
+  bool _chapterPickerOpen = false;
+  bool _settingsOpening = false;
   DiagnosticsServer? _diagnostics;
   AudioPlayer? _diagnosticPlayer;
   SavedRead? _diagnosticSaved;
@@ -806,14 +1316,64 @@ class _ReadPageState extends State<ReadPage> {
   bool _bufferSnapshotUnavailable = false;
   int? _bufferRate;
   int _bufferSnapshotSequence = 0;
+  Map<String, Object?>? _diagnosticEvidence;
   final List<DeliveryTiming> _deliveryTimings = [];
+  bool _showEngineDetails = false;
   ImportedBook? _importedBook;
+  int _chapter = 0;
+  ImportedBook? _restartBook;
+  int? _restartChapter;
+  int? _activeStartChapter;
   Stopwatch? _readClock;
+  int? _readStartMonoUs;
   Duration? _loadedAfter;
   Duration? _nativeLoadDuration;
   bool? _modelReused;
   Duration? _firstAudioAfter;
   Timer? _readTicker;
+
+  void _updateTextCounts() {
+    final text = _text.text;
+    final book = _importedBook;
+    if (!identical(book, _countedBook)) {
+      _chapterMetrics =
+          book != null &&
+              book.chapterOffsets.isNotEmpty &&
+              book.chapterOffsets.length == book.chapterTitles.length
+          ? ChapterTextMetrics(book)
+          : null;
+    }
+    if (book == null) {
+      _visibleChapterBook = null;
+      _visibleChapterIndex = null;
+      _visibleChapterText = null;
+    }
+    if (identical(text, _countedText) &&
+        identical(book, _countedBook) &&
+        (book == null || _countedChapter == _chapter))
+      return;
+    _countedText = text;
+    _countedBook = book;
+    _countedChapter = book == null ? null : _chapter;
+    final metrics = _chapterMetrics;
+    if (metrics != null) {
+      _countedCharacters = metrics.characters[_chapter];
+      _countedReadable = metrics.readable[_chapter];
+    } else {
+      _countedCharacters = text.runes.length;
+      _countedReadable = text.trim().isNotEmpty;
+    }
+  }
+
+  String _currentChapterText(ImportedBook book) {
+    if (!identical(book, _visibleChapterBook) ||
+        _chapter != _visibleChapterIndex) {
+      _visibleChapterBook = book;
+      _visibleChapterIndex = _chapter;
+      _visibleChapterText = book.chapterText(_chapter);
+    }
+    return _visibleChapterText!;
+  }
 
   @override
   void initState() {
@@ -825,8 +1385,22 @@ class _ReadPageState extends State<ReadPage> {
     _sharedInbox?.onAvailable(_pollSharedText);
     _pollSharedText();
     _refreshPending();
+    if (widget.loadCatalogOverride != null ||
+        (widget.prepare == null && widget.prepareWithProgress == null)) {
+      unawaited(
+        (widget.loadCatalogOverride ?? loadPublishedModels)()
+            .then((models) {
+              if (mounted) setState(() => _catalog = models);
+            })
+            .catchError((Object _) {
+              /* keep the compatible default */
+            }),
+      );
+    }
     if (const bool.fromEnvironment('GGTTS_DIAGNOSTICS') &&
-        (Platform.isLinux || Platform.isWindows)) {
+        (Platform.isLinux ||
+            Platform.isWindows ||
+            (Platform.isAndroid && kDebugMode))) {
       _startDiagnostics();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -850,7 +1424,11 @@ class _ReadPageState extends State<ReadPage> {
 
   Future<void> _startDiagnostics() async {
     try {
-      final token = Platform.environment['GGTTS_DIAGNOSTICS_TOKEN'] ?? '';
+      final token = Platform.isAndroid
+          ? await const MethodChannel('ggtts/diagnostics')
+                    .invokeMethod<String>('token') ??
+                ''
+          : Platform.environment['GGTTS_DIAGNOSTICS_TOKEN'] ?? '';
       final server = await DiagnosticsServer.start(token, _diagnosticAction);
       if (!mounted) {
         await server.close();
@@ -873,10 +1451,14 @@ class _ReadPageState extends State<ReadPage> {
         return {
           'busy': _busy,
           'preparing': _preparing,
+          'download_percent': _preparing ? _downloadProgress?.percent : null,
           'ready': _caps != null,
           'pending': _pendingToken != null,
           'saved': _diagnosticSaved != null,
           'audio_ready': _audioReady,
+          'model_reused': _modelReused,
+          'paused': _paused,
+          'control_pending': _controlPending,
           'failed': _error != null,
           'status': _error != null
               ? 'failed'
@@ -888,36 +1470,154 @@ class _ReadPageState extends State<ReadPage> {
               ? 'ready'
               : 'unprepared',
           'timings': List<String>.of(_diagnosticTimings),
+          'evidence': _diagnosticEvidence,
           'queue_state': _queue.visible ? _queue.display.state.name : 'hidden',
           'queue_seconds': _queue.visible ? _queue.display.queuedSeconds : null,
+          'chapter_index': _importedBook == null ? null : _chapter,
+          'chapter_count': _importedBook?.chapterTitles.length,
+          'reading_start_chapter': _activeStartChapter,
+          'follow_active':
+              _follower != null &&
+              _follower!.valid &&
+              !_follower!.suspended &&
+              _followReading,
+          'follow_start': _followingRange?.start,
+          'follow_end': _followingRange?.end,
         };
       case 'text':
         if (_busy) throw StateError('busy');
         setState(() {
           _text.text = input['text'] as String;
           _importedBook = null;
+          _followingRange = null;
         });
         return {'ok': true};
       case 'epub':
         if (_busy) throw StateError('busy');
-        final book = await inspectEpub(input['path'] as String);
+        final book = Platform.isAndroid
+            ? await AndroidEpubInspection().inspect(input['path'] as String)
+            : await inspectEpub(input['path'] as String);
         if (!mounted) throw StateError('page closed');
         setState(() {
           _text.text = book.text;
           _importedBook = book;
+          _chapter = 0;
+          _followingRange = null;
         });
         return {'ok': true, 'chapters': book.chapterChunks};
       case 'prepare':
         if (_busy) throw StateError('busy');
         await _prepare(offline: true);
         return {'ok': _caps != null && _error == null};
+      case 'download':
+        if (_busy) throw StateError('busy');
+        await _prepare(offline: false);
+        return {'ok': _caps != null && _error == null};
+      case 'chapter':
+        final index = input['index'] as int;
+        if (_importedBook == null ||
+            index >= _importedBook!.chapterTitles.length) {
+          throw StateError('chapter unavailable');
+        }
+        _viewChapter(index);
+        return {'ok': true, 'index': index};
+      case 'follow':
+        if (_importedBook == null ||
+            _follower == null ||
+            !_follower!.valid ||
+            _follower!.suspended ||
+            _followReading) {
+          throw StateError('following unavailable');
+        }
+        _resumeFollowing();
+        return {'ok': true};
+      case 'preview_follow':
+        final book = _importedBook;
+        final index = input['chapter'] as int,
+            start = input['start'] as int,
+            end = input['end'] as int;
+        if (_busy ||
+            book == null ||
+            index >= book.chapterTitles.length ||
+            book.chapterOffsets.length != book.chapterTitles.length ||
+            end > book.chapterText(index).length) {
+          throw StateError('preview unavailable');
+        }
+        setState(() {
+          _chapter = index;
+          _followReading = true;
+          _followingRange = EvidenceTextRange(
+            book.chapterOffsets[index] + start,
+            book.chapterOffsets[index] + end,
+          );
+        });
+        return {'ok': true, 'meaning': 'visual preview'};
+      case 'chapters':
+        if (_importedBook == null || _chapterPickerOpen)
+          throw StateError('chapter unavailable');
+        unawaited(_showChapterPicker());
+        return {'ok': true};
+      case 'read_chapter':
+        if (!_busy ||
+            _importedBook == null ||
+            _control == null ||
+            !_cancellable ||
+            _gate.stopRequested ||
+            _gate.terminal)
+          throw StateError('chapter restart unavailable');
+        _restartAtChapter();
+        return {'ok': _gate.stopRequested};
+      case 'settings':
+        if (_busy || _settingsOpening) throw StateError('settings unavailable');
+        unawaited(_openSettings());
+        return {'ok': true};
+      case 'preset':
+        final name = input['name'] as String;
+        if (_busy || (name.isNotEmpty && !_presetsAvailable)) {
+          throw StateError('preset unavailable');
+        }
+        setState(() => _steeringPreset = name.isEmpty ? null : name);
+        return {'ok': true};
+      case 'storage_probe':
+        if (!Platform.isAndroid || !kDebugMode || _busy)
+          throw StateError('storage probe unavailable');
+        setState(() => _busy = true);
+        try {
+          return {
+            'ok': await diagnosticSharedStorageProbe(
+              chooseFolder: _pickSharedFolder,
+            ),
+          };
+        } finally {
+          if (mounted) setState(() => _busy = false);
+        }
+      case 'preset_probe':
+        if (!Platform.isAndroid || !kDebugMode || _busy) {
+          throw StateError('preset probe unavailable');
+        }
+        setState(() => _busy = true);
+        try {
+          return {'ok': await diagnosticSteeringPrefetch()};
+        } finally {
+          if (mounted) setState(() => _busy = false);
+        }
+      case 'error_details':
+        if (_errorDetails == null)
+          throw StateError('error details unavailable');
+        setState(() => _showErrorDetails = true);
+        return {'ok': true};
       case 'speak':
+      case 'evidence_speak':
         if (_busy || _caps == null) {
           throw StateError('read unavailable');
         }
         _diagnosticSaved = null;
         _diagnosticTimings.clear();
-        await _speak();
+        _diagnosticEvidence = null;
+        if (operation == 'evidence_speak' && _frameSelected) {
+          throw StateError('evidence requires chunk streaming');
+        }
+        await _speak(observeEvidence: operation == 'evidence_speak');
         return {'ok': _error == null && _pendingToken != null};
       case 'stop':
         if (!_busy) return {'ok': false};
@@ -928,6 +1628,18 @@ class _ReadPageState extends State<ReadPage> {
         if (!_cancellable || _gate.terminal) return {'ok': false};
         _stopRead();
         return {'ok': _gate.stopRequested};
+      case 'pause':
+      case 'resume':
+        if (!_busy ||
+            !_audioReady ||
+            _control == null ||
+            _controlPending ||
+            _gate.stopRequested ||
+            _gate.terminal)
+          return {'ok': false};
+        final desired = operation == 'pause';
+        if (_paused != desired) await _togglePause();
+        return {'ok': mounted && _paused == desired && _error == null};
       case 'save':
         if (_busy || _pendingToken == null) {
           throw StateError('save unavailable');
@@ -940,9 +1652,7 @@ class _ReadPageState extends State<ReadPage> {
       case 'reopen':
         if (_busy) throw StateError('busy');
         final root = widget.readDirectory == null
-            ? Directory(
-                '${(await getApplicationSupportDirectory()).path}/reads',
-              )
+            ? Directory('${(await readAppSupportDirectory()).path}/reads')
             : await widget.readDirectory!();
         final reads = await SavedReads(root).list();
         final selected = reads
@@ -971,7 +1681,11 @@ class _ReadPageState extends State<ReadPage> {
         return await file.readAsBytes();
       case 'screenshot':
         await WidgetsBinding.instance.endOfFrame;
-        final boundary = _diagnosticBoundary.currentContext?.findRenderObject();
+        final boundary =
+            (_diagnosticSettingsBoundary.currentContext ??
+                    _diagnosticChapterBoundary.currentContext ??
+                    _diagnosticBoundary.currentContext)
+                ?.findRenderObject();
         if (boundary is! RenderRepaintBoundary || boundary.debugNeedsPaint) {
           throw StateError('screenshot unavailable');
         }
@@ -1031,17 +1745,28 @@ class _ReadPageState extends State<ReadPage> {
     _pollSharedText();
   }
 
-  Future<String> _cacheDir() async {
+  Future<String?> _cacheDir() async {
     final override = Platform.environment['GGTTS_CACHE_DIR'];
     if (override != null && override.isNotEmpty) return override;
     if (Platform.isAndroid) {
       return '${(await getApplicationDocumentsDirectory()).path}/ggtts-cache';
     }
-    if (Platform.isWindows) {
-      return '${Platform.environment['LOCALAPPDATA']}/ggtts/cache';
-    }
-    return '${Platform.environment['HOME']}/.cache/ggtts';
+    // The engine owns desktop cache conventions, including XDG_CACHE_HOME and
+    // macOS. Omitting the option keeps the app and CLI on the same cache.
+    return null;
   }
+
+  Future<SharedModelInventoryStore> _sharedInventoryStore() async =>
+      widget.sharedInventoryStore == null
+      ? SharedModelInventoryStore(
+          File('${(await readAppSupportDirectory()).path}/shared-models.json'),
+        )
+      : widget.sharedInventoryStore!();
+
+  Future<Uri?> _pickSharedFolder({Uri? initialTree}) =>
+      widget.sharedFolderPicker != null
+      ? widget.sharedFolderPicker!()
+      : chooseSharedModelFolder(initialTree: initialTree);
 
   Future<Map<String, Object?>> _prepareResident(
     Map<String, Object?> document,
@@ -1062,6 +1787,13 @@ class _ReadPageState extends State<ReadPage> {
         } else if (raw['notice'] is String) {
           onProgress(raw['notice'] as String);
         } else if (raw['error'] != null) {
+          if (raw['errorCode'] is int && raw['errorMessage'] is String) {
+            throw GgttsException(
+              raw['errorCode'] as int,
+              raw['errorMessage'] as String,
+              key: raw['errorKey'] as String?,
+            );
+          }
           throw StateError(raw['error']);
         } else if (raw['result'] is Map) {
           return Map<String, Object?>.from(raw['result'] as Map);
@@ -1073,6 +1805,117 @@ class _ReadPageState extends State<ReadPage> {
       port.close();
     }
   }
+
+  /// Published Android models live in a user-selected shared document tree.
+  /// Only the transient load document contains native descriptor paths.
+  Future<Map<String, Object?>> _sharedAndroidDocument(
+    Map<String, Object?> document, {
+    required bool offline,
+    required void Function(Future<void> Function()) adopt,
+  }) async {
+    final load = document['load'] as Map;
+    final selected = load['model'];
+    final engine = load['engine'];
+    if (load['codec'] != null ||
+        (selected is String &&
+            selected.isNotEmpty &&
+            !readsAsModelName(selected))) {
+      return document;
+    }
+    final models = await loadPublishedModels();
+    final matches = models.where(
+      (model) =>
+          (selected == null || selected == ''
+              ? model.isDefault
+              : model.id == selected) &&
+          (engine == null || engine == 'auto' || engine == model.engine),
+    );
+    if (matches.isEmpty) return document;
+    final model = matches.first;
+    if (!model.requiresVoice && load['voice'] != null) return document;
+    if (model.files == null || model.files!.isEmpty) {
+      throw const PublishedModelFilesUnavailable();
+    }
+    final store = await _sharedInventoryStore();
+    var inventory = await store.load();
+    var tree = inventory.preferredTree;
+    if (tree == null) {
+      if (offline) throw const _SharedModelMissing();
+      tree = await _pickSharedFolder();
+      if (tree == null) throw const _SharedFolderCancelled();
+      inventory = inventory.prefer(tree);
+      await store.save(inventory);
+    }
+    if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
+    if (inventory.documentsFor(tree, model) == null) {
+      if (offline) throw const _SharedModelMissing(hasFolder: true);
+      final cancellation = _modelTransferCancellation =
+          ModelTransferCancellation();
+      final progressClock = Stopwatch()..start();
+      final progressThrottle = DownloadProgressThrottle();
+      inventory = await installSharedModel(
+        store: store,
+        inventory: inventory,
+        tree: tree,
+        model: model,
+        cancellation: cancellation,
+        source: load['cache_dir'] is String
+            ? preferCachedModelSource(Directory(load['cache_dir'] as String))
+            : httpsModelSource,
+        onProgress: (file, received, total) {
+          if (mounted &&
+              !_prepareStopped &&
+              progressThrottle.shouldShow(
+                file.role,
+                received,
+                total,
+                progressClock.elapsed,
+              )) {
+            setState(() {
+              _downloadProgress = DownloadProgress(
+                received / 1000000,
+                total / 1000000,
+                (received * 100 ~/ total).clamp(0, 100),
+                0,
+              );
+              _status = 'Preparing model files…';
+            });
+          }
+        },
+      );
+    }
+    if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
+    final files = inventory.documentsFor(tree, model);
+    if (files == null) throw const _SharedModelMissing(hasFolder: true);
+    final AndroidSharedModelLease lease;
+    try {
+      lease = await AndroidSharedModelLease.open(tree: tree, files: files);
+    } catch (error) {
+      throw SharedModelUnavailable(tree, model.id, error);
+    }
+    if (_prepareStopped || !mounted) {
+      await lease.release();
+      throw const ModelTransferCancelled();
+    }
+    return bindSharedModelLease(
+      model: model,
+      lease: lease,
+      document: document,
+      adopt: adopt,
+    );
+  }
+
+  Future<Map<String, Object?>> _bindAndroidDocuments(
+    Map<String, Object?> document, {
+    required bool offline,
+  }) => bindAndroidModelDocuments(
+    document: document,
+    openManual: (files) => AndroidManualModelLease.open(files: files),
+    bindPublished: (document, adopt) =>
+        _sharedAndroidDocument(document, offline: offline, adopt: adopt),
+    adopt: _resident.adoptModelLease,
+    cancelled: () => _prepareStopped || !mounted,
+  );
 
   Future<void> _prepare({bool offline = true}) async {
     _epubGeneration++;
@@ -1089,18 +1932,40 @@ class _ReadPageState extends State<ReadPage> {
     setState(() {
       _busy = true;
       _preparing = true;
+      _downloadProgress = null;
       _prepareStopped = false;
       _error = null;
+      _errorDetails = null;
+      _detailsErrorLabel = null;
+      _showErrorDetails = false;
       _missingCachedModel = false;
+      _missingSharedModel = false;
+      _sharedFolderChosen = false;
+      _unavailableSharedModel = null;
+      _codecRuntimeRefused = false;
+      _activeCodecRuntime = null;
       _caps = null;
       _schema = null;
+      _preparedOffline = null;
       _status = offline
           ? 'Preparing model from selected and cached files...'
           : 'Preparing model. Download may take several minutes...';
     });
+    var sharedAdopted = false;
+    var sharedReady = false;
     try {
+      if (_sharedModelLoad != null) {
+        await _resident.invalidate();
+        _sharedModelLoad = null;
+      }
       final settings = await widget.loadSettings();
-      final document = composeLoadDocument(
+      if (mounted) {
+        setState(() {
+          _settings = settings;
+          _settingsKnown = true;
+        });
+      }
+      var document = composeLoadDocument(
         settings,
         await _cacheDir(),
         offline: offline,
@@ -1112,7 +1977,7 @@ class _ReadPageState extends State<ReadPage> {
         setState(() {
           final codec = load['codec'];
           _modelLocation = [
-            'Model cache: $cache',
+            'Model cache: ${cache ?? 'standard location'}',
             if (selected is String && selected.isNotEmpty) 'Model: $selected',
             if (codec is String && codec.isNotEmpty) 'Codec: $codec',
           ].join('\n');
@@ -1121,17 +1986,35 @@ class _ReadPageState extends State<ReadPage> {
       void onProgress(String progress) {
         // Notices may contain URLs and private cache paths. Only display the
         // numeric progress generated by the pinned-model downloader.
-        final match = RegExp(
-          r'^[^:]*: ([0-9.]+ of [0-9.]+ MB \([0-9]+%\), [0-9.]+ MB/s)$',
-        ).firstMatch(progress);
-        if (mounted && !_prepareStopped && match != null) {
-          setState(() => _status = 'Downloading: ${match.group(1)}');
+        final parsed = DownloadProgress.parse(progress);
+        if (mounted && !_prepareStopped && parsed != null) {
+          setState(() {
+            _downloadProgress = parsed;
+            _status = 'Downloading model…';
+          });
         }
       }
 
       if (_prepareStopped || !mounted) {
         if (mounted) setState(() => _status = 'Model preparation stopped.');
         return;
+      }
+      if (widget.sharedDocumentOverride != null ||
+          (Platform.isAndroid &&
+              widget.prepare == null &&
+              widget.prepareWithProgress == null)) {
+        // A prior resident operation must release its model before new shared
+        // descriptors can be adopted, including after a failed preparation.
+        await _resident.invalidate();
+        final bound = widget.sharedDocumentOverride == null
+            ? await _bindAndroidDocuments(document, offline: offline)
+            : await widget.sharedDocumentOverride!(document, offline);
+        sharedAdopted = !identical(bound, document);
+        document = bound;
+        if (sharedAdopted && mounted) {
+          setState(() => _modelLocation = 'Selected model files');
+        }
+        if (_prepareStopped || !mounted) return;
       }
       late final Map<String, Object?> result;
       if (widget.prepare != null) {
@@ -1158,11 +2041,22 @@ class _ReadPageState extends State<ReadPage> {
       }
       final caps = Map<String, Object?>.from(result['capabilities'] as Map);
       final schema = Map<String, Object?>.from(result['schema'] as Map);
+      if (sharedAdopted) {
+        _sharedModelLoad = document;
+        sharedReady = true;
+      }
+      final loaded = document['load'];
+      final runtime = loaded is Map ? loaded['codec_runtime'] : null;
       setState(() {
         _caps = caps;
         _schema = schema;
+        _codecRuntimes = codecRuntimesOf(caps);
+        _activeCodecRuntime = runtime is String ? runtime : 'ggml';
+        _preparedOffline =
+            ((document['load'] as Map)['offline'] as bool?) ?? false;
+        _supportsEvidence = result['stream_evidence'] == true;
         _settings = settings;
-        _frameChoice = null;
+        _streamChoice = null;
         final savedLoad = settings['load'];
         final savedSpeaker = savedLoad is Map ? savedLoad['speaker'] : null;
         _speaker = savedSpeaker is String && savedSpeaker.isNotEmpty
@@ -1174,18 +2068,69 @@ class _ReadPageState extends State<ReadPage> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          if (_prepareStopped) {
+          if (error is ModelTransferCleanupFailure) {
+            _error = error is ModelTemporaryFileCleanupFailure
+                ? 'The temporary model file could not be removed. Check the shared model folder before trying again.'
+                : 'The app could not finish releasing model files. Restart the app before trying again.';
+            _errorDetails = error.toString();
+            _detailsErrorLabel = _error;
+            _showErrorDetails = false;
+            _status = 'Model preparation cleanup failed.';
+          } else if (_prepareStopped ||
+              error is _SharedFolderCancelled ||
+              error is ModelTransferCancelled) {
+            if (error is _SharedFolderCancelled) {
+              _missingCachedModel = true;
+              _missingSharedModel = true;
+            }
             _status = 'Model preparation stopped.';
           } else {
-            _missingCachedModel = offline && isMissingCachedModel(error);
-            _error = _missingCachedModel ? null : error.toString();
+            if (error is SharedModelUnavailable) {
+              _unavailableSharedModel = error;
+            }
+            _missingCachedModel =
+                error is _SharedModelMissing ||
+                (offline && isMissingCachedModel(error));
+            _missingSharedModel = error is _SharedModelMissing;
+            _sharedFolderChosen =
+                error is _SharedModelMissing && error.hasFolder;
+            _errorDetails = _missingCachedModel ? null : error.toString();
+            _showErrorDetails = false;
+            _codecRuntimeRefused = isCodecRuntimeRefusal(error);
+            _error = _missingCachedModel
+                ? null
+                : error is SharedModelUnavailable
+                ? 'The shared model files are unavailable. Choose another folder or download them again.'
+                : error is PublishedModelFilesUnavailable
+                ? 'This engine cannot download published models to a shared folder. Update the engine or choose your own model files in settings.'
+                : switch (error is GgttsException ? error.key : null) {
+                    'load.voice' => 'The prepared voice could not be used. Choose another voice in model settings.',
+                    'load.model' => 'The model could not be opened. Check your model selection and files.',
+                    'load.codec' => 'The model’s audio decoder could not be opened. Check your model files.',
+                    'load.device' => 'The selected device is unavailable. Choose another device in settings.',
+                    'load.codec_runtime' || 'load.codec_litert' =>
+                      codecRuntimeRefusalMessage(error as GgttsException),
+                    _ => 'The model could not be prepared. Check your settings and try again.',
+                  };
+            _detailsErrorLabel = _error;
             _status = _missingCachedModel
-                ? 'Model files are missing from the cache.'
+                ? (_missingSharedModel
+                      ? 'Download the model to a shared folder.'
+                      : 'Model not downloaded yet.')
                 : 'Model preparation failed. Check the error and retry.';
           }
         });
       }
     } finally {
+      if (sharedAdopted && !sharedReady) {
+        try {
+          await _resident.invalidate();
+        } catch (error) {
+          if (mounted)
+            setState(() => _error = 'Could not release model files: $error');
+        }
+      }
+      _modelTransferCancellation = null;
       try {
         _prepareCancellation?.close();
       } catch (error) {
@@ -1204,9 +2149,63 @@ class _ReadPageState extends State<ReadPage> {
     }
   }
 
+  Future<void> _changeSharedFolder() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    var changed = false;
+    try {
+      final store = await _sharedInventoryStore();
+      final current = await store.load();
+      final folder = await _pickSharedFolder(
+        initialTree: current.preferredTree,
+      );
+      if (folder != null) {
+        final inventory = await store.load();
+        await store.save(inventory.prefer(folder));
+        changed = true;
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = 'Could not change the shared model folder.';
+          _errorDetails = error.toString();
+          _detailsErrorLabel = _error;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (changed && mounted) await _prepare(offline: true);
+  }
+
+  Future<void> _redownloadSharedModel() async {
+    final unavailable = _unavailableSharedModel;
+    if (_busy || unavailable == null) return;
+    setState(() => _busy = true);
+    var forgotten = false;
+    try {
+      final store = await _sharedInventoryStore();
+      final inventory = await store.load();
+      await store.save(inventory.forget(unavailable.tree, unavailable.model));
+      forgotten = true;
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = 'Could not restart the model download.';
+          _errorDetails = error.toString();
+          _detailsErrorLabel = _error;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (forgotten && mounted) await _prepare(offline: false);
+  }
+
   void _stopPreparation({bool updateUi = true}) {
     if (!_preparing || _prepareStopped) return;
     try {
+      _modelTransferCancellation?.cancel();
       _prepareCancellation?.signal();
       _prepareStopped = true;
       if (mounted && updateUi) {
@@ -1226,6 +2225,9 @@ class _ReadPageState extends State<ReadPage> {
       _epubGeneration++;
       _epubCancelled = false;
       _error = null;
+      _errorDetails = null;
+      _detailsErrorLabel = null;
+      _showErrorDetails = false;
     });
     try {
       ImportedBook? book;
@@ -1246,6 +2248,8 @@ class _ReadPageState extends State<ReadPage> {
         setState(() {
           _text.text = book!.text;
           _importedBook = book;
+          _chapter = 0;
+          _followingRange = null;
         });
       }
     } catch (error) {
@@ -1253,9 +2257,7 @@ class _ReadPageState extends State<ReadPage> {
           (!_epubCancelled ||
               error is EpubSnapshotCleanupException ||
               error is EpubTokenCleanupException)) {
-        setState(
-          () => _error = _error == null ? error.toString() : '$_error; $error',
-        );
+        setState(() => _recordBookImportError(error));
       }
     } finally {
       _epubOperation = null;
@@ -1268,6 +2270,28 @@ class _ReadPageState extends State<ReadPage> {
     }
   }
 
+  void _recordBookImportError(Object error, {bool cancelling = false}) {
+    final previous = _error != null && _error == _detailsErrorLabel
+        ? _errorDetails
+        : null;
+    final cleanup =
+        error is EpubSnapshotCleanupException ||
+        error is EpubTokenCleanupException;
+    final label = cleanup
+        ? 'Could not finish cleaning up the book import. Try again.'
+        : cancelling && previous != null
+        ? _error!
+        : cancelling
+        ? 'Could not cancel the book import. Wait for it to finish.'
+        : 'Could not open this book. Check the EPUB and try again.';
+    _error = label;
+    _errorDetails = [
+      if (previous != null) previous,
+      error.toString(),
+    ].join('\n');
+    _detailsErrorLabel = label;
+  }
+
   void _cancelEpubImport({bool updateUi = true}) {
     if (!_epubImporting) return;
     _epubCancelled = true;
@@ -1277,11 +2301,7 @@ class _ReadPageState extends State<ReadPage> {
       unawaited(
         operation.cancel().catchError((Object error) {
           if (updateUi && mounted && generation == _epubGeneration) {
-            setState(
-              () => _error = _error == null
-                  ? error.toString()
-                  : '$_error; $error',
-            );
+            setState(() => _recordBookImportError(error, cancelling: true));
           } else {
             debugPrint('ggtts-read: EPUB cancellation failed: $error');
           }
@@ -1292,6 +2312,7 @@ class _ReadPageState extends State<ReadPage> {
 
   void _startReadClock() {
     _readTicker?.cancel();
+    _readStartMonoUs = developer.Timeline.now;
     _readClock = Stopwatch()..start();
     _loadedAfter = null;
     _nativeLoadDuration = null;
@@ -1339,11 +2360,21 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<void> _pasteText() async {
-    _epubGeneration++;
+    final generation = ++_epubGeneration;
+    final previous = _text.value;
+    final previousBook = _importedBook;
+    final previousChapter = _chapter;
+    bool stillCurrent() =>
+        mounted &&
+        !_busy &&
+        generation == _epubGeneration &&
+        identical(previousBook, _importedBook) &&
+        (previousBook == null || previousChapter == _chapter) &&
+        previous == _text.value;
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text;
-      if (!mounted) return;
+      if (!stillCurrent()) return;
       if (text == null || text.isEmpty) {
         ScaffoldMessenger.of(
           context,
@@ -1357,15 +2388,44 @@ class _ReadPageState extends State<ReadPage> {
         );
         _importedBook = null;
       });
-    } catch (error) {
-      if (mounted) setState(() => _error = 'Could not paste: $error');
+      if (previousBook != null) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: const Text('Book replaced with pasted text.'),
+              action: SnackBarAction(
+                label: 'Undo',
+                onPressed: () {
+                  if (!mounted ||
+                      _busy ||
+                      generation != _epubGeneration ||
+                      _importedBook != null ||
+                      _text.text != text) {
+                    return;
+                  }
+                  setState(() {
+                    _text.value = previous;
+                    _importedBook = previousBook;
+                    _chapter = previousChapter;
+                  });
+                },
+              ),
+            ),
+          );
+      }
+    } catch (_) {
+      if (stillCurrent()) {
+        setState(() => _error = 'Could not paste text. Try again.');
+      }
     }
   }
 
   void _clearText() {
-    _epubGeneration++;
+    final generation = ++_epubGeneration;
     final previous = _text.value;
     final book = _importedBook;
+    final chapter = _chapter;
     setState(() {
       _text.clear();
       _importedBook = null;
@@ -1378,10 +2438,17 @@ class _ReadPageState extends State<ReadPage> {
           action: SnackBarAction(
             label: 'Undo',
             onPressed: () {
-              if (!mounted || _busy) return;
+              if (!mounted ||
+                  _busy ||
+                  generation != _epubGeneration ||
+                  _importedBook != null ||
+                  _text.text.isNotEmpty) {
+                return;
+              }
               setState(() {
                 _text.value = previous;
                 _importedBook = book;
+                _chapter = chapter;
               });
             },
           ),
@@ -1389,16 +2456,144 @@ class _ReadPageState extends State<ReadPage> {
       );
   }
 
-  bool get _frameSelected =>
-      _frameChoice ??
-      ((_settings['render'] is Map) &&
-          (_settings['render'] as Map)['stream_unit'] == 'frame');
+  bool get _frameSelected => _streamSelected != 'chunk';
 
-  Future<void> _speak() async {
+  String get _streamSelected {
+    final render = _settings['render'];
+    final value = render is Map ? render['stream_unit'] : null;
+    return _streamChoice ?? (value is String ? value : 'chunk');
+  }
+
+  Future<void> _chooseStreamUnit(String unit) async {
+    setState(() => _savingStreamChoice = true);
+    try {
+      final store = await widget.openSettingsStore();
+      final saved = await store.load();
+      final render = Map<String, Object?>.from((saved['render'] as Map?) ?? {});
+      render['stream_unit'] = unit;
+      saved['render'] = render;
+      await store.save(saved);
+      if (!mounted) return;
+      setState(() {
+        _settings = saved;
+        _streamChoice = unit;
+        _error = null;
+      });
+    } catch (error) {
+      if (mounted)
+        setState(() => _error = 'Could not save streaming choice: $error');
+    } finally {
+      if (mounted) setState(() => _savingStreamChoice = false);
+    }
+  }
+
+  PublishedModel? get _selectedPublishedModel =>
+      selectedPublishedModel(_settings, _catalog);
+
+  bool get _presetsAvailable {
+    return _schema != null &&
+        _caps?['steering'] == true &&
+        hasSchemaOption(_schema!, 'render', 'steer') &&
+        hasSchemaOption(_schema!, 'render', 'steer_scale') &&
+        hasSchemaOption(_schema!, 'render', 'steer_layers') &&
+        _usingPublishedModel;
+  }
+
+  bool get _usingPublishedModel {
+    final load = (_settings['load'] as Map?) ?? const {};
+    return (load['engine'] == null ||
+            load['engine'] == 'auto' ||
+            load['engine'] == 'qwen3-tts') &&
+        (load['model'] == null || load['model'] == 'hk-cantonese-1.7b') &&
+        load['codec'] == null &&
+        load['voice'] == null;
+  }
+
+  Future<void> _showChapterPicker() async {
+    final book = _importedBook;
+    if (book == null || _chapterPickerOpen) return;
+    _chapterPickerOpen = true;
+    try {
+      final selected = await showDialog<int>(
+        context: context,
+        builder: (_) => RepaintBoundary(
+          key: _diagnosticChapterBoundary,
+          child: ChapterPicker(titles: book.chapterTitles, selected: _chapter),
+        ),
+      );
+      if (mounted && identical(_importedBook, book) && selected != null) {
+        _viewChapter(selected);
+      }
+    } finally {
+      _chapterPickerOpen = false;
+    }
+  }
+
+  void _viewChapter(int index) {
+    setState(() {
+      _chapter = index;
+      if (_follower != null) {
+        _followReading = false;
+      } else {
+        _followingRange = null;
+      }
+    });
+  }
+
+  void _updateFollowing(ImportedBook book, ReadingFollower follower) {
+    if (!mounted ||
+        !identical(_importedBook, book) ||
+        !identical(_follower, follower))
+      return;
+    final range = _followObservationFresh ? follower.current : null;
+    var nextChapter = _chapter;
+    if (_followReading && range != null) {
+      var low = 0, high = book.chapterOffsets.length;
+      while (low < high) {
+        final mid = (low + high) ~/ 2;
+        if (book.chapterOffsets[mid] <= range.start) {
+          low = mid + 1;
+        } else {
+          high = mid;
+        }
+      }
+      if (low > 0) nextChapter = low - 1;
+    }
+    if (_followingRange?.start != range?.start ||
+        _followingRange?.end != range?.end ||
+        nextChapter != _chapter) {
+      setState(() {
+        _followingRange = range;
+        _chapter = nextChapter;
+      });
+    }
+  }
+
+  void _resumeFollowing() {
+    setState(() => _followReading = true);
+    _updateFollowing(_importedBook!, _follower!);
+  }
+
+  Future<void> _speak({bool observeEvidence = false}) async {
     _epubGeneration++;
-    if (_frameSelected && !supportsFrameStreaming(_schema, _caps)) {
+    if (_steeringPreset != null && !_presetsAvailable) {
       setState(
-        () => _error = 'Frame streaming is unavailable for this model. Turn it off to continue.',
+        () => _error = 'These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset.',
+      );
+      return;
+    }
+    if ((_streamSelected == 'frame' &&
+            !supportsFrameStreaming(_schema, _caps)) ||
+        (_streamSelected == 'frame_all' &&
+            !supportsAllFrameStreaming(_schema, _caps))) {
+      setState(
+        () => _error = 'Selected streaming mode is unavailable for this model. Choose another mode to continue.',
+      );
+      return;
+    }
+    if (_streamSelected == 'frame_all' && !supportsAllFrameOutput(_settings)) {
+      setState(
+        () => _error = 'All-chunk frame streaming requires raw output. Change output settings to continue.',
       );
       return;
     }
@@ -1418,6 +2613,15 @@ class _ReadPageState extends State<ReadPage> {
     _bufferRate = null;
     _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
+    _adaptiveTrialId = null;
+    _adaptiveClockId = null;
+    _adaptiveRateMillionths = null;
+    _adaptiveRateStale = false;
+    _adaptivePending = null;
+    _adaptiveTarget = null;
+    _adaptiveMetricsAtUs = null;
+    _adaptiveFailure = null;
+    _adaptiveMonitorClosing = false;
     final queueReadId = ++_queueReadId;
     _queue.begin(queueReadId);
     setState(() {
@@ -1425,18 +2629,70 @@ class _ReadPageState extends State<ReadPage> {
       // Earlier completed reads remain in the library until explicitly managed.
       _pendingToken = null;
       _error = null;
+      _errorDetails = null;
+      _detailsErrorLabel = null;
+      _showErrorDetails = false;
       _status = 'Preparing read…';
       _startReadClock();
     });
-    final text = _text.text;
+    final book = _importedBook;
+    final text =
+        book != null && book.chapterOffsets.length == book.chapterTitles.length
+        ? book.fromChapter(_chapter)
+        : _text.text;
+    _activeStartChapter = book == null ? null : _chapter;
+    final followAudio =
+        book != null &&
+        book.chapterOffsets.length == book.chapterTitles.length &&
+        _supportsEvidence &&
+        !_adaptiveTrial &&
+        !_frameSelected &&
+        (widget.followPlaybackOverride ??
+            (Platform.isAndroid && experimentalAndroidPlayback));
+    final followHandoff =
+        book != null &&
+        book.chapterOffsets.length == book.chapterTitles.length &&
+        _supportsEvidence &&
+        !_adaptiveTrial &&
+        !_frameSelected &&
+        !followAudio &&
+        !Platform.isAndroid &&
+        (widget.followHandoffOverride ??
+            (widget.controlEntry == null &&
+                PlaybackSession.nativeHandoffAvailable));
+    final followGeneration =
+        book != null &&
+        book.chapterOffsets.length == book.chapterTitles.length &&
+        _supportsEvidence &&
+        !_adaptiveTrial &&
+        !_frameSelected &&
+        !followAudio &&
+        !followHandoff &&
+        !Platform.isAndroid;
+    final follower = followAudio || followHandoff || followGeneration
+        ? ReadingFollower(
+            text,
+            sourceOffset: book.chapterOffsets[_chapter],
+            followGeneration: followGeneration,
+          )
+        : null;
+    _follower = follower;
+    _followingGeneration = followGeneration;
+    _followingHandoff = followHandoff;
+    _followingRange = null;
+    _followReading = true;
+    _followObservationFresh = false;
+    var followSequence = 0;
+    Timer? followExpiry;
     final steering = _steering.text;
     final speaker = _speaker;
     String? completedStatus;
+    Map<String, Object?>? evidenceSummary;
     try {
       final cache = await _cacheDir();
       if (!mounted) return;
       final readRoot = widget.readDirectory == null
-          ? Directory('${(await getApplicationSupportDirectory()).path}/reads')
+          ? Directory('${(await readAppSupportDirectory()).path}/reads')
           : await widget.readDirectory!();
       final library = SavedReads(readRoot);
       if (!mounted) return;
@@ -1446,12 +2702,29 @@ class _ReadPageState extends State<ReadPage> {
           'A session could not be safely closed. Restart the app.',
         );
       }
-      final load = composeLoadDocument(_settings, cache, speaker: speaker);
-      if (speaker == null) (load['load'] as Map).remove('speaker');
+      final adaptiveWait = adaptiveBufferWait(_settings);
+      if ((adaptiveWait ?? 0) > 0 && !_adaptiveTrial) {
+        throw UnsupportedError(
+          'Adaptive software buffering is unavailable in this reader. Turn it off to continue.',
+        );
+      }
+      final load = composeLoadDocument(
+        _settings,
+        cache,
+        speaker: speaker,
+        offline: _steeringPreset == null,
+      );
+      final shared = _sharedModelLoad;
+      if (shared != null) {
+        applySharedModelForRead(load, shared, speaker: speaker);
+      } else if (speaker == null) {
+        (load['load'] as Map).remove('speaker');
+      }
       final render = renderOptions(
         saved: _settings,
         steering: steering,
-        frameStreaming: _frameChoice,
+        steeringPreset: _steeringPreset,
+        streamUnit: _streamChoice,
         supportsStreamUnit:
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
@@ -1464,6 +2737,8 @@ class _ReadPageState extends State<ReadPage> {
         'load_document': load,
         'render_document': render,
         'playback_prebuffer_ms': prebufferMs,
+        if (adaptiveWait != null)
+          'output_policy': {'adaptive_buffer_ms': adaptiveWait},
       };
       _gate = ReadControlGate();
       _cancellable = _caps?['cancellable'] == true;
@@ -1472,7 +2747,11 @@ class _ReadPageState extends State<ReadPage> {
       final controlEvents = ReceivePort();
       await Isolate.spawn(
         widget.controlEntry ??
-            (_cancellable ? controlWorker : controlWorkerWithoutCancellation),
+            (_adaptiveTrial
+                ? controlWorkerAdaptive
+                : (_cancellable
+                      ? controlWorker
+                      : controlWorkerWithoutCancellation)),
         controlEvents.sendPort,
         onError: controlEvents.sendPort,
         onExit: controlEvents.sendPort,
@@ -1483,12 +2762,28 @@ class _ReadPageState extends State<ReadPage> {
       controlEvents.close();
       if (initial['error'] != null) throw StateError(initial['error']);
       final control = initial['port'] as SendPort;
+      if (_adaptiveTrial) {
+        final clock = initial['adaptiveClock'];
+        if (clock is int && clock != 0) {
+          _adaptiveClockId = clock;
+        } else if (!widget.allowMissingAdaptiveClockForTesting ||
+            widget.controlEntry == null) {
+          final cleanup = await controlCommand(control, 'close');
+          if (cleanup != null) {
+            throw StateError(
+              'Adaptive clock is unavailable; control cleanup failed: $cleanup',
+            );
+          }
+          throw UnsupportedError('Adaptive clock is unavailable.');
+        }
+      }
       _control = control;
       if (mounted) setState(() {});
       final port = ReceivePort();
       Isolate? queueMonitor;
       ReceivePort? queueMonitorExit;
       var monitorShutdownSafe = true;
+      var adaptiveOwnershipSafe = !_adaptiveTrial;
       var workerStopped = false;
       Future<bool> stopQueueMonitor() async {
         final monitor = queueMonitor;
@@ -1507,6 +2802,36 @@ class _ReadPageState extends State<ReadPage> {
       }
 
       try {
+        if (_steeringPreset != null &&
+            (widget.prefetchSteeringOverride != null ||
+                (widget.prepare == null &&
+                    widget.prepareWithProgress == null))) {
+          if (mounted) setState(() => _status = 'Preparing sound preset…');
+          bool prefetched;
+          try {
+            final url = (render['render'] as Map)['steer'] as String;
+            final effectiveCache =
+                (load['load'] as Map)['cache_dir'] as String?;
+            prefetched =
+                await (widget.prefetchSteeringOverride ?? _prefetchSteering)(
+                  url,
+                  effectiveCache,
+                );
+          } catch (_) {
+            if (!_gate.stopRequested && mounted) rethrow;
+            _queue.stopped();
+            completedStatus = 'Read stopped.';
+            return;
+          }
+          if (_gate.stopRequested || !mounted) {
+            _queue.stopped();
+            completedStatus = 'Read stopped.';
+            return;
+          }
+          if (prefetched && _preparedOffline != null) {
+            (load['load'] as Map)['offline'] = _preparedOffline;
+          }
+        }
         final request = <String, Object?>{
           'port': port.sendPort,
           'load': load,
@@ -1517,10 +2842,21 @@ class _ReadPageState extends State<ReadPage> {
           'audio': initial['audio'],
           'token': initial['token'],
           'cancellable': _cancellable,
+          if (_adaptiveTrial) 'adaptiveClock': initial['adaptiveClock'],
           'queueMonitorManaged': true,
           'playbackPrebufferMs': prebufferMs,
           if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS'))
             'trialBufferDiagnostics': true,
+          if (observeEvidence) 'observeEvidence': true,
+          if (followAudio || followHandoff || followGeneration)
+            'followEvidence': true,
+          'boundaryEvents': _adaptiveTrial,
+          'adaptiveTrial': _adaptiveTrial,
+          if (_adaptiveTrial)
+            'adaptiveWaitMs': adaptiveWait ?? widget.adaptiveConfig?['waitMs'],
+          'adaptiveReadId': queueReadId,
+          'adaptiveUiManaged': _adaptiveTrial,
+          'requireBoundaries': _adaptiveTrial,
           if (_diagnostics != null) 'timingPort': port.sendPort,
         };
         if (widget.renderEntry == renderWorker &&
@@ -1542,6 +2878,143 @@ class _ReadPageState extends State<ReadPage> {
         await for (final dynamic message in port) {
           if (message is! Map) {
             throw StateError('Read worker exited unexpectedly: $message');
+          }
+          if (message['adaptiveFirstHandoffDirect'] == true) {
+            final mono = message['monoUs'];
+            final start = _readStartMonoUs;
+            if (mounted &&
+                _adaptiveTrial &&
+                !_gate.stopRequested &&
+                !_gate.terminal &&
+                message['adaptiveReadId'] == _queueReadId &&
+                mono is int &&
+                start != null &&
+                mono >= start &&
+                mono <= developer.Timeline.now) {
+              setState(() {
+                _firstAudioAfter ??= Duration(microseconds: mono - start);
+                _readTicker?.cancel();
+                _readTicker = null;
+              });
+            }
+            continue;
+          }
+          if (message['adaptiveMonitorStopping'] is int &&
+              message['ack'] is SendPort) {
+            final sameRead = message['adaptiveReadId'] == _queueReadId;
+            if (sameRead) _adaptiveMonitorClosing = true;
+            (message['ack'] as SendPort).send(sameRead);
+            continue;
+          }
+          if (message['adaptiveMonitorExited'] == true &&
+              message['adaptiveReadId'] == _queueReadId &&
+              !_adaptiveMonitorClosing &&
+              !_gate.terminal &&
+              !_gate.stopRequested) {
+            _adaptiveFailure ??=
+                'Adaptive progress monitor exited unexpectedly.';
+            final id = _adaptiveTrialId;
+            if (id != null) {
+              try {
+                AdaptiveTrialApi(openGgtts()).stop(id);
+              } catch (_) {
+                ResidentWorkerClient.fenceUnsafeMonitor();
+              }
+            }
+            controlCommand(control, 'stop').then((error) {
+              if (error != null &&
+                  mounted &&
+                  _queueReadId == queueReadId &&
+                  !_gate.terminal) {
+                setState(
+                  () => _error = '${_adaptiveFailure!}; Stop failed: $error',
+                );
+              }
+            });
+            continue;
+          }
+          if (message['adaptiveSafe'] == true) {
+            adaptiveOwnershipSafe = true;
+            continue;
+          }
+          if (message['adaptiveUnsafe'] == true) {
+            monitorShutdownSafe = false;
+            ResidentWorkerClient.fenceUnsafeMonitor();
+            continue;
+          }
+          if (message['adaptiveFailure'] is String &&
+              message['adaptiveReadId'] == _queueReadId &&
+              !_gate.terminal &&
+              !_gate.stopRequested) {
+            final nextFailure = message['adaptiveFailure'] as String;
+            final existingFailure = _adaptiveFailure;
+            if (existingFailure == null) {
+              _adaptiveFailure = nextFailure;
+            } else if (!existingFailure.contains(nextFailure)) {
+              _adaptiveFailure = '$existingFailure; additionally: $nextFailure';
+            }
+            final id = _adaptiveTrialId;
+            if (id != null) {
+              try {
+                AdaptiveTrialApi(openGgtts()).stop(id);
+              } catch (_) {
+                ResidentWorkerClient.fenceUnsafeMonitor();
+              }
+            }
+            controlCommand(control, 'stop').then((error) {
+              if (error != null &&
+                  mounted &&
+                  _queueReadId == queueReadId &&
+                  !_gate.terminal) {
+                setState(
+                  () => _error = '${_adaptiveFailure!}; Stop failed: $error',
+                );
+              }
+            });
+            continue;
+          }
+          if (message['adaptiveDetach'] is int && message['ack'] is SendPort) {
+            final sameRead = message['adaptiveReadId'] == _queueReadId;
+            if (sameRead && _adaptiveTrialId == message['adaptiveDetach'])
+              _adaptiveTrialId = null;
+            (message['ack'] as SendPort).send(sameRead);
+            continue;
+          }
+          if (message['adaptiveId'] is int) {
+            _adaptiveTrialId = message['adaptiveId'] as int;
+            if (_gate.stopRequested || _adaptiveFailure != null) {
+              AdaptiveTrialApi(openGgtts()).stop(_adaptiveTrialId!);
+            }
+            continue;
+          }
+          if (message['adaptiveClosed'] == true) {
+            _adaptiveTrialId = null;
+            continue;
+          }
+          if (message['adaptiveMetrics'] is Map &&
+              message['adaptiveReadId'] == _queueReadId &&
+              mounted &&
+              !_gate.terminal &&
+              !_gate.stopRequested) {
+            final value = message['adaptiveMetrics'] as Map;
+            final observedAt = value['observedAtUs'];
+            final now = Timeline.now;
+            if (observedAt is! int ||
+                observedAt <= 0 ||
+                observedAt > now ||
+                now - observedAt > 1000000 ||
+                (_adaptiveMetricsAtUs != null &&
+                    observedAt < _adaptiveMetricsAtUs!)) {
+              continue;
+            }
+            setState(() {
+              _adaptiveRateMillionths = value['rate'] as int?;
+              _adaptiveRateStale = value['stale'] == true;
+              _adaptivePending = value['pending'] as int?;
+              _adaptiveTarget = value['target'] as int?;
+              _adaptiveMetricsAtUs = observedAt;
+            });
+            continue;
           }
           if (message['monitorCloseRequested'] is SendPort) {
             monitorShutdownSafe = await stopQueueMonitor();
@@ -1575,6 +3048,148 @@ class _ReadPageState extends State<ReadPage> {
               }
             }
             _queue.receive(message);
+            if (followHandoff &&
+                follower != null &&
+                message['readId'] == queueReadId) {
+              final sequence = message['sequence'];
+              if (message['monitorEnded'] == true) {
+                follower.invalidate();
+                _followObservationFresh = false;
+                _updateFollowing(book, follower);
+              } else if (sequence is int && sequence > followSequence) {
+                followSequence = sequence;
+                if (message['handoffValid'] == false) {
+                  follower.invalidate();
+                  _followObservationFresh = false;
+                  _updateFollowing(book, follower);
+                  if (mounted) setState(() {});
+                } else if (message['handoffValid'] == true &&
+                    message['handedOff'] is int &&
+                    message['observedAtUs'] is int &&
+                    Timeline.now - (message['observedAtUs'] as int) >= 0 &&
+                    Timeline.now - (message['observedAtUs'] as int) <=
+                        1000000) {
+                  final head = message['handedOff'] as int;
+                  follower.observe(
+                    head: head,
+                    submitted: head,
+                    rate: (message['handoffRate'] as int?) ?? 0,
+                  );
+                  _followObservationFresh = follower.valid;
+                  followExpiry?.cancel();
+                  followExpiry = Timer(const Duration(seconds: 2), () {
+                    if (mounted && identical(_follower, follower)) {
+                      _followObservationFresh = false;
+                      _updateFollowing(book, follower);
+                    }
+                  });
+                  _updateFollowing(book, follower);
+                }
+              }
+            }
+            if (followAudio &&
+                follower != null &&
+                message['readId'] == queueReadId) {
+              final sequence = message['sequence'];
+              if (message['monitorEnded'] == true) {
+                follower.invalidate();
+                _followObservationFresh = false;
+                _updateFollowing(book, follower);
+              } else if (sequence is int && sequence > followSequence) {
+                followSequence = sequence;
+                if (message['presentationValid'] == false) {
+                  final wasAvailable = follower.valid && !follower.suspended;
+                  if (_routeRecoveryEnabled) {
+                    follower.suspend();
+                  } else {
+                    follower.invalidate();
+                  }
+                  _followObservationFresh = false;
+                  _updateFollowing(book, follower);
+                  if (wasAvailable && mounted) setState(() {});
+                } else if (_routeRecoveryEnabled &&
+                    follower.suspended &&
+                    message['presentationRecovery'] is Map &&
+                    message['observedAtUs'] is int &&
+                    Timeline.now - (message['observedAtUs'] as int) >= 0 &&
+                    Timeline.now - (message['observedAtUs'] as int) <=
+                        1000000) {
+                  final recovery = message['presentationRecovery'] as Map;
+                  try {
+                    final recovered = follower.recover(
+                      head: recovery['head'] as int,
+                      submitted: recovery['submitted'] as int,
+                      rate: recovery['rate'] as int,
+                      fence: recovery['fence'] as int,
+                    );
+                    _followObservationFresh = recovered;
+                    if (recovered) {
+                      followExpiry?.cancel();
+                      followExpiry = Timer(const Duration(seconds: 2), () {
+                        if (mounted && identical(_follower, follower)) {
+                          _followObservationFresh = false;
+                          _updateFollowing(book, follower);
+                        }
+                      });
+                    }
+                  } catch (_) {
+                    follower.invalidate();
+                    _followObservationFresh = false;
+                  }
+                  _updateFollowing(book, follower);
+                  if (mounted) setState(() {});
+                } else if (!follower.suspended &&
+                    message['observedAtUs'] is int &&
+                    Timeline.now - (message['observedAtUs'] as int) >= 0 &&
+                    Timeline.now - (message['observedAtUs'] as int) <=
+                        1000000 &&
+                    message['presentationValid'] == true &&
+                    message['presented'] is int &&
+                    message['submitted'] is int) {
+                  follower.observe(
+                    head: message['presented'] as int,
+                    submitted: message['submitted'] as int,
+                    rate: (message['presentationRate'] as int?) ?? 0,
+                  );
+                  _followObservationFresh = follower.valid;
+                  followExpiry?.cancel();
+                  followExpiry = Timer(const Duration(seconds: 2), () {
+                    if (mounted && identical(_follower, follower)) {
+                      _followObservationFresh = false;
+                      _updateFollowing(book, follower);
+                    }
+                  });
+                  _updateFollowing(book, follower);
+                }
+              }
+            }
+            continue;
+          }
+          if (follower != null &&
+              book != null &&
+              message['followChunk'] is Map) {
+            final chunk = message['followChunk'] as Map;
+            try {
+              final added = follower.add(
+                chunk: chunk['chunk'] as int,
+                text: chunk['text'] as String,
+                start: chunk['start'] as int,
+                speechEnd: chunk['speechEnd'] as int,
+                end: chunk['end'] as int,
+                rate: chunk['rate'] as int,
+              );
+              if (followGeneration) _followObservationFresh = added;
+            } catch (_) {
+              follower.invalidate();
+            }
+            _updateFollowing(book, follower);
+            continue;
+          }
+          if (follower != null &&
+              book != null &&
+              message['followInvalid'] == true) {
+            follower.invalidate();
+            _updateFollowing(book, follower);
             continue;
           }
           if (message.containsKey('finalBufferCounters')) {
@@ -1600,6 +3215,12 @@ class _ReadPageState extends State<ReadPage> {
           }
           if (message['generationEnded'] == true) {
             if (!_gate.stopRequested) _queue.draining();
+            continue;
+          }
+          if (message['evidence'] is Map) {
+            evidenceSummary = Map<String, Object?>.from(
+              message['evidence'] as Map,
+            );
             continue;
           }
           final metrics = message['pieceMetrics'];
@@ -1658,7 +3279,7 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['audioHandedOff'] == true) {
-            if (mounted && !_gate.stopRequested) {
+            if (mounted && !_gate.stopRequested && !_adaptiveTrial) {
               setState(() {
                 _firstAudioAfter ??= _readClock?.elapsed;
                 _readTicker?.cancel();
@@ -1693,6 +3314,7 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['stopped'] == true) {
+            if (_adaptiveFailure != null) throw StateError(_adaptiveFailure!);
             _queue.stopped();
             workerStopped = true;
             _gate.finish();
@@ -1720,7 +3342,7 @@ class _ReadPageState extends State<ReadPage> {
         }
         completedStatus = _gate.stopRequested || workerStopped
             ? 'Read stopped.'
-            : 'Audio submitted. Save the read or discard it.';
+            : 'Ready to save';
         if (mounted) setState(() => _status = 'Finishing read...');
       } finally {
         _gate.finish();
@@ -1729,7 +3351,12 @@ class _ReadPageState extends State<ReadPage> {
         }
         _resident.forget(port.sendPort);
         port.close();
+        if (!adaptiveOwnershipSafe) {
+          monitorShutdownSafe = false;
+          ResidentWorkerClient.fenceUnsafeMonitor();
+        }
         _control = null;
+        _adaptiveClockId = null;
         if (mounted) setState(() {});
         if (!monitorShutdownSafe) {
           if (mounted)
@@ -1752,6 +3379,7 @@ class _ReadPageState extends State<ReadPage> {
         }
         if (completedStatus != null && !_gate.stopRequested && !workerStopped) {
           _queue.completed();
+          if (observeEvidence) _diagnosticEvidence = evidenceSummary;
         }
       }
     } catch (error) {
@@ -1759,28 +3387,108 @@ class _ReadPageState extends State<ReadPage> {
       completedStatus = null;
       if (mounted) {
         setState(() {
-          _error = error.toString();
+          final detail = error.toString();
+          _error = readFailureMessage(
+            error,
+            restartRequired: ResidentWorkerClient.requiresRestart,
+            hasBook: book != null,
+          );
+          _errorDetails = detail;
+          _detailsErrorLabel = _error;
+          _showErrorDetails = false;
           _status = 'Read failed.';
         });
       }
     } finally {
+      if (observeEvidence &&
+          (completedStatus == null ||
+              _gate.stopRequested ||
+              _pendingToken == null)) {
+        _diagnosticEvidence = null;
+      }
       _stopReadTicker();
       await _refreshPending();
+      final restartBook = _restartBook;
+      final restartChapter = _restartChapter;
+      _restartBook = null;
+      _restartChapter = null;
+      _activeStartChapter = null;
+      followExpiry?.cancel();
+      _follower = null;
+      _followingGeneration = false;
+      _followingHandoff = false;
+      _followingRange = null;
+      _followObservationFresh = false;
+      final restart =
+          mounted &&
+          restartBook != null &&
+          restartChapter != null &&
+          identical(_importedBook, restartBook) &&
+          completedStatus == 'Read stopped.' &&
+          _error == null &&
+          _caps != null &&
+          !ResidentWorkerClient.requiresRestart;
       if (mounted) {
         setState(() {
           _busy = false;
+          if (restart) _chapter = restartChapter;
           if (completedStatus != null) _status = completedStatus;
           _audioReady = false;
+          _paused = false;
           _controlPending = false;
         });
       }
+      if (restart) unawaited(_speak());
     }
   }
 
-  void _stopRead({bool updateUi = true}) {
+  void _restartAtChapter() {
+    final book = _importedBook;
+    if (book == null ||
+        !_busy ||
+        _control == null ||
+        !_cancellable ||
+        _gate.stopRequested ||
+        _gate.terminal)
+      return;
+    _restartBook = book;
+    _restartChapter = _chapter;
+    _stopRead(forChapter: true);
+  }
+
+  void _stopRead({bool updateUi = true, bool forChapter = false}) {
+    if (!forChapter) {
+      _restartBook = null;
+      _restartChapter = null;
+    }
     if (!_cancellable || !_gate.requestStop()) return;
+    _follower?.invalidate();
+    _followObservationFresh = false;
+    _followingRange = null;
     _queue.stopPending();
-    if (mounted && updateUi) setState(() => _status = 'Stopping...');
+    final adaptiveId = _adaptiveTrialId;
+    final adaptiveClock = _adaptiveClockId;
+    if (adaptiveClock != null || adaptiveId != null) {
+      try {
+        final api = AdaptiveTrialApi(openGgtts());
+        if (adaptiveClock != null) {
+          api.clockStop(adaptiveClock);
+        } else {
+          api.stop(adaptiveId!);
+        }
+      } catch (error) {
+        ResidentWorkerClient.fenceUnsafeMonitor();
+        if (mounted && updateUi) {
+          setState(
+            () => _error = 'Adaptive Stop failed: $error. Restart the app.',
+          );
+        }
+      }
+    }
+    if (mounted && updateUi)
+      setState(
+        () => _status = forChapter ? 'Switching chapter…' : 'Stopping...',
+      );
     final control = _control;
     final originatingGate = _gate;
     final originatingReadId = _queueReadId;
@@ -1809,10 +3517,26 @@ class _ReadPageState extends State<ReadPage> {
     final originatingReadId = _queueReadId;
     _queue.pausePending();
     setState(() => _controlPending = true);
-    final error = await controlCommand(control, _paused ? 'resume' : 'pause');
+    final adaptiveId = _adaptiveTrialId;
+    final wasPaused = _paused;
+    final adaptiveClock = _adaptiveClockId;
+    if (!wasPaused && adaptiveClock != null) {
+      try {
+        AdaptiveTrialApi(openGgtts()).clockPause(adaptiveClock, true);
+      } catch (error) {
+        setState(() {
+          _controlPending = false;
+          _error = error.toString();
+        });
+        _stopRead();
+        return;
+      }
+    }
+    final error = await controlCommand(control, wasPaused ? 'resume' : 'pause');
     if (!mounted ||
         !identical(_gate, originatingGate) ||
         _queueReadId != originatingReadId ||
+        (adaptiveId != null && adaptiveId != _adaptiveTrialId) ||
         originatingGate.terminal ||
         originatingGate.stopRequested)
       return;
@@ -1879,7 +3603,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   Future<Directory> _readRoot() async => widget.readDirectory == null
-      ? Directory('${(await getApplicationSupportDirectory()).path}/reads')
+      ? Directory('${(await readAppSupportDirectory()).path}/reads')
       : await widget.readDirectory!();
 
   Future<void> _refreshPending({bool reconcileCurrent = false}) async {
@@ -1927,22 +3651,81 @@ class _ReadPageState extends State<ReadPage> {
     }
   }
 
+  // A change solely to this reader-owned output option does not affect the
+  // native model configuration. Compare everything else conservatively.
+  String _settingsWithoutAdaptiveWait(Map<String, Object?> document) {
+    final copy = Map<String, Object?>.from(document);
+    if (copy['load'] is Map && (copy['load'] as Map).isEmpty) {
+      copy.remove('load');
+    }
+    final output = copy['output'];
+    if (output is Map) {
+      final remaining = Map<String, Object?>.from(output)
+        ..remove('adaptive_buffer_ms');
+      if (remaining.isEmpty) {
+        copy.remove('output');
+      } else {
+        copy['output'] = remaining;
+      }
+    }
+    return jsonEncode(copy);
+  }
+
+  /// The fallback a refused decoder runtime offers: save the settings with the
+  /// default runtime (no LiteRT file, which ggml refuses) and prepare again.
+  Future<void> _useGgmlDecoder() async {
+    setState(() => _busy = true);
+    try {
+      final store = await widget.openSettingsStore();
+      await store.save(withGgmlDecoder(await store.load()));
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Settings could not be saved. Check access to the settings folder and try again.';
+          _errorDetails = error.toString();
+          _detailsErrorLabel = _error;
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    await _prepare(offline: true);
+  }
+
   Future<void> _openSettings() async {
+    if (_settingsOpening) return;
+    _settingsOpening = true;
     _epubGeneration++;
     try {
       final store = await widget.openSettingsStore();
       if (!mounted) return;
       final changed = await Navigator.of(context).push<bool>(
         MaterialPageRoute(
-          builder: (_) => SettingsPage(
-            store: store,
-            devices:
-                (_caps?['devices'] as List?)?.whereType<String>().toList() ??
-                [],
+          builder: (_) => RepaintBoundary(
+            key: _diagnosticSettingsBoundary,
+            child: SettingsPage(
+              store: store,
+              loadModels: widget.loadCatalogOverride ?? loadPublishedModels,
+              devices:
+                  (_caps?['devices'] as List?)?.whereType<String>().toList() ??
+                  [],
+              codecRuntimes: _codecRuntimes,
+            ),
           ),
         ),
       );
       if (changed == true && mounted) {
+        final updated = await store.load();
+        if (!mounted) return;
+        if (_caps != null &&
+            _schema != null &&
+            _settingsWithoutAdaptiveWait(updated) ==
+                _settingsWithoutAdaptiveWait(_settings)) {
+          setState(() => _settings = updated);
+          return;
+        }
         setState(() {
           _busy = true;
           _caps = null;
@@ -1951,6 +3734,7 @@ class _ReadPageState extends State<ReadPage> {
         });
         try {
           await _resident.invalidate();
+          _sharedModelLoad = null;
         } finally {
           if (mounted) setState(() => _busy = false);
         }
@@ -1958,6 +3742,8 @@ class _ReadPageState extends State<ReadPage> {
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
+    } finally {
+      _settingsOpening = false;
     }
   }
 
@@ -1983,9 +3769,15 @@ class _ReadPageState extends State<ReadPage> {
 
   @override
   Widget build(BuildContext context) {
+    _updateTextCounts();
     final names =
         (_caps?['speaker_names'] as List?)?.whereType<String>().toList() ??
         <String>[];
+    final voiceOptions = [
+      '',
+      ...names,
+      if (_speaker != null && !names.contains(_speaker)) _speaker!,
+    ];
     final speakerAvailable =
         _schema != null &&
         hasSchemaOption(_schema!, 'load', 'speaker') &&
@@ -1994,18 +3786,102 @@ class _ReadPageState extends State<ReadPage> {
         _schema != null &&
         hasSchemaOption(_schema!, 'render', 'steer') &&
         _caps?['steering'] == true;
+    final voiceControl = DropdownButtonFormField<String>(
+      key: const Key('voice'),
+      initialValue: _speaker ?? '',
+      isExpanded: true,
+      itemHeight: null,
+      decoration: const InputDecoration(labelText: 'Voice', isDense: true),
+      selectedItemBuilder: (context) => voiceOptions
+          .map(
+            (name) => Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                name.isEmpty ? 'Model default' : name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+          .toList(),
+      items: voiceOptions
+          .map(
+            (name) => DropdownMenuItem(
+              value: name,
+              child: Text(name.isEmpty ? 'Model default' : name),
+            ),
+          )
+          .toList(),
+      onChanged: !_busy && speakerAvailable
+          ? (value) => setState(
+              () => _speaker = value == null || value.isEmpty ? null : value,
+            )
+          : null,
+    );
+    final modelSummary = Row(
+      children: [
+        Icon(
+          _caps == null ? Icons.memory_outlined : Icons.check_circle_outline,
+          size: 18,
+        ),
+        const SizedBox(width: 8),
+        if (_caps != null ||
+            (_settingsKnown && _selectedPublishedModel != null)) ...[
+          Flexible(
+            child: Text(
+              _selectedPublishedModel?.title ?? 'Custom model',
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        Expanded(
+          child: Text(
+            _preparing
+                ? 'Preparing model…'
+                : _missingCachedModel && _selectedPublishedModel != null
+                ? 'Up to ${(_selectedPublishedModel!.sizeBytes / 1000000000).toStringAsFixed(2)} GB'
+                : _caps == null
+                ? 'Model not ready'
+                : _status == 'Model ready.'
+                ? 'Model ready.'
+                : 'Model ready',
+            key: const Key('model_state'),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (_caps != null && _activeCodecRuntime != null)
+          Flexible(
+            child: Text(
+              'Decoder: $_activeCodecRuntime',
+              key: const Key('active_codec_runtime'),
+              overflow: TextOverflow.ellipsis,
+              softWrap: false,
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ),
+        if (Platform.isAndroid &&
+            _sharedModelLoad != null &&
+            _selectedPublishedModel != null)
+          IconButton(
+            tooltip: 'Change model folder',
+            onPressed: _busy ? null : _changeSharedFolder,
+            icon: const Icon(Icons.folder_open),
+          ),
+        IconButton(
+          tooltip: _modelLocation == null
+              ? 'Model settings'
+              : 'Model settings\n$_modelLocation',
+          onPressed: _busy ? null : _openSettings,
+          icon: const Icon(Icons.tune),
+        ),
+      ],
+    );
     final page = Scaffold(
       appBar: AppBar(
         title: const Text('ggtts'),
         actions: [
-          if (Platform.isWindows ||
-              Platform.isAndroid ||
-              widget.androidEpubImport != null)
-            IconButton(
-              tooltip: 'Open EPUB',
-              onPressed: _busy ? null : _openEpub,
-              icon: const Icon(Icons.book_outlined),
-            ),
           IconButton(
             tooltip: 'Listening sessions',
             onPressed: _busy
@@ -2028,275 +3904,799 @@ class _ReadPageState extends State<ReadPage> {
           ),
           IconButton(
             tooltip: 'Settings',
-            onPressed: _busy ? null : _openSettings,
+            onPressed: _busy || _savingStreamChoice ? null : _openSettings,
             icon: const Icon(Icons.settings),
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Model', style: Theme.of(context).textTheme.titleMedium),
-              Text(
-                _preparing
-                    ? 'Preparing…'
-                    : _caps == null
-                    ? 'Not prepared. Prepare once; later reads reuse the files.'
-                    : names.isEmpty
-                    ? 'Ready.'
-                    : 'Ready · ${names.length} '
-                          '${names.length == 1 ? 'voice' : 'voices'}.',
-                key: const Key('model_state'),
+      bottomNavigationBar: SafeArea(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            border: Border(
+              top: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant,
               ),
-              const SizedBox(height: 8),
-              if (_modelLocation != null) SelectableText(_modelLocation!),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+            ),
+          ),
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 960,
+                maxHeight: MediaQuery.sizeOf(context).height * .45,
+              ),
+              child: SingleChildScrollView(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 16),
+                      AnimatedBuilder(
+                        animation: _queue,
+                        builder: (context, _) => Wrap(
+                          key: const Key('activity_controls'),
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (!_preparing && !(_busy && _control != null))
+                              FilledButton.icon(
+                                style: _pendingToken == null
+                                    ? null
+                                    : FilledButton.styleFrom(
+                                        backgroundColor: Theme.of(context)
+                                            .colorScheme
+                                            .secondaryContainer,
+                                        foregroundColor: Theme.of(context)
+                                            .colorScheme
+                                            .onSecondaryContainer,
+                                      ),
+                                onPressed:
+                                    !_busy &&
+                                        !_savingStreamChoice &&
+                                        _caps != null &&
+                                        _countedReadable
+                                    ? _speak
+                                    : null,
+                                icon: const Icon(Icons.play_arrow),
+                                label: const Text('Speak'),
+                              ),
+                            if (_preparing)
+                              TextButton(
+                                onPressed: _prepareStopped
+                                    ? null
+                                    : _stopPreparation,
+                                child: const Text('Stop preparation'),
+                              ),
+                            if (_busy && _control != null) ...[
+                              if (_cancellable)
+                                TextButton(
+                                  onPressed:
+                                      _gate.stopRequested || _gate.terminal
+                                      ? null
+                                      : () => _stopRead(),
+                                  child: const Text('Stop'),
+                                ),
+                              TextButton(
+                                onPressed:
+                                    _audioReady &&
+                                        !_controlPending &&
+                                        !_gate.stopRequested &&
+                                        !_gate.terminal
+                                    ? _togglePause
+                                    : null,
+                                child: Text(_paused ? 'Resume' : 'Pause'),
+                              ),
+                              if (!_cancellable)
+                                const Tooltip(
+                                  message:
+                                      'Stop is unavailable for this engine.',
+                                  child: Text('Stop unavailable'),
+                                ),
+                            ],
+                            if (_pendingToken != null) ...[
+                              FilledButton(
+                                onPressed: _busy ? null : _saveRead,
+                                child: const Text('Save read'),
+                              ),
+                              TextButton(
+                                onPressed: _busy ? null : _discardRead,
+                                child: const Text('Discard read'),
+                              ),
+                            ],
+                            if (_error == null &&
+                                (_status != 'Model ready.' ||
+                                    _queue.visible)) ...[
+                              Icon(
+                                _busy
+                                    ? Icons.graphic_eq
+                                    : Icons.multitrack_audio,
+                                size: 20,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                              Semantics(
+                                key: const Key('status'),
+                                container: true,
+                                liveRegion: true,
+                                child: Text(
+                                  _status,
+                                  style: Theme.of(context).textTheme.titleSmall,
+                                ),
+                              ),
+                              if (_preparing && _downloadProgress != null) ...[
+                                Text(
+                                  '${_downloadProgress!.percent}%',
+                                  key: const Key('download_percent'),
+                                  style: Theme.of(context).textTheme.titleSmall,
+                                ),
+                                Text(
+                                  'Current file · ${_downloadProgress!.completedMb.toStringAsFixed(0)} / ${_downloadProgress!.totalMb.toStringAsFixed(0)} MB',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                if (_downloadProgress!.speedMb > 0)
+                                  Text(
+                                    '${_downloadProgress!.speedMb.toStringAsFixed(1)} MB/s',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
+                                  ),
+                              ],
+                              if (_queue.visible)
+                                SoftwareQueueStatus(value: _queue.display),
+                              if (_bufferSnapshot != null)
+                                Text(
+                                  '${_bufferSnapshot!.label}${_bufferRate == null ? '' : ' Sample rate: $_bufferRate Hz.'}',
+                                ),
+                              if (_bufferSnapshotUnavailable)
+                                const Text(
+                                  'Final software callback counters unavailable.',
+                                ),
+                              if (_busy &&
+                                  _follower != null &&
+                                  (!_follower!.valid || _follower!.suspended))
+                                const Tooltip(
+                                  message: 'Audio continues, but the reading position could not be verified.',
+                                  child: Text(
+                                    'Following unavailable',
+                                    key: Key('following_unavailable'),
+                                  ),
+                                ),
+                              if (_readTimingText() != null ||
+                                  _deliveryTimings.isNotEmpty)
+                                TextButton.icon(
+                                  onPressed: () => setState(
+                                    () => _showEngineDetails =
+                                        !_showEngineDetails,
+                                  ),
+                                  icon: Icon(
+                                    _showEngineDetails
+                                        ? Icons.expand_less
+                                        : Icons.insights,
+                                  ),
+                                  label: Text(
+                                    _showEngineDetails
+                                        ? 'Hide details'
+                                        : 'Details',
+                                  ),
+                                ),
+                            ],
+                            if (_adaptiveTrial &&
+                                (_queue.visible ||
+                                    _adaptiveMetricsAtUs != null))
+                              AdaptiveBufferStatus(
+                                pending: _adaptivePending,
+                                target: _adaptiveTarget,
+                                rateMillionths: _adaptiveRateMillionths,
+                                rateStale: _adaptiveRateStale,
+                                fresh:
+                                    _adaptiveMetricsAtUs != null &&
+                                    Timeline.now >= _adaptiveMetricsAtUs! &&
+                                    Timeline.now - _adaptiveMetricsAtUs! <=
+                                        1000000,
+                                paused: _paused,
+                                lastObserved:
+                                    _gate.terminal ||
+                                    _gate.stopRequested ||
+                                    !_busy,
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (_error == null &&
+                          (_status != 'Model ready.' || _queue.visible)) ...[
+                        if (_busy && !_paused) ...[
+                          const SizedBox(height: 10),
+                          LinearProgressIndicator(
+                            key: const Key('activity_progress'),
+                            value: _preparing && _downloadProgress != null
+                                ? _downloadProgress!.percent / 100
+                                : null,
+                            semanticsLabel:
+                                _preparing && _downloadProgress != null
+                                ? 'Current file download'
+                                : 'Working',
+                          ),
+                        ],
+                        if (_showEngineDetails) ...[
+                          if (_readTimingText() != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Text(
+                                _readTimingText()!,
+                                key: const Key('read_timing'),
+                              ),
+                            ),
+                          PlaybackTimeline(deliveries: _deliveryTimings),
+                        ],
+                      ],
+                      if (_error != null)
+                        Card(
+                          color: Theme.of(context).colorScheme.errorContainer,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.error_outline,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onErrorContainer,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _status == 'Model ready.'
+                                            ? 'Could not complete action'
+                                            : _status,
+                                        key: const Key('status'),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleSmall,
+                                      ),
+                                      Semantics(
+                                        key: const Key('error_announcement'),
+                                        container: true,
+                                        liveRegion: true,
+                                        child: Text(
+                                          _error!,
+                                          key: const Key('error'),
+                                        ),
+                                      ),
+                                      if (_errorDetails != null &&
+                                          _error == _detailsErrorLabel) ...[
+                                        TextButton.icon(
+                                          onPressed: () => setState(
+                                            () => _showErrorDetails =
+                                                !_showErrorDetails,
+                                          ),
+                                          icon: Icon(
+                                            _showErrorDetails
+                                                ? Icons.expand_less
+                                                : Icons.expand_more,
+                                          ),
+                                          label: Text(
+                                            _showErrorDetails
+                                                ? 'Hide technical details'
+                                                : 'Technical details',
+                                          ),
+                                        ),
+                                        if (_showErrorDetails)
+                                          ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxHeight: 120,
+                                            ),
+                                            child: SingleChildScrollView(
+                                              child: SelectableText(
+                                                _errorDetails!,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960),
+          child: SingleChildScrollView(
+            key: const Key('reader_content'),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (_missingCachedModel)
-                    OutlinedButton(
-                      onPressed: _busy ? null : _openSettings,
-                      child: const Text('Use existing model files'),
-                    ),
-                  if (_missingCachedModel)
-                    FilledButton(
-                      onPressed: _busy ? null : () => _prepare(offline: false),
-                      child: const Text('Download missing model files'),
-                    )
-                  else if (_caps == null && !_preparing)
-                    FilledButton(
-                      onPressed: _busy ? null : () => _prepare(offline: true),
-                      child: const Text('Retry preparation'),
-                    ),
-                  if (_preparing)
-                    TextButton(
-                      onPressed: _prepareStopped ? null : _stopPreparation,
-                      child: const Text('Stop preparation'),
-                    ),
-                ],
-              ),
-              const Divider(height: 32),
-              if (_importedBook != null)
-                Text('Book: ${_importedBook!.chapterTitles.length} chapters'),
-              TextField(
-                key: const Key('text'),
-                controller: _text,
-                minLines: 4,
-                maxLines: 12,
-                keyboardType: TextInputType.multiline,
-                enabled: !_busy,
-                onChanged: (_) => setState(() {
-                  _importedBook = null;
-                }),
-                decoration: const InputDecoration(
-                  labelText: 'Text',
-                  alignLabelWithHint: true,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${_text.text.runes.length} '
-                      '${_text.text.runes.length == 1 ? 'character' : 'characters'}',
-                      key: const Key('char_count'),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      if (!speakerAvailable) return modelSummary;
+                      if (constraints.maxWidth /
+                              MediaQuery.textScalerOf(context).scale(1) >=
+                          650) {
+                        return Row(
+                          children: [
+                            Expanded(child: modelSummary),
+                            const SizedBox(width: 16),
+                            SizedBox(width: 220, child: voiceControl),
+                          ],
+                        );
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [modelSummary, voiceControl],
+                      );
+                    },
                   ),
-                  TextButton(
-                    onPressed: _busy ? null : _pasteText,
-                    child: const Text('Paste'),
-                  ),
-                  TextButton(
-                    onPressed: _busy || _text.text.isEmpty ? null : _clearText,
-                    child: const Text('Clear'),
-                  ),
-                ],
-              ),
-              if (_sharedPending != null) ...[
-                Text(
-                  'Shared text: ${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
-                  key: const Key('shared_text_preview'),
-                ),
-                Row(
-                  children: [
-                    TextButton(
-                      onPressed: _busy
-                          ? null
-                          : () => _finishSharedText(use: true),
-                      child: const Text('Use shared text'),
-                    ),
-                    TextButton(
-                      onPressed: _busy
-                          ? null
-                          : () => _finishSharedText(use: false),
-                      child: const Text('Discard shared text'),
-                    ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                key: const Key('voice'),
-                initialValue: speakerAvailable ? (_speaker ?? '') : null,
-                decoration: const InputDecoration(labelText: 'Voice'),
-                items:
-                    [
-                          '',
-                          ...names,
-                          if (_speaker != null && !names.contains(_speaker))
-                            _speaker!,
-                        ]
-                        .map(
-                          (name) => DropdownMenuItem(
-                            value: name,
-                            child: Text(name.isEmpty ? 'Model default' : name),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if ((_missingSharedModel && _sharedFolderChosen) ||
+                          _unavailableSharedModel != null)
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : _changeSharedFolder,
+                          icon: const Icon(Icons.folder_open),
+                          label: const Text('Change model folder'),
+                        ),
+                      if (_unavailableSharedModel != null)
+                        OutlinedButton(
+                          onPressed: _busy ? null : _redownloadSharedModel,
+                          child: const Text('Download model again'),
+                        ),
+                      if (_missingCachedModel)
+                        FilledButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _prepare(offline: false),
+                          child: Text(
+                            _missingSharedModel
+                                ? 'Download model'
+                                : 'Download missing model files',
                           ),
                         )
-                        .toList(),
-                onChanged: !_busy && speakerAvailable
-                    ? (value) => setState(
-                        () => _speaker = value == null || value.isEmpty
-                            ? null
-                            : value,
-                      )
-                    : null,
-              ),
-              TextField(
-                key: const Key('steering'),
-                controller: _steering,
-                enabled: !_busy && steeringAvailable,
-                decoration: const InputDecoration(
-                  labelText: 'Steering file or URL',
-                  helperText: 'Optional; local file or cached URL',
-                ),
-              ),
-              SwitchListTile(
-                key: const Key('frame_streaming'),
-                title: const Text('Stream the first chunk by frame'),
-                subtitle: const Text(
-                  'Only the first chunk streams by frame. It is not trimmed or redrawn, and its audio identity is unmeasured. Levelled output can delay first audio.',
-                ),
-                value: _frameSelected,
-                onChanged:
-                    !_busy &&
-                        _caps != null &&
-                        (supportsFrameStreaming(_schema, _caps) ||
-                            _frameSelected)
-                    ? (value) => setState(() {
-                        _frameChoice = value;
-                        _error = null;
-                      })
-                    : null,
-              ),
-              if (_caps != null && !supportsFrameStreaming(_schema, _caps))
-                const Text('Frame streaming is unavailable for this model.'),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  FilledButton(
-                    onPressed:
-                        !_busy && _caps != null && _text.text.trim().isNotEmpty
-                        ? _speak
-                        : null,
-                    child: const Text('Speak'),
+                      else if (_caps == null && !_preparing)
+                        FilledButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _prepare(offline: true),
+                          child: const Text('Retry preparation'),
+                        ),
+                      if (_codecRuntimeRefused && _caps == null && !_preparing)
+                        OutlinedButton(
+                          key: const Key('use_ggml_decoder'),
+                          onPressed: _busy ? null : _useGgmlDecoder,
+                          child: const Text('Use the ggml decoder'),
+                        ),
+                      if (_missingCachedModel)
+                        OutlinedButton(
+                          onPressed: _busy ? null : _openSettings,
+                          child: const Text('Choose model or files'),
+                        ),
+                    ],
                   ),
-                  if (_busy && _control != null) ...[
-                    if (_cancellable)
-                      TextButton(
-                        onPressed: _gate.stopRequested || _gate.terminal
-                            ? null
-                            : () => _stopRead(),
-                        child: const Text('Stop'),
-                      ),
-                    TextButton(
-                      onPressed:
-                          _audioReady &&
-                              !_controlPending &&
-                              !_gate.stopRequested &&
-                              !_gate.terminal
-                          ? _togglePause
-                          : null,
-                      child: Text(_paused ? 'Resume' : 'Pause'),
+                  const Divider(height: 32),
+                  if (_sharedPending != null) ...[
+                    Text(
+                      'Shared text: ${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
+                      key: const Key('shared_text_preview'),
                     ),
-                    if (!_cancellable)
-                      const Text('Stop is unavailable for this engine.'),
+                    Wrap(
+                      children: [
+                        TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _finishSharedText(use: true),
+                          child: const Text('Use shared text'),
+                        ),
+                        TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _finishSharedText(use: false),
+                          child: const Text('Discard shared text'),
+                        ),
+                      ],
+                    ),
                   ],
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final title = Text(
+                        _importedBook == null
+                            ? 'Read aloud'
+                            : _importedBook!.title.isEmpty
+                            ? 'Your book'
+                            : _importedBook!.title,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      );
+                      if (!Platform.isWindows &&
+                          !Platform.isAndroid &&
+                          widget.androidEpubImport == null) {
+                        return title;
+                      }
+                      final openBook = Tooltip(
+                        message: 'Open EPUB',
+                        child: TextButton.icon(
+                          onPressed: _busy ? null : _openEpub,
+                          icon: const Icon(Icons.book_outlined),
+                          label: Text(
+                            _importedBook == null ? 'Open book' : 'Change book',
+                          ),
+                        ),
+                      );
+                      if (constraints.maxWidth /
+                              MediaQuery.textScalerOf(context).scale(1) <
+                          300) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [title, openBook],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: title),
+                          openBook,
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  if (_importedBook != null &&
+                      _importedBook!.chapterOffsets.length ==
+                          _importedBook!.chapterTitles.length) ...[
+                    Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Previous chapter',
+                          onPressed: _chapter > 0
+                              ? () => _viewChapter(_chapter - 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_left),
+                        ),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            key: const Key('chapter'),
+                            onPressed: _showChapterPicker,
+                            icon: const Icon(Icons.menu_book_outlined),
+                            label: Text(
+                              '${_chapter + 1} / ${_importedBook!.chapterTitles.length} · ${_importedBook!.chapterTitles[_chapter]}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Next chapter',
+                          onPressed:
+                              _chapter + 1 < _importedBook!.chapterTitles.length
+                              ? () => _viewChapter(_chapter + 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_right),
+                        ),
+                      ],
+                    ),
+                    Wrap(
+                      key: const Key('chapter_follow_controls'),
+                      spacing: 12,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (_followingGeneration &&
+                            _follower != null &&
+                            _follower!.valid &&
+                            _followReading)
+                          Text(
+                            'Following generated text · audio may be behind',
+                            key: const Key('generation_follow_label'),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        if (_followingHandoff &&
+                            _follower != null &&
+                            _follower!.valid &&
+                            _followReading)
+                          Text(
+                            'Following audio sent to output · sound may lag',
+                            key: const Key('handoff_follow_label'),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        if (_follower != null &&
+                            !_followReading &&
+                            _follower!.valid &&
+                            !_follower!.suspended)
+                          TextButton.icon(
+                            key: const Key('resume_following'),
+                            onPressed: _resumeFollowing,
+                            icon: const Icon(Icons.my_location),
+                            label: const Text('Follow reading'),
+                          ),
+                        if (_busy && _control != null && _cancellable)
+                          TextButton.icon(
+                            key: const Key('read_selected_chapter'),
+                            onPressed: _gate.stopRequested || _gate.terminal
+                                ? null
+                                : _restartAtChapter,
+                            icon: const Icon(Icons.play_arrow),
+                            label: const Text('Read from this chapter'),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      height: (MediaQuery.sizeOf(context).height * .46).clamp(
+                        240.0,
+                        540.0,
+                      ),
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: BookChapterView(
+                        key: ValueKey((_importedBook, _chapter)),
+                        text: _currentChapterText(_importedBook!),
+                        highlightStart:
+                            _followReading && _followingRange != null
+                            ? _followingRange!.start -
+                                  _importedBook!.chapterOffsets[_chapter]
+                            : null,
+                        highlightEnd: _followReading && _followingRange != null
+                            ? _followingRange!.end -
+                                  _importedBook!.chapterOffsets[_chapter]
+                            : null,
+                        onUserBrowse: _follower != null && _followReading
+                            ? () => setState(() => _followReading = false)
+                            : null,
+                      ),
+                    ),
+                    if (!(_busy && _control != null && _cancellable))
+                      const Text(
+                        'Speak starts at the selected chapter and continues to the end.',
+                      ),
+                  ] else
+                    TextField(
+                      key: const Key('text'),
+                      controller: _text,
+                      minLines: 4,
+                      maxLines: 12,
+                      keyboardType: TextInputType.multiline,
+                      enabled: !_busy,
+                      onChanged: (_) => setState(() {
+                        _importedBook = null;
+                      }),
+                      decoration: const InputDecoration(
+                        labelText: 'Text',
+                        alignLabelWithHint: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final count = Text(
+                        '$_countedCharacters '
+                        '${_countedCharacters == 1 ? 'character' : 'characters'}'
+                        '${_importedBook == null ? '' : ' from this chapter'}',
+                        key: const Key('char_count'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      );
+                      final actions = [
+                        TextButton(
+                          onPressed: _busy ? null : _pasteText,
+                          child: const Text('Paste'),
+                        ),
+                        TextButton(
+                          onPressed: _busy || _text.text.isEmpty
+                              ? null
+                              : _clearText,
+                          child: const Text('Clear'),
+                        ),
+                      ];
+                      if (constraints.maxWidth /
+                              MediaQuery.textScalerOf(context).scale(1) <
+                          300) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            count,
+                            Wrap(children: actions),
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: count),
+                          ...actions,
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  ExpansionTile(
+                    key: const Key('advanced_controls'),
+                    initiallyExpanded: _frameSelected,
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('Advanced sound controls'),
+                    subtitle: const Text('Steering and streaming'),
+                    children: [
+                      if (_presetsAvailable || _steeringPreset != null)
+                        DropdownButtonFormField<String>(
+                          key: const Key('steering_preset'),
+                          initialValue: _steeringPreset ?? '',
+                          isExpanded: true,
+                          itemHeight: null,
+                          selectedItemBuilder: (context) => const [
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                'Use saved or manual steering',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text('Angry'),
+                            ),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text('Fearful'),
+                            ),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text('Sad'),
+                            ),
+                          ],
+                          decoration: const InputDecoration(
+                            labelText: 'Emotion preset',
+                            helperText: 'For the published Cantonese model; downloaded on first use.',
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: '',
+                              child: Text('Use saved or manual steering'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'angry',
+                              child: Text('Angry'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'fear',
+                              child: Text('Fearful'),
+                            ),
+                            DropdownMenuItem(value: 'sad', child: Text('Sad')),
+                          ],
+                          onChanged: _busy
+                              ? null
+                              : (value) => setState(() {
+                                  _steeringPreset =
+                                      value == null || value.isEmpty
+                                      ? null
+                                      : value;
+                                }),
+                        ),
+                      TextField(
+                        key: const Key('steering'),
+                        controller: _steering,
+                        enabled:
+                            !_busy &&
+                            steeringAvailable &&
+                            _steeringPreset == null,
+                        decoration: const InputDecoration(
+                          labelText: 'Steering file or URL',
+                          helperText: 'Optional; local file or cached URL',
+                        ),
+                      ),
+                      if (_adaptiveTrial)
+                        const Text(
+                          'Text following is unavailable while adaptive buffering is enabled.',
+                        ),
+                      if (supportsAllFrameStreaming(_schema, _caps))
+                        DropdownButtonFormField<String>(
+                          key: const Key('stream_unit'),
+                          initialValue: _streamSelected,
+                          decoration: const InputDecoration(
+                            labelText: 'Streaming mode',
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'chunk',
+                              child: Text('Complete chunks'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'frame',
+                              child: Text('First chunk by frame'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'frame_all',
+                              child: Text('All chunks by frame'),
+                            ),
+                          ],
+                          onChanged: _busy || _savingStreamChoice
+                              ? null
+                              : (value) {
+                                  if (value != null) _chooseStreamUnit(value);
+                                },
+                        ),
+                      if (!supportsAllFrameStreaming(_schema, _caps))
+                        SwitchListTile(
+                          key: const Key('frame_streaming'),
+                          title: const Text('Start audio sooner'),
+                          subtitle: const Text(
+                            'Streams the first part as it is generated. Text following is unavailable in this mode, and the sound may differ. Output settings may still delay playback.',
+                          ),
+                          value: _frameSelected,
+                          onChanged:
+                              !_busy &&
+                                  !_savingStreamChoice &&
+                                  _caps != null &&
+                                  (supportsFrameStreaming(_schema, _caps) ||
+                                      _frameSelected)
+                              ? (value) =>
+                                    _chooseStreamUnit(value ? 'frame' : 'chunk')
+                              : null,
+                        ),
+                      if (_caps != null &&
+                          !supportsFrameStreaming(_schema, _caps))
+                        const Text(
+                          'Earlier playback is unavailable for this model.',
+                        ),
+                    ],
+                  ),
+                  if (_pendingCount != null && _pendingCount! > 0)
+                    TextButton(
+                      onPressed: _busy ? null : _openReads,
+                      child: Text(
+                        '$_pendingCount unsaved read${_pendingCount == 1 ? '' : 's'} on this device — manage',
+                      ),
+                    ),
+                  if (_epubImporting &&
+                      (Platform.isAndroid || widget.androidEpubImport != null))
+                    TextButton(
+                      onPressed: () => _cancelEpubImport(),
+                      child: const Text('Stop EPUB import'),
+                    ),
+                  if (_pendingError != null)
+                    Text(
+                      _pendingError!,
+                      key: const Key('pending_error'),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
                 ],
               ),
-              AnimatedBuilder(
-                animation: _queue,
-                builder: (context, _) => _queue.visible
-                    ? SoftwareQueueStatus(value: _queue.display)
-                    : const SizedBox.shrink(),
-              ),
-              if (_bufferSnapshot != null)
-                Text(
-                  '${_bufferSnapshot!.label}${_bufferRate == null ? '' : ' Sample rate: $_bufferRate Hz.'}',
-                ),
-              if (_bufferSnapshotUnavailable)
-                const Text('Final software callback counters unavailable.'),
-              PlaybackTimeline(deliveries: _deliveryTimings),
-              if (_readTimingText() != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    _readTimingText()!,
-                    key: const Key('read_timing'),
-                  ),
-                ),
-              if (_pendingCount != null && _pendingCount! > 0)
-                TextButton(
-                  onPressed: _busy ? null : _openReads,
-                  child: Text(
-                    '$_pendingCount unsaved read${_pendingCount == 1 ? '' : 's'} on this device — manage',
-                  ),
-                ),
-              if (_pendingToken != null) ...[
-                FilledButton(
-                  onPressed: _busy ? null : _saveRead,
-                  child: const Text('Save read'),
-                ),
-                TextButton(
-                  onPressed: _busy ? null : _discardRead,
-                  child: const Text('Discard read'),
-                ),
-              ],
-              if (_epubImporting &&
-                  (Platform.isAndroid || widget.androidEpubImport != null))
-                TextButton(
-                  onPressed: () => _cancelEpubImport(),
-                  child: const Text('Stop EPUB import'),
-                ),
-              if (_busy) const LinearProgressIndicator(),
-              Text(_status, key: const Key('status')),
-              if (_pendingError != null)
-                Text(
-                  _pendingError!,
-                  key: const Key('pending_error'),
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              if (_error != null)
-                Text(
-                  _error!,
-                  key: const Key('error'),
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-            ],
+            ),
           ),
         ),
       ),
     );
     return const bool.fromEnvironment('GGTTS_DIAGNOSTICS') &&
-            (Platform.isLinux || Platform.isWindows)
+            (Platform.isLinux ||
+                Platform.isWindows ||
+                (Platform.isAndroid && kDebugMode))
         ? RepaintBoundary(key: _diagnosticBoundary, child: page)
         : page;
   }
@@ -2314,4 +4714,37 @@ class LicencePage extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// A loaded engine's `capabilities.codec_runtimes`: the decoder runtimes it
+/// runs. An engine that states none runs its own, ggml.
+List<String> codecRuntimesOf(Map<String, Object?> caps) {
+  final listed = caps['codec_runtimes'];
+  if (listed is! List) return const ['ggml'];
+  return listed.whereType<String>().toList();
+}
+
+/// Whether a failed preparation was the engine refusing the decoder runtime
+/// or its LiteRT file, which falling back to ggml would clear.
+bool isCodecRuntimeRefusal(Object error) =>
+    error is GgttsException &&
+    (error.key == 'load.codec_runtime' || error.key == 'load.codec_litert');
+
+/// The engine's refusal as shown: its own message, naming the option.
+String codecRuntimeRefusalMessage(GgttsException error) {
+  final key = error.key ?? 'load.codec_runtime';
+  final message = error.message.contains(key)
+      ? error.message
+      : '$key: ${error.message}';
+  return 'The decoder runtime was refused. $message';
+}
+
+/// The saved settings with the default decoder: no runtime and no LiteRT file.
+Map<String, Object?> withGgmlDecoder(Map<String, Object?> saved) {
+  final doc = Map<String, Object?>.from(saved);
+  final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
+  load.remove('codec_runtime');
+  load.remove('codec_litert');
+  doc['load'] = load;
+  return doc;
 }

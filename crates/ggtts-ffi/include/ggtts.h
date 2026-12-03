@@ -1,7 +1,7 @@
 /* ggtts C-ABI. See docs/android/binding-api.md. Every int32_t function returns GGTTS_OK (0) or a negative code and
  * leaves the calling thread's message in ggtts_last_error(); a panic inside comes back as GGTTS_ERR_PANIC (an abort or
  * a crash in C code still ends the process). Handles are ids, never reused: a call with a freed id or 0 is
- * GGTTS_ERR_HANDLE. No call waits on another: a second call on an engine that is rendering, including one from its own
+ * GGTTS_ERR_HANDLE. Engine calls do not wait on another: a second call on an engine that is rendering, including one from its own
  * stream callback, is GGTTS_ERR_BUSY, and ggtts_free never waits for a render.
  *
  * Versioning: GGTTS_ABI_VERSION goes up by one whenever a function, a struct, a struct field or a code is added, and
@@ -16,7 +16,11 @@
  *   5  ggtts_options_schema, ggtts_capabilities and ggtts_string_free, ggtts_last_error_key
  *   6  one-shot cancellation tokens and ggtts_render_opts_cancellable
  *   7  ggtts_load_opts_with_progress
- *   8  ggtts_load_opts_cancellable */
+ *   8  ggtts_load_opts_cancellable
+ *   9  ggtts_render_document_evidence_cancellable
+ *  10  ggtts_model_catalog
+ *  11  ggtts_prefetch_steer
+ *  12  combined evidence, boundary streaming, catalog, steering and adaptive clock APIs */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -27,7 +31,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 8
+#define GGTTS_ABI_VERSION 12
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -95,6 +99,11 @@ typedef struct ggtts_settings {
 int32_t ggtts_load_with(const char *engine, const char *model, const char *codec, const char *voice, int32_t threads,
                         const ggtts_settings *settings, uint64_t *handle);
 uint32_t ggtts_abi_version(void);
+/* Static UTF-8 JSON listing verified installable releases; do not free. */
+const char *ggtts_model_catalog(void);
+/* Fetch a steering URL independently of a model. cache_dir may be NULL for
+ * the standard cache; offline must be 0 or 1. Free *path with ggtts_string_free. */
+int32_t ggtts_prefetch_steer(const char *url, const char *cache_dir, int32_t offline, char **path);
 int32_t ggtts_render(uint64_t handle, const char *text, uint64_t seed, float **pcm, size_t *len, uint32_t *rate);
 int32_t ggtts_render_stream(uint64_t handle, const char *text, uint64_t seed, ggtts_piece_fn on_piece, void *user);
 /* Callback pointers are borrowed only during the callback. Text is UTF-8 and is
@@ -120,6 +129,10 @@ int32_t ggtts_render_stream_evidence(uint64_t handle, const char *text, uint64_t
                                     ggtts_evidence_fn callback, void *user);
 int32_t ggtts_render_document_evidence(uint64_t handle, const char *text, const char *options_json,
                                       ggtts_evidence_fn callback, void *user);
+/* Version 9: evidence for kept chunks with cooperative cancellation. Evidence is provisional until success.
+ * Frame streaming is refused because its pieces precede a kept draw; use chunk streaming. */
+int32_t ggtts_render_document_evidence_cancellable(uint64_t handle, const char *text,
+    const char *options_json, uint64_t token, ggtts_evidence_fn callback, void *user);
 /* One-shot cancellation tokens are independent of the engine lock. Freeing
  * the token prevents new lookups; an in-flight render retains its own clone.
  * A stopped render returns GGTTS_ERR_STOPPED. Backends that cannot poll return
@@ -134,6 +147,30 @@ int32_t ggtts_cancel_signal(uint64_t token);
 int32_t ggtts_cancel_free(uint64_t token);
 int32_t ggtts_render_opts_cancellable(uint64_t handle, const char *text,
     const char *options_json, uint64_t token, ggtts_piece_fn on_piece, void *user);
+/* Version 9: ordered raw PCM and planned chunk completion. The text is UTF-8,
+ * not NUL-terminated; all pointers are borrowed only for the callback. PCM start
+ * is a sample offset, not bytes; on completion it is the end of all preceding
+ * PCM including gaps. First-chunk frame PCM is provisional:
+ * it is delivered before judgment; all output is provisional until success.
+ * Completion flags identify profile-recognized sentence, paragraph and input
+ * ends independently. A missing sentence flag means no boundary was recognized
+ * by this plan; it is not proof of a forced cut or absence of a sentence.
+ * Exact-seed one-chunk plans do not classify sentence punctuation.
+ * Levelled streams are refused; callback return nonzero stops. Cancellation
+ * cannot preempt a callback; a blocked consumer must wake it on Stop. No
+ * original-input byte spans or total count are provided. */
+typedef struct ggtts_boundary_event {
+    uint32_t kind, flags; /* kind: PCM=0, complete=1; flags: provisional=1, sentence=2, paragraph=4, input=8 */
+    size_t chunk;
+    const uint8_t *text;
+    size_t text_len, start;
+    const float *samples;
+    size_t len;
+    uint32_t rate;
+} ggtts_boundary_event;
+typedef int32_t (*ggtts_boundary_fn)(void *user, const ggtts_boundary_event *event);
+int32_t ggtts_render_opts_boundaries_cancellable(uint64_t handle, const char *text,
+    const char *options_json, uint64_t token, ggtts_boundary_fn callback, void *user);
 void ggtts_pcm_free(float *pcm, size_t len);
 int32_t ggtts_free(uint64_t handle);
 const char *ggtts_last_error(void);
@@ -200,6 +237,65 @@ void ggtts_string_free(char *s);
  * NULL after a success or any other error (a missing file, a NULL argument, a document that is not JSON). It is the
  * key ggtts_last_error()'s message starts with. Valid until the thread's next call. */
 const char *ggtts_last_error_key(void);
+
+/* ABI 10: bounded software buffer. This does not report audible playback.
+ * Use one logical producer and one logical consumer. Stop the output session
+ * independently: a successful take does not fence a later device submission.
+ * Acknowledge only proven downstream progress, monotonically and no further
+ * than frames returned by take. IDs stay valid until users stop and join.
+ * Push can block; free stops and wakes waiters. All config fields are required.
+ * Output ID remains unchanged on new failure. take initializes out/len to
+ * null/zero; success with len zero means EOF, GGTTS_ERR_STOPPED means Stop.
+ * The returned PCM is owned by the caller and freed with ggtts_pcm_free.
+ * The input PCM is borrowed until push returns; concurrent push calls and
+ * concurrent take calls are refused. The one producer must order its push,
+ * boundary and end calls; boundary's exclusive offset must equal accepted PCM.
+ * Queue capacity includes taken but unacknowledged samples. Acknowledgement
+ * denotes actual downstream software progress, not device admission or sound.
+ * The controller never takes a device lock or stops a device. Callers must
+ * fence device Stop separately and cancel render on output failure.
+ * Use the single clock below for active generation. Exclude model load,
+ * callback work and backpressure; pause invalidates an in-progress window. Stale or insufficient rate is
+ * unknown (-1), not zero. Metrics do not establish audible presentation.
+ * A non-empty config starts with size; only that field is read if its size is
+ * unsupported. Rates must be 1..768000 Hz, capacity at most 10000000 frames,
+ * and each configured duration at most 3600000 ms. See the config and tests
+ * for all relational bounds. */
+typedef struct ggtts_adaptive_config {
+    size_t size; uint32_t rate_hz; size_t capacity_frames, min_frames, initial_frames;
+    size_t horizon_frames, hysteresis_frames;
+    uint64_t max_wait_ms, downstream_stall_ms, rate_window_min_ms, rate_stale_ms;
+} ggtts_adaptive_config;
+typedef struct ggtts_adaptive_snapshot {
+    size_t pending, in_flight, target; int64_t rate_millionths;
+    uint64_t pause_epoch; int32_t rate_stale;
+} ggtts_adaptive_snapshot;
+uint32_t ggtts_adaptive_available(void);
+int32_t ggtts_adaptive_new(const ggtts_adaptive_config *config, uint64_t *out);
+int32_t ggtts_adaptive_push(uint64_t id, const float *pcm, size_t len, uint32_t rate_hz);
+int32_t ggtts_adaptive_take(uint64_t id, size_t limit, float **out, size_t *len);
+int32_t ggtts_adaptive_boundary(uint64_t id, uint64_t offset);
+int32_t ggtts_adaptive_end(uint64_t id);
+int32_t ggtts_adaptive_ack(uint64_t id, uint64_t offset);
+int32_t ggtts_adaptive_metrics(uint64_t id, ggtts_adaptive_snapshot *out);
+/* One native monotonic clock: create before render, bind after the first PCM
+ * supplies its real rate, tick at callback entry and during long generation.
+ * Ticks before binding do not consume initial elapsed time. Control must use
+ * clock_pause on every pause/resume; crossed windows are discarded. The
+ * producer restarts only after callback copying and backpressure return. */
+int32_t ggtts_adaptive_clock_new(uint64_t *out);
+int32_t ggtts_adaptive_clock_start(uint64_t clock);
+int32_t ggtts_adaptive_clock_bind(uint64_t clock, uint64_t buffer);
+/* ABI 11: record first validated PCM against the frozen pre-bind interval once. */
+int32_t ggtts_adaptive_clock_record_first(uint64_t clock, size_t frames);
+int32_t ggtts_adaptive_clock_tick(uint64_t clock, size_t frames, int32_t end, int32_t *accepted);
+int32_t ggtts_adaptive_clock_pause(uint64_t clock, int32_t pause);
+/* Snapshot only; it cannot prove the cause of an earlier output failure. */
+int32_t ggtts_adaptive_clock_is_stopped(uint64_t clock, int32_t *out);
+int32_t ggtts_adaptive_clock_stop(uint64_t clock);
+int32_t ggtts_adaptive_clock_free(uint64_t clock);
+int32_t ggtts_adaptive_stop(uint64_t id);
+int32_t ggtts_adaptive_free(uint64_t id);
 
 #ifdef __cplusplus
 }

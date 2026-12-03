@@ -41,13 +41,15 @@ class LiteRtBench : Activity() {
         // through the caches between its calls, as in a real frame; `xnnflags` and `wcache` are XNNPACK's flags and
         // weight-cache path (LiteRT's defaults when absent).
         val cycle = x.getBooleanExtra("cycle", false)
+        // `warm`: warm-up rounds before a cycle is timed (default 1); a busy CPU's clock is part of what a frame sees.
+        val warm = x.getIntExtra("warm", 1)
         val xnnFlags = if (x.hasExtra("xnnflags")) x.getIntExtra("xnnflags", 0) else null
         val weightCache = x.getStringExtra("wcache")
         val codesFile = x.getStringExtra("codes")
         val out = getExternalFilesDir(null) ?: return fail("no external files directory")
         Thread {
             val report = try {
-                bench(model, accel, threads, runs, signatures, precision, codesFile, out, tag, cycle, xnnFlags, weightCache)
+                bench(model, accel, threads, runs, signatures, precision, codesFile, out, tag, cycle, xnnFlags, weightCache, warm)
             } catch (e: Throwable) {
                 Log.e(TAG, "failed", e)
                 "{\"error\": ${quote(e.toString())}}"
@@ -76,6 +78,7 @@ class LiteRtBench : Activity() {
         cycle: Boolean = false,
         xnnFlags: Int? = null,
         weightCache: String? = null,
+        warm: Int = 1,
     ): String {
         val env = Environment.create(this)
         val options = when (accel) {
@@ -99,7 +102,7 @@ class LiteRtBench : Activity() {
         val codes = codesFile?.let { readInts(File(it)) }
         val rows = mutableListOf<String>()
         model.use { m ->
-            if (cycle) rows += cycled(m, signatures, runs)
+            if (cycle) rows += cycled(m, signatures, runs, warm)
             else for (sig in signatures) {
                 // A codec signature is `t<frames>`; any other signature (the code predictor's `v<rows>` and `head`, #585)
                 // gets zeros in every input, which is enough to time it.
@@ -156,13 +159,13 @@ class LiteRtBench : Activity() {
         return input
     }
 
-    /** Each signature run once per round, in order, `runs` rounds after one warm-up round; zeros in every input. */
-    private fun cycled(m: CompiledModel, signatures: List<String>, runs: Int): List<String> {
+    /** Each signature run once per round, in order, `runs` rounds after `warm` warm-up rounds; zeros in every input. */
+    private fun cycled(m: CompiledModel, signatures: List<String>, runs: Int, warm: Int = 1): List<String> {
         val ins = signatures.map { s -> m.createInputBuffers(s).also { b -> b.forEach { zero(it) } } }
         val outs = signatures.map { m.createOutputBuffers(it) }
         val wall = signatures.map { DoubleArray(runs) }
         val native = signatures.map { DoubleArray(runs) }
-        for (round in -1 until runs) {
+        for (round in -warm until runs) {
             for ((i, sig) in signatures.withIndex()) {
                 val s = System.nanoTime()
                 m.run(ins[i], outs[i], sig)

@@ -1,10 +1,10 @@
 ---
 type: Research Finding
 title: The code predictor's k-row verify on LiteRT, on a phone
-description: On a Galaxy Z Fold5, a k-row verify of the Qwen3-TTS code predictor on LiteRT's CPU costs almost the same at 8 rows as at 1, but its one row is twice ggml's; profiled, a K=4 pass meets the bar for speculation only when verifies run back to back, not as a frame runs them, so the line is exhausted on CPU; the GPU is slower than both.
+description: On a Galaxy Z Fold5, a k-row verify of the Qwen3-TTS code predictor on LiteRT's CPU costs almost the same at 8 rows as at 1, but its one row is twice ggml's; profiled with the CPU's clock warmed as in a render, a K=4 pass meets the bar for speculation by about 5% (verify and heads only), and K=8 does not; the GPU is slower than both.
 tags: [android, qwen3-tts, litert, code-predictor, speculative, speed]
 status: draft
-generated: { by: claude-code/opus-5.5, at: 2026-12-02T21:50:00-07:00 }
+generated: { by: claude-code/opus-5.5, at: 2026-12-02T22:10:00-07:00 }
 sources:
   - { id: story, resource: "https://github.com/dandelion-love/ggtts/issues/585", title: "Run the Qwen3-TTS talker and code predictor on LiteRT (issue 585)" }
   - { id: verify, resource: "https://github.com/dandelion-love/ggtts/issues/722", title: "The code predictor's k-row verify cost (issue 722)" }
@@ -84,29 +84,39 @@ session) as the cost of a code without speculation.
 | Threads 1 / 2 / 4 / 6 | `v1` 9.5 / 7.4 / 8.0 / 9.0 ms; `v4` 10.3 / 7.4 / 7.0 / 7.1; `v8` 15.0 / 9.7 / 8.3 / 8.0. Two threads already reach the plateau; one row barely uses a second thread |
 | XNNPACK weight cache (`wcache`) | No change once built (`v4` 7.4 ms; the first round builds the cache and is slow) |
 | Drafter heads, each with its own weights, between passes (`cycle`) | 0.07 to 0.12 ms a head: 0.30 ms for K=4's three, 0.59 ms for K=8's seven, against about 0.8 ms for three on ggml |
-| `v4` run after the heads, round-robin, as a frame would (`cycle`) | 8.93 ms (8.85 / 10.81 / 8.93), against 7.00 run back to back (7.24 / 6.96 / 7.00). `v8`: 10.21 against 8.31 |
+| `v4` run after the heads, round-robin, as a frame would (`cycle`) | 8.93 ms (8.85 / 10.81 / 8.93) straight after loading, against 7.00 run back to back (7.24 / 6.96 / 7.00). `v8`: 10.21 against 8.31. The next rows show the gap is the CPU's clock, not the heads |
+| The same round-robin with no heads (`cycle`, `v4` alone) | 8.96 ms (7.37 / 9.13 / 9.83 / 8.79): as slow as with the heads, so the heads are not the cause |
+| Round-robin after 100 warm-up rounds (`warm 100`), 4 rounds | heads then `v4`: **7.17 ms** (6.90 / 6.91 / 7.42 / 9.09), heads 0.05 to 0.06 ms each; `v4` alone 7.37; heads then `v8`: 10.27. Straight after loading in the same rounds: 9.38 |
+
+The back-to-back loop is fast because `v1` and `v2` run first and raise the clock; the round-robin runs straight after
+loading, before the clock has risen. A real render keeps the CPU busy (talker, then the predictor, frame after
+frame), so the warmed figure is the one a frame sees. ggml's 4.43 ms is also measured warmed. Running the heads on
+other cores, or pipelining them beside the previous verify, has nothing left to recover: warmed, the three heads
+cost 0.17 ms and do not slow the verify after them. Pipelining a chain's drafts is not possible anyway, since a
+pass's first draft needs the code the previous pass accepted. LiteRT's Kotlin options expose no thread affinity.
 
 The acceptances are the ones recorded for #722 and #724: 1.745 codes a pass for a K=4 chain, 1.78 for K=8, and about
 1.85 for the best 8-row tree (the K=4 chain plus 0.10).
 
-| Pass | Bar (4.43 × codes − drafter) | LiteRT verify, back to back | LiteRT verify, after the heads | Meets the bar |
-|---|---|---|---|---|
-| K=4 chain, 1.745 | 7.73 − 0.30 = **7.43 ms** | 7.00 ms | 8.93 ms | back to back only, by 6% |
-| K=8 chain, 1.78 | 7.89 − 0.59 = **7.30 ms** | 8.31 ms | 10.21 ms | no |
-| 8-row tree, about 1.85 | 8.20 − at least 0.59 = **7.61 ms** or less | 8.31 ms | 10.21 ms | no |
+| Pass | Bar (4.43 × codes − warmed drafter) | LiteRT verify, warmed, after the heads | Meets the bar |
+|---|---|---|---|
+| K=4 chain, 1.745 | 7.73 − 0.17 = **7.56 ms** | 7.17 ms | **yes, by 5%** |
+| K=8 chain, 1.78 | 7.89 − 0.30 = **7.59 ms** | 10.27 ms | no |
+| 8-row tree, about 1.85 | 8.20 − at least 0.30 = **7.90 ms** or less | 10.27 ms | no |
 
-So the K=4 chain clears the bar only when the verify runs back to back, which a frame never does: there the heads run
-between verifies, and the verify measured that way is 20% over the bar. Back to back it is 4.18 ms a code against
-4.43, a 6% gain before anything else a pass costs (sampling and acceptance on the host, which ggml's A/B in #722 put
-at about 2 ms a pass beyond the heads). And the int8 file's accuracy is not established. **On this phone's CPU the
-LiteRT route does not make speculative codebooks pay; the line is exhausted on CPU** unless a verify runs at its
-back-to-back cost inside a real frame, which only an engine wired to LiteRT (#583) can show.
+So a K=4 chain on LiteRT int8 clears the bar: 4.21 ms a code against ggml's 4.43 without speculation, a 5% gain on the
+code predictor. That is the verify and the heads only. Not in it: the sampling and acceptance a pass does on the host
+for its four rows (the default path samples once a code, which the 4.43 does not include either), the hidden state
+the drafter needs from the verify, and running two runtimes in one frame. And the int8 file's accuracy is not
+established. **The CPU line is not exhausted, but what is left is at most about 5% of the code predictor's time**,
+and only an engine wired to LiteRT (#583) running real frames can say whether it survives. K=8 and 8-row trees do
+not pay.
 
 The one-row path's slowness is a thread split, not overhead: `v1` gains little from a second thread while `v2` does.
 That is XNNPACK's choice for a one-row fully connected layer and is not exposed through LiteRT's CPU options. It does
 not change the gate, because a pass of one row is what ggml already runs at 4.43 ms.
 
-`cycle`, `xnnflags` and `wcache` are the bench app's extras for this; `--layers` and `--heads` are the export's.
+`cycle`, `warm`, `xnnflags` and `wcache` are the bench app's extras for this; `--layers` and `--heads` are the export's.
 
 ## Reproduce
 

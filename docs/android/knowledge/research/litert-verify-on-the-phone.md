@@ -1,10 +1,10 @@
 ---
 type: Research Finding
 title: The code predictor's k-row verify on LiteRT, on a phone
-description: On a Galaxy Z Fold5, a k-row verify of the Qwen3-TTS code predictor on LiteRT's CPU costs almost the same at 8 rows as at 1, but its one row is twice ggml's, so a 4-row pass costs 1.6 of ggml's one-row passes and speculative codebooks still do not pay; the GPU is slower than both.
+description: On a Galaxy Z Fold5, a k-row verify of the Qwen3-TTS code predictor on LiteRT's CPU costs almost the same at 8 rows as at 1, but its one row is twice ggml's; profiled, a K=4 pass meets the bar for speculation only when verifies run back to back, not as a frame runs them, so the line is exhausted on CPU; the GPU is slower than both.
 tags: [android, qwen3-tts, litert, code-predictor, speculative, speed]
 status: draft
-generated: { by: claude-code/opus-5.5, at: 2026-12-02T20:45:00-07:00 }
+generated: { by: claude-code/opus-5.5, at: 2026-12-02T21:50:00-07:00 }
 sources:
   - { id: story, resource: "https://github.com/dandelion-love/ggtts/issues/585", title: "Run the Qwen3-TTS talker and code predictor on LiteRT (issue 585)" }
   - { id: verify, resource: "https://github.com/dandelion-love/ggtts/issues/722", title: "The code predictor's k-row verify cost (issue 722)" }
@@ -68,11 +68,45 @@ first int8 round's one row read 9.51 ms.
   largest value on the check's random inputs, which are not the predictor's real inputs. Its timing stands; whether its
   codes do is open.
 
-## What would change this
+Nothing here measures the talker on LiteRT (the rest of #585).
 
-LiteRT's one row is the lever. If XNNPACK's one-row path ran at ggml's 4.4 ms and the flat curve held, a 4-row pass
-would be about 0.8 of a one-row pass and K=4 would pay. That needs a profile of `v1` against `v2` on the phone, which
-this note does not have. Nothing here measures the talker on LiteRT (the rest of #585).
+## Where a LiteRT pass goes, and the gate
+
+A second session (same day, int8, CPU, 3 rounds of 30 runs each unless stated) profiled the pass to see whether a
+fixed per-call cost could be cut. The rule a pass must meet for speculation to pay is
+`pass_ms < 4.43 × codes_per_pass − drafter_ms`, with ggml's one row (4.43 ms; re-measured 4.10 and 4.56 in this
+session) as the cost of a code without speculation.
+
+| What was varied | Result |
+|---|---|
+| Per-call overhead (wall time against LiteRT's native inference time, buffers created once and reused) | 0.03 to 0.1 ms a call. A whole `head` call takes 0.02 to 0.04 ms. There is no large fixed cost to cut |
+| One layer instead of five (`--layers 1`) | `v1` 1.9 ms, `v4` 1.9, `v8` 3.2. Five layers cost about 4x one, so about 0.4 ms of a pass does not scale with layers; the rest is the layers' weights |
+| Threads 1 / 2 / 4 / 6 | `v1` 9.5 / 7.4 / 8.0 / 9.0 ms; `v4` 10.3 / 7.4 / 7.0 / 7.1; `v8` 15.0 / 9.7 / 8.3 / 8.0. Two threads already reach the plateau; one row barely uses a second thread |
+| XNNPACK weight cache (`wcache`) | No change once built (`v4` 7.4 ms; the first round builds the cache and is slow) |
+| Drafter heads, each with its own weights, between passes (`cycle`) | 0.07 to 0.12 ms a head: 0.30 ms for K=4's three, 0.59 ms for K=8's seven, against about 0.8 ms for three on ggml |
+| `v4` run after the heads, round-robin, as a frame would (`cycle`) | 8.93 ms (8.85 / 10.81 / 8.93), against 7.00 run back to back (7.24 / 6.96 / 7.00). `v8`: 10.21 against 8.31 |
+
+The acceptances are the ones recorded for #722 and #724: 1.745 codes a pass for a K=4 chain, 1.78 for K=8, and about
+1.85 for the best 8-row tree (the K=4 chain plus 0.10).
+
+| Pass | Bar (4.43 × codes − drafter) | LiteRT verify, back to back | LiteRT verify, after the heads | Meets the bar |
+|---|---|---|---|---|
+| K=4 chain, 1.745 | 7.73 − 0.30 = **7.43 ms** | 7.00 ms | 8.93 ms | back to back only, by 6% |
+| K=8 chain, 1.78 | 7.89 − 0.59 = **7.30 ms** | 8.31 ms | 10.21 ms | no |
+| 8-row tree, about 1.85 | 8.20 − at least 0.59 = **7.61 ms** or less | 8.31 ms | 10.21 ms | no |
+
+So the K=4 chain clears the bar only when the verify runs back to back, which a frame never does: there the heads run
+between verifies, and the verify measured that way is 20% over the bar. Back to back it is 4.18 ms a code against
+4.43, a 6% gain before anything else a pass costs (sampling and acceptance on the host, which ggml's A/B in #722 put
+at about 2 ms a pass beyond the heads). And the int8 file's accuracy is not established. **On this phone's CPU the
+LiteRT route does not make speculative codebooks pay; the line is exhausted on CPU** unless a verify runs at its
+back-to-back cost inside a real frame, which only an engine wired to LiteRT (#583) can show.
+
+The one-row path's slowness is a thread split, not overhead: `v1` gains little from a second thread while `v2` does.
+That is XNNPACK's choice for a one-row fully connected layer and is not exposed through LiteRT's CPU options. It does
+not change the gate, because a pass of one row is what ggml already runs at 4.43 ms.
+
+`cycle`, `xnnflags` and `wcache` are the bench app's extras for this; `--layers` and `--heads` are the export's.
 
 ## Reproduce
 

@@ -4,6 +4,8 @@
 
 - Timed the code predictor's k-row verify on LiteRT on the Fold5 (#585): flat from 1 to 8 rows on the CPU, but one row
   costs twice ggml's, so a 4-row pass is 1.6 of ggml's one-row passes and speculative codebooks still do not pay.
+- Profiled that pass: no fixed per-call cost (under 0.1 ms), two threads reach the plateau, the weight cache changes
+  nothing. K=4 meets the bar only back to back (7.00 ms against 7.43), not after the drafter's heads (8.93 ms): exhausted on CPU.
 - Timed the LiteRT codec decoder on the Fold5: its CPU is about 1.7x faster than ggml's decoder with the same audio;
   its GPU is about 5.5x faster again but its audio is wrong (#747). The talker story (#585) should start.
 

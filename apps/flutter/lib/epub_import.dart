@@ -9,7 +9,7 @@ class EpubImportLimits {
     this.inputBytes = 32 * 1024 * 1024,
     this.outputBytes = 16 * 1024 * 1024,
     this.errorBytes = 64 * 1024,
-    this.textCodeUnits = 1000000,
+    this.textCodeUnits = 4000000,
   });
   final int inputBytes;
   final int outputBytes;
@@ -21,14 +21,35 @@ typedef InspectorStarter = Future<Process> Function(String, List<String>);
 
 /// Read EPUBs with the existing ggtts-book parser, preserving chapter order.
 class ImportedBook {
-  const ImportedBook(this.text, this.chapterTitles, this.chapterChunks);
+  const ImportedBook(
+    this.text,
+    this.chapterTitles,
+    this.chapterChunks, {
+    this.chapterOffsets = const [],
+    this.title = '',
+  });
   final String text;
   final List<String> chapterTitles;
   final List<int> chapterChunks;
 
+  /// Display metadata only; the book text and chapter offsets remain unchanged.
+  final String title;
+
+  /// UTF-16 offsets in [text], in the same order as [chapterTitles].
+  final List<int> chapterOffsets;
+
+  String fromChapter(int index) => text.substring(chapterOffsets[index]);
+
+  String chapterText(int index) => text.substring(
+    chapterOffsets[index],
+    index + 1 < chapterOffsets.length
+        ? chapterOffsets[index + 1] - 1
+        : text.length,
+  );
+
   static ImportedBook fromJson(
     String source, {
-    int maxTextCodeUnits = 1000000,
+    int maxTextCodeUnits = 4000000,
   }) {
     final doc = jsonDecode(source);
     if (doc is! Map ||
@@ -37,8 +58,9 @@ class ImportedBook {
       throw const FormatException('Invalid EPUB inspection result');
     }
     final texts = <String>[], names = <String>[];
-    final counts = <int>[];
+    final counts = <int>[], offsets = <int>[];
     var textUnits = 0;
+    var joinedUnits = 0;
     for (final chapter in doc['chapters'] as List) {
       if (chapter is! Map ||
           chapter['skippable'] is! bool ||
@@ -76,19 +98,72 @@ class ImportedBook {
         }
       }
       if (blocks.isEmpty) continue;
+      final title = chapter['title'];
+      final trimmedTitle = title is String ? title.trim() : '';
       names.add(
-        chapter['title'] is String
-            ? chapter['title'] as String
-            : 'Chapter ${names.length + 1}',
+        trimmedTitle.isEmpty ? 'Chapter ${names.length + 1}' : trimmedTitle,
       );
       counts.add((chapter['chunks'] as List).length);
+      offsets.add(joinedUnits);
+      joinedUnits += blocks.fold<int>(0, (sum, text) => sum + text.length + 1);
       texts.addAll(blocks);
     }
     if (texts.isEmpty) {
       throw const FormatException('The EPUB has no readable chapters');
     }
-    return ImportedBook(texts.join('\n'), names, counts);
+    final rawTitle = doc['title'];
+    final title = rawTitle is String
+        ? String.fromCharCodes(
+            rawTitle.trim().replaceAll(RegExp(r'\s+'), ' ').runes.take(200),
+          )
+        : '';
+    return ImportedBook(
+      texts.join('\n'),
+      names,
+      counts,
+      chapterOffsets: offsets,
+      title: title,
+    );
   }
+}
+
+/// Character counts and readability for each remaining-book suffix.
+///
+/// Building this index scans each chapter once; looking up another chapter is
+/// constant-time, including when playback advances through a long book.
+class ChapterTextMetrics {
+  ChapterTextMetrics(ImportedBook book)
+    : characters = List<int>.filled(book.chapterOffsets.length, 0),
+      readable = List<bool>.filled(book.chapterOffsets.length, false) {
+    var remaining = 0;
+    var hasText = false;
+    for (var i = book.chapterOffsets.length - 1; i >= 0; i--) {
+      final start = book.chapterOffsets[i];
+      final end = i + 1 < book.chapterOffsets.length
+          ? book.chapterOffsets[i + 1]
+          : book.text.length;
+      final section = book.text.substring(start, end);
+      remaining += section.runes.length;
+      // Preserve String.runes semantics even for a caller-provided offset
+      // between the two UTF-16 code units of a supplementary character.
+      if (end < book.text.length && end > start) {
+        final before = book.text.codeUnitAt(end - 1);
+        final after = book.text.codeUnitAt(end);
+        if (before >= 0xd800 &&
+            before <= 0xdbff &&
+            after >= 0xdc00 &&
+            after <= 0xdfff) {
+          remaining--;
+        }
+      }
+      hasText = hasText || section.trim().isNotEmpty;
+      characters[i] = remaining;
+      readable[i] = hasText;
+    }
+  }
+
+  final List<int> characters;
+  final List<bool> readable;
 }
 
 Future<ImportedBook> inspectEpub(

@@ -18,7 +18,8 @@ Three checks, each printed as one JSON object per input, exit 1 if any fails:
 * `pad`: the same chunk through the largest graph instead of the smallest agrees within --max-pad (right-padding is
   exact, so only floating-point reduction order differs).
 * `plant`: the chunk decoded as two halves, the second with no left context, must FAIL the `ggml` thresholds, or
-  they are too loose to see a seam. Needs at least 8 frames.
+  they are too loose to see a seam. Needs at least 8 frames. The seam is caught by the correlation threshold, not
+  by the RMS threshold alone.
 """
 import argparse
 import json

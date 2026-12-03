@@ -40,6 +40,79 @@ pub struct Config {
     pub rope_theta: f32,
 }
 
+impl Config {
+    /// The codec's configuration from its GGUF's metadata, without reading the weights: what [`Decoder`] loads with,
+    /// and what a decoder on another runtime (the LiteRT decoder) reports beside the same codec file.
+    pub fn of_file(path: &Path) -> Result<Self, EngineError> {
+        Self::read(&Gguf::open(path)?)
+    }
+
+    fn read(gguf: &Gguf) -> Result<Self, EngineError> {
+        Self::from_lookup(|key, default| gguf.u32_or(key, default))
+    }
+
+    /// The configuration with every value the GGUF may override at its default: the 12 Hz codec's.
+    pub fn of_defaults() -> Self {
+        Self::from_lookup(|_, default| default).expect("the defaults have 16 codebooks")
+    }
+
+    fn from_lookup(u32_or: impl Fn(&str, i32) -> i32) -> Result<Self, EngineError> {
+        let gguf = Lookup(u32_or);
+        let config = Config {
+            sample_rate: gguf.u32_or(
+                "qwen3-tts-tokenizer.sample_rate",
+                gguf.u32_or(
+                    "qwen3-tts-tokenizer.output_sample_rate",
+                    gguf.u32_or("qwen3-tts.tokenizer.sample_rate", 24000),
+                ),
+            ),
+            n_codebooks: gguf.u32_or(
+                "qwen3-tts-tokenizer.num_codebooks",
+                gguf.u32_or(
+                    "qwen3-tts-tokenizer.decoder.num_quantizers",
+                    gguf.u32_or("qwen3-tts.tokenizer.num_codebooks", 16),
+                ),
+            ),
+            codebook_size: gguf.u32_or(
+                "qwen3-tts-tokenizer.codebook_size",
+                gguf.u32_or(
+                    "qwen3-tts-tokenizer.decoder.codebook_size",
+                    gguf.u32_or("qwen3-tts.tokenizer.codebook_size", 2048),
+                ),
+            ),
+            codebook_dim: 256,
+            latent_dim: 1024,
+            hidden_dim: 512,
+            n_pre_tfm_layers: 8,
+            n_heads: 16,
+            sliding_window: gguf.u32_or(
+                "qwen3-tts-tokenizer.decoder.sliding_window",
+                gguf.u32_or("qwen3-tts.tokenizer.decoder.sliding_window", 72),
+            ),
+            decoder_dim: 1536,
+            upsample_rates: [8, 5, 4, 3],
+            rms_norm_eps: 1e-5,
+            rope_theta: 10000.0,
+        };
+        if config.n_codebooks != 16 {
+            return Err(err(format!(
+                "codec has {} codebooks; this decoder needs 16",
+                config.n_codebooks
+            )));
+        }
+        Ok(config)
+    }
+}
+
+/// A metadata lookup shaped like [`Gguf::u32_or`], so [`Config::from_lookup`] reads the same keys either way.
+struct Lookup<F>(F);
+
+impl<F: Fn(&str, i32) -> i32> Lookup<F> {
+    fn u32_or(&self, key: &str, default: i32) -> i32 {
+        (self.0)(key, default)
+    }
+}
+
 #[cfg(feature = "plant")]
 pub use planted::Plant;
 #[cfg(not(feature = "plant"))]
@@ -289,48 +362,7 @@ impl Decoder {
 
     fn load_with(path: &Path, threads: i32, device: Device, plant: Plant) -> Result<Self, EngineError> {
         let gguf = Gguf::open(path)?;
-        let config = Config {
-            sample_rate: gguf.u32_or(
-                "qwen3-tts-tokenizer.sample_rate",
-                gguf.u32_or(
-                    "qwen3-tts-tokenizer.output_sample_rate",
-                    gguf.u32_or("qwen3-tts.tokenizer.sample_rate", 24000),
-                ),
-            ),
-            n_codebooks: gguf.u32_or(
-                "qwen3-tts-tokenizer.num_codebooks",
-                gguf.u32_or(
-                    "qwen3-tts-tokenizer.decoder.num_quantizers",
-                    gguf.u32_or("qwen3-tts.tokenizer.num_codebooks", 16),
-                ),
-            ),
-            codebook_size: gguf.u32_or(
-                "qwen3-tts-tokenizer.codebook_size",
-                gguf.u32_or(
-                    "qwen3-tts-tokenizer.decoder.codebook_size",
-                    gguf.u32_or("qwen3-tts.tokenizer.codebook_size", 2048),
-                ),
-            ),
-            codebook_dim: 256,
-            latent_dim: 1024,
-            hidden_dim: 512,
-            n_pre_tfm_layers: 8,
-            n_heads: 16,
-            sliding_window: gguf.u32_or(
-                "qwen3-tts-tokenizer.decoder.sliding_window",
-                gguf.u32_or("qwen3-tts.tokenizer.decoder.sliding_window", 72),
-            ),
-            decoder_dim: 1536,
-            upsample_rates: [8, 5, 4, 3],
-            rms_norm_eps: 1e-5,
-            rope_theta: 10000.0,
-        };
-        if config.n_codebooks != 16 {
-            return Err(err(format!(
-                "codec has {} codebooks; this decoder needs 16",
-                config.n_codebooks
-            )));
-        }
+        let config = Config::read(&gguf)?;
 
         // The tensor context: every tok_dec.* tensor, plus room for the derived snake and permuted tensors.
         let names: Vec<String> = (0..gguf.n_tensors())

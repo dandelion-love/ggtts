@@ -43,6 +43,9 @@ pub struct Capabilities {
     pub schedulers: Vec<&'static str>,
     /// The `render.stream_unit` values it runs ([`crate::variants::stream_units_for`]): every engine runs `chunk`.
     pub stream_units: Vec<&'static str>,
+    /// The `load.codec_runtime` values it runs ([`crate::options::CODEC_RUNTIMES`]): every engine's own decoder,
+    /// `ggml`, and on Qwen3-TTS `litert-cpu` where LiteRT is built ([`compiled_codec_runtimes`](Self::compiled_codec_runtimes)).
+    pub codec_runtimes: Vec<&'static str>,
 }
 
 impl Capabilities {
@@ -51,6 +54,15 @@ impl Capabilities {
     pub fn compiled_devices(mut self, cuda_compiled: bool) -> Self {
         if !cuda_compiled {
             self.devices.retain(|device| *device != "cuda");
+        }
+        self
+    }
+
+    /// Restrict a loaded engine to the codec runtimes compiled into its binary: `litert-cpu` only where LiteRT is
+    /// built. Not a probe that LiteRT's library is present: a build with it still refuses at load where it is not.
+    pub fn compiled_codec_runtimes(mut self, litert_compiled: bool) -> Self {
+        if !litert_compiled {
+            self.codec_runtimes.retain(|r| *r == "ggml");
         }
         self
     }
@@ -70,6 +82,7 @@ impl Capabilities {
             sampler: false,
             schedulers: crate::variants::schedulers_for(family),
             stream_units: crate::variants::stream_units_for(family),
+            codec_runtimes: vec!["ggml"],
         }
     }
 
@@ -89,6 +102,7 @@ impl Capabilities {
                 hooks: both,
                 step_events: true,
                 sampler: true,
+                codec_runtimes: vec!["ggml", "litert-cpu"],
                 ..Self::none(name)
             }),
             "kitten-tts-2" => Some(Self {
@@ -244,6 +258,7 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         sampler,
         schedulers,
         stream_units,
+        codec_runtimes,
     } = engine.capabilities();
     serde_json::json!({
         "format": STATEMENT_FORMAT,
@@ -261,6 +276,7 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         "sampler": sampler,
         "schedulers": schedulers,
         "stream_units": stream_units,
+        "codec_runtimes": codec_runtimes,
     })
 }
 

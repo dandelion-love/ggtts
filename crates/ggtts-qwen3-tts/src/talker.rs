@@ -589,6 +589,8 @@ pub struct TalkerModel {
     cp_replay: Option<CpReplay>,
     /// Why the predictor is not replayed, once that was decided (`GGTTS_CP_REPLAY=0`, or an unsupported node).
     cp_replay_off: Option<String>,
+    /// CPU threads for the default predictor's computes (#585); none uses the load's.
+    cp_threads: Option<i32>,
     /// The talker step graph for the current padded KV length and cache, replayed while both hold (#635).
     talker_replay: Option<TalkerReplay>,
     /// Why the talker step is not replayed (`GGTTS_TALKER_REPLAY=0`, or an unsupported node).
@@ -1005,6 +1007,7 @@ impl Talker {
             cp_output_norm,
             cp_replay: None,
             cp_replay_off: None,
+            cp_threads: None,
             talker_replay: None,
             talker_replay_off: None,
             cpu: Cpu::on(device, threads, MAX_NODES)?,
@@ -2357,8 +2360,34 @@ impl TalkerModel {
         cur
     }
 
-    /// `predict_codes_autoregressive`: codebooks 1 to 15 for one frame, drawing from the shared stream.
+    /// CPU threads for the default code predictor's computes (#585): none runs it on the load's threads. The
+    /// predictor's step is about 190 small nodes, and on a phone one thread can beat four. Every other compute (the
+    /// talker step, the speculative verify) sets the load's threads again before it runs.
+    pub fn set_cp_threads(&mut self, threads: Option<i32>) {
+        self.cp_threads = threads.filter(|n| *n > 0);
+    }
+
+    /// `predict_codes_autoregressive`: codebooks 1 to 15 for one frame, drawing from the shared stream, on
+    /// [`set_cp_threads`](Self::set_cp_threads)'s threads when given.
     fn predict_codes(
+        &mut self,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        let Some(n) = self.cp_threads else {
+            return self.predict_codes_on_threads(hidden, cb0, sampling, rng, cancel);
+        };
+        let load = self.cpu.threads;
+        self.cpu.threads = n.min(load);
+        let r = self.predict_codes_on_threads(hidden, cb0, sampling, rng, cancel);
+        self.cpu.threads = load;
+        r
+    }
+
+    fn predict_codes_on_threads(
         &mut self,
         hidden: &[f32],
         cb0: i32,
@@ -2487,6 +2516,13 @@ impl TalkerModel {
             return Ok(None);
         }
         Ok(Some(out))
+    }
+
+    /// The CPU scheduler this model's graphs run through, for a profiler that observes its nodes
+    /// (`examples/cp_profile.rs`). A replayed graph runs on the backend directly and is never seen by it.
+    #[doc(hidden)]
+    pub fn cpu_sched(&self) -> g::ggml_backend_sched_t {
+        self.cpu.sched
     }
 
     /// The code predictor's prefill for the speculative predictor (#594): the graph

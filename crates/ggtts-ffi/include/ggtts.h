@@ -17,9 +17,10 @@
  *   6  one-shot cancellation tokens and ggtts_render_opts_cancellable
  *   7  ggtts_load_opts_with_progress
  *   8  ggtts_load_opts_cancellable
- *   9  ggtts_render_opts_boundaries_cancellable
- *  10  optional-use bounded adaptive software controller
- *  11  first-PCM generation-clock recording */
+ *   9  ggtts_render_document_evidence_cancellable
+ *  10  ggtts_model_catalog
+ *  11  ggtts_prefetch_steer
+ *  12  combined evidence, boundary streaming, catalog, steering and adaptive clock APIs */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -30,7 +31,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 11
+#define GGTTS_ABI_VERSION 12
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -98,6 +99,11 @@ typedef struct ggtts_settings {
 int32_t ggtts_load_with(const char *engine, const char *model, const char *codec, const char *voice, int32_t threads,
                         const ggtts_settings *settings, uint64_t *handle);
 uint32_t ggtts_abi_version(void);
+/* Static UTF-8 JSON listing verified installable releases; do not free. */
+const char *ggtts_model_catalog(void);
+/* Fetch a steering URL independently of a model. cache_dir may be NULL for
+ * the standard cache; offline must be 0 or 1. Free *path with ggtts_string_free. */
+int32_t ggtts_prefetch_steer(const char *url, const char *cache_dir, int32_t offline, char **path);
 int32_t ggtts_render(uint64_t handle, const char *text, uint64_t seed, float **pcm, size_t *len, uint32_t *rate);
 int32_t ggtts_render_stream(uint64_t handle, const char *text, uint64_t seed, ggtts_piece_fn on_piece, void *user);
 /* Callback pointers are borrowed only during the callback. Text is UTF-8 and is
@@ -123,6 +129,10 @@ int32_t ggtts_render_stream_evidence(uint64_t handle, const char *text, uint64_t
                                     ggtts_evidence_fn callback, void *user);
 int32_t ggtts_render_document_evidence(uint64_t handle, const char *text, const char *options_json,
                                       ggtts_evidence_fn callback, void *user);
+/* Version 9: evidence for kept chunks with cooperative cancellation. Evidence is provisional until success.
+ * Frame streaming is refused because its pieces precede a kept draw; use chunk streaming. */
+int32_t ggtts_render_document_evidence_cancellable(uint64_t handle, const char *text,
+    const char *options_json, uint64_t token, ggtts_evidence_fn callback, void *user);
 /* One-shot cancellation tokens are independent of the engine lock. Freeing
  * the token prevents new lookups; an in-flight render retains its own clone.
  * A stopped render returns GGTTS_ERR_STOPPED. Backends that cannot poll return

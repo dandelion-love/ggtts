@@ -164,9 +164,12 @@ const NONE: &[&str] = &[];
 /// The languages `load.language` takes: the reference CLI's `-l` short names (`src/main.cpp:679-689`).
 pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt"];
 
-/// The Qwen3-TTS sampler settings, frame cap and language, by schema key: what an engine without
+/// The runtimes `load.codec_runtime` names; an engine runs those [`Capabilities::codec_runtimes`] lists.
+pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu"];
+
+/// The Qwen3-TTS sampler settings, frame cap, language and codec runtime, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 12] = [
+pub const SAMPLER: [&str; 15] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -177,8 +180,11 @@ pub const SAMPLER: [&str; 12] = [
     "load.subtalker_speculate",
     "load.subtalker_draft_offsets",
     "load.subtalker_draft_tree",
+    "load.subtalker_threads",
     "load.max_frames",
     "load.language",
+    "load.codec_runtime",
+    "load.codec_litert",
 ];
 
 const fn row(name: &'static str, section: Section, phase: Phase, kind: Kind, default: &'static str) -> Descriptor {
@@ -387,6 +393,23 @@ pub const TABLE: &[Descriptor] = &[
         )
     },
     Descriptor {
+        flags: &["--subtalker-threads"],
+        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is load.threads. Its \
+               step is about 190 small nodes, so on a phone one thread can beat four, where each node's barrier \
+               across cores of different speeds costs more than the work (#585). Applies to the default predictor; \
+               the talker step and the decoder keep load.threads.",
+        ..row(
+            "subtalker_threads",
+            SL,
+            L,
+            Kind::Int {
+                min: 1,
+                max: i32::MAX as i64,
+            },
+            "null",
+        )
+    },
+    Descriptor {
         flags: &["--subtalker-draft-offsets"],
         help: "Qwen3-TTS only: trained offsets for the speculative codebooks' drafter (#685), a safetensors file of \
                draft.{j}.{d}.down and draft.{j}.{d}.up tensors made for this talker. Each draft's hidden row is moved \
@@ -420,6 +443,23 @@ pub const TABLE: &[Descriptor] = &[
         help: "Qwen3-TTS only: the language token the talker is prompted with, as the reference CLI's -l takes it \
                (auto prompts with none); unset is zh.",
         ..row("language", SL, L, Kind::Choice(LANGUAGES), "null")
+    },
+    Descriptor {
+        flags: &["--codec-runtime"],
+        help: "Qwen3-TTS only: the runtime the codec decoder runs on. ggml (unset) is ggtts's own decoder; \
+               litert-cpu is Google's LiteRT on the CPU (#583), from the file load.codec_litert names, in builds \
+               that include LiteRT (capabilities list it). litert-gpu is refused: LiteRT's GPU decode of this codec \
+               is wrong on the phones measured (#747).",
+        ..row("codec_runtime", SL, L, Kind::Choice(CODEC_RUNTIMES), "null")
+    },
+    Descriptor {
+        flags: &["--codec-litert"],
+        help: "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one \
+               .tflite file with a signature t<N> per window of N frames; each chunk is decoded whole by the \
+               smallest window that holds it. Needs load.codec_runtime litert-cpu; load.codec still names the codec \
+               GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under \
+               load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
+        ..row("codec_litert", SL, L, Kind::Path, "null")
     },
     // ── render ──
     Descriptor {
@@ -836,12 +876,21 @@ pub struct Load {
     /// Qwen3-TTS's tree of drafted codebooks per verify pass (#724); a chain when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtalker_draft_tree: Option<PathBuf>,
+    /// Qwen3-TTS's code-predictor CPU threads (#585); `threads` when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtalker_threads: Option<i32>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
     /// Qwen3-TTS's prompt language ([`LANGUAGES`]); `zh` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Qwen3-TTS's codec decoder runtime ([`CODEC_RUNTIMES`]); ggml when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec_runtime: Option<String>,
+    /// Qwen3-TTS's codec decoder as a LiteRT file, for `codec_runtime` litert-cpu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec_litert: Option<PathBuf>,
 }
 
 impl Load {
@@ -874,8 +923,14 @@ impl Load {
                 .as_ref()
                 .map(|p| Value::from(p.display().to_string())),
         );
+        put("subtalker_threads", self.subtalker_threads.map(Value::from));
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));
+        put("codec_runtime", self.codec_runtime.clone().map(Value::from));
+        put(
+            "codec_litert",
+            self.codec_litert.as_ref().map(|p| Value::from(p.display().to_string())),
+        );
         m
     }
 }
@@ -903,8 +958,11 @@ impl Default for Load {
             subtalker_speculate: None,
             subtalker_draft_offsets: None,
             subtalker_draft_tree: None,
+            subtalker_threads: None,
             max_frames: None,
             language: None,
+            codec_runtime: None,
+            codec_litert: None,
         }
     }
 }
@@ -1551,6 +1609,14 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     if o.load.kitten_full_head && !caps.full_head {
         out.push("load.kitten_full_head");
     }
+    if o.load
+        .codec_runtime
+        .as_deref()
+        .is_some_and(|r| !caps.codec_runtimes.contains(&r))
+        && caps.sampler
+    {
+        out.push("load.codec_runtime");
+    }
     if !caps.sampler {
         let given = o.load.sampling();
         out.extend(SAMPLER.iter().filter(|k| given.contains_key(&k["load.".len()..])));
@@ -1608,6 +1674,28 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
             format!("{p} refused: it must be above 0, since the sampler divides by it"),
         ));
     }
+    // LiteRT's GPU decode of this codec is wrong on the phones measured (#747): refused until it is shown right.
+    let runtime = l.codec_runtime.as_deref().unwrap_or("ggml");
+    if runtime == "litert-gpu" {
+        return Some(Refusal::new(
+            "load.codec_runtime",
+            "litert-gpu refused: LiteRT's GPU decode of this codec gives wrong audio on the phones measured (#747); \
+             use litert-cpu",
+        ));
+    }
+    if runtime == "litert-cpu" && l.codec_litert.is_none() {
+        return Some(Refusal::new(
+            "load.codec_runtime",
+            "litert-cpu needs load.codec_litert, the codec decoder exported to LiteRT",
+        ));
+    }
+    if runtime == "ggml" && l.codec_litert.is_some() {
+        return Some(Refusal::new(
+            "load.codec_litert",
+            "refused without load.codec_runtime litert-cpu: the file is what the LiteRT decoder runs, and the codec \
+             decodes on ggml",
+        ));
+    }
     // A draft tree replaces the speculative predictor's chain (#724): without speculation it would do nothing.
     if l.subtalker_draft_tree.is_some() && l.subtalker_speculate.as_deref().unwrap_or("1") == "1" {
         return Some(Refusal::new(
@@ -1656,6 +1744,7 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
         if o.marks.sources.get(key) != Some(&Source::Environment) {
             let value = match key {
                 "load.device" => options.load.device.as_deref(),
+                "load.codec_runtime" => options.load.codec_runtime.as_deref(),
                 "render.scheduler" => Some(options.render.scheduler.as_str()),
                 "render.stream_unit" => Some(options.render.stream_unit.as_str()),
                 _ => None,

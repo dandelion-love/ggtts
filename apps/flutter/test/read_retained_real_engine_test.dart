@@ -186,6 +186,9 @@ void main() {
         debugPrint(
           'resident-ui-smoke: offline prepare_ms=${prepareClock.elapsedMilliseconds}',
         );
+        await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+        await tester.tap(find.byKey(const Key('advanced_controls')));
+        await tester.pumpAndSettle();
         for (var i = 0; i < 2; i++) {
           await waitSpeakEnabled();
           final selector = find.byKey(const Key('stream_unit'));
@@ -199,7 +202,7 @@ void main() {
           await waitSpeakEnabled();
           final readClock = Stopwatch()..start();
           await tap('Speak');
-          await waitText('Audio submitted. Save the read or discard it.');
+          await waitText('Ready to save');
           debugPrint(
             'resident-ui-smoke: read=${i + 1} elapsed_ms=${readClock.elapsedMilliseconds} includes silent fake playback drain',
           );

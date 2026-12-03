@@ -5,7 +5,10 @@
 #   apps/flutter/tool/build_native.sh android   # -> apps/flutter/android/app/src/main/jniLibs/{arm64-v8a,x86_64}/
 #
 # android needs the NDK (ANDROID_NDK_HOME, 27.2.12479018 as scripts/android_build.sh) and cargo-ndk. The JNI entry
-# points are not built: the Flutter app calls the C ABI through dart:ffi, never through Kotlin.
+# points are not built: the Flutter app calls the C ABI through dart:ffi, never through Kotlin. android also builds
+# `litert` (the codec decoder on LiteRT, load.codec_runtime litert-cpu) and ships LiteRT's runtime libLiteRt.so beside
+# the library, pinned by scripts/litert_runtime.sh, with its licence notices as Java resources under the APK's
+# META-INF/ggtts/licenses/ (android/app/src/main/resources/, generated, like jniLibs/).
 set -euo pipefail
 
 app=$(cd "$(dirname "$0")/.." && pwd)
@@ -37,7 +40,9 @@ android() {
     export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
     local tdir="$root/target/flutter-android"
     (cd "$root" && cargo ndk -t arm64-v8a -t x86_64 --platform "$api" build --release --locked -p ggtts-ffi -p ggtts-ggml-sys \
-        --features "$features,ggtts-ggml-sys/bindgen" --target-dir "$tdir")
+        --features "$features,ggtts-ffi/litert,ggtts-ggml-sys/bindgen" --target-dir "$tdir")
+    local litert
+    litert=$(bash "$root/scripts/litert_runtime.sh" dir)
     local abi target out
     for abi in arm64-v8a x86_64; do
         case "$abi" in
@@ -52,8 +57,13 @@ android() {
         if [ -d "$tdir/$target/release/ggml" ]; then cp "$tdir/$target/release/ggml"/libggml*.so "$out/"; fi
         cp "$tdir/$target/release/libggtts_ffi.so" "$out/"
         cp "$sysroot/usr/lib/$target/libc++_shared.so" "$out/"
+        cp "$litert/$abi/libLiteRt.so" "$out/"
         say "android: $out"
     done
+    local notices="$app/android/app/src/main/resources/META-INF/ggtts/licenses"
+    mkdir -p "$notices"
+    cp "$litert/LICENSE" "$notices/LiteRT-LICENSE.txt"
+    cp "$litert/THIRD_PARTY_NOTICE.txt" "$notices/LiteRT-THIRD_PARTY_NOTICE.txt"
 }
 
 case "${1:-}" in

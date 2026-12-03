@@ -203,6 +203,8 @@ the calling thread is `ggtts_last_error()`.
 | `ggtts_load_with(engine, model, codec, voice, threads, &settings, &handle)` | Load an engine and write its handle. Use this one. |
 | `ggtts_load(engine, model, codec, voice, threads, &handle)` | Version 1: `ggtts_load_with` with no settings. It never uses the default model, so it needs paths. |
 | `ggtts_abi_version()` | The ABI version of the library actually loaded. |
+| `ggtts_model_catalog()` | ABI 10: static UTF-8 JSON describing verified named releases available to this build; do not free it. Newer catalogs also include a `files` array per release with the resolver's pinned role, filename, URL, size, SHA-256 and licence, plus `default_speaker` when applicable. Check for these fields: earlier ABI 10 libraries omit them. Clients must verify downloads before use. No model load or network access is needed. |
+| `ggtts_prefetch_steer(url, cache_dir, offline, &path)` | ABI 11: fetch or find a steering URL in the engine cache without loading a model. `cache_dir` may be NULL for the default cache; `offline` is 0 or 1. On success free `path` with `ggtts_string_free`. Network fetching is synchronous and not cancellable. |
 | `ggtts_render(handle, text, seed, &pcm, &len, &rate)` | Render the whole text. `pcm` gets `len` samples at `rate` Hz. |
 | `ggtts_render_stream(handle, text, seed, on_piece, user)` | Render, handing each piece to `on_piece` as soon as it is ready. |
 | `ggtts_pcm_free(pcm, len)` | Free a buffer `ggtts_render` returned. |
@@ -684,6 +686,12 @@ struct, a struct field or a code is added. A function never changes its signatur
 | 3 | `ggtts_settings.device`, `.cache_dir` and `.allow_download`: the device and the default model |
 | 4 | `ggtts_load_opts` and `ggtts_render_opts`: [options documents](#options-documents). `ggtts_settings` is frozen at version 3. |
 | 5 | `ggtts_options_schema`, `ggtts_capabilities` with `ggtts_string_free`, and `ggtts_last_error_key`: [what the library and an engine take](#what-the-library-and-an-engine-take) |
+| 6 | One-shot cancellation tokens and `ggtts_render_opts_cancellable` |
+| 7 | `ggtts_load_opts_with_progress` |
+| 8 | `ggtts_load_opts_cancellable` |
+| 9 | `ggtts_render_document_evidence_cancellable`: kept-chunk evidence with cooperative cancellation |
+
+The evidence callback's UTF-8 text and sample pointers are borrowed until the callback returns. Its `start` and `speech_end` are sample offsets in the generated stream, not a device playback position. A caller must copy anything it retains. Evidence is provisional until the render succeeds. Evidence streams refuse frame streaming because frames can arrive before a draw is kept.
 
 A program built against the version-3 header checks `ggtts_abi_version() >= 3` before passing the longer struct. A
 version-2 library refuses it with `GGTTS_ERR_ARG`, so the check gives a clearer message, not safety. A version-3
@@ -694,6 +702,5 @@ library loads a version-2 struct exactly as before.
 * Per-render speakers: the speaker is fixed when the engine loads. Load another engine to change it. (An instruction
   can change per render, in a render document.)
 * Write audio files. You get PCM; write it as you like (the example writes WAV).
-* Report download progress. `ggtts-render` and Python do.
 * The JNI entry points the Kotlin binding needs: the archive's library exports the C ABI only. See
   [Kotlin and Android](kotlin-android.md).

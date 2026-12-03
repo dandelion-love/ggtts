@@ -1,5 +1,32 @@
 # Log
 
+## 2026-12-03
+
+- Split a 1.7B q8_0 frame on a Tab S9 and the Fold5 (#585): per second of audio, talker 0.5 s, code predictor 0.8 to
+  1.0 s, decoder 1.0 to 1.2 s. One predictor frame is 61 ms on the S9; building its graphs costs nothing, q4_K saves
+  6 to 16%, and on q8_0 one thread is 25% faster than four on the S9, so the step is bound by thread sync, not weights.
+
+## 2026-12-02
+
+- Found why LiteRT's GPU decoded the codec wrong (#747): it computes the ConvNeXt layer-scale broadcast multiply
+  wrong, and returns NaN from the transformer once the sliding window masks anything (float-minimum masks). Both are
+  rewritten in the export by default. The GPU at fp32 now matches ggml at every window and decodes 2.5 to 2.9x faster
+  than LiteRT's CPU. fp16 still drifts (#759). The bench report refuses a speed whose output fails parity.
+- Exported the 0.6B talker to LiteRT and timed a step on a Tab S9 (#585): none is faster than ggml q8_0's 16.4 ms.
+  Channelwise int8 (24.8 ms) and Google's blockwise int4 (20.1 ms) miss torch parity; fp16 matches it at 56 ms on the
+  CPU and 33.7 ms on the GPU, flat to 8 rows there. Speculation stays closed.
+- Timed the code predictor's k-row verify on LiteRT on the Fold5 (#585): flat from 1 to 8 rows on the CPU, but one row
+  costs twice ggml's, so a 4-row pass is 1.6 of ggml's one-row passes and speculative codebooks still do not pay.
+- Rendered with the LiteRT codec decoder inside ggtts on the Fold5 (#583): the decoder is about 1.5x faster than
+  ggml's with the same codes; XNNPACK's weight cache brings its peak memory from 4.6 GB to 3.80 GB, against ggml's
+  3.28 GB and a 3.0 GB budget.
+- Profiled the code predictor's LiteRT verify (#585) and reran it clean on a Tab S9 and the Fold5: no per-call cost to
+  cut, the drafter's heads do not slow it, and LiteRT's one row is 1.7 to 2.2x ggml's. No K=4, K=8 or tree pass meets
+  the bar against either runtime's one row, so speculative codebooks are at their practical maximum on mobile CPU.
+  An earlier warmed "about 5%" came from rounds another benchmark shared, and is void.
+- Timed the LiteRT codec decoder on the Fold5: its CPU is about 1.7x faster than ggml's decoder with the same audio;
+  its GPU is about 5.5x faster again but its audio is wrong (#747). The talker story (#585) should start.
+
 ## 2026-11-14
 
 - The screen became a reading screen (a voice card and sheet, the text in a card, a docked player), following the

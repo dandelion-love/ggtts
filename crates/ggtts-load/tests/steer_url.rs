@@ -101,11 +101,22 @@ fn real_published_presets_download_and_reopen_offline() {
     let cache = || Ok(Cache::new(root.clone()));
     let fetch = Http::default();
     for (name, hash) in [
-        ("angry", "e3dbf5fb02262d2061e55eefb2ba8c0bc04b24ee3db1a496714cb2c2a370334b"),
-        ("fear", "42f864c52d0fe00573780d22263ab7ca653ba72692349be1575b779bf5762b74"),
-        ("sad", "6dd269f6f60195fe6b93313d2cd49e4d0d35ee8996a84a999e7bfb18fa7bc260"),
+        (
+            "angry",
+            "e3dbf5fb02262d2061e55eefb2ba8c0bc04b24ee3db1a496714cb2c2a370334b",
+        ),
+        (
+            "fear",
+            "42f864c52d0fe00573780d22263ab7ca653ba72692349be1575b779bf5762b74",
+        ),
+        (
+            "sad",
+            "6dd269f6f60195fe6b93313d2cd49e4d0d35ee8996a84a999e7bfb18fa7bc260",
+        ),
     ] {
-        let preset = format!("hf://jmtl/hk-cantonese-cc0-qwen3-tts-emotion-steering@v0.1.1/presets/{name}.safetensors#sha256={hash}");
+        let preset = format!(
+            "hf://jmtl/hk-cantonese-cc0-qwen3-tts-emotion-steering@v0.1.1/presets/{name}.safetensors#sha256={hash}"
+        );
         let mut online = options(&preset, &root, false);
         ggtts_load::resolve_steer_with(&mut online, &cache, &fetch, &mut |_| {}).unwrap();
         online.read_steering().unwrap();

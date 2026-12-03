@@ -3241,7 +3241,7 @@ fn snapshot_diff(snapshot: &str, now: &[Entry]) -> Vec<String> {
             .map(|l| l.split(": ").nth(1).unwrap_or("").split(", ").collect::<Vec<_>>())
             .unwrap_or_default();
         for name in e.names.iter().filter(|n| !before.contains(&n.as_str())) {
-            if !known(TABLE, e.surface, name) {
+            if !known(TABLE, e.surface, name) && !surfaces::operation_parameter(e.surface, &e.item, name) {
                 out.push(format!(
                     "  {name}: no row of the options table spells it, so no front end's cell covers it"
                 ));

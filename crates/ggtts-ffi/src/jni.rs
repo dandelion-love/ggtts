@@ -747,7 +747,7 @@ pub extern "system" fn Java_ggtts_Native_renderStreamEvidence<'l>(
                             .sources
                             .insert("output.stream".into(), ggtts_core::options::Source::Document);
                     }
-                    crate::render_evidence(handle as u64, &text, &doc, on_evidence, user).map(drop)
+                    crate::render_evidence(handle as u64, &text, &doc, on_evidence, user, None).map(drop)
                 })
             };
             match code {

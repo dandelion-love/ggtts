@@ -2,6 +2,9 @@
 
 ## 2026-12-03
 
+- Measured LiteRT's GPU fp16 codec decode against fp32 and ggml on 24 lines (#759): its log-mel distance from fp32
+  is 10.2x the no-op floor's largest (fp32 against ggml), with ASR CER inside the floor's spread, and 20 and 30 dB of
+  planted noise were seen. Measurably different with no functional failure; audibly untested until a blind listen.
 - ggtts decodes on the phone GPU (#758): `load.codec_runtime litert-gpu`, LiteRT at fp32 with the CPU for the 167 ops
   the GPU cannot run. On the Fold5 a render takes 1.77 s per s of audio against ggml's 2.44, with LiteRT CPU's parity.
   A three-window decoder file holds 3.1 GB of GPU memory and slowed generation badly under memory pressure; a

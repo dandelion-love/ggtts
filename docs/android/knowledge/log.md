@@ -7,9 +7,10 @@
 - Rendered with the LiteRT codec decoder inside ggtts on the Fold5 (#583): the decoder is about 1.5x faster than
   ggml's with the same codes; XNNPACK's weight cache brings its peak memory from 4.6 GB to 3.80 GB, against ggml's
   3.28 GB and a 3.0 GB budget.
-- Profiled that pass: no fixed per-call cost (under 0.1 ms), two threads reach the plateau, the weight cache changes
-  nothing. The slower verify after the drafter's heads was the CPU's clock, not the heads: warmed, K=4 is 7.17 ms against
-  a bar of 7.56, about 5% on the verify and heads; K=8 misses. Only a wired engine (#583) can say whether it survives.
+- Profiled the code predictor's LiteRT verify (#585) and reran it clean on a Tab S9 and the Fold5: no per-call cost to
+  cut, the drafter's heads do not slow it, and LiteRT's one row is 1.7 to 2.2x ggml's. No K=4, K=8 or tree pass meets
+  the bar against either runtime's one row, so speculative codebooks are at their practical maximum on mobile CPU.
+  An earlier warmed "about 5%" came from rounds another benchmark shared, and is void.
 - Timed the LiteRT codec decoder on the Fold5: its CPU is about 1.7x faster than ggml's decoder with the same audio;
   its GPU is about 5.5x faster again but its audio is wrong (#747). The talker story (#585) should start.
 

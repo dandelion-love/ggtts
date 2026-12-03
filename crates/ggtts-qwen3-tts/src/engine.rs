@@ -70,7 +70,16 @@ pub struct Voice {
 /// the work. A 1.7B q8_0 render took 2.19 s per second of audio against 2.40 on a Galaxy Tab S9, and the predictor's
 /// frame 57 ms against 67 on a Galaxy Z Fold5, with byte-identical audio. Elsewhere, the load's threads: on a desktop
 /// x86 CPU (i9-12900K) one thread made the predictor 3x slower (127 ms a frame against 41.5).
-pub const DEFAULT_CP_THREADS: Option<i32> = if cfg!(target_os = "android") { Some(1) } else { None };
+pub const DEFAULT_CP_THREADS: Option<i32> = default_cp_threads(cfg!(target_os = "android"));
+
+/// [`DEFAULT_CP_THREADS`] for a target, Android or not, so a host test can check both branches (#782).
+pub const fn default_cp_threads(android: bool) -> Option<i32> {
+    if android {
+        Some(1)
+    } else {
+        None
+    }
+}
 
 impl Default for Voice {
     fn default() -> Self {
@@ -765,6 +774,30 @@ impl FrameStream for CarriedFrames<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #782: Android runs the code predictor on one thread when `load.subtalker_threads` is unset; other targets run it
+    /// on the load's threads (none).
+    #[test]
+    fn the_code_predictor_defaults_to_one_thread_on_android_only() {
+        assert_eq!(default_cp_threads(true), Some(1));
+        assert_eq!(default_cp_threads(false), None);
+        assert_eq!(DEFAULT_CP_THREADS, default_cp_threads(cfg!(target_os = "android")));
+        assert_eq!(Voice::default().cp_threads, DEFAULT_CP_THREADS);
+    }
+
+    /// #782: the build for Android carries the one-thread default (runs in the Android test build only).
+    #[cfg(target_os = "android")]
+    #[test]
+    fn an_android_build_defaults_the_code_predictor_to_one_thread() {
+        assert_eq!(DEFAULT_CP_THREADS, Some(1));
+    }
+
+    /// #782: every other build leaves the code predictor on the load's threads.
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_non_android_build_leaves_the_code_predictor_on_the_load_threads() {
+        assert_eq!(DEFAULT_CP_THREADS, None);
+    }
 
     /// #351 AC4: a greedy sub-talker is refused at load too, with the reason.
     #[test]

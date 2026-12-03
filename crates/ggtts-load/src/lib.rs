@@ -416,6 +416,34 @@ mod tuning_tests {
         assert_eq!((v.speaker.clone(), format!("{:?}", v.device), v.trace.clone()), before);
     }
 
+    /// #782 AC1: with `load.subtalker_threads` unset, the code predictor keeps the engine's default threads.
+    #[test]
+    fn unset_subtalker_threads_keep_the_default() {
+        assert_eq!(voice(&[]).cp_threads, ggtts_qwen3_tts::engine::DEFAULT_CP_THREADS);
+        // The Android default (one thread), checked on any host: an unset setting must not write it back to none.
+        let o = Options::from_args(&[]).unwrap();
+        let mut v = Voice {
+            cp_threads: ggtts_qwen3_tts::engine::default_cp_threads(true),
+            ..Voice::default()
+        };
+        Tuning::of(&o.load).apply(&mut v);
+        assert_eq!(v.cp_threads, Some(1), "unset keeps Android's one-thread default");
+    }
+
+    /// #782 AC2: a given `load.subtalker_threads` replaces the default, on Android too.
+    #[test]
+    fn given_subtalker_threads_override_the_default() {
+        assert_eq!(voice(&["--subtalker-threads", "3"]).cp_threads, Some(3));
+        let args: Vec<String> = ["--subtalker-threads", "3"].iter().map(|s| s.to_string()).collect();
+        let o = Options::from_args(&args).unwrap();
+        let mut v = Voice {
+            cp_threads: ggtts_qwen3_tts::engine::default_cp_threads(true),
+            ..Voice::default()
+        };
+        Tuning::of(&o.load).apply(&mut v);
+        assert_eq!(v.cp_threads, Some(3));
+    }
+
     /// #351 AC1: with none given, the voice is the engine's default, the one every render used before.
     #[test]
     fn no_setting_leaves_the_default_voice() {

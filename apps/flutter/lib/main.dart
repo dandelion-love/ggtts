@@ -1174,6 +1174,12 @@ class _ReadPageState extends State<ReadPage> {
   bool _sharedFolderChosen = false;
   SharedModelUnavailable? _unavailableSharedModel;
   String? _modelLocation;
+  // The last loaded engine's capabilities.codec_runtimes, kept after a failed
+  // load so the settings still offer them; the runtime the loaded model decodes
+  // with; and whether the last preparation was refused for the decoder runtime.
+  List<String> _codecRuntimes = const [];
+  String? _activeCodecRuntime;
+  bool _codecRuntimeRefused = false;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
   ModelTransferCancellation? _modelTransferCancellation;
@@ -1852,6 +1858,8 @@ class _ReadPageState extends State<ReadPage> {
       _missingSharedModel = false;
       _sharedFolderChosen = false;
       _unavailableSharedModel = null;
+      _codecRuntimeRefused = false;
+      _activeCodecRuntime = null;
       _caps = null;
       _schema = null;
       _preparedOffline = null;
@@ -1953,9 +1961,13 @@ class _ReadPageState extends State<ReadPage> {
         _sharedModelLoad = document;
         sharedReady = true;
       }
+      final loaded = document['load'];
+      final runtime = loaded is Map ? loaded['codec_runtime'] : null;
       setState(() {
         _caps = caps;
         _schema = schema;
+        _codecRuntimes = codecRuntimesOf(caps);
+        _activeCodecRuntime = runtime is String ? runtime : 'ggml';
         _preparedOffline =
             ((document['load'] as Map)['offline'] as bool?) ?? false;
         _supportsEvidence = result['stream_evidence'] == true;
@@ -2000,6 +2012,7 @@ class _ReadPageState extends State<ReadPage> {
                 error is _SharedModelMissing && error.hasFolder;
             _errorDetails = _missingCachedModel ? null : error.toString();
             _showErrorDetails = false;
+            _codecRuntimeRefused = isCodecRuntimeRefusal(error);
             _error = _missingCachedModel
                 ? null
                 : error is SharedModelUnavailable
@@ -2011,6 +2024,8 @@ class _ReadPageState extends State<ReadPage> {
                     'load.model' => 'The model could not be opened. Check your model selection and files.',
                     'load.codec' => 'The model’s audio decoder could not be opened. Check your model files.',
                     'load.device' => 'The selected device is unavailable. Choose another device in settings.',
+                    'load.codec_runtime' || 'load.codec_litert' =>
+                      codecRuntimeRefusalMessage(error as GgttsException),
                     _ => 'The model could not be prepared. Check your settings and try again.',
                   };
             _detailsErrorLabel = _error;
@@ -3496,6 +3511,29 @@ class _ReadPageState extends State<ReadPage> {
     return jsonEncode(copy);
   }
 
+  /// The fallback a refused decoder runtime offers: save the settings with the
+  /// default runtime (no LiteRT file, which ggml refuses) and prepare again.
+  Future<void> _useGgmlDecoder() async {
+    setState(() => _busy = true);
+    try {
+      final store = await widget.openSettingsStore();
+      await store.save(withGgmlDecoder(await store.load()));
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Settings could not be saved. Check access to the settings folder and try again.';
+          _errorDetails = error.toString();
+          _detailsErrorLabel = _error;
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    await _prepare(offline: true);
+  }
+
   Future<void> _openSettings() async {
     if (_settingsOpening) return;
     _settingsOpening = true;
@@ -3513,6 +3551,7 @@ class _ReadPageState extends State<ReadPage> {
               devices:
                   (_caps?['devices'] as List?)?.whereType<String>().toList() ??
                   [],
+              codecRuntimes: _codecRuntimes,
             ),
           ),
         ),
@@ -3652,6 +3691,16 @@ class _ReadPageState extends State<ReadPage> {
             overflow: TextOverflow.ellipsis,
           ),
         ),
+        if (_caps != null && _activeCodecRuntime != null)
+          Flexible(
+            child: Text(
+              'Decoder: $_activeCodecRuntime',
+              key: const Key('active_codec_runtime'),
+              overflow: TextOverflow.ellipsis,
+              softWrap: false,
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ),
         if (Platform.isAndroid &&
             _sharedModelLoad != null &&
             _selectedPublishedModel != null)
@@ -4047,6 +4096,12 @@ class _ReadPageState extends State<ReadPage> {
                               ? null
                               : () => _prepare(offline: true),
                           child: const Text('Retry preparation'),
+                        ),
+                      if (_codecRuntimeRefused && _caps == null && !_preparing)
+                        OutlinedButton(
+                          key: const Key('use_ggml_decoder'),
+                          onPressed: _busy ? null : _useGgmlDecoder,
+                          child: const Text('Use the ggml decoder'),
                         ),
                       if (_missingCachedModel)
                         OutlinedButton(
@@ -4472,4 +4527,37 @@ class LicencePage extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// A loaded engine's `capabilities.codec_runtimes`: the decoder runtimes it
+/// runs. An engine that states none runs its own, ggml.
+List<String> codecRuntimesOf(Map<String, Object?> caps) {
+  final listed = caps['codec_runtimes'];
+  if (listed is! List) return const ['ggml'];
+  return listed.whereType<String>().toList();
+}
+
+/// Whether a failed preparation was the engine refusing the decoder runtime
+/// or its LiteRT file, which falling back to ggml would clear.
+bool isCodecRuntimeRefusal(Object error) =>
+    error is GgttsException &&
+    (error.key == 'load.codec_runtime' || error.key == 'load.codec_litert');
+
+/// The engine's refusal as shown: its own message, naming the option.
+String codecRuntimeRefusalMessage(GgttsException error) {
+  final key = error.key ?? 'load.codec_runtime';
+  final message = error.message.contains(key)
+      ? error.message
+      : '$key: ${error.message}';
+  return 'The decoder runtime was refused. $message';
+}
+
+/// The saved settings with the default decoder: no runtime and no LiteRT file.
+Map<String, Object?> withGgmlDecoder(Map<String, Object?> saved) {
+  final doc = Map<String, Object?>.from(saved);
+  final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
+  load.remove('codec_runtime');
+  load.remove('codec_litert');
+  doc['load'] = load;
+  return doc;
 }

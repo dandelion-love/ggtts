@@ -71,7 +71,7 @@ Future<void> validateReadableFiles(
 }) async {
   final load = document['load'];
   if (load is! Map<String, dynamic>) return;
-  for (final key in ['model', 'codec', 'voice']) {
+  for (final key in ['model', 'codec', 'voice', 'codec_litert']) {
     final path = load[key];
     if (path is! String) continue;
     if (allowDocumentUris && path.startsWith('content://')) continue;
@@ -139,6 +139,28 @@ void validateSettings(
           '$key must be a valid accessible file or document.',
         );
       }
+    }
+  }
+  // The decoder runtime is a name; which ones this build runs is the engine's
+  // capabilities.codec_runtimes, so the engine, not this list, refuses the rest.
+  if (load.containsKey('codec_runtime')) {
+    final value = load['codec_runtime'];
+    if (value is! String || value.trim().isEmpty || value.contains('\u0000')) {
+      throw const FormatException('codec_runtime must be a runtime name.');
+    }
+  }
+  // The LiteRT decoder file is opened by path: document links are not bound.
+  if (load.containsKey('codec_litert')) {
+    final value = load['codec_litert'];
+    if (value is! String || value.trim().isEmpty || value.contains('\u0000')) {
+      throw const FormatException(
+        'codec_litert must be a nonempty file path without NUL.',
+      );
+    }
+    if (value.startsWith('content://')) {
+      throw const FormatException(
+        'codec_litert cannot be a document-provider link; use an app-readable file path.',
+      );
     }
   }
   if (load.containsKey('device') &&

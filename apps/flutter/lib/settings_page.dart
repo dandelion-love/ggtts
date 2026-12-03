@@ -14,6 +14,7 @@ class SettingsPage extends StatefulWidget {
     super.key,
     required this.store,
     this.devices = const [],
+    this.codecRuntimes = const [],
     this.pickFile = pickModelFile,
     this.pickedFilesAreOwned,
     this.loadModels = loadPublishedModels,
@@ -21,6 +22,11 @@ class SettingsPage extends StatefulWidget {
   });
   final SettingsStore store;
   final List<String> devices;
+
+  /// The loaded engine's `capabilities.codec_runtimes`: the decoder runtimes
+  /// offered. Empty until a model has been prepared, when only `ggml` and the
+  /// saved choice are offered.
+  final List<String> codecRuntimes;
   final Future<String?> Function(String) pickFile;
   final Future<List<PublishedModel>> Function() loadModels;
   final Future<void> Function(Set<String>) settleDocumentGrants;
@@ -39,7 +45,9 @@ class _SettingsPageState extends State<SettingsPage> {
   final _model = TextEditingController();
   final _codec = TextEditingController();
   final _voice = TextEditingController();
+  final _codecLitert = TextEditingController();
   String? _engine;
+  String? _codecRuntime;
   String? _device;
   String? _error;
   bool _picking = false;
@@ -150,6 +158,9 @@ class _SettingsPageState extends State<SettingsPage> {
         _model.text = load['model'] as String? ?? '';
         _codec.text = load['codec'] as String? ?? '';
         _voice.text = load['voice'] as String? ?? '';
+        final runtime = load['codec_runtime'];
+        _codecRuntime = runtime is String && runtime != 'ggml' ? runtime : null;
+        _codecLitert.text = load['codec_litert'] as String? ?? '';
         final matching = models.where(
           (m) =>
               (_model.text.isEmpty ? m.isDefault : m.id == _model.text) &&
@@ -264,6 +275,35 @@ class _SettingsPageState extends State<SettingsPage> {
     onChanged: (value) => setState(() => _device = value),
   );
 
+  Widget _codecRuntimeField() {
+    final choices = codecRuntimeChoices(widget.codecRuntimes, _codecRuntime);
+    return DropdownButtonFormField<String>(
+      key: const Key('codec_runtime'),
+      initialValue: _codecRuntime,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: 'Decoder runtime',
+        helperText: widget.codecRuntimes.isEmpty
+            ? 'Prepare the model to list the runtimes it supports.'
+            : null,
+      ),
+      items: [
+        for (final runtime in choices)
+          DropdownMenuItem(
+            value: runtime == 'ggml' ? null : runtime,
+            child: Text(
+              runtime == 'ggml'
+                  ? 'ggml (default)'
+                  : widget.codecRuntimes.contains(runtime)
+                  ? runtime
+                  : '$runtime (saved)',
+            ),
+          ),
+      ],
+      onChanged: (value) => setState(() => _codecRuntime = value),
+    );
+  }
+
   Widget _threadsField() => TextField(
     controller: _threads,
     keyboardType: TextInputType.number,
@@ -320,6 +360,18 @@ class _SettingsPageState extends State<SettingsPage> {
         load.remove('device');
       } else {
         load['device'] = _device;
+      }
+      // ggml is the default and takes no LiteRT file: the engine refuses one.
+      if (_codecRuntime == null) {
+        load.remove('codec_runtime');
+        load.remove('codec_litert');
+      } else {
+        load['codec_runtime'] = _codecRuntime;
+        if (_codecLitert.text.trim().isEmpty) {
+          load.remove('codec_litert');
+        } else {
+          load['codec_litert'] = _codecLitert.text.trim();
+        }
       }
       if (_threads.text.trim().isEmpty) {
         load.remove('threads');
@@ -410,6 +462,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _model.dispose();
     _codec.dispose();
     _voice.dispose();
+    _codecLitert.dispose();
     super.dispose();
   }
 
@@ -618,6 +671,16 @@ class _SettingsPageState extends State<SettingsPage> {
                                 children: [_deviceField(), _threadsField()],
                               ),
                       ),
+                      _codecRuntimeField(),
+                      if (_codecRuntime != null)
+                        TextField(
+                          key: const Key('codec_litert_path'),
+                          controller: _codecLitert,
+                          decoration: const InputDecoration(
+                            labelText: 'LiteRT decoder file path',
+                            helperText: 'The codec decoder exported to LiteRT (.tflite), as an app-readable path.',
+                          ),
+                        ),
                       TextField(
                         key: const Key('adaptive_buffer_ms'),
                         controller: _adaptiveWait,
@@ -660,3 +723,13 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
   );
 }
+
+/// The decoder runtimes the settings offer, in order: `ggml` (the default,
+/// every engine's own), then the engine's `capabilities.codec_runtimes`, then a
+/// saved choice the engine did not list, so it stays visible until changed.
+List<String> codecRuntimeChoices(List<String> supported, String? saved) => [
+  'ggml',
+  for (final runtime in supported)
+    if (runtime != 'ggml') runtime,
+  if (saved != null && saved != 'ggml' && !supported.contains(saved)) saved,
+];

@@ -29,7 +29,7 @@ class AdaptiveBufferStatus extends StatelessWidget {
     if (!available) {
       amount = 'unavailable';
     } else {
-      final percent = (pending! / target! * 100).toStringAsFixed(0);
+      final percent = (pending! * 100) ~/ target!;
       if (pending == 0) {
         amount = 'empty';
         color = Colors.red;
@@ -58,7 +58,7 @@ class AdaptiveBufferStatus extends StatelessWidget {
         ? 'paused'
         : '';
     return Tooltip(
-      message: 'Pending software render buffer relative to the adaptive target. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation speed is a conservative recent-window estimate and includes generated gap audio.',
+      message: 'Pending software render buffer relative to the adaptive target, rounded down to a whole percent. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation speed is a conservative recent-window estimate and includes generated gap audio.',
       child: Semantics(
         key: const Key('adaptive_buffer_status'),
         child: Row(

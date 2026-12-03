@@ -58,6 +58,9 @@ void main() {
       );
       expect(tester.widget<Icon>(find.byIcon(Icons.circle)).color, row.$2);
     }
+    await show(tester, pending: 995, target: 1000, rate: 420000);
+    expect(find.textContaining('99% of target'), findsOneWidget);
+    expect(tester.widget<Icon>(find.byIcon(Icons.circle)).color, Colors.amber);
   });
   testWidgets('unknown, stale, paused and terminal are never current green', (
     tester,

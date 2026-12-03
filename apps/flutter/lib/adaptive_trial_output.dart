@@ -147,6 +147,17 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
   }
 }
 
+/// The timestamp precedes the native snapshot, so scheduler delays cannot make
+/// an older observation appear newer. Timeline.now must share a monotonic clock
+/// across these Dart isolates; incompatible timestamps are rejected by the UI.
+({int observedAtUs, T value}) timedAdaptiveMetrics<T>(
+  T Function() read, {
+  int Function()? nowForTesting,
+}) {
+  final observedAtUs = (nowForTesting ?? () => developer.Timeline.now)();
+  return (observedAtUs: observedAtUs, value: read());
+}
+
 /// Polls while consumer and producer may both be blocked. Only software queue
 /// progress is used here; no audible or hardware-boundary claim is made.
 void adaptiveTrialMonitor(
@@ -200,11 +211,12 @@ void adaptiveTrialMonitor(
         if (clock != null) api.clockTick(clock, 0, end: false);
         if (id == null) return;
         if (++ticks % 10 == 0) {
-          final metrics = api.metrics(id!);
+          final sample = timedAdaptiveMetrics(() => api.metrics(id!));
+          final metrics = sample.value;
           status.send({
             'adaptiveReadId': args['readId'],
             'adaptiveMetrics': {
-              'observedAtUs': developer.Timeline.now,
+              'observedAtUs': sample.observedAtUs,
               'rate': metrics.rateMillionths,
               'stale': metrics.rateStale != 0,
               'pending': metrics.pending,

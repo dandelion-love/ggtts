@@ -1,8 +1,19 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/adaptive_buffer_status.dart';
+import 'package:ggtts_app/adaptive_trial_output.dart';
 
 void main() {
+  test('timestamp precedes a delayed metrics snapshot', () {
+    var now = 100;
+    final sample = timedAdaptiveMetrics(() {
+      now = 2100100;
+      return 42;
+    }, nowForTesting: () => now);
+    expect(sample.observedAtUs, 100);
+    expect(sample.value, 42);
+    expect(now - sample.observedAtUs, greaterThan(1000000));
+  });
   Future<void> show(
     WidgetTester tester, {
     int? pending,

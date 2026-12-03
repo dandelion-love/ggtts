@@ -58,7 +58,7 @@ class AdaptiveBufferStatus extends StatelessWidget {
         ? 'paused'
         : 'observed';
     return Tooltip(
-      message: 'Pending software render buffer relative to the adaptive target. Audio already sent to output is not included; this does not guarantee continuous or audible playback.',
+      message: 'Pending software render buffer relative to the adaptive target. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation speed is a conservative recent-window estimate and includes generated gap audio.',
       child: Semantics(
         key: const Key('adaptive_buffer_status'),
         child: Row(

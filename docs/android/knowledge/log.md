@@ -2,6 +2,9 @@
 
 ## 2026-12-03
 
+- Measured LiteRT's GPU fp16 codec decode against fp32 and ggml on 24 lines (#759): its log-mel distance from fp32
+  is 10.2x the no-op floor's largest (fp32 against ggml) and its ASR CER a little worse, while 20 and 30 dB of planted
+  noise were seen. APART by the rule fixed before the run, so fp16 is not offered.
 - Split a 1.7B q8_0 frame on a Tab S9 and the Fold5 (#585): per second of audio, talker 0.5 s, code predictor 0.8 to
   1.0 s, decoder 1.0 to 1.2 s. One predictor frame is 61 ms on the S9; building its graphs costs nothing, q4_K saves
   6 to 16%, and on q8_0 one thread is 25% faster than four on the S9, so the step is bound by thread sync, not weights.

@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
+import 'adaptive_buffer_status.dart';
 import 'adaptive_trial.dart';
 import 'adaptive_trial_logic.dart';
 import 'adaptive_trial_output.dart';
@@ -1159,7 +1160,7 @@ class _ReadPageState extends State<ReadPage> {
   int? _adaptiveTrialId, _adaptiveClockId;
   int? _adaptiveRateMillionths;
   bool _adaptiveRateStale = false;
-  int? _adaptivePending;
+  int? _adaptivePending, _adaptiveTarget, _adaptiveMetricsAtUs;
   String? _adaptiveFailure;
   bool _adaptiveMonitorClosing = false;
   final _text = TextEditingController(text: '今日天氣幾好，我哋出去行下啦。');
@@ -2539,6 +2540,8 @@ class _ReadPageState extends State<ReadPage> {
     _adaptiveRateMillionths = null;
     _adaptiveRateStale = false;
     _adaptivePending = null;
+    _adaptiveTarget = null;
+    _adaptiveMetricsAtUs = null;
     _adaptiveFailure = null;
     _adaptiveMonitorClosing = false;
     final queueReadId = ++_queueReadId;
@@ -2908,10 +2911,22 @@ class _ReadPageState extends State<ReadPage> {
               !_gate.terminal &&
               !_gate.stopRequested) {
             final value = message['adaptiveMetrics'] as Map;
+            final observedAt = value['observedAtUs'];
+            final now = Timeline.now;
+            if (observedAt is! int ||
+                observedAt <= 0 ||
+                observedAt > now ||
+                now - observedAt > 1000000 ||
+                (_adaptiveMetricsAtUs != null &&
+                    observedAt < _adaptiveMetricsAtUs!)) {
+              continue;
+            }
             setState(() {
               _adaptiveRateMillionths = value['rate'] as int?;
               _adaptiveRateStale = value['stale'] == true;
               _adaptivePending = value['pending'] as int?;
+              _adaptiveTarget = value['target'] as int?;
+              _adaptiveMetricsAtUs = observedAt;
             });
             continue;
           }
@@ -3925,6 +3940,25 @@ class _ReadPageState extends State<ReadPage> {
                                   ),
                                 ),
                             ],
+                            if (_adaptiveTrial &&
+                                (_queue.visible ||
+                                    _adaptiveMetricsAtUs != null))
+                              AdaptiveBufferStatus(
+                                pending: _adaptivePending,
+                                target: _adaptiveTarget,
+                                rateMillionths: _adaptiveRateMillionths,
+                                rateStale: _adaptiveRateStale,
+                                fresh:
+                                    _adaptiveMetricsAtUs != null &&
+                                    Timeline.now >= _adaptiveMetricsAtUs! &&
+                                    Timeline.now - _adaptiveMetricsAtUs! <=
+                                        1000000,
+                                paused: _paused,
+                                lastObserved:
+                                    _gate.terminal ||
+                                    _gate.stopRequested ||
+                                    !_busy,
+                              ),
                           ],
                         ),
                       ),

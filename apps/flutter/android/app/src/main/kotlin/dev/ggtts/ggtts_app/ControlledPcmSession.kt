@@ -13,6 +13,9 @@ internal interface ControlledPcmSink {
     fun presentationValid(): Boolean = true
     fun routeRevision(): Long = 0
     fun routeReady(): Boolean = true
+    /** Adaptive head is software progress, not proof of audible continuity. */
+    fun adaptiveHead(): Long = head()
+    fun adaptiveObservation(): LongArray = longArrayOf(routeRevision(), if (presentationValid()) 1 else 0, if (routeReady()) 1 else 0)
     fun recoveryRoute(): Int? = null
     /** Optional timestamp sample; it never changes output state. */
     fun recoveryProbe(): RecoveryProbe? = null
@@ -78,6 +81,18 @@ internal class ControlledPcmSession(private val factory: (Int) -> ControlledPcmS
             Snapshot(submitted, head, paused)
         } catch (e: Throwable) { invalidate(); throw e }
     }
+
+    @Synchronized fun adaptiveSnapshot(session: Long): Snapshot {
+        val target = requireSession(session)
+        return try {
+            val now = target.adaptiveHead()
+            check(now in head..submitted)
+            head = now
+            Snapshot(submitted, head, paused)
+        } catch (e: Throwable) { invalidate(); throw e }
+    }
+
+    @Synchronized fun adaptiveObservation(session: Long): LongArray = requireSession(session).adaptiveObservation()
 
     @Synchronized fun recoveryProbe(session: Long): RecoveryProbe? = requireSession(session).recoveryProbe()
     @Synchronized fun recoveryRoute(session: Long): Int? = requireSession(session).recoveryRoute()

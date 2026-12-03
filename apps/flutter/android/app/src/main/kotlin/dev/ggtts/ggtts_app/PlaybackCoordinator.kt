@@ -76,16 +76,20 @@ internal class PlaybackCoordinator(
         if (session == 0L || session != id || failed) return longArrayOf(-1, 0, 0, 0, 0)
         if (state == 3) return longArrayOf(-2, 0, 0, 0, 0)
         if (state == 0) return longArrayOf(0, 0, 0, 0, 0)
-        if (!valid(session) || !trackingValid) return longArrayOf(-1, 0, 0, 0, 0)
+        if (!valid(session)) return longArrayOf(-1, 0, 0, 0, 0)
         return try {
             val output = checkNotNull(bridge)
-            val before = output.routeRevision(inner)
-            if (before < 0 || before == Long.MAX_VALUE || !output.presentationValid(inner)) return longArrayOf(-1, 0, 0, 0, 0)
-            if (!output.routeReady(inner)) return longArrayOf(0, 0, 0, 0, 0)
-            val observed = output.snapshot(inner)
-            val after = output.routeRevision(inner)
-            if (before != after || !trackingValid || !output.presentationValid(inner) || !output.routeReady(inner)) return longArrayOf(-1, 0, 0, 0, 0)
-            longArrayOf(1, observed.head, observed.submitted, after, state.toLong())
+            val before = output.adaptiveObservation(inner)
+            if (before.size != 3 || before[0] < 0 || before[0] == Long.MAX_VALUE || before[1] != 1L) return longArrayOf(-1, 0, 0, 0, 0)
+            if (before[2] == 0L) return longArrayOf(0, 0, 0, 0, 0)
+            if (before[2] != 1L) return longArrayOf(-1, 0, 0, 0, 0)
+            val observed = output.adaptiveSnapshot(inner)
+            val after = output.adaptiveObservation(inner)
+            if (after.size != 3 || before[0] != after[0] || after[1] != 1L || after[2] != 1L) return longArrayOf(-1, 0, 0, 0, 0)
+            // A session uses a single stable accounting epoch; any observed
+            // null/different route invalidates it permanently. Same-ID callbacks
+            // fence concurrent reads but do not assert physical route history.
+            longArrayOf(1, observed.head, observed.submitted, 0, state.toLong())
         } catch (_: Throwable) { longArrayOf(-1, 0, 0, 0, 0) }
     }
 

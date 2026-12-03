@@ -70,6 +70,16 @@ internal class AndroidPcmSink(
         return track.playbackHeadPosition.toLong() and 0xffffffffL
     }
 
+    override fun adaptiveObservation(): LongArray = routeBaseline.adaptiveObservation()
+
+    override fun adaptiveHead(): Long {
+        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+            val baseline = routeBaseline.routeId()
+            check(baseline != null && track.routedDevice?.id == baseline)
+        }
+        return track.playbackHeadPosition.toLong() and 0xffffffffL
+    }
+
     override fun recoveryRoute(): Int? = if (enableRecovery) track.routedDevice?.id else null
 
     override fun recoveryProbe(): RecoveryProbe? {

@@ -4,6 +4,8 @@
 * [ggml's ARM dot-product and matrix features on a phone](/research/arm-features-on-the-phone.md) - built for armv8.6-a, the released TQ1_0 LM is 1.23x faster with identical audio; needs run-time variants to ship
 * [The Qwen3-TTS codec decoder on LiteRT](/research/litert-codec.md) - Google's recipe exports it; decoded a chunk at a time it matches ggml within 0.0024 RMS, in Google's 25-frame windows it does not; one 231 MB fp16 file serves 64 to 192 frames
 * [The LiteRT codec decoder on a phone](/research/litert-codec-on-the-phone.md) - on a Fold5 LiteRT's CPU decodes about 1.7x faster than ggml's with the same audio; its GPU is about 5.5x faster again but gives wrong audio
+* [The code predictor's k-row verify on LiteRT, on a phone](/research/litert-verify-on-the-phone.md) - LiteRT's CPU verify is flat to 8 rows but its one row is twice ggml's, so speculative codebooks still do not pay; the GPU is slower than both
+* [ggtts renders with the LiteRT codec decoder on a phone](/research/litert-codec-in-ggtts.md) - `load.codec_runtime litert-cpu` on a Fold5: the decoder about 1.5x faster than ggml's with the same codes, RTF 2.3 against 2.9; peak memory 3.80 GB against 3.28 with XNNPACK's weight cache, 4.6 without
 * [Kitten-TTS 2's memory, and the released TQ1_0 model on a phone](/research/kitten-memory-and-tq1.md) - TQ1_0 saves 195 MB and is 24 to 35% slower; the 3.78 GB peak is a load-time spike
 * [On-device parity and resource budget](/research/on-device-parity-and-budget.md) - a Galaxy Z Fold5 against desktop CPU: no exact parity, budget fails on memory, speed and first audio
 * [Threads on the phone](/research/threads-on-the-phone.md) - what more CPU threads buy for each engine

@@ -51,6 +51,15 @@ pub struct Voice {
     /// A tree of drafted codebooks per verify pass (#724, `load.subtalker_draft_tree`), read when `speculate` is above
     /// 1 and refused at load when malformed.
     pub draft_tree: Option<PathBuf>,
+    /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu` is
+    /// [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds with the `litert`
+    /// feature.
+    pub codec_runtime: String,
+    /// The codec decoder exported to LiteRT (`load.codec_litert`), for `codec_runtime` litert-cpu.
+    pub codec_litert: Option<PathBuf>,
+    /// Where LiteRT keeps the decoder's packed weights between loads (`<cache root>/litert`, from `load.cache_dir`);
+    /// none packs them in memory on every load, at about 0.9 GB more peak memory on a phone (#583).
+    pub codec_litert_cache: Option<PathBuf>,
 }
 
 impl Default for Voice {
@@ -65,6 +74,9 @@ impl Default for Voice {
             speculate: 1,
             draft_offsets: None,
             draft_tree: None,
+            codec_runtime: "ggml".into(),
+            codec_litert: None,
+            codec_litert_cache: None,
         }
     }
 }
@@ -181,18 +193,24 @@ impl Qwen3Tts {
             profile: crate::profile_for(talker.model_size()),
             info: EngineInfo {
                 family: "qwen3-tts".into(),
-                backend: if voice.device.is_cuda() {
-                    "ggml-cuda"
-                } else {
-                    "ggml-cpu"
+                backend: match (voice.device.is_cuda(), voice.codec_runtime.as_str()) {
+                    (true, _) => "ggml-cuda",
+                    (false, "litert-cpu") => "ggml-cpu+litert-cpu",
+                    (false, _) => "ggml-cpu",
                 }
                 .into(),
                 // Exact parity is measured on CPU only (the golden fixtures). CUDA stays `unmeasured` until fixtures
-                // recorded with the reference on CUDA pass both identity checks.
-                parity: if voice.device.is_cuda() { "unmeasured" } else { "exact" }.into(),
+                // recorded with the reference on CUDA pass both identity checks. LiteRT's decoder is a different
+                // numeric path (fp16 weights; within 0.0024 RMS of ggml's on the fixtures), so it is never exact.
+                parity: if voice.device.is_cuda() || voice.codec_runtime != "ggml" {
+                    "unmeasured"
+                } else {
+                    "exact"
+                }
+                .into(),
             },
             codec: QwenDecoder {
-                decoder: Box::new(Decoder::load_on(codec, threads, voice.device)?),
+                decoder: codec_decoder(codec, threads, &voice)?,
             },
             generator: QwenGenerator {
                 talker,
@@ -204,12 +222,59 @@ impl Qwen3Tts {
     }
 }
 
+/// The codec decoder `voice.codec_runtime` names (#583): ggml's, or LiteRT's on the CPU over `voice.codec_litert`
+/// with the codec GGUF's configuration. A runtime this build lacks is an error naming the option, never a fallback.
+fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    match voice.codec_runtime.as_str() {
+        "ggml" => Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?)),
+        "litert-cpu" => {
+            if voice.device.is_cuda() {
+                return Err(EngineError(
+                    "load.codec_runtime litert-cpu: the talker runs on cuda; LiteRT's decoder is for --device cpu"
+                        .into(),
+                ));
+            }
+            let Some(tflite) = &voice.codec_litert else {
+                return Err(EngineError(
+                    "load.codec_runtime litert-cpu needs load.codec_litert, the codec decoder exported to LiteRT"
+                        .into(),
+                ));
+            };
+            litert_decoder(codec, tflite, threads, voice.codec_litert_cache.as_deref())
+        }
+        other => Err(EngineError(format!(
+            "load.codec_runtime {other}: not a codec runtime this engine runs (ggml, litert-cpu)"
+        ))),
+    }
+}
+
+#[cfg(all(feature = "litert", unix))]
+fn litert_decoder(
+    codec: &Path,
+    tflite: &Path,
+    threads: i32,
+    cache: Option<&Path>,
+) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    let config = crate::codec::Config::of_file(codec)?;
+    Ok(Box::new(crate::litert::LiteRtDecoder::load(
+        tflite, config, threads, cache,
+    )?))
+}
+
+#[cfg(not(all(feature = "litert", unix)))]
+fn litert_decoder(_: &Path, _: &Path, _: i32, _: Option<&Path>) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    Err(EngineError(
+        "load.codec_runtime litert-cpu: this build of ggtts has no LiteRT (built without the litert feature)".into(),
+    ))
+}
+
 /// What a Qwen3-TTS engine on `talker` supports: everything the family does, except a style instruction on a
 /// checkpoint that takes none, which then says why (its type and hidden size).
 fn capabilities_of(talker: &Talker) -> Capabilities {
     let mut c = Capabilities::of("qwen3-tts")
         .expect("qwen3-tts is an engine")
-        .compiled_devices(cfg!(feature = "cuda"));
+        .compiled_devices(cfg!(feature = "cuda"))
+        .compiled_codec_runtimes(cfg!(all(feature = "litert", unix)));
     if !talker.supports_instruction() {
         c.instruction = false;
         c.no_instruction_why = talker.check_instruction(Some("an instruction")).err().map(|e| e.0);

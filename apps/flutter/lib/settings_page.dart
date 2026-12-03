@@ -338,14 +338,10 @@ class _SettingsPageState extends State<SettingsPage> {
       final previousLoad = Map<String, Object?>.from(
         (doc['load'] as Map?) ?? {},
       );
-      if (mapEquals(previousLoad, load)) {
-        _uncommittedImports.removeAll(
-          [load['model'], load['codec'], load['voice']].whereType<String>(),
-        );
-        if (mounted) Navigator.of(context).pop(false);
-        return;
-      }
       doc['load'] = load;
+      final previousOutput = Map<String, Object?>.from(
+        (doc['output'] as Map?) ?? {},
+      );
       final output = Map<String, Object?>.from((doc['output'] as Map?) ?? {});
       final waitText = _adaptiveWait.text.trim();
       if (waitText.isEmpty) {
@@ -365,6 +361,13 @@ class _SettingsPageState extends State<SettingsPage> {
         doc['output'] = output;
       }
       adaptiveBufferWait(doc);
+      if (mapEquals(previousLoad, load) && mapEquals(previousOutput, output)) {
+        _uncommittedImports.removeAll(
+          [load['model'], load['codec'], load['voice']].whereType<String>(),
+        );
+        if (mounted) Navigator.of(context).pop(false);
+        return;
+      }
 
       final committedPaths = [
         load['model'],
@@ -381,7 +384,11 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (error) {
       if (mounted) {
         setState(
-          () => _error = error is FormatException ? error.message : 'Settings could not be saved. Check access to the settings folder and try again.',
+          () => _error = error is FormatException
+              ? error.message
+              : error is UnsupportedError
+              ? error.message
+              : 'Settings could not be saved. Check access to the settings folder and try again.',
         );
       }
     } finally {

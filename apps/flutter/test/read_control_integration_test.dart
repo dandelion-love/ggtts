@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:developer' show Timeline;
@@ -10,9 +11,20 @@ import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
+import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/android_epub_import.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/queue_monitor.dart';
+
+class MemoryReaderSettings extends SettingsStore {
+  MemoryReaderSettings(this.value) : super(File('unused'));
+  Map<String, Object?> value;
+  @override
+  Future<Map<String, Object?>> load() async => Map.of(value);
+  @override
+  Future<void> save(Map<String, Object?> document) async =>
+      value = Map.of(document);
+}
 
 void main() {
   for (final supported in [true, false]) {
@@ -740,7 +752,10 @@ void main() {
       final choice = find.byKey(const Key('frame_streaming'));
       expect(tester.widget<SwitchListTile>(choice).value, isTrue);
       await harness.speak();
-      expect(find.textContaining('Turn it off to continue'), findsOneWidget);
+      expect(
+        find.textContaining('Choose another mode to continue'),
+        findsOneWidget,
+      );
       await tester.ensureVisible(choice);
       await tester.tap(choice);
       await tester.pump();
@@ -1018,6 +1033,18 @@ class Harness {
     final fakeRender = realPending
         ? makePendingRender(eventPort)
         : makeFakeRender(eventPort);
+    final choiceStore = MemoryReaderSettings(
+      frameCapable
+          ? {
+              'render': {'seed': 42},
+              'output': {'stream': 'levelled', 'stream_level_seconds': 2},
+            }
+          : unsupportedSavedFrame
+          ? {
+              'render': {'stream_unit': 'frame'},
+            }
+          : {},
+    );
     await tester.pumpWidget(
       MaterialApp(
         builder: enlargedText
@@ -1055,16 +1082,8 @@ class Harness {
               'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
             },
           },
-          loadSettings: () async => frameCapable
-              ? {
-                  'render': {'seed': 42},
-                  'output': {'stream': 'levelled', 'stream_level_seconds': 2},
-                }
-              : unsupportedSavedFrame
-              ? {
-                  'render': {'stream_unit': 'frame'},
-                }
-              : {},
+          loadSettings: choiceStore.load,
+          openSettingsStore: () async => choiceStore,
           readDirectory: () async {
             readDirectoryCalls++;
             if (delayInitial && readDirectoryCalls == 1)
@@ -1272,6 +1291,92 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
           });
           parent.send({'audioReady': true, 'rate': 10});
           parent.send({'audioHandedOff': true, 'rate': 10});
+        case 'adaptive-safe-failure':
+          parent.send({'adaptiveSafe': true});
+          parent.send({'error': 'safe pre-allocation refusal'});
+          commands.close();
+        case 'adaptive-death':
+          parent.send(null);
+          commands.close();
+        case 'adaptive-unsafe':
+          parent.send({'adaptiveUnsafe': true});
+          parent.send({'error': 'unsafe adaptive cleanup'});
+          commands.close();
+        case 'adaptive-failure':
+          parent.send({
+            'adaptiveFailure': 'planted adaptive output failure',
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-combined-terminal':
+          parent.send({'adaptiveSafe': true});
+          parent.send({
+            'error': 'planted adaptive output failure; additionally: planted adaptive monitor failure',
+          });
+          Future<void>.delayed(const Duration(milliseconds: 25), () {
+            parent.send({
+              'adaptiveFailure': 'planted adaptive monitor failure',
+              'adaptiveReadId': request['adaptiveReadId'],
+            });
+            commands.close();
+          });
+        case 'adaptive-failure-second':
+          parent.send({
+            'adaptiveFailure': 'planted adaptive monitor failure',
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-safe-done':
+          parent.send({'adaptiveSafe': true});
+          parent.send({
+            'done': true,
+            'token': '0123456789abcdef0123456789abcdef',
+          });
+          commands.close();
+        case 'adaptive-safe-stopped':
+          parent.send({'adaptiveSafe': true});
+          parent.send({'stopped': true});
+          commands.close();
+        case 'adaptive-metrics':
+          parent.send({
+            'adaptiveMetrics': {
+              'rate': 420000,
+              'stale': false,
+              'pending': 23040,
+            },
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-id':
+          parent.send({'adaptiveId': 42});
+        case 'adaptive-detach':
+          final ack = ReceivePort();
+          parent.send({
+            'adaptiveDetach': 42,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'ack': ack.sendPort,
+          });
+          ack.first.then((_) {
+            eventPort.send('adaptive-detached');
+            ack.close();
+          });
+        case 'direct-future':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'monoUs': developer.Timeline.now + 60000000,
+          });
+        case 'direct-old':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': -1,
+            'monoUs': developer.Timeline.now,
+          });
+        case 'direct-handoff':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'monoUs': developer.Timeline.now,
+          });
+        case 'delayed-relay':
+          parent.send({'audioHandedOff': true});
         case 'audio':
           parent.send({'audioReady': true});
         case 'stopped':

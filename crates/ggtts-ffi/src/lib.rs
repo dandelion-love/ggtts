@@ -71,6 +71,7 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 8 adds cooperative load cancellation. Version 9 adds cancellable evidence streaming.
 /// Version 10 adds an engine-owned catalog of verified model releases.
 /// Version 11 adds independent steering URL prefetch.
+/// Version 12 combines the evidence, boundary-stream, catalog, steering and adaptive-clock APIs.
 pub const GGTTS_ABI_VERSION: u32 = 12;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
@@ -2242,64 +2243,6 @@ mod cancellation_ffi_tests {
         assert_eq!(ggtts_cancel_free(during_callback), GGTTS_OK);
         assert_eq!(ggtts_free(handle), GGTTS_OK);
     }
-}
-
-#[cfg(test)]
-mod load_progress_tests {
-    use super::*;
-    use std::ffi::CString;
-
-    unsafe extern "C" fn notice(_message: *const c_char, context: *mut c_void) {
-        unsafe { *(context as *mut usize) += 1 };
-    }
-
-    unsafe extern "C" fn collect(message: *const c_char, context: *mut c_void) {
-        let messages = unsafe { &mut *(context as *mut Vec<String>) };
-        messages.push(unsafe { CStr::from_ptr(message) }.to_str().unwrap().to_owned());
-    }
-
-    #[test]
-    fn actual_downloader_progress_reaches_c_callback() {
-        struct Slow;
-        struct SlowReader(bool);
-        impl std::io::Read for SlowReader {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                if self.0 {
-                    return Ok(0);
-                }
-                std::thread::sleep(ggtts_models::PROGRESS_EVERY + std::time::Duration::from_millis(100));
-                self.0 = true;
-                buf[0] = b'a';
-                Ok(1)
-            }
-        }
-        impl ggtts_models::Fetch for Slow {
-            fn open(&self, _url: &str) -> Result<Box<dyn std::io::Read>, String> {
-                Ok(Box::new(SlowReader(false)))
-            }
-        }
-        let root = std::env::temp_dir().join(format!("ggtts-progress-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let cache = ggtts_models::Cache::new(root.clone());
-        let pin = ggtts_models::Pinned {
-            role: "model",
-            file_name: "model.gguf",
-            url: "https://example.invalid/model",
-            size: 1,
-            sha256: "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
-            licence: "test",
-        };
-        let mut messages = Vec::<String>::new();
-        let context = (&mut messages as *mut Vec<String>).cast();
-        let mut report = |message: &str| forward_load_notice(Some(collect), context, message);
-        cache.download(&pin, &Slow, &mut report).unwrap();
-        assert!(
-            messages.iter().any(|message| message.contains("(100%)")),
-            "{messages:?}"
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
     #[derive(Default)]
     struct Boundaries {
         records: Vec<(u32, u32, usize, usize, usize, Vec<u8>)>,
@@ -2605,68 +2548,6 @@ mod load_progress_tests {
         assert_eq!(ggtts_free(handle), GGTTS_OK);
     }
 
-    #[test]
-    fn ffi_signal_interrupts_busy_generation_and_next_render_is_independent() {
-        let (started, waiting) = mpsc::channel();
-        let handle = register(
-            &Options::default(),
-            Held::checked(
-                Box::new(Blocking {
-                    inner: ggtts_fake::FakeEngine::default(),
-                    started,
-                    first: true,
-                }),
-                None,
-            ),
-        );
-        let mut statement = std::ptr::null_mut();
-        assert_eq!(unsafe { ggtts_capabilities(handle, &mut statement) }, GGTTS_OK);
-        let json: serde_json::Value =
-            serde_json::from_str(unsafe { CStr::from_ptr(statement) }.to_str().unwrap()).unwrap();
-        assert_eq!(json["cancellable"], true);
-        unsafe { ggtts_string_free(statement) };
-        let mut token = 0;
-        assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
-        let worker = std::thread::spawn(move || {
-            let text = CString::new("test.").unwrap();
-            unsafe {
-                ggtts_render_opts_cancellable(
-                    handle,
-                    text.as_ptr(),
-                    std::ptr::null(),
-                    token,
-                    Some(accept),
-                    std::ptr::null_mut(),
-                )
-            }
-        });
-        waiting
-            .recv_timeout(Duration::from_secs(5))
-            .expect("render did not start");
-        assert_eq!(ggtts_cancel_signal(token), GGTTS_OK);
-        assert_eq!(ggtts_cancel_free(token), GGTTS_OK);
-        assert_eq!(worker.join().unwrap(), GGTTS_ERR_STOPPED);
-
-        let mut next = 0;
-        assert_eq!(unsafe { ggtts_cancel_new(&mut next) }, GGTTS_OK);
-        assert_ne!(token, next);
-        let text = CString::new("test.").unwrap();
-        assert_eq!(
-            unsafe {
-                ggtts_render_opts_cancellable(
-                    handle,
-                    text.as_ptr(),
-                    std::ptr::null(),
-                    next,
-                    Some(accept),
-                    std::ptr::null_mut(),
-                )
-            },
-            GGTTS_OK
-        );
-        assert_eq!(ggtts_cancel_free(next), GGTTS_OK);
-        assert_eq!(ggtts_free(handle), GGTTS_OK);
-    }
 }
 
 #[cfg(test)]

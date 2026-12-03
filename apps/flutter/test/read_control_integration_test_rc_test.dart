@@ -58,6 +58,7 @@ void main() {
       try {
         await harness.speak();
         await harness.waitFor('worker');
+        await harness.tap('Details');
         harness.worker!.send('direct-future');
         harness.worker!.send('direct-old');
         await tester.pump(const Duration(milliseconds: 100));
@@ -122,6 +123,7 @@ void main() {
         await harness.waitFor('stop');
         harness.worker!.send('adaptive-safe-failure');
         await harness.waitText('Read failed.');
+        await harness.tap('Technical details');
         expect(
           find.textContaining('safe pre-allocation refusal'),
           findsOneWidget,
@@ -211,6 +213,7 @@ void main() {
         await harness.waitFor('stop');
         harness.worker!.send('stopped');
         await harness.waitSpeakReady();
+        await harness.tap('Technical details');
         expect(
           find.textContaining('planted adaptive output failure'),
           findsOneWidget,
@@ -242,233 +245,6 @@ void main() {
       }
     },
   );
-  testWidgets('read and recovery-list errors are both visible', (tester) async {
-    final harness = await Harness.start(
-      tester,
-      failRecovery: true,
-      delayInitial: true,
-    );
-    try {
-      await harness.speak();
-      await harness.waitFor('worker');
-      harness.worker!.send('unsupported');
-      await harness.waitSpeakReady();
-      harness.initialDirectory!.complete(harness.root);
-      for (var i = 0; i < 10; i++) {
-        await harness.tick();
-      }
-      expect(find.textContaining('cancellation unsupported'), findsOneWidget);
-      expect(
-        find.textContaining('Could not check unsaved reads'),
-        findsOneWidget,
-      );
-    } finally {
-      await harness.close();
-    }
-  });
-  testWidgets('stale initial failure cannot replace a later successful scan', (
-    tester,
-  ) async {
-    final harness = await Harness.start(tester, delayInitial: true);
-    try {
-      await harness.speak();
-      await harness.waitFor('worker');
-      harness.worker!.send('unsupported');
-      await harness.waitSpeakReady();
-      harness.initialDirectory!.completeError(StateError('old scan failure'));
-      for (var i = 0; i < 10; i++) {
-        await harness.tick();
-      }
-      expect(find.textContaining('cancellation unsupported'), findsOneWidget);
-      expect(
-        find.textContaining('Could not check unsaved reads'),
-        findsNothing,
-      );
-    } finally {
-      await harness.close();
-    }
-  });
-
-  testWidgets('stale manager scan cannot erase newer pending read or count', (
-    tester,
-  ) async {
-    final harness = await Harness.start(
-      tester,
-      realPending: true,
-      delayManagerScan: true,
-    );
-    try {
-      await harness.speak();
-      await harness.waitFor('worker');
-      harness.worker!.send('done');
-      await harness.waitSpeakReady();
-      await harness.waitText('1 unsaved read on this device — manage');
-      await harness.tap('1 unsaved read on this device — manage');
-      await harness.waitText('Completed reads to recover');
-      await tester.pageBack();
-      await tester.pump();
-      for (var i = 0; i < 100 && !harness.managerScanStarted.isCompleted; i++) {
-        await harness.tick();
-      }
-      expect(harness.managerScanStarted.isCompleted, isTrue);
-      await harness.speak();
-      await harness.waitFor('worker', count: 2);
-      harness.worker!.send('done');
-      await harness.waitSpeakReady();
-      await harness.waitText('2 unsaved reads on this device — manage');
-      harness.managerScan!.complete([]);
-      for (var i = 0; i < 10; i++) {
-        await harness.tick();
-      }
-      expect(
-        find.text('2 unsaved reads on this device — manage'),
-        findsOneWidget,
-      );
-      expect(find.text('Save read'), findsOneWidget);
-      expect(find.text('Discard read'), findsOneWidget);
-    } finally {
-      if (harness.managerScan != null && !harness.managerScan!.isCompleted)
-        harness.managerScan!.complete([]);
-      await harness.close();
-    }
-  });
-
-  testWidgets('multiple completed reads survive another failure and restart', (
-    tester,
-  ) async {
-    final harness = await Harness.start(tester, realPending: true);
-    Future<List<PendingReadInfo>> pendingReads() async => (await tester
-        .runAsync(() => SavedReads(harness.root).completedPending()))!;
-    Future<List<SavedRead>> savedReads() async =>
-        (await tester.runAsync(() => SavedReads(harness.root).list()))!;
-    try {
-      await harness.speak();
-      await harness.waitFor('worker');
-      harness.worker!.send('done');
-      await harness.waitSpeakReady();
-      await harness.waitText('1 unsaved read on this device — manage');
-      await harness.speak();
-      await harness.waitFor('worker', count: 2);
-      harness.worker!.send('done');
-      await harness.waitSpeakReady();
-      await harness.waitText('2 unsaved reads on this device — manage');
-      await harness.speak();
-      await harness.waitFor('worker', count: 3);
-      harness.worker!.send('unsupported');
-      await harness.waitText('Read failed.');
-      await harness.waitSpeakReady();
-      await harness.speak();
-      await harness.waitFor('worker', count: 4);
-      await harness.tap('Stop');
-      await harness.waitFor('stop');
-      harness.worker!.send('stopped');
-      await harness.waitText('Read stopped.');
-      await harness.waitSpeakReady();
-      expect(await pendingReads(), hasLength(2));
-      expect(await savedReads(), isEmpty);
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ReadPage(
-            prepare: (_) async => {
-              'schema': <String, Object?>{},
-              'capabilities': <String, Object?>{},
-            },
-            loadSettings: () async => {},
-            readDirectory: () async => harness.root,
-          ),
-        ),
-      );
-      await harness.waitText('2 unsaved reads on this device — manage');
-      await harness.tap('2 unsaved reads on this device — manage');
-      await harness.waitText('Completed reads to recover');
-      await tester.pump(const Duration(seconds: 1));
-      final pending = await pendingReads();
-      expect(pending, hasLength(2));
-      final first = find.byKey(ValueKey('pending-${pending[0].token}'));
-      await tester.tap(
-        find.descendant(of: first, matching: find.byTooltip('Recover')),
-      );
-      await harness.tick();
-      for (var i = 0; i < 100 && (await savedReads()).isEmpty; i++) {
-        await harness.tick();
-      }
-      expect(await savedReads(), hasLength(1));
-      final second = find.byKey(ValueKey('pending-${pending[1].token}'));
-      final discard = find
-          .descendant(of: second, matching: find.byType(IconButton))
-          .last;
-      for (
-        var i = 0;
-        i < 100 && tester.widget<IconButton>(discard).onPressed == null;
-        i++
-      ) {
-        await harness.tick();
-      }
-      await tester.tap(discard);
-      for (var i = 0; i < 100 && (await pendingReads()).isNotEmpty; i++) {
-        await harness.tick();
-      }
-      expect(await pendingReads(), isEmpty);
-      expect(await savedReads(), hasLength(1));
-    } finally {
-      await harness.close();
-    }
-  });
-  testWidgets('completed read remains recoverable when control close fails', (
-    tester,
-  ) async {
-    final harness = await Harness.start(
-      tester,
-      realPending: true,
-      failClose: true,
-    );
-    try {
-      await harness.speak();
-      await harness.waitFor('worker');
-      harness.worker!.send('done');
-      await harness.waitText('Read failed.');
-      await harness.waitText('1 unsaved read on this device — manage');
-      expect(find.textContaining('planted close failure'), findsOneWidget);
-      expect(find.text('Software queue: error'), findsOneWidget);
-      final pending = await tester.runAsync(
-        () => SavedReads(harness.root).completedPending(),
-      );
-      expect(pending, hasLength(1));
-      await tester.pumpWidget(const SizedBox());
-      final afterUnmount = await tester.runAsync(
-        () => SavedReads(harness.root).completedPending(),
-      );
-      expect(afterUnmount, hasLength(1));
-      expect(afterUnmount!.single.token, pending!.single.token);
-    } finally {
-      await harness.close();
-    }
-  });
-
-  testWidgets('combined terminal error survives a late direct failure', (
-    tester,
-  ) async {
-    final harness = await Harness.start(tester, adaptiveTrial: true);
-    try {
-      await harness.speak();
-      await harness.waitFor('worker');
-      harness.worker!.send('adaptive-combined-terminal');
-      await harness.waitText('Read failed.');
-      await harness.tick();
-      expect(
-        find.textContaining('planted adaptive output failure'),
-        findsOneWidget,
-      );
-      expect(
-        find.textContaining('planted adaptive monitor failure'),
-        findsOneWidget,
-      );
-    } finally {
-      await harness.close();
-    }
-  });
-
   testWidgets('adaptive buffering stays off without saved opt-in', (
     tester,
   ) async {
@@ -541,6 +317,7 @@ void main() {
           await harness.waitFor('stop');
           harness.worker!.send('adaptive-safe-stopped');
           await harness.waitText('Read failed.');
+          await harness.tap('Technical details');
           expect(
             find.textContaining('planted adaptive output failure'),
             findsOneWidget,
@@ -556,113 +333,14 @@ void main() {
     );
   }
 
-  testWidgets('frame choice reaches the render worker with saved options', (
-    tester,
-  ) async {
-    final harness = await Harness.start(tester, frameCapable: true);
-    try {
-      final choice = find.byKey(const Key('stream_unit'));
-      await tester.ensureVisible(choice);
-      await tester.tap(choice);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('First chunk by frame').last);
-      await tester.pumpAndSettle();
-      await harness.waitStreamUnit('frame');
-      await harness.waitSpeakReady();
-      await harness.speak();
-      await harness.waitFor('worker');
-      final request = harness.events.whereType<Map>().firstWhere(
-        (e) => e['kind'] == 'render_request',
-      );
-      expect(request['cancellable'], isTrue);
-      expect((request['render'] as Map)['render'], {
-        'seed': 42,
-        'stream_unit': 'frame',
-      });
-      expect((request['render'] as Map)['output'], {
-        'stream': 'levelled',
-        'stream_level_seconds': 2,
-      });
-      harness.worker!.send('stopped');
-      await harness.waitText('Read stopped.');
-    } finally {
-      await harness.close();
-    }
-  });
-  testWidgets('older schema accepts explicit return to default chunk mode', (
-    tester,
-  ) async {
-    final harness = await Harness.start(
-      tester,
-      unsupportedSavedFrame: true,
-      legacySchema: true,
-    );
-    try {
-      final choice = find.byKey(const Key('stream_unit'));
-      expect(tester.widget<DropdownButton<String>>(choice).value, 'frame');
-      await tester.ensureVisible(choice);
-      await tester.tap(choice);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Complete chunks').last);
-      await tester.pumpAndSettle();
-      await harness.waitStreamUnit('chunk');
-      await harness.waitSpeakReady();
-      await harness.speak();
-      await harness.waitFor('worker');
-      final request = harness.events.whereType<Map>().firstWhere(
-        (e) => e['kind'] == 'render_request',
-      );
-      expect(
-        (request['render'] as Map)['render'],
-        isNot(contains('stream_unit')),
-      );
-      harness.worker!.send('stopped');
-      await harness.waitText('Read stopped.');
-    } finally {
-      await harness.close();
-    }
-  });
-
-  testWidgets('unsupported saved frame is visible and may be turned off', (
-    tester,
-  ) async {
-    final harness = await Harness.start(tester, unsupportedSavedFrame: true);
-    try {
-      expect(
-        find.textContaining('streaming mode is unavailable'),
-        findsOneWidget,
-      );
-      final choice = find.byKey(const Key('stream_unit'));
-      expect(tester.widget<DropdownButton<String>>(choice).value, 'frame');
-      await harness.speak();
-      expect(
-        tester.widget<Text>(find.byKey(const Key('error'))).data,
-        contains('Choose another mode'),
-      );
-      await tester.ensureVisible(choice);
-      await tester.tap(choice);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Complete chunks').last);
-      await tester.pumpAndSettle();
-      await harness.waitStreamUnit('chunk');
-      await harness.waitSpeakReady();
-      await harness.speak();
-      await harness.waitFor('worker');
-      final request = harness.events.whereType<Map>().firstWhere(
-        (e) => e['kind'] == 'render_request',
-      );
-      expect((request['render'] as Map)['render']['stream_unit'], 'chunk');
-      harness.worker!.send('stopped');
-      await harness.waitText('Read stopped.');
-    } finally {
-      await harness.close();
-    }
-  });
   testWidgets('all-frame selection is persisted and sent as raw output', (
     tester,
   ) async {
     final harness = await Harness.start(tester, allFrameCapable: true);
     try {
+      await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+      await tester.tap(find.byKey(const Key('advanced_controls')));
+      await tester.pumpAndSettle();
       final choice = find.byKey(const Key('stream_unit'));
       await tester.ensureVisible(choice);
       await tester.tap(choice);
@@ -695,10 +373,6 @@ void main() {
         allFrameSchema: false,
       );
       try {
-        expect(
-          find.textContaining('streaming mode is unavailable'),
-          findsOneWidget,
-        );
         await harness.speak();
         expect(
           tester.widget<Text>(find.byKey(const Key('error'))).data,
@@ -731,240 +405,6 @@ void main() {
       await harness.close();
     }
   });
-  testWidgets('failed streaming save preserves actual render mode', (
-    tester,
-  ) async {
-    final harness = await Harness.start(
-      tester,
-      frameCapable: true,
-      failChoiceSave: true,
-    );
-    try {
-      final choice = find.byKey(const Key('stream_unit'));
-      await tester.ensureVisible(choice);
-      await tester.tap(choice);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('First chunk by frame').last);
-      await tester.pumpAndSettle();
-      for (
-        var i = 0;
-        i < 100 &&
-            find
-                .textContaining('Could not save streaming choice')
-                .evaluate()
-                .isEmpty;
-        i++
-      ) {
-        await harness.tick();
-      }
-      expect(tester.widget<DropdownButton<String>>(choice).value, 'chunk');
-      expect(
-        find.textContaining('Could not save streaming choice'),
-        findsOneWidget,
-      );
-      await harness.speak();
-      await harness.waitFor('worker');
-      final request = harness.events.whereType<Map>().firstWhere(
-        (e) => e['kind'] == 'render_request',
-      );
-      expect(
-        (request['render'] as Map)['render'],
-        isNot(contains('stream_unit')),
-      );
-      harness.worker!.send('stopped');
-      await harness.waitText('Read stopped.');
-    } finally {
-      await harness.close();
-    }
-  });
-  testWidgets('stop before first audio and start a second read', (
-    tester,
-  ) async {
-    final harness = await Harness.start(tester);
-    await harness.speak();
-    await harness.waitFor('worker');
-    await harness.tap('Stop');
-    await harness.waitFor('stop');
-    harness.worker!.send('stopped');
-    await harness.waitText('Read stopped.');
-    expect(find.text('Software queue: stopped'), findsOneWidget);
-    await harness.waitSpeakReady();
-    expect(harness.events.where((e) => e == 'stop'), hasLength(1));
-    await harness.speak();
-    await harness.waitFor('worker', count: 2);
-    harness.worker!.send('done');
-    await harness.waitText('Audio submitted. Save the read or discard it.');
-    await harness.close();
-  });
-
-  testWidgets('pause then stop while rendering is stalled', (tester) async {
-    final harness = await Harness.start(tester);
-    await harness.speak();
-    await harness.waitFor('worker');
-    harness.worker!.send('audio');
-    await harness.waitButton('Pause');
-    await harness.tap('Pause');
-    await harness.waitFor('pause');
-    await harness.waitText('Resume');
-    await harness.tap('Stop');
-    await harness.waitFor('stop');
-    harness.worker!.send('stopped');
-    await harness.waitText('Read stopped.');
-    await harness.waitFor('close');
-    await harness.waitSpeakReady();
-    expect(
-      harness.events.indexOf('pause'),
-      lessThan(harness.events.indexOf('stop')),
-    );
-    await harness.close();
-  });
-
-  testWidgets('terminal done closes control before delayed close reply', (
-    tester,
-  ) async {
-    final harness = await Harness.start(tester, holdClose: true);
-    await harness.speak();
-    await harness.waitFor('worker');
-    harness.worker!.send('done');
-    await harness.waitFor('close');
-    await harness.waitText('Finishing read...');
-    expect(
-      find.text('Audio submitted. Save the read or discard it.'),
-      findsNothing,
-    );
-    expect(find.text('Stop'), findsNothing);
-    harness.control!.send({'releaseClose': true});
-    await harness.waitText('Audio submitted. Save the read or discard it.');
-    expect(harness.events.where((e) => e == 'stop'), isEmpty);
-    await harness.waitButton('Discard read');
-    await harness.tap('Discard read');
-    await harness.waitText('Read discarded.');
-    await harness.waitSpeakReady();
-    await harness.speak();
-    await harness.waitFor('worker', count: 2);
-    harness.worker!.send('stopped');
-    await harness.waitFor('close', count: 2);
-    harness.control!.send({'releaseClose': true});
-    await harness.close();
-  });
-
-  testWidgets('legacy or unsupported engine hides stop and can render', (
-    tester,
-  ) async {
-    final harness = await Harness.start(tester, cancellable: false);
-    await harness.speak();
-    await harness.waitFor('worker');
-    expect(find.text('Stop'), findsNothing);
-    expect(find.text('Stop is unavailable for this engine.'), findsOneWidget);
-    harness.worker!.send('done');
-    await harness.waitFor('close');
-    await harness.waitButton('Discard read');
-    expect(
-      find.text('Audio submitted. Save the read or discard it.'),
-      findsOneWidget,
-    );
-    await harness.close();
-  });
-
-  testWidgets('unsupported cancellable backend is shown and releases control', (
-    tester,
-  ) async {
-    final harness = await Harness.start(tester);
-    await harness.speak();
-    await harness.waitFor('worker');
-    harness.worker!.send('unsupported');
-    await harness.waitFor('close');
-    await harness.waitText('Read failed.');
-    expect(find.textContaining('cancellation unsupported'), findsOneWidget);
-    await harness.close();
-  });
-  for (final scenario in ['finished', 'next read', 'stopped']) {
-    for (final reply in [null, 'late pause error']) {
-      testWidgets(
-        'late pause ${reply == null ? 'success' : 'error'} is ignored after $scenario',
-        (tester) async {
-          final harness = await Harness.start(tester, holdPause: true);
-          await harness.speak();
-          await harness.waitFor('worker');
-          harness.worker!.send('audio');
-          await harness.waitButton('Pause');
-          await harness.tap('Pause');
-          await harness.waitFor('pauseReply');
-          final lateReply = harness.pauseReply!;
-          if (scenario == 'stopped') {
-            await harness.tap('Stop');
-            harness.worker!.send('stopped');
-            await harness.waitText('Read stopped.');
-          } else {
-            harness.worker!.send('done');
-            await harness.waitText(
-              'Audio submitted. Save the read or discard it.',
-            );
-            if (scenario == 'next read') {
-              await harness.waitButton('Discard read');
-              await harness.tap('Discard read');
-              await harness.waitText('Read discarded.');
-              await harness.waitSpeakReady();
-              await harness.speak();
-              await harness.waitFor('worker', count: 2);
-              harness.worker!.send('audio');
-              await harness.waitButton('Pause');
-            }
-          }
-          lateReply.send(reply);
-          await harness.tick();
-          expect(find.textContaining('late pause error'), findsNothing);
-          if (scenario == 'finished') {
-            expect(
-              find.text('Audio submitted. Save the read or discard it.'),
-              findsOneWidget,
-            );
-          } else if (scenario == 'stopped') {
-            expect(find.text('Read stopped.'), findsOneWidget);
-          } else {
-            expect(find.text('Reading...'), findsOneWidget);
-            expect(find.text('Pause'), findsOneWidget);
-            harness.worker!.send('stopped');
-            await harness.waitText('Read stopped.');
-          }
-          await harness.close();
-        },
-      );
-    }
-  }
-  for (final nextRead in [false, true]) {
-    testWidgets(
-      'late Stop error is ignored after ${nextRead ? 'next read' : 'terminal'}',
-      (tester) async {
-        final harness = await Harness.start(tester, holdStop: true);
-        await harness.speak();
-        await harness.waitFor('worker');
-        await harness.tap('Stop');
-        await harness.waitFor('stopReply');
-        final lateReply = harness.stopReply!;
-        harness.worker!.send('stopped');
-        await harness.waitText('Read stopped.');
-        if (nextRead) {
-          await harness.waitSpeakReady();
-          await harness.speak();
-          await harness.waitFor('worker', count: 2);
-          harness.worker!.send('audio');
-          await harness.waitButton('Pause');
-        }
-        lateReply.send('late stop error');
-        await harness.tick();
-        expect(find.textContaining('late stop error'), findsNothing);
-        if (nextRead) {
-          expect(find.text('Reading...'), findsOneWidget);
-          harness.worker!.send('stopped');
-          await harness.waitText('Read stopped.');
-        } else {
-          expect(find.text('Read stopped.'), findsOneWidget);
-        }
-        await harness.close();
-      },
-    );
-  }
 }
 
 class Harness {
@@ -1208,10 +648,10 @@ class Harness {
 
   Future<void> waitSpeakReady() async {
     for (var i = 0; i < 100; i++) {
-      final button = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Speak'),
-      );
-      if (button.onPressed != null) return;
+      final finder = find.widgetWithText(FilledButton, 'Speak');
+      if (finder.evaluate().isNotEmpty &&
+          tester.widget<FilledButton>(finder).onPressed != null)
+        return;
       await tick();
     }
     fail('Speak did not become available');

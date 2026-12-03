@@ -362,6 +362,15 @@ class Ggtts {
 
   int abiVersion() => _abiVersion();
 
+  bool get supportsSteerPrefetch {
+    try {
+      _lib.lookup<NativeFunction<_PrefetchSteerC>>('ggtts_prefetch_steer');
+      return true;
+    } on ArgumentError {
+      return false;
+    }
+  }
+
   bool get supportsEvidence {
     try {
       _lib.lookup<NativeFunction<_EvidenceCancelC>>(

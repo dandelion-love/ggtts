@@ -18,7 +18,7 @@ Future<bool> diagnosticSteeringPrefetch() async {
       const digest =
           'e3dbf5fb02262d2061e55eefb2ba8c0bc04b24ee3db1a496714cb2c2a370334b';
       final engine = Ggtts(openGgtts());
-      if (engine.abiVersion() < 11) return false;
+      if (!engine.supportsSteerPrefetch) return false;
       final online = engine.prefetchSteer(uri, cacheDir: cachePath);
       final offline = engine.prefetchSteer(
         uri,

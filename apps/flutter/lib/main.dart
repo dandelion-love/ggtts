@@ -495,7 +495,14 @@ Future<void> renderWithSession(
           onBoundaryEventEntry: request['adaptiveTrial'] == true
               ? (frames, rate) {
                   final clock = request['adaptiveClock'] as int;
-                  if (rate != null && adaptiveProducer == null) {
+                  final first = rate != null && adaptiveProducer == null;
+                  final frozen =
+                      first && adaptiveOutput!.api.hasFirstClockRecord;
+                  if (frozen) {
+                    adaptiveOutput!.api.clockTick(clock, 0, end: true);
+                    adaptiveClockRunning = false;
+                  }
+                  if (first) {
                     final id = adaptiveOutput!.activate(
                       rate,
                       request['adaptiveWaitMs'] as int,
@@ -505,8 +512,12 @@ Future<void> renderWithSession(
                       expectedRate: rate,
                     );
                   }
-                  adaptiveOutput!.api.clockTick(clock, frames, end: true);
-                  adaptiveClockRunning = false;
+                  if (frozen) {
+                    adaptiveOutput!.api.clockRecordFirst(clock, frames);
+                  } else {
+                    adaptiveOutput!.api.clockTick(clock, frames, end: true);
+                    adaptiveClockRunning = false;
+                  }
                 }
               : null,
           onBoundaryEventExit: request['adaptiveTrial'] == true
@@ -1018,7 +1029,7 @@ class SharedModelUnavailable implements Exception {
 
 Future<bool> _prefetchSteering(String url, String? cacheDir) => Isolate.run(() {
   final engine = Ggtts(openGgtts());
-  if (engine.abiVersion() < 11) return false;
+  if (!engine.supportsSteerPrefetch) return false;
   engine.prefetchSteer(url, cacheDir: cacheDir);
   return true;
 });
@@ -3498,6 +3509,7 @@ class _ReadPageState extends State<ReadPage> {
             key: _diagnosticSettingsBoundary,
             child: SettingsPage(
               store: store,
+              loadModels: widget.loadCatalogOverride ?? loadPublishedModels,
               devices:
                   (_caps?['devices'] as List?)?.whereType<String>().toList() ??
                   [],
@@ -3735,7 +3747,10 @@ class _ReadPageState extends State<ReadPage> {
                                             .onSecondaryContainer,
                                       ),
                                 onPressed:
-                                    !_busy && _caps != null && _countedReadable
+                                    !_busy &&
+                                        !_savingStreamChoice &&
+                                        _caps != null &&
+                                        _countedReadable
                                     ? _speak
                                     : null,
                                 icon: const Icon(Icons.play_arrow),
@@ -4393,6 +4408,7 @@ class _ReadPageState extends State<ReadPage> {
                           value: _frameSelected,
                           onChanged:
                               !_busy &&
+                                  !_savingStreamChoice &&
                                   _caps != null &&
                                   (supportsFrameStreaming(_schema, _caps) ||
                                       _frameSelected)

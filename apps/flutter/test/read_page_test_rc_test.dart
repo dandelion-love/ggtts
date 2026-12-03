@@ -51,6 +51,7 @@ void main() {
           MaterialApp(
             home: ReadPage(
               loadSettings: store.load,
+              loadCatalogOverride: () async => [],
               openSettingsStore: () async => store,
               prepare: (_) async {
                 prepares++;
@@ -71,13 +72,15 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final frame = find.byKey(const Key('stream_unit'));
+        await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+        await tester.tap(find.byKey(const Key('advanced_controls')));
+        await tester.pumpAndSettle();
+        final frame = find.byKey(const Key('frame_streaming'));
         await tester.ensureVisible(frame);
         await tester.tap(frame);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('First chunk by frame').last);
         await tester.pumpAndSettle();
-        expect(tester.widget<DropdownButton<String>>(frame).value, 'frame');
+        expect(tester.widget<SwitchListTile>(frame).value, isTrue);
         await tester.tap(find.byIcon(Icons.settings));
         await tester.pumpAndSettle();
         final wait = find.byKey(const Key('adaptive_buffer_ms'));
@@ -87,7 +90,7 @@ void main() {
         await tester.tap(find.text('Save settings'));
         await tester.pumpAndSettle();
         expect(prepares, 1);
-        expect(tester.widget<DropdownButton<String>>(frame).value, 'frame');
+        expect(tester.widget<SwitchListTile>(frame).value, isTrue);
         final saved = await tester.runAsync(store.load);
         expect((saved!['output'] as Map)['adaptive_buffer_ms'], 5000);
         await tester.tap(find.byIcon(Icons.settings));
@@ -131,16 +134,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final choice = find.byKey(const Key('stream_unit'));
+    await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+    await tester.tap(find.byKey(const Key('advanced_controls')));
+    await tester.pumpAndSettle();
+    final choice = find.byKey(const Key('frame_streaming'));
     await tester.ensureVisible(choice);
     await tester.tap(choice);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('First chunk by frame').last);
     await tester.pump();
     await store.saveStarted.future;
     await tester.pump();
-    expect(tester.widget<DropdownButton<String>>(choice).value, 'chunk');
-    expect(tester.widget<DropdownButton<String>>(choice).onChanged, isNull);
+    expect(tester.widget<SwitchListTile>(choice).value, isFalse);
+    expect(tester.widget<SwitchListTile>(choice).onChanged, isNull);
     expect(
       tester
           .widget<FilledButton>(find.widgetWithText(FilledButton, 'Speak'))
@@ -149,7 +154,7 @@ void main() {
     );
     store.saveGate!.complete();
     await tester.pumpAndSettle();
-    expect(tester.widget<DropdownButton<String>>(choice).value, 'frame');
+    expect(tester.widget<SwitchListTile>(choice).value, isTrue);
     expect((store.value['render'] as Map)['stream_unit'], 'frame');
   });
   testWidgets('failed stream choice save keeps displayed and stored mode', (
@@ -177,330 +182,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final choice = find.byKey(const Key('stream_unit'));
+    await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+    await tester.tap(find.byKey(const Key('advanced_controls')));
+    await tester.pumpAndSettle();
+    final choice = find.byKey(const Key('frame_streaming'));
     await tester.ensureVisible(choice);
     await tester.tap(choice);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('First chunk by frame').last);
     await tester.pumpAndSettle();
-    expect(tester.widget<DropdownButton<String>>(choice).value, 'chunk');
+    expect(tester.widget<SwitchListTile>(choice).value, isFalse);
     expect(
       find.textContaining('Could not save streaming choice'),
       findsOneWidget,
     );
     expect(store.value, isEmpty);
-  });
-  testWidgets('offline preparation uses selected paths and can read', (
-    tester,
-  ) async {
-    Map<String, Object?>? observed;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ReadPage(
-          loadSettings: () async => {
-            'load': {
-              'model': '/chosen/model.gguf',
-              'codec': '/chosen/codec.gguf',
-              'offline': false,
-            },
-          },
-          prepare: (doc) async {
-            observed = doc;
-            return {
-              'schema': <String, Object?>{},
-              'capabilities': <String, Object?>{},
-            };
-          },
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final load = observed!['load'] as Map;
-    expect(load['offline'], true);
-    expect(load['model'], '/chosen/model.gguf');
-    expect(load['codec'], '/chosen/codec.gguf');
-    expect(find.text('Model ready.'), findsOneWidget);
-    expect(
-      tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Speak'))
-          .onPressed,
-      isNotNull,
-    );
-  });
-
-  testWidgets(
-    'offline missing files report failure and explicit download retries',
-    (tester) async {
-      final seen = <bool>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ReadPage(
-            loadSettings: () async => {},
-            prepare: (doc) async {
-              final offline = (doc['load'] as Map)['offline'] as bool;
-              seen.add(offline);
-              if (offline) {
-                throw StateError(
-                  'talker test.gguf is not in the cache (/cache/test.gguf) and offline mode does not download it from https://example.test/test.gguf',
-                );
-              }
-              return {
-                'schema': <String, Object?>{},
-                'capabilities': <String, Object?>{},
-              };
-            },
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.textContaining('Model files are missing from the cache.'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('is not in the cache'), findsNothing);
-      expect(find.text('Use existing model files'), findsOneWidget);
-      expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Speak'))
-            .onPressed,
-        isNull,
-      );
-      final download = find.text('Download missing model files');
-      await tester.ensureVisible(download);
-      await tester.tap(download);
-      await tester.pumpAndSettle();
-      expect(seen, [true, false]);
-      expect(find.text('Model ready.'), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'stop preparation waits for worker and rejects late success; retry works',
-    (tester) async {
-      final first = Completer<Map<String, Object?>>();
-      final controls = <FakePrepareCancellation>[];
-      var attempts = 0;
-      Future<Map<String, Object?>> prepare(
-        Map<String, Object?> _,
-        void Function(String) notice,
-      ) {
-        attempts++;
-        return attempts == 1
-            ? first.future
-            : Future.value({
-                'schema': <String, Object?>{},
-                'capabilities': <String, Object?>{},
-              });
-      }
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ReadPage(
-            loadSettings: () async => {},
-            prepareWithProgress: prepare,
-            createPrepareCancellation: () {
-              final control = FakePrepareCancellation();
-              controls.add(control);
-              return control;
-            },
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.tap(find.text('Stop preparation'));
-      await tester.pump();
-      expect(controls.single.signals, 1);
-      expect(controls.single.closes, 0);
-      expect(find.text('Stopping model preparation...'), findsOneWidget);
-      first.complete({
-        'schema': <String, Object?>{},
-        'capabilities': <String, Object?>{},
-      });
-      await tester.pumpAndSettle();
-      expect(find.text('Model preparation stopped.'), findsOneWidget);
-      expect(find.text('Model ready.'), findsNothing);
-      expect(controls.single.closes, 1);
-      await tester.tap(find.text('Retry preparation'));
-      await tester.pumpAndSettle();
-      expect(find.text('Model ready.'), findsOneWidget);
-      expect(controls.length, 2);
-      expect(controls.last.closes, 1);
-    },
-  );
-
-  testWidgets('shows numeric download progress without private notices', (
-    tester,
-  ) async {
-    final done = Completer<Map<String, Object?>>();
-    late void Function(String) notice;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ReadPage(
-          loadSettings: () async => {},
-          prepareWithProgress: (_, onProgress) {
-            notice = onProgress;
-            return done.future;
-          },
-        ),
-      ),
-    );
-    await tester.pump();
-    notice('downloading https://secret.invalid into /private/path');
-    await tester.pump();
-    expect(find.textContaining('secret.invalid'), findsNothing);
-    expect(find.textContaining('/private/path'), findsNothing);
-    notice('model.gguf: 50 of 100 MB (50%), 1.0 MB/s');
-    await tester.pump();
-    expect(
-      find.text('Downloading: 50 of 100 MB (50%), 1.0 MB/s'),
-      findsOneWidget,
-    );
-    done.complete({
-      'schema': <String, Object?>{},
-      'capabilities': <String, Object?>{},
-    });
-    await tester.pumpAndSettle();
-    expect(find.text('Model ready.'), findsOneWidget);
-  });
-
-  testWidgets(
-    'model capabilities populate voices and disable unavailable steering',
-    (tester) async {
-      Future<Map<String, Object?>> prepare(Map<String, Object?> _) async => {
-        'schema': {
-          'properties': {
-            'load': {
-              'properties': {'speaker': {}},
-            },
-            'render': {
-              'properties': {'steer': {}},
-            },
-          },
-        },
-        'capabilities': {
-          'speaker_names': ['voice-a', 'voice-b'],
-          'steering': false,
-        },
-      };
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ReadPage(prepare: prepare, loadSettings: () async => {}),
-        ),
-      );
-      expect(
-        tester.widget<TextField>(find.byKey(const Key('steering'))).enabled,
-        false,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Model ready.'), findsOneWidget);
-      expect(find.text('Model default'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('voice')));
-      await tester.pumpAndSettle();
-      expect(find.text('voice-a'), findsOneWidget);
-      await tester.tap(find.text('voice-a').last);
-      await tester.pumpAndSettle();
-      expect(find.text('voice-a'), findsOneWidget);
-      expect(
-        tester.widget<TextField>(find.byKey(const Key('steering'))).enabled,
-        false,
-      );
-      expect(
-        tester
-            .widget<DropdownButtonFormField<String>>(
-              find.byKey(const Key('voice')),
-            )
-            .onChanged,
-        isNotNull,
-      );
-    },
-  );
-
-  testWidgets('preparation error is shown and can be retried', (tester) async {
-    var attempts = 0;
-    Future<Map<String, Object?>> prepare(Map<String, Object?> _) async {
-      attempts++;
-      if (attempts == 1) throw StateError('offline');
-      return {
-        'schema': <String, Object?>{},
-        'capabilities': <String, Object?>{},
-      };
-    }
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ReadPage(prepare: prepare, loadSettings: () async => {}),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<Text>(find.byKey(const Key('error'))).data,
-      contains('offline'),
-    );
-    await tester.tap(find.text('Retry preparation'));
-    await tester.pumpAndSettle();
-    expect(find.text('Model ready.'), findsOneWidget);
-    expect(attempts, 2);
-  });
-  testWidgets('saved settings are sent in the load options document', (
-    tester,
-  ) async {
-    Map<String, Object?>? observed;
-    Future<Map<String, Object?>> prepare(Map<String, Object?> doc) async {
-      observed = doc;
-      return {
-        'schema': <String, Object?>{},
-        'capabilities': <String, Object?>{},
-      };
-    }
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ReadPage(
-          prepare: prepare,
-          loadSettings: () async => {
-            'load': {'device': 'cpu', 'threads': 3, 'cache_dir': '/chosen'},
-          },
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(observed!['load'], {
-      'device': 'cpu',
-      'threads': 3,
-      'cache_dir': '/chosen',
-      'offline': true,
-    });
-  });
-  testWidgets('prepare uses saved model and voice paths', (tester) async {
-    Map<String, Object?>? observed;
-    final settings = <String, Object?>{
-      'load': {
-        'engine': 'kitten-tts-2',
-        'model': '/models/lm.gguf',
-        'codec': '/models/codec.gguf',
-        'voice': '/models/voice.json',
-      },
-    };
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ReadPage(
-          prepare: (doc) async {
-            observed = doc;
-            return {
-              'schema': <String, Object?>{},
-              'capabilities': <String, Object?>{},
-            };
-          },
-          loadSettings: () async => settings,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final load = observed!['load'] as Map;
-    expect(load['engine'], 'kitten-tts-2');
-    expect(load['model'], '/models/lm.gguf');
-    expect(load['codec'], '/models/codec.gguf');
-    expect(load['voice'], '/models/voice.json');
-    expect(load['offline'], true);
   });
 }

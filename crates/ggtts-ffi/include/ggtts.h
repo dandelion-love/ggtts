@@ -19,7 +19,8 @@
  *   8  ggtts_load_opts_cancellable
  *   9  ggtts_render_document_evidence_cancellable
  *  10  ggtts_model_catalog
- *  11  ggtts_prefetch_steer */
+ *  11  ggtts_prefetch_steer
+ *  12  combined evidence, boundary streaming, catalog, steering and adaptive clock APIs */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -285,6 +286,8 @@ int32_t ggtts_adaptive_metrics(uint64_t id, ggtts_adaptive_snapshot *out);
 int32_t ggtts_adaptive_clock_new(uint64_t *out);
 int32_t ggtts_adaptive_clock_start(uint64_t clock);
 int32_t ggtts_adaptive_clock_bind(uint64_t clock, uint64_t buffer);
+/* ABI 11: record first validated PCM against the frozen pre-bind interval once. */
+int32_t ggtts_adaptive_clock_record_first(uint64_t clock, size_t frames);
 int32_t ggtts_adaptive_clock_tick(uint64_t clock, size_t frames, int32_t end, int32_t *accepted);
 int32_t ggtts_adaptive_clock_pause(uint64_t clock, int32_t pause);
 /* Snapshot only; it cannot prove the cause of an earlier output failure. */

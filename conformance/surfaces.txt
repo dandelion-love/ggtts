@@ -42,6 +42,7 @@ c ggtts_adaptive_metrics: id, out
 c ggtts_adaptive_clock_new: out
 c ggtts_adaptive_clock_start: clock
 c ggtts_adaptive_clock_bind: clock, buffer
+c ggtts_adaptive_clock_record_first: clock, frames
 c ggtts_adaptive_clock_tick: clock, frames, end, accepted
 c ggtts_adaptive_clock_pause: clock, pause
 c ggtts_adaptive_clock_is_stopped: clock, out

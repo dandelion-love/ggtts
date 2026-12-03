@@ -8,6 +8,10 @@ import tempfile
 import zipfile
 
 ABIS = {"arm64-v8a": 183, "x86_64": 62}
+# LiteRT's runtime, which load.codec_runtime litert-cpu opens with dlopen: the native build ships it for every ABI.
+LITERT = "libLiteRt.so"
+# Its licence and the notices of what it bundles, packed as Java resources at the APK's root (see build_native.sh).
+LITERT_NOTICES = ("META-INF/ggtts/licenses/LiteRT-LICENSE.txt", "META-INF/ggtts/licenses/LiteRT-THIRD_PARTY_NOTICE.txt")
 REQUIRED = frozenset({
     "ggtts_abi_version", "ggtts_load_opts", "ggtts_load_opts_with_progress", "ggtts_load_opts_cancellable", "ggtts_render_opts", "ggtts_pcm_free",
     "ggtts_free", "ggtts_last_error", "ggtts_options_schema", "ggtts_capabilities",
@@ -77,6 +81,16 @@ def verify(apk, native_dir, nm, strip):
                 check_elf(archive.read(packed), ABIS[abi])
             if ggml:
                 print(f"{abi}: {len(ggml)} ggml libraries packaged and 16 KB aligned")
+            # LiteRT's runtime, required for every ABI: without it load.codec_runtime litert-cpu fails on the phone.
+            check_elf((pathlib.Path(native_dir) / abi / LITERT).read_bytes(), ABIS[abi])
+            packed = f"lib/{abi}/{LITERT}"
+            if packed not in archive.namelist():
+                raise ValueError(f"APK lacks {packed}, LiteRT's runtime for load.codec_runtime litert-cpu")
+            check_elf(archive.read(packed), ABIS[abi])
+            print(f"{abi}: {LITERT} packaged and 16 KB aligned")
+        missing = [n for n in LITERT_NOTICES if n not in archive.namelist()]
+        if missing:
+            raise ValueError(f"APK lacks LiteRT's licence notices: {', '.join(missing)}")
 
 
 def main():

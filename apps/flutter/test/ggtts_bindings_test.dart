@@ -67,6 +67,13 @@ void main() {
     expect(() => old.loadWithProgress({}, (_) {}), throwsUnsupportedError);
   });
 
+  test('older ABI refuses steering prefetch before symbol lookup', () {
+    expect(
+      () => ggtts.prefetchSteer('hf://example/model/preset.safetensors'),
+      throwsUnsupportedError,
+    );
+  });
+
   test('copies each synchronous piece before native buffer reuse', () {
     final pieces = <Pcm>[];
     ggtts.renderStream(7, 'text', null, (piece) {

@@ -9,14 +9,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RouteBaselineTest {
     @Test fun baselineBeforeWriteIsAllowedButLaterEventsFailClosed() {
         val route = RouteBaseline()
+        assertFalse(route.beginWrite())
         assertTrue(route.initialEvent(2))
-        route.beforeWrite()
+        assertEquals(2, route.routeId())
+        assertTrue(route.beginWrite())
         assertFalse(route.initialEvent(2))
+        assertFalse(route.trackingValid())
     }
 
-    @Test fun writesDoNotWaitForInitialCallbackAndDelayedEventFailsClosed() {
+    @Test fun writesWaitForInitialCallbackAndLaterEventsFailClosed() {
         val route = RouteBaseline()
-        route.beforeWrite()
+        assertFalse(route.beginWrite())
+        assertTrue(route.initialEvent(7))
+        assertTrue(route.beginWrite())
         assertFalse(route.initialEvent(7))
         assertFalse(RouteBaseline().initialEvent(null))
         val duplicate = RouteBaseline()
@@ -35,7 +40,8 @@ class RouteBaselineTest {
             done.countDown()
         }
         worker.start()
-        route.beforeWrite()
+        assertTrue(route.initialEvent(3))
+        assertTrue(route.beginWrite())
         began.countDown()
         assertTrue(done.await(2, TimeUnit.SECONDS))
         worker.join(2000)

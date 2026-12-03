@@ -1,0 +1,252 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'android_shared_model_storage.dart';
+import 'model_catalog.dart';
+
+/// Durable metadata only. Provider documents remain in the selected shared folder;
+/// process-local descriptors are acquired afresh whenever a model is loaded.
+class SharedModelInventory {
+  SharedModelInventory._(this.preferredTree, this._installs);
+  factory SharedModelInventory.empty() => SharedModelInventory._(null, {});
+
+  final Uri? preferredTree;
+  final Map<String, _Install> _installs;
+  static String _key(Uri tree, String model) =>
+      '${tree.toString()}\u0000$model';
+
+  SharedModelInventory prefer(Uri tree) {
+    _checkUri(tree);
+    return SharedModelInventory._(tree, Map.of(_installs));
+  }
+
+  /// Forget an installation after the provider reports that its documents are
+  /// missing or unreadable. This never deletes files from the shared folder.
+  SharedModelInventory forget(Uri tree, String modelId) {
+    final installs = Map<String, _Install>.of(_installs);
+    installs.remove(_key(tree, modelId));
+    return SharedModelInventory._(preferredTree, installs);
+  }
+
+  /// Record each committed document immediately so an interrupted download can
+  /// resume without mistaking a partially installed release for a complete one.
+  SharedModelInventory record(
+    Uri tree,
+    PublishedModel model,
+    PublishedModelFile file,
+    Uri document,
+  ) {
+    _checkUri(tree);
+    _checkUri(document, authority: tree.authority);
+    final files = model.files;
+    if (files == null ||
+        !files.any(
+          (f) =>
+              f.role == file.role &&
+              f.filename == file.filename &&
+              f.sizeBytes == file.sizeBytes &&
+              f.sha256 == file.sha256,
+        )) {
+      throw ArgumentError('File is not part of this published model.');
+    }
+    final key = _key(tree, model.id);
+    final old = _installs[key];
+    final entries = <String, _Entry>{...?old?.files};
+    entries[file.role] = _Entry(document, file.sizeBytes, file.sha256);
+    final installs = Map<String, _Install>.of(_installs);
+    installs[key] = _Install(tree, model.id, entries);
+    // Validate the entire updated inventory before returning it.
+    return SharedModelInventory.fromJson(
+      SharedModelInventory._(preferredTree, installs).toJson(),
+    );
+  }
+
+  /// Returns null for incomplete or outdated installations. Pins are compared
+  /// with the current engine catalog; a stored URI alone never proves readiness.
+  List<SharedModelDocument>? documentsFor(Uri tree, PublishedModel model) {
+    final files = model.files;
+    final install = _installs[_key(tree, model.id)];
+    if (files == null || files.isEmpty || install == null) return null;
+    final result = <SharedModelDocument>[];
+    final roles = <String>{};
+    for (final file in files) {
+      final entry = install.files[file.role];
+      if (entry == null ||
+          entry.size != file.sizeBytes ||
+          entry.sha256 != file.sha256) {
+        return null;
+      }
+      final role = switch (file.role) {
+        'talker' || 'model' => 'model',
+        'codec' => 'codec',
+        _ => throw StateError('Unsupported published model file role.'),
+      };
+      if (!roles.add(role)) {
+        throw StateError('Ambiguous published model files.');
+      }
+      result.add(SharedModelDocument(role: role, uri: entry.uri, pin: file));
+    }
+    if (!roles.contains('model')) {
+      throw StateError('Published model has no model file.');
+    }
+    return List.unmodifiable(result);
+  }
+
+  /// Files that must still be downloaded for this catalog revision. Callers
+  /// must still verify each provider document when opening a complete release.
+  List<PublishedModelFile> missingFilesFor(Uri tree, PublishedModel model) {
+    final files = model.files;
+    if (files == null || files.isEmpty) {
+      throw StateError('Model file pins are unavailable.');
+    }
+    final install = _installs[_key(tree, model.id)];
+    return List.unmodifiable(
+      files.where((file) {
+        final entry = install?.files[file.role];
+        return entry == null ||
+            entry.size != file.sizeBytes ||
+            entry.sha256 != file.sha256;
+      }),
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'format': 'ggtts-shared-models/1',
+    'preferred_tree': preferredTree?.toString(),
+    'installs': [
+      for (final install in _installs.values)
+        {
+          'tree': install.tree.toString(),
+          'model': install.model,
+          'files': [
+            for (final entry in install.files.entries)
+              {
+                'role': entry.key,
+                'uri': entry.value.uri.toString(),
+                'size_bytes': entry.value.size,
+                'sha256': entry.value.sha256,
+              },
+          ],
+        },
+    ],
+  };
+
+  factory SharedModelInventory.fromJson(Object? value) {
+    if (value is! Map ||
+        value['format'] != 'ggtts-shared-models/1' ||
+        value['installs'] is! List) {
+      throw const FormatException('Invalid shared model inventory.');
+    }
+    final rawPreferred = value['preferred_tree'];
+    final preferred = rawPreferred == null ? null : _parseUri(rawPreferred);
+    final rows = value['installs'] as List;
+    if (rows.length > 1000) {
+      throw const FormatException('Too many model installations.');
+    }
+    final installs = <String, _Install>{};
+    final name = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
+    for (final row in rows) {
+      if (row is! Map ||
+          row['model'] is! String ||
+          !name.hasMatch(row['model'] as String) ||
+          row['files'] is! List ||
+          (row['files'] as List).length > 100) {
+        throw const FormatException('Invalid model installation.');
+      }
+      final tree = _parseUri(row['tree']);
+      final model = row['model'] as String;
+      final entries = <String, _Entry>{};
+      for (final file in row['files'] as List) {
+        if (file is! Map ||
+            file['role'] is! String ||
+            !name.hasMatch(file['role'] as String) ||
+            file['size_bytes'] is! int ||
+            (file['size_bytes'] as int) <= 0 ||
+            file['sha256'] is! String ||
+            !RegExp(r'^[0-9a-f]{64}$').hasMatch(file['sha256'] as String)) {
+          throw const FormatException('Invalid shared model file.');
+        }
+        final role = file['role'] as String;
+        final uri = _parseUri(file['uri'], authority: tree.authority);
+        if (entries.containsKey(role)) {
+          throw const FormatException('Duplicate shared model file.');
+        }
+        entries[role] = _Entry(
+          uri,
+          file['size_bytes'] as int,
+          file['sha256'] as String,
+        );
+      }
+      final key = _key(tree, model);
+      if (installs.containsKey(key)) {
+        throw const FormatException('Duplicate model installation.');
+      }
+      installs[key] = _Install(tree, model, entries);
+    }
+    return SharedModelInventory._(preferred, installs);
+  }
+}
+
+Uri _parseUri(Object? value, {String? authority}) {
+  if (value is! String) {
+    throw const FormatException('Invalid shared folder URI.');
+  }
+  final uri = Uri.tryParse(value);
+  if (uri == null) throw const FormatException('Invalid shared folder URI.');
+  _checkUri(uri, authority: authority);
+  return uri;
+}
+
+void _checkUri(Uri uri, {String? authority}) {
+  if (uri.scheme != 'content' ||
+      uri.authority.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasFragment ||
+      (authority != null && uri.authority != authority)) {
+    throw const FormatException('Invalid shared folder URI.');
+  }
+}
+
+class _Entry {
+  const _Entry(this.uri, this.size, this.sha256);
+  final Uri uri;
+  final int size;
+  final String sha256;
+}
+
+class _Install {
+  const _Install(this.tree, this.model, this.files);
+  final Uri tree;
+  final String model;
+  final Map<String, _Entry> files;
+}
+
+class SharedModelInventoryStore {
+  SharedModelInventoryStore(this.file);
+  final File file;
+
+  Future<SharedModelInventory> load() async {
+    try {
+      return SharedModelInventory.fromJson(
+        jsonDecode(await file.readAsString()),
+      );
+    } on PathNotFoundException {
+      return SharedModelInventory.empty();
+    }
+  }
+
+  Future<void> save(SharedModelInventory inventory) async {
+    final data = inventory.toJson();
+    SharedModelInventory.fromJson(data);
+    final parent = file.absolute.parent;
+    await parent.create(recursive: true);
+    final temporary = await parent.createTemp('.shared-models-');
+    try {
+      final staged = File('${temporary.path}/inventory.json');
+      await staged.writeAsString(jsonEncode(data), flush: true);
+      await staged.rename(file.absolute.path);
+    } finally {
+      await temporary.delete(recursive: true);
+    }
+  }
+}

@@ -45,6 +45,34 @@ fn key() -> Option<String> {
     (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string())
 }
 
+#[test]
+fn steering_prefetch_validates_inputs_and_reports_offline_misses() {
+    let root = std::env::temp_dir().join(format!("ggtts-ffi-prefetch-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let cache = c(root.to_str().unwrap());
+    let mut out = ptr::dangling_mut::<c_char>();
+    let local = c("local.safetensors");
+    assert_eq!(
+        unsafe { ggtts_prefetch_steer(local.as_ptr(), cache.as_ptr(), 0, &mut out) },
+        GGTTS_ERR_ARG
+    );
+    assert!(out.is_null());
+    assert_eq!(key().as_deref(), Some("render.steer"));
+    let url = c("https://example.test/steer.safetensors");
+    assert_eq!(
+        unsafe { ggtts_prefetch_steer(url.as_ptr(), cache.as_ptr(), 1, &mut out) },
+        GGTTS_ERR_ARG
+    );
+    assert!(out.is_null());
+    assert_eq!(key().as_deref(), Some("render.steer"));
+    assert_eq!(
+        unsafe { ggtts_prefetch_steer(url.as_ptr(), cache.as_ptr(), 2, &mut out) },
+        GGTTS_ERR_ARG
+    );
+    assert!(out.is_null());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// The statement an engine with `caps` and `speakers` must give, spelled out here rather than by the library's own
 /// function, so a field the library drops, renames or reshapes is red.
 fn expected(caps: &Capabilities, speakers: &[String]) -> Value {
@@ -86,7 +114,77 @@ fn the_options_schema_is_the_committed_file() {
     // It is the schema itself, not a copy of some file: it names its own id.
     let v: Value = serde_json::from_slice(got).unwrap();
     assert_eq!(v["$id"], ggtts_core::options::SCHEMA_ID);
-    assert_eq!(ggtts_abi_version(), 8);
+    assert_eq!(ggtts_abi_version(), 11);
+}
+
+#[test]
+fn catalog_lists_exactly_the_releases_the_resolver_knows() {
+    let pointer = ggtts_model_catalog();
+    assert!(!pointer.is_null());
+    assert_eq!(pointer, ggtts_model_catalog());
+    let catalog: Value = serde_json::from_str(unsafe { CStr::from_ptr(pointer) }.to_str().unwrap()).unwrap();
+    assert_eq!(catalog["format"], "ggtts-model-catalog/1");
+    let models = catalog["models"].as_array().unwrap();
+    assert_eq!(models.len(), ggtts_models::RELEASES.len());
+    for (entry, release) in models.iter().zip(ggtts_models::RELEASES) {
+        assert_eq!(entry["id"], release.name);
+        assert_eq!(entry["size_bytes"], release.size());
+        assert_eq!(entry["voices"], release.speakers.len());
+        assert_eq!(entry["default_speaker"].as_str(), release.default_speaker);
+        assert_eq!(entry["default"], ggtts_models::is_default(release));
+        assert!(!entry["title"].as_str().unwrap().is_empty());
+        let files = entry["files"].as_array().unwrap();
+        assert_eq!(files.len(), release.files.len());
+        for (file, pinned) in files.iter().zip(release.files) {
+            assert_eq!(file["role"], pinned.role);
+            assert_eq!(file["filename"], pinned.file_name);
+            assert_eq!(file["url"], pinned.url);
+            assert_eq!(file["size_bytes"], pinned.size);
+            assert_eq!(file["sha256"], pinned.sha256);
+            assert_eq!(file["licence"], pinned.licence);
+        }
+    }
+}
+
+#[test]
+fn kitten_release_requires_voice_before_resolving_or_downloading() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let cache = std::env::temp_dir().join(format!("ggtts-kitten-no-voice-{}-{nonce}", std::process::id()));
+    assert!(!cache.exists());
+    let doc = json!({"load": {"engine": "kitten-tts-2", "model": "hk-cantonese-kitten-tq1", "cache_dir": cache, "offline": false}});
+    let (result, handle) = load_doc(&doc.to_string());
+    assert_eq!(result, GGTTS_ERR_ARG);
+    assert_eq!(handle, 0);
+    assert_eq!(key().as_deref(), Some("load.voice"));
+    assert!(!cache.exists(), "missing voice must be refused before cache access");
+}
+
+#[cfg(feature = "ggml")]
+#[test]
+fn invalid_kitten_voice_is_refused_before_resolving_or_downloading() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir();
+    let voice = root.join(format!("ggtts-invalid-voice-{}-{nonce}.json", std::process::id()));
+    let cache = root.join(format!("ggtts-voice-cache-{}-{nonce}", std::process::id()));
+    for contents in [
+        r#"{}"#,
+        r#"{"transcript":"hello","reference_tokens":[1],"embedding":[0.5]}"#,
+    ] {
+        std::fs::write(&voice, contents).unwrap();
+        let doc = json!({"load": {"engine": "kitten-tts-2", "model": "hk-cantonese-kitten-tq1", "voice": voice, "cache_dir": cache, "offline": false}});
+        let (result, handle) = load_doc(&doc.to_string());
+        assert_eq!(result, GGTTS_ERR_ARG);
+        assert_eq!(handle, 0);
+        assert_eq!(key().as_deref(), Some("load.voice"));
+        assert!(!cache.exists(), "invalid voice must be refused before cache access");
+    }
+    std::fs::remove_file(&voice).unwrap();
 }
 
 /// AC2 on the fake engine: what `Engine::capabilities` reports, with no speakers.

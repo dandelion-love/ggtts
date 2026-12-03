@@ -68,8 +68,10 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// 5 added [`ggtts_options_schema`], [`ggtts_capabilities`], [`ggtts_string_free`] and [`ggtts_last_error_key`].
 /// Version 6 adds one-shot cancellation tokens and cancellable stream rendering.
 /// Version 7 adds synchronous load progress notices.
-/// Version 8 adds cooperative load cancellation.
-pub const GGTTS_ABI_VERSION: u32 = 8;
+/// Version 8 adds cooperative load cancellation. Version 9 adds cancellable evidence streaming.
+/// Version 10 adds an engine-owned catalog of verified model releases.
+/// Version 11 adds independent steering URL prefetch.
+pub const GGTTS_ABI_VERSION: u32 = 11;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -830,7 +832,7 @@ pub unsafe extern "C" fn ggtts_render_stream_evidence(
         let mut doc = seed_document(seed);
         doc.output.stream = Some("raw".into());
         doc.marks.sources.insert("output.stream".into(), Source::Document);
-        render_evidence(handle, text, &doc, callback, user).map(drop)
+        render_evidence(handle, text, &doc, callback, user, None).map(drop)
     })
 }
 
@@ -853,7 +855,36 @@ pub unsafe extern "C" fn ggtts_render_document_evidence(
             Some(json) => Options::from_render_json(json).map_err(refused)?,
         };
         binding::check_document(&doc, false)?;
-        render_evidence(handle, text, &doc, callback, user).map(drop)
+        render_evidence(handle, text, &doc, callback, user, None).map(drop)
+    })
+}
+
+/// Stream kept-piece evidence with an explicit one-shot cancellation token.
+/// The evidence is provisional until a successful return. Frame streaming is refused.
+///
+/// # Safety
+/// Strings must be valid NUL-terminated pointers; callback must be valid for the call.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_render_document_evidence_cancellable(
+    handle: u64,
+    text: *const c_char,
+    options_json: *const c_char,
+    cancel_id: u64,
+    callback: Option<EvidenceFn>,
+    user: *mut c_void,
+) -> i32 {
+    guard(|| {
+        let signal = cancel_registry()
+            .get(cancel_id)
+            .ok_or((GGTTS_ERR_HANDLE, "unknown cancellation token".into()))?;
+        let text = unsafe { arg(text, "text") }?;
+        let callback = callback.ok_or((GGTTS_ERR_ARG, "callback is NULL".to_string()))?;
+        let doc = match unsafe { opt_arg(options_json, "options_json") }? {
+            None => Options::default(),
+            Some(json) => Options::from_render_json(json).map_err(refused)?,
+        };
+        binding::check_document(&doc, false)?;
+        render_evidence(handle, text, &doc, callback, user, Some(&signal)).map(drop)
     })
 }
 
@@ -863,6 +894,7 @@ fn render_evidence(
     doc: &Options,
     callback: EvidenceFn,
     user: *mut c_void,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
 ) -> Result<(Vec<f32>, u32), Fail> {
     let base = defaults().get_or_insert_with(HashMap::new).get(&handle).cloned();
     let mut o = match base {
@@ -897,7 +929,10 @@ fn render_evidence(
             };
             callback(user, &evidence) == 0
         };
-        binding::render_document_evidence(engine, text, &o, &mut sink)
+        match cancel {
+            Some(signal) => binding::render_document_evidence_cancellable(engine, text, &o, &mut sink, signal),
+            None => binding::render_document_evidence(engine, text, &o, &mut sink),
+        }
     })
 }
 
@@ -1157,6 +1192,44 @@ pub fn options_schema_text() -> String {
     serde_json::to_string_pretty(&ggtts_core::options::schema()).unwrap_or_default() + "\n"
 }
 
+/// Verified releases understood by this library. Static UTF-8 JSON, never freed.
+/// This lists installable releases, not arbitrary repositories or local files.
+#[no_mangle]
+pub extern "C" fn ggtts_model_catalog() -> *const c_char {
+    static CATALOG: OnceLock<CString> = OnceLock::new();
+    CATALOG
+        .get_or_init(|| {
+            let releases: Vec<_> = ggtts_models::RELEASES
+                .iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "id": r.name,
+                        "title": r.title,
+                        "description": r.description,
+                        "engine": r.engine,
+                        "size_bytes": r.size(),
+                        "voices": r.speakers.len(),
+                        "default_speaker": r.default_speaker,
+                        "default": ggtts_models::is_default(r),
+                        "requires_voice": r.requires_voice,
+                        "licences": r.licences(),
+                        "files": r.files.iter().map(|f| serde_json::json!({
+                            "role": f.role,
+                            "filename": f.file_name,
+                            "url": f.url,
+                            "size_bytes": f.size,
+                            "sha256": f.sha256,
+                            "licence": f.licence,
+                        })).collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            CString::new(serde_json::json!({"format": "ggtts-model-catalog/1", "models": releases}).to_string())
+                .expect("JSON contains no NUL")
+        })
+        .as_ptr()
+}
+
 /// The capability statement of the engine `handle` names (C-ABI version 5): what it supports, and the speakers its
 /// loaded model has, as JSON (`ggtts_core::capabilities::statement`, format `ggtts-capabilities/1`). `*json` gets a
 /// NUL-terminated string to free with [`ggtts_string_free`], and NULL on any error. A freed or unknown handle is
@@ -1313,7 +1386,45 @@ pub unsafe extern "C" fn ggtts_book_inspect(path: *const c_char, token: u64, jso
     })
 }
 
-/// Free a string returned by [`ggtts_capabilities`] or [`ggtts_book_inspect`]. NULL is no string.
+/// Fetch a steering URL into the engine cache without loading a model.
+/// `cache_dir` may be NULL to use the engine's standard cache. `offline` is 0
+/// or 1. On success `path` receives a string owned by the caller.
+///
+/// # Safety
+/// `url` and non-NULL `cache_dir` must point to valid NUL-terminated UTF-8;
+/// `path` must be writable and the returned string freed with ggtts_string_free.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_prefetch_steer(
+    url: *const c_char,
+    cache_dir: *const c_char,
+    offline: i32,
+    path: *mut *mut c_char,
+) -> i32 {
+    guard(|| {
+        if path.is_null() {
+            return Err((GGTTS_ERR_ARG, "path is NULL".into()));
+        }
+        unsafe { *path = std::ptr::null_mut() };
+        if offline != 0 && offline != 1 {
+            return Err((GGTTS_ERR_ARG, "offline must be 0 or 1".into()));
+        }
+        let url = unsafe { arg(url, "url")? };
+        let cache = if cache_dir.is_null() {
+            None
+        } else {
+            Some(std::path::Path::new(unsafe { arg(cache_dir, "cache_dir")? }))
+        };
+        let resolved = ggtts_load::prefetch_steer(url, cache, offline == 1, &mut |_| {}).map_err(refused)?;
+        let text = resolved
+            .to_str()
+            .ok_or((GGTTS_ERR_ENGINE, "cache path is not UTF-8".into()))?;
+        let result = CString::new(text).map_err(|_| (GGTTS_ERR_ENGINE, "cache path contains NUL".into()))?;
+        unsafe { *path = result.into_raw() };
+        Ok(())
+    })
+}
+
+/// Free a string returned by [`ggtts_capabilities`], [`ggtts_book_inspect`] or [`ggtts_prefetch_steer`]. NULL is no string.
 ///
 /// # Safety
 /// `s` is NULL or exactly one returned string, freed once.
@@ -1804,6 +1915,40 @@ mod cancellation_ffi_tests {
         0
     }
 
+    #[derive(Default)]
+    struct EvidenceCapture {
+        pieces: Vec<(usize, usize, usize, usize, u32, String)>,
+        samples: Vec<f32>,
+        cancel_on_first: Option<u64>,
+    }
+
+    extern "C" fn capture_evidence(user: *mut c_void, evidence: *const StreamEvidence) -> i32 {
+        let capture = unsafe { &mut *(user as *mut EvidenceCapture) };
+        let piece = unsafe { &*evidence };
+        let text = unsafe { std::slice::from_raw_parts(piece.text, piece.text_len) };
+        capture.pieces.push((
+            piece.chunk,
+            piece.start,
+            piece.speech_end,
+            piece.len,
+            piece.rate,
+            String::from_utf8_lossy(text).into_owned(),
+        ));
+        capture
+            .samples
+            .extend_from_slice(unsafe { std::slice::from_raw_parts(piece.samples, piece.len) });
+        if let Some(token) = capture.cancel_on_first.take() {
+            ggtts_cancel_signal(token);
+        }
+        0
+    }
+
+    extern "C" fn capture_plain(user: *mut c_void, samples: *const f32, len: usize, _rate: u32) -> i32 {
+        let capture = unsafe { &mut *(user as *mut Vec<f32>) };
+        capture.extend_from_slice(unsafe { std::slice::from_raw_parts(samples, len) });
+        0
+    }
+
     #[test]
     fn ffi_signal_interrupts_busy_generation_and_next_render_is_independent() {
         let (started, waiting) = mpsc::channel();
@@ -1864,6 +2009,138 @@ mod cancellation_ffi_tests {
             GGTTS_OK
         );
         assert_eq!(ggtts_cancel_free(next), GGTTS_OK);
+        assert_eq!(ggtts_free(handle), GGTTS_OK);
+    }
+
+    #[test]
+    fn cancellable_evidence_stops_in_generation_and_at_a_callback_then_retries() {
+        let (started, waiting) = mpsc::channel();
+        let handle = register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started,
+                    first: true,
+                }),
+                None,
+            ),
+        );
+        let mut token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+        let worker = std::thread::spawn(move || {
+            let text = CString::new("First sentence has a few more words. Another sentence follows after it.").unwrap();
+            let mut capture = EvidenceCapture::default();
+            let result = unsafe {
+                ggtts_render_document_evidence_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    std::ptr::null(),
+                    token,
+                    Some(capture_evidence),
+                    &mut capture as *mut _ as *mut c_void,
+                )
+            };
+            (result, capture)
+        });
+        waiting
+            .recv_timeout(Duration::from_secs(5))
+            .expect("render did not start");
+        assert_eq!(ggtts_cancel_signal(token), GGTTS_OK);
+        assert_eq!(ggtts_cancel_free(token), GGTTS_OK);
+        let (result, capture) = worker.join().unwrap();
+        assert_eq!(result, GGTTS_ERR_STOPPED);
+        assert!(capture.pieces.is_empty());
+
+        let mut next = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut next) }, GGTTS_OK);
+        let text = CString::new("First sentence has a few more words. Another sentence follows after it.").unwrap();
+        let mut capture = EvidenceCapture::default();
+        assert_eq!(
+            unsafe {
+                ggtts_render_document_evidence_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    std::ptr::null(),
+                    next,
+                    Some(capture_evidence),
+                    &mut capture as *mut _ as *mut c_void,
+                )
+            },
+            GGTTS_OK
+        );
+        assert!(capture.pieces.len() >= 2);
+        assert_eq!(capture.pieces[0].0, 0);
+        assert_eq!(capture.pieces[0].1, 0);
+        let mut end = 0;
+        for (index, piece) in capture.pieces.iter().enumerate() {
+            assert_eq!(piece.0, index);
+            assert_eq!(piece.1, end);
+            assert!(piece.2 >= piece.1 && piece.2 <= piece.1 + piece.3);
+            assert!(piece.4 > 0 && !piece.5.is_empty());
+            end += piece.3;
+        }
+        assert_eq!(end, capture.samples.len());
+        assert_eq!(ggtts_cancel_free(next), GGTTS_OK);
+
+        // The fake engine tracks distinct chunk texts when choosing amplitudes, so use a fresh engine for parity.
+        let (unused_sender, _) = mpsc::channel();
+        let plain_handle = register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started: unused_sender,
+                    first: false,
+                }),
+                None,
+            ),
+        );
+        let mut plain_token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut plain_token) }, GGTTS_OK);
+        let mut plain = Vec::<f32>::new();
+        assert_eq!(
+            unsafe {
+                ggtts_render_opts_cancellable(
+                    plain_handle,
+                    text.as_ptr(),
+                    std::ptr::null(),
+                    plain_token,
+                    Some(capture_plain),
+                    &mut plain as *mut _ as *mut c_void,
+                )
+            },
+            GGTTS_OK
+        );
+        assert_eq!(capture.samples.len(), plain.len());
+        assert!(
+            capture.samples.iter().zip(&plain).all(|(a, b)| a == b),
+            "evidence must not alter the delivered audio"
+        );
+        assert_eq!(ggtts_cancel_free(plain_token), GGTTS_OK);
+        assert_eq!(ggtts_free(plain_handle), GGTTS_OK);
+
+        let mut during_callback = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut during_callback) }, GGTTS_OK);
+        let mut stopped = EvidenceCapture {
+            cancel_on_first: Some(during_callback),
+            ..Default::default()
+        };
+        assert_eq!(
+            unsafe {
+                ggtts_render_document_evidence_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    std::ptr::null(),
+                    during_callback,
+                    Some(capture_evidence),
+                    &mut stopped as *mut _ as *mut c_void,
+                )
+            },
+            GGTTS_ERR_STOPPED
+        );
+        assert_eq!(stopped.pieces.len(), 1);
+        assert_eq!(ggtts_cancel_free(during_callback), GGTTS_OK);
         assert_eq!(ggtts_free(handle), GGTTS_OK);
     }
 }

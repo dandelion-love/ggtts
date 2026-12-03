@@ -49,9 +49,17 @@ void main() {
       expect(seen, hasLength(1));
       expect((seen.single['load'] as Map)['offline'], isTrue);
       expect(find.text('Model ready.'), findsOneWidget);
-      expect(find.textContaining('Model cache: /chosen/cache'), findsOneWidget);
-      expect(find.textContaining('Model: /chosen/model.gguf'), findsOneWidget);
-      expect(find.textContaining('Codec: /chosen/codec.gguf'), findsOneWidget);
+      final details = tester
+          .widget<IconButton>(
+            find.ancestor(
+              of: find.byIcon(Icons.tune),
+              matching: find.byType(IconButton),
+            ),
+          )
+          .tooltip!;
+      expect(details, contains('Model cache: /chosen/cache'));
+      expect(details, contains('Model: /chosen/model.gguf'));
+      expect(details, contains('Codec: /chosen/codec.gguf'));
       expect(find.text('Download missing model files'), findsNothing);
     },
   );
@@ -83,6 +91,44 @@ void main() {
     expect(find.text('Model ready.'), findsOneWidget);
   });
 
+  testWidgets('saving unchanged settings keeps the prepared model', (
+    tester,
+  ) async {
+    final store = MemorySettings();
+    var preparations = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadPage(
+          loadSettings: store.load,
+          openSettingsStore: () async => store,
+          prepare: (_) async {
+            preparations++;
+            return ready;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(preparations, 1);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    for (
+      var i = 0;
+      i < 100 && find.text('Save settings').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(preparations, 1);
+    expect(store.document, isEmpty);
+    expect(find.text('Model ready.'), findsOneWidget);
+  });
+
   testWidgets('missing model and codec offer local files without a download', (
     tester,
   ) async {
@@ -109,9 +155,22 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('is not in the cache'), findsNothing);
-    expect(find.text('Use existing model files'), findsOneWidget);
+    expect(find.text('Choose model or files'), findsOneWidget);
     expect(find.text('Download missing model files'), findsOneWidget);
-    await tester.tap(find.text('Use existing model files'));
+    await tester.tap(find.text('Choose model or files'));
+    await tester.pumpAndSettle();
+    for (
+      var i = 0;
+      i < 100 &&
+          find.byKey(const Key('model_source_manual')).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.tap(find.byKey(const Key('model_source_manual')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('model_path')), model);
     await tester.enterText(find.byKey(const Key('codec_path')), codec);
@@ -148,6 +207,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(calls, 1);
+      expect(find.textContaining(message), findsNothing);
+      await tester.tap(find.text('Technical details'));
+      await tester.pump();
       expect(find.textContaining(message), findsOneWidget);
       expect(find.text('Download missing model files'), findsNothing);
       expect(find.text('Retry preparation'), findsOneWidget);

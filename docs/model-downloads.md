@@ -46,6 +46,9 @@ ggtts-render --model hk-cantonese-1.7b --text "我哋聽日一齊去海邊睇日
 | Name | Engine | Files | Size | Licence | Default |
 |---|---|---|---|---|---|
 | `hk-cantonese-1.7b` | qwen3-tts | the talker and codec in the table above (v0.0.5, on Qwen3-TTS 12Hz 1.7B) | 2.33 GB | Apache-2.0 | yes |
+| `hk-cantonese-0.6b` | qwen3-tts | the 0.6B v0.0.1 talker and the same codec | 1.26 GB | Apache-2.0 | no |
+
+The [0.6B model card](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-0.6B-GGUF) describes it as a pre-release with more reading errors than the 1.7B. Its talker is pinned at commit `bfa29a905295edf621ae914c2c8a77638bafa7b4`, 968,588,352 bytes, sha256 `e5644315b510765a7b9eb18bc92d8e45b3c9927a101a4f45f385b9aebcacbf7b`. The codec is bit-identical to the 1.7B's and is reused from the cache.
 
 `ggtts-render --models` prints this table from the build itself, with whether each model is already cached. A name
 picks its engine, so `--engine` is not needed. A name meant for a different `--engine` is refused, naming both

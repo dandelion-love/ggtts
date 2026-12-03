@@ -170,6 +170,61 @@ void main() {
     expect(find.text('今日去邊度？'), findsOneWidget, reason: 'text kept');
   });
 
+  testWidgets('a late clipboard result does not replace newer edits', (
+    tester,
+  ) async {
+    final clipboard = Completer<Object?>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? clipboard.future : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(_page());
+    await _prepare(tester);
+    await tester.enterText(find.byKey(const Key('text')), 'first draft');
+    await tester.tap(find.text('Paste'));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('text')), 'newer draft');
+    clipboard.complete({'text': 'late clipboard'});
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('newer draft'), findsOneWidget);
+    expect(find.text('late clipboard'), findsNothing);
+  });
+
+  testWidgets('clipboard errors do not expose system details', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.getData') {
+          throw PlatformException(
+            code: 'clipboard',
+            message: 'private system detail',
+          );
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(_page());
+    await _prepare(tester);
+    await tester.tap(find.text('Paste'));
+    await tester.pump();
+    expect(find.text('Could not paste text. Try again.'), findsOneWidget);
+    expect(find.textContaining('private system detail'), findsNothing);
+  });
+
   testWidgets('read shows reuse and waits for the first output handoff', (
     tester,
   ) async {
@@ -212,6 +267,8 @@ void main() {
         await tick();
       }
       expect(worker, isNotNull);
+      expect(find.byKey(const Key('read_timing')), findsNothing);
+      await _tap(tester, 'Details');
       expect(
         await timingWhen((t) => t.startsWith('Preparing read… ')),
         matches(RegExp(r'^Preparing read… \d+\.\d s$')),
@@ -251,20 +308,13 @@ void main() {
       worker!.send('done');
       for (
         var i = 0;
-        i < 150 &&
-            find
-                .text('Audio submitted. Save the read or discard it.')
-                .evaluate()
-                .isEmpty;
+        i < 150 && find.text('Ready to save').evaluate().isEmpty;
         i++
       ) {
         await tick();
       }
-      expect(
-        find.text('Audio submitted. Save the read or discard it.'),
-        findsOneWidget,
-      );
-      // The measurement stays on screen after the read, unchanged.
+      expect(find.text('Ready to save'), findsOneWidget);
+      // The expanded measurement remains available after the read, unchanged.
       expect(
         (tester.widget<Text>(find.byKey(const Key('read_timing')))).data,
         first,

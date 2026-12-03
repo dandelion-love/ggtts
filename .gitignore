@@ -1,4 +1,6 @@
 /target
+/.dart_tool/
+**/.cxx/
 /target-kitten-cpu
 **/*.rs.bk
 spike/layer0/target

@@ -23,6 +23,24 @@ packages, liblzma-dev, and the GStreamer good and PulseAudio runtime plugins. An
 27.2.12479018 (`ANDROID_NDK_HOME`), cargo-ndk, both Rust targets, a host libclang for bindgen, and JDK 21 or newer. Android lint uses Java 21 APIs, so Gradle checks its actual runtime and fails early on older JDKs. Set JAVA_HOME, the Flutter configured JDK, or org.gradle.java.home to JDK 21. JDK 21 is verified; newer versions are untested.
 The APK includes both native ABIs.
 
+For a Windows-hosted Android arm64 native build with NDK 27.2 and cargo-ndk
+4.1.2, bindgen may otherwise fail to find standard headers: cargo-ndk sets
+its own underscored target-specific arguments, which take precedence over
+the generic bindgen variable. The following uses the higher-priority target
+spelling and the NDK's headers. It builds the native libraries only; packaging
+and device verification are separate steps. Install the Rust Android target,
+host libclang, CMake, Ninja and cargo-ndk first.
+
+```powershell
+$env:ANDROID_NDK_HOME = Join-Path $env:ANDROID_HOME 'ndk\27.2.12479018'
+$env:ANDROID_NDK_ROOT = $env:ANDROID_NDK_HOME
+$ndk = (Join-Path $env:ANDROID_NDK_HOME 'toolchains\llvm\prebuilt\windows-x86_64').Replace('\', '/')
+$argsForBindgen = "--target=aarch64-linux-android24 -nostdinc -isystem $ndk/lib/clang/18/include -isystem $ndk/sysroot/usr/include/aarch64-linux-android -isystem $ndk/sysroot/usr/include"
+[Environment]::SetEnvironmentVariable('BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android', $argsForBindgen, 'Process')
+$env:CMAKE_GENERATOR = 'Ninja'
+cargo ndk -t arm64-v8a --platform 24 build --release --locked -p ggtts-ffi -p ggtts-ggml-sys --features ggtts-ffi/ggml,ggtts-ggml-sys/bindgen --target-dir target/flutter-android-windows
+```
+
 On Windows x86_64, install Flutter's Windows desktop prerequisites, Rust's MSVC target, CMake and libclang, then:
 
 ```powershell
@@ -65,9 +83,14 @@ Initialize the repository's ggml submodule before building on any platform. Host
 
 ## Playback
 
-Android uses the existing miniaudio output by default. Its software-drain wait reports handoff, not confirmed device
-presentation or audibility. The Android AudioTrack/JNI path is an experimental build-time opt-in and is not yet
-validated for routing and interruption ordering.
+Android uses the controlled AudioTrack output by default, allowing the reader to follow verified speech chunks.
+Following pauses when the route becomes uncertain and resumes only after fenced, advancing presentation timestamps.
+An instrumented two-chapter real-model read exercised repeated same-device route notifications; physical output-device
+changes, acoustic timing and release-mode behavior need further verification. Other platforms use miniaudio, whose
+software-drain wait reports handoff rather than confirmed presentation. Where supported, the book reader follows source
+frames supplied to its output callback and labels that sound may lag; older audio libraries follow generated text.
+Neither path establishes what has been heard. The Android transport and route recovery can
+be disabled at build time with `GGTTS_EXPERIMENTAL_ANDROID_AUDIO=false` and `GGTTS_EXPERIMENTAL_ROUTE_RECOVERY=false`.
 
 ## Share text on Android
 
@@ -95,26 +118,17 @@ followed by a limit marker. `drain` includes the existing output grace period.
 
 ## Model files
 
-The explicit **Prepare model** action may download the default model when it is missing. Choose **Prepare offline**
-to use selected or cached files without downloading; missing files are reported and can be downloaded with the other
-action. Reading uses the cache offline. When a pinned model is downloading, preparation shows its downloaded amount, percentage and rate.
-This requires native ABI 8; rebuild the packaged engine when updating the app. Stop requests cooperative cancellation; a blocked network call or model load may delay stopping. A fully verified file may remain cached if publication wins a cancellation race. In Settings, choose an engine and select model, codec and prepared-voice files, or enter app-readable paths.
-On Linux and Windows the picker returns a filesystem path. On Android the system picker imports a private copy, with
-an 8 GiB model/codec limit and a 64 MiB voice limit. It checks the GGUF signature or JSON object prefix; the engine
-performs further validation. Picker cancellation leaves the previous setting unchanged. Unsaved copies are removed
-on a best-effort basis; a process crash or a provider that blocks indefinitely can leave an incomplete private file.
-This is not a catalogue, Wi-Fi-only policy or resumable download. On Linux the cache is `~/.cache/ggtts` (or
-`GGTTS_CACHE_DIR`); on Android it is the app's private documents folder. For a debuggable trial build, stage the verified cache through the app's own identity
-(install the APK first):
-
-```bash
-adb shell 'mkdir -p /sdcard/Android/data/dev.ggtts.ggtts_app/files/ggtts-cache'
-adb push ~/.cache/ggtts/models /sdcard/Android/data/dev.ggtts.ggtts_app/files/ggtts-cache/
-adb shell 'run-as dev.ggtts.ggtts_app mkdir -p app_flutter/ggtts-cache/models'
-adb shell 'run-as dev.ggtts.ggtts_app cp -R /sdcard/Android/data/dev.ggtts.ggtts_app/files/ggtts-cache/models/. app_flutter/ggtts-cache/models/'
-```
-
-This is a developer-only staging procedure; a user-facing model provisioner remains needed.
+Settings offers the published models from the engine catalog and a manual file override. A missing published model
+can be downloaded explicitly; rebuild the packaged engine with the app so its catalog includes the pinned file metadata.
+Stop requests cooperative cancellation; a blocked provider or model load may delay stopping. A fully verified file may
+remain if publication wins a cancellation race.
+On Linux and Windows the picker returns a filesystem path. On Android the system picker retains read access to the
+selected document; the engine opens a seekable descriptor without copying it into private storage. The engine validates
+the file when preparing the model. Picker cancellation leaves the previous setting unchanged.
+On desktop the engine uses its standard per-user cache (or `GGTTS_CACHE_DIR`). Android asks for a shared folder for
+published files and verifies each against the catalog before use; complete files are retained across interrupted
+downloads. A matching old private-cache file can be copied instead of fetched again. Other engine assets may remain
+private. The shared-folder and manual-document flows still need end-to-end testing with a real document provider.
 
 ## Checks
 
@@ -135,10 +149,10 @@ stripping. The gate confirms that ggtts_abi_version is exported; it cannot
 execute the cross-architecture library to verify its returned version. The app
 checks that value at runtime when it loads the library.
 
-## Developer read diagnostics (Linux and Windows)
+## Developer read diagnostics
 
 A Linux or Windows build can opt into a local diagnostics channel. Normal builds do not
-start a listener. The opt-in build also requires
+start a listener. The desktop opt-in build also requires
 \`GGTTS_DIAGNOSTICS_TOKEN\` at launch: exactly 64 lowercase hexadecimal digits
 generated with a cryptographically secure random source. Treat this value as a
 password and pass it through the process environment, not a URL or a log.
@@ -146,6 +160,15 @@ The app prints only the ephemeral port as \`ggtts-diagnostics port=...\`.
 If the token is absent or malformed the channel remains unavailable.
 
 Build with \`flutter build linux --dart-define=GGTTS_DIAGNOSTICS=true\` or \`flutter build windows --dart-define=GGTTS_DIAGNOSTICS=true\`.
+Android debug builds can opt in with `--dart-define=GGTTS_DIAGNOSTICS=true`.
+Before launch, write a securely generated 64-digit lowercase hexadecimal token
+to the app-private `files/ggtts-diagnostics-token` using `adb shell run-as`;
+do not put it in an intent or command line. Setting
+`GGTTS_ISOLATED_ANDROID_DIAGNOSTICS=1` in the build environment gives the debug
+app the separate application ID `dev.ggtts.ggtts_app.designprobe`, with its own
+data. The Android channel is unavailable in release builds. Forward the printed
+device port with `adb forward` and send the device-side port in the HTTP Host
+header, since the host forwarding port can differ.
 The server binds IPv4 loopback only. Requests are POSTs to
 \`http://127.0.0.1:<port>/<operation>\` with the header
 \`Authorization: Bearer <token>\` and a UTF-8 JSON object body. It rejects
@@ -154,14 +177,25 @@ over 64 KiB, and more than eight concurrent requests. The token permits the
 holder to control the running app and access its rendered text and audio; use a
 private process environment and a separate application data directory for
 private test runs.
+Set `GGTTS_DIAGNOSTICS_DATA_DIR` to an isolated directory for the read screen's
+settings and saved reads; this override is compiled out of ordinary builds.
+Set `GGTTS_CACHE_DIR` separately to isolate the model cache.
 
 Operations are deliberately fixed:
 
 - \`text\`: \`{"text":"..."}\` sets the read editor, with a 16,000 UTF-16-unit limit.
+- `epub`: `{"path":"..."}` imports a local EPUB through the platform book helper.
+- `chapter`: `{"index":0}` selects a zero-based chapter in the open book; it may be used while reading, but does not seek playback. `status` exposes the current chapter index and count.
+- `follow`: returns to following the current reading position after manual browsing, when the on-screen action is available.
+- `preset`: `{"name":"sad"}` selects a compatible published emotion preset (`angry`, `fear`, or `sad`); an empty name clears it. The same model compatibility checks as the on-screen control apply.
+- `preset_probe`: on Android debug builds, checks a published preset's online fetch, hash, and offline reuse in a temporary app-private cache, then removes that cache.
 - \`prepare\`: prepares using cached or selected model files only, with no download.
+- `download`: prepares the configured model with downloads enabled, through the same verified resolver as the on-screen download action.
 - \`speak\`: performs the normal read path and completes when that read ends.
   \`status\`, \`stop\` and \`screenshot\` remain available while it runs.
 - \`stop\`: requests the existing cooperative stop; \`ok: false\` means it was unavailable.
+- `pause` and `resume`: request the corresponding reader control; `ok: false` means it was unavailable or failed.
+- `error_details`: expands the app's technical error details for a diagnostic screenshot when a read has failed.
 - \`save\`: publishes the pending completed read and returns its opaque saved-read ID.
 - \`reopen\`: \`{"id":"..."}\` selects that ID from the app's saved-read
   library after a restart. It accepts no paths.

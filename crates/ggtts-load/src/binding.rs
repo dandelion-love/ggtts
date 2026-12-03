@@ -630,6 +630,17 @@ pub fn render_document_evidence(
     render_document_inner(engine, text, options, None, Some(sink), None)
 }
 
+/// Stream kept-piece evidence with the same one-shot cancellation contract as the ordinary stream.
+pub fn render_document_evidence_cancellable(
+    engine: &mut dyn Engine,
+    text: &str,
+    options: &Options,
+    sink: EvidenceSink<'_>,
+    signal: &ggtts_core::cancel::CancelSignal,
+) -> Result<(Vec<f32>, u32), Fail> {
+    render_document_inner(engine, text, options, None, Some(sink), Some(signal))
+}
+
 fn render_document_inner(
     engine: &mut dyn Engine,
     text: &str,
@@ -693,6 +704,9 @@ fn render_document_inner(
     let read = match (on_piece, evidence) {
         (None, Some(f)) => {
             let mut sink = |p: ggtts_core::pipeline::StreamEvidencePiece<'_>| {
+                if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                    return Err(STOPPED.to_string());
+                }
                 if f(p) {
                     Ok(())
                 } else {
@@ -868,6 +882,26 @@ pub fn open(req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -
     let mut speaker = speaker.map(String::from);
     // A model named by release is that release's files, resolved like a default: the name is no path.
     let named = select_release(name, req.model.as_deref())?;
+    if named.is_some_and(|release| release.requires_voice) && req.voice.is_none() {
+        return Err(key_err(
+            "load.voice",
+            "load.voice: this model needs a prepared reference voice",
+        ));
+    }
+    #[cfg(feature = "ggml")]
+    if named.is_some_and(|release| release.requires_voice && release.engine == "kitten-tts-2") {
+        let reference = ggtts_kitten::engine::Reference::open(req.voice.as_deref().expect("checked above"))
+            .map_err(|error| key_err("load.voice", format!("load.voice: {error}")))?;
+        if reference.s3.is_none() {
+            return Err(key_err(
+                "load.voice",
+                format!(
+                    "load.voice: the reference has no S3Gen conditioning; {}",
+                    ggtts_kitten::engine::PREPARE_HINT
+                ),
+            ));
+        }
+    }
     let given_model = if named.is_some() { None } else { req.model.clone() };
     let need = |p: &Option<PathBuf>, what: &str| {
         p.clone()

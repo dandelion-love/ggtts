@@ -24,7 +24,17 @@ abstract interface class SharedModelApi {
   void free(int handle);
 }
 
-class GgttsModelApi implements SharedModelApi {
+abstract interface class EvidenceModelApi {
+  void renderEvidence(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(EvidencePiece) onPiece,
+    int? token,
+  );
+}
+
+class GgttsModelApi implements SharedModelApi, EvidenceModelApi {
   GgttsModelApi(this.engine);
   final Ggtts engine;
 
@@ -49,6 +59,20 @@ class GgttsModelApi implements SharedModelApi {
     bool Function(Pcm) onPiece,
     int? token,
   ) => engine.renderStream(
+    handle,
+    text,
+    options,
+    onPiece,
+    cancellationToken: token,
+  );
+  @override
+  void renderEvidence(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(EvidencePiece) onPiece,
+    int? token,
+  ) => engine.renderEvidence(
     handle,
     text,
     options,
@@ -82,6 +106,9 @@ class SharedEngineSession {
     (handle) => {
       'schema': api.schema(),
       'capabilities': api.capabilities(handle),
+      'stream_evidence':
+          api is GgttsModelApi &&
+          (api as GgttsModelApi).engine.abiVersion() >= 9,
     },
     open: (doc) =>
         api.load(doc, onProgress, cancellationToken, withProgress: true),
@@ -97,6 +124,7 @@ class SharedEngineSession {
     required FutureOr<bool> Function() stopped,
     void Function(int handle)? onReady,
     int Function(int Function())? measureLoad,
+    void Function(EvidencePiece)? onEvidence,
   }) {
     var callbackFailed = false;
     var renderEntered = false;
@@ -110,7 +138,7 @@ class SharedEngineSession {
         renderHandle = handle;
         renderEntered = true;
         try {
-          api.render(handle, text, renderDocument, (piece) {
+          bool deliver(Pcm piece) {
             try {
               final accepted = onPiece(piece);
               if (!accepted) callbackFailed = true;
@@ -119,7 +147,32 @@ class SharedEngineSession {
               callbackFailed = true;
               rethrow;
             }
-          }, cancellationToken);
+          }
+
+          if (onEvidence == null) {
+            api.render(
+              handle,
+              text,
+              renderDocument,
+              deliver,
+              cancellationToken,
+            );
+          } else {
+            final evidenceApi = api;
+            if (evidenceApi is! EvidenceModelApi) {
+              throw UnsupportedError('Stream evidence is unavailable.');
+            }
+            (evidenceApi as EvidenceModelApi).renderEvidence(
+              handle,
+              text,
+              renderDocument,
+              (piece) {
+                onEvidence(piece);
+                return deliver(piece.pcm);
+              },
+              cancellationToken,
+            );
+          }
         } catch (error, stack) {
           // Callback refusal or an exception can also surface as native -5.
           // Keep that error distinct from cooperative token cancellation.

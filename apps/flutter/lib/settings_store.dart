@@ -4,9 +4,11 @@ import 'dart:io';
 /// Persists the options document that is passed to the engine. The caller supplies
 /// any defaults and edits this document itself; there is no second settings copy.
 class SettingsStore {
-  SettingsStore(this.file);
+  SettingsStore(this.file, {bool? allowDocumentUris})
+    : allowDocumentUris = allowDocumentUris ?? Platform.isAndroid;
 
   final File file;
+  final bool allowDocumentUris;
 
   /// An absent file is a new empty document. Corruption is reported, not reset.
   Future<Map<String, Object?>> load() async {
@@ -21,15 +23,15 @@ class SettingsStore {
       throw const FormatException('Options document must be an object.');
     }
     final document = Map<String, Object?>.from(decoded);
-    validateSettings(document);
+    validateSettings(document, allowDocumentUris: allowDocumentUris);
     return document;
   }
 
   /// Validate before touching the previous document, then replace it atomically
   /// with a complete file on the same filesystem.
   Future<void> save(Map<String, Object?> document) async {
-    validateSettings(document);
-    await validateReadableFiles(document);
+    validateSettings(document, allowDocumentUris: allowDocumentUris);
+    await validateReadableFiles(document, allowDocumentUris: allowDocumentUris);
     final encoded = jsonEncode(document);
     final parent = file.absolute.parent;
     await parent.create(recursive: true);
@@ -65,12 +67,14 @@ bool readsAsModelName(String value) {
 Future<void> validateReadableFiles(
   Map<String, Object?> document, {
   Future<void> Function(String path)? checkFile,
+  bool allowDocumentUris = false,
 }) async {
   final load = document['load'];
   if (load is! Map<String, dynamic>) return;
   for (final key in ['model', 'codec', 'voice']) {
     final path = load[key];
     if (path is! String) continue;
+    if (allowDocumentUris && path.startsWith('content://')) continue;
     if (key == 'model' && readsAsModelName(path)) continue;
     try {
       await (checkFile ?? _checkReadableFile)(path);
@@ -94,7 +98,10 @@ Future<void> _checkReadableFile(String path) async {
 
 /// Check settings this screen edits against the shared options schema. Other
 /// options stay intact and are checked by the engine when the document is used.
-void validateSettings(Map<String, Object?> document) {
+void validateSettings(
+  Map<String, Object?> document, {
+  bool allowDocumentUris = false,
+}) {
   if (!document.containsKey('load')) return;
   final load = document['load'];
   if (load is! Map<String, dynamic>) {
@@ -118,9 +125,20 @@ void validateSettings(Map<String, Object?> document) {
       throw FormatException('$key must be a nonempty file path without NUL.');
     }
     if (value.startsWith('content://')) {
-      throw FormatException(
-        '$key cannot be a document-provider link; use an app-readable file path.',
-      );
+      final uri = Uri.tryParse(value);
+      if (!allowDocumentUris) {
+        throw FormatException(
+          '$key cannot be a document-provider link; use an app-readable file path.',
+        );
+      }
+      if (uri == null ||
+          uri.authority.isEmpty ||
+          uri.userInfo.isNotEmpty ||
+          uri.hasFragment) {
+        throw FormatException(
+          '$key must be a valid accessible file or document.',
+        );
+      }
     }
   }
   if (load.containsKey('device') &&

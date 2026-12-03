@@ -34,6 +34,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (System.getenv("GGTTS_ISOLATED_ANDROID_DIAGNOSTICS") == "1") {
+                applicationIdSuffix = ".designprobe"
+            }
+        }
         release {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
@@ -55,4 +60,5 @@ flutter {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16")
 }

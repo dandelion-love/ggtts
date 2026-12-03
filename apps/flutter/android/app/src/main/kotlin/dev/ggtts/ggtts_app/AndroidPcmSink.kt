@@ -3,18 +3,23 @@ package dev.ggtts.ggtts_app
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRouting
+import android.media.AudioTimestamp
 import android.os.Handler
 import android.os.Looper
 import android.media.AudioTrack
 
 /**
- * Real AudioTrack adapter; not yet connected to Flutter's rendering path.
+ * AudioTrack adapter for Flutter playback.
  * Route checks sample the active route only when queried: they do not detect
  * transient reroutes between calls, focus loss or prove acoustic output.
  */
-internal class AndroidPcmSink(rate: Int, onRouteChange: () -> Unit = {}) : ControlledPcmSink {
+internal class AndroidPcmSink(
+    rate: Int,
+    onRouteChange: () -> Unit = {},
+    private val trace: (String) -> Unit = {},
+    private val enableRecovery: Boolean = false,
+) : ControlledPcmSink {
     private val track: AudioTrack
-    private var route: Int? = null
     private val routeBaseline = RouteBaseline()
     private val routeListener: AudioRouting.OnRoutingChangedListener
 
@@ -31,15 +36,21 @@ internal class AndroidPcmSink(rate: Int, onRouteChange: () -> Unit = {}) : Contr
             error("AudioTrack initialization failed")
         }
         routeListener = AudioRouting.OnRoutingChangedListener {
-            if (!routeBaseline.initialEvent(track.routedDevice?.id)) onRouteChange()
+            val previous = routeBaseline.routeId()
+            val current = track.routedDevice?.id
+            val initial = routeBaseline.initialEvent(current)
+            trace("route event: previous=$previous current=$current initial=$initial")
+            if (!initial) onRouteChange()
         }
         track.addOnRoutingChangedListener(routeListener, Handler(Looper.getMainLooper()))
     }
 
     override fun play() { track.play() }
     override fun pause() { track.pause() }
+    override fun presentationValid(): Boolean = routeBaseline.trackingValid()
+    override fun routeRevision(): Long = routeBaseline.revision()
     override fun write(samples: FloatArray, offset: Int, count: Int): Int {
-        routeBaseline.beforeWrite()
+        if (!routeBaseline.beginWrite()) return 0
         return track.write(samples, offset, count, AudioTrack.WRITE_NON_BLOCKING)
     }
 
@@ -47,13 +58,33 @@ internal class AndroidPcmSink(rate: Int, onRouteChange: () -> Unit = {}) : Contr
         val current = track.routedDevice?.id
         // A route is unavailable before play. Callers cannot accept a later
         // route change as proof that earlier frames reached the same device.
-        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-            check(current != null)
-            if (route == null) route = current else check(route == current)
+        if (track.playState == AudioTrack.PLAYSTATE_PLAYING && routeBaseline.trackingValid()) {
+            val baseline = routeBaseline.routeId()
+            if (baseline == null) {
+                check(track.playbackHeadPosition == 0)
+                return 0
+            }
+            check(current == baseline)
         }
         return track.playbackHeadPosition.toLong() and 0xffffffffL
+    }
+
+    override fun recoveryRoute(): Int? = if (enableRecovery) track.routedDevice?.id else null
+
+    override fun recoveryProbe(): RecoveryProbe? {
+        if (!enableRecovery) return null
+        return runCatching {
+            val route = track.routedDevice?.id ?: return null
+            val stamp = AudioTimestamp()
+            if (!track.getTimestamp(stamp)) return null
+            // AudioTrack guarantees only the low 32 bits of AudioTimestamp's
+            // frame position. Sessions are bounded below one wrap.
+            RecoveryProbe(route, audioTrackTimestampFrame(stamp.framePosition), stamp.nanoTime, System.nanoTime())
+        }.getOrNull()
     }
 
     override fun flush() { track.flush() }
     override fun release() { track.removeOnRoutingChangedListener(routeListener); track.release() }
 }
+
+internal fun audioTrackTimestampFrame(frame: Long): Long = frame and 0xffffffffL

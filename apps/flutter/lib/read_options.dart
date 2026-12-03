@@ -4,14 +4,14 @@ import 'dart:io';
 /// Combine saved options with the explicit action's cache, offline and voice choices.
 Map<String, Object?> composeLoadDocument(
   Map<String, Object?> saved,
-  String cacheDir, {
+  String? cacheDir, {
   bool offline = true,
   String? speaker,
   bool? isAndroid,
 }) {
   final doc = Map<String, Object?>.from(jsonDecode(jsonEncode(saved)) as Map);
   final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
-  load.putIfAbsent('cache_dir', () => cacheDir);
+  if (cacheDir != null) load.putIfAbsent('cache_dir', () => cacheDir);
   if (isAndroid ?? Platform.isAndroid) {
     load.putIfAbsent('threads', () => 4);
   }
@@ -67,6 +67,7 @@ Map<String, Object?> loadOptions(
 Map<String, Object?> renderOptions({
   Map<String, Object?> saved = const {},
   String? steering,
+  String? steeringPreset,
   bool? frameStreaming,
   bool supportsStreamUnit = true,
 }) {
@@ -77,6 +78,24 @@ Map<String, Object?> renderOptions({
   final output = Map<String, Object?>.from((snapshot['output'] as Map?) ?? {});
   if (steering != null && steering.trim().isNotEmpty) {
     render['steer'] = steering.trim();
+  }
+  if (steeringPreset != null) {
+    const hashes = {
+      'angry':
+          'e3dbf5fb02262d2061e55eefb2ba8c0bc04b24ee3db1a496714cb2c2a370334b',
+      'fear':
+          '42f864c52d0fe00573780d22263ab7ca653ba72692349be1575b779bf5762b74',
+      'sad': '6dd269f6f60195fe6b93313d2cd49e4d0d35ee8996a84a999e7bfb18fa7bc260',
+    };
+    final hash = hashes[steeringPreset];
+    if (hash == null) {
+      throw ArgumentError.value(steeringPreset, 'steeringPreset');
+    }
+    render['steer'] =
+        'hf://jmtl/hk-cantonese-cc0-qwen3-tts-emotion-steering@v0.1.1/presets/$steeringPreset.safetensors#sha256=$hash';
+    render['steer_scale'] = 0.1875;
+    render['steer_layers'] = [21, 22, 23, 24, 25];
+    render.remove('steer_scales');
   }
   if (!supportsStreamUnit &&
       (frameStreaming == false ||

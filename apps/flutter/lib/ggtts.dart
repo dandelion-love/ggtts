@@ -18,6 +18,18 @@ typedef _AbiVersionC = Uint32 Function();
 typedef _AbiVersionD = int Function();
 typedef _LoadOptsC = Int32 Function(Pointer<Utf8>, Pointer<Uint64>);
 typedef _LoadOptsD = int Function(Pointer<Utf8>, Pointer<Uint64>);
+typedef _PrefetchSteerC = Int32 Function(
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Int32,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _PrefetchSteerD = int Function(
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  int,
+  Pointer<Pointer<Utf8>>,
+);
 typedef _ProgressC = Void Function(Pointer<Utf8>, Pointer<Void>);
 typedef _LoadProgressC = Int32 Function(
   Pointer<Utf8>,
@@ -46,6 +58,64 @@ typedef _LoadCancelD = int Function(
   Pointer<Void>,
 );
 typedef _PieceC = Int32 Function(Pointer<Void>, Pointer<Float>, Size, Uint32);
+
+final class _NativeEvidence extends Struct {
+  @Size()
+  external int chunk;
+  external Pointer<Uint8> text;
+  @Size()
+  external int textLen;
+  @Uint64()
+  external int seed;
+  @Uint32()
+  external int draw;
+  @Uint32()
+  external int stop;
+  @Size()
+  external int start;
+  @Size()
+  external int speechEnd;
+  external Pointer<Float> samples;
+  @Size()
+  external int len;
+  @Uint32()
+  external int rate;
+}
+
+typedef _EvidenceCallbackC = Int32 Function(
+  Pointer<Void>,
+  Pointer<_NativeEvidence>,
+);
+typedef _EvidenceRenderC = Int32 Function(
+  Uint64,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Pointer<NativeFunction<_EvidenceCallbackC>>,
+  Pointer<Void>,
+);
+typedef _EvidenceRenderD = int Function(
+  int,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Pointer<NativeFunction<_EvidenceCallbackC>>,
+  Pointer<Void>,
+);
+typedef _EvidenceCancelC = Int32 Function(
+  Uint64,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Uint64,
+  Pointer<NativeFunction<_EvidenceCallbackC>>,
+  Pointer<Void>,
+);
+typedef _EvidenceCancelD = int Function(
+  int,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  int,
+  Pointer<NativeFunction<_EvidenceCallbackC>>,
+  Pointer<Void>,
+);
 typedef _RenderOptsC = Int32 Function(
   Uint64,
   Pointer<Utf8>,
@@ -136,9 +206,10 @@ typedef _StringFreeD = void Function(Pointer<Utf8>);
 
 /// A call the library refused: its code and ggtts_last_error()'s message.
 class GgttsException implements Exception {
-  GgttsException(this.code, this.message);
+  GgttsException(this.code, this.message, {this.key});
   final int code;
   final String message;
+  final String? key;
   @override
   String toString() => 'ggtts error $code: $message';
 }
@@ -149,6 +220,22 @@ class Pcm {
   final Float32List samples;
   final int rate;
   double get seconds => samples.length / rate;
+}
+
+/// A copied kept chunk and its positions in the generated stream, not a device playback position.
+class EvidencePiece {
+  const EvidencePiece({
+    required this.chunk,
+    required this.text,
+    required this.start,
+    required this.speechEnd,
+    required this.pcm,
+  });
+  final int chunk;
+  final String text;
+  final int start;
+  final int speechEnd;
+  final Pcm pcm;
 }
 
 /// Open the platform library and check its ABI before looking up newer entry points.
@@ -219,13 +306,75 @@ class Ggtts {
 
   int abiVersion() => _abiVersion();
 
+  /// Populate the engine's steering cache without loading a model.
+  /// This is synchronous and must run off the UI isolate.
+  String prefetchSteer(String url, {String? cacheDir, bool offline = false}) {
+    if (_abiVersion() < 11) {
+      throw UnsupportedError('Steering prefetch requires native ABI 11.');
+    }
+    final prefetch = _lib.lookupFunction<_PrefetchSteerC, _PrefetchSteerD>(
+      'ggtts_prefetch_steer',
+    );
+    return using((arena) {
+      final result = arena<Pointer<Utf8>>();
+      result.value = nullptr;
+      _check(
+        prefetch(
+          url.toNativeUtf8(allocator: arena),
+          cacheDir == null ? nullptr : cacheDir.toNativeUtf8(allocator: arena),
+          offline ? 1 : 0,
+          result,
+        ),
+      );
+      final path = result.value;
+      if (path == nullptr) {
+        throw StateError('Steering prefetch returned no path.');
+      }
+      try {
+        return path.toDartString();
+      } finally {
+        _stringFree(path);
+      }
+    });
+  }
+
+  /// Engine-owned installable releases; no model load or network is needed.
+  Map<String, Object?> modelCatalog() {
+    if (_abiVersion() < 10) {
+      throw UnsupportedError('Model catalog requires native ABI 10.');
+    }
+    final catalog = _lib.lookupFunction<_SchemaC, _SchemaC>(
+      'ggtts_model_catalog',
+    )();
+    if (catalog == nullptr) throw StateError('Model catalog is unavailable.');
+    final value = jsonDecode(catalog.toDartString());
+    if (value is! Map<String, dynamic> ||
+        value['format'] != 'ggtts-model-catalog/1' ||
+        value['models'] is! List) {
+      throw const FormatException('Invalid model catalog.');
+    }
+    return Map<String, Object?>.from(value);
+  }
+
   String _error() {
     final p = _lastError();
     return p == nullptr ? '' : p.toDartString();
   }
 
   void _check(int rc) {
-    if (rc != _ok) throw GgttsException(rc, _error());
+    if (rc != _ok) {
+      final message = _error();
+      String? key;
+      try {
+        final pointer = _lib.lookupFunction<_LastErrorC, _LastErrorC>(
+          'ggtts_last_error_key',
+        )();
+        if (pointer != nullptr) key = pointer.toDartString();
+      } on ArgumentError {
+        // Some older test or third-party libraries omit optional introspection.
+      }
+      throw GgttsException(rc, message, key: key);
+    }
   }
 
   /// ggtts_load_opts with a load document, for example {"load": {"offline": true}}.
@@ -404,6 +553,90 @@ class Ggtts {
         if (callbackError != null) {
           Error.throwWithStackTrace(callbackError!, callbackStack!);
         }
+        _check(rc);
+      });
+    } finally {
+      callback.close();
+    }
+  }
+
+  /// Evidence belongs to kept chunks and is provisional until the call succeeds.
+  /// Frame streaming cannot supply kept-chunk evidence and is refused by the engine.
+  void renderEvidence(
+    int handle,
+    String text,
+    Map<String, Object?>? options,
+    bool Function(EvidencePiece) onPiece, {
+    int? cancellationToken,
+  }) {
+    if (_abiVersion() < 9) {
+      throw UnsupportedError(
+        'Cancellable stream evidence requires native ABI 9.',
+      );
+    }
+    Object? callbackError;
+    StackTrace? callbackStack;
+    final callback = NativeCallable<_EvidenceCallbackC>.isolateLocal((
+      Pointer<Void> _,
+      Pointer<_NativeEvidence> pointer,
+    ) {
+      try {
+        if (pointer == nullptr) throw StateError('null evidence');
+        final p = pointer.ref;
+        if (p.rate == 0 ||
+            p.len > 0x7fffffff ||
+            p.textLen > 0x7fffffff ||
+            (p.samples == nullptr && p.len != 0) ||
+            (p.text == nullptr && p.textLen != 0) ||
+            p.speechEnd < p.start ||
+            p.speechEnd - p.start > p.len) {
+          throw StateError('invalid native stream evidence');
+        }
+        final copiedText = p.textLen == 0
+            ? ''
+            : utf8.decode(p.text.asTypedList(p.textLen));
+        final copiedSamples = p.len == 0
+            ? Float32List(0)
+            : Float32List.fromList(p.samples.asTypedList(p.len));
+        return onPiece(
+              EvidencePiece(
+                chunk: p.chunk,
+                text: copiedText,
+                start: p.start,
+                speechEnd: p.speechEnd,
+                pcm: Pcm(copiedSamples, p.rate),
+              ),
+            )
+            ? 0
+            : 1;
+      } catch (error, stack) {
+        callbackError = error;
+        callbackStack = stack;
+        return 1;
+      }
+    }, exceptionalReturn: 1);
+    try {
+      using((arena) {
+        final t = text.toNativeUtf8(allocator: arena);
+        final doc = options == null
+            ? nullptr.cast<Utf8>()
+            : jsonEncode(options).toNativeUtf8(allocator: arena);
+        final rc = cancellationToken == null
+            ? _lib.lookupFunction<_EvidenceRenderC, _EvidenceRenderD>(
+                'ggtts_render_document_evidence',
+              )(handle, t, doc, callback.nativeFunction, nullptr)
+            : _lib.lookupFunction<_EvidenceCancelC, _EvidenceCancelD>(
+                'ggtts_render_document_evidence_cancellable',
+              )(
+                handle,
+                t,
+                doc,
+                cancellationToken,
+                callback.nativeFunction,
+                nullptr,
+              );
+        if (callbackError != null)
+          Error.throwWithStackTrace(callbackError!, callbackStack!);
         _check(rc);
       });
     } finally {

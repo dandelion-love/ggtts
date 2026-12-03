@@ -51,6 +51,7 @@ void main() {
         await waitFor(find.text('Model ready.'));
         await tap('Speak');
         await waitFor(find.text('Read failed.'));
+        await tap('Technical details');
         expect(
           find.textContaining('Audio sample rate changed during the read.'),
           findsOneWidget,
@@ -79,9 +80,7 @@ void main() {
         expect(tester.widget<FilledButton>(speak).onPressed, isNotNull);
         mode(2);
         await tap('Speak');
-        await waitFor(
-          find.text('Audio submitted. Save the read or discard it.'),
-        );
+        await waitFor(find.text('Ready to save'));
         // The real fixture callback hands off 2048 PCM frames; the same read's
         // UI receives its sampled spectrum, including silent-but-valid PCM.
         await waitFor(find.byKey(const Key('spectrum_1')));

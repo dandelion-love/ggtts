@@ -1,0 +1,213 @@
+import 'dart:isolate';
+
+import 'ggtts.dart';
+
+/// The engine can identify a release but does not provide verified file pins.
+class PublishedModelFilesUnavailable implements Exception {
+  const PublishedModelFilesUnavailable();
+}
+
+class PublishedModelFile {
+  const PublishedModelFile({
+    required this.role,
+    required this.filename,
+    required this.url,
+    required this.sizeBytes,
+    required this.sha256,
+    required this.licence,
+  });
+  final String role, filename, sha256, licence;
+  final Uri url;
+  final int sizeBytes;
+}
+
+class PublishedModel {
+  const PublishedModel({
+    required this.id,
+    required this.title,
+    required this.description,
+    required this.engine,
+    required this.sizeBytes,
+    required this.voices,
+    required this.isDefault,
+    this.requiresVoice = false,
+    this.defaultSpeaker,
+    this.files,
+  });
+  final String id, title, description, engine;
+  final int sizeBytes, voices;
+  final bool isDefault;
+  final bool requiresVoice;
+  final String? defaultSpeaker;
+
+  /// Null means the loaded engine predates file metadata in its catalog.
+  final List<PublishedModelFile>? files;
+
+  String get details => [
+    if (description.isNotEmpty) description,
+    '${(sizeBytes / 1000000000).toStringAsFixed(2)} GB',
+    if (!requiresVoice) '$voices ${voices == 1 ? 'voice' : 'voices'}',
+  ].join(' · ');
+}
+
+/// Resolve the saved selection against the engine catalog. Explicit codec or
+/// unsupported voice overrides make it a custom configuration.
+PublishedModel? selectedPublishedModel(
+  Map<String, Object?> settings,
+  List<PublishedModel> models,
+) {
+  final raw = settings['load'];
+  if (raw != null && raw is! Map) return null;
+  final load = raw as Map? ?? const {};
+  if (load['codec'] != null) return null;
+  final selected = load['model'];
+  final engine = load['engine'];
+  for (final model in models) {
+    if ((selected == null || selected == ''
+            ? model.isDefault
+            : selected == model.id) &&
+        (engine == null || engine == 'auto' || engine == model.engine) &&
+        (load['voice'] == null || model.requiresVoice)) {
+      return model;
+    }
+  }
+  return null;
+}
+
+List<PublishedModelFile> _parseFiles(Object? value, int totalBytes) {
+  if (value is! List || value.isEmpty || value.length > 100) {
+    throw const FormatException('Invalid model files');
+  }
+  final files = <PublishedModelFile>[];
+  final roles = <String>{};
+  var total = 0;
+  for (final row in value) {
+    if (row is! Map ||
+        row['role'] is! String ||
+        row['filename'] is! String ||
+        row['url'] is! String ||
+        row['size_bytes'] is! int ||
+        row['sha256'] is! String ||
+        row['licence'] is! String) {
+      throw const FormatException('Invalid model file');
+    }
+    final role = row['role'] as String;
+    final filename = row['filename'] as String;
+    final digest = row['sha256'] as String;
+    final size = row['size_bytes'] as int;
+    final url = Uri.tryParse(row['url'] as String);
+    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$').hasMatch(role) ||
+        !roles.add(role) ||
+        !RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$').hasMatch(filename) ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(digest) ||
+        size <= 0 ||
+        url == null ||
+        url.scheme != 'https' ||
+        url.host.isEmpty ||
+        url.userInfo.isNotEmpty ||
+        url.hasFragment ||
+        (row['licence'] as String).isEmpty) {
+      throw const FormatException('Invalid model file');
+    }
+    total += size;
+    files.add(
+      PublishedModelFile(
+        role: role,
+        filename: filename,
+        url: url,
+        sizeBytes: size,
+        sha256: digest,
+        licence: row['licence'] as String,
+      ),
+    );
+  }
+  if (total != totalBytes) {
+    throw const FormatException('Invalid model file sizes');
+  }
+  return List.unmodifiable(files);
+}
+
+/// Only the historic default is guaranteed by pre-catalog engine versions.
+const legacyModels = [
+  PublishedModel(
+    id: 'hk-cantonese-1.7b',
+    title: 'Hong Kong Cantonese · Qwen3-TTS 1.7B',
+    description: 'Recommended',
+    engine: 'qwen3-tts',
+    sizeBytes: 2333984768,
+    voices: 2,
+    isDefault: true,
+  ),
+];
+
+List<PublishedModel> parseModelCatalog(Map<String, Object?> catalog) {
+  final rows = catalog['models'];
+  if (catalog['format'] != 'ggtts-model-catalog/1' ||
+      rows is! List ||
+      rows.length > 1000) {
+    throw const FormatException('Invalid model catalog');
+  }
+  final models = <PublishedModel>[];
+  final ids = <String>{};
+  for (final row in rows) {
+    if (row is! Map ||
+        row['id'] is! String ||
+        row['title'] is! String ||
+        row['description'] is! String ||
+        row['engine'] is! String ||
+        row['size_bytes'] is! int ||
+        row['voices'] is! int ||
+        row['default'] is! bool) {
+      throw const FormatException('Invalid model catalog entry');
+    }
+    final id = row['id'] as String;
+    if (row.containsKey('requires_voice') && row['requires_voice'] is! bool) {
+      throw const FormatException('Invalid model catalog entry');
+    }
+    if (row['default_speaker'] != null &&
+        (row['default_speaker'] is! String ||
+            (row['default_speaker'] as String).isEmpty)) {
+      throw const FormatException('Invalid default speaker');
+    }
+    if (!RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$').hasMatch(id) ||
+        const {'manual', 'published', 'compact'}.contains(id) ||
+        id.toLowerCase().endsWith('.gguf') ||
+        id.toLowerCase().endsWith('.json') ||
+        !ids.add(id) ||
+        (row['size_bytes'] as int) <= 0 ||
+        (row['voices'] as int) < 0 ||
+        (row['title'] as String).isEmpty ||
+        (row['engine'] as String).isEmpty) {
+      throw const FormatException('Invalid model catalog entry');
+    }
+    models.add(
+      PublishedModel(
+        id: id,
+        title: row['title'] as String,
+        description: row['description'] as String,
+        engine: row['engine'] as String,
+        sizeBytes: row['size_bytes'] as int,
+        voices: row['voices'] as int,
+        isDefault: row['default'] as bool,
+        requiresVoice: row['requires_voice'] == true,
+        defaultSpeaker: row['default_speaker'] as String?,
+        files: row.containsKey('files')
+            ? _parseFiles(row['files'], row['size_bytes'] as int)
+            : null,
+      ),
+    );
+  }
+  if (models.isEmpty || models.where((m) => m.isDefault).length != 1) {
+    throw const FormatException('Invalid model catalog default');
+  }
+  return List.unmodifiable(models);
+}
+
+Future<List<PublishedModel>> loadPublishedModels() async {
+  try {
+    final catalog = await Isolate.run(() => Ggtts(openGgtts()).modelCatalog());
+    return parseModelCatalog(catalog);
+  } catch (_) {
+    return legacyModels;
+  }
+}

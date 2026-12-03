@@ -50,6 +50,59 @@ class ObservedStore extends FakeStore {
 }
 
 void main() {
+  testWidgets(
+    'adaptive wait is explicit, saved and preserves other output settings',
+    (tester) async {
+      final store = FakeStore();
+      store.document = {
+        'output': {'stream': 'raw'},
+      };
+      await tester.pumpWidget(MaterialApp(home: SettingsPage(store: store)));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('adaptive_buffer_ms'));
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      await tester.ensureVisible(field);
+      await tester.enterText(field, '5000');
+      await tester.ensureVisible(find.text('Save settings'));
+      await tester.tap(find.text('Save settings'));
+      await tester.pumpAndSettle();
+      expect(store.document['output'], {
+        'stream': 'raw',
+        'adaptive_buffer_ms': 5000,
+      });
+    },
+  );
+
+  testWidgets(
+    'adaptive wait refuses invalid or conflicting settings without saving',
+    (tester) async {
+      final store = FakeStore();
+      store.document = {
+        'output': {'playback_prebuffer_ms': 100},
+      };
+      await tester.pumpWidget(MaterialApp(home: SettingsPage(store: store)));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('adaptive_buffer_ms'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, '20001');
+      await tester.ensureVisible(find.text('Save settings'));
+      await tester.tap(find.text('Save settings'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('whole number from 0 to 20000'),
+        findsOneWidget,
+      );
+      expect(store.document['output'], {'playback_prebuffer_ms': 100});
+      await tester.ensureVisible(field);
+      await tester.enterText(field, '5000');
+      await tester.ensureVisible(find.text('Save settings'));
+      await tester.tap(find.text('Save settings'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('cannot be combined'), findsOneWidget);
+      expect(store.document['output'], {'playback_prebuffer_ms': 100});
+    },
+  );
+
   testWidgets('a rejected selection reports the error and keeps settings', (
     tester,
   ) async {

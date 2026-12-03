@@ -673,3 +673,17 @@ fn a_whole_read_refuses_the_stream_level_options() {
     }
     ggtts_free(h);
 }
+
+#[test]
+fn model_render_refuses_adaptive_playback_policy_by_name() {
+    let h = fresh();
+    let (code, out) = render_doc(h, Some(r#"{"output":{"adaptive_buffer_ms":5000}}"#));
+    assert_eq!((code, out.len()), (GGTTS_ERR_ARG, 0));
+    let key = ggtts_last_error_key();
+    assert!(!key.is_null());
+    assert_eq!(
+        unsafe { std::ffi::CStr::from_ptr(key) }.to_str().unwrap(),
+        "output.adaptive_buffer_ms"
+    );
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+}

@@ -250,6 +250,8 @@ pub struct Tuning {
     pub subtalker_speculate: Option<usize>,
     /// Trained drafter offsets for the speculative codebooks; none drafts from the rows unchanged.
     pub subtalker_draft_offsets: Option<std::path::PathBuf>,
+    /// A tree of drafted codebooks per verify pass; none verifies a chain.
+    pub subtalker_draft_tree: Option<std::path::PathBuf>,
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
@@ -269,6 +271,7 @@ impl Tuning {
             subtalker_top_p: load.subtalker_top_p,
             subtalker_speculate: load.subtalker_speculate.as_deref().and_then(|k| k.parse().ok()),
             subtalker_draft_offsets: load.subtalker_draft_offsets.clone(),
+            subtalker_draft_tree: load.subtalker_draft_tree.clone(),
             max_frames: load.max_frames,
             language: load
                 .language
@@ -300,6 +303,7 @@ impl Tuning {
             voice.speculate = k;
         }
         voice.draft_offsets = self.subtalker_draft_offsets.clone();
+        voice.draft_tree = self.subtalker_draft_tree.clone();
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
         }
@@ -396,6 +400,11 @@ mod tuning_tests {
             Some("o.safetensors".into())
         );
         assert_eq!(voice(&[]).draft_offsets, None, "unset drafts from the rows unchanged");
+        assert_eq!(
+            voice(&["--subtalker-speculate", "2", "--subtalker-draft-tree", "t.json"]).draft_tree,
+            Some("t.json".into())
+        );
+        assert_eq!(voice(&[]).draft_tree, None, "unset verifies a chain");
         // The sub-talker samples with its own settings, and with the talker's where none is given.
         let sub = s.subtalker();
         assert_eq!(

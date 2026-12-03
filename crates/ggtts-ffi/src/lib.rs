@@ -69,7 +69,7 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 6 adds one-shot cancellation tokens and cancellable stream rendering.
 /// Version 7 adds synchronous load progress notices.
 /// Version 8 adds cooperative load cancellation.
-pub const GGTTS_ABI_VERSION: u32 = 8;
+pub const GGTTS_ABI_VERSION: u32 = 10;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -1098,6 +1098,105 @@ pub unsafe extern "C" fn ggtts_render_opts_cancellable(
     })
 }
 
+/// An ordered raw PCM or chunk-completion event; all pointers are borrowed during the callback.
+#[repr(C)]
+pub struct BoundaryEvent {
+    pub kind: u32,  // 0 PCM, 1 chunk complete
+    pub flags: u32, // PCM provisional=1; completion sentence=2, paragraph=4, input=8
+    pub chunk: usize,
+    pub text: *const u8,
+    pub text_len: usize,
+    pub start: usize,
+    pub samples: *const f32,
+    pub len: usize,
+    pub rate: u32,
+}
+pub type BoundaryFn = extern "C" fn(user: *mut c_void, event: *const BoundaryEvent) -> i32;
+
+/// Raw options-document stream with planned chunk events and a one-shot cancellation token.
+/// # Safety
+/// The strings and callback must be valid for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_render_opts_boundaries_cancellable(
+    handle: u64,
+    text: *const c_char,
+    options_json: *const c_char,
+    cancel_id: u64,
+    callback: Option<BoundaryFn>,
+    user: *mut c_void,
+) -> i32 {
+    guard(|| {
+        let signal = cancel_registry()
+            .get(cancel_id)
+            .ok_or((GGTTS_ERR_HANDLE, "unknown cancellation token".into()))?;
+        let text = unsafe { arg(text, "text") }?;
+        let doc = match unsafe { opt_arg(options_json, "options_json") }? {
+            None => Options::default(),
+            Some(json) => Options::from_render_json(json).map_err(refused)?,
+        };
+        binding::check_document(&doc, false)?;
+        let callback = callback.ok_or((GGTTS_ERR_ARG, "event callback is NULL".into()))?;
+        let base = defaults().get_or_insert_with(HashMap::new).get(&handle).cloned();
+        let mut o = match base {
+            Some(base) => binding::layer_render(&base, doc)?,
+            None => doc,
+        };
+        if let Some(cache) = load_cache().get_or_insert_with(HashMap::new).get(&handle) {
+            cache.apply(&mut o);
+        }
+        with_engine(handle, |engine, instruction| {
+            if o.render.instruction.is_none() {
+                o.render.instruction = instruction.map(String::from);
+            }
+            let mut sink = |event: ggtts_core::pipeline::BoundaryStreamEvent<'_>| {
+                use ggtts_core::pipeline::BoundaryStreamEvent;
+                let data = match event {
+                    BoundaryStreamEvent::Pcm {
+                        chunk,
+                        text,
+                        start,
+                        samples,
+                        sample_rate,
+                        provisional,
+                    } => BoundaryEvent {
+                        kind: 0,
+                        flags: u32::from(provisional),
+                        chunk,
+                        text: text.as_ptr(),
+                        text_len: text.len(),
+                        start,
+                        samples: samples.as_ptr(),
+                        len: samples.len(),
+                        rate: sample_rate,
+                    },
+                    BoundaryStreamEvent::ChunkComplete {
+                        chunk,
+                        text,
+                        end,
+                        sentence_end,
+                        paragraph_end,
+                        end_of_input,
+                    } => BoundaryEvent {
+                        kind: 1,
+                        flags: (u32::from(sentence_end) << 1)
+                            | (u32::from(paragraph_end) << 2)
+                            | (u32::from(end_of_input) << 3),
+                        chunk,
+                        text: text.as_ptr(),
+                        text_len: text.len(),
+                        start: end,
+                        samples: std::ptr::null(),
+                        len: 0,
+                        rate: 0,
+                    },
+                };
+                callback(user, &data) == 0
+            };
+            binding::render_document_boundaries_cancellable(engine, text, &o, &mut sink, &signal).map(|_| ())
+        })
+    })
+}
+
 /// Free a buffer [`ggtts_render`] returned.
 ///
 /// # Safety
@@ -1804,6 +1903,311 @@ mod cancellation_ffi_tests {
         0
     }
 
+    #[derive(Default)]
+    struct Boundaries {
+        records: Vec<(u32, u32, usize, usize, usize, Vec<u8>)>,
+        samples: usize,
+        audio: Vec<f32>,
+        stop_on_pcm: bool,
+    }
+    extern "C" fn record_boundary(user: *mut c_void, e: *const BoundaryEvent) -> i32 {
+        let c = unsafe { &mut *(user as *mut Boundaries) };
+        let e = unsafe { &*e };
+        let text = unsafe { std::slice::from_raw_parts(e.text, e.text_len) }.to_vec();
+        c.records.push((e.kind, e.flags, e.chunk, e.start, e.len, text));
+        if e.kind == 0 {
+            c.samples += e.len;
+            c.audio
+                .extend_from_slice(unsafe { std::slice::from_raw_parts(e.samples, e.len) });
+        }
+        i32::from(c.stop_on_pcm && e.kind == 0)
+    }
+
+    extern "C" fn collect_plain_audio(user: *mut c_void, samples: *const f32, len: usize, _rate: u32) -> i32 {
+        let out = unsafe { &mut *(user as *mut Vec<f32>) };
+        out.extend_from_slice(unsafe { std::slice::from_raw_parts(samples, len) });
+        0
+    }
+
+    #[test]
+    fn boundary_stream_orders_pcm_and_planned_ends_and_refuses_levelled() {
+        let (started, _waiting) = mpsc::channel();
+        let handle = register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started,
+                    first: false,
+                }),
+                None,
+            ),
+        );
+        let mut token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+        let text = CString::new("first sentence. second sentence. third sentence.").unwrap();
+        let raw =
+            CString::new(r#"{"output":{"stream":"raw"},"render":{"chunk_ceiling":12,"split_at_sentence_end":true}}"#)
+                .unwrap();
+        let mut c = Boundaries::default();
+        assert_eq!(
+            unsafe {
+                ggtts_render_opts_boundaries_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    raw.as_ptr(),
+                    token,
+                    Some(record_boundary),
+                    (&mut c as *mut Boundaries).cast(),
+                )
+            },
+            GGTTS_OK
+        );
+        assert!(c.records.iter().filter(|r| r.0 == 1).count() > 1);
+        let mut offset = 0;
+        let mut completed = 0;
+        for (kind, _flags, chunk, start, len, text) in &c.records {
+            assert!(!text.is_empty());
+            assert_eq!(*chunk, completed);
+            if *kind == 0 {
+                assert_eq!(*start, offset);
+                offset += len;
+            } else {
+                assert_eq!(*start, offset);
+                completed += 1;
+            }
+        }
+        assert_eq!(offset, c.samples);
+        // FakeEngine keeps per-text state, so compare fresh equivalent engines.
+        let (other_started, _other_waiting) = mpsc::channel();
+        let other_handle = register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started: other_started,
+                    first: false,
+                }),
+                None,
+            ),
+        );
+        let mut legacy = Vec::<f32>::new();
+        assert_eq!(
+            unsafe {
+                ggtts_render_opts_cancellable(
+                    other_handle,
+                    text.as_ptr(),
+                    raw.as_ptr(),
+                    token,
+                    Some(collect_plain_audio),
+                    (&mut legacy as *mut Vec<f32>).cast(),
+                )
+            },
+            GGTTS_OK
+        );
+        assert_eq!(c.audio.len(), legacy.len(), "PCM length differs");
+        let mismatch = c.audio.iter().zip(&legacy).position(|(a, b)| a != b);
+        assert!(mismatch.is_none(), "PCM differs at {mismatch:?}");
+        assert_eq!(ggtts_free(other_handle), GGTTS_OK);
+        assert_ne!(c.records.last().unwrap().1 & 8, 0);
+        let levelled = CString::new(r#"{"output":{"stream":"levelled"}}"#).unwrap();
+        let count = c.records.len();
+        assert_eq!(
+            unsafe {
+                ggtts_render_opts_boundaries_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    levelled.as_ptr(),
+                    token,
+                    Some(record_boundary),
+                    (&mut c as *mut Boundaries).cast(),
+                )
+            },
+            GGTTS_ERR_ARG
+        );
+        assert_eq!(c.records.len(), count);
+        let mut stop = Boundaries {
+            stop_on_pcm: true,
+            ..Boundaries::default()
+        };
+        assert_eq!(
+            unsafe {
+                ggtts_render_opts_boundaries_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    raw.as_ptr(),
+                    token,
+                    Some(record_boundary),
+                    (&mut stop as *mut Boundaries).cast(),
+                )
+            },
+            GGTTS_ERR_STOPPED
+        );
+        assert_eq!(stop.records.len(), 1);
+        assert_eq!(ggtts_cancel_free(token), GGTTS_OK);
+        assert_eq!(ggtts_free(handle), GGTTS_OK);
+    }
+
+    #[test]
+    fn boundary_stream_stop_during_generation_has_no_events() {
+        let (started, waiting) = mpsc::channel();
+        let handle = register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started,
+                    first: true,
+                }),
+                None,
+            ),
+        );
+        let mut token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+        let worker = std::thread::spawn(move || {
+            let text = CString::new("test.").unwrap();
+            let raw = CString::new(r#"{"output":{"stream":"raw"}}"#).unwrap();
+            let mut capture = Boundaries::default();
+            let rc = unsafe {
+                ggtts_render_opts_boundaries_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    raw.as_ptr(),
+                    token,
+                    Some(record_boundary),
+                    (&mut capture as *mut Boundaries).cast(),
+                )
+            };
+            (rc, capture.records.len())
+        });
+        waiting
+            .recv_timeout(Duration::from_secs(5))
+            .expect("render did not start");
+        assert_eq!(ggtts_cancel_signal(token), GGTTS_OK);
+        assert_eq!(worker.join().unwrap(), (GGTTS_ERR_STOPPED, 0));
+        assert_eq!(ggtts_cancel_free(token), GGTTS_OK);
+        assert_eq!(ggtts_free(handle), GGTTS_OK);
+    }
+
+    #[test]
+    fn boundary_stream_refuses_bad_arguments_before_callback() {
+        let (started, _waiting) = mpsc::channel();
+        let handle = register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started,
+                    first: false,
+                }),
+                None,
+            ),
+        );
+        let text = CString::new("test.").unwrap();
+        let malformed = CString::new("{").unwrap();
+        let raw = CString::new(r#"{"output":{"stream":"raw"}}"#).unwrap();
+        let mut token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+        let mut c = Boundaries::default();
+        let user = (&mut c as *mut Boundaries).cast();
+        assert_eq!(
+            unsafe {
+                ggtts_render_opts_boundaries_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    malformed.as_ptr(),
+                    token,
+                    Some(record_boundary),
+                    user,
+                )
+            },
+            GGTTS_ERR_ARG
+        );
+        assert_eq!(
+            unsafe {
+                ggtts_render_opts_boundaries_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    raw.as_ptr(),
+                    0,
+                    Some(record_boundary),
+                    user,
+                )
+            },
+            GGTTS_ERR_HANDLE
+        );
+        assert_eq!(
+            unsafe { ggtts_render_opts_boundaries_cancellable(handle, text.as_ptr(), raw.as_ptr(), token, None, user) },
+            GGTTS_ERR_ARG
+        );
+        assert!(c.records.is_empty());
+        assert_eq!(ggtts_cancel_free(token), GGTTS_OK);
+        assert_eq!(ggtts_free(handle), GGTTS_OK);
+    }
+
+    struct BlockedSink {
+        entered: mpsc::Sender<()>,
+        proceed: mpsc::Receiver<()>,
+        calls: usize,
+    }
+    extern "C" fn blocked_boundary(user: *mut c_void, _e: *const BoundaryEvent) -> i32 {
+        let c = unsafe { &mut *(user as *mut BlockedSink) };
+        c.calls += 1;
+        if c.calls == 1 {
+            let _ = c.entered.send(());
+            let _ = c.proceed.recv_timeout(Duration::from_secs(5));
+        }
+        0
+    }
+
+    #[test]
+    fn boundary_stream_stop_while_callback_blocked_suppresses_completion() {
+        let (started, _) = mpsc::channel();
+        let handle = register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started,
+                    first: false,
+                }),
+                None,
+            ),
+        );
+        let mut token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (proceed_tx, proceed_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let text = CString::new("test.").unwrap();
+            let raw = CString::new(r#"{"output":{"stream":"raw"}}"#).unwrap();
+            let mut capture = BlockedSink {
+                entered: entered_tx,
+                proceed: proceed_rx,
+                calls: 0,
+            };
+            let rc = unsafe {
+                ggtts_render_opts_boundaries_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    raw.as_ptr(),
+                    token,
+                    Some(blocked_boundary),
+                    (&mut capture as *mut BlockedSink).cast(),
+                )
+            };
+            (rc, capture.calls)
+        });
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("callback did not start");
+        assert_eq!(ggtts_cancel_signal(token), GGTTS_OK);
+        proceed_tx.send(()).unwrap();
+        assert_eq!(worker.join().unwrap(), (GGTTS_ERR_STOPPED, 1));
+        assert_eq!(ggtts_cancel_free(token), GGTTS_OK);
+        assert_eq!(ggtts_free(handle), GGTTS_OK);
+    }
+
     #[test]
     fn ffi_signal_interrupts_busy_generation_and_next_render_is_independent() {
         let (started, waiting) = mpsc::channel();
@@ -2098,3 +2502,5 @@ mod book_inspect_input_tests {
         assert!(matches!(result, Err((GGTTS_ERR_STOPPED, _))));
     }
 }
+
+mod adaptive_buffer;

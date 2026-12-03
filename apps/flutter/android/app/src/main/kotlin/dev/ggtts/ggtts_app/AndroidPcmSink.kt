@@ -49,6 +49,7 @@ internal class AndroidPcmSink(
     override fun pause() { track.pause() }
     override fun presentationValid(): Boolean = routeBaseline.trackingValid()
     override fun routeRevision(): Long = routeBaseline.revision()
+    override fun routeReady(): Boolean = routeBaseline.routeId() != null
     override fun write(samples: FloatArray, offset: Int, count: Int): Int {
         if (!routeBaseline.beginWrite()) return 0
         return track.write(samples, offset, count, AudioTrack.WRITE_NON_BLOCKING)
@@ -65,6 +66,16 @@ internal class AndroidPcmSink(
                 return 0
             }
             check(current == baseline)
+        }
+        return track.playbackHeadPosition.toLong() and 0xffffffffL
+    }
+
+    override fun adaptiveObservation(): LongArray = routeBaseline.adaptiveObservation()
+
+    override fun adaptiveHead(): Long {
+        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+            val baseline = routeBaseline.routeId()
+            check(baseline != null && track.routedDevice?.id == baseline)
         }
         return track.playbackHeadPosition.toLong() and 0xffffffffL
     }

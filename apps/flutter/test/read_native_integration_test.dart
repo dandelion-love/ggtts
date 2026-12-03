@@ -166,12 +166,12 @@ void main() {
         : 'Requires ABI 6 fixture via tool/test_read_native_fixture.sh',
   );
   test(
-    'Android default selects the existing native session',
+    'non-Android output selects the existing native session',
     () async {
-      final session = PlaybackSession.reserve(isAndroid: true);
+      final session = PlaybackSession.reserve(isAndroid: false);
       expect(session, isNotNull);
       expect(session!.usesPresentationTracking, isFalse);
-      final attached = PlaybackSession.attach(session.id, isAndroid: true);
+      final attached = PlaybackSession.attach(session.id, isAndroid: false);
       expect(attached.usesPresentationTracking, isFalse);
       expect(attached.state(), 0);
       expect(attached.stop(), 0);

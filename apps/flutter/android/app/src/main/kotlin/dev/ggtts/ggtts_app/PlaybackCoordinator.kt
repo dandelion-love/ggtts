@@ -67,6 +67,32 @@ internal class PlaybackCoordinator(
         return try { bridge!!.write(inner, samples) } catch (error: Throwable) { trace("write failed: ${error.javaClass.simpleName}"); failed = true; -3 }
     }
 
+    /** Coherent, bounded AudioTrack observation, not audible presentation.
+     *  [0,0,0,0,0] means initialization/baseline pending; a negative status
+     *  means invalid/closed. A valid observation is linearized between the
+     *  matching route-revision checks, before any later invalidation callback.
+     */
+    @Synchronized fun adaptiveProgress(session: Long): LongArray {
+        if (session == 0L || session != id || failed) return longArrayOf(-1, 0, 0, 0, 0)
+        if (state == 3) return longArrayOf(-2, 0, 0, 0, 0)
+        if (state == 0) return longArrayOf(0, 0, 0, 0, 0)
+        if (!valid(session)) return longArrayOf(-1, 0, 0, 0, 0)
+        return try {
+            val output = checkNotNull(bridge)
+            val before = output.adaptiveObservation(inner)
+            if (before.size != 3 || before[0] < 0 || before[0] == Long.MAX_VALUE || before[1] != 1L) return longArrayOf(-1, 0, 0, 0, 0)
+            if (before[2] == 0L) return longArrayOf(0, 0, 0, 0, 0)
+            if (before[2] != 1L) return longArrayOf(-1, 0, 0, 0, 0)
+            val observed = output.adaptiveSnapshot(inner)
+            val after = output.adaptiveObservation(inner)
+            if (after.size != 3 || before[0] != after[0] || after[1] != 1L || after[2] != 1L) return longArrayOf(-1, 0, 0, 0, 0)
+            // A session uses a single stable accounting epoch; any observed
+            // null/different route invalidates it permanently. Same-ID callbacks
+            // fence concurrent reads but do not assert physical route history.
+            longArrayOf(1, observed.head, observed.submitted, 0, state.toLong())
+        } catch (_: Throwable) { longArrayOf(-1, 0, 0, 0, 0) }
+    }
+
     @Synchronized fun submitted(session: Long): Long = snapshot(session)?.submitted ?: -1
     @Synchronized fun head(session: Long): Long = snapshot(session)?.head ?: -1
     private fun snapshot(session: Long): ControlledPcmSession.Snapshot? {

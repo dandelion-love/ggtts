@@ -1,10 +1,10 @@
 ---
 type: Research Finding
 title: The code predictor's k-row verify on LiteRT, on a phone
-description: On a Galaxy Z Fold5, a k-row verify of the Qwen3-TTS code predictor on LiteRT's CPU costs almost the same at 8 rows as at 1, but its one row is twice ggml's, so a 4-row pass costs 1.6 of ggml's one-row passes and speculative codebooks still do not pay; the GPU is slower than both.
+description: On two Snapdragon 8 Gen 2 phones, a k-row verify of the Qwen3-TTS code predictor on LiteRT's CPU costs almost the same at 8 rows as at 1, but its one row is 1.7 to 2.2x ggml's; measured clean, no speculative pass (K=4, K=8, 8-row tree) meets the bar against either runtime's one row, so speculative codebooks have reached their practical maximum on mobile CPU; the GPU is slower than both.
 tags: [android, qwen3-tts, litert, code-predictor, speculative, speed]
 status: draft
-generated: { by: claude-code/opus-5.5, at: 2026-12-02T20:45:00-07:00 }
+generated: { by: claude-code/opus-5.5, at: 2026-12-02T22:40:00-07:00 }
 sources:
   - { id: story, resource: "https://github.com/dandelion-love/ggtts/issues/585", title: "Run the Qwen3-TTS talker and code predictor on LiteRT (issue 585)" }
   - { id: verify, resource: "https://github.com/dandelion-love/ggtts/issues/722", title: "The code predictor's k-row verify cost (issue 722)" }
@@ -68,11 +68,76 @@ first int8 round's one row read 9.51 ms.
   largest value on the check's random inputs, which are not the predictor's real inputs. Its timing stands; whether its
   codes do is open.
 
-## What would change this
+Nothing here measures the talker on LiteRT (the rest of #585).
 
-LiteRT's one row is the lever. If XNNPACK's one-row path ran at ggml's 4.4 ms and the flat curve held, a 4-row pass
-would be about 0.8 of a one-row pass and K=4 would pay. That needs a profile of `v1` against `v2` on the phone, which
-this note does not have. Nothing here measures the talker on LiteRT (the rest of #585).
+## Where a LiteRT pass goes, and the gate
+
+A second pass (same day, int8, CPU, 3 rounds of 30 runs each unless stated) profiled the pass to see whether a
+fixed per-call cost could be cut. The rule a pass must meet for speculation to pay is
+`pass_ms < 4.43 × codes_per_pass − drafter_ms`, with ggml's one row (4.43 ms; re-measured 4.10 and 4.56 in this
+session) as the cost of a code without speculation.
+
+| What was varied | Result |
+|---|---|
+| Per-call overhead (wall time against LiteRT's native inference time, buffers created once and reused) | 0.03 to 0.1 ms a call. A whole `head` call takes 0.02 to 0.04 ms. There is no large fixed cost to cut |
+| One layer instead of five (`--layers 1`) | `v1` 1.9 ms, `v4` 1.9, `v8` 3.2. Five layers cost about 4x one, so about 0.4 ms of a pass does not scale with layers; the rest is the layers' weights |
+| Threads 1 / 2 / 4 / 6 | `v1` 9.5 / 7.4 / 8.0 / 9.0 ms; `v4` 10.3 / 7.4 / 7.0 / 7.1; `v8` 15.0 / 9.7 / 8.3 / 8.0. Two threads already reach the plateau; one row barely uses a second thread |
+| XNNPACK weight cache (`wcache`) | No change once built (`v4` 7.4 ms; the first round builds the cache and is slow) |
+| Drafter heads, each with its own weights, between passes (`cycle`) | 0.07 to 0.12 ms a head: 0.30 ms for K=4's three, 0.59 ms for K=8's seven, against about 0.8 ms for three on ggml |
+| `v4` run after the heads, round-robin, as a frame would (`cycle`) | 8.93 ms (8.85 / 10.81 / 8.93) straight after loading, against 7.00 run back to back (7.24 / 6.96 / 7.00). `v8`: 10.21 against 8.31. The next rows show the gap is the CPU's clock, not the heads |
+| The same round-robin with no heads (`cycle`, `v4` alone) | 8.96 ms (7.37 / 9.13 / 9.83 / 8.79): as slow as with the heads, so the heads are not the cause |
+| Round-robin after 100 warm-up rounds (`warm 100`), 21:56 to 22:01 | heads then `v4`: 7.17 ms (6.90 / 6.91 / 7.42 / 9.09). **Void: another benchmark ran on the same phone in this window.** Its load is the likely reason these runs were faster, so they are not used below |
+
+## The clean rerun, and the gate
+
+The warmed rounds were rerun with nothing else on the device, on two phones with the same Snapdragon 8 Gen 2: a
+Galaxy Tab S9 (SM-X710) idle apart from the system, and the Fold5 again. Each round runs every LiteRT configuration,
+then ggml's `cp_verify_bench` on the same device, so each bar comes from its own device's ggml.
+
+| Clean, 30 runs a round | Tab S9, 3 rounds | Fold5, 2 rounds |
+|---|---|---|
+| ggml q8_0, one row | 3.98 / 4.03 / 3.70 / 3.80 ms (median 3.89) | 4.42 / 3.83 / 3.75 ms (median 3.83) |
+| ggml q8_0, 4 rows | 4.81 / 4.98 / 3.19 / 4.77 ms | 5.49 / 4.84 / 5.80 ms |
+| LiteRT int8, one row, warmed | **6.56 ms** (6.52 / 6.61 / 6.56) | **8.29 ms** (8.70 / 7.87) |
+| LiteRT int8, heads then `v4`, warmed | **6.87 ms** (6.87 / 6.87 / 6.80); heads 0.06 to 0.09 ms each | **8.98 ms** (8.86 / 9.10) |
+| LiteRT int8, `v4` alone, warmed | 6.89 ms | not run |
+| LiteRT int8, heads then `v8`, warmed | 7.78 ms; seven heads 0.45 ms | not run |
+| LiteRT int8, back to back after `v1`, `v2` (`v4` / `v8`) | 6.84 / 7.89 ms | 7.17 / 9.54 ms |
+
+Warm-up does not explain the gap on the Fold5: warmed, the verify after the heads is 8.98 ms there, and 6.87 ms on
+the S9 with or without heads. What stays true on both devices: per-call overhead is negligible, the heads do not slow
+the verify after them, and LiteRT's one row is far slower than ggml's.
+
+The acceptances are the ones recorded for #722 and #724: 1.745 codes a pass for a K=4 chain, 1.78 for K=8, and about
+1.85 for the best 8-row tree (the K=4 chain plus 0.10). The gate asks for both baselines:
+
+* **(a) Against ggml's one row** (the code predictor stays on ggml, the verify moves to LiteRT):
+  `verify < ggml one row × codes − drafter`.
+* **(b) Against LiteRT's own one row** (the whole code predictor moves to LiteRT). This baseline only applies if
+  LiteRT's one row is the faster one, and it is not: 6.56 ms against ggml's 3.89 on the S9, 8.29 against 3.83 on the
+  Fold5. A predictor wholly on LiteRT would run each code 1.7x to 2.2x slower before any speculation.
+
+| Pass | (a) bar, S9 | LiteRT verify, S9 | (a) bar, Fold5 | LiteRT verify, Fold5 | Meets (a) |
+|---|---|---|---|---|---|
+| K=4 chain, 1.745 | 3.89 × 1.745 − 0.21 = **6.58 ms** | 6.87 ms | 3.83 × 1.745 − 0.15 = **6.53 ms** | 8.98 ms | no |
+| K=8 chain, 1.78 | 3.89 × 1.78 − 0.45 = **6.47 ms** | 7.78 ms | **6.37 ms** or less | not run | no |
+| 8-row tree, about 1.85 | **6.75 ms** or less | 7.78 ms | **6.63 ms** or less | not run | no |
+
+Under (b), a K=4 chain on LiteRT would be (6.87 + 0.21) / 1.745 = 4.06 ms a code on the S9: 1.6x faster than LiteRT's
+own one row, but still 4% slower than ggml's one row with no speculation. So (b) does not pay either, and moving the
+code predictor to LiteRT outright is not a speedup on these phones.
+
+**Speculative codebooks have reached their practical maximum on mobile CPU: none of K=4, K=8 or an 8-row tree meets
+the bar on either device, against either baseline**, and the best case (K=4 on LiteRT int8, S9) is 4% short before
+host-side sampling and acceptance, two runtimes in one frame, and int8 accuracy, none of which is measured. The earlier
+"about 5%" came from the void rounds above. Pipelining the drafts is not possible for a chain (a pass's first draft
+needs the code the previous pass accepted), and LiteRT's Kotlin options expose no thread affinity. Reopen only if a
+LiteRT frame (#583) shows a per-row cost well under ggml's.
+
+The one-row path's slowness is a thread split, not overhead: `v1` gains little from a second thread while `v2` does.
+That is XNNPACK's choice for a one-row fully connected layer and is not exposed through LiteRT's CPU options.
+
+`cycle`, `warm`, `xnnflags` and `wcache` are the bench app's extras for this; `--layers` and `--heads` are the export's.
 
 ## Reproduce
 

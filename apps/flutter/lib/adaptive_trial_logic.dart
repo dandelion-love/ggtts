@@ -69,6 +69,33 @@ class SoftwareProgress {
     _submitted = value;
   }
 
+  int? _trackRevision, _trackHead, _trackSubmitted;
+
+  /// ACK only a valid snapshot's head, bounded by complete consumer writes.
+  /// A later route invalidation does not retroactively validate future progress.
+  int? observeTrack({
+    required int head,
+    required int submitted,
+    required int revision,
+  }) {
+    if (head < 0 ||
+        submitted < 0 ||
+        head > submitted ||
+        revision < 0 ||
+        (_trackRevision != null && revision != _trackRevision) ||
+        (_trackHead != null && head < _trackHead!) ||
+        (_trackSubmitted != null && submitted < _trackSubmitted!)) {
+      throw StateError('AudioTrack progress is invalid.');
+    }
+    _trackRevision = revision;
+    _trackHead = head;
+    _trackSubmitted = submitted;
+    final complete = head < _submitted ? head : _submitted;
+    if (complete <= _acknowledged) return null;
+    _acknowledged = complete;
+    return complete;
+  }
+
   int? observeQueued(int frames) {
     if (frames < 0) throw StateError('Software queue progress unavailable.');
     // A poll may race a not-yet-delivered submission notification.

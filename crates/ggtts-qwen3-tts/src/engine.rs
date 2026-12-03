@@ -51,6 +51,9 @@ pub struct Voice {
     /// A tree of drafted codebooks per verify pass (#724, `load.subtalker_draft_tree`), read when `speculate` is above
     /// 1 and refused at load when malformed.
     pub draft_tree: Option<PathBuf>,
+    /// CPU threads for the default code predictor (#585, `load.subtalker_threads`); none runs it on the load's
+    /// threads, as the talker step and the decoder always do.
+    pub cp_threads: Option<i32>,
     /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu` and
     /// `litert-gpu` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds with the `litert`
     /// feature.
@@ -74,6 +77,7 @@ impl Default for Voice {
             speculate: 1,
             draft_offsets: None,
             draft_tree: None,
+            cp_threads: None,
             codec_runtime: "ggml".into(),
             codec_litert: None,
             codec_litert_cache: None,
@@ -153,6 +157,7 @@ impl Qwen3Tts {
     ) -> Result<Self, EngineError> {
         // Speculative codebooks (#628): the same distribution in fewer code-predictor passes.
         let mut talker = talker;
+        talker.set_cp_threads(voice.cp_threads);
         if voice.speculate > 1 {
             let offsets = match &voice.draft_offsets {
                 Some(p) => Some(std::rc::Rc::new(talker.load_draft_offsets(p)?)),

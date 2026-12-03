@@ -39,12 +39,20 @@ class LiteRtBench : Activity() {
         val signatures = (x.getStringExtra("signatures") ?: "t64,t128,t192").split(',').filter { it.isNotBlank() }
         val precision = x.getStringExtra("precision") ?: "fp16"
         val tag = x.getStringExtra("tag") ?: accel
+        // #585: `cycle` runs the signatures round-robin, one each per run, so each is timed with the others' weights
+        // through the caches between its calls, as in a real frame; `xnnflags` and `wcache` are XNNPACK's flags and
+        // weight-cache path (LiteRT's defaults when absent).
+        val cycle = x.getBooleanExtra("cycle", false)
+        // `warm`: warm-up rounds before a cycle is timed (default 1); a busy CPU's clock is part of what a frame sees.
+        val warm = x.getIntExtra("warm", 1)
+        val xnnFlags = if (x.hasExtra("xnnflags")) x.getIntExtra("xnnflags", 0) else null
+        val weightCache = x.getStringExtra("wcache")
         val codesFile = x.getStringExtra("codes")
         val framesExtra = x.getIntExtra("frames", 0)
         val out = getExternalFilesDir(null) ?: return fail("no external files directory")
         Thread {
             val report = try {
-                bench(model, accel, threads, runs, signatures, precision, codesFile, framesExtra, out, tag)
+                bench(model, accel, threads, runs, signatures, precision, codesFile, framesExtra, out, tag, cycle, xnnFlags, weightCache, warm)
             } catch (e: Throwable) {
                 Log.e(TAG, "failed", e)
                 "{\"error\": ${quote(e.toString())}}"
@@ -71,11 +79,15 @@ class LiteRtBench : Activity() {
         framesExtra: Int,
         out: File,
         tag: String,
+        cycle: Boolean = false,
+        xnnFlags: Int? = null,
+        weightCache: String? = null,
+        warm: Int = 1,
     ): String {
         val env = Environment.create(this)
         val options = when (accel) {
             "cpu" -> CompiledModel.Options(Accelerator.CPU).apply {
-                cpuOptions = CompiledModel.CpuOptions(threads, null, null)
+                cpuOptions = CompiledModel.CpuOptions(threads, xnnFlags, weightCache)
             }
             "gpu" -> CompiledModel.Options(Accelerator.GPU, Accelerator.CPU).apply {
                 gpuOptions = CompiledModel.GpuOptions(
@@ -84,7 +96,7 @@ class LiteRtBench : Activity() {
                     else CompiledModel.GpuOptions.Precision.FP16,
                     null, null, null, null, null, null, null, null, null, null, null,
                 )
-                cpuOptions = CompiledModel.CpuOptions(threads, null, null)
+                cpuOptions = CompiledModel.CpuOptions(threads, xnnFlags, weightCache)
             }
             else -> throw IllegalArgumentException("accel is cpu or gpu, not $accel")
         }
@@ -94,7 +106,8 @@ class LiteRtBench : Activity() {
         val codes = codesFile?.let { readInts(File(it)) }
         val rows = mutableListOf<String>()
         model.use { m ->
-            for (sig in signatures) {
+            if (cycle) rows += cycled(m, signatures, runs, warm)
+            else for (sig in signatures) {
                 // A codec signature is `t<frames>`, and so is any signature when `--ei frames N` is given (the
                 // decoder cut at a stage, #747: codes [1, 16, N] in). Any other signature (the code predictor's
                 // `v<rows>` and `head`, #585) gets zeros in every input, which is enough to time it.
@@ -149,6 +162,30 @@ class LiteRtBench : Activity() {
             }
         }
         return input
+    }
+
+    /** Each signature run once per round, in order, `runs` rounds after `warm` warm-up rounds; zeros in every input. */
+    private fun cycled(m: CompiledModel, signatures: List<String>, runs: Int, warm: Int = 1): List<String> {
+        val ins = signatures.map { s -> m.createInputBuffers(s).also { b -> b.forEach { zero(it) } } }
+        val outs = signatures.map { m.createOutputBuffers(it) }
+        val wall = signatures.map { DoubleArray(runs) }
+        val native = signatures.map { DoubleArray(runs) }
+        for (round in -warm until runs) {
+            for ((i, sig) in signatures.withIndex()) {
+                val s = System.nanoTime()
+                m.run(ins[i], outs[i], sig)
+                if (round >= 0) {
+                    wall[i][round] = (System.nanoTime() - s) / 1e6
+                    native[i][round] = m.lastNativeInferenceDurationNanoseconds / 1e6
+                }
+            }
+        }
+        (ins + outs).forEach { l -> l.forEach { it.close() } }
+        return signatures.mapIndexed { i, sig ->
+            "{\"signature\": ${quote(sig)}, \"cycle\": true, \"wall_ms\": ${wall[i].joinToString(prefix = "[", postfix = "]")}, " +
+                "\"native_ms\": ${native[i].joinToString(prefix = "[", postfix = "]")}, " +
+                "\"median_ms\": ${wall[i].sorted()[runs / 2]}}"
+        }
     }
 
     /** Zeros in a float or int32 buffer, sized by reading it back. */

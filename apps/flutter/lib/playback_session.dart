@@ -194,6 +194,29 @@ class PlaybackSession
     return value;
   }
 
+  /// Coherent AudioTrack head snapshot at a validated route revision.
+  /// It describes track progress at observation time, not audible output.
+  List<int> adaptiveTrackProgress() {
+    if (_native != null) throw StateError('AudioTrack snapshot unavailable.');
+    final host = _host;
+    try {
+      final values = host.staticMethodId('adaptiveProgress', '(J)[J').call(
+        host,
+        JLongArray.type,
+        [id],
+      );
+      try {
+        if (values.length != 5)
+          throw StateError('Invalid AudioTrack snapshot.');
+        return List<int>.generate(5, (i) => values[i], growable: false);
+      } finally {
+        values.release();
+      }
+    } finally {
+      host.release();
+    }
+  }
+
   int softwareEmpty() => _native!.softwareEmpty();
   @override
   int queuedFrames() => _native!.queuedFrames();

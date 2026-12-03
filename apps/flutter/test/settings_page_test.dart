@@ -467,6 +467,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('model_source_published')));
     await tester.tap(find.byKey(const Key('model_source_published')));
     await tester.pumpAndSettle();
     await chooseManual(tester);
@@ -477,6 +478,7 @@ void main() {
           .text,
       '/old.gguf',
     );
+    await tester.ensureVisible(find.byKey(const Key('model_source_published')));
     await tester.tap(find.byKey(const Key('model_source_published')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Save settings'));

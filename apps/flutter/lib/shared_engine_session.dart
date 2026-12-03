@@ -34,7 +34,23 @@ abstract interface class EvidenceModelApi {
   );
 }
 
-class GgttsModelApi implements SharedModelApi, EvidenceModelApi {
+/// Optional shared native stream; existing model APIs remain compatible.
+abstract interface class SharedBoundaryModelApi {
+  bool get supportsBoundaryEvents;
+  void renderBoundaries(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm, bool provisional) onPiece,
+    bool Function(PlannedAudioBoundary) onBoundary,
+    int token, {
+    void Function(int frames, int? rate)? onEventEntry,
+    void Function()? onEventExit,
+  });
+}
+
+class GgttsModelApi
+    implements SharedModelApi, EvidenceModelApi, SharedBoundaryModelApi {
   GgttsModelApi(this.engine);
   final Ggtts engine;
 
@@ -80,6 +96,28 @@ class GgttsModelApi implements SharedModelApi, EvidenceModelApi {
     cancellationToken: token,
   );
   @override
+  bool get supportsBoundaryEvents => engine.supportsBoundaryEvents;
+  @override
+  void renderBoundaries(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm, bool provisional) onPiece,
+    bool Function(PlannedAudioBoundary) onBoundary,
+    int token, {
+    void Function(int frames, int? rate)? onEventEntry,
+    void Function()? onEventExit,
+  }) => engine.renderBoundaryStream(
+    handle,
+    text,
+    options,
+    onPiece,
+    onBoundary,
+    cancellationToken: token,
+    onEventEntry: onEventEntry,
+    onEventExit: onEventExit,
+  );
+  @override
   void free(int handle) => engine.free(handle);
 }
 
@@ -108,7 +146,7 @@ class SharedEngineSession {
       'capabilities': api.capabilities(handle),
       'stream_evidence':
           api is GgttsModelApi &&
-          (api as GgttsModelApi).engine.abiVersion() >= 9,
+          (api as GgttsModelApi).engine.supportsEvidence,
     },
     open: (doc) =>
         api.load(doc, onProgress, cancellationToken, withProgress: true),
@@ -125,6 +163,12 @@ class SharedEngineSession {
     void Function(int handle)? onReady,
     int Function(int Function())? measureLoad,
     void Function(EvidencePiece)? onEvidence,
+    bool Function(PlannedAudioBoundary)? onBoundary,
+    void Function(bool available)? onBoundaryAvailability,
+    void Function(bool provisional)? onBoundaryPcm,
+    void Function(int frames, int? rate)? onBoundaryEventEntry,
+    void Function()? onBoundaryEventExit,
+    bool requireBoundaries = false,
   }) {
     var callbackFailed = false;
     var renderEntered = false;
@@ -138,7 +182,7 @@ class SharedEngineSession {
         renderHandle = handle;
         renderEntered = true;
         try {
-          bool deliver(Pcm piece) {
+          bool acceptPiece(Pcm piece) {
             try {
               final accepted = onPiece(piece);
               if (!accepted) callbackFailed = true;
@@ -149,18 +193,69 @@ class SharedEngineSession {
             }
           }
 
-          if (onEvidence == null) {
-            api.render(
+          final output = renderDocument['output'];
+          final raw =
+              output is Map &&
+              (output['stream'] == 'raw' || output['stream_raw'] == true);
+          final boundaryApi = api;
+          final available =
+              onBoundary != null &&
+              cancellationToken != null &&
+              raw &&
+              boundaryApi is SharedBoundaryModelApi &&
+              (boundaryApi as SharedBoundaryModelApi).supportsBoundaryEvents;
+          onBoundaryAvailability?.call(available);
+          if (requireBoundaries && !available) {
+            throw UnsupportedError(
+              'Natural-boundary buffering is unavailable for this library or output mode.',
+            );
+          }
+          if (available) {
+            (boundaryApi as SharedBoundaryModelApi).renderBoundaries(
               handle,
               text,
               renderDocument,
-              deliver,
+              (piece, provisional) {
+                try {
+                  onBoundaryPcm?.call(provisional);
+                  return acceptPiece(piece);
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
+              (boundary) {
+                try {
+                  final accepted = onBoundary(boundary);
+                  if (!accepted) callbackFailed = true;
+                  return accepted;
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
               cancellationToken,
+              onEventEntry: (frames, rate) {
+                try {
+                  onBoundaryEventEntry?.call(frames, rate);
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
+              onEventExit: () {
+                try {
+                  onBoundaryEventExit?.call();
+                } catch (_) {
+                  callbackFailed = true;
+                  rethrow;
+                }
+              },
             );
-          } else {
+          } else if (onEvidence != null) {
             final evidenceApi = api;
             if (evidenceApi is! EvidenceModelApi) {
-              throw UnsupportedError('Stream evidence is unavailable.');
+              throw UnsupportedError("Stream evidence is unavailable.");
             }
             (evidenceApi as EvidenceModelApi).renderEvidence(
               handle,
@@ -168,8 +263,16 @@ class SharedEngineSession {
               renderDocument,
               (piece) {
                 onEvidence(piece);
-                return deliver(piece.pcm);
+                return acceptPiece(piece.pcm);
               },
+              cancellationToken,
+            );
+          } else {
+            api.render(
+              handle,
+              text,
+              renderDocument,
+              acceptPiece,
               cancellationToken,
             );
           }

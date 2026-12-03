@@ -11,6 +11,12 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **Speculative codebooks can verify a tree of drafts per pass: `load.subtalker_draft_tree` (`--subtalker-draft-tree FILE`), Qwen3-TTS only, off unless given.** The file lists candidate-rank paths (`{"nodes": [[0], [1], [0, 0], ...]}`). Each pass drafts the top candidates for every node, checks the whole tree in one code-predictor pass whose mask lets a node see only its ancestors, and draws each code with the default predictor's own uniform, descending while the code drawn is a drafted child. So the codes are exactly the default's, unlike the sampled chain. It needs `load.subtalker_speculate` above 1 and replaces its chain. On the models measured it yields fewer codes per pass than its node count suggests, because the sub-talker's distribution is flat (see `crates/ggtts-qwen3-tts/records/draft-tree-acceptance.log`); no speed is claimed.
+- **A draft tree may be sampled: `{"branching": [4, 1, 1]}` in the `load.subtalker_draft_tree` file.** Each node gets that many drafts sampled from the drafter, accepted by multi-round speculative sampling against the residual, so the codes are drawn from the default's distribution, as the chain's are. Offline it yields about 1.95 codes per pass at 16 nodes and 2.0 at 32 on the models measured, against the sampled chain's 1.49; no speed is claimed.
+- **Drafter offsets may be a constant per-distance offset** (`draft.{j}.{d}.bias`), the drafter of position-aware RVQ speculation (arXiv 2609.37007). The `draft_tree` example trains one from `cp_dump` output, measures codes per pass for chains and trees offline, and records a talker's `head_probe` in an older offsets file.
+
 ## v0.1.0-rc.17 (2026-11-30)
 
 ### Added

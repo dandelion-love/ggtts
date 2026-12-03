@@ -37,6 +37,15 @@ int playbackBufferMs(int sampleRate) {
   return bounded < targetPlaybackBufferMs ? bounded : targetPlaybackBufferMs;
 }
 
+/// Largest mono write guaranteed to fit the configured native software ring.
+/// Uses the exact integer sizing passed to AudioSession.init.
+int adaptiveOutputChunkFrames(int sampleRate) {
+  final frames = playbackBufferMs(sampleRate) * sampleRate ~/ 1000;
+  if (frames <= 0)
+    throw UnsupportedError('Audio output ring capacity is unavailable.');
+  return frames < 2048 ? frames : 2048;
+}
+
 /// Per-read output operations used by the renderer.
 abstract interface class ReadPlayback {
   bool get usesPresentationTracking;

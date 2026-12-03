@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
 
 import 'real_shared_engine_session_test.dart' show SilentReadPlayback;
@@ -107,6 +109,15 @@ void main() {
       final directory = Directory.systemTemp.createTempSync(
         'ggtts-resident-ui-',
       );
+      File('${directory.path}/options.json').writeAsStringSync(
+        jsonEncode({
+          'load': {
+            'cache_dir': env['GGTTS_CACHE_DIR'],
+            'threads': 2,
+            'max_frames': 120,
+          },
+        }),
+      );
       Future<void> waitText(String value) async {
         final deadline = Stopwatch()..start();
         while (deadline.elapsed < const Duration(seconds: 60)) {
@@ -169,6 +180,8 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             home: ReadPage(
+              openSettingsStore: () async =>
+                  SettingsStore(File('${directory.path}/options.json')),
               residentEntry: _silentResident,
               controlEntry: _silentControl,
               readDirectory: () async => directory,
@@ -193,9 +206,15 @@ void main() {
         await tester.pumpAndSettle();
         for (var i = 0; i < 2; i++) {
           await waitSpeakEnabled();
-          await tester.ensureVisible(find.byKey(const Key('frame_streaming')));
-          await tester.tap(find.byKey(const Key('frame_streaming')));
-          await tester.pump();
+          final selector = find.byKey(const Key('stream_unit'));
+          await tester.ensureVisible(selector);
+          await tester.tap(selector);
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.text(i == 0 ? 'First chunk by frame' : 'Complete chunks').last,
+          );
+          await tester.pumpAndSettle();
+          await waitSpeakEnabled();
           final readClock = Stopwatch()..start();
           await tap('Speak');
           await waitText('Ready to save');

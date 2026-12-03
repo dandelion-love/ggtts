@@ -153,3 +153,47 @@ fn a_ceiling_below_one_is_refused_by_name() {
         .to_string();
     assert!(e.contains("chunk_ceiling") || e.contains("--chunk-ceiling"), "{e}");
 }
+
+#[test]
+fn planned_boundary_distinguishes_sentence_paragraph_and_ambiguous_cuts() {
+    let p = split();
+    let paragraphs = vec!["甲乙丙丁戊己庚辛。短句！".to_string(), "無標點".to_string()];
+    let chunks = plan(&p, &paragraphs, 4).unwrap();
+    let flags: Vec<_> = chunks.iter().map(|c| c.boundary(&p)).collect();
+    assert_eq!(
+        flags
+            .iter()
+            .map(|b| (b.sentence_end, b.paragraph_end))
+            .collect::<Vec<_>>(),
+        vec![(false, false), (true, false), (true, true), (false, true)]
+    );
+    assert!(!ends_sentence(&p, "."));
+}
+
+#[test]
+fn exact_seed_plan_does_not_claim_a_sentence_boundary() {
+    let chunks = ggtts_core::pipeline::exact::chunks("句子。").unwrap();
+    let boundary = chunks[0].boundary(&PROFILE);
+    assert!(!boundary.sentence_end);
+    assert!(boundary.paragraph_end);
+}
+
+#[test]
+fn qwen_default_and_override_produce_different_actual_planned_boundaries() {
+    let text = vec!["今日好熱。我哋去游水！你嚟唔嚟？".to_string()];
+    let default = plan(&PROFILE, &text, PROFILE.story_ceiling).unwrap();
+    assert_eq!(default.len(), 1, "default 1.7B profile merges these sentences");
+    assert!(default[0].boundary(&PROFILE).sentence_end);
+    let options = Options::from_json(r#"{"render":{"split_at_sentence_end":true}}"#).unwrap();
+    let enabled = options.chunk_profile(&PROFILE);
+    let split = plan(&enabled, &text, enabled.story_ceiling).unwrap();
+    assert_eq!(split.len(), 3);
+    assert!(split.iter().all(|c| c.boundary(&enabled).sentence_end));
+    assert_eq!(
+        split
+            .iter()
+            .map(|c| c.boundary(&enabled).paragraph_end)
+            .collect::<Vec<_>>(),
+        vec![false, false, true]
+    );
+}

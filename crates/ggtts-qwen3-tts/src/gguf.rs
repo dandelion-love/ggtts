@@ -344,10 +344,16 @@ impl Gguf {
                 return Ok(ptr::null_mut());
             }
             let features = g::cpu_features();
+            // `GGTTS_CPU_REPACK_PREFIX` limits the repack to weights whose names start with it (`code_pred.`), to
+            // measure one model's kernels alone (#722). Unset is every weight `repack` names.
+            let prefix = std::env::var("GGTTS_CPU_REPACK_PREFIX").ok();
             let mut chosen: Vec<(&String, *mut g::ggml_tensor)> = tensors
                 .iter()
                 .filter(|(name, &t)| {
-                    repack(name) && (*t).type_ == g::GGML_TYPE_Q8_0 && g::repacks_q8_0((*t).ne[1], &features)
+                    repack(name)
+                        && (*t).type_ == g::GGML_TYPE_Q8_0
+                        && g::repacks_q8_0((*t).ne[1], &features)
+                        && prefix.as_deref().is_none_or(|p| name.starts_with(p))
                 })
                 .map(|(n, &t)| (n, t))
                 .collect();

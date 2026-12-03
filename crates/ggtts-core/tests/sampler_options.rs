@@ -11,11 +11,15 @@ fn flags(list: &[&str]) -> Options {
     Options::from_args(&args).unwrap_or_else(|e| panic!("{list:?}: {e}"))
 }
 
+/// The settings refused without speculation, so read beside it.
+const NEEDS_SPECULATION: [&str; 2] = ["load.subtalker_draft_offsets", "load.subtalker_draft_tree"];
+
 /// A sample value for a key's flag: the first language, else a number every key takes.
 fn sample(key: &str) -> &'static str {
     match key {
         "load.language" => "en",
         "load.subtalker_draft_offsets" => "o.safetensors",
+        "load.subtalker_draft_tree" => "t.json",
         _ => "2",
     }
 }
@@ -42,18 +46,19 @@ fn each_setting_is_read_from_its_flag_and_from_a_document() {
         let row = descriptor(key).unwrap();
         // Drafter offsets are refused without speculation, so they are read beside it.
         let mut given = vec![row.flags[0], sample(key)];
-        if key == "load.subtalker_draft_offsets" {
+        if NEEDS_SPECULATION.contains(&key) {
             given.extend(["--subtalker-speculate", "2"]);
         }
         let o = flags(&given);
         let given = o.load.sampling();
-        let expected = if key == "load.subtalker_draft_offsets" { 2 } else { 1 };
+        let expected = if NEEDS_SPECULATION.contains(&key) { 2 } else { 1 };
         assert_eq!(given.len(), expected, "{key}: {given:?}");
         assert!(given.contains_key(row.name), "{key}: {given:?}");
         let value = match key {
             "load.language" => "\"en\"",
             "load.subtalker_speculate" => "\"2\"",
             "load.subtalker_draft_offsets" => "\"o.safetensors\"",
+            "load.subtalker_draft_tree" => "\"t.json\"",
             _ => "2",
         };
         let doc = format!(r#"{{"load": {{"{}": {value}}}}}"#, row.name);
@@ -87,7 +92,7 @@ fn an_engine_without_them_refuses_each_by_its_key() {
     for key in SAMPLER {
         let row = descriptor(key).unwrap();
         let mut given = vec![row.flags[0], sample(key)];
-        if key == "load.subtalker_draft_offsets" {
+        if NEEDS_SPECULATION.contains(&key) {
             given.extend(["--subtalker-speculate", "2"]);
         }
         check(&flags(&given), &qwen).unwrap_or_else(|e| panic!("{key}: {e}"));
@@ -246,5 +251,29 @@ fn the_record_carries_the_settings_given_and_only_those() {
         ggtts_core::options::reported(&r).get("sampling"),
         Some(&r["sampling"]),
         "every report carries it"
+    );
+}
+
+/// #724: a draft tree is a path the record names, refused by its key without speculation, where it would do nothing.
+#[test]
+fn a_draft_tree_needs_speculation_and_is_recorded() {
+    let qwen = Capabilities::of("qwen3-tts").unwrap();
+    for extra in [&[][..], &["--subtalker-speculate", "1"][..]] {
+        let mut given = vec!["--subtalker-draft-tree", "t.json"];
+        given.extend(extra);
+        let r = check(&flags(&given), &qwen).unwrap_err();
+        assert_eq!(r.key, "load.subtalker_draft_tree", "{given:?}");
+        assert!(r.message.contains("load.subtalker_speculate above 1"), "{}", r.message);
+    }
+    let o = flags(&["--subtalker-speculate", "2", "--subtalker-draft-tree", "t.json"]);
+    check(&o, &qwen).unwrap();
+    let info = EngineInfo {
+        family: "qwen3-tts".into(),
+        backend: "cpu".into(),
+        parity: "exact".into(),
+    };
+    assert_eq!(
+        record(&o, &info)["sampling"],
+        serde_json::json!({"subtalker_speculate": "2", "subtalker_draft_tree": "t.json"})
     );
 }

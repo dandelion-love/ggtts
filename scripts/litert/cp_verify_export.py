@@ -1,6 +1,7 @@
 """Export the Qwen3-TTS code predictor's k-row verify pass to LiteRT, one signature per row count (#585).
 
     python3 scripts/litert/cp_verify_export.py SNAPSHOT_DIR OUT.tflite [--rows 1 2 4 8] [--quant fp32|fp16|int8] [--check]
+        [--layers L] [--heads N]
 
 A speculative frame verifies k codes in one pass: k rows through the code predictor's five layers at once, each row
 attending to the cache and to the rows before it. Each signature `v{k}` is that pass for k rows:
@@ -16,6 +17,10 @@ The heads are a separate signature `head`, [1, 1024] -> [1, 2048] with head 0's 
 a different head and no head's weights are shared across rows. A pass of k rows costs `v{k}` plus k `head`s.
 The predictor's body is the same shape in every model size (hidden 1024, five layers); the 1.7B differs only by a
 projection on the frame's first row, which a verify pass never runs, so one export measures both sizes.
+
+For profiling, `--layers L` keeps only the first L layers (the cost of a layer, against what does not scale with
+layers), and `--heads N` exports heads 0 to N-1 as signatures `h0`.. in place of `head`, so a drafter's dependent head
+calls can be timed between verify passes with each head's own weights.
 
 `--check` compares each `v{k}` against k one-row steps in torch from the same cache, and the LiteRT output against
 torch, and prints the largest difference.
@@ -169,13 +174,18 @@ def check(module, out, rows):
 
 
 def main():
+    global LAYERS
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("snapshot")
     p.add_argument("out")
     p.add_argument("--rows", type=int, nargs="+", default=[1, 2, 4, 8])
     p.add_argument("--quant", choices=["fp32", "fp16", "int8"], default="fp32")
     p.add_argument("--check", action="store_true")
+    p.add_argument("--layers", type=int, default=LAYERS, help="profiling: keep the first L layers")
+    p.add_argument("--heads", type=int, default=1, help="profiling: export heads 0..N-1 as h0.. in place of head")
     args = p.parse_args()
+    assert 1 <= args.layers <= LAYERS and 1 <= args.heads <= 15
+    LAYERS = args.layers
     assert all(1 <= k <= 15 for k in args.rows), "rows are 1 to 15"
 
     import litert_torch
@@ -185,7 +195,11 @@ def main():
     conv = None
     for k in sorted(args.rows):
         conv = (litert_torch.signature if conv is None else conv.signature)(f"v{k}", module, sample(k))
-    conv = conv.signature("head", Head(heads[0].clone()).eval(), (torch.zeros(1, HIDDEN),))
+    if args.heads == 1:
+        conv = conv.signature("head", Head(heads[0].clone()).eval(), (torch.zeros(1, HIDDEN),))
+    else:
+        for i in range(args.heads):
+            conv = conv.signature(f"h{i}", Head(heads[i].clone()).eval(), (torch.zeros(1, HIDDEN),))
     kw = {}
     if args.quant != "fp32":
         from litert_torch.generative.quantize import quant_recipes
@@ -193,7 +207,8 @@ def main():
         kw["quant_config"] = (quant_recipes.full_fp16_recipe() if args.quant == "fp16"
                               else quant_recipes.full_dynamic_recipe())
     conv.convert(**kw).export(args.out)
-    print(f"exported {args.out}: signatures {', '.join(f'v{k}' for k in sorted(args.rows))}, head; "
+    print(f"exported {args.out}: {args.layers} layers, signatures {', '.join(f'v{k}' for k in sorted(args.rows))}, "
+          f"{'head' if args.heads == 1 else f'h0..h{args.heads - 1}'}; "
           f"{args.quant} weights, {os.path.getsize(args.out):,} bytes")
     if args.check:
         worst = check(module, args.out, sorted(args.rows))

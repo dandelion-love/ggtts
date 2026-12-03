@@ -2547,7 +2547,6 @@ mod cancellation_ffi_tests {
         assert_eq!(ggtts_cancel_free(token), GGTTS_OK);
         assert_eq!(ggtts_free(handle), GGTTS_OK);
     }
-
 }
 
 #[cfg(test)]

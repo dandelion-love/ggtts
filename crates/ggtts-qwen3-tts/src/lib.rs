@@ -21,6 +21,8 @@ pub mod fixtures;
 #[cfg(feature = "ggml")]
 pub mod gguf;
 pub mod instruct;
+#[cfg(all(feature = "litert", unix))]
+pub mod litert;
 #[cfg(feature = "ggml")]
 pub mod native_logging;
 #[cfg(feature = "ggml")]

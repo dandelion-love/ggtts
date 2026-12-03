@@ -255,6 +255,13 @@ pub struct Tuning {
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
+    /// The codec decoder's runtime ([`ggtts_core::options::CODEC_RUNTIMES`]); unset is ggml.
+    pub codec_runtime: Option<String>,
+    /// The codec decoder exported to LiteRT, for `codec_runtime` litert-cpu.
+    pub codec_litert: Option<std::path::PathBuf>,
+    /// Where LiteRT keeps the decoder's packed weights: `litert` under the cache root (`load.cache_dir`, else the
+    /// per-user cache); none when there is no cache root.
+    pub codec_litert_cache: Option<std::path::PathBuf>,
 }
 
 impl Tuning {
@@ -277,6 +284,9 @@ impl Tuning {
                 .language
                 .as_deref()
                 .and_then(|l| ggtts_core::options::LANGUAGES.iter().copied().find(|k| *k == l)),
+            codec_runtime: load.codec_runtime.clone(),
+            codec_litert: load.codec_litert.clone(),
+            codec_litert_cache: cache_root(load.cache_dir.as_deref()).ok().map(|r| r.join("litert")),
         }
     }
 
@@ -310,6 +320,11 @@ impl Tuning {
         if let Some(l) = self.language {
             voice.language = l.to_string();
         }
+        if let Some(r) = &self.codec_runtime {
+            voice.codec_runtime.clone_from(r);
+        }
+        voice.codec_litert = self.codec_litert.clone();
+        voice.codec_litert_cache = self.codec_litert_cache.clone();
     }
 }
 

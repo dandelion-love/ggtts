@@ -39,6 +39,8 @@ default = []
 ggml = ["ggtts-load/ggml"]
 # The CUDA backend as well, for the `cuda` device setting. Without it, asking for that device is refused.
 cuda = ["ggml", "ggtts-load/cuda"]
+# The Qwen3-TTS codec decoder on LiteRT as well (load.codec_runtime litert-cpu, #583).
+litert = ["ggml", "ggtts-load/litert"]
 # The JNI entry points the Kotlin class calls (`Java_ggtts_Native_*`).
 jni = ["dep:jni"]
 # Test-only engines (`ggtts-load`'s): `panic` (generating panics), `slow` and `panic-load`, for the boundary tests.

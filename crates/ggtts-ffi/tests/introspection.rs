@@ -64,6 +64,7 @@ fn expected(caps: &Capabilities, speakers: &[String]) -> Value {
         "sampler": caps.sampler,
         "schedulers": caps.schedulers,
         "stream_units": caps.stream_units,
+        "codec_runtimes": caps.codec_runtimes,
     })
 }
 

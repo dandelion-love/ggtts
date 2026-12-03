@@ -38,9 +38,10 @@ class GateTest(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / "libggtts_ffi.so").write_bytes(data)
             self.contents[f"lib/{abi}/libggtts_ffi.so"] = data
-            litert = elf(machine, b"litert")
-            (folder / gate.LITERT).write_bytes(litert)
-            self.contents[f"lib/{abi}/{gate.LITERT}"] = litert
+            for name in gate.LITERT_LIBS:
+                litert = elf(machine, name.encode())
+                (folder / name).write_bytes(litert)
+                self.contents[f"lib/{abi}/{name}"] = litert
         for name in gate.LITERT_NOTICES:
             self.contents[name] = b"notice"
         self.exports = set(gate.REQUIRED)
@@ -108,16 +109,17 @@ class GateTest(unittest.TestCase):
             self.run_gate()
 
     def test_missing_or_misaligned_litert_refused(self):
-        key = f"lib/arm64-v8a/{gate.LITERT}"
-        without = [(k, v) for k, v in self.contents.items() if k != key]
-        with self.assertRaisesRegex(ValueError, "libLiteRt.so"):
-            self.run_gate(without)
-        bad = dict(self.contents)
-        data = bytearray(bad[key])
-        struct.pack_into("<Q", data, 64 + 48, 4096)
-        bad[key] = bytes(data)
-        with self.assertRaisesRegex(ValueError, "16 KB"):
-            self.run_gate(list(bad.items()))
+        for name in gate.LITERT_LIBS:
+            key = f"lib/arm64-v8a/{name}"
+            without = [(k, v) for k, v in self.contents.items() if k != key]
+            with self.assertRaisesRegex(ValueError, name):
+                self.run_gate(without)
+            bad = dict(self.contents)
+            data = bytearray(bad[key])
+            struct.pack_into("<Q", data, 64 + 48, 4096)
+            bad[key] = bytes(data)
+            with self.assertRaisesRegex(ValueError, "16 KB"):
+                self.run_gate(list(bad.items()))
         notice = gate.LITERT_NOTICES[0]
         with self.assertRaisesRegex(ValueError, "licence notices"):
             self.run_gate([(k, v) for k, v in self.contents.items() if k != notice])

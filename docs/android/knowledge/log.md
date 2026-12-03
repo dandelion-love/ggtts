@@ -5,6 +5,10 @@
 - Measured LiteRT's GPU fp16 codec decode against fp32 and ggml on 24 lines (#759): its log-mel distance from fp32
   is 10.2x the no-op floor's largest (fp32 against ggml), with ASR CER inside the floor's spread, and 20 and 30 dB of
   planted noise were seen. Measurably different with no functional failure; audibly untested until a blind listen.
+- ggtts decodes on the phone GPU (#758): `load.codec_runtime litert-gpu`, LiteRT at fp32 with the CPU for the 167 ops
+  the GPU cannot run. On the Fold5 a render takes 1.77 s per s of audio against ggml's 2.44, with LiteRT CPU's parity.
+  A three-window decoder file holds 3.1 GB of GPU memory and slowed generation badly under memory pressure; a
+  single-window file holds 1.35 GB at 1.81.
 - Split a 1.7B q8_0 frame on a Tab S9 and the Fold5 (#585): per second of audio, talker 0.5 s, code predictor 0.8 to
   1.0 s, decoder 1.0 to 1.2 s. One predictor frame is 61 ms on the S9; building its graphs costs nothing, q4_K saves
   6 to 16%, and on q8_0 one thread is 25% faster than four on the S9, so the step is bound by thread sync, not weights.

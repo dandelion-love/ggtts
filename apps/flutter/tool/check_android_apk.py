@@ -8,8 +8,9 @@ import tempfile
 import zipfile
 
 ABIS = {"arm64-v8a": 183, "x86_64": 62}
-# LiteRT's runtime, which load.codec_runtime litert-cpu opens with dlopen: the native build ships it for every ABI.
-LITERT = "libLiteRt.so"
+# LiteRT's runtime, which load.codec_runtime litert-cpu and litert-gpu open with dlopen, and its GPU accelerator,
+# which the runtime opens from beside it for litert-gpu: the native build ships both for every ABI.
+LITERT_LIBS = ("libLiteRt.so", "libLiteRtClGlAccelerator.so")
 # Its licence and the notices of what it bundles, packed as Java resources at the APK's root (see build_native.sh).
 LITERT_NOTICES = ("META-INF/ggtts/licenses/LiteRT-LICENSE.txt", "META-INF/ggtts/licenses/LiteRT-THIRD_PARTY_NOTICE.txt")
 REQUIRED = frozenset({
@@ -81,13 +82,16 @@ def verify(apk, native_dir, nm, strip):
                 check_elf(archive.read(packed), ABIS[abi])
             if ggml:
                 print(f"{abi}: {len(ggml)} ggml libraries packaged and 16 KB aligned")
-            # LiteRT's runtime, required for every ABI: without it load.codec_runtime litert-cpu fails on the phone.
-            check_elf((pathlib.Path(native_dir) / abi / LITERT).read_bytes(), ABIS[abi])
-            packed = f"lib/{abi}/{LITERT}"
-            if packed not in archive.namelist():
-                raise ValueError(f"APK lacks {packed}, LiteRT's runtime for load.codec_runtime litert-cpu")
-            check_elf(archive.read(packed), ABIS[abi])
-            print(f"{abi}: {LITERT} packaged and 16 KB aligned")
+            # LiteRT's libraries, required for every ABI: without them load.codec_runtime litert-cpu or litert-gpu
+            # fails on the phone.
+            for name in LITERT_LIBS:
+                check_elf((pathlib.Path(native_dir) / abi / name).read_bytes(), ABIS[abi])
+                packed = f"lib/{abi}/{name}"
+                if packed not in archive.namelist():
+                    raise ValueError(f"APK lacks {packed}, LiteRT's library for load.codec_runtime litert-cpu and "
+                                     "litert-gpu")
+                check_elf(archive.read(packed), ABIS[abi])
+                print(f"{abi}: {name} packaged and 16 KB aligned")
         missing = [n for n in LITERT_NOTICES if n not in archive.namelist()]
         if missing:
             raise ValueError(f"APK lacks LiteRT's licence notices: {', '.join(missing)}")

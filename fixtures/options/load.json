@@ -20,6 +20,7 @@
     "subtalker_speculate": "4",
     "subtalker_draft_offsets": "offsets.safetensors",
     "subtalker_draft_tree": "tree.json",
+    "subtalker_threads": 1,
     "max_frames": 600,
     "language": "en",
     "codec_runtime": "litert-cpu",

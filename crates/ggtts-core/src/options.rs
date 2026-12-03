@@ -394,7 +394,7 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--subtalker-threads"],
-        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is load.threads. Its \
+        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is 1 on Android and load.threads elsewhere. Its \
                step is about 190 small nodes, so on a phone one thread can beat four, where each node's barrier \
                across cores of different speeds costs more than the work (#585). Applies to the default predictor; \
                the talker step and the decoder keep load.threads.",

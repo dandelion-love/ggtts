@@ -367,7 +367,9 @@ impl Tuning {
         }
         voice.draft_offsets = self.subtalker_draft_offsets.clone();
         voice.draft_tree = self.subtalker_draft_tree.clone();
-        voice.cp_threads = self.subtalker_threads;
+        if let Some(n) = self.subtalker_threads {
+            voice.cp_threads = Some(n);
+        }
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
         }

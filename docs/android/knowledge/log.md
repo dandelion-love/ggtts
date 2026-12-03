@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-03
+
+- Split a 1.7B q8_0 frame on a Tab S9 and the Fold5 (#585): per second of audio, talker 0.5 s, code predictor 0.8 to
+  1.0 s, decoder 1.0 to 1.2 s. One predictor frame is 61 ms on the S9; building its graphs costs nothing, q4_K saves
+  6 to 16%, and on q8_0 one thread is 8 to 25% faster than four, so the step is bound by thread sync, not weights.
+
 ## 2026-12-02
 
 - Exported the 0.6B talker to LiteRT and timed a step on a Tab S9 (#585): none is faster than ggml q8_0's 16.4 ms.

@@ -2489,6 +2489,13 @@ impl TalkerModel {
         Ok(Some(out))
     }
 
+    /// The CPU scheduler this model's graphs run through, for a profiler that observes its nodes
+    /// (`examples/cp_profile.rs`). A replayed graph runs on the backend directly and is never seen by it.
+    #[doc(hidden)]
+    pub fn cpu_sched(&self) -> g::ggml_backend_sched_t {
+        self.cpu.sched
+    }
+
     /// The code predictor's prefill for the speculative predictor (#594): the graph
     /// [`predict_codes`](Self::predict_codes) runs, which also returns the last row's hidden state (after the output
     /// norm, before the head) for a drafter. Codebook 1's logits and that hidden row.

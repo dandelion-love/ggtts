@@ -1,7 +1,7 @@
 ---
 type: Research Finding
 title: The Qwen3-TTS talker on LiteRT, on a phone
-description: On a Galaxy Tab S9, no LiteRT export of the 0.6B talker steps faster than ggml's q8_0 (16.4 ms): channelwise int8 on the CPU is 24.8 ms and fails parity, Google's blockwise int4 is 20.1 ms and fails it worse, and fp16, the one format that matches torch, is 56 ms on the CPU and 33.7 ms on the GPU, where 8 rows cost what 1 does.
+description: "On a Galaxy Tab S9, no LiteRT export of the 0.6B talker steps faster than ggml's q8_0 (16.4 ms): channelwise int8 on the CPU is 24.8 ms and fails parity, Google's blockwise int4 is 20.1 ms and fails it worse, and fp16, the one format that matches torch, is 56 ms on the CPU and 33.7 ms on the GPU, where 8 rows cost what 1 does."
 tags: [android, qwen3-tts, litert, talker, speed, quantization]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-02T23:55:00-07:00 }

@@ -11,7 +11,14 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v0.1.0-rc.18 (2026-12-03)
+
 ### Added
+
+- **Stream all planned Qwen3-TTS chunks by frame:** `render.stream_unit` `frame_all` opts a sequential raw stream into provisional frame output for every chunk. These chunks are not redrawn or edge-trimmed; unsupported engines and incompatible modes are refused. The Flutter reader can save the choice. The LiteRT codec cannot run the carried decoder required by frame streaming and refuses that combination.
+- **Opt-in adaptive reader buffering:** a positive `output.adaptive_buffer_ms` configures a bounded software gate; zero or absent leaves it off. It uses generation-rate observations and planned sentence boundaries when available. Waiting can trade latency for reserve, but does not guarantee uninterrupted or audible playback. File rendering refuses the option.
+- **C boundary streaming:** an additive cancellable raw stream can report committed planned sentence and paragraph boundaries and their text offsets alongside PCM.
+- **Flutter reader improvements:** prepared models can stay resident between reads, completed drafts are retained, EPUB import is available, and the reader shows software queue and audio-delivery timing with sampled frequency displays.
 
 - **The Flutter app can choose the codec decoder runtime.** Settings' Decoder runtime lists `ggml` (the default) and the values the loaded engine reports in `capabilities.codec_runtimes`, and passes the choice as `load.codec_runtime` (with `load.codec_litert` for a LiteRT runtime) when the model loads. A change prepares the model again and is kept across restarts. A refused runtime shows the engine's error, which names the option, with a button to fall back to ggml. The model summary shows the decoder in use.
 
@@ -20,8 +27,15 @@ that a merge places under a released heading is caught.
 - **A draft tree may be sampled: `{"branching": [4, 1, 1]}` in the `load.subtalker_draft_tree` file.** Each node gets that many drafts sampled from the drafter, accepted by multi-round speculative sampling against the residual, so the codes are drawn from the default's distribution, as the chain's are. Offline it yields about 1.95 codes per pass at 16 nodes and 2.0 at 32 on the models measured, against the sampled chain's 1.49; no speed is claimed.
 - **Drafter offsets may be a constant per-distance offset** (`draft.{j}.{d}.bias`), the drafter of position-aware RVQ speculation (arXiv 2609.37007). The `draft_tree` example trains one from `cp_dump` output, measures codes per pass for chains and trees offline, and records a talker's `head_probe` in an older offsets file.
 
+### Changed
+
+- **Flutter Android playback uses controlled AudioTrack output** with lifecycle and route tracking. Adaptive track-head observations are bounded software progress, not proof of continuous routing or audible presentation. Terminal adaptive metrics are labelled as last observed.
+- **Qwen3-TTS code-predictor KV capacity grows from 16 to 80 rows**, including with speculation off, changing memory allocation. Speculative sampler distribution guarantees apply to finite inputs.
+
 ### Fixed
 
+- **Adaptive generation timing and stale estimates:** ABI 11 excludes first-output setup from the rate clock, and stale rate confidence is cleared before a late PCM arrival. An ABI 10 library retains the older timing limitation.
+- **Qwen reads can reuse a prepared session after Stop** when recovery succeeds; callback, output and cleanup failures remain visible.
 - **The LiteRT codec decoder file now decodes correctly on a phone GPU.** `scripts/litert/codec_export_shared.py` rewrites two parts of the graph by default, with the same function: the ConvNeXt layer scale is folded into a 1x1 conv, and the transformer gets attention masks with a finite masked value. LiteRT 2.4.1's GPU delegate computed both wrong on an Adreno 740: uncorrelated audio at 64 frames, -1.0 everywhere at 128 and 192. With the new file, the GPU at fp32 matches ggml as LiteRT's CPU does, 2.5 to 2.9x faster. `--no-gpu-fix` exports the old graph. Files exported before this decode the same as before on the CPU. ggtts does not decode on the GPU yet (`load.codec_runtime litert-gpu` is still refused).
 
 ## v0.1.0-rc.17 (2026-11-30)

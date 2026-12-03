@@ -285,18 +285,20 @@ fn a_draft_tree_needs_speculation_and_is_recorded() {
     );
 }
 
-/// #583: the codec runtime. litert-gpu is refused with its reason (#747), litert-cpu needs its file and the file needs
-/// litert-cpu, and a build without LiteRT says so under the option's key.
+/// #583, #758: the codec runtime. Each LiteRT runtime needs its file and the file needs one, and a build without
+/// LiteRT says so under the option's key.
 #[test]
 fn the_codec_runtime_is_refused_where_it_cannot_run() {
     let qwen = Capabilities::of("qwen3-tts").unwrap();
-    let r = check(
-        &flags(&["--codec-runtime", "litert-gpu", "--codec-litert", "c.tflite"]),
-        &qwen,
-    )
-    .unwrap_err();
+    let r = check(&flags(&["--codec-runtime", "litert-gpu"]), &qwen).unwrap_err();
     assert_eq!(r.key, "load.codec_runtime");
-    assert!(r.message.contains("#747"), "{}", r.message);
+    assert!(
+        r.message.starts_with("litert-gpu needs load.codec_litert"),
+        "{}",
+        r.message
+    );
+    let gpu = flags(&["--codec-runtime", "litert-gpu", "--codec-litert", "c.tflite"]);
+    check(&gpu, &qwen).unwrap();
     let r = check(&flags(&["--codec-runtime", "litert-cpu"]), &qwen).unwrap_err();
     assert_eq!(r.key, "load.codec_runtime");
     assert!(r.message.contains("load.codec_litert"), "{}", r.message);
@@ -305,13 +307,14 @@ fn the_codec_runtime_is_refused_where_it_cannot_run() {
     let both = flags(&["--codec-runtime", "litert-cpu", "--codec-litert", "c.tflite"]);
     check(&both, &qwen).unwrap();
     check(&flags(&["--codec-runtime", "ggml"]), &qwen).unwrap();
-    // A build without LiteRT lists ggml only, and refuses litert-cpu by its key.
+    // A build without LiteRT lists ggml only, and refuses both LiteRT runtimes by their key.
     let unbuilt = qwen.clone().compiled_codec_runtimes(false);
     assert_eq!(unbuilt.codec_runtimes, vec!["ggml"]);
     let r = check(&both, &unbuilt).unwrap_err();
     assert_eq!(r.key, "load.codec_runtime");
+    assert_eq!(check(&gpu, &unbuilt).unwrap_err().key, "load.codec_runtime");
     assert_eq!(
         qwen.compiled_codec_runtimes(true).codec_runtimes,
-        vec!["ggml", "litert-cpu"]
+        vec!["ggml", "litert-cpu", "litert-gpu"]
     );
 }

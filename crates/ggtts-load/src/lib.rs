@@ -309,7 +309,7 @@ pub struct Tuning {
     pub language: Option<&'static str>,
     /// The codec decoder's runtime ([`ggtts_core::options::CODEC_RUNTIMES`]); unset is ggml.
     pub codec_runtime: Option<String>,
-    /// The codec decoder exported to LiteRT, for `codec_runtime` litert-cpu.
+    /// The codec decoder exported to LiteRT, for `codec_runtime` litert-cpu or litert-gpu.
     pub codec_litert: Option<std::path::PathBuf>,
     /// Where LiteRT keeps the decoder's packed weights: `litert` under the cache root (`load.cache_dir`, else the
     /// per-user cache); none when there is no cache root.

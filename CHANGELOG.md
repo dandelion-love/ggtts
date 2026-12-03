@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **On Android the Qwen3-TTS codec decoder can run on the phone's GPU: `load.codec_runtime` `litert-gpu` (`--codec-runtime litert-gpu --codec-litert FILE`).** LiteRT decodes at fp32 on the GPU, with the CPU for the few ops the GPU cannot run. On a Galaxy Z Fold5 a 10 s line rendered in 1.77 s per second of audio, against 2.44 on ggml and 2.15 on `litert-cpu`, with `litert-cpu`'s audio (correlation 0.99981 against ggml). `FILE` must be exported by the current `codec_export_shared.py`, which marks it as carrying the GPU fixes; an older file is refused. Each window of the file takes about 1 GB of GPU memory, so for the GPU export one window (`--frames 192`, 1.35 GB, 1.81 s per second). The Android AAR, demo APK and Flutter APK now also ship LiteRT's GPU accelerator `libLiteRtClGlAccelerator.so` 2.4.1, pinned by sha256. It is refused at load when no GPU accelerator registers, never run on the CPU alone, and every LiteRT load failure is a refusal of `load.codec_runtime` (with that key) so an app can offer ggml instead. fp16 GPU precision is not offered.
+
 ## v0.1.0-rc.18 (2026-12-03)
 
 ### Added

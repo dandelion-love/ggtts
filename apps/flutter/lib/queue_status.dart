@@ -69,35 +69,43 @@ QueueDisplay describeQueue({
   }
 }
 
-/// Reports a software-queue observation; it does not predict audible playback.
+/// Reports an output queue estimate; it does not establish audible playback.
 class SoftwareQueueStatus extends StatelessWidget {
   const SoftwareQueueStatus({super.key, required this.value});
   final QueueDisplay value;
   @override
   Widget build(BuildContext context) {
     final label = switch (value.state) {
-      QueueDisplayState.starting => 'Software queue: starting',
+      QueueDisplayState.starting => 'Buffer starting',
       QueueDisplayState.buffered =>
         value.queuedSeconds! < 0.1
-            ? 'Software queue: less than 0.1 s'
-            : 'Software queue: ${value.queuedSeconds!.toStringAsFixed(1)} s',
-      QueueDisplayState.empty => 'Software queue: empty',
-      QueueDisplayState.unknown => 'Software queue: unavailable',
-      QueueDisplayState.paused => 'Software queue: paused',
-      QueueDisplayState.stopped => 'Software queue: stopped',
-      QueueDisplayState.draining => 'Software queue: finishing',
-      QueueDisplayState.error => 'Software queue: error',
+            ? 'Buffer <0.1 s'
+            : 'Buffer ${value.queuedSeconds!.toStringAsFixed(1)} s',
+      QueueDisplayState.empty => 'Buffer empty',
+      QueueDisplayState.unknown => 'Buffer unavailable',
+      QueueDisplayState.paused => 'Buffer paused',
+      QueueDisplayState.stopped => 'Buffer stopped',
+      QueueDisplayState.draining => 'Buffer finishing',
+      QueueDisplayState.error => 'Buffer error',
     };
     return Tooltip(
-      message: 'Audio in the software queue, not audio presented or heard.',
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (value.state == QueueDisplayState.empty)
-            const Icon(Icons.circle, color: Colors.red, size: 12),
-          if (value.state == QueueDisplayState.empty) const SizedBox(width: 6),
-          Flexible(child: Text(label)),
-        ],
+      message: 'Estimated audio remaining in the output queue, not proof of what has been heard.',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (value.state == QueueDisplayState.empty)
+              const Icon(Icons.circle, color: Colors.red, size: 12),
+            if (value.state == QueueDisplayState.empty)
+              const SizedBox(width: 6),
+            Flexible(child: Text(label)),
+          ],
+        ),
       ),
     );
   }

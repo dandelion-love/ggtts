@@ -1,0 +1,261 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/model_catalog.dart';
+import 'package:ggtts_app/settings_page.dart';
+import 'package:ggtts_app/settings_store.dart';
+
+class FakeStore extends SettingsStore {
+  FakeStore([Map<String, Object?>? document])
+    : document = document ?? {},
+      super(File('/unused'));
+  Map<String, Object?> document;
+  @override
+  Future<Map<String, Object?>> load() async => document;
+  @override
+  Future<void> save(Map<String, Object?> value) async {
+    validateSettings(value);
+    document = value;
+  }
+}
+
+Future<List<PublishedModel>> noModels() async => const [];
+
+Finder get runtimeField => find.byKey(const Key('codec_runtime'));
+
+/// The labels of the decoder-runtime menu, opened: the items the open menu
+/// adds to those the closed dropdowns on the page already show.
+Future<List<String>> runtimeLabels(WidgetTester tester) async {
+  List<String> shown() => tester
+      .widgetList<DropdownMenuItem<String>>(
+        find.byType(DropdownMenuItem<String>),
+      )
+      .map((item) => (item.child as Text).data!)
+      .toList();
+  await tester.ensureVisible(runtimeField);
+  final field = tester.widget<DropdownButtonFormField<String>>(runtimeField);
+  expect(field.decoration.labelText, 'Decoder runtime');
+  final closed = shown();
+  await tester.tap(runtimeField);
+  await tester.pumpAndSettle();
+  final menu = shown();
+  for (final label in closed) {
+    menu.remove(label);
+  }
+  return menu;
+}
+
+Future<void> pumpSettings(
+  WidgetTester tester,
+  FakeStore store,
+  List<String> runtimes,
+) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: SettingsPage(
+        loadModels: noModels,
+        store: store,
+        codecRuntimes: runtimes,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  test('the choices follow capabilities.codec_runtimes, ggml first', () {
+    expect(codecRuntimeChoices(const ['ggml'], null), ['ggml']);
+    expect(codecRuntimeChoices(const ['ggml', 'litert-cpu'], null), [
+      'ggml',
+      'litert-cpu',
+    ]);
+    // A runtime the engine adds later appears with no app change.
+    expect(
+      codecRuntimeChoices(const ['ggml', 'litert-cpu', 'litert-gpu'], null),
+      ['ggml', 'litert-cpu', 'litert-gpu'],
+    );
+    // Before a model is prepared, only the default and the saved choice.
+    expect(codecRuntimeChoices(const [], 'litert-cpu'), ['ggml', 'litert-cpu']);
+    expect(
+      codecRuntimesOf({
+        'codec_runtimes': ['ggml', 'litert-cpu'],
+      }),
+      ['ggml', 'litert-cpu'],
+    );
+    expect(codecRuntimesOf({}), ['ggml']);
+  });
+
+  test('the ggml fallback drops the runtime and the LiteRT file only', () {
+    expect(
+      withGgmlDecoder({
+        'load': {
+          'model': '/m.gguf',
+          'codec_runtime': 'litert-cpu',
+          'codec_litert': '/d.tflite',
+        },
+        'render': {'seed': 1},
+      }),
+      {
+        'load': {'model': '/m.gguf'},
+        'render': {'seed': 1},
+      },
+    );
+  });
+
+  testWidgets('the menu lists exactly the engine runtimes', (tester) async {
+    await pumpSettings(tester, FakeStore(), const ['ggml', 'litert-cpu']);
+    expect(await runtimeLabels(tester), ['ggml (default)', 'litert-cpu']);
+    await tester.pumpWidget(const SizedBox());
+    await pumpSettings(tester, FakeStore(), const [
+      'ggml',
+      'litert-cpu',
+      'litert-gpu',
+    ]);
+    expect(await runtimeLabels(tester), [
+      'ggml (default)',
+      'litert-cpu',
+      'litert-gpu',
+    ]);
+  });
+
+  testWidgets('a chosen runtime and its file persist; ggml clears both', (
+    tester,
+  ) async {
+    final store = FakeStore();
+    await pumpSettings(tester, store, const ['ggml', 'litert-cpu']);
+    expect(find.byKey(const Key('codec_litert_path')), findsNothing);
+    await runtimeLabels(tester);
+    await tester.tap(find.text('litert-cpu').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('codec_litert_path')),
+      '/decoder.tflite',
+    );
+    await tester.ensureVisible(find.text('Save settings'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(store.document['load'], {
+      'codec_runtime': 'litert-cpu',
+      'codec_litert': '/decoder.tflite',
+    });
+
+    // Reopened, the saved choice is shown; choosing ggml removes both keys.
+    await tester.pumpWidget(const SizedBox());
+    await pumpSettings(tester, store, const ['ggml', 'litert-cpu']);
+    expect(
+      tester.widget<DropdownButtonFormField<String>>(runtimeField).initialValue,
+      'litert-cpu',
+    );
+    await runtimeLabels(tester);
+    await tester.tap(find.text('ggml (default)').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save settings'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(store.document['load'], <String, Object?>{});
+  });
+
+  test('a document link is refused for the LiteRT file', () {
+    expect(
+      () => validateSettings({
+        'load': {
+          'codec_runtime': 'litert-cpu',
+          'codec_litert': 'content://x/y',
+        },
+      }, allowDocumentUris: true),
+      throwsFormatException,
+    );
+    expect(
+      () => validateSettings({
+        'load': {'codec_runtime': ''},
+      }),
+      throwsFormatException,
+    );
+  });
+
+  testWidgets('the runtime is passed on load and shown in use', (tester) async {
+    final store = FakeStore({
+      'load': {
+        'codec_runtime': 'litert-cpu',
+        'codec_litert': '/decoder.tflite',
+      },
+    });
+    final loads = <Map<String, Object?>>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadPage(
+          loadSettings: store.load,
+          openSettingsStore: () async => store,
+          prepare: (document) async {
+            loads.add(document);
+            return {
+              'schema': <String, Object?>{},
+              'capabilities': {
+                'codec_runtimes': ['ggml', 'litert-cpu'],
+              },
+            };
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(loads, hasLength(1));
+    final load = loads.single['load'] as Map;
+    expect(load['codec_runtime'], 'litert-cpu');
+    expect(load['codec_litert'], '/decoder.tflite');
+    expect(find.text('Decoder: litert-cpu'), findsOneWidget);
+  });
+
+  testWidgets('a refused runtime shows the engine error and offers ggml', (
+    tester,
+  ) async {
+    final store = FakeStore({
+      'load': {'model': '/m.gguf', 'codec_runtime': 'litert-cpu'},
+    });
+    final loads = <Map<String, Object?>>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadPage(
+          loadSettings: store.load,
+          openSettingsStore: () async => store,
+          prepare: (document) async {
+            loads.add(document);
+            if ((document['load'] as Map)['codec_runtime'] != null) {
+              throw GgttsException(
+                -2,
+                'load.codec_runtime: litert-cpu needs load.codec_litert, '
+                'the codec decoder exported to LiteRT',
+                key: 'load.codec_runtime',
+              );
+            }
+            return {
+              'schema': <String, Object?>{},
+              'capabilities': {
+                'codec_runtimes': ['ggml', 'litert-cpu'],
+              },
+            };
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('litert-cpu needs load.codec_litert'),
+      findsWidgets,
+    );
+    expect(find.textContaining('load.codec_runtime'), findsWidgets);
+    final fallback = find.byKey(const Key('use_ggml_decoder'));
+    expect(fallback, findsOneWidget);
+    await tester.ensureVisible(fallback);
+    await tester.tap(fallback);
+    await tester.pumpAndSettle();
+    expect(store.document['load'], {'model': '/m.gguf'});
+    expect(loads, hasLength(2));
+    expect((loads.last['load'] as Map).containsKey('codec_runtime'), isFalse);
+    expect(find.text('Decoder: ggml'), findsOneWidget);
+    expect(find.byKey(const Key('use_ggml_decoder')), findsNothing);
+  });
+}

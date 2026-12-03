@@ -24,6 +24,16 @@ abstract interface class SharedModelApi {
   void free(int handle);
 }
 
+abstract interface class EvidenceModelApi {
+  void renderEvidence(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(EvidencePiece) onPiece,
+    int? token,
+  );
+}
+
 /// Optional shared native stream; existing model APIs remain compatible.
 abstract interface class SharedBoundaryModelApi {
   bool get supportsBoundaryEvents;
@@ -39,7 +49,8 @@ abstract interface class SharedBoundaryModelApi {
   });
 }
 
-class GgttsModelApi implements SharedModelApi, SharedBoundaryModelApi {
+class GgttsModelApi
+    implements SharedModelApi, EvidenceModelApi, SharedBoundaryModelApi {
   GgttsModelApi(this.engine);
   final Ggtts engine;
 
@@ -64,6 +75,20 @@ class GgttsModelApi implements SharedModelApi, SharedBoundaryModelApi {
     bool Function(Pcm) onPiece,
     int? token,
   ) => engine.renderStream(
+    handle,
+    text,
+    options,
+    onPiece,
+    cancellationToken: token,
+  );
+  @override
+  void renderEvidence(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(EvidencePiece) onPiece,
+    int? token,
+  ) => engine.renderEvidence(
     handle,
     text,
     options,
@@ -119,6 +144,9 @@ class SharedEngineSession {
     (handle) => {
       'schema': api.schema(),
       'capabilities': api.capabilities(handle),
+      'stream_evidence':
+          api is GgttsModelApi &&
+          (api as GgttsModelApi).engine.supportsEvidence,
     },
     open: (doc) =>
         api.load(doc, onProgress, cancellationToken, withProgress: true),
@@ -134,6 +162,7 @@ class SharedEngineSession {
     required FutureOr<bool> Function() stopped,
     void Function(int handle)? onReady,
     int Function(int Function())? measureLoad,
+    void Function(EvidencePiece)? onEvidence,
     bool Function(PlannedAudioBoundary)? onBoundary,
     void Function(bool available)? onBoundaryAvailability,
     void Function(bool provisional)? onBoundaryPcm,
@@ -222,6 +251,21 @@ class SharedEngineSession {
                   rethrow;
                 }
               },
+            );
+          } else if (onEvidence != null) {
+            final evidenceApi = api;
+            if (evidenceApi is! EvidenceModelApi) {
+              throw UnsupportedError("Stream evidence is unavailable.");
+            }
+            (evidenceApi as EvidenceModelApi).renderEvidence(
+              handle,
+              text,
+              renderDocument,
+              (piece) {
+                onEvidence(piece);
+                return acceptPiece(piece.pcm);
+              },
+              cancellationToken,
             );
           } else {
             api.render(

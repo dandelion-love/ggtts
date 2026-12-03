@@ -2840,6 +2840,50 @@ fn an_app_that_renders_without_its_document_fails() {
     );
 }
 
+// ── the Flutter app ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// The options the Flutter app carries on its own screens. The app is not a row of [`FRONT_ENDS`] (it has no cell for
+/// every option yet), so each option it does carry is listed here with the source line that sets it in the document
+/// the app hands to the C ABI unread (`composeLoadDocument`). Its Dart tests drive the screens; this holds the lines.
+const FLUTTER_CELLS: &[(&str, Cell, &str, &str)] = &[
+    // #766: the decoder runtime, offered from the loaded engine's capabilities.codec_runtimes.
+    (
+        "load.codec_runtime",
+        Carried,
+        "apps/flutter/lib/settings_page.dart",
+        "load['codec_runtime'] = _codecRuntime;",
+    ),
+    (
+        "load.codec_litert",
+        Carried,
+        "apps/flutter/lib/settings_page.dart",
+        "load['codec_litert'] = _codecLitert.text.trim();",
+    ),
+];
+
+/// The app offers the runtimes the engine states, never a list of its own: the line that reads them.
+const FLUTTER_CODEC_RUNTIMES: &str = "final listed = caps['codec_runtimes'];";
+
+/// #766 AC5: every option the Flutter app is said to carry is an option of the table, and the app's source still sets
+/// it; the decoder runtimes it offers are read from the engine's capabilities.
+#[test]
+fn the_flutter_app_carries_what_its_cells_say() {
+    let keys: BTreeSet<String> = TABLE.iter().map(Descriptor::key).collect();
+    for (key, cell, file, line) in FLUTTER_CELLS {
+        assert!(keys.contains(*key), "flutter: {key} is not an option of the table");
+        assert_eq!(*cell, Carried, "flutter: {key} is listed only when carried");
+        assert!(
+            read(file).contains(line),
+            "flutter: {key} is Carried but {file} no longer has {line:?}"
+        );
+    }
+    assert!(
+        read("apps/flutter/lib/main.dart").contains(FLUTTER_CODEC_RUNTIMES),
+        "the Flutter app no longer reads capabilities.codec_runtimes for its decoder runtime choice"
+    );
+    report(&format!("flutter: {} options carried", FLUTTER_CELLS.len()));
+}
+
 fn report(line: &str) {
     let _ = writeln!(std::io::stderr(), "conformance: {line}");
 }
@@ -3241,7 +3285,7 @@ fn snapshot_diff(snapshot: &str, now: &[Entry]) -> Vec<String> {
             .map(|l| l.split(": ").nth(1).unwrap_or("").split(", ").collect::<Vec<_>>())
             .unwrap_or_default();
         for name in e.names.iter().filter(|n| !before.contains(&n.as_str())) {
-            if !known(TABLE, e.surface, name) {
+            if !known(TABLE, e.surface, name) && !surfaces::operation_parameter(e.surface, &e.item, name) {
                 out.push(format!(
                     "  {name}: no row of the options table spells it, so no front end's cell covers it"
                 ));

@@ -1,7 +1,7 @@
 ---
 type: Research Finding
 title: Where a 1.7B frame's time goes on the phone, and the code predictor's step
-description: On a Tab S9 and a Z Fold5 the 1.7B q8_0 spends per second of audio about 0.5 s in the talker, 0.8 to 1.0 s in the code predictor and 1.0 to 1.2 s in the decoder; the predictor's step is not bound by weight reads, building its graphs costs nothing, and on q8_0 one thread runs it faster than four.
+description: On a Tab S9 and a Z Fold5 the 1.7B q8_0 spends per second of audio about 0.5 s in the talker, 0.8 to 1.0 s in the code predictor and 1.0 to 1.2 s in the decoder; the predictor's step is not bound by weight reads, building its graphs costs nothing, and on q8_0 one thread runs it faster than four on the S9.
 tags: [android, qwen3-tts, code-predictor, speed, quantization, threads]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-03T10:30:00-07:00 }
@@ -50,20 +50,20 @@ the scheduled steps with every node observed.
 
 ## Threads
 
-Replayed frame, alternating 1 and 4 threads, 3 rounds, both phones in parallel:
+Replayed frame, alternating 1 and 4 threads, 3 rounds:
 
 | | q8_0, 1 thread | q8_0, 4 threads | q4_K, 1 thread | q4_K, 4 threads |
 |---|---|---|---|---|
 | Tab S9 | **46.2 / 46.5 / 48.8** | 61.9 / 61.8 / 62.3 | 57.1 / 57.1 / 57.5 | **50.6 / 51.5 / 52.0** |
-| Z Fold5 (round 1 cold) | (92.8) / **53.4 / 53.5** | (86.5) / 58.2 / 58.0 | (105.2) / 61.9 / 63.7 | (74.0) / 79.6 / 54.0 |
 
-On q8_0 one thread is 25% faster on the S9 and 8% on the Fold5. On q4_K four threads win on the S9, and the Fold5 is
-noisy.
+On q8_0 one thread is 25% faster; on q4_K four threads win. The same run on the Fold5 overlapped another
+session's renders on that phone, one of them holding 6.7 GB and pushing it into swap, so its numbers are void and
+not shown.
 
 ## Reading
 
 * **The CP step is not bound by reading its weights.** A step reads about 84 MB at q8_0 (79M parameters: five layers
-  of 15.4M and a 2.1M head). On one thread it takes 3.1 ms, which is 27 GB/s. On four threads it is slower. So the
+  of 15.4M and a 2.1M head). On one thread it takes 3.1 ms on the S9, which is 27 GB/s. On four threads it is slower. So the
   cost is in synchronising threads over about 190 small nodes a step, across cores of different speeds, not in
   memory bandwidth.
 * **The lever is the CP's threading, not its weight type.** One thread on q8_0 beats four threads on q4_K, and it

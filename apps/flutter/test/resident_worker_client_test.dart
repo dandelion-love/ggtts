@@ -92,6 +92,115 @@ void _badStartup(SendPort _) => throw StateError('startup failed');
 void main() {
   setUp(ResidentWorkerClient.resetFenceForTesting);
   tearDown(ResidentWorkerClient.resetFenceForTesting);
+  test('a model lease remains open until the worker confirms close', () async {
+    final worker = ResidentWorkerClient(entry: _fakeWorker);
+    var released = false;
+    worker.adoptModelLease(() async {
+      released = true;
+    });
+    final read = ReceivePort();
+    await worker.send({'op': 'hold'}, read.sendPort);
+    final events = read.asBroadcastStream();
+    final gate = (await events.first as Map)['gate'] as SendPort;
+    final closing = worker.close();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(released, isFalse);
+    gate.send(true);
+    expect((await events.first as Map)['done'], isTrue);
+    worker.forget(read.sendPort);
+    read.close();
+    await closing;
+    expect(released, isTrue);
+  });
+
+  test('failed worker cleanup retains the descriptor lease', () async {
+    final worker = ResidentWorkerClient(entry: _failCloseWorker);
+    var released = false;
+    worker.adoptModelLease(() async {
+      released = true;
+    });
+    final reply = ReceivePort();
+    await worker.send({'op': 'ping'}, reply.sendPort);
+    await reply.first;
+    worker.forget(reply.sendPort);
+    reply.close();
+    await expectLater(worker.close(), throwsStateError);
+    expect(released, isFalse);
+    expect(ResidentWorkerClient.requiresRestart, isTrue);
+  });
+
+  test(
+    'invalidation fences new work until the old lease is released',
+    () async {
+      final worker = ResidentWorkerClient(entry: _fakeWorker);
+      var released = false;
+      worker.adoptModelLease(() async {
+        released = true;
+      });
+      final read = ReceivePort();
+      await worker.send({'op': 'hold'}, read.sendPort);
+      final events = read.asBroadcastStream();
+      final gate = (await events.first as Map)['gate'] as SendPort;
+      final invalidating = worker.invalidate();
+      final other = ReceivePort();
+      await expectLater(
+        worker.send({'op': 'ping'}, other.sendPort),
+        throwsStateError,
+      );
+      other.close();
+      expect(released, isFalse);
+      gate.send(true);
+      expect((await events.first as Map)['done'], true);
+      worker.forget(read.sendPort);
+      read.close();
+      await invalidating;
+      expect(released, isTrue);
+      var replacementReleased = false;
+      worker.adoptModelLease(() async {
+        replacementReleased = true;
+      });
+      await worker.close();
+      expect(replacementReleased, isTrue);
+    },
+  );
+
+  test('lease release failure fences subsequent engine loads', () async {
+    final worker = ResidentWorkerClient(entry: _fakeWorker);
+    worker.adoptModelLease(() async => throw StateError('lease close failed'));
+    await expectLater(worker.close(), throwsStateError);
+    expect(ResidentWorkerClient.requiresRestart, isTrue);
+  });
+
+  test(
+    'invalidation cannot release a lease while worker startup is pending',
+    () async {
+      final first = ResidentWorkerClient(entry: _delayedClose);
+      final firstReply = ReceivePort();
+      await first.send({'op': 'ping'}, firstReply.sendPort);
+      await firstReply.first;
+      first.forget(firstReply.sendPort);
+      firstReply.close();
+      final firstClose = first.close();
+      final second = ResidentWorkerClient(entry: _fakeWorker);
+      var released = false;
+      second.adoptModelLease(() async {
+        released = true;
+      });
+      final reply = ReceivePort();
+      final pending = second.send({'op': 'ping'}, reply.sendPort);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await expectLater(second.invalidate(), throwsStateError);
+      expect(released, isFalse);
+      await firstClose;
+      await pending;
+      expect((await reply.first as Map)['done'], isTrue);
+      second.forget(reply.sendPort);
+      reply.close();
+      await second.close();
+      expect(released, isTrue);
+    },
+  );
+
   test(
     'close waits for active worker, is idempotent, and refuses new work',
     () async {

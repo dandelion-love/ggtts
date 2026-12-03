@@ -186,6 +186,14 @@ void main() {
         await tester.tap(find.text('Stop EPUB import'));
         await tester.pump();
         await tester.pump();
+        expect(find.textContaining('signal failure'), findsNothing);
+        expect(
+          find.text('Could not cancel the book import. Wait for it to finish.'),
+          findsOneWidget,
+        );
+        await tester.ensureVisible(find.text('Technical details'));
+        await tester.tap(find.text('Technical details'));
+        await tester.pump();
         expect(find.textContaining('signal failure'), findsOneWidget);
         expect(events, isEmpty);
         native.complete(valid);
@@ -250,6 +258,13 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(events, ['free', 'release']);
+      expect(
+        find.text('Could not finish cleaning up the book import. Try again.'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('Technical details'));
+      await tester.tap(find.text('Technical details'));
+      await tester.pump();
       expect(find.textContaining('temporary EPUB snapshot'), findsOneWidget);
       cancelPicker.completeError(StateError('late signal failure'));
       await tester.pump();
@@ -315,7 +330,10 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(events, ['free', 'release']);
-      expect(find.textContaining('temporary EPUB snapshot'), findsOneWidget);
+      expect(
+        find.text('Could not finish cleaning up the book import. Try again.'),
+        findsOneWidget,
+      );
       blockRead = true;
       await tester.ensureVisible(find.widgetWithText(FilledButton, 'Speak'));
       await tester.tap(find.widgetWithText(FilledButton, 'Speak'));
@@ -385,6 +403,13 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(events, ['signal', 'free', 'release']);
+        expect(
+          find.text('Could not finish cleaning up the book import. Try again.'),
+          findsOneWidget,
+        );
+        await tester.ensureVisible(find.text('Technical details'));
+        await tester.tap(find.text('Technical details'));
+        await tester.pump();
         expect(
           find.textContaining('could not remove the temporary EPUB snapshot'),
           findsOneWidget,

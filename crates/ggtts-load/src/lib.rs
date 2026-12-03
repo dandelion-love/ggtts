@@ -211,10 +211,60 @@ pub fn resolve_steer_with(
         None => return Ok(()),
         Some(parsed) => parsed.map_err(refusal)?,
     };
-    let cache = cache().map_err(refusal)?;
-    let file = cache.fetch_url(&spec, o.load.offline, fetch, say).map_err(refusal)?;
-    o.render.steer = Some(file.path);
+    let file = prefetch_steer_spec(&spec, o.load.offline, cache, fetch, say)?;
+    o.render.steer = Some(file);
     Ok(())
+}
+
+/// Resolve and cache a steering URL independently of a model handle. This can
+/// be used before a render so a resident offline model need not be reloaded.
+/// Local paths are deliberately refused: this operation fetches URLs only.
+pub fn prefetch_steer(
+    text: &str,
+    cache_dir: Option<&std::path::Path>,
+    offline: bool,
+    say: &mut dyn FnMut(&str),
+) -> Result<PathBuf, ggtts_core::options::Refusal> {
+    prefetch_steer_with(
+        text,
+        offline,
+        &|| cache_root(cache_dir).map(Cache::new),
+        &ggtts_models::Http::default(),
+        say,
+    )
+}
+
+/// Dependency-injected variant of [`prefetch_steer`].
+pub fn prefetch_steer_with(
+    text: &str,
+    offline: bool,
+    cache: &dyn Fn() -> Result<Cache, String>,
+    fetch: &dyn Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Result<PathBuf, ggtts_core::options::Refusal> {
+    let refusal = |message: String| ggtts_core::options::Refusal {
+        key: "render.steer".into(),
+        message,
+    };
+    let spec = ggtts_models::UrlSpec::parse(text)
+        .ok_or_else(|| refusal("Steering prefetch requires a URL.".into()))?
+        .map_err(refusal)?;
+    prefetch_steer_spec(&spec, offline, cache, fetch, say)
+}
+
+fn prefetch_steer_spec(
+    spec: &ggtts_models::UrlSpec,
+    offline: bool,
+    cache: &dyn Fn() -> Result<Cache, String>,
+    fetch: &dyn Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Result<PathBuf, ggtts_core::options::Refusal> {
+    let refusal = |message: String| ggtts_core::options::Refusal {
+        key: "render.steer".into(),
+        message,
+    };
+    let cache = cache().map_err(refusal)?;
+    Ok(cache.fetch_url(spec, offline, fetch, say).map_err(refusal)?.path)
 }
 
 /// [`resolve`] with the request's cache (`cache_dir`, else the per-user cache) and HTTPS (notices to stderr), then [`load`].

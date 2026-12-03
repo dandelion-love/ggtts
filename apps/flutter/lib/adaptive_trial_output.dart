@@ -149,7 +149,10 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
 
 /// Polls while consumer and producer may both be blocked. Only software queue
 /// progress is used here; no audible or hardware-boundary claim is made.
-void adaptiveTrialMonitor(Map<String, Object?> args) {
+void adaptiveTrialMonitor(
+  Map<String, Object?> args, {
+  PlaybackSession Function(int)? attachForTesting,
+}) {
   final report = args['report'] as SendPort;
   int? id = args['id'] as int?;
   final clock = args['clock'] as int?;
@@ -157,12 +160,9 @@ void adaptiveTrialMonitor(Map<String, Object?> args) {
   Timer? timer;
   try {
     final api = AdaptiveTrialApi(openGgtts());
-    final audio = PlaybackSession.attach(args['audio'] as int);
-    if (audio.usesPresentationTracking) {
-      throw UnsupportedError(
-        'Adaptive buffering requires verified software queue progress.',
-      );
-    }
+    final audio = (attachForTesting ?? PlaybackSession.attach)(
+      args['audio'] as int,
+    );
     final progress = SoftwareProgress();
     final status = args['status'] as SendPort;
     var failing = false;
@@ -211,16 +211,37 @@ void adaptiveTrialMonitor(Map<String, Object?> args) {
             },
           });
         }
+        // Snapshot Stop before querying output. A later racing Stop cannot
+        // explain an earlier interruption, so classify the overlap as failure.
+        if (clock != null && api.clockStopped(clock)) {
+          timer?.cancel();
+          return;
+        }
         final state = audio.state();
         if (state == 0) return; // reservation has not yet been initialized
         if (state == 3) {
-          api.stop(id!);
-          return;
+          throw StateError('Adaptive audio output stopped unexpectedly.');
         }
         if (state != 1 && state != 2) {
           throw StateError('Audio session unavailable.');
         }
-        final value = progress.observeQueued(audio.queuedFrames());
+        final int? value;
+        if (audio.usesPresentationTracking) {
+          final snapshot = audio.adaptiveTrackProgress();
+          if (snapshot[0] == 0) return;
+          if (snapshot[0] == -2) {
+            throw StateError('Adaptive audio output stopped unexpectedly.');
+          }
+          if (snapshot[0] != 1)
+            throw StateError('AudioTrack progress is unavailable.');
+          value = progress.observeTrack(
+            head: snapshot[1],
+            submitted: snapshot[2],
+            revision: snapshot[3],
+          );
+        } else {
+          value = progress.observeQueued(audio.queuedFrames());
+        }
         if (value != null) api.acknowledge(id!, value);
       } catch (error) {
         if (error is ReadStopped) {

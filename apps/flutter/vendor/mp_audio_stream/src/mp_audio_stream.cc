@@ -21,6 +21,8 @@ extern "C" ma_result ggtts_test_ma_context_uninit(ma_context*);
 
 #include "mp_audio_stream.h"
 #include "ggtts_audio_control.h"
+#include <atomic>
+#include <limits>
 #include <mutex>
 
 #define DEVICE_FORMAT       ma_format_f32
@@ -85,6 +87,10 @@ public:
 static ControlledDevice controlled_device;
 static GgttsAudioControl control(controlled_device);
 static GgttsAudioLifecycle lifecycle;
+// Counts source frames copied into output callbacks, excluding generated
+// silence. This is a handoff position, not a device presentation clock.
+static std::atomic<uint64_t> handed_off_frames{0};
+static bool track_handoff = false; // set before starting the device
 int64_t ma_stream_pause() { std::lock_guard<std::mutex> lock(lifecycle.mutex()); return lifecycle.legacyAllowed() && control.pause() ? 0 : -1; }
 int64_t ma_stream_resume_controlled() { std::lock_guard<std::mutex> lock(lifecycle.mutex()); return lifecycle.legacyAllowed() && control.resume() ? 0 : -1; }
 int64_t ma_stream_stop_controlled() { return lifecycle.stop(control); }
@@ -178,6 +184,9 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
     ma_uint32 read_frames = rb_read(out, frame_count);
     // fade in the read frames, and fade out the rest if any
     write_frames(out, frame_count, read_frames);
+    if (track_handoff && read_frames) {
+        handed_off_frames.fetch_add(read_frames, std::memory_order_relaxed);
+    }
 #ifdef GGTTS_TEST_OBSERVE_CALLBACK
     ggtts_test_observe(out, read_frames * _ctx->channels);
 #endif
@@ -321,6 +330,10 @@ static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, in
     _ctx->decay = expf(-1.0f / (FADE_SEC * (float)rate));
     _ctx->fade = fade_on_exhaust != 0;
 
+    handed_off_frames.store(0, std::memory_order_relaxed);
+    // Do not introduce a hidden lock into the real-time callback on targets
+    // where 64-bit atomic operations are not lock-free.
+    track_handoff = handed_off_frames.is_lock_free();
     ma_result start_result = ma_device_start(&_ctx->device);
 #if defined(__ANDROID__) || defined(GGTTS_TEST_ANDROID_FALLBACK)
     if (start_result != MA_SUCCESS && _ctx->device.pContext->backend == ma_backend_aaudio) {
@@ -388,5 +401,16 @@ int64_t ma_stream_session_software_empty(uint64_t id) {
 int64_t ma_stream_session_queued_frames(uint64_t id) {
     return lifecycle.invokeSession(id, [&] { return control.queuedFrames(); });
 }
+
+int64_t ma_stream_session_handed_off_frames(uint64_t id) {
+    return lifecycle.invokeSession(id, [&] {
+        if (!track_handoff) return int64_t(-1);
+        const uint64_t value = handed_off_frames.load(std::memory_order_relaxed);
+        return value > uint64_t((std::numeric_limits<int64_t>::max)())
+            ? int64_t(-1) : static_cast<int64_t>(value);
+    });
+}
+
+int64_t ma_stream_handoff_supported() { return handed_off_frames.is_lock_free() ? 1 : 0; }
 
 int64_t ma_stream_session_state(uint64_t id) { return lifecycle.sessionState(id, control); }

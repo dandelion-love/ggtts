@@ -19,12 +19,14 @@ import java.nio.ByteOrder
  *     adb shell am start -W -n ggtts.litertbench/.LiteRtBench \
  *         --es model /sdcard/Android/data/ggtts.litertbench/files/codec.tflite --es accel cpu --ei threads 4 \
  *         --ei runs 5 --es signatures t64,t128,t192 [--es codes FILE] [--es precision fp16|fp32] [--es tag NAME]
+ *         [--ei frames N]
  *
  * For each signature it runs once to warm up, then `runs` times, and writes `<tag>.json` (create time, each run's wall
  * and native time, peak RSS) and each signature's last output as `<tag>-<signature>.f32` to the app's external files
  * directory, for `adb pull` and a parity check against the CPU's output. `codes`, a raw little-endian int32 file of
  * frame-major codes (16 per frame), fills the input; without it the input is a fixed pattern. `accel gpu` lets LiteRT
- * run what the GPU cannot on the CPU.
+ * run what the GPU cannot on the CPU. `frames` gives the input's frame count for signatures not named `t<frames>`
+ * (the cut signatures of `scripts/litert/codec_bisect_export.py`).
  */
 class LiteRtBench : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,10 +48,11 @@ class LiteRtBench : Activity() {
         val xnnFlags = if (x.hasExtra("xnnflags")) x.getIntExtra("xnnflags", 0) else null
         val weightCache = x.getStringExtra("wcache")
         val codesFile = x.getStringExtra("codes")
+        val framesExtra = x.getIntExtra("frames", 0)
         val out = getExternalFilesDir(null) ?: return fail("no external files directory")
         Thread {
             val report = try {
-                bench(model, accel, threads, runs, signatures, precision, codesFile, out, tag, cycle, xnnFlags, weightCache, warm)
+                bench(model, accel, threads, runs, signatures, precision, codesFile, framesExtra, out, tag, cycle, xnnFlags, weightCache, warm)
             } catch (e: Throwable) {
                 Log.e(TAG, "failed", e)
                 "{\"error\": ${quote(e.toString())}}"
@@ -73,6 +76,7 @@ class LiteRtBench : Activity() {
         signatures: List<String>,
         precision: String,
         codesFile: String?,
+        framesExtra: Int,
         out: File,
         tag: String,
         cycle: Boolean = false,
@@ -104,10 +108,11 @@ class LiteRtBench : Activity() {
         model.use { m ->
             if (cycle) rows += cycled(m, signatures, runs, warm)
             else for (sig in signatures) {
-                // A codec signature is `t<frames>`; any other signature (the code predictor's `v<rows>` and `head`, #585)
-                // gets zeros in every input, which is enough to time it.
-                val codec = sig.startsWith("t") && sig.drop(1).all { it.isDigit() }
-                val frames = if (codec) sig.drop(1).toInt() else 0
+                // A codec signature is `t<frames>`, and so is any signature when `--ei frames N` is given (the
+                // decoder cut at a stage, #747: codes [1, 16, N] in). Any other signature (the code predictor's
+                // `v<rows>` and `head`, #585) gets zeros in every input, which is enough to time it.
+                val codec = framesExtra > 0 || (sig.startsWith("t") && sig.drop(1).all { it.isDigit() })
+                val frames = if (framesExtra > 0) framesExtra else if (codec) sig.drop(1).toInt() else 0
                 val inputs = m.createInputBuffers(sig)
                 val outputs = m.createOutputBuffers(sig)
                 if (codec) inputs[0].writeInt(inputFor(codes, frames)) else inputs.forEach { zero(it) }

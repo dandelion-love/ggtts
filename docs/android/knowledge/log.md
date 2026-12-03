@@ -4,10 +4,14 @@
 
 - Split a 1.7B q8_0 frame on a Tab S9 and the Fold5 (#585): per second of audio, talker 0.5 s, code predictor 0.8 to
   1.0 s, decoder 1.0 to 1.2 s. One predictor frame is 61 ms on the S9; building its graphs costs nothing, q4_K saves
-  6 to 16%, and on q8_0 one thread is 8 to 25% faster than four, so the step is bound by thread sync, not weights.
+  6 to 16%, and on q8_0 one thread is 25% faster than four on the S9, so the step is bound by thread sync, not weights.
 
 ## 2026-12-02
 
+- Found why LiteRT's GPU decoded the codec wrong (#747): it computes the ConvNeXt layer-scale broadcast multiply
+  wrong, and returns NaN from the transformer once the sliding window masks anything (float-minimum masks). Both are
+  rewritten in the export by default. The GPU at fp32 now matches ggml at every window and decodes 2.5 to 2.9x faster
+  than LiteRT's CPU. fp16 still drifts (#759). The bench report refuses a speed whose output fails parity.
 - Exported the 0.6B talker to LiteRT and timed a step on a Tab S9 (#585): none is faster than ggml q8_0's 16.4 ms.
   Channelwise int8 (24.8 ms) and Google's blockwise int4 (20.1 ms) miss torch parity; fp16 matches it at 56 ms on the
   CPU and 33.7 ms on the GPU, flat to 8 rows there. Speculation stays closed.

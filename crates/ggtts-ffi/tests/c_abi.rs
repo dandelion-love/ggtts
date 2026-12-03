@@ -231,13 +231,14 @@ fn the_header_reads_the_same_with_lf_and_crlf_endings() {
 }
 
 #[test]
-fn the_abi_version_is_11_in_the_library_and_the_header() {
-    assert_eq!(ggtts_abi_version(), 11);
-    assert_eq!(GGTTS_ABI_VERSION, 11);
+fn the_abi_version_is_12_in_the_library_and_the_header() {
+    assert_eq!(ggtts_abi_version(), 12);
+    assert_eq!(GGTTS_ABI_VERSION, 12);
     let header = include_str!("../include/ggtts.h");
-    assert_eq!(header_version(header), Some(11), "the header's version");
+    assert_eq!(header_version(header), Some(12), "the header's version");
     // Version 5's functions are declared as the library exports them.
     for decl in [
+        "const char *ggtts_model_catalog(void);",
         "const char *ggtts_options_schema(void);",
         "int32_t ggtts_capabilities(uint64_t handle, char **json);",
         "void ggtts_string_free(char *s);",
@@ -250,6 +251,7 @@ fn the_abi_version_is_11_in_the_library_and_the_header() {
     }
     // The header's struct is the library's: version 2's three fields, size first, then version 3's.
     let joined = header_lines(header).join("\n");
+    assert!(joined.contains("int32_t ggtts_render_document_evidence_cancellable(uint64_t handle, const char *text,\n    const char *options_json, uint64_t token, ggtts_evidence_fn callback, void *user);"));
     assert!(
         joined.contains(
             "typedef struct ggtts_settings {\n    size_t size;\n    const char *speaker;\n    const char *instruction;\n    \

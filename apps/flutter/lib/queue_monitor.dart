@@ -4,17 +4,18 @@ import 'dart:developer' show Timeline;
 
 import 'playback_session.dart';
 import 'queue_observation.dart';
+import 'presentation_observation.dart';
 
-/// A bounded poller. Run it on an isolate separate from render and controls.
+/// A rate-limited poller. Run it on an isolate separate from render and controls.
 class QueuePoller {
   QueuePoller({
     required this.observe,
     required this.emit,
     this.onFinished,
     this.interval = const Duration(milliseconds: 250),
-    this.maxSamples = 2400,
+    this.maxSamples,
   }) {
-    if (interval <= Duration.zero || maxSamples <= 0) {
+    if (interval <= Duration.zero || (maxSamples != null && maxSamples! <= 0)) {
       throw ArgumentError(
         'Polling interval and sample limit must be positive.',
       );
@@ -31,7 +32,7 @@ class QueuePoller {
   emit;
   final void Function()? onFinished;
   final Duration interval;
-  final int maxSamples;
+  final int? maxSamples;
   final Stopwatch _clock = Stopwatch();
   Timer? _timer;
   int _sequence = 0;
@@ -53,7 +54,7 @@ class QueuePoller {
       }
       query.stop();
       emit(++_sequence, _clock.elapsed, query.elapsed, observedAtUs, result);
-      if (_sequence >= maxSamples) stop();
+      if (maxSamples != null && _sequence >= maxSamples!) stop();
     });
   }
 
@@ -71,7 +72,8 @@ class QueuePoller {
 /// A caller must stop or kill this isolate when its read ends.
 void queueMonitorWorker(
   Map<String, Object?> request, {
-  PlaybackSession Function(int)? attach,
+  ReadPlayback Function(int)? attach,
+  bool recoveryEnabled = experimentalRouteRecovery,
 }) {
   final port = request['port'] as SendPort;
   final readId = request['readId'] as int;
@@ -80,18 +82,111 @@ void queueMonitorWorker(
   port.send({'monitorPort': commands.sendPort, 'readId': readId});
   try {
     final audio = (attach ?? PlaybackSession.attach)(request['audio'] as int);
+    PresentationObservation? presentation;
+    PlaybackRecoveryCandidate? candidate;
+    var recoveryGeneration = -1;
+    var recoveryMode = false;
+    var recoverySuspended = false;
+    var deliveredGeneration = 0;
+    var presentationStarting = false;
+    int? handedOff;
+    bool? handoffValid;
     final poller = QueuePoller(
       onFinished: () {
         port.send({'readId': readId, 'monitorEnded': true});
         commands.close();
       },
-      observe: () => observeSoftwareQueue(
-        readState: audio.state,
-        readQueuedFrames: audio.queuedFrames,
-        sampleRate: rate,
-        supportsQueue: !audio.usesPresentationTracking,
-      ),
+      observe: () {
+        handedOff = null;
+        handoffValid = null;
+        final handoffSource = audio is PlaybackHandoffSource
+            ? audio as PlaybackHandoffSource
+            : null;
+        if (!audio.usesPresentationTracking &&
+            handoffSource != null &&
+            handoffSource.supportsHandoff &&
+            rate != null &&
+            rate > 0) {
+          final before = audio.state();
+          if (before == 1 || before == 2) {
+            final value = handoffSource.handedOffFrames();
+            final after = audio.state();
+            if (before == after) {
+              handoffValid = value >= 0;
+              if (handoffValid!) handedOff = value;
+            }
+          }
+        }
+        presentationStarting =
+            audio.usesPresentationTracking && audio.state() == 0;
+        final tracking = audio is PlaybackTrackingValidity
+            ? audio as PlaybackTrackingValidity
+            : null;
+        final rawPresentation = audio.usesPresentationTracking
+            ? observePresentation(
+                state: audio.state,
+                head: audio.head,
+                submitted: audio.submitted,
+              )
+            : null;
+        presentation = tracking == null || tracking.trackingValid()
+            ? rawPresentation
+            : null;
+        candidate = null;
+        recoveryGeneration = -1;
+        if (recoveryEnabled &&
+            audio is PlaybackRecoverySource &&
+            presentation == null &&
+            rawPresentation != null) {
+          final source = audio as PlaybackRecoverySource;
+          recoveryGeneration = source.recoveryGeneration();
+          final value = source.recoveryCandidate();
+          if (value != null && value.generation == recoveryGeneration)
+            candidate = value;
+        }
+        if (audio.usesPresentationTracking &&
+            rawPresentation != null &&
+            rate != null &&
+            rate > 0) {
+          if (rawPresentation.paused) {
+            return const QueueObservation.state(QueueObservationState.paused);
+          }
+          return QueueObservation.running(
+            rawPresentation.submitted - rawPresentation.head,
+            rate,
+          );
+        }
+        return observeSoftwareQueue(
+          readState: audio.state,
+          readQueuedFrames: audio.queuedFrames,
+          sampleRate: rate,
+          supportsQueue: !audio.usesPresentationTracking,
+        );
+      },
       emit: (sequence, elapsed, queryTime, observedAtUs, observation) {
+        bool? valid;
+        PlaybackRecoveryCandidate? accepted;
+        if (audio.usesPresentationTracking &&
+            !presentationStarting &&
+            observation.state != QueueObservationState.starting) {
+          if (presentation != null && !recoveryMode) {
+            valid = true;
+          } else if (!recoveryEnabled || audio is! PlaybackRecoverySource) {
+            valid = false;
+          } else if (!recoveryMode ||
+              recoveryGeneration <= 0 ||
+              (!recoverySuspended &&
+                  deliveredGeneration != recoveryGeneration)) {
+            recoveryMode = true;
+            if (!recoverySuspended) valid = false;
+            recoverySuspended = true;
+          } else if (candidate != null && rate != null && rate > 0) {
+            accepted = candidate;
+            valid = true;
+            deliveredGeneration = candidate!.generation;
+            recoverySuspended = false;
+          }
+        }
         port.send({
           'readId': readId,
           'sequence': sequence,
@@ -101,6 +196,25 @@ void queueMonitorWorker(
           'state': observation.state.name,
           'frames': observation.queuedFrames,
           'rate': observation.sampleRate,
+          // Before initialization there is no presentation observation yet;
+          // that is not evidence that a later session is invalid.
+          if (valid != null) 'presentationValid': valid,
+          if (audio.usesPresentationTracking) 'presentationRate': rate,
+          if (valid == true && (accepted != null || presentation != null))
+            'presented': accepted?.head ?? presentation!.head,
+          if (valid == true && (accepted != null || presentation != null))
+            'submitted': accepted?.submitted ?? presentation!.submitted,
+          if (accepted != null)
+            'presentationRecovery': {
+              'head': accepted.head,
+              'submitted': accepted.submitted,
+              'rate': rate,
+              'fence': accepted.fence,
+            },
+          if (presentation != null) 'presentationPaused': presentation!.paused,
+          if (handoffValid != null) 'handoffValid': handoffValid,
+          if (handedOff != null) 'handedOff': handedOff,
+          if (handedOff != null) 'handoffRate': rate,
         });
       },
     );

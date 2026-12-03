@@ -67,7 +67,7 @@ void main() {
       QueueDisplayState.stopped,
     );
   });
-  testWidgets('the queue label explains the software-only quantity', (
+  testWidgets('the queue label explains the estimated quantity', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -79,10 +79,10 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Software queue: empty'), findsOneWidget);
+    expect(find.text('Buffer empty'), findsOneWidget);
     expect(
       find.byTooltip(
-        'Audio in the software queue, not audio presented or heard.',
+        'Estimated audio remaining in the output queue, not proof of what has been heard.',
       ),
       findsOneWidget,
     );
@@ -96,7 +96,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Software queue: 1.5 s'), findsOneWidget);
+    expect(find.text('Buffer 1.5 s'), findsOneWidget);
     expect(find.byType(Icon), findsNothing);
   });
 }

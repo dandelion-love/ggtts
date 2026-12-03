@@ -62,6 +62,11 @@ EXPORT int64_t ma_stream_session_push(uint64_t id, float *buf, int64_t length);
 EXPORT int64_t ma_stream_session_software_empty(uint64_t id);
 // Queued software frames, or -1 for an invalid/stopped session.
 EXPORT int64_t ma_stream_session_queued_frames(uint64_t id);
+// Source frames copied to output callbacks, excluding silence; not presented
+// or heard frames. Returns -1 for an invalid/stopped/unsupported session.
+EXPORT int64_t ma_stream_session_handed_off_frames(uint64_t id);
+// Whether the counter can be read without locking the audio callback.
+EXPORT int64_t ma_stream_handoff_supported(void);
 
 // -1 invalid, 0 reserved, 1 running, 2 paused, 3 stopped.
 EXPORT int64_t ma_stream_session_state(uint64_t id);

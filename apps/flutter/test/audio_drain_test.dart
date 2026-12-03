@@ -5,9 +5,13 @@ import 'package:ggtts_app/playback_session.dart';
 
 void main() {
   test(
-    'Android defaults to miniaudio and prototype requires explicit opt-in',
+    'Android uses controlled playback by default and supports an opt-out',
     () {
-      expect(useAndroidPlaybackBridge(isAndroid: true), isFalse);
+      expect(useAndroidPlaybackBridge(isAndroid: true), isTrue);
+      expect(
+        useAndroidPlaybackBridge(isAndroid: true, experimental: false),
+        isFalse,
+      );
       expect(
         useAndroidPlaybackBridge(isAndroid: false, experimental: true),
         isFalse,

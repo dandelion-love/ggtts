@@ -7,7 +7,7 @@ enum QueueObservationState {
   error,
 }
 
-/// Software queue state, never a claim about hardware presentation or hearing.
+/// An output queue estimate, never a claim about hearing or acoustic output.
 class QueueObservation {
   const QueueObservation._(this.state, this.queuedFrames, this.sampleRate);
   const QueueObservation.state(QueueObservationState state)

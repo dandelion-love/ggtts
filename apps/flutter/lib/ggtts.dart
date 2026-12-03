@@ -87,6 +87,62 @@ typedef _CancelRenderD = int Function(
   Pointer<Void>,
 );
 
+final class _NativeBoundaryEvent extends Struct {
+  @Uint32()
+  external int kind;
+  @Uint32()
+  external int flags;
+  @Size()
+  external int chunk;
+  external Pointer<Uint8> text;
+  @Size()
+  external int textLen;
+  @Size()
+  external int start;
+  external Pointer<Float> samples;
+  @Size()
+  external int len;
+  @Uint32()
+  external int rate;
+}
+
+typedef _BoundaryCallbackC = Int32 Function(
+  Pointer<Void>,
+  Pointer<_NativeBoundaryEvent>,
+);
+typedef _BoundaryRenderC = Int32 Function(
+  Uint64,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Uint64,
+  Pointer<NativeFunction<_BoundaryCallbackC>>,
+  Pointer<Void>,
+);
+typedef _BoundaryRenderD = int Function(
+  int,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  int,
+  Pointer<NativeFunction<_BoundaryCallbackC>>,
+  Pointer<Void>,
+);
+
+/// A committed planned-chunk boundary; sample end includes any trailing gap.
+/// The whole read is provisional until the render returns successfully.
+class PlannedAudioBoundary {
+  const PlannedAudioBoundary(
+    this.chunk,
+    this.text,
+    this.end, {
+    required this.sentenceEnd,
+    required this.paragraphEnd,
+    required this.inputEnd,
+  });
+  final int chunk, end;
+  final String text;
+  final bool sentenceEnd, paragraphEnd, inputEnd;
+}
+
 /// One-shot native cancellation IDs. Keep each ID until its render and all
 /// outstanding signals have returned. An ABI-5 library is explicitly refused.
 class CancellationApi {
@@ -405,6 +461,145 @@ class Ggtts {
           Error.throwWithStackTrace(callbackError!, callbackStack!);
         }
         _check(rc);
+      });
+    } finally {
+      callback.close();
+    }
+  }
+
+  _BoundaryRenderD? get _boundaryRender {
+    if (_abiVersion() < 9) return null;
+    try {
+      return _lib.lookupFunction<_BoundaryRenderC, _BoundaryRenderD>(
+        'ggtts_render_opts_boundaries_cancellable',
+      );
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  bool get supportsBoundaryEvents => _boundaryRender != null;
+
+  /// Calls the optional raw ABI-9 stream synchronously on this isolate.
+  void renderBoundaryStream(
+    int handle,
+    String text,
+    Map<String, Object?>? options,
+    bool Function(Pcm, bool provisional) onPiece,
+    bool Function(PlannedAudioBoundary) onBoundary, {
+    required int cancellationToken,
+    void Function(int frames, int? rate)? onEventEntry,
+    void Function()? onEventExit,
+  }) {
+    final render = _boundaryRender;
+    if (render == null) {
+      throw UnsupportedError('Native boundary events require ABI 9.');
+    }
+    Object? callbackError;
+    StackTrace? callbackStack;
+    var expectedChunk = 0;
+    var expectedEnd = 0;
+    int? expectedRate;
+    String? expectedText;
+    var ended = false;
+    final callback = NativeCallable<_BoundaryCallbackC>.isolateLocal((
+      Pointer<Void> user,
+      Pointer<_NativeBoundaryEvent> ptr,
+    ) {
+      try {
+        if (ptr == nullptr || ended) {
+          throw StateError('Invalid native boundary event.');
+        }
+        final e = ptr.ref;
+        if ((e.kind != 0 && e.kind != 1) || e.len > 0x7fffffff) {
+          throw StateError('Invalid native boundary event.');
+        }
+        if (e.chunk != expectedChunk ||
+            e.textLen > 1048576 ||
+            (e.text == nullptr && e.textLen != 0)) {
+          throw StateError('Invalid native chunk identity.');
+        }
+        if (e.kind == 0) {
+          if (e.start != expectedEnd ||
+              e.rate == 0 ||
+              (expectedRate != null && e.rate != expectedRate) ||
+              (e.samples == nullptr && e.len != 0) ||
+              e.flags & ~1 != 0) {
+            throw StateError('Invalid native boundary PCM.');
+          }
+        } else if (e.start != expectedEnd ||
+            e.len != 0 ||
+            e.samples != nullptr ||
+            e.rate != 0 ||
+            e.flags & ~14 != 0) {
+          throw StateError('Invalid native chunk completion.');
+        }
+        // Cheap structural validation precedes the timing hook; text and PCM
+        // copies and consumer backpressure are outside active generation.
+        onEventEntry?.call(
+          e.kind == 0 ? e.len : 0,
+          e.kind == 0 ? e.rate : null,
+        );
+        final chunkText = e.textLen == 0
+            ? ''
+            : utf8.decode(e.text.asTypedList(e.textLen));
+        expectedText ??= chunkText;
+        if (chunkText.isEmpty || chunkText != expectedText) {
+          throw StateError('Native chunk text changed during delivery.');
+        }
+        if (e.kind == 0) {
+          final samples = e.len == 0
+              ? Float32List(0)
+              : Float32List.fromList(e.samples.asTypedList(e.len));
+          expectedRate ??= e.rate;
+          expectedEnd += e.len;
+          final accepted = onPiece(Pcm(samples, e.rate), e.flags & 1 != 0);
+          if (accepted) onEventExit?.call();
+          return accepted ? 0 : 1;
+        }
+        final marker = PlannedAudioBoundary(
+          e.chunk,
+          chunkText,
+          e.start,
+          sentenceEnd: e.flags & 2 != 0,
+          paragraphEnd: e.flags & 4 != 0,
+          inputEnd: e.flags & 8 != 0,
+        );
+        expectedChunk++;
+        expectedText = null;
+        ended = marker.inputEnd;
+        final accepted = onBoundary(marker);
+        if (accepted) onEventExit?.call();
+        return accepted ? 0 : 1;
+      } catch (error, stack) {
+        callbackError = error;
+        callbackStack = stack;
+        return 1;
+      }
+    }, exceptionalReturn: 1);
+    try {
+      using((arena) {
+        final t = text.toNativeUtf8(allocator: arena);
+        final doc = options == null
+            ? nullptr.cast<Utf8>()
+            : jsonEncode(options).toNativeUtf8(allocator: arena);
+        final rc = render(
+          handle,
+          t,
+          doc,
+          cancellationToken,
+          callback.nativeFunction,
+          nullptr,
+        );
+        if (callbackError != null) {
+          Error.throwWithStackTrace(callbackError!, callbackStack!);
+        }
+        _check(rc);
+        if (!ended) {
+          throw StateError(
+            'Native boundary stream ended without input completion.',
+          );
+        }
       });
     } finally {
       callback.close();

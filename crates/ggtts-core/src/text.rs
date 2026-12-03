@@ -167,6 +167,26 @@ pub struct PlannedChunk {
     pub last_in_para: bool,
 }
 
+/// Boundaries known from the actual plan, not inferred from audio callback sizes.
+///
+/// `sentence_end` recognizes only the active profile's sentence marks; an unmarked
+/// cut is not necessarily a hard cut, and an end-of-input is not necessarily a sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlannedBoundary {
+    pub sentence_end: bool,
+    pub paragraph_end: bool,
+}
+
+impl PlannedChunk {
+    /// Classify the marks retained by the shared planner at this chunk's end.
+    pub fn boundary(&self, profile: &Profile) -> PlannedBoundary {
+        PlannedBoundary {
+            sentence_end: ends_sentence(profile, &self.punct),
+            paragraph_end: self.last_in_para,
+        }
+    }
+}
+
 /// Chunk every paragraph at `ceiling`, by the profile's rules, and list the chunks in reading order.
 pub fn plan(profile: &Profile, paragraphs: &[String], ceiling: usize) -> Result<Vec<PlannedChunk>, &'static str> {
     let mut out = Vec::new();

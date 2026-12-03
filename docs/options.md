@@ -44,6 +44,17 @@ binding, the C ABI and the Kotlin binding. A test reads each front end's source 
 `ggtts.load` and the render methods, `ggtts_settings` and `ggtts_load_with`, `Ggtts.load`) and fails on a spelling no
 row has.
 
+### Adaptive playback buffering
+
+`output.adaptive_buffer_ms` is an optional integer from 0 to 20000; unset or 0
+disables the policy. A supporting playback sink uses a positive value as a
+maximum active wait for a software-buffer release decision. This bound excludes
+user pause and waiting for previously submitted output to advance. It is not a
+guarantee of first audio: generation and model setup may take longer. A sink must reject a
+request it cannot honor, and bindings that do not play audio refuse this option.
+Finite buffering trades startup and refill wait against gaps; it does not prove
+audible continuity or overcome a sustained slower-than-playback generator.
+
 ## Phases
 
 A **load** option is fixed when the engine is opened; a **render** option is chosen per render. A render document
@@ -178,7 +189,11 @@ output each kept chunk, judged and trimmed, as every render always has. `frame` 
 hands it the plan's first chunk as its frames are decoded by the carried-state frame decoder, in blocks of about a
 second, so on a raw stream first audio no longer waits for the whole first chunk (a levelled stream writes first
 when its hold is full, by default 5 s of audio, so there `frame` gains only when the hold is short); that chunk is drawn once and not trimmed, and later
-chunks stream by chunk (contract C6's frame clause in [render-pipeline.md](render-pipeline.md)). Each front end:
+chunks stream by chunk (contract C6's frame clause in [render-pipeline.md](render-pipeline.md)). The opt-in
+`frame_all` mode (qwen3-tts only, identity unmeasured) streams every chunk by frame, in sequential order over raw
+PCM. Each chunk is drawn once, untrimmed and not redrawn; its frame pieces are provisional until completion.
+Generated audio can differ from `chunk` and `frame`, and uninterrupted playback is not guaranteed. Legacy evidence
+streams and non-streaming or levelled output refuse this mode. Each front end:
 
 * `ggtts-render` (`--story` and `--text`): carried, by flag or document;
 * `ggtts-book`: refused, as the stream options are (a book is written as one FLAC per chapter, not streamed);
@@ -186,7 +201,7 @@ chunks stream by chunk (contract C6's frame clause in [render-pipeline.md](rende
 * the Android app: carried, by handing its document to the Kotlin binding.
 
 An engine states the units it runs (`Capabilities::stream_units`, `stream_units` in the C ABI's statement); Kitten-TTS 2
-and the fake engine run `chunk` only and refuse `frame` under `render.stream_unit` before anything is drawn, as does a
+and the fake engine run `chunk` only and refuse frame modes under `render.stream_unit` before anything is drawn, as does a
 stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
 
 The test-only `plant` feature adds one planted scheduler, which the tests select as data; it is never in the table or

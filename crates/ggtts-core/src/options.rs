@@ -544,7 +544,9 @@ pub const TABLE: &[Descriptor] = &[
                a levelled one whose hold is short, first audio comes after about a second of frames instead of after the \
                whole first chunk (a levelled stream first writes when its hold is full, so its default 5 s hold gains \
                nothing on a short first chunk); that chunk is drawn once (heard before it is judged, so never redrawn) and \
-               not trimmed, and later chunks stream by chunk. Not with a stream that carries evidence. A variant: the \
+               not trimmed, and later chunks stream by chunk. frame_all (qwen3-tts only) streams every chunk by frame: \
+               it requires sequential scheduling and raw PCM, draws once without trimming or redraw, and its frames are \
+               provisional until the chunk completes. Neither frame mode supports the legacy evidence stream. A variant: the \
                record names the one that ran, with its identity class.",
         ..row("stream_unit", SR, R, Kind::Choice(STREAM_UNIT_NAMES), "\"chunk\"")
     },
@@ -691,6 +693,10 @@ pub const TABLE: &[Descriptor] = &[
         requires: Some("stream"),
         help: "Seconds of audio that set the levelled stream's gain; 0 is the first chunk alone; unset is 5.",
         ..row("stream_level_seconds", SU, R, seconds(), "null")
+    },
+    Descriptor {
+        help: "Adaptive playback gate maximum wait in milliseconds; 0 or unset disables it. Unsupported sinks refuse it.",
+        ..row("adaptive_buffer_ms", SU, R, Kind::Int { min: 0, max: 20000 }, "null")
     },
     // ── book ──
     Descriptor {
@@ -1039,6 +1045,8 @@ pub struct Output {
     pub stream_raw: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_level_seconds: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adaptive_buffer_ms: Option<u32>,
 }
 
 /// The book section: what only a book render takes.

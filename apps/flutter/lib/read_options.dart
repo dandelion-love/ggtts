@@ -1,6 +1,26 @@
 import 'dart:convert';
 import 'dart:io';
 
+/// The reader owns the adaptive software policy; model calls must never see it.
+/// A positive value is an upper bound on a software gate wait, not startup latency.
+int? adaptiveBufferWait(Map<String, Object?> saved) {
+  final output = saved['output'];
+  if (output is! Map || !output.containsKey('adaptive_buffer_ms')) return null;
+  final value = output['adaptive_buffer_ms'];
+  if (value is! int || value < 0 || value > 20000) {
+    throw FormatException(
+      'Adaptive buffer wait must be an integer from 0 to 20000 ms.',
+    );
+  }
+  final fixed = output['playback_prebuffer_ms'];
+  if (value > 0 && fixed is num && fixed > 0) {
+    throw UnsupportedError(
+      'Adaptive buffering cannot be combined with fixed playback prebuffer.',
+    );
+  }
+  return value;
+}
+
 /// Combine saved options with the explicit action's cache, offline and voice choices.
 Map<String, Object?> composeLoadDocument(
   Map<String, Object?> saved,
@@ -45,7 +65,12 @@ Map<String, Object?> composeLoadDocument(
   final output = doc['output'];
   if (output is Map) {
     final loadOutput = Map<String, Object?>.from(output);
-    for (final key in ['stream', 'stream_raw', 'stream_level_seconds']) {
+    for (final key in [
+      'stream',
+      'stream_raw',
+      'stream_level_seconds',
+      'adaptive_buffer_ms',
+    ]) {
       loadOutput.remove(key);
     }
     if (loadOutput.isEmpty) {
@@ -68,6 +93,7 @@ Map<String, Object?> renderOptions({
   Map<String, Object?> saved = const {},
   String? steering,
   bool? frameStreaming,
+  String? streamUnit,
   bool supportsStreamUnit = true,
 }) {
   final snapshot = Map<String, Object?>.from(
@@ -75,16 +101,20 @@ Map<String, Object?> renderOptions({
   );
   final render = Map<String, Object?>.from((snapshot['render'] as Map?) ?? {});
   final output = Map<String, Object?>.from((snapshot['output'] as Map?) ?? {});
+  output.remove('adaptive_buffer_ms');
   if (steering != null && steering.trim().isNotEmpty) {
     render['steer'] = steering.trim();
   }
+  final chosenUnit =
+      streamUnit ??
+      (frameStreaming == null ? null : (frameStreaming ? 'frame' : 'chunk'));
   if (!supportsStreamUnit &&
-      (frameStreaming == false ||
-          (frameStreaming == null && render['stream_unit'] == 'chunk'))) {
+      (chosenUnit == 'chunk' ||
+          (chosenUnit == null && render['stream_unit'] == 'chunk'))) {
     // An older engine has no stream_unit key: its only mode is the default.
     render.remove('stream_unit');
-  } else if (frameStreaming != null) {
-    render['stream_unit'] = frameStreaming ? 'frame' : 'chunk';
+  } else if (chosenUnit != null) {
+    render['stream_unit'] = chosenUnit;
   }
   if (!output.containsKey('stream') &&
       !output.containsKey('stream_raw') &&
@@ -106,6 +136,31 @@ bool supportsFrameStreaming(
     hasSchemaOption(schema, 'render', 'stream_unit') &&
     caps['stream_units'] is List &&
     (caps['stream_units'] as List).contains('frame');
+
+bool supportsAllFrameStreaming(
+  Map<String, Object?>? schema,
+  Map<String, Object?>? caps,
+) {
+  final properties = schema?['properties'];
+  final render = properties is Map ? properties['render'] : null;
+  final fields = render is Map ? render['properties'] : null;
+  final unit = fields is Map ? fields['stream_unit'] : null;
+  return unit is Map &&
+      unit['enum'] is List &&
+      (unit['enum'] as List).contains('frame_all') &&
+      caps?['stream_units'] is List &&
+      (caps!['stream_units'] as List).contains('frame_all');
+}
+
+bool supportsAllFrameOutput(Map<String, Object?> settings) {
+  final output = settings['output'];
+  if (output is! Map) return true;
+  return output['stream_raw'] == true ||
+      output['stream'] == 'raw' ||
+      (!output.containsKey('stream') &&
+          !output.containsKey('stream_raw') &&
+          !output.containsKey('stream_level_seconds'));
+}
 
 bool hasSchemaOption(Map<String, Object?> schema, String section, String name) {
   final sections = schema['properties'];

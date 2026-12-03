@@ -653,6 +653,11 @@ fn render_with_models(
     stream_opener: impl FnOnce(&Options) -> Result<Option<StreamWriter<Box<dyn std::io::Write>>>, String>,
     resolve: impl FnOnce(&mut Options, &str, LogSettings) -> Result<Vec<ggtts_models::ModelFile>, String>,
 ) -> Result<u8, String> {
+    if a.output.adaptive_buffer_ms.is_some() {
+        return Err(
+            "output.adaptive_buffer_ms: a playback sink owns buffering; this surface does not play audio".into(),
+        );
+    }
     if let Some(path) = &a.observe.layer_stats {
         if a.output.out.is_none() || a.observe.trace.is_none() || a.observe.codes.is_none() {
             return Err(
@@ -3407,5 +3412,13 @@ mod text_path {
             }
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn refuses_adaptive_playback_before_model_or_output() {
+        let mut options = Options::default();
+        options.output.adaptive_buffer_ms = Some(5000);
+        let result = render_with_loader(options, LogSettings::default(), |_, _, _| panic!("loader must not run"));
+        let error = result.unwrap_err();
+        assert!(error.contains("output.adaptive_buffer_ms"), "{error}");
     }
 }

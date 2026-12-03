@@ -58,7 +58,16 @@ fn each_surface_is_read_from_its_source() {
     ] {
         assert!(has(Surface::Kotlin, n), "{n} not read from Ggtts.kt: {:?}", s[3].1);
     }
-    for n in ["handle", "text", "options", "onPiece", "cancellationToken"] {
+    for n in [
+        "handle",
+        "text",
+        "options",
+        "onPiece",
+        "onBoundary",
+        "onEventEntry",
+        "onEventExit",
+        "cancellationToken",
+    ] {
         assert!(has(Surface::Dart, n), "{n} not read from apps/flutter/lib/ggtts.dart");
     }
 }
@@ -86,6 +95,22 @@ fn a_table_without_a_row_fails_the_check() {
     assert_eq!(missing(&planted, Surface::Kotlin, &s[3].1), vec!["allowDownload"]);
 }
 
+/// Only the known callback parameters are exempt; a newly added spelling must be reviewed.
+#[test]
+fn boundary_callbacks_are_not_options_but_unknown_names_still_fail() {
+    let names = [
+        "onBoundary",
+        "onEventEntry",
+        "onEventExit",
+        "onNewCallback",
+        "newOption",
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        missing(TABLE, Surface::Dart, &names),
+        vec!["onNewCallback", "newOption"]
+    );
+}
 /// Every not-an-option entry is still on its surface, so the list cannot hide a spelling that has gone.
 #[test]
 fn every_exemption_is_still_on_its_surface() {

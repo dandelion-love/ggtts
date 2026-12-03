@@ -12,6 +12,7 @@ internal interface ControlledPcmSink {
     /** False as soon as the output notices a route change. */
     fun presentationValid(): Boolean = true
     fun routeRevision(): Long = 0
+    fun routeReady(): Boolean = true
     fun recoveryRoute(): Int? = null
     /** Optional timestamp sample; it never changes output state. */
     fun recoveryProbe(): RecoveryProbe? = null
@@ -82,6 +83,7 @@ internal class ControlledPcmSession(private val factory: (Int) -> ControlledPcmS
     @Synchronized fun recoveryRoute(session: Long): Int? = requireSession(session).recoveryRoute()
     @Synchronized fun presentationValid(session: Long): Boolean = requireSession(session).presentationValid()
     @Synchronized fun routeRevision(session: Long): Long = requireSession(session).routeRevision()
+    @Synchronized fun routeReady(session: Long): Boolean = requireSession(session).routeReady()
 
     @Synchronized fun pause(session: Long) {
         val target = requireSession(session)

@@ -88,8 +88,9 @@ ggml's decode of the same codes, and `scripts/litert/codec_bench_report.py` refu
   bench refuses wrong output, so run it before trusting a speed on a new device.
 * One line of 127 frames. The fixes are exact rewrites, so other codes should behave the same. That is checked in
   PyTorch, not on the phone.
-* ggtts itself does not decode on the GPU yet: `load.codec_runtime litert-gpu` is still refused. Wiring it,
-  packaging and phone parity are #758.[^option]
+* This is the decoder alone. ggtts decodes on the GPU with `load.codec_runtime litert-gpu` since #758; whole renders,
+  and the GPU memory each window costs, are in [ggtts renders with the LiteRT codec decoder on the phone
+  GPU](/research/litert-gpu-in-ggtts.md).[^option]
 
 ## Reproduce
 

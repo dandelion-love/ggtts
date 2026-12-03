@@ -1,5 +1,12 @@
 # Log
 
+## 2026-12-03
+
+- ggtts decodes on the phone GPU (#758): `load.codec_runtime litert-gpu`, LiteRT at fp32 with the CPU for the 167 ops
+  the GPU cannot run. On the Fold5 a render takes 1.77 s per s of audio against ggml's 2.44, with LiteRT CPU's parity.
+  A three-window decoder file holds 3.1 GB of GPU memory and slowed generation badly under memory pressure; a
+  single-window file holds 1.35 GB at 1.81.
+
 ## 2026-12-02
 
 - Found why LiteRT's GPU decoded the codec wrong (#747): it computes the ConvNeXt layer-scale broadcast multiply

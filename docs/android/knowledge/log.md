@@ -1,5 +1,10 @@
 # Log
 
+## 2026-12-02
+
+- Timed the LiteRT codec decoder on the Fold5: its CPU is about 1.7x faster than ggml's decoder with the same audio;
+  its GPU is about 5.5x faster again but its audio is wrong (#747). The talker story (#585) should start.
+
 ## 2026-11-14
 
 - The screen became a reading screen (a voice card and sheet, the text in a card, a docked player), following the

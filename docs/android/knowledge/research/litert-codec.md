@@ -72,6 +72,8 @@ one file, which share one copy of the weights, and with `--fp16` stores the weig
 | One file, three signatures, fp32 | 458,438,420 B |
 | One file, three signatures, fp16 weights | 230,702,944 B |
 
+The fp16 file measured here has sha256 `2b7fd8fe76d22df3355899f3a9aceac3b1a7979b7965df33118f0084431faff9`.
+
 Through the shared fp16 file, the 8 fixtures read the same as above against the f32 GGUF: correlation 0.99921 to
 0.99993, RMS 0.00076 to 0.00223, right-padding exact, the planted seam refused on all 8.
 
@@ -93,4 +95,4 @@ split is stated, not built: whether the GPU part is worth a hand-off is #584's m
 
 ## Not yet done
 
-* **Speed:** nothing here is timed. The phone measurement is #584.
+* **Speed:** timed on a phone in [the LiteRT codec decoder on a phone](/research/litert-codec-on-the-phone.md) (#584).

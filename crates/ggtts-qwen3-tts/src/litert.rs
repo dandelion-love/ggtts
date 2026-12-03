@@ -473,8 +473,8 @@ impl LiteRtDecoder {
             if gpu && !self.signature_keys()?.iter().any(|k| k == GPU_FIX_MARKER) {
                 return Err(err(format!(
                     "{} was exported without the rewrites LiteRT's GPU needs to decode it right (no {GPU_FIX_MARKER} \
-                     signature); export it again with scripts/litert/codec_export_shared.py, which applies them by \
-                     default (#747)",
+                     signature); export it again with scripts/litert/codec_export_shared.py without --no-gpu-fix (the \
+                     rewrites are its default, #747)",
                     tflite.display()
                 )));
             }

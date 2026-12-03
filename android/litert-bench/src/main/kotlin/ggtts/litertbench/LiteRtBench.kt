@@ -6,6 +6,7 @@ import android.util.Log
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.Environment
+import com.google.ai.edge.litert.TensorBuffer
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -90,10 +91,13 @@ class LiteRtBench : Activity() {
         val rows = mutableListOf<String>()
         model.use { m ->
             for (sig in signatures) {
-                val frames = sig.removePrefix("t").toInt()
+                // A codec signature is `t<frames>`; any other signature (the code predictor's `v<rows>` and `head`, #585)
+                // gets zeros in every input, which is enough to time it.
+                val codec = sig.startsWith("t") && sig.drop(1).all { it.isDigit() }
+                val frames = if (codec) sig.drop(1).toInt() else 0
                 val inputs = m.createInputBuffers(sig)
                 val outputs = m.createOutputBuffers(sig)
-                inputs[0].writeInt(inputFor(codes, frames))
+                if (codec) inputs[0].writeInt(inputFor(codes, frames)) else inputs.forEach { zero(it) }
                 val w0 = System.nanoTime()
                 m.run(inputs, outputs, sig)
                 val warmMs = (System.nanoTime() - w0) / 1e6
@@ -111,10 +115,11 @@ class LiteRtBench : Activity() {
                 outputs.forEach { it.close() }
                 val audioS = frames * 0.08
                 val median = wall.sorted()[runs / 2]
+                val perAudio = if (codec) median / audioS else 0.0
                 rows += "{\"signature\": ${quote(sig)}, \"frames\": $frames, \"audio_s\": $audioS, " +
                     "\"warmup_ms\": $warmMs, \"wall_ms\": ${wall.joinToString(prefix = "[", postfix = "]")}, " +
                     "\"native_ms\": ${native.joinToString(prefix = "[", postfix = "]")}, " +
-                    "\"median_ms\": $median, \"ms_per_audio_s\": ${median / audioS}, \"samples\": ${samples.size}}"
+                    "\"median_ms\": $median, \"ms_per_audio_s\": $perAudio, \"samples\": ${samples.size}}"
                 Log.i(TAG, "$tag $sig: median ${"%.1f".format(median)} ms for ${"%.2f".format(audioS)} s of audio")
             }
         }
@@ -139,6 +144,15 @@ class LiteRtBench : Activity() {
             }
         }
         return input
+    }
+
+    /** Zeros in a float or int32 buffer, sized by reading it back. */
+    private fun zero(b: TensorBuffer) {
+        try {
+            b.writeFloat(FloatArray(b.readFloat().size))
+        } catch (e: Exception) {
+            b.writeInt(IntArray(b.readInt().size))
+        }
     }
 
     private fun readInts(f: File): IntArray {

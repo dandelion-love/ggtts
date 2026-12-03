@@ -4,6 +4,9 @@
 
 - Timed the code predictor's k-row verify on LiteRT on the Fold5 (#585): flat from 1 to 8 rows on the CPU, but one row
   costs twice ggml's, so a 4-row pass is 1.6 of ggml's one-row passes and speculative codebooks still do not pay.
+- Rendered with the LiteRT codec decoder inside ggtts on the Fold5 (#583): the decoder is about 1.5x faster than
+  ggml's with the same codes; XNNPACK's weight cache brings its peak memory from 4.6 GB to 3.80 GB, against ggml's
+  3.28 GB and a 3.0 GB budget.
 - Profiled that pass: no fixed per-call cost (under 0.1 ms), two threads reach the plateau, the weight cache changes
   nothing. The slower verify after the drafter's heads was the CPU's clock, not the heads: warmed, K=4 is 7.17 ms against
   a bar of 7.56, about 5% on the verify and heads; K=8 misses. Only a wired engine (#583) can say whether it survives.

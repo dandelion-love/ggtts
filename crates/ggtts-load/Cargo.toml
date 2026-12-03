@@ -20,6 +20,8 @@ default = []
 # The engines over ggml. Without it only the fake engine loads, and a model engine is refused with a named reason.
 ggml = ["ggtts-qwen3-tts/ggml", "ggtts-kitten/ggml"]
 cuda = ["ggml", "ggtts-qwen3-tts/cuda", "ggtts-kitten/cuda"]
+# The Qwen3-TTS codec decoder on LiteRT as well (load.codec_runtime litert-cpu, #583).
+litert = ["ggml", "ggtts-qwen3-tts/litert"]
 # Test-only engines for the bindings' boundary tests (`binding`): `panic` (generating panics), `slow` (each chunk takes
 # a quarter second) and `panic-load` (loading panics).
 plant = []

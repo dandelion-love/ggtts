@@ -16,6 +16,7 @@ class PlaybackCoordinatorTest {
         var presentationOk = true
         var revision = 0L
         var ready = true
+        var diagnostic = longArrayOf(0, 0)
         var headHook: (() -> Unit)? = null
         var writeLimit = Int.MAX_VALUE
         var probe: RecoveryProbe? = null
@@ -26,6 +27,7 @@ class PlaybackCoordinatorTest {
         override fun presentationValid() = presentationOk
         override fun routeRevision() = revision
         override fun routeReady() = ready
+        override fun routeDiagnostic() = diagnostic
         override fun recoveryRoute() = probe?.routeId
         override fun recoveryProbe() = probe
         override fun flush() {}
@@ -49,7 +51,7 @@ class PlaybackCoordinatorTest {
         assertEquals(0, c.stop(id))
         assertEquals(-2L, c.adaptiveProgress(id)[0])
         assertEquals(0, c.release(id))
-        assertEquals(-1L, c.adaptiveProgress(id)[0])
+        assertEquals(-10L, c.adaptiveProgress(id)[0])
     }
     @Test fun adaptiveSnapshotPreservesOnlyEarlierValidObservationAfterRoute() {
         val sink = Sink()
@@ -64,9 +66,10 @@ class PlaybackCoordinatorTest {
         assertArrayEquals(longArrayOf(1, 1, 2, 0, 1), earlier)
         sink.presentationOk = false
         sink.revision++
+        sink.diagnostic = longArrayOf(3, 2)
         route()
         assertArrayEquals(longArrayOf(1, 1, 2, 0, 1), earlier)
-        assertEquals(-1L, c.adaptiveProgress(id)[0])
+        assertArrayEquals(longArrayOf(-11, 3, 2, 2, 1), c.adaptiveProgress(id))
         assertEquals(0, c.release(id))
     }
     @Test fun adaptiveSnapshotRejectsSaturatedRevision() {
@@ -75,7 +78,7 @@ class PlaybackCoordinatorTest {
         val id = c.reserve()
         assertEquals(0, c.init(id, 24000))
         sink.revision = Long.MAX_VALUE
-        assertEquals(-1L, c.adaptiveProgress(id)[0])
+        assertEquals(-12L, c.adaptiveProgress(id)[0])
         assertEquals(0, c.release(id))
     }
 
@@ -87,11 +90,44 @@ class PlaybackCoordinatorTest {
         assertEquals(4, c.push(id, FloatArray(4)))
         sink.position = 3
         sink.headHook = { sink.revision++ }
-        assertEquals(-1L, c.adaptiveProgress(id)[0])
+        assertEquals(-13L, c.adaptiveProgress(id)[0])
         sink.headHook = null
         sink.presentationOk = false
-        assertEquals(-1L, c.adaptiveProgress(id)[0])
+        assertEquals(-12L, c.adaptiveProgress(id)[0])
         assertEquals(0, c.release(id))
+    }
+
+    @Test fun diagnosticCapturesFirstInvalidationBeforeSubmission() {
+        val sink = Sink()
+        lateinit var route: () -> Unit
+        val c = PlaybackCoordinator(Focus()) { _, listener -> route = listener; sink }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        sink.diagnostic = longArrayOf(3, 2)
+        route()
+        assertArrayEquals(longArrayOf(-11, 3, 2, 0, 0), c.adaptiveProgress(id))
+        assertEquals(4, c.push(id, FloatArray(4)))
+        sink.diagnostic = longArrayOf(3, 3)
+        route()
+        assertArrayEquals(longArrayOf(-11, 3, 3, 0, 0), c.adaptiveProgress(id))
+        c.release(id)
+    }
+
+    @Test fun diagnosticSeparatesRangeFromHeadFailure() {
+        val first = Sink()
+        val c = PlaybackCoordinator(Focus()) { _, _ -> first }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        first.position = 1
+        assertEquals(-14L, c.adaptiveProgress(id)[0])
+        c.release(id)
+        val second = Sink()
+        val c2 = PlaybackCoordinator(Focus()) { _, _ -> second }
+        val id2 = c2.reserve()
+        assertEquals(0, c2.init(id2, 24000))
+        second.headHook = { throw IllegalStateException("plant") }
+        assertEquals(-15L, c2.adaptiveProgress(id2)[0])
+        c2.release(id2)
     }
 
     @Test fun routeChangeDisablesFollowingWithoutStoppingPlayback() {

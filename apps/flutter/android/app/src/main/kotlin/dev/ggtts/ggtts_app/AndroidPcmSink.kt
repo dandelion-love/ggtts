@@ -50,6 +50,7 @@ internal class AndroidPcmSink(
     override fun presentationValid(): Boolean = routeBaseline.trackingValid()
     override fun routeRevision(): Long = routeBaseline.revision()
     override fun routeReady(): Boolean = routeBaseline.routeId() != null
+    override fun routeDiagnostic(): LongArray = routeBaseline.diagnostic()
     override fun write(samples: FloatArray, offset: Int, count: Int): Int {
         if (!routeBaseline.beginWrite()) return 0
         return track.write(samples, offset, count, AudioTrack.WRITE_NON_BLOCKING)

@@ -7,6 +7,21 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class RouteBaselineTest {
+    @Test fun diagnosticClassifiesRouteEventsWithoutChangingInvalidation() {
+        val initialNull = RouteBaseline()
+        assertFalse(initialNull.initialEvent(null))
+        assertArrayEquals(longArrayOf(1, 1), initialNull.diagnostic())
+        assertFalse(initialNull.trackingValid())
+        for ((next, category) in listOf(7 to 3L, 8 to 4L, null to 5L)) {
+            val route = RouteBaseline()
+            assertTrue(route.initialEvent(7))
+            assertArrayEquals(longArrayOf(2, 1), route.diagnostic())
+            assertFalse(route.initialEvent(next))
+            assertArrayEquals(longArrayOf(category, 2), route.diagnostic())
+            assertFalse(route.trackingValid())
+        }
+    }
+
     @Test fun baselineBeforeWriteIsAllowedButLaterEventsFailClosed() {
         val route = RouteBaseline()
         assertFalse(route.beginWrite())

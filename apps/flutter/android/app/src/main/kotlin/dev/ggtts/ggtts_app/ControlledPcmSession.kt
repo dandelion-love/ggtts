@@ -3,6 +3,8 @@ package dev.ggtts.ggtts_app
 internal data class RecoveryProbe(val routeId: Int, val frame: Long, val timestampNanos: Long, val nowNanos: Long)
 
 /** One fresh mono PCM output; all methods are serialized by [ControlledPcmSession]. */
+internal class DiagnosticSnapshotRange : IllegalStateException()
+
 internal interface ControlledPcmSink {
     fun play()
     fun pause()
@@ -13,6 +15,7 @@ internal interface ControlledPcmSink {
     fun presentationValid(): Boolean = true
     fun routeRevision(): Long = 0
     fun routeReady(): Boolean = true
+    fun routeDiagnostic(): LongArray = longArrayOf(0, 0)
     fun recoveryRoute(): Int? = null
     /** Optional timestamp sample; it never changes output state. */
     fun recoveryProbe(): RecoveryProbe? = null
@@ -73,7 +76,7 @@ internal class ControlledPcmSession(private val factory: (Int) -> ControlledPcmS
         val target = requireSession(session)
         return try {
             val now = target.head()
-            check(now in head..submitted)
+            if (now !in head..submitted) throw DiagnosticSnapshotRange()
             head = now
             Snapshot(submitted, head, paused)
         } catch (e: Throwable) { invalidate(); throw e }
@@ -84,6 +87,11 @@ internal class ControlledPcmSession(private val factory: (Int) -> ControlledPcmS
     @Synchronized fun presentationValid(session: Long): Boolean = requireSession(session).presentationValid()
     @Synchronized fun routeRevision(session: Long): Long = requireSession(session).routeRevision()
     @Synchronized fun routeReady(session: Long): Boolean = requireSession(session).routeReady()
+    @Synchronized fun routeDiagnostic(session: Long): LongArray = requireSession(session).routeDiagnostic()
+    @Synchronized fun diagnosticPosition(session: Long): LongArray {
+        requireSession(session)
+        return longArrayOf(submitted, head)
+    }
 
     @Synchronized fun pause(session: Long) {
         val target = requireSession(session)

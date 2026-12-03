@@ -20,6 +20,8 @@ internal class PlaybackCoordinator(
     private var state = 0
     private var failed = false
     private var trackingValid = false
+    private var diagnosticInvalidSubmitted = -1L
+    private var diagnosticInvalidHead = -1L
     private var recovery: PresentationRecovery? = null
     private var recoveryReported = false
     private var recoveryGeneration = 0L
@@ -35,6 +37,8 @@ internal class PlaybackCoordinator(
         state = 0
         failed = false
         trackingValid = true
+        diagnosticInvalidSubmitted = -1L
+        diagnosticInvalidHead = -1L
         recovery = null
         recoveryReported = false
         recoveryGeneration = 0L
@@ -73,20 +77,24 @@ internal class PlaybackCoordinator(
      *  matching route-revision checks, before any later invalidation callback.
      */
     @Synchronized fun adaptiveProgress(session: Long): LongArray {
-        if (session == 0L || session != id || failed) return longArrayOf(-1, 0, 0, 0, 0)
+        if (session == 0L || session != id || failed) return longArrayOf(-10, 0, 0, 0, 0)
         if (state == 3) return longArrayOf(-2, 0, 0, 0, 0)
         if (state == 0) return longArrayOf(0, 0, 0, 0, 0)
-        if (!valid(session) || !trackingValid) return longArrayOf(-1, 0, 0, 0, 0)
+        if (!valid(session) || !trackingValid) {
+            val diagnostic = runCatching { bridge!!.routeDiagnostic(inner) }.getOrDefault(longArrayOf(0, 0))
+            return longArrayOf(-11, diagnostic[0], diagnostic[1], diagnosticInvalidSubmitted, diagnosticInvalidHead)
+        }
         return try {
             val output = checkNotNull(bridge)
             val before = output.routeRevision(inner)
-            if (before < 0 || before == Long.MAX_VALUE || !output.presentationValid(inner)) return longArrayOf(-1, 0, 0, 0, 0)
+            if (before < 0 || before == Long.MAX_VALUE || !output.presentationValid(inner)) return longArrayOf(-12, 0, 0, 0, 0)
             if (!output.routeReady(inner)) return longArrayOf(0, 0, 0, 0, 0)
             val observed = output.snapshot(inner)
             val after = output.routeRevision(inner)
-            if (before != after || !trackingValid || !output.presentationValid(inner) || !output.routeReady(inner)) return longArrayOf(-1, 0, 0, 0, 0)
+            if (before != after || !trackingValid || !output.presentationValid(inner) || !output.routeReady(inner)) return longArrayOf(-13, 0, 0, 0, 0)
             longArrayOf(1, observed.head, observed.submitted, after, state.toLong())
-        } catch (_: Throwable) { longArrayOf(-1, 0, 0, 0, 0) }
+        } catch (_: DiagnosticSnapshotRange) { longArrayOf(-14, 0, 0, 0, 0) }
+        catch (_: Throwable) { longArrayOf(-15, 0, 0, 0, 0) }
     }
 
     @Synchronized fun submitted(session: Long): Long = snapshot(session)?.submitted ?: -1
@@ -169,7 +177,14 @@ internal class PlaybackCoordinator(
 
     @Synchronized private fun invalidateTracking(session: Long) {
         if (session != id || id == 0L) return
-        if (trackingValid) trace("route changed; following unavailable")
+        if (trackingValid) {
+            trace("route changed; following unavailable")
+            val position = runCatching { bridge!!.diagnosticPosition(inner) }.getOrNull()
+            if (position != null) {
+                diagnosticInvalidSubmitted = position[0]
+                diagnosticInvalidHead = position[1]
+            }
+        }
         trackingValid = false
         recovery = null
         recoveryReported = false

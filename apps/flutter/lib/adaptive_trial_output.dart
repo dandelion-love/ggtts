@@ -233,7 +233,7 @@ void adaptiveTrialMonitor(
             throw StateError('Adaptive audio output stopped unexpectedly.');
           }
           if (snapshot[0] != 1)
-            throw StateError('AudioTrack progress is unavailable.');
+            throw StateError('AudioTrack progress is unavailable (diagnostic ${snapshot[0]}, ${snapshot[1]}, ${snapshot[2]}, ${snapshot[3]}, ${snapshot[4]}, ${progress.acknowledged}).');
           value = progress.observeTrack(
             head: snapshot[1],
             submitted: snapshot[2],

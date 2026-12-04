@@ -775,6 +775,39 @@ pub extern "system" fn Java_ggtts_Native_optionsSchema<'l>(mut env: JNIEnv<'l>, 
     })
 }
 
+/// `Native.configure`: set the install up for the device, the report as JSON ([`kotlin::configure`]).
+#[no_mangle]
+pub extern "system" fn Java_ggtts_Native_configure<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    options_json: JString<'l>,
+) -> JString<'l> {
+    let null = || JString::from(JObject::null());
+    jni_guard(&mut env, null, |env| {
+        let json = match cstr(env, &options_json, "optionsJson") {
+            Ok(Some(c)) => c.to_string_lossy().into_owned(),
+            Ok(None) => "{}".to_string(),
+            Err(()) => return null(),
+        };
+        let mut text = None;
+        let code = crate::guard(|| {
+            text = Some(kotlin::configure(&json)?);
+            Ok(())
+        });
+        let Some(text) = text.filter(|_| code == 0) else {
+            throw_last(env, code);
+            return null();
+        };
+        match env.new_string(text) {
+            Ok(s) => s,
+            Err(_) => {
+                throw(env, GGTTS_ERR_ARG, "could not allocate the report string");
+                null()
+            }
+        }
+    })
+}
+
 /// `Native.capabilities`: the engine's capability statement as JSON ([`kotlin::capabilities`]).
 #[no_mangle]
 pub extern "system" fn Java_ggtts_Native_capabilities<'l>(

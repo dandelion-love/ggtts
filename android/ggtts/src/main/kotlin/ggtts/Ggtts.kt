@@ -94,6 +94,7 @@ internal object Native {
     ): Boolean
     @JvmStatic external fun optionsSchema(): String
     @JvmStatic external fun capabilities(handle: Long): String
+    @JvmStatic external fun configure(optionsJson: String?): String
     @JvmStatic external fun free(handle: Long)
 }
 
@@ -118,6 +119,15 @@ class Ggtts private constructor(private var handle: Long) : AutoCloseable {
          * every option `options` may give, with its type, default and phase. No schema file ships with the binding.
          */
         fun optionsSchema(): String = Native.optionsSchema()
+
+        /**
+         * Set this install up for this device, once, at a person's request (the C-ABI's `ggtts_configure`): pick the
+         * device profile (`load.profile`, `auto` when unset), download the files it renders with that the cache lacks
+         * (never with `load.offline`), and save the choice in the cache root (`load.cache_dir`), so every later load
+         * with `load.profile` unset uses it. [options] gives only `load.engine`, `load.profile`, `load.device`,
+         * `load.offline` and `load.cache_dir`. Returns the saved record as JSON (format `ggtts-profile/1`).
+         */
+        fun configure(options: String? = null): String = Native.configure(options)
 
         /**
          * [engine]: "qwen3-tts", "kitten-tts-2" or "fake". Without [options], null is "qwen3-tts"; with them, null is

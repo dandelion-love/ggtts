@@ -207,7 +207,7 @@ const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--of
 [--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
 [--instrument-device cpu|cuda|auto] [--on-instrument-error continue|abort] [--instrument-timeout S] [--report DIR] [--run ID] \
-[--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --version";
+[--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --configure [--profile P] [--device cpu|cuda] [--offline] [--log-format text|json]\n       ggtts-render --version";
 
 /// Which stream to ask for, printed by `--help`.
 const STREAMS: &str = concat!(
@@ -228,6 +228,27 @@ default, pinned by sha256 and downloaded once into the per-user cache (GGTTS_CAC
 --model the engine is qwen3-tts and the speaker hk_voice_343. --model NAME names a released model instead of a path, \
 downloaded and verified the same way; --models lists the names, with size, licence and whether each is cached. A \
 file whose name is a model's name is given as ./NAME. --offline never downloads.";
+
+const CONFIGURE_HELP: &str = "\nconfigure: --configure sets this install up for this device once. It picks the device profile (auto from the \
+platform, or the one --profile names), downloads the files that profile renders with that the cache lacks (never with \
+--offline), and saves the choice in the cache root (GGTTS_CACHE_DIR overrides where), so every later render with no --profile \
+uses it. --profile auto \
+on a render picks from the platform again; an option given explicitly still wins. --log-format json prints the \
+report as JSON.";
+
+/// `--configure` (#830): [`ggtts_load::profile::configure`], the step every front end runs, on this command line's
+/// options. The lines to print: the report as text, or as one line of JSON with `--log-format json`.
+fn configure(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Vec<String>, String> {
+    let rest: Vec<String> = args.iter().filter(|a| *a != "--configure").cloned().collect();
+    let o = options_from(&rest, env).map_err(|r| refusal_message(&r, &rest))?;
+    let req = ggtts_load::profile::Configure::from_options(&o).map_err(|(_, m)| m)?;
+    let report = ggtts_load::profile::configure(&req, &ggtts_models::Http::default(), &mut |m: &str| eprintln!("{m}"))?;
+    Ok(if o.observe.log_format.as_deref() == Some("json") {
+        vec![report.to_string()]
+    } else {
+        ggtts_load::profile::configure_lines(&report)
+    })
+}
 
 /// The engine a render with no `--model` uses: the one whose default files `ggtts_models` pins.
 const DEFAULT_ENGINE: &str = "qwen3-tts";
@@ -1617,9 +1638,22 @@ fn main() -> ExitCode {
                 ExitCode::from(ggtts_instruments::runner::EXIT_RENDER_FAILED)
             }
         },
+        Some("--configure") => match configure(&args, &env) {
+            Ok(lines) => {
+                for line in lines {
+                    println!("{line}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(ggtts_instruments::runner::EXIT_RENDER_FAILED)
+            }
+        },
         Some("-h") | Some("--help") => {
             println!("{USAGE}\n\n{STREAMS}");
             println!("{MODELS_HELP}");
+            println!("{CONFIGURE_HELP}");
             println!("{INSTRUMENTS_HELP}");
             ExitCode::SUCCESS
         }
@@ -1726,7 +1760,7 @@ mod tests {
         use std::collections::BTreeSet;
         let usage: BTreeSet<&str> = USAGE
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .filter(|w| w.starts_with("--") && *w != "--version" && *w != "--models")
+            .filter(|w| w.starts_with("--") && *w != "--version" && *w != "--models" && *w != "--configure")
             .collect();
         // Each row by its first spelling, and a three-state boolean by its negative spelling too (`--no-<flag>`).
         let table: BTreeSet<&str> = options::TABLE

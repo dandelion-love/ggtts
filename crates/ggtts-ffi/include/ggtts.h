@@ -20,7 +20,8 @@
  *   9  ggtts_render_document_evidence_cancellable
  *  10  ggtts_model_catalog
  *  11  ggtts_prefetch_steer
- *  12  combined evidence, boundary streaming, catalog, steering and adaptive clock APIs */
+ *  12  combined evidence, boundary streaming, catalog, steering and adaptive clock APIs
+ *  13  ggtts_configure */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -31,7 +32,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 12
+#define GGTTS_ABI_VERSION 13
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -104,6 +105,11 @@ const char *ggtts_model_catalog(void);
 /* Fetch a steering URL independently of a model. cache_dir may be NULL for
  * the standard cache; offline must be 0 or 1. Free *path with ggtts_string_free. */
 int32_t ggtts_prefetch_steer(const char *url, const char *cache_dir, int32_t offline, char **path);
+/* Set this install up for the device once: pick the device profile (load.profile, auto when unset), download the
+ * files it needs that the cache lacks (never with load.offline), and save the choice in the cache root, so a later
+ * load with load.profile unset uses it. options_json gives only load.engine, .profile, .device, .offline and
+ * .cache_dir. *report gets the saved record as JSON; free it with ggtts_string_free. */
+int32_t ggtts_configure(const char *options_json, char **report);
 int32_t ggtts_render(uint64_t handle, const char *text, uint64_t seed, float **pcm, size_t *len, uint32_t *rate);
 int32_t ggtts_render_stream(uint64_t handle, const char *text, uint64_t seed, ggtts_piece_fn on_piece, void *user);
 /* Callback pointers are borrowed only during the callback. Text is UTF-8 and is

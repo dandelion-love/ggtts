@@ -517,6 +517,24 @@ pub fn render_defaults(o: &Options) -> Options {
     kept
 }
 
+/// Set the install up for the device from an options document (#830): the request it makes
+/// ([`crate::profile::Configure::from_options`]) through [`crate::profile::configure`], the one step every front end
+/// runs, with `fetch`. The report, as JSON text. An option configure does not take, and a profile that is not one,
+/// are [`ERR_ARG`] with their key; a download or a cache that fails is [`ERR_ENGINE`].
+pub fn configure_document(json: &str, fetch: &dyn Fetch) -> Result<String, Fail> {
+    let o = Options::from_json(json).map_err(refusal_err)?;
+    let req = crate::profile::Configure::from_options(&o).map_err(|(k, m)| key_err(&k, m))?;
+    crate::profile::configure(&req, fetch, &mut |_| {})
+        .map(|r| r.to_string())
+        .map_err(|e| {
+            if e.starts_with("load.profile") {
+                key_err("load.profile", e)
+            } else {
+                (ERR_ENGINE, e)
+            }
+        })
+}
+
 /// What a held engine's renders resolve a steering URL with ([`crate::resolve_steer`]): its load's `load.offline`
 /// and `load.cache_dir`. A render document cannot give load options, so each binding keeps these per engine from the
 /// load, whatever form the load took (a document, a struct, keyword arguments), and lays them into every render.
@@ -914,6 +932,7 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
         profile: req.tuning.profile.clone(),
         threads: (req.threads > 0).then_some(req.threads),
         device: (req.device == Device::Cuda).then(|| "cuda".to_string()),
+        cache_dir: req.tuning.cache_dir.clone(),
         ..Default::default()
     };
     crate::profile::apply_for(name, &mut profiled).map_err(|e| key_err("load.profile", e))?;

@@ -12,6 +12,7 @@ c ggtts_load_with: engine, model, codec, voice, threads, settings, handle
 c ggtts_abi_version:
 c ggtts_model_catalog:
 c ggtts_prefetch_steer: url, cache_dir, offline, path
+c ggtts_configure: options_json, report
 c ggtts_render: handle, text, seed, pcm, len, rate
 c ggtts_render_stream: handle, text, seed, on_piece, user
 c ggtts_render_stream_evidence: handle, text, seed, callback, user
@@ -64,6 +65,7 @@ kotlin renderStreamOpts: handle, text, optionsJson, seed, seedGiven, listener
 kotlin renderStreamEvidence: handle, text, optionsJson, seed, seedGiven, listener
 kotlin optionsSchema:
 kotlin capabilities: handle
+kotlin configure: optionsJson
 kotlin free: handle
 dart Ggtts: lib
 dart prefetchSteer: url, cacheDir, offline

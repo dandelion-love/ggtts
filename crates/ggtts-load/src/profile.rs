@@ -5,6 +5,7 @@
 
 use ggtts_core::options::Load;
 use ggtts_models::profiles::{self, Profile, Threads};
+use std::path::{Path, PathBuf};
 
 /// What `auto` reads about the platform, and what the timing report records.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,35 +110,70 @@ pub fn threads(profile: &Profile, facts: &Facts) -> i32 {
     }
 }
 
+/// How the profile a load used was chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickedBy {
+    /// `auto`, from the platform: `load.profile` unset with nothing saved, or `auto` named.
+    Auto,
+    /// Named in `load.profile`.
+    Named,
+    /// `load.profile` unset, and the profile [`configure`] saved in the cache root used.
+    Configured,
+}
+
+impl PickedBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PickedBy::Auto => "auto",
+            PickedBy::Named => "named",
+            PickedBy::Configured => "configured",
+        }
+    }
+}
+
 /// What the step chose, for the timing report.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resolution {
     /// The profile used.
     pub profile: &'static str,
-    /// Whether `auto` picked it (`false`: it was named).
-    pub auto: bool,
+    /// How it was chosen.
+    pub picked_by: PickedBy,
     /// The options it filled, each `(key, value)`: what was unset and is now the profile's.
     pub filled: Vec<(&'static str, String)>,
     /// What it was picked from.
     pub facts: Facts,
+    /// A saved profile that could not be used, and why: the load fell back to `auto`. `None` when nothing was saved,
+    /// or the saved one was used.
+    pub saved_ignored: Option<String>,
 }
 
 impl Resolution {
     /// The resolution as the timing report records it.
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut j = serde_json::json!({
             "name": self.profile,
-            "picked_by": if self.auto { "auto" } else { "named" },
+            "picked_by": self.picked_by.as_str(),
             "filled": self.filled.iter().map(|(k, v)| (k.to_string(), serde_json::Value::from(v.clone())))
                 .collect::<serde_json::Map<_, _>>(),
             "facts": self.facts.to_json(),
-        })
+        });
+        if let Some(why) = &self.saved_ignored {
+            j["saved_ignored"] = why.clone().into();
+        }
+        j
     }
 }
 
-/// Resolve `load.profile` on this platform and apply it to `load` ([`apply_with`] on [`Facts::read`]).
+/// Resolve `load.profile` on this platform and apply it to `load` ([`apply_saved`] on [`Facts::read`] and, when
+/// `load.profile` is unset, the profile saved in `load.cache_dir`'s cache root by [`configure`]).
 pub fn apply(load: &mut Load) -> Result<Resolution, String> {
-    apply_with(load, Facts::read())
+    let facts = Facts::read();
+    let saved = if load.profile.is_none() {
+        read_saved(load.cache_dir.as_deref())
+    } else {
+        None
+    };
+    apply_saved(load, facts, saved)
 }
 
 /// The refusal of a profile named for an engine the profiles are not measured on.
@@ -161,15 +197,38 @@ pub fn apply_for(engine: &str, load: &mut Load) -> Result<Option<Resolution>, St
 /// it afterwards. Then each setting the profile has and `load` leaves unset is filled: `load.threads`, and
 /// `load.device`. A name that is not a profile is refused, naming the option.
 pub fn apply_with(load: &mut Load, facts: Facts) -> Result<Resolution, String> {
-    let named = load.profile.clone().filter(|n| n != "auto");
-    let profile = match named.as_deref() {
-        Some(n) => profiles::profile(n).ok_or_else(|| {
-            format!(
-                "load.profile: {n:?} is not a profile: expected one of {}",
-                profiles::PROFILE_NAMES.join(", ")
-            )
-        })?,
-        None => pick(&facts, load.device.as_deref()),
+    apply_saved(load, facts, None)
+}
+
+/// [`apply_with`], where `saved` is what [`read_saved`] found when `load.profile` was unset: a profile's name, used as
+/// though named ([`PickedBy::Configured`]), or why the saved file cannot be used, in which case `auto` picks and the
+/// reason is recorded. An explicit `load.profile`, `auto` included, ignores `saved`.
+pub fn apply_saved(load: &mut Load, facts: Facts, saved: Option<Result<String, String>>) -> Result<Resolution, String> {
+    let given = load.profile.clone();
+    let (saved_name, saved_ignored) = match (&given, saved) {
+        (None, Some(Ok(n))) => match profiles::profile(&n) {
+            Some(_) => (Some(n), None),
+            None => (
+                None,
+                Some(format!("the saved profile {n:?} is not a profile in this build")),
+            ),
+        },
+        (None, Some(Err(why))) => (None, Some(why)),
+        _ => (None, None),
+    };
+    let named = given.filter(|n| n != "auto");
+    let (profile, picked_by) = match (named.as_deref(), saved_name.as_deref()) {
+        (Some(n), _) => (
+            profiles::profile(n).ok_or_else(|| {
+                format!(
+                    "load.profile: {n:?} is not a profile: expected one of {}",
+                    profiles::PROFILE_NAMES.join(", ")
+                )
+            })?,
+            PickedBy::Named,
+        ),
+        (None, Some(n)) => (profiles::profile(n).expect("checked above"), PickedBy::Configured),
+        (None, None) => (pick(&facts, load.device.as_deref()), PickedBy::Auto),
     };
     let mut filled = Vec::new();
     if load.threads.is_none() {
@@ -184,13 +243,242 @@ pub fn apply_with(load: &mut Load, facts: Facts) -> Result<Resolution, String> {
     load.profile = Some(profile.name.to_string());
     let resolution = Resolution {
         profile: profile.name,
-        auto: named.is_none(),
+        picked_by,
         filled,
         facts,
+        saved_ignored,
     };
     #[cfg(feature = "plant")]
     plant::resolved(&resolution);
     Ok(resolution)
+}
+
+// ── configure: a person sets their install up once ───────────────────────────────────────────────────────────────
+
+/// The file [`configure`] writes in the cache root, and that a load reads when `load.profile` is unset.
+pub const SAVED_FILE: &str = "profile.json";
+/// Its `format`.
+pub const SAVED_FORMAT: &str = "ggtts-profile/1";
+
+/// Where the saved profile lives for a load with `cache_dir` (`load.cache_dir`; `None`, the per-user cache).
+pub fn saved_path(cache_dir: Option<&Path>) -> Result<PathBuf, String> {
+    crate::cache_root(cache_dir).map(|r| r.join(SAVED_FILE))
+}
+
+/// The profile [`configure`] saved for `cache_dir`: `None` when there is none; its name; or why the file cannot be
+/// used (unreadable, not JSON, another format, no profile name). A load never fails on it: it falls back to `auto`
+/// and records the reason.
+pub fn read_saved(cache_dir: Option<&Path>) -> Option<Result<String, String>> {
+    #[cfg(feature = "plant")]
+    if let Some(planted) = plant::saved() {
+        return planted;
+    }
+    let path = saved_path(cache_dir).ok()?;
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => return Some(Err(format!("{}: {e}", path.display()))),
+    };
+    Some(parse_saved(&text).map_err(|e| format!("{}: {e}", path.display())))
+}
+
+fn parse_saved(text: &str) -> Result<String, String> {
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+    if v["format"] != SAVED_FORMAT {
+        return Err(format!("format is {}, not {SAVED_FORMAT}", v["format"]));
+    }
+    v["profile"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "it names no profile".to_string())
+}
+
+/// What a person asks [`configure`] for. Unset fields are `auto`, the build's device, online, and the per-user cache.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Configure {
+    /// The engine; only Qwen3-TTS (and the fake engine) has profiles. `None` is Qwen3-TTS.
+    pub engine: Option<String>,
+    /// A profile's name, or `auto` (`None`): pick from the platform.
+    pub profile: Option<String>,
+    /// `load.device`: `cuda` lets `auto` pick `desktop-cuda` in a CUDA build.
+    pub device: Option<String>,
+    /// Never download: a missing file is reported, not fetched.
+    pub offline: bool,
+    /// `load.cache_dir`: where the files and the saved profile go.
+    pub cache_dir: Option<PathBuf>,
+}
+
+/// The options [`Configure`] takes from an options document or a command line; the log options are taken too, and
+/// any other is refused ([`Configure::from_options`]).
+pub const CONFIGURE_KEYS: &[&str] = &[
+    "load.engine",
+    "load.profile",
+    "load.device",
+    "load.offline",
+    "load.cache_dir",
+];
+
+impl Configure {
+    /// The request `o` makes, every front end's way in: an option given that is not one of [`CONFIGURE_KEYS`] or a log
+    /// option is refused, as `(key, message)`.
+    pub fn from_options(o: &ggtts_core::options::Options) -> Result<Self, (String, String)> {
+        let log = ["observe.log_level", "observe.log_format"];
+        let given = o
+            .marks
+            .sources
+            .iter()
+            .filter(|(_, s)| **s != ggtts_core::options::Source::Environment)
+            .map(|(k, _)| k);
+        if let Some(k) = given
+            .into_iter()
+            .find(|k| !CONFIGURE_KEYS.contains(&k.as_str()) && !log.contains(&k.as_str()))
+        {
+            return Err((
+                k.clone(),
+                format!(
+                    "{k}: configure takes only {} and the log options",
+                    CONFIGURE_KEYS.join(", ")
+                ),
+            ));
+        }
+        Ok(Self::of(&o.load))
+    }
+
+    /// The request an options document's load section makes: `load.engine`, `load.profile`, `load.device`,
+    /// `load.offline` and `load.cache_dir`.
+    pub fn of(load: &Load) -> Self {
+        Configure {
+            engine: Some(load.engine.clone()).filter(|e| !e.is_empty() && e != "auto"),
+            profile: load.profile.clone(),
+            device: load.device.clone(),
+            offline: load.offline,
+            cache_dir: load.cache_dir.clone(),
+        }
+    }
+}
+
+/// Set this install up for this device, once, at a person's request: pick the profile (`auto` from the platform, or
+/// the one named), fetch the files it renders with that the cache lacks (never when `offline`), and save the choice
+/// as [`SAVED_FILE`] in the cache root, so every later load with `load.profile` unset uses it. Returns the saved
+/// record with `saved` (its path) added: the profile, how it was picked, the facts read, the settings it fills, and
+/// each file with whether it is present, its size, and whether this call fetched it. Every front end runs this one
+/// function.
+pub fn configure(
+    req: &Configure,
+    fetch: &dyn ggtts_models::Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Result<serde_json::Value, String> {
+    configure_with(req, Facts::read(), fetch, say)
+}
+
+/// [`configure`] on `facts`.
+pub fn configure_with(
+    req: &Configure,
+    facts: Facts,
+    fetch: &dyn ggtts_models::Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Result<serde_json::Value, String> {
+    let engine = req.engine.as_deref().unwrap_or("qwen3-tts");
+    if !matches!(engine, "qwen3-tts" | "fake") {
+        return Err(NOT_QWEN.into());
+    }
+    let mut load = Load {
+        profile: Some(req.profile.clone().unwrap_or_else(|| "auto".into())),
+        device: req.device.clone(),
+        ..Default::default()
+    };
+    let r = apply_with(&mut load, facts)?;
+    let profile = profiles::profile(r.profile).expect("apply_with returns a profile");
+    let root = crate::cache_root(req.cache_dir.as_deref())?;
+    let cache = ggtts_models::Cache::new(root.clone());
+    let files = fetch_files(&cache, profile.files, req.offline, fetch, say)?;
+    let resolved = r.to_json();
+    let mut record = serde_json::json!({
+        "format": SAVED_FORMAT,
+        "profile": r.profile,
+        "picked_by": r.picked_by.as_str(),
+        "settings": resolved["filled"],
+        "facts": resolved["facts"],
+        "files": files,
+        "ggtts": env!("CARGO_PKG_VERSION"),
+    });
+    let path = root.join(SAVED_FILE);
+    std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let tmp = root.join(format!("{SAVED_FILE}.tmp-{}", std::process::id()));
+    std::fs::write(&tmp, format!("{record:#}\n")).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })?;
+    record["saved"] = path.display().to_string().into();
+    Ok(record)
+}
+
+/// Each of `files` in `cache`: present already, fetched now (unless `offline`), or missing.
+fn fetch_files(
+    cache: &ggtts_models::Cache,
+    files: &[&ggtts_models::Pinned],
+    offline: bool,
+    fetch: &dyn ggtts_models::Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Result<Vec<serde_json::Value>, String> {
+    let mut out = Vec::new();
+    for f in files {
+        let mut present = cache.check(f, say)?;
+        let mut fetched = false;
+        if !present && !offline {
+            say(&format!(
+                "downloading {} ({})",
+                f.file_name,
+                ggtts_models::human(f.size)
+            ));
+            cache.download(f, fetch, say)?;
+            present = true;
+            fetched = true;
+        }
+        out.push(serde_json::json!({
+            "role": f.role, "file": f.file_name, "size": f.size, "sha256": f.sha256,
+            "present": present, "fetched": fetched, "path": cache.path_for(f).display().to_string(),
+        }));
+    }
+    Ok(out)
+}
+
+/// The report [`configure`] returns, as lines for a person.
+pub fn configure_lines(report: &serde_json::Value) -> Vec<String> {
+    let settings: Vec<String> = report["settings"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .map(|(k, v)| format!("{} {}", k.trim_start_matches("load."), v.as_str().unwrap_or("")))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut lines = vec![format!(
+        "profile {} ({}): {}",
+        report["profile"].as_str().unwrap_or("?"),
+        report["picked_by"].as_str().unwrap_or("?"),
+        if settings.is_empty() {
+            "no settings".into()
+        } else {
+            settings.join(", ")
+        }
+    )];
+    for f in report["files"].as_array().into_iter().flatten() {
+        let state = match (f["present"].as_bool(), f["fetched"].as_bool()) {
+            (Some(true), Some(true)) => "downloaded",
+            (Some(true), _) => "present",
+            _ => "missing (offline)",
+        };
+        lines.push(format!(
+            "  {:<8} {} ({}) {state}",
+            f["role"].as_str().unwrap_or(""),
+            f["file"].as_str().unwrap_or(""),
+            ggtts_models::human(f["size"].as_u64().unwrap_or(0)),
+        ));
+    }
+    lines.push(format!("saved {}", report["saved"].as_str().unwrap_or("")));
+    lines
 }
 
 /// Test-only (#830): plant the platform facts, for the calling thread or, through [`plant::ENV`], for a process (a
@@ -208,6 +496,37 @@ pub mod plant {
     thread_local! {
         static FACTS: RefCell<Option<Facts>> = const { RefCell::new(None) };
         static RESOLVED: RefCell<Vec<(String, Option<i32>)>> = const { RefCell::new(Vec::new()) };
+        static SAVED: RefCell<Saved> = const { RefCell::new(Saved::Hidden) };
+    }
+
+    /// What [`super::read_saved`] finds on a thread with planted facts.
+    #[derive(Debug, Clone)]
+    pub enum Saved {
+        /// Nothing (the default): planting facts on a thread hides the real saved file from it, so a machine's own
+        /// setup never reaches a test.
+        Hidden,
+        /// This.
+        Given(Option<Result<String, String>>),
+        /// The real file, in the load's cache root: for a probe that configures, then loads.
+        File,
+    }
+
+    /// Plant what [`super::read_saved`] finds on this thread while facts are planted here. Planting facts resets it
+    /// to [`Saved::Hidden`].
+    pub fn plant_saved(saved: Saved) {
+        SAVED.with(|s| *s.borrow_mut() = saved);
+    }
+
+    /// `Some` while this thread has planted facts and does not read the file: what it planted as saved.
+    pub(crate) fn saved() -> Option<Option<Result<String, String>>> {
+        if FACTS.with(|f| f.borrow().is_none()) {
+            return None;
+        }
+        match SAVED.with(|s| s.borrow().clone()) {
+            Saved::Hidden => Some(None),
+            Saved::Given(g) => Some(g),
+            Saved::File => None,
+        }
     }
 
     /// The facts a planted platform name stands for.
@@ -236,6 +555,7 @@ pub mod plant {
 
     /// Plant `facts` for loads on this thread (`None` stops).
     pub fn plant(facts: Option<Facts>) {
+        SAVED.with(|s| *s.borrow_mut() = Saved::Hidden);
         FACTS.with(|f| *f.borrow_mut() = facts);
     }
 
@@ -247,7 +567,11 @@ pub mod plant {
 
     pub(crate) fn resolved(r: &Resolution) {
         RESOLVED.with(|v| {
-            let threads = r.filled.iter().find(|(k, _)| *k == "load.threads").and_then(|(_, n)| n.parse().ok());
+            let threads = r
+                .filled
+                .iter()
+                .find(|(k, _)| *k == "load.threads")
+                .and_then(|(_, n)| n.parse().ok());
             v.borrow_mut().push((r.profile.to_string(), threads));
         })
     }
@@ -320,7 +644,7 @@ mod tests {
                     ..Default::default()
                 };
                 let r = resolve(&mut load, facts.clone());
-                assert_eq!((r.profile, r.auto), (want, true), "{facts:?} {device:?}");
+                assert_eq!((r.profile, r.picked_by), (want, PickedBy::Auto), "{facts:?} {device:?}");
                 assert_eq!(load.profile.as_deref(), Some(want));
             }
         }
@@ -333,12 +657,12 @@ mod tests {
         let cases: [(Facts, i32); 9] = [
             (android(true), 4),
             (android(false), 4),
-            (desktop(Some(8), 16, 24), 8),  // i9-12900K on Linux: 8 P + 8 E
-            (desktop(None, 16, 24), 8),     // the same part where the OS does not say: 16 physical, capped
-            (desktop(Some(6), 14, 20), 6),  // 6 P + 8 E
-            (desktop(None, 6, 12), 6),      // 6 cores, no efficiency cores
+            (desktop(Some(8), 16, 24), 8), // i9-12900K on Linux: 8 P + 8 E
+            (desktop(None, 16, 24), 8),    // the same part where the OS does not say: 16 physical, capped
+            (desktop(Some(6), 14, 20), 6), // 6 P + 8 E
+            (desktop(None, 6, 12), 6),     // 6 cores, no efficiency cores
             (desktop(None, 4, 8), 4),
-            (desktop(None, 16, 2), 2),      // a process allowed two CPUs
+            (desktop(None, 16, 2), 2), // a process allowed two CPUs
             (desktop(None, 32, 64), 8),
         ];
         for (facts, want) in cases {
@@ -366,9 +690,14 @@ mod tests {
                     ..Default::default()
                 };
                 let r = resolve(&mut load, facts);
-                assert_eq!((load.threads, load.device.as_deref()), (Some(3), Some("cpu")), "{}", p.name);
+                assert_eq!(
+                    (load.threads, load.device.as_deref()),
+                    (Some(3), Some("cpu")),
+                    "{}",
+                    p.name
+                );
                 assert!(r.filled.is_empty(), "{}: {:?}", p.name, r.filled);
-                assert_eq!((r.profile, r.auto), (p.name, false));
+                assert_eq!((r.profile, r.picked_by), (p.name, PickedBy::Named));
             }
         }
         // And every setting a profile has is one this test gives: a new one must be added above.
@@ -378,7 +707,11 @@ mod tests {
                 ..Default::default()
             };
             let filled: Vec<&str> = resolve(&mut load, cuda()).filled.iter().map(|(k, _)| *k).collect();
-            assert!(filled.iter().all(|k| ["load.threads", "load.device"].contains(k)), "{}: {filled:?}", p.name);
+            assert!(
+                filled.iter().all(|k| ["load.threads", "load.device"].contains(k)),
+                "{}: {filled:?}",
+                p.name
+            );
         }
     }
 
@@ -390,7 +723,7 @@ mod tests {
             ..Default::default()
         };
         let r = resolve(&mut load, desktop(Some(8), 16, 24));
-        assert_eq!((r.profile, r.auto), ("desktop-cuda", false));
+        assert_eq!((r.profile, r.picked_by), ("desktop-cuda", PickedBy::Named));
         assert_eq!((load.device.as_deref(), load.threads), (Some("cuda"), Some(4)));
         let mut load = Load {
             profile: Some("android-cpu".into()),
@@ -437,5 +770,205 @@ mod tests {
         let f = Facts::read();
         assert!(f.physical_cores >= 1 && f.allowed_cpus >= 1);
         assert!(threads(profiles::profile("desktop-cpu").unwrap(), &f) >= 1);
+    }
+
+    // ── configure (#830 AC8) ──
+
+    struct NoNetwork;
+    impl ggtts_models::Fetch for NoNetwork {
+        fn open(&self, url: &str) -> Result<Box<dyn std::io::Read>, String> {
+            Err(format!("no network in this test: {url}"))
+        }
+    }
+
+    struct Serve(Vec<u8>);
+    impl ggtts_models::Fetch for Serve {
+        fn open(&self, _url: &str) -> Result<Box<dyn std::io::Read>, String> {
+            Ok(Box::new(std::io::Cursor::new(self.0.clone())))
+        }
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ggtts-profile-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A saved profile is used when `load.profile` is unset, recorded as `configured`; `auto` named or a profile named
+    /// ignores it; and explicit options still win over it.
+    #[test]
+    fn a_saved_profile_is_used_when_unset_and_never_over_an_explicit_choice() {
+        let saved = || Some(Ok("android-cpu".to_string()));
+        let mut load = Load::default();
+        let r = apply_saved(&mut load, desktop(Some(8), 16, 24), saved()).unwrap();
+        assert_eq!(
+            (r.profile, r.picked_by, load.threads),
+            ("android-cpu", PickedBy::Configured, Some(4))
+        );
+        assert_eq!(r.to_json()["picked_by"], "configured");
+
+        let mut load = Load {
+            profile: Some("auto".into()),
+            ..Default::default()
+        };
+        let r = apply_saved(&mut load, desktop(Some(8), 16, 24), saved()).unwrap();
+        assert_eq!(
+            (r.profile, r.picked_by, load.threads),
+            ("desktop-cpu", PickedBy::Auto, Some(8))
+        );
+
+        let mut load = Load {
+            profile: Some("desktop-cuda".into()),
+            ..Default::default()
+        };
+        let r = apply_saved(&mut load, desktop(Some(8), 16, 24), saved()).unwrap();
+        assert_eq!((r.profile, r.picked_by), ("desktop-cuda", PickedBy::Named));
+
+        let mut load = Load {
+            threads: Some(3),
+            ..Default::default()
+        };
+        apply_saved(&mut load, desktop(Some(8), 16, 24), saved()).unwrap();
+        assert_eq!(load.threads, Some(3));
+    }
+
+    /// A saved file that cannot be used never fails a load: `auto` picks, and the reason is in the report.
+    #[test]
+    fn an_unusable_saved_profile_falls_back_to_auto_and_says_why() {
+        for saved in [Ok("phone".to_string()), Err("profile.json: not JSON".to_string())] {
+            let mut load = Load::default();
+            let r = apply_saved(&mut load, desktop(Some(8), 16, 24), Some(saved.clone())).unwrap();
+            assert_eq!((r.profile, r.picked_by), ("desktop-cpu", PickedBy::Auto), "{saved:?}");
+            assert!(
+                r.to_json()["saved_ignored"].as_str().is_some_and(|w| !w.is_empty()),
+                "{saved:?}"
+            );
+        }
+        assert!(parse_saved("{}").is_err());
+        assert!(parse_saved(r#"{"format":"ggtts-profile/1"}"#).is_err());
+        assert_eq!(
+            parse_saved(r#"{"format":"ggtts-profile/1","profile":"android-gpu"}"#).unwrap(),
+            "android-gpu"
+        );
+    }
+
+    /// `configure` picks for the platform, reports each file, saves the choice, and a later load in the same cache
+    /// with `load.profile` unset reads it back as `configured`.
+    #[test]
+    fn configure_saves_the_profile_a_later_load_uses() {
+        let dir = scratch("save");
+        for (facts, device, want) in [
+            (android(true), None, "android-gpu"),
+            (android(false), None, "android-cpu"),
+            (cuda(), Some("cuda"), "desktop-cuda"),
+            (desktop(Some(6), 14, 20), None, "desktop-cpu"),
+        ] {
+            let req = Configure {
+                device: device.map(str::to_string),
+                offline: true,
+                cache_dir: Some(dir.clone()),
+                ..Default::default()
+            };
+            let report = configure_with(&req, facts, &NoNetwork, &mut |_| {}).unwrap();
+            assert_eq!(
+                (report["profile"].as_str(), report["picked_by"].as_str()),
+                (Some(want), Some("auto"))
+            );
+            let files = report["files"].as_array().unwrap();
+            assert_eq!(files.len(), profiles::profile(want).unwrap().files.len(), "{want}");
+            assert!(
+                files.iter().all(|f| f["present"] == false && f["fetched"] == false),
+                "{want}: {files:?}"
+            );
+            assert_eq!(read_saved(Some(&dir)), Some(Ok(want.to_string())));
+            let lines = configure_lines(&report).join("\n");
+            assert!(
+                lines.starts_with(&format!("profile {want} (auto)")) && lines.contains("missing (offline)"),
+                "{lines}"
+            );
+        }
+        // Named.
+        let req = Configure {
+            profile: Some("android-cpu".into()),
+            offline: true,
+            cache_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let report = configure_with(&req, desktop(Some(8), 16, 24), &NoNetwork, &mut |_| {}).unwrap();
+        assert_eq!(
+            (report["profile"].as_str(), report["picked_by"].as_str()),
+            (Some("android-cpu"), Some("named"))
+        );
+        let mut load = Load {
+            cache_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let saved = read_saved(load.cache_dir.as_deref());
+        let r = apply_saved(&mut load, desktop(Some(8), 16, 24), saved).unwrap();
+        assert_eq!((r.profile, r.picked_by), ("android-cpu", PickedBy::Configured));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn configure_refuses_another_engine_and_an_unknown_profile() {
+        let dir = scratch("refuse");
+        let req = Configure {
+            engine: Some("kitten-tts-2".into()),
+            cache_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            configure_with(&req, android(true), &NoNetwork, &mut |_| {}).unwrap_err(),
+            NOT_QWEN
+        );
+        let req = Configure {
+            profile: Some("phone".into()),
+            cache_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        assert!(configure_with(&req, android(true), &NoNetwork, &mut |_| {}).is_err());
+        assert_eq!(read_saved(Some(&dir)), None, "a refused configure saves nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A missing file is fetched into the cache and verified against its pin; a present one is not fetched again;
+    /// offline, a missing one is reported and nothing is fetched.
+    #[test]
+    fn configure_fetches_what_is_missing_and_only_that() {
+        let dir = scratch("fetch");
+        let bytes = b"a profile's file".to_vec();
+        std::fs::write(dir.join("src"), &bytes).unwrap();
+        let sha: &'static str = Box::leak(ggtts_models::sha256_file(&dir.join("src")).unwrap().into_boxed_str());
+        let pinned: &'static ggtts_models::Pinned = Box::leak(Box::new(ggtts_models::Pinned {
+            role: "codec_litert",
+            file_name: "f.bin",
+            url: "https://example.invalid/f.bin",
+            size: bytes.len() as u64,
+            sha256: sha,
+            licence: "test",
+        }));
+        let cache = ggtts_models::Cache::new(dir.join("cache"));
+        let offline = fetch_files(&cache, &[pinned], true, &NoNetwork, &mut |_| {}).unwrap();
+        assert_eq!(
+            (offline[0]["present"].as_bool(), offline[0]["fetched"].as_bool()),
+            (Some(false), Some(false))
+        );
+        let got = fetch_files(&cache, &[pinned], false, &Serve(bytes.clone()), &mut |_| {}).unwrap();
+        assert_eq!(
+            (got[0]["present"].as_bool(), got[0]["fetched"].as_bool()),
+            (Some(true), Some(true))
+        );
+        assert_eq!(std::fs::read(cache.path_for(pinned)).unwrap(), bytes);
+        let again = fetch_files(&cache, &[pinned], false, &NoNetwork, &mut |_| {}).unwrap();
+        assert_eq!(
+            (again[0]["present"].as_bool(), again[0]["fetched"].as_bool()),
+            (Some(true), Some(false))
+        );
+        // A download that does not match its pin is refused, and nothing is left in place.
+        let bad = ggtts_models::Cache::new(dir.join("bad"));
+        assert!(fetch_files(&bad, &[pinned], false, &Serve(b"other".to_vec()), &mut |_| {}).is_err());
+        assert!(!bad.path_for(pinned).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

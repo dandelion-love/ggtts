@@ -231,11 +231,11 @@ fn the_header_reads_the_same_with_lf_and_crlf_endings() {
 }
 
 #[test]
-fn the_abi_version_is_12_in_the_library_and_the_header() {
-    assert_eq!(ggtts_abi_version(), 12);
-    assert_eq!(GGTTS_ABI_VERSION, 12);
+fn the_abi_version_is_13_in_the_library_and_the_header() {
+    assert_eq!(ggtts_abi_version(), 13);
+    assert_eq!(GGTTS_ABI_VERSION, 13);
     let header = include_str!("../include/ggtts.h");
-    assert_eq!(header_version(header), Some(12), "the header's version");
+    assert_eq!(header_version(header), Some(13), "the header's version");
     // Version 5's functions are declared as the library exports them.
     for decl in [
         "const char *ggtts_model_catalog(void);",

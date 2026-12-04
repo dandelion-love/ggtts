@@ -158,6 +158,27 @@ private fun streamModes() {
     )
 }
 
+/** Configure saves the device profile in the cache, offline, and refuses an option it does not take (#830). */
+private fun configure() {
+    val dir = java.nio.file.Files.createTempDirectory("ggtts-binding-configure").toFile()
+    try {
+        val cache = dir.path.replace("\\", "\\\\")
+        val report = Ggtts.configure(
+            """{"load": {"engine": "fake", "profile": "android-cpu", "offline": true, "cache_dir": "$cache"}}""",
+        )
+        check(
+            report.contains("\"format\":\"ggtts-profile/1\"") && report.contains("\"profile\":\"android-cpu\"") &&
+                java.io.File(dir, "profile.json").exists(),
+            "configure saves the profile: $report",
+        )
+        throwsCode(Ggtts.ERR_ARG, "configure with an option it does not take") {
+            Ggtts.configure("""{"load": {"engine": "fake", "threads": 2, "cache_dir": "$cache"}}""")
+        }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
 /** The options schema and an engine's capability statement, from the library. */
 private fun introspection() {
     val schema = Ggtts.optionsSchema()
@@ -322,6 +343,7 @@ fun main() {
     }
     optionsDocuments()
     introspection()
+    configure()
     streamModes()
     qwenSettings()
     defaultModel()

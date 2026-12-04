@@ -252,6 +252,12 @@ impl Handle {
     }
 }
 
+/// `ggtts.configure`: set the install up for the device ([`binding::configure_document`], the C-ABI's
+/// `ggtts_configure`), from an options document; `None` is `{}` (auto, online, the per-user cache).
+pub fn configure(options: Option<&str>) -> Result<String, Fail> {
+    binding::configure_document(options.unwrap_or("{}"), &ggtts_models::Http::default())
+}
+
 /// The options schema, as the C-ABI's `ggtts_options_schema` states it: `ggtts_core::options::schema`, as JSON.
 pub fn options_schema() -> String {
     ggtts_core::options::schema().to_string()

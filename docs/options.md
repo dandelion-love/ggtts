@@ -89,6 +89,37 @@ than 8 ([#602](https://github.com/dandelion-love/ggtts/issues/602)). `ggtts-rend
 profile, whether `auto` picked it, what it filled, and the facts it was picked from. Profiles are measured on
 Qwen3-TTS only: Kitten keeps its own defaults, and a profile named for it is refused.
 
+#### Setting up an install: configure
+
+A person sets their own install up for their device once, with **configure**. It picks the profile (`auto` from the
+platform, or the one named), downloads the files that profile renders with that the cache lacks (never offline), and
+saves the choice as `profile.json` in the cache root. Every later load with `load.profile` unset then uses the saved
+profile, and the timing report says `picked_by: configured`. `load.profile` `auto` picks from the platform again, and an
+option given explicitly still wins. A saved file that cannot be used (unreadable, another format, a profile this build
+does not have) never fails a load: `auto` picks, and the report's `saved_ignored` says why. Run it again to change the
+choice.
+
+It is one function, `ggtts_load::profile::configure`, and every front end calls it with the same request: `load.engine`,
+`load.profile`, `load.device`, `load.offline` and `load.cache_dir`. Any other option is refused by name.
+
+| Front end | Call |
+|---|---|
+| `ggtts-render` | `ggtts-render --configure [--profile P] [--device cpu\|cuda] [--offline]` (`GGTTS_CACHE_DIR` sets the cache) |
+| C ABI | `ggtts_configure(options_json, &report)` (version 13) |
+| Python | `ggtts.configure({"load": {...}})` |
+| Kotlin | `Ggtts.configure(optionsJson)` |
+
+Each returns the saved record: the profile, how it was picked, the settings it fills, the platform facts, and each file
+with whether it is present, its size and whether this run fetched it. On a desktop:
+
+```
+$ ggtts-render --configure
+profile desktop-cpu (auto): threads 8
+  talker   qwen3-tts-...-q4_0.gguf (1.2 GiB) present
+  codec    qwen3-tts-...-codec.gguf (291 MiB) present
+saved C:\Users\me\AppData\Local\ggtts\cache\profile.json
+```
+
 ## Phases
 
 A **load** option is fixed when the engine is opened; a **render** option is chosen per render. A render document

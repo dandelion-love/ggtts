@@ -21,10 +21,10 @@ The first stable release. It carries everything in v0.1.0 and the changes below.
 |---|---|---|---|
 | `desktop-cpu` | a desktop with no CUDA device named | threads: performance cores, at most 8; overlapped scheduler | i9-12900K, Windows app: story RTF 0.61, short lines 0.88 (0.71 and 1.31 at the old 4 threads) |
 | `desktop-cuda` | `load.device` `cuda` in a CUDA build | overlapped scheduler on the GPU | desktop NVIDIA GPU, Windows app: story RTF 0.47, short lines 0.13 |
-| `android-gpu` | an Android build with LiteRT | 4 threads, codec decode on the GPU, 1 code-predictor thread | Galaxy Tab S9: story RTF 0.98 from the command line; Flutter app, first story read after a fresh install with nothing named, RTF 1.16 (1.11 in the engine alone) |
-| `android-cpu` | other Android builds | 4 threads, ggml decode, 1 code-predictor thread | Galaxy Tab S9, command line: story RTF 1.61 |
+| `android-gpu` | an Android build with LiteRT | 4 threads, codec decode on the GPU, 1 code-predictor thread | Galaxy Tab S9, Flutter app: first story read after a fresh install, nothing named, RTF 1.16–1.36 (n=2). The command line alone renders a story at RTF 0.98 |
+| `android-cpu` | other Android builds | 4 threads, ggml decode, 1 code-predictor thread | Galaxy Tab S9, command line: story RTF 1.61 (one run) |
 
-Desktop numbers are the median of 3 rounds, one app launch per arm per round, idle-gated, from the Flutter desktop app's diagnostics build. Android numbers are from the Galaxy Tab S9 (Snapdragon 8 Gen 2), each started cool (thermal gate): the command-line `android-gpu` story is the median of 3 renders and the `android-cpu` story is one render; the app read is one read of a 46.4 s story on an rc build carrying the GPU memory fix (#852).
+Desktop numbers are the median of 3 rounds, one app launch per arm per round, idle-gated, from the Flutter desktop app's diagnostics build. Android numbers are from the Galaxy Tab S9 (Snapdragon 8 Gen 2), each started cool (thermal gate): the command-line `android-gpu` story is the median of 3 renders and the `android-cpu` story is one render; the two app reads are first reads of a 45 to 46 s story on release builds of rc carrying the GPU memory fix (#852), one with adaptive buffering on, and their RTF counts the first piece, which carries the GPU decoder's start-up.
 
 ### Added
 

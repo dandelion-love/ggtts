@@ -2,7 +2,7 @@
 //! published v0.0.1 talker cut to one talker layer). A model that small cannot speak; these checks are about tokens.
 //!
 //! * The exactness control: a chunk alone in a padded batch (one real row, the rest dead) gives the same codes as the
-//!   same chunk in the same row of a full batch, at the same seed. Rows never see each other.
+//!   same chunk in the same row of a full batch, at the same seed, in every row. Rows never see each other.
 //! * Every chunk of a full batch finishes with frames, and the frames streamed per chunk are its codes.
 //! * The same batch twice gives the same codes.
 //! * A batch the call cannot take is refused before anything is generated.
@@ -109,14 +109,37 @@ fn a_chunk_alone_in_a_padded_batch_matches_its_row_in_a_full_one() {
     assert_eq!(texts.len(), BATCH_ROWS);
     let all = chunks(&texts);
     let (full, streamed) = run(&mut t, &all, BATCH_ROWS);
-    let (alone, _) = run(&mut t, &all[..1], BATCH_ROWS);
+
     let ncb = t.config.n_codebooks as usize;
     for (i, g) in full.iter().enumerate() {
         println!("chunk {i}: {} frames, stop {:?}", g.codes.len() / ncb, g.stop);
         assert!(!g.codes.is_empty(), "chunk {i} produced no frames");
         assert_eq!(streamed[i], g.codes, "chunk {i}'s streamed frames are not its codes");
     }
-    assert_eq!(alone[0], full[0], "row 0 alone differs from row 0 in a full batch");
+    // The exactness control in every row: chunk k alone in row k, the other rows dead.
+    let speaker = t.default_speaker().unwrap();
+    for (k, chunk) in all.iter().enumerate() {
+        let out = t
+            .generate_batch_at(
+                std::slice::from_ref(chunk),
+                &[k],
+                &speaker,
+                language_id("chinese").unwrap(),
+                FRAMES,
+                Sampling::default(),
+                BATCH_ROWS,
+                &mut |_, _| {},
+                None,
+            )
+            .unwrap();
+        let CancelOutcome::Completed(alone) = out else {
+            panic!("not cancelled, yet stopped")
+        };
+        assert_eq!(
+            alone[0], full[k],
+            "chunk {k} alone in row {k} differs from its row in a full batch"
+        );
+    }
     let (again, _) = run(&mut t, &all, BATCH_ROWS);
     assert_eq!(again, full, "the same batch twice differs");
 }
@@ -147,6 +170,22 @@ fn a_batch_it_cannot_take_is_refused() {
     println!("{}", refused(&[], BATCH_ROWS));
     println!("{}", refused(&all, 2));
     println!("{}", refused(&all, 17));
+    let e = t
+        .generate_batch_at(
+            &all[..2],
+            &[1, 1],
+            &speaker,
+            lang,
+            FRAMES,
+            Sampling::default(),
+            BATCH_ROWS,
+            &mut |_, _| {},
+            None,
+        )
+        .unwrap_err()
+        .0;
+    println!("{e}");
+    assert!(e.contains("distinct rows"), "{e}");
 }
 
 #[test]

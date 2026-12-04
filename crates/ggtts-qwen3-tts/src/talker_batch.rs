@@ -39,6 +39,7 @@ pub(crate) struct BatchCaches {
 
 /// A row's chunk state inside [`Talker::generate_batch`].
 struct Lane {
+    row: usize,
     prompt: Prompt,
     rng: Philox,
     history: Vec<i32>,
@@ -417,10 +418,42 @@ impl Talker {
     /// kept frames as they are drawn: per step, the live chunks in index order. A chunk that stops (end of speech,
     /// or `max_len` frames) drops out and its row goes dead; the call returns when the last one stops. `cancel` is
     /// polled once per step. See the module's notes for what matches a chunk rendered alone.
+    ///
+    /// Each chunk's `seed` is used as given, so a request's chunk and draw (which its seed is made from) are honoured.
+    /// A chunk that reaches `max_len` comes back with its frames and [`Stop::Cap`].
     #[allow(clippy::too_many_arguments)]
     pub fn generate_batch(
         &mut self,
         chunks: &[BatchChunk<'_>],
+        speaker: &str,
+        language_id: i32,
+        max_len: i32,
+        sampling: Sampling,
+        rows: usize,
+        on_frame: &mut dyn FnMut(usize, &[i32]),
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<ggtts_core::cancel::CancelOutcome<Vec<Generation>>, EngineError> {
+        let at: Vec<usize> = (0..chunks.len()).collect();
+        self.generate_batch_at(
+            chunks,
+            &at,
+            speaker,
+            language_id,
+            max_len,
+            sampling,
+            rows,
+            on_frame,
+            cancel,
+        )
+    }
+
+    /// [`generate_batch`](Self::generate_batch) with chunk `i` in row `at[i]` and every other row dead: the
+    /// exactness control places one real chunk in any row of a padded batch.
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_batch_at(
+        &mut self,
+        chunks: &[BatchChunk<'_>],
+        at: &[usize],
         speaker: &str,
         language_id: i32,
         max_len: i32,
@@ -441,12 +474,19 @@ impl Talker {
                 chunks.len()
             )));
         }
+        let mut taken = vec![false; rows];
+        if at.len() != chunks.len() || at.iter().any(|&r| r >= rows || std::mem::replace(&mut taken[r], true)) {
+            return Err(err(format!(
+                "rows {at:?} are not {} distinct rows below {rows}",
+                chunks.len()
+            )));
+        }
         let c = self.config.clone();
         let h = c.hidden_size as usize;
         let vocab = c.codec_vocab_size as usize;
         let ncb = c.n_codebooks as usize;
         let mut lanes = Vec::with_capacity(chunks.len());
-        for ch in chunks {
+        for (ch, &row) in chunks.iter().zip(at) {
             self.check_instruction(ch.instruction)?;
             let (spk, tokens) = self.prompt_tokens(ch.text, speaker)?;
             if max_len <= 0 {
@@ -454,6 +494,7 @@ impl Talker {
             }
             let prompt = self.prompt_rows(spk, &tokens, ch.instruction, language_id)?;
             lanes.push(Lane {
+                row,
                 n_past: prompt.prefill_len,
                 prompt,
                 rng: Philox {
@@ -478,10 +519,10 @@ impl Talker {
         self.model.batch_caches(rows, positions)?;
 
         let watch = crate::timers::Stopwatch::start();
-        for (b, lane) in lanes.iter_mut().enumerate() {
+        for lane in lanes.iter_mut() {
             let (l, hid) = self
                 .model
-                .batch_prefill(b, rows, &lane.prompt.prefill, lane.prompt.prefill_len)?;
+                .batch_prefill(lane.row, rows, &lane.prompt.prefill, lane.prompt.prefill_len)?;
             lane.logits = l;
             lane.hidden = hid;
         }
@@ -514,9 +555,9 @@ impl Talker {
                     lane.history.push(next);
                 }
             }
-            for (b, lane) in lanes.iter().enumerate() {
+            for lane in &lanes {
                 if lane.stop.is_none() {
-                    cb0[b] = *lane.history.last().unwrap();
+                    cb0[lane.row] = *lane.history.last().unwrap();
                 }
             }
             if lanes.iter().all(|l| l.stop.is_some()) {
@@ -524,19 +565,18 @@ impl Talker {
             }
             // Codebooks 1 to 15 for every row; dead rows draw nothing.
             let mut hidden = vec![0f32; rows * h];
-            for (b, lane) in lanes.iter().enumerate() {
+            for lane in &lanes {
                 if lane.stop.is_none() {
-                    hidden[b * h..(b + 1) * h].copy_from_slice(&lane.hidden);
+                    hidden[lane.row * h..(lane.row + 1) * h].copy_from_slice(&lane.hidden);
                 }
             }
             let live = lanes.iter().filter(|l| l.stop.is_none()).count() as u64;
             let watch = crate::timers::Stopwatch::start();
             let rest = {
-                let mut rngs: Vec<Option<&mut Philox>> = lanes
-                    .iter_mut()
-                    .map(|l| if l.stop.is_none() { Some(&mut l.rng) } else { None })
-                    .collect();
-                rngs.resize_with(rows, || None);
+                let mut rngs: Vec<Option<&mut Philox>> = (0..rows).map(|_| None).collect();
+                for l in lanes.iter_mut().filter(|l| l.stop.is_none()) {
+                    rngs[l.row] = Some(&mut l.rng);
+                }
                 self.model.batch_predict(&hidden, &cb0, sampling, &mut rngs)?
             };
             self.times.code_predictor_ns += watch.ns();
@@ -545,16 +585,17 @@ impl Talker {
                 return Ok(CancelOutcome::Stopped);
             }
             let mut codes = vec![0i32; ncb * rows];
-            for (b, lane) in lanes.iter_mut().enumerate() {
+            for (i, lane) in lanes.iter_mut().enumerate() {
                 if lane.stop.is_some() {
                     continue;
                 }
+                let b = lane.row;
                 let mut frame_codes = vec![cb0[b]; ncb];
                 frame_codes[1..].copy_from_slice(&rest[b]);
                 let thinking = cb0[b] >= c.codec_think_id && cb0[b] <= c.codec_think_eos_id;
                 if !thinking {
                     lane.out.extend_from_slice(&frame_codes);
-                    on_frame(b, &frame_codes);
+                    on_frame(i, &frame_codes);
                 }
                 for (cb, &v) in frame_codes.iter().enumerate() {
                     codes[cb * rows + b] = v;
@@ -572,8 +613,7 @@ impl Talker {
             let mut slot = vec![0i32; rows];
             let mut visible = vec![Vec::new(); rows];
             for b in 0..rows {
-                let lane = lanes.get(b);
-                match lane {
+                match lanes.iter().find(|l| l.row == b) {
                     Some(l) if l.stop.is_none() => {
                         let row = if (frame as usize) < l.prompt.trailing_len {
                             &l.prompt.trailing[frame as usize * h..(frame as usize + 1) * h]
@@ -601,7 +641,8 @@ impl Talker {
             let (l, hid) = self.model.batch_step(&codes, &overlay, &rope, &slot, &visible)?;
             self.times.talker_step_ns += watch.ns();
             self.times.talker_steps += live;
-            for (b, lane) in lanes.iter_mut().enumerate() {
+            for lane in lanes.iter_mut() {
+                let b = lane.row;
                 if lane.stop.is_none() {
                     lane.logits = l[b * vocab..(b + 1) * vocab].to_vec();
                     lane.hidden = hid[b * h..(b + 1) * h].to_vec();

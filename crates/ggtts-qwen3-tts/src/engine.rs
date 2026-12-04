@@ -683,6 +683,79 @@ impl ChunkGenerator for QwenGenerator {
         self.generate_with(req, events, hooks, Some(&mut hook), cancel)
     }
 
+    fn batch_rows(&self) -> usize {
+        // A batch runs the plain code predictor, so a voice that drafts speculative codebooks is drawn alone.
+        if self.voice.speculate > 1 {
+            1
+        } else {
+            crate::talker::BATCH_ROWS
+        }
+    }
+
+    /// [`Talker::generate_batch`] at [`BATCH_ROWS`](crate::talker::BATCH_ROWS) rows. Steering and the voice's own
+    /// trace are refused: neither has a batched path.
+    fn generate_batch(
+        &mut self,
+        reqs: &[ChunkRequest<'_>],
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(usize, &[u16]),
+        on_row_end: &mut dyn FnMut(usize, &Generated),
+    ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
+        if self.trace.is_some() {
+            return Err(EngineError(
+                "a voice with its own trace cannot generate chunks in a batch".into(),
+            ));
+        }
+        if self.voice.speculate > 1 {
+            return Err(EngineError(format!(
+                "a voice with speculative codebooks (speculate {}) cannot generate chunks in a batch",
+                self.voice.speculate
+            )));
+        }
+        if let Some(i) = reqs.iter().position(|r| r.steer.is_some()) {
+            return Err(EngineError(format!("request {i} is steered; a batch cannot steer")));
+        }
+        let chunks: Vec<crate::talker::BatchChunk<'_>> = reqs
+            .iter()
+            .map(|r| crate::talker::BatchChunk {
+                text: r.text,
+                instruction: r.instruction(),
+                seed: r.seed,
+            })
+            .collect();
+        let mut frame = Vec::with_capacity(16);
+        let mut hook = |i: usize, codes: &[i32]| {
+            frame.clear();
+            // A code the codec cannot take is refused when the codes are read back, below.
+            frame.extend(codes.iter().map(|&c| u16::try_from(c).unwrap_or(u16::MAX)));
+            on_frame(i, &frame);
+        };
+        // A chunk whose codes the codec cannot take is not handed out early; the same error ends the call below.
+        let mut end = |i: usize, g: &crate::talker::Generation| {
+            if let Ok(generated) = generated_of(g.clone()) {
+                on_row_end(i, &generated);
+            }
+        };
+        let outcome = self.talker.generate_batch(
+            &chunks,
+            &self.voice.speaker,
+            self.language_id,
+            self.voice.max_frames,
+            self.voice.sampling,
+            crate::talker::BATCH_ROWS,
+            &mut hook,
+            &mut end,
+            cancel,
+        )?;
+        Ok(match outcome {
+            CancelOutcome::Completed(gs) => {
+                CancelOutcome::Completed(gs.into_iter().map(generated_of).collect::<Result<_, _>>()?)
+            }
+            CancelOutcome::Stopped => CancelOutcome::Stopped,
+            CancelOutcome::Unsupported => CancelOutcome::Unsupported,
+        })
+    }
+
     fn supports_cancellation(&self) -> bool {
         self.trace.is_none()
     }

@@ -36,6 +36,9 @@ import sys
 
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from talker_parity import corr, lowest  # noqa: E402  (NaN-aware: a constant output is refused, not passed)
+
 NEG = -1e9
 
 
@@ -83,10 +86,6 @@ def export(llm, out, quant, cache, rows):
         model=llm, output_dir=out, quantization_recipe=recipe, externalize_embedder=True,
         single_token_embedder=True, cache_length=cache, prefill_lengths=sorted(rows), bundle_litert_lm=False,
         keep_temporary_files=True, use_jinja_template=False, trust_remote_code=True)
-
-
-def corr(a, b):
-    return float(np.corrcoef(np.ravel(a), np.ravel(b))[0, 1])
 
 
 def frame_inputs(snapshot, n, rng):
@@ -143,7 +142,7 @@ def check(llm, path, cache, rows, snapshot):
     c, h = corr(outs[:, :3072], want[:, :3072]), corr(outs[:, 3072:], want[:, 3072:])
     top1 = float((outs[:, :3072].argmax(-1) == want[:, :3072].argmax(-1)).mean())
     print(f'decode, {steps} steps: codec corr {c:.6f}, hidden corr {h:.6f}, top-1 {top1:.0%}')
-    worst = min(worst, c, h)
+    worst = lowest(worst, c, h)
     for k in sorted(rows):
         sig = f'prefill_{k}'
         ind = model.get_input_tensor_details(sig)
@@ -168,12 +167,12 @@ def check(llm, path, cache, rows, snapshot):
             c = corr(nxt[:3072], ref[steps + k, :3072])
             print(f'{sig} from step {steps}, then decode: codec corr {c:.6f}, top-1 '
                   f'{int(nxt[:3072].argmax() == ref[steps + k, :3072].argmax())}')
-            worst = min(worst, c)
+            worst = lowest(worst, c)
             continue
         lg = r['logits'][0]
         c = corr(lg[:, :3072], ref[steps:steps + k, :3072])
         print(f'{sig} from step {steps}: codec corr {c:.6f}')
-        worst = min(worst, c)
+        worst = lowest(worst, c)
     return worst
 
 
@@ -204,7 +203,10 @@ def main():
     print('exported', dest, sorted(f for f in os.listdir(dest) if f.endswith('.tflite')))
     if a.check:
         model = name
-        print(f'worst correlation against torch: {check(llm, os.path.join(dest, model), a.cache, a.rows, snap):.6f}')
+        worst = check(llm, os.path.join(dest, model), a.cache, a.rows, snap)
+        print(f'worst correlation against torch: {worst:.6f}')
+        if np.isnan(worst):
+            sys.exit('REFUSED: a correlation is undefined (an output was constant, such as all zeros)')
 
 
 if __name__ == '__main__':

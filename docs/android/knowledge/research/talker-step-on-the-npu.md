@@ -37,8 +37,9 @@ CPU. ggml's talker step runs close to the phone's memory bandwidth.[^profile]
 ## Parity first
 
 The NPU's outputs were compared with torch on a real case. 48 cache slots were filled by stepping the same layers over
-codec-embedding rows of random codes, and the step ran at position 48. `--compare` correlates each output and refuses
-a missing one.
+codec-embedding rows of random codes, and the step ran at position 48. `--compare` (`talker_parity.py`) correlates
+each output and refuses a missing one, a wrong size, and an undefined correlation. An all-zero output gives NaN, which
+a plain minimum passed until review caught it; `test_talker_parity.py` plants that case.
 
 | Export | logits | hidden | new k | new v | gate (min 0.999) |
 |---|---|---|---|---|---|

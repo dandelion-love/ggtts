@@ -20,12 +20,12 @@ is then measured at two layer counts and extended to 28 by the line through them
 `--case DIR` writes a step's inputs as the litert bench reads them (`step-i{n}.bin`), and torch's fp32 outputs
 (`torch-step-o{n}.f32`). The cache is filled by running the same layers over 48 earlier rows, so every cached k and v
 is one the model makes. Each row is the codec embedding of a random code, a real row of the model's own table.
-`--check` runs the export on LiteRT's CPU against torch. `--compare DIR TAG` compares `TAG-step-o{n}.f32` (the
-bench's outputs) with torch's by correlation, and refuses a missing output or one below `--min`.
+`--check` runs the export on LiteRT's CPU against torch. `--compare DIR TAG` is the parity gate in
+`talker_parity.py`: it compares `TAG-step-o{n}.f32` (the bench's outputs) with torch's by correlation, and refuses a
+missing output, one below `--min`, or one whose correlation is undefined (a constant output, such as all zeros).
 """
 
 import argparse
-import glob
 import os
 import sys
 
@@ -37,6 +37,7 @@ from torch import nn
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cp_verify_export as E  # noqa: E402
+import talker_parity  # noqa: E402
 
 HIDDEN, HEADS, KV_HEADS, HEAD_DIM, VOCAB, LAYERS_ALL = 2048, 16, 8, 128, 3072, 28
 PREFIX = "talker.model."
@@ -134,29 +135,6 @@ def build_case(module, table, layers, cache, seed=795):
     return [e, pos, m, kc, vc]
 
 
-def compare(d, tag, minimum):
-    worst, n = 1.0, 0
-    for ref in sorted(glob.glob(os.path.join(d, "torch-step-o*.f32"))):
-        i = ref.rsplit("-o", 1)[1][:-4]
-        test = os.path.join(d, f"{tag}-step-o{i}.f32")
-        if not os.path.exists(test):
-            print(f"o{i}: {tag} wrote no output")
-            worst = float("nan")
-            continue
-        a, b = np.fromfile(ref, "<f4"), np.fromfile(test, "<f4")
-        if a.size != b.size:
-            print(f"o{i}: size {b.size}, torch {a.size}")
-            worst = float("nan")
-            continue
-        c = float(np.corrcoef(a, b)[0, 1])
-        print(f"o{i}: correlation {c:.6f}, max |diff| {np.abs(a - b).max():.3e} of {np.abs(a).max():.3e}")
-        worst = min(worst, c) if not np.isnan(worst) else worst
-        n += 1
-    ok = n > 0 and not np.isnan(worst) and worst >= minimum
-    print(f"{'PASS' if ok else 'REFUSED'}: worst correlation {worst:.6f} over {n} outputs (min {minimum})")
-    return 0 if ok else 1
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("snapshot", nargs="?")
@@ -170,7 +148,7 @@ def main():
     ap.add_argument("--min", type=float, default=0.999)
     a = ap.parse_args()
     if a.compare:
-        sys.exit(compare(*a.compare, a.min))
+        sys.exit(talker_parity.compare(*a.compare, a.min))
     assert 1 <= a.layers <= LAYERS_ALL and FILL < a.cache
     weights, head, table = load(a.snapshot, a.layers)
     module = Step(weights, head, a.layers, a.cache).eval()

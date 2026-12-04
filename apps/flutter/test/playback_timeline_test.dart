@@ -118,4 +118,68 @@ void main() {
     expect(tester.takeException(), isNull);
     semantics.dispose();
   });
+
+  testWidgets('the panel opens with the read\'s real-time factor', (
+    tester,
+  ) async {
+    // A story: 8.7 s to the first piece (model load), then pieces generated
+    // a little faster than they play.
+    const data = [
+      DeliveryTiming(8700, 7000),
+      DeliveryTiming(6500, 7100),
+      DeliveryTiming(6900, 7200),
+      DeliveryTiming(6600, 6900),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: PlaybackTimeline(deliveries: data)),
+      ),
+    );
+    expect(
+      find.text(
+        'RTF 1.02: generation time 28.7 s for 28.2 s of audio · after first audio RTF 0.94',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('About audio timings'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('RTF is generation time over audio length'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('model loading is over before the first wait'),
+      findsOneWidget,
+    );
+  });
+
+  test('no audio, no factor, and one piece has no second figure', () {
+    expect(realTimeSummary(const []), isNull);
+    expect(realTimeSummary(const [DeliveryTiming(500, 0)]), isNull);
+    expect(
+      realTimeSummary(const [DeliveryTiming(3000, 6000)]),
+      'RTF 0.50: generation time 3.0 s for 6.0 s of audio',
+    );
+    expect(
+      realTimeSummary(const [
+        DeliveryTiming(3000, 6000),
+        DeliveryTiming(10, 0),
+      ]),
+      'RTF 0.50: generation time 3.0 s for 6.0 s of audio',
+    );
+  });
+
+  test('a read still running or stopped, and one past the cap, says so', () {
+    const two = [DeliveryTiming(3000, 6000), DeliveryTiming(2000, 4000)];
+    expect(
+      realTimeSummary(two, partial: true),
+      'RTF 0.50: generation time 5.0 s for 10.0 s of audio · '
+      'after first audio RTF 0.50 · so far',
+    );
+    final many = List.filled(maxDeliveries, const DeliveryTiming(900, 1000));
+    expect(
+      realTimeSummary(many, partial: true),
+      endsWith(' · first $maxDeliveries pieces only'),
+    );
+  });
 }

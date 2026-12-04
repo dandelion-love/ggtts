@@ -145,10 +145,10 @@ fn a_scheduler_the_engine_cannot_run_writes_no_chunk() {
     let book = nested().write_temp("scheduler-fake");
     let d = book.parent().unwrap();
     for (value, wording) in [
-        ("no-such-scheduler", "render.scheduler: must be one of sequential"),
+        ("no-such-scheduler", "render.scheduler: must be one of auto, sequential"),
         (
             "plant-shifted-draws",
-            "render.scheduler: the fake engine cannot run the plant-shifted-draws scheduler; it runs sequential",
+            "render.scheduler: the fake engine cannot run the plant-shifted-draws scheduler; it runs auto or sequential",
         ),
     ] {
         let out = d.join(value);

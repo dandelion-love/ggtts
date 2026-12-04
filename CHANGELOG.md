@@ -20,6 +20,7 @@ that a merge places under a released heading is caught.
 
 ### Changed
 
+- **With nothing named, a render uses the fastest settings: the GPU fp16 codec decode and the overlapped scheduler.** `load.codec_runtime` unset with a LiteRT decoder file (`--codec-litert FILE`) now decodes on `litert-gpu-fp16`, falling back to `litert-gpu`, then `litert-cpu`, then `ggml`, when one fails to load; without a file it is `ggml`, as before. A runtime named explicitly is used or refused, as before. `render.scheduler` now defaults to `auto`: `overlapped` on Qwen3-TTS, `sequential` where `overlapped` would refuse, with the same audio either way. The capabilities statement carries `backend`, which names the codec runtime that loaded, and records name the scheduler that ran. In the Flutter app, the Decoder runtime setting's default is **Fastest available**. A file beside `load.codec_runtime` `ggml` is still refused.
 - **On Android the Qwen3-TTS code predictor now runs on 1 CPU thread by default (`load.subtalker_threads` unset is 1 there).** With the 1.7B q8_0 at `--threads 4`, a render on a Galaxy Tab S9 takes 2.19 s per second of audio against 2.40, and the predictor's frame on a Galaxy Z Fold5 takes 57 ms against 67. The audio is byte-identical to a 4-thread run. Elsewhere the default stays `load.threads`: on a desktop x86 CPU one thread made the predictor 3x slower. `--subtalker-threads 4` restores the old behaviour on Android.
 
 ## v0.1.0-rc.18 (2026-12-03)

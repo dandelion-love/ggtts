@@ -197,7 +197,14 @@ fn stories() -> Vec<Vec<String>> {
             "公園入面有好多人，有啲喺度跑步，有啲喺度打太極。".into(),
             "行咗一陣，我哋坐低飲杯茶，傾吓偈。".into(),
         ],
-        vec!["一。".into(), "二。".into(), "三。".into(), "四。".into(), "五。".into(), "六。".into()],
+        vec![
+            "一。".into(),
+            "二。".into(),
+            "三。".into(),
+            "四。".into(),
+            "五。".into(),
+            "六。".into(),
+        ],
     ]
 }
 
@@ -287,15 +294,37 @@ fn overlapped_renders_what_sequential_renders() {
     for paragraphs in stories() {
         for redraw in [0, 2] {
             let mut a = SplitFake::new(0);
-            let seq = run(&mut a, &paragraphs, &opts_for("sequential", redraw), &mut DurationJudge, None, None);
+            let seq = run(
+                &mut a,
+                &paragraphs,
+                &opts_for("sequential", redraw),
+                &mut DurationJudge,
+                None,
+                None,
+            );
             let mut b = SplitFake::new(0);
-            let ovl = run(&mut b, &paragraphs, &opts_for("overlapped", redraw), &mut DurationJudge, None, None);
+            let ovl = run(
+                &mut b,
+                &paragraphs,
+                &opts_for("overlapped", redraw),
+                &mut DurationJudge,
+                None,
+                None,
+            );
             let (s, o) = (seq.read.unwrap(), ovl.read.unwrap());
-            assert_eq!(bits(&s.samples), bits(&o.samples), "{paragraphs:?} redraw {redraw}: samples");
+            assert_eq!(
+                bits(&s.samples),
+                bits(&o.samples),
+                "{paragraphs:?} redraw {redraw}: samples"
+            );
             assert_eq!(s.chunks, o.chunks, "{paragraphs:?} redraw {redraw}: chunk records");
             assert_eq!(s.gain, o.gain);
             assert_eq!(seq.codes, ovl.codes, "{paragraphs:?} redraw {redraw}: kept codes");
-            assert_eq!(grouped(&seq.trace), grouped(&ovl.trace), "{paragraphs:?} redraw {redraw}: trace");
+            assert_eq!(
+                grouped(&seq.trace),
+                grouped(&ovl.trace),
+                "{paragraphs:?} redraw {redraw}: trace"
+            );
             redraws_seen += s.chunks.iter().map(|c| c.redraws).sum::<u32>();
         }
     }
@@ -306,21 +335,43 @@ fn overlapped_renders_what_sequential_renders() {
 fn chunk_k_decodes_on_another_thread_while_chunk_k_plus_1_generates() {
     let paragraphs = &stories()[2];
     let mut e = SplitFake::new(20);
-    let r = run(&mut e, paragraphs, &opts_for("overlapped", 0), &mut DurationJudge, None, None);
+    let r = run(
+        &mut e,
+        paragraphs,
+        &opts_for("overlapped", 0),
+        &mut DurationJudge,
+        None,
+        None,
+    );
     r.read.unwrap();
     let log = e.gen.log.lock().unwrap();
     let me = std::thread::current().id();
     assert!(!log.decode_threads.is_empty());
-    assert!(log.decode_threads.iter().all(|t| *t != me), "a decode ran on the calling thread");
+    assert!(
+        log.decode_threads.iter().all(|t| *t != me),
+        "a decode ran on the calling thread"
+    );
     // Between chunk 0's decode starting and ending, chunk 1's first draw was generated.
     let lines = &log.lines;
     let start = lines.iter().position(|l| l.starts_with("decode start")).unwrap();
     let end = lines.iter().position(|l| l.starts_with("decode end")).unwrap();
     let gen1 = lines.iter().position(|l| l == "gen 1 0").unwrap();
-    assert!(start < gen1 && gen1 < end, "chunk 1 did not generate during chunk 0's decode: {lines:?}");
+    assert!(
+        start < gen1 && gen1 < end,
+        "chunk 1 did not generate during chunk 0's decode: {lines:?}"
+    );
     // And sequential never does.
     let mut s = SplitFake::new(20);
-    run(&mut s, paragraphs, &opts_for("sequential", 0), &mut DurationJudge, None, None).read.unwrap();
+    run(
+        &mut s,
+        paragraphs,
+        &opts_for("sequential", 0),
+        &mut DurationJudge,
+        None,
+        None,
+    )
+    .read
+    .unwrap();
     let lines = s.lines();
     let end = lines.iter().position(|l| l.starts_with("decode end")).unwrap();
     let gen1 = lines.iter().position(|l| l == "gen 1 0").unwrap();
@@ -336,11 +387,22 @@ fn c1_a_failing_sink_stops_the_render_before_chunk_k_plus_2() {
     let opts = opts_for("overlapped", 0);
     let mut refuse = |_: usize| Err::<(), String>("the reader went away".into());
     let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, None, Some(&mut refuse));
-    assert!(matches!(r.read, Err(RenderError::Sink(_))), "a refused piece is an error");
+    assert!(
+        matches!(r.read, Err(RenderError::Sink(_))),
+        "a refused piece is an error"
+    );
     assert_eq!(r.pieces, [0], "no piece after the refused one");
     let generated: Vec<String> = e.lines().into_iter().filter(|l| l.starts_with("gen ")).collect();
-    assert!(generated.iter().all(|l| l.starts_with("gen 0 ") || l.starts_with("gen 1 ")), "{generated:?}");
-    assert!(!generated.iter().any(|l| l.starts_with("gen 2 ")), "chunk 2 generated: {generated:?}");
+    assert!(
+        generated
+            .iter()
+            .all(|l| l.starts_with("gen 0 ") || l.starts_with("gen 1 ")),
+        "{generated:?}"
+    );
+    assert!(
+        !generated.iter().any(|l| l.starts_with("gen 2 ")),
+        "chunk 2 generated: {generated:?}"
+    );
 }
 
 /// C2, restated for overlapped: a raw stream's piece for chunk k reaches the sink before chunk k+2 begins.
@@ -380,7 +442,14 @@ fn c3_a_cancelled_render_stops_with_nothing_further_kept() {
         signal.cancel();
         Ok(())
     };
-    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, Some(&signal), Some(&mut cancel_after_first));
+    let r = run(
+        &mut e,
+        paragraphs,
+        &opts,
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut cancel_after_first),
+    );
     assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
     assert_eq!(r.pieces, [0]);
     assert!(!e.lines().iter().any(|l| l.starts_with("gen 2 ")));
@@ -415,7 +484,14 @@ fn c6_a_judge_that_faults_stops_the_render() {
     let mut e = SplitFake::new(0);
     let opts = opts_for("overlapped", 0);
     let mut accept = |_: usize| Ok(());
-    let r = run(&mut e, paragraphs, &opts, &mut Faulty { judged: 0 }, None, Some(&mut accept));
+    let r = run(
+        &mut e,
+        paragraphs,
+        &opts,
+        &mut Faulty { judged: 0 },
+        None,
+        Some(&mut accept),
+    );
     assert!(matches!(r.read, Err(RenderError::Judge(_))), "{:?}", r.read.err());
     assert_eq!(r.pieces, [0], "only the draw judged before the fault is streamed");
 }
@@ -443,14 +519,69 @@ fn an_engine_that_cannot_overlap_refuses_before_any_draw() {
     }
 }
 
+/// #800: the default scheduler, `auto`, is the default, overlaps where `overlapped` runs, and renders sequentially
+/// where a named `overlapped` refuses (an engine that does not split, a decoder that may not move threads), with the
+/// same samples and codes as `sequential` either way.
+#[test]
+fn the_default_scheduler_overlaps_where_it_can_and_runs_in_order_where_it_cannot() {
+    assert_eq!(RenderOptions::for_profile(&ggtts_qwen3_tts::PROFILE).scheduler, "auto");
+    let paragraphs = &stories()[2];
+    let mut s = SplitFake::new(0);
+    let seq = run(
+        &mut s,
+        paragraphs,
+        &opts_for("sequential", 2),
+        &mut DurationJudge,
+        None,
+        None,
+    );
+    let seq_read = seq.read.unwrap();
+    for (split, sendable, overlaps) in [(true, true, true), (false, true, false), (true, false, false)] {
+        let mut e = SplitFake::new(20);
+        e.split = split;
+        e.dec.sendable = sendable;
+        let r = run(&mut e, paragraphs, &opts_for("auto", 2), &mut DurationJudge, None, None);
+        let read = r
+            .read
+            .unwrap_or_else(|err| panic!("split {split} sendable {sendable}: {err:?}"));
+        assert_eq!(
+            bits(&seq_read.samples),
+            bits(&read.samples),
+            "split {split} sendable {sendable}: samples"
+        );
+        assert_eq!(seq.codes, r.codes, "split {split} sendable {sendable}: codes");
+        let log = e.gen.log.lock().unwrap();
+        let me = std::thread::current().id();
+        let elsewhere = log.decode_threads.iter().any(|t| *t != me);
+        assert_eq!(
+            elsewhere, overlaps,
+            "split {split} sendable {sendable}: decoded on another thread"
+        );
+    }
+}
+
 /// The planted overlap judges and keeps chunk k on chunk k+1's samples: the exactness check sees it.
 #[cfg(feature = "plant")]
 #[test]
 fn a_planted_overlap_that_mixes_up_chunks_is_red() {
     let paragraphs = &stories()[1];
     let mut a = SplitFake::new(0);
-    let seq = run(&mut a, paragraphs, &opts_for("sequential", 0), &mut DurationJudge, None, None);
+    let seq = run(
+        &mut a,
+        paragraphs,
+        &opts_for("sequential", 0),
+        &mut DurationJudge,
+        None,
+        None,
+    );
     let mut b = SplitFake::new(0);
-    let plant = run(&mut b, paragraphs, &opts_for("plant-overlap-next-pcm", 0), &mut DurationJudge, None, None);
+    let plant = run(
+        &mut b,
+        paragraphs,
+        &opts_for("plant-overlap-next-pcm", 0),
+        &mut DurationJudge,
+        None,
+        None,
+    );
     assert_ne!(bits(&seq.read.unwrap().samples), bits(&plant.read.unwrap().samples));
 }

@@ -487,6 +487,39 @@ impl Scheduler for Sequential {
     }
 }
 
+/// The default scheduler (#800): [`Overlapped`] where it runs, [`Sequential`] where it does not. Both give the same
+/// tokens and samples, so the choice changes only wall time. It overlaps when the engine splits into halves with a
+/// decoder that may run on another thread, no layer statistics are collected, and the render does not stream every
+/// chunk by frame; otherwise it runs sequentially, where a named `overlapped` would refuse.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Auto;
+
+impl Auto {
+    /// Whether `work` runs overlapped under this scheduler.
+    pub fn overlaps(work: &mut Work<'_, '_>) -> bool {
+        work.obs.layer_stats.is_none()
+            && !work.opts.all_frame_streams()
+            && match &mut work.halves {
+                Halves::Split(split) => split.decoder.sendable().is_some(),
+                Halves::Joined(_) => false,
+            }
+    }
+}
+
+impl Scheduler for Auto {
+    fn name(&self) -> &'static str {
+        "auto"
+    }
+
+    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+        if Self::overlaps(work) {
+            overlapped(work, keep, false)
+        } else {
+            in_order(work, keep)
+        }
+    }
+}
+
 /// Every chunk in plan order, each kept before the next is drawn.
 fn in_order<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
     for i in 0..work.len() {
@@ -591,7 +624,9 @@ fn overlapped<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>, next_pcm: bo
     };
     let generator = &mut *split.generator;
     let Some(decoder) = split.decoder.sendable() else {
-        return Err(overlap_refusal("needs a decoder that may run on another thread, and this engine's may not"));
+        return Err(overlap_refusal(
+            "needs a decoder that may run on another thread, and this engine's may not",
+        ));
     };
     let redraws = opts.redraw;
     std::thread::scope(|scope| -> Result<(), RenderError> {
@@ -667,7 +702,14 @@ fn overlapped<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>, next_pcm: bo
                 }
                 pending = Some(gen(i, k + 1, &mut acc, obs)?);
             }
-            let kept = finish_chunk(std::mem::replace(&mut acc, ChunkDraws::new(opts)), i, profile, opts, obs, false)?;
+            let kept = finish_chunk(
+                std::mem::replace(&mut acc, ChunkDraws::new(opts)),
+                i,
+                profile,
+                opts,
+                obs,
+                false,
+            )?;
             keep(obs, i, kept)?;
             if let Some((next, next_acc)) = ahead.take() {
                 pending = Some(next);
@@ -681,6 +723,7 @@ fn overlapped<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>, next_pcm: bo
 /// The scheduler a `render.scheduler` value names, published or planted; `None` for a name that is none.
 pub fn scheduler_named(name: &str) -> Option<Box<dyn Scheduler>> {
     match name {
+        "auto" => Some(Box::new(Auto)),
         "sequential" => Some(Box::new(Sequential)),
         "overlapped" => Some(Box::new(Overlapped::default())),
         #[cfg(feature = "plant")]
@@ -966,11 +1009,32 @@ fn draw_chunk(
                 let (generator, decoder) = halves.both().ok_or_else(|| {
                     EngineError("streaming by frame needs an engine whose generator and decoder run apart".into())
                 })?;
-                let (draw, pcm) =
-                    generate_draw(generator, Some((decoder, out)), text, index, k, seeds, opts, obs, stop_on_abort, &mut acc)?;
+                let (draw, pcm) = generate_draw(
+                    generator,
+                    Some((decoder, out)),
+                    text,
+                    index,
+                    k,
+                    seeds,
+                    opts,
+                    obs,
+                    stop_on_abort,
+                    &mut acc,
+                )?;
                 (draw, pcm)
             }
-            None => generate_draw(halves.generator(), None, text, index, k, seeds, opts, obs, stop_on_abort, &mut acc)?,
+            None => generate_draw(
+                halves.generator(),
+                None,
+                text,
+                index,
+                k,
+                seeds,
+                opts,
+                obs,
+                stop_on_abort,
+                &mut acc,
+            )?,
         };
         // Streamed by frame, the decode ran inside the generation and its time is in the generate stage.
         let pcm = match framed_pcm {
@@ -1368,7 +1432,7 @@ fn stage_record(
 /// next chunk is generated ([`StreamMode::Raw`]) or as soon as the hold allows ([`StreamMode::Levelled`]); a sink
 /// that returns an error stops the render there, as [`RenderError::Sink`].
 ///
-/// The chunks run through the scheduler `opts.scheduler` names ([`scheduler_named`]; [`Sequential`] by default),
+/// The chunks run through the scheduler `opts.scheduler` names ([`scheduler_named`]; [`Auto`] by default),
 /// refused before anything is drawn when there is none by that name or the engine does not run it.
 /// [`render_plan_with`] takes a scheduler value instead.
 pub fn render_plan(
@@ -1415,7 +1479,8 @@ pub fn render_plan_with(
         .capabilities()
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
-    if opts.all_frame_streams() && scheduler.name() != "sequential" {
+    // `auto` runs every-chunk frame streaming in order, as sequential does (#800).
+    if opts.all_frame_streams() && !matches!(scheduler.name(), "sequential" | "auto") {
         return Err(RenderError::Refused(crate::options::Refusal::new(
             "render.scheduler",
             "frame_all requires ordered sequential scheduling",

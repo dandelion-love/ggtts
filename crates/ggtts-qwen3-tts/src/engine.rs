@@ -22,6 +22,7 @@ use ggtts_core::trace::{Event, Events, NullEvents};
 
 use crate::codec::{CodecDecoder, Decoder};
 use crate::cpu::Device;
+use crate::decoder_thread::DecoderThread;
 use crate::stream::{Context, FrameDecoder};
 use crate::talker::{language_id, FrameHook, Generation, Sampling, Talker};
 
@@ -54,10 +55,11 @@ pub struct Voice {
     /// CPU threads for the default code predictor (#585, `load.subtalker_threads`); none runs it on the load's
     /// threads, as the talker step and the decoder always do. Defaults to [`DEFAULT_CP_THREADS`].
     pub cp_threads: Option<i32>,
-    /// CPU threads for the codec decoder (#595, `load.decoder_threads`); none runs it on the load's threads, alone
-    /// under the CPU cap as today. Given, the decoder's threads are capped at the CPUs this process may use less the
-    /// load's threads, so a talker and a decoder running at once (`render.scheduler` `overlapped`) never ask for more
-    /// CPUs together than there are.
+    /// CPU threads for the codec decoder (#595, `load.decoder_threads`); none starts from the load's threads. Either
+    /// way the decoder's threads are capped at the CPUs this process may use less generation's (the larger of the
+    /// load's and the code predictor's), so a talker and a decoder running at once (`render.scheduler` `overlapped`,
+    /// which `auto` picks where it can) never ask for more CPUs together than there are. At the defaults (4 and 4)
+    /// the cap bites only below 8 CPUs.
     pub decoder_threads: Option<i32>,
     /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu`, `litert-gpu`
     /// and `litert-gpu-fp16` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds
@@ -127,8 +129,9 @@ pub struct QwenGenerator {
 
 /// The decoder half ([`ChunkDecoder`]): the codec decoder, whole frames to 24 kHz samples.
 pub struct QwenDecoder {
-    /// The codec decoder, batch and streamed, behind its interface; today's is [`Decoder`].
-    decoder: Box<dyn CodecDecoder>,
+    /// The codec decoder, batch and streamed, on its own thread from load ([`DecoderThread`]): every call into the
+    /// runtime is made on the thread that created it, whichever thread asks.
+    decoder: DecoderThread,
 }
 
 impl Qwen3Tts {
@@ -239,7 +242,10 @@ impl Qwen3Tts {
                 .into(),
             },
             codec: QwenDecoder {
-                decoder: codec_decoder(codec, threads, &voice)?,
+                decoder: {
+                    let (codec, decoder_voice) = (codec.to_path_buf(), voice.clone());
+                    DecoderThread::spawn(move || Ok((codec_decoder(&codec, threads, &decoder_voice)?, ())))?.0
+                },
             },
             generator: QwenGenerator {
                 talker,
@@ -263,8 +269,12 @@ fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn Co
         }
         _ => {}
     }
-    // The load's threads run beside a decoder given its own count, which is capped to leave them their CPUs.
-    let beside = voice.decoder_threads.map(|_| threads);
+    // Generation may run beside the decoder (the default scheduler overlaps where it can), so the decoder's count,
+    // given or not, is capped to leave generation its CPUs. Generation is the talker's step on the load's threads,
+    // then the code predictor's on its own count, one after the other, so it needs the larger of the two at once.
+    // The decoded samples do not depend on the count.
+    let generation = voice.cp_threads.map_or(threads, |cp| cp.max(threads));
+    let beside = Some(generation);
     let threads = voice.decoder_threads.unwrap_or(threads);
     match voice.codec_runtime.as_str() {
         "ggml" => Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?.beside(beside))),
@@ -736,15 +746,8 @@ impl QwenGenerator {
     }
 }
 
-// SAFETY (#595, `render.scheduler` `overlapped`): the decoder is not `Send` to the compiler only for the raw pointers
-// behind its codec decoder: ggml's (its own weights context, graphs, backend and scheduler, allocated by
-// `Decoder::load_on` and reachable only through it) or LiteRT's (its own environment, model and compiled model
-// handles). It holds no `Rc` and no thread-local, and it shares nothing with the generator half, which owns its own
-// backends. ggml's CPU backend keeps no per-thread state between graph runs, and its CUDA backend selects its device on
-// every call; LiteRT's handles are used through the C API by one thread at a time. So the decoder may run on another
-// thread, used by that thread alone while the generator runs on this one: overlapped borrows it to one worker for the
-// length of a render, and the generator never reaches it.
-unsafe impl Send for QwenDecoder {}
+// The decoder half holds only the channels to its decoder thread, so it is `Send` without an `unsafe impl`: the
+// overlapped scheduler's worker may ask it to decode, and the runtime still runs on the thread that created it.
 
 impl ChunkDecoder for QwenDecoder {
     fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {

@@ -44,12 +44,30 @@ type Shared = Arc<Mutex<Log>>;
 struct Gen {
     log: Shared,
     delay: Duration,
+    /// Chunk 1's first draw waits for chunk 0's decode to start (see [`wait_for`]).
+    rendezvous: bool,
 }
 
 struct Dec {
     log: Shared,
     delay: Duration,
     sendable: bool,
+    /// Chunk 0's decode waits for chunk 1's first draw to start (see [`wait_for`]).
+    rendezvous: bool,
+}
+
+/// Wait up to 5 s for a line starting `prefix`; a wait that runs out is logged as `timeout <prefix>`. Each half of
+/// the rendezvous waits for the other to have started, so both are met only when the two run at once, and on one
+/// thread the first wait can only run out.
+fn wait_for(log: &Shared, prefix: &str) {
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        if log.lock().unwrap().lines.iter().any(|l| l.starts_with(prefix)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    log.lock().unwrap().lines.push(format!("timeout {prefix}"));
 }
 
 struct SplitFake {
@@ -72,11 +90,13 @@ impl SplitFake {
             gen: Gen {
                 log: log.clone(),
                 delay,
+                rendezvous: false,
             },
             dec: Dec {
                 log,
                 delay,
                 sendable: true,
+                rendezvous: false,
             },
             split: true,
         }
@@ -96,6 +116,9 @@ impl ChunkGenerator for Gen {
             .unwrap()
             .lines
             .push(format!("gen {} {}", req.chunk, req.draw));
+        if self.rendezvous && (req.chunk, req.draw) == (1, 0) {
+            wait_for(&self.log, "decode start");
+        }
         std::thread::sleep(self.delay);
         let chars = req.text.chars().count() as u64;
         // A third of the seeds run away (2 s a character); the rest speak at 0.15 s a character.
@@ -132,6 +155,19 @@ impl ChunkDecoder for Dec {
             let mut log = self.log.lock().unwrap();
             log.lines.push(format!("decode start {ms}"));
             log.decode_threads.push(std::thread::current().id());
+        }
+        if self.rendezvous
+            && self
+                .log
+                .lock()
+                .unwrap()
+                .lines
+                .iter()
+                .filter(|l| l.starts_with("decode start"))
+                .count()
+                == 1
+        {
+            wait_for(&self.log, "gen 1 0");
         }
         std::thread::sleep(self.delay);
         let amp = f32::from(f[2]) / 1000.0;
@@ -181,11 +217,19 @@ impl Engine for SplitFake {
     fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
         self.dec.decode(codes)
     }
+    // Claimed so a render with layer statistics reaches the scheduler, whose refusal is what is tested.
+    fn supports_layer_hooks(&self) -> bool {
+        true
+    }
     fn split(&mut self) -> Option<Split<'_>> {
-        self.split.then(|| Split {
-            generator: &mut self.gen,
-            decoder: &mut self.dec,
-        })
+        if self.split {
+            Some(Split {
+                generator: &mut self.gen,
+                decoder: &mut self.dec,
+            })
+        } else {
+            None
+        }
     }
 }
 
@@ -335,6 +379,8 @@ fn overlapped_renders_what_sequential_renders() {
 fn chunk_k_decodes_on_another_thread_while_chunk_k_plus_1_generates() {
     let paragraphs = &stories()[2];
     let mut e = SplitFake::new(20);
+    e.gen.rendezvous = true;
+    e.dec.rendezvous = true;
     let r = run(
         &mut e,
         paragraphs,
@@ -351,15 +397,16 @@ fn chunk_k_decodes_on_another_thread_while_chunk_k_plus_1_generates() {
         log.decode_threads.iter().all(|t| *t != me),
         "a decode ran on the calling thread"
     );
-    // Between chunk 0's decode starting and ending, chunk 1's first draw was generated.
+    // Chunk 0's decode and chunk 1's first draw each waited for the other to start, and neither wait ran out: the two
+    // were in progress at once. Which of the two logged its start first is the threads' race and is not asserted.
     let lines = &log.lines;
-    let start = lines.iter().position(|l| l.starts_with("decode start")).unwrap();
-    let end = lines.iter().position(|l| l.starts_with("decode end")).unwrap();
-    let gen1 = lines.iter().position(|l| l == "gen 1 0").unwrap();
     assert!(
-        start < gen1 && gen1 < end,
+        !lines.iter().any(|l| l.starts_with("timeout")),
         "chunk 1 did not generate during chunk 0's decode: {lines:?}"
     );
+    let end = lines.iter().position(|l| l.starts_with("decode end")).unwrap();
+    let gen1 = lines.iter().position(|l| l == "gen 1 0").unwrap();
+    assert!(gen1 < end, "{lines:?}");
     // And sequential never does.
     let mut s = SplitFake::new(20);
     run(
@@ -517,6 +564,128 @@ fn an_engine_that_cannot_overlap_refuses_before_any_draw() {
         }
         assert!(e.lines().is_empty(), "drew before refusing: {:?}", e.lines());
     }
+}
+
+/// An overlapped render's trace interleaves two chunks' events, and replay reads it as it reads a sequential one: the
+/// chunk-order sort gives back exactly the sequential trace's order, which it leaves unchanged.
+#[test]
+fn an_overlapped_trace_replays_and_sorts_to_the_sequential_order() {
+    let paragraphs = &stories()[2];
+    for redraw in [0, 2] {
+        let seq = run(
+            &mut SplitFake::new(0),
+            paragraphs,
+            &opts_for("sequential", redraw),
+            &mut DurationJudge,
+            None,
+            None,
+        );
+        let ovl = run(
+            &mut SplitFake::new(0),
+            paragraphs,
+            &opts_for("overlapped", redraw),
+            &mut DurationJudge,
+            None,
+            None,
+        );
+        seq.read.unwrap();
+        ovl.read.unwrap();
+        let untimed = |lines: Vec<Map<String, Value>>| -> Vec<Map<String, Value>> {
+            lines
+                .into_iter()
+                .map(|mut m| {
+                    for k in ["t_ms", "ms", "scheduler"] {
+                        m.remove(k);
+                    }
+                    m
+                })
+                .collect()
+        };
+        assert_eq!(
+            ggtts_core::trace::in_chunk_order(&seq.trace),
+            seq.trace,
+            "redraw {redraw}"
+        );
+        assert_ne!(
+            untimed(ovl.trace.clone()),
+            untimed(seq.trace.clone()),
+            "redraw {redraw}: no interleaving"
+        );
+        let sorted = untimed(ggtts_core::trace::in_chunk_order(&ovl.trace));
+        assert_eq!(sorted, untimed(seq.trace.clone()), "redraw {redraw}");
+        // Replay needs the header a file carries; it goes first, as a render writes it.
+        let mut header = Recorder::new(1);
+        ggtts_core::trace::emit_header(
+            &mut header,
+            &ggtts_core::trace::Header::for_engine(&SplitFake::new(0), 1),
+        );
+        let mut lines = header.lines.clone();
+        lines.extend(ovl.trace.iter().cloned());
+        let report = ggtts_core::trace::replay(&mut SplitFake::new(0), &lines).unwrap();
+        assert_eq!(report.mismatch, None, "redraw {redraw}");
+        assert!(report.draws >= 3, "redraw {redraw}: {report:?}");
+    }
+}
+
+/// Layer statistics close each draw in the order it is generated, so overlapped refuses them under
+/// `render.scheduler`, before any draw.
+#[test]
+fn overlapped_refuses_layer_statistics_before_any_draw() {
+    let paragraphs = &stories()[1];
+    let mut e = SplitFake::new(0);
+    let chunks = plan_story(e.profile(), paragraphs).unwrap();
+    let seeds = StorySeeds {
+        story_id: "overlapped",
+        salt: "",
+    };
+    let stats = ggtts_core::layer_stats::LayerStats::new(vec![0]).unwrap();
+    let mut trace = Recorder::new(1);
+    let mut hooks = Hooks::new();
+    hooks.add(Box::new(stats.clone()));
+    let mut obs = Observers::new(&mut trace, &mut hooks).with_layer_stats(stats);
+    let r = render_plan(
+        &mut e,
+        &chunks,
+        &seeds,
+        &mut DurationJudge,
+        &opts_for("overlapped", 0),
+        &mut obs,
+        Output::Whole,
+    );
+    match r {
+        Err(RenderError::Refused(refusal)) => {
+            assert_eq!(refusal.key, "render.scheduler");
+            assert!(refusal.to_string().contains("layer statistics"), "{refusal}");
+        }
+        other => panic!("not refused: {:?}", other.err()),
+    }
+    assert!(e.lines().is_empty(), "drew before refusing: {:?}", e.lines());
+}
+
+/// A decoder that may not move threads is refused before a frame-streamed first chunk is drawn, not after it is kept.
+#[test]
+fn a_decoder_that_cannot_move_is_refused_before_a_streamed_first_chunk() {
+    let paragraphs = &stories()[2];
+    let mut e = SplitFake::new(0);
+    e.dec.sendable = false;
+    let mut opts = opts_for("overlapped", 0);
+    opts.stream_unit = "frame".into();
+    let mut accept = |_: usize| Ok::<(), String>(());
+    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, None, Some(&mut accept));
+    match r.read {
+        Err(RenderError::Refused(refusal)) => {
+            assert_eq!(refusal.key, "render.scheduler");
+            assert!(
+                refusal
+                    .to_string()
+                    .contains("needs a decoder that may run on another thread"),
+                "{refusal}"
+            );
+        }
+        other => panic!("not refused: {:?}", other.err()),
+    }
+    assert!(e.lines().is_empty(), "drew before refusing: {:?}", e.lines());
+    assert!(r.pieces.is_empty());
 }
 
 /// The planted overlap judges and keeps chunk k on chunk k+1's samples: the exactness check sees it.

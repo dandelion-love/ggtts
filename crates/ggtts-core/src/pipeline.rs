@@ -547,7 +547,7 @@ impl Scheduler for Overlapped {
 fn overlap_refusal(why: &str) -> RenderError {
     RenderError::Refused(crate::options::Refusal::new(
         "render.scheduler",
-        &format!("overlapped {why}; render with sequential"),
+        format!("overlapped {why}; render with sequential"),
     ))
 }
 
@@ -562,6 +562,14 @@ fn overlapped<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>, next_pcm: bo
         return Err(overlap_refusal(
             "needs an engine whose generator and decoder run apart, and this one does not split",
         ));
+    }
+    // Checked before any draw, a frame-streamed first chunk included, so a refusal keeps nothing.
+    if let Halves::Split(split) = &mut work.halves {
+        if split.decoder.sendable().is_none() {
+            return Err(overlap_refusal(
+                "needs a decoder that may run on another thread, and this engine's may not",
+            ));
+        }
     }
     let n = work.len();
     let mut first = 0;

@@ -80,17 +80,28 @@ class Trace:
         return [e for e in self.events if e["ev"] in kinds]
 
     def draws(self):
-        """Each draw as (chunk_begin, [steps], chunk_end or None), in stream order."""
-        out, cur = [], None
+        """Each draw as (chunk_begin, [steps], chunk_end or None), in the order the draws began.
+
+        Steps and ends are paired with their draw by chunk, not by position. Under the overlapped scheduler chunk k+1's
+        first draw begins before chunk k's draw ends, so the events of two draws interleave; a step or an end belongs
+        to the draw its chunk began last. An event without a `chunk` pairs with the draw begun last, as in a trace
+        that never interleaves. A step or end after its draw ended, or before any draw of its chunk, is ignored.
+        """
+        out, last, open_by_chunk = [], None, {}
         for e in self.events:
-            if e["ev"] == "chunk_begin":
-                cur = (e, [], None)
-                out.append(cur)
-            elif e["ev"] == "step" and cur is not None:
-                cur[1].append(e)
-            elif e["ev"] == "chunk_end" and cur is not None:
-                out[-1] = (cur[0], cur[1], e)
-                cur = None
+            kind = e["ev"]
+            if kind == "chunk_begin":
+                out.append((e, [], None))
+                last = len(out) - 1
+                open_by_chunk[e.get("chunk")] = last
+            elif kind in ("step", "chunk_end"):
+                i = open_by_chunk.get(e["chunk"]) if "chunk" in e else last
+                if i is None or out[i][2] is not None:
+                    continue
+                if kind == "step":
+                    out[i][1].append(e)
+                else:
+                    out[i] = (out[i][0], out[i][1], e)
         return out
 
 

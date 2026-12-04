@@ -76,6 +76,76 @@ void main() {
     },
   );
 
+  test('binds the release LiteRT export as load.codec_litert', () async {
+    final litert = PublishedModel(
+      id: 'release',
+      title: 'Release',
+      description: '',
+      engine: 'qwen3-tts',
+      sizeBytes: 30,
+      voices: 1,
+      isDefault: false,
+      defaultSpeaker: 'voice_a',
+      files: [
+        file('talker', 'a'),
+        file('codec', 'b'),
+        PublishedModelFile(
+          role: 'codec_litert',
+          filename: 'codec.tflite',
+          url: Uri.https('example.test', '/codec_litert'),
+          sizeBytes: 10,
+          sha256: 'c' * 64,
+          licence: 'test',
+          optional: true,
+        ),
+      ],
+    );
+    _Lease held() => _Lease(
+      {
+        'model': '/proc/self/fd/21',
+        'codec': '/proc/self/fd/22',
+        'codec_litert': '/proc/self/fd/23',
+      },
+      {
+        'model': SharedModelPin(10, 'a' * 64),
+        'codec': SharedModelPin(10, 'b' * 64),
+        'codec_litert': SharedModelPin(10, 'c' * 64),
+      },
+    );
+    final bound = await bindSharedModelLease(
+      model: litert,
+      lease: held(),
+      document: {
+        'load': {'model': 'release'},
+      },
+      adopt: (_) {},
+    );
+    expect((bound['load'] as Map)['codec_litert'], '/proc/self/fd/23');
+    final read = <String, Object?>{'load': <String, Object?>{}};
+    applySharedModelForRead(read, bound);
+    expect((read['load'] as Map)['codec_litert'], '/proc/self/fd/23');
+    final chosen = await bindSharedModelLease(
+      model: litert,
+      lease: held(),
+      document: {
+        'load': {'model': 'release', 'codec_litert': '/chosen.tflite'},
+      },
+      adopt: (_) {},
+    );
+    expect((chosen['load'] as Map)['codec_litert'], '/chosen.tflite');
+    // Installed without the optional export: it still binds, on ggml.
+    final without = await bindSharedModelLease(
+      model: litert,
+      lease: lease(),
+      document: {
+        'load': {'model': 'release'},
+      },
+      adopt: (_) {},
+    );
+    expect((without['load'] as Map).containsKey('codec_litert'), isFalse);
+    expect((without['load'] as Map)['codec'], '/proc/self/fd/22');
+  });
+
   test('mismatched pins, stale selection, and missing default voice release the lease', () async {
     for (final problem in ['pin', 'selection', 'speaker']) {
       final held = lease();

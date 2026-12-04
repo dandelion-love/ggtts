@@ -74,11 +74,15 @@ class SharedModelInventory {
       if (entry == null ||
           entry.size != file.sizeBytes ||
           entry.sha256 != file.sha256) {
+        // An install without an optional file (the codec's LiteRT export)
+        // still loads, decoding on ggml.
+        if (file.optional) continue;
         return null;
       }
       final role = switch (file.role) {
         'talker' || 'model' => 'model',
         'codec' => 'codec',
+        'codec_litert' => 'codec_litert',
         _ => throw StateError('Unsupported published model file role.'),
       };
       if (!roles.add(role)) {

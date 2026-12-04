@@ -171,6 +171,27 @@ pub fn codec_litert_default(
         && matches!(codec_runtime, None | Some("auto" | "litert-gpu-fp16" | "litert-gpu"))
 }
 
+/// The files installing `release` fetches (#818): its own, then [`QWEN3_TTS_CODEC_LITERT`] where a load of it would
+/// take that export by [`codec_litert_default`] on this build (`android_litert`) and the release has a codec. A front
+/// end that installs a release's files itself and loads them offline (the Android app, through the C ABI's
+/// [`ggtts_model_catalog`](../ggtts_ffi/fn.ggtts_model_catalog.html)) then has the export at hand, from this one pin.
+/// The export is optional ([`is_optional_install`]): a release installed without it loads with the ggml decoder.
+pub fn install_files(release: &'static Release, android_litert: bool) -> Vec<&'static Pinned> {
+    let mut files: Vec<&'static Pinned> = release.files.iter().collect();
+    if codec_litert_default(release.engine, false, None, false, android_litert)
+        && release.files.iter().any(|f| f.role == "codec")
+    {
+        files.push(&QWEN3_TTS_CODEC_LITERT);
+    }
+    files
+}
+
+/// Whether `file`, one of [`install_files`], may be missing from an install that still loads (#818): the codec's LiteRT
+/// export, without which the codec decodes on ggml.
+pub fn is_optional_install(file: &Pinned) -> bool {
+    file.sha256 == QWEN3_TTS_CODEC_LITERT.sha256 && file.url == QWEN3_TTS_CODEC_LITERT.url
+}
+
 /// Whether the file at `path` is `pinned`'s: its size, then its sha256 (#818). For a codec given as a path (the
 /// Android app binds its release files as descriptors), which is the release's codec when its bytes are. A file that
 /// cannot be read is not.
@@ -1339,6 +1360,44 @@ pub fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #818: installing a Qwen3-TTS release with a codec fetches the codec's LiteRT export too, on an Android LiteRT
+    /// build only, so the Android app's offline load has it.
+    #[test]
+    fn installing_a_release_fetches_the_litert_export_only_on_an_android_litert_build() {
+        let roles =
+            |r: &'static Release, android: bool| install_files(r, android).iter().map(|p| p.role).collect::<Vec<_>>();
+        assert_eq!(
+            roles(&QWEN3_TTS, false),
+            ["talker", "codec"],
+            "a desktop build fetches the release as published"
+        );
+        assert_eq!(roles(&QWEN3_TTS, true), ["talker", "codec", "codec_litert"]);
+        assert_eq!(
+            install_files(&QWEN3_TTS, true).last().unwrap().sha256,
+            QWEN3_TTS_CODEC_LITERT.sha256
+        );
+        let optional: Vec<_> = install_files(&QWEN3_TTS, true)
+            .into_iter()
+            .filter(|f| is_optional_install(f))
+            .collect();
+        assert_eq!(optional.len(), 1, "only the export is optional");
+        assert!(
+            QWEN3_TTS.files.iter().all(|f| !is_optional_install(f)),
+            "the release's own files are required"
+        );
+        for r in RELEASES {
+            let with = install_files(r, true);
+            let takes = r.engine == "qwen3-tts" && r.files.iter().any(|f| f.role == "codec");
+            assert_eq!(with.len(), r.files.len() + usize::from(takes), "{}", r.name);
+            assert_eq!(install_files(r, false).len(), r.files.len(), "{}", r.name);
+        }
+        assert_eq!(
+            roles(&KITTEN_CANTONESE, true),
+            roles(&KITTEN_CANTONESE, false),
+            "not a Qwen3-TTS release"
+        );
+    }
 
     /// #818: the default codec's LiteRT export is taken only on an Android build with LiteRT, for Qwen3-TTS, when no
     /// LiteRT file is given, the codec runtime is unset or a GPU one, and the talker is not on CUDA. Each condition

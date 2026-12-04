@@ -56,6 +56,37 @@ void main() {
     expect(await store.file.readAsString(), isNot(contains('/proc/self/fd/')));
   });
 
+  test('an install without the optional LiteRT export still loads', () {
+    final litert = PublishedModelFile(
+      role: 'codec_litert',
+      filename: 'codec.tflite',
+      url: Uri.parse('https://example.com/litert'),
+      sizeBytes: 7,
+      sha256: 'c' * 64,
+      licence: 'test',
+      optional: true,
+    );
+    final withExport = model([talker, codec, litert]);
+    // Installed before the catalog listed the export: it loads, on ggml.
+    var inventory = SharedModelInventory.empty()
+        .record(tree, withExport, talker, doc('model'))
+        .record(tree, withExport, codec, doc('codec'));
+    final ready = inventory.documentsFor(tree, withExport)!;
+    expect(ready.map((f) => f.role), ['model', 'codec']);
+    // The export is what the offer downloads, and a new install fetches it.
+    expect(inventory.missingFilesFor(tree, withExport), [litert]);
+    expect(
+      SharedModelInventory.empty().missingFilesFor(tree, withExport),
+      [talker, codec, litert],
+    );
+    inventory = inventory.record(tree, withExport, litert, doc('litert'));
+    expect(
+      inventory.documentsFor(tree, withExport)!.map((f) => f.role),
+      ['model', 'codec', 'codec_litert'],
+    );
+    expect(inventory.missingFilesFor(tree, withExport), isEmpty);
+  });
+
   test(
     'changed catalog pins and a different folder cannot reuse old files',
     () {

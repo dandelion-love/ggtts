@@ -70,12 +70,17 @@ class AndroidSharedModelLease implements SharedModelLeaseHandle {
     if (tree.scheme != 'content' ||
         tree.authority.isEmpty ||
         files.isEmpty ||
-        files.length > 3) {
+        files.length > 4) {
       throw ArgumentError('Invalid shared model selection');
     }
     final roles = <String>{};
     for (final file in files) {
-      if (!const {'model', 'codec', 'voice'}.contains(file.role) ||
+      if (!const {
+            'model',
+            'codec',
+            'codec_litert',
+            'voice',
+          }.contains(file.role) ||
           !roles.add(file.role) ||
           file.uri.scheme != 'content' ||
           file.uri.authority != tree.authority ||

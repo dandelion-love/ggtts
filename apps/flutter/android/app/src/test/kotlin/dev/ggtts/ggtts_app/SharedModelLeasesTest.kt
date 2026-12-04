@@ -47,6 +47,17 @@ class SharedModelLeasesTest {
         assertEquals(0, count)
     }
 
+    @Test fun the_codecs_litert_export_is_leased_beside_the_release_files() {
+        val opened = mutableListOf<Descriptor>()
+        val leases = SharedModelLeases { _, _ -> Descriptor(20 + opened.size).also(opened::add) }
+        val roles = listOf("model", "codec", "codec_litert", "voice")
+        val lease = leases.open("tree", roles.map(::spec))
+        assertEquals("/proc/self/fd/22", lease.paths["codec_litert"])
+        leases.release(lease.token)
+        expectFailure { leases.open("tree", (roles + "other").map(::spec)) }
+        assertEquals(4, opened.size)
+    }
+
     @Test fun close_releases_the_active_lease_and_prevents_reuse() {
         val doc = Descriptor(20)
         val leases = SharedModelLeases { _, _ -> doc }

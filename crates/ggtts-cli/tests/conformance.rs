@@ -871,6 +871,15 @@ const LITERT_DEFAULT_CELLS: &[(&str, Cell)] = &[
 /// (`apps/flutter/lib/shared_model_binding.dart`).
 const FLUTTER_RELEASE_CODEC: &str = "pin.sha256 != entry.value.sha256";
 
+/// The Flutter app loads offline from the release files it installed itself, so the step alone never gave it the
+/// export (an S9 install decoded on ggml). It installs the files the engine's catalog lists, which on an Android
+/// LiteRT build include the export ([`ggtts_ffi::model_catalog_text`]), and binds that file as `load.codec_litert`:
+/// these are the source lines that map the role (`shared_model_inventory.dart`, `shared_model_binding.dart`).
+const FLUTTER_LITERT_ROLE: &str = "'codec_litert' => 'codec_litert',";
+
+/// The source line by which an install without the optional export still loads (`shared_model_inventory.dart`).
+const FLUTTER_OPTIONAL_FILE: &str = "if (file.optional) continue;";
+
 /// What ggtts-render printed when the step took the default offline on an empty cache: its notice names the file.
 fn litert_notice(stderr: &str) -> bool {
     stderr.contains(ggtts_models::QWEN3_TTS_CODEC_LITERT.file_name)
@@ -1038,8 +1047,56 @@ fn every_front_end_takes_or_refuses_the_default_codec_litert_export() {
         read("apps/flutter/lib/shared_model_binding.dart").contains(FLUTTER_RELEASE_CODEC),
         "the Flutter app no longer checks its codec's pin against the release before binding it"
     );
+    // The app's install: the catalog it installs from lists the export on an Android LiteRT build only, for the
+    // default release, by the one pin; and the app installs and binds that role.
+    let catalog_files = |android: bool| -> Vec<serde_json::Value> {
+        let catalog: serde_json::Value = serde_json::from_str(&ggtts_ffi::model_catalog_text(android)).unwrap();
+        let default = catalog["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["default"] == true)
+            .cloned()
+            .unwrap();
+        let files = default["files"].as_array().unwrap().clone();
+        let sum: u64 = files
+            .iter()
+            .filter(|f| f["optional"] != true)
+            .map(|f| f["size_bytes"].as_u64().unwrap())
+            .sum();
+        assert_eq!(
+            default["size_bytes"].as_u64(),
+            Some(sum),
+            "the default release's size is its required files'"
+        );
+        files
+    };
+    let litert = &ggtts_models::QWEN3_TTS_CODEC_LITERT;
+    let has_export = |files: &[serde_json::Value]| {
+        files.iter().any(|f| {
+            f["role"] == litert.role && f["sha256"] == litert.sha256 && f["url"] == litert.url && f["optional"] == true
+        })
+    };
+    assert!(
+        has_export(&catalog_files(true)),
+        "an Android LiteRT build's catalog does not list the codec's LiteRT export, so the app never installs it"
+    );
+    assert!(
+        !has_export(&catalog_files(false)),
+        "a desktop build's catalog lists the LiteRT export"
+    );
+    for file in ["shared_model_inventory.dart", "shared_model_binding.dart"] {
+        assert!(
+            read(&format!("apps/flutter/lib/{file}")).contains(FLUTTER_LITERT_ROLE),
+            "the Flutter app's {file} no longer takes the release's LiteRT export"
+        );
+    }
+    assert!(
+        read("apps/flutter/lib/shared_model_inventory.dart").contains(FLUTTER_OPTIONAL_FILE),
+        "an app install without the optional LiteRT export no longer loads"
+    );
     report(&format!(
-        "LiteRT default: {} front ends, {} probed, and the Flutter pin check",
+        "LiteRT default: {} front ends, {} probed, the Flutter pin check and its install of the export",
         LITERT_DEFAULT_CELLS.len(),
         probes.len()
     ));

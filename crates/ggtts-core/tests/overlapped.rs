@@ -48,6 +48,8 @@ struct Gen {
     rendezvous: bool,
     /// How many chunks [`ChunkGenerator::generate_batch`] takes; 1 does not batch.
     rows: usize,
+    /// Reports frame-level component times, each field 1 per call, as an engine with timers does.
+    components: bool,
 }
 
 struct Dec {
@@ -94,6 +96,7 @@ impl SplitFake {
                 delay,
                 rendezvous: false,
                 rows: 1,
+                components: false,
             },
             dec: Dec {
                 log,
@@ -140,6 +143,16 @@ impl ChunkGenerator for Gen {
     }
     fn batch_rows(&self) -> usize {
         self.rows
+    }
+    fn take_component_times(&mut self) -> Option<ggtts_core::components::ComponentTimings> {
+        self.components.then_some(ggtts_core::components::ComponentTimings {
+            talker_prefill_ns: Some(1),
+            talker_step_ns: Some(1),
+            talker_steps: Some(1),
+            code_predictor_ns: Some(1),
+            code_predictor_calls: Some(1),
+            code_predictor_prefill_ns: Some(1),
+        })
     }
     /// Exact, unlike the engine's: each row is the draw [`generate`](ChunkGenerator::generate) gives, so a batched
     /// render of this fake can be held to `sequential`'s samples. Three steps, each handing every live row a frame;
@@ -959,5 +972,48 @@ fn batched_refuses_what_it_cannot_run_before_any_draw() {
             Output::Whole,
         );
         refused(r, if with_stats { "layer statistics" } else { "hooks" }, &e);
+    }
+}
+
+/// The read names the batches `batched` drew, and its component times stay measured: a batched row after the first
+/// adds zeros, not unknowns (#814). `sequential` names none.
+#[test]
+fn batched_records_its_batches_and_every_component() {
+    let paragraphs = &stories()[2];
+    for scheduler in ["sequential", "batched"] {
+        let mut e = batching(4);
+        e.gen.components = true;
+        let mut opts = opts_for(scheduler, 0);
+        opts.measure_timings = true;
+        let read = run_untraced(&mut e, paragraphs, &opts).read.unwrap();
+        let want: Vec<Vec<usize>> = if scheduler == "batched" {
+            vec![vec![1, 2, 3, 4]]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(read.batches, want, "{scheduler}: batches");
+        // The record every report writes carries them, and only when batching ran.
+        let mut record = serde_json::json!({});
+        ggtts_core::options::record_ran(&mut record, &read.batches);
+        let reported = ggtts_core::options::reported(&record);
+        assert_eq!(
+            reported.get("batches").cloned(),
+            (!want.is_empty()).then(|| serde_json::json!(want)),
+            "{scheduler}"
+        );
+        let c = read.timings.and_then(|t| t.components).expect("components measured");
+        for (name, v) in [
+            ("talker_prefill_ns", c.talker_prefill_ns.map(|v| v as u64)),
+            ("talker_step_ns", c.talker_step_ns.map(|v| v as u64)),
+            ("talker_steps", c.talker_steps),
+            ("code_predictor_ns", c.code_predictor_ns.map(|v| v as u64)),
+            ("code_predictor_calls", c.code_predictor_calls),
+            (
+                "code_predictor_prefill_ns",
+                c.code_predictor_prefill_ns.map(|v| v as u64),
+            ),
+        ] {
+            assert!(v.is_some_and(|v| v > 0), "{scheduler}: {name} is {v:?}");
+        }
     }
 }

@@ -1164,7 +1164,7 @@ fn batch_draws(
             let share = if j == 0 {
                 components
             } else {
-                components.map(|_| Default::default())
+                components.map(|c| c.zeroed())
             };
             crate::components::ComponentTimings::accumulate(&mut t.components, share);
         }

@@ -177,7 +177,7 @@
       ]
     },
     "batches": {
-      "description": "The chunks each batched pass drew together, in the order drawn, when render.scheduler batched ran; absent or null otherwise.",
+      "description": "The chunks each batched pass drew together, in the order drawn, when render.scheduler batched ran (a reported field of the provenance record); absent or null otherwise.",
       "type": [
         "array",
         "null"

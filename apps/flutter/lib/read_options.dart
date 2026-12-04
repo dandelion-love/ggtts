@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 /// Playback is owned by the output sink, not the render binding. Validate the
 /// shared document value before removing it from documents sent to the engine.
@@ -58,15 +57,12 @@ Map<String, Object?> composeLoadDocument(
   String? cacheDir, {
   bool offline = true,
   String? speaker,
-  bool? isAndroid,
 }) {
   playbackPrebufferMs(saved);
   final doc = Map<String, Object?>.from(jsonDecode(jsonEncode(saved)) as Map);
   final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
   if (cacheDir != null) load.putIfAbsent('cache_dir', () => cacheDir);
-  if (isAndroid ?? Platform.isAndroid) {
-    load.putIfAbsent('threads', () => 4);
-  }
+  // Threads are the device profile's (load.profile, resolved in the library) unless the person set them.
   load['offline'] = offline;
   if (speaker != null && speaker.isNotEmpty) load['speaker'] = speaker;
   doc['load'] = load;

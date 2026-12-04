@@ -28,6 +28,8 @@
 //! * **A download that stops sending** fails after [`READ_IDLE`] without a byte, naming the file and how much arrived.
 //!   Progress is reported every [`PROGRESS_EVERY`].
 
+pub mod profiles;
+
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

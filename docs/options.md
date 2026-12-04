@@ -66,6 +66,31 @@ unsupported sink refuses the request; the model bindings, which deliver PCM to a
 also refuse it. A target above a device sink's queue capacity is refused. Buffering increases startup or rebuffer
 waiting and cannot guarantee continuous or audible playback.
 
+### Device profiles
+
+`load.profile` ([#830](https://github.com/dandelion-love/ggtts/issues/830)) names the speed-only settings that are
+fastest on a kind of device. The profiles are data in one place, `ggtts_models::profiles`; one step,
+`ggtts_load::profile`, picks one and applies it for every front end before anything is planned or loaded.
+
+| Profile | `auto` picks it on | Files | Unset `load.threads` | Unset `load.device` |
+|---|---|---|---|---|
+| `android-gpu` | an Android build with LiteRT | talker, codec, the codec's LiteRT export | 4 | cpu |
+| `android-cpu` | an Android build without LiteRT | talker, codec | 4 | cpu |
+| `desktop-cuda` | a CUDA build with `load.device` `cuda` | talker, codec | 4 | `cuda` |
+| `desktop-cpu` | anything else | talker, codec | the performance cores, at most 8 and at most the CPUs allowed | cpu |
+
+Unset is `auto`. An option given explicitly always wins: a profile fills only what is unset. `auto` never moves a
+load onto CUDA by itself, since CUDA's output is not the CPU's. A desktop reads its performance cores from the OS:
+on Windows each core's efficiency class (`GetSystemCpuSetInformation`), on Linux the `cpu_core` list of a hybrid
+Intel part (and on Arm each core's cpufreq maximum), on macOS `hw.perflevel0.physicalcpu`. A performance core is
+any core outside the slowest class, counted once whatever its threads. A part with one kind of core counts its
+physical cores (`num_cpus`). Either way the count is capped at 8. Every setting a profile has
+leaves the output byte-identical: the codes and samples do not depend on the thread count. On an i9-12900K (8
+performance and 8 efficiency cores) a line read at RTF 1.31 with 4 threads and 0.88 with 8, and 16 was no faster
+than 8 ([#602](https://github.com/dandelion-love/ggtts/issues/602)). `ggtts-render`'s timing report carries the
+profile, whether `auto` picked it, what it filled, and the facts it was picked from. Profiles are measured on
+Qwen3-TTS only: Kitten keeps its own defaults, and a profile named for it is refused.
+
 ## Phases
 
 A **load** option is fixed when the engine is opened; a **render** option is chosen per render. A render document

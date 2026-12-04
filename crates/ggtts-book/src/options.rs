@@ -23,6 +23,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.speaker",
     "load.device",
     "load.threads",
+    "load.profile",
     "load.offline",
     "load.cache_dir",
     "load.kitten_full_head",

@@ -22,7 +22,8 @@
 //! prompt as the reference runtime places it. A Qwen3-TTS custom_voice checkpoint of 1.7B or a voice_design
 //! checkpoint takes one; any other checkpoint, and any other engine, refuses it before rendering. An empty
 //! instruction is no instruction: the output is the same as without the flag.
-//! `--threads` (default 4) is the CPU threads asked for. Before each graph the count is capped at the CPUs this process
+//! `--threads` is the CPU threads asked for; unset, the device profile's (`--profile`, `auto` by default: 4 on
+//! Android and CUDA, a desktop CPU's performance cores up to 8). Before each graph the count is capped at the CPUs this process
 //! may use now, re-read at most every 100 ms, and the first time the cap lowers it ggtts says so once on stderr.
 //! On Windows the cap sees only the processor count, not affinity or job objects.
 //! `--steer FILE` adds vectors to the Qwen3-TTS talker's hidden state at the output of chosen layers
@@ -200,7 +201,7 @@ impl StreamTiming {
     }
 }
 const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac \
-[--engine auto|qwen3-tts|kitten-tts-2|fake] [--threads N (capped at the CPUs allowed)] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
+[--engine auto|qwen3-tts|kitten-tts-2|fake] [--threads N (capped at the CPUs allowed)] [--profile auto|android-gpu|android-cpu|desktop-cuda|desktop-cpu] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
 [--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
@@ -916,6 +917,9 @@ fn render_with_models(
         }
         a = checked.options;
     }
+    // The device profile (#830): `auto` picked from the platform, its settings filling only what is unset, in the one
+    // step every front end runs (`ggtts_load::profile`), before anything is planned or loaded.
+    let profile = ggtts_load::profile::apply_for(&name, &mut a.load)?;
     load_steering(&mut a, log)?;
     // Validate and plan before opening output files or loading model weights.
     let preplanned = if let Some((title, paragraphs)) = story_input {
@@ -1415,6 +1419,7 @@ fn render_with_models(
         let audio_seconds = (rate > 0).then(|| samples.len() as f64 / f64::from(rate));
         let report = with_reported(serde_json::json!({
             "models": model_files,
+            "profile": profile.as_ref().map(ggtts_load::profile::Resolution::to_json),
             "format": "ggtts-timing/2", "components": components, "scheduler": record["scheduler"].clone(), "engine": engine_info.family, "backend": engine_info.backend,
             "parity": engine_info.parity, "load_ms": load_ms as u64, "render_ms": render_ms as u64,
             "audio_seconds": audio_seconds, "frames_generated": frames_generated, "stages": stage,

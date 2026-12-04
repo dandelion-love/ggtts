@@ -4318,7 +4318,10 @@ class _ReadPageState extends State<ReadPage> {
                                 key: const Key('read_timing'),
                               ),
                             ),
-                          PlaybackTimeline(deliveries: _deliveryTimings),
+                          PlaybackTimeline(
+                            deliveries: _deliveryTimings,
+                            partial: _busy || _gate.stopRequested,
+                          ),
                         ],
                       ],
                       if (_error != null)

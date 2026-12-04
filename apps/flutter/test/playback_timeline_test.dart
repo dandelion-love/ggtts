@@ -137,13 +137,20 @@ void main() {
     );
     expect(
       find.text(
-        'Generated 28.2 s of audio in 28.7 s · 1.02× real time · after first audio 0.94×',
+        'RTF 1.02: generation time 28.7 s for 28.2 s of audio · after first audio RTF 0.94',
       ),
       findsOneWidget,
     );
     await tester.tap(find.byTooltip('About audio timings'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('The real-time factor is'), findsOneWidget);
+    expect(
+      find.textContaining('RTF is generation time over audio length'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('model loading is over before the first wait'),
+      findsOneWidget,
+    );
   });
 
   test('no audio, no factor, and one piece has no second figure', () {
@@ -151,14 +158,28 @@ void main() {
     expect(realTimeSummary(const [DeliveryTiming(500, 0)]), isNull);
     expect(
       realTimeSummary(const [DeliveryTiming(3000, 6000)]),
-      'Generated 6.0 s of audio in 3.0 s · 0.50× real time',
+      'RTF 0.50: generation time 3.0 s for 6.0 s of audio',
     );
     expect(
       realTimeSummary(const [
         DeliveryTiming(3000, 6000),
         DeliveryTiming(10, 0),
       ]),
-      'Generated 6.0 s of audio in 3.0 s · 0.50× real time',
+      'RTF 0.50: generation time 3.0 s for 6.0 s of audio',
+    );
+  });
+
+  test('a read still running or stopped, and one past the cap, says so', () {
+    const two = [DeliveryTiming(3000, 6000), DeliveryTiming(2000, 4000)];
+    expect(
+      realTimeSummary(two, partial: true),
+      'RTF 0.50: generation time 5.0 s for 10.0 s of audio · '
+      'after first audio RTF 0.50 · so far',
+    );
+    final many = List.filled(maxDeliveries, const DeliveryTiming(900, 1000));
+    expect(
+      realTimeSummary(many, partial: true),
+      endsWith(' · first $maxDeliveries pieces only'),
     );
   });
 }

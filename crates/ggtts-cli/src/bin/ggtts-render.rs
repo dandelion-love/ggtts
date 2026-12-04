@@ -204,7 +204,7 @@ const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--of
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
 [--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
-[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler sequential|overlapped] [--stream-unit chunk|frame] \
+[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
 [--instrument-device cpu|cuda|auto] [--on-instrument-error continue|abort] [--instrument-timeout S] [--report DIR] [--run ID] \
 [--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --version";
@@ -1399,7 +1399,7 @@ fn render_with_models(
             "parity": engine_info.parity, "load_ms": load_ms as u64, "render_ms": render_ms as u64,
             "audio_seconds": audio_seconds, "frames_generated": frames_generated, "stages": stage,
             "render_rtf": audio_seconds.filter(|s| *s > 0.0).map(|s| render_ms as f64 / 1000.0 / s),
-            "stream": stream, "trace_sink": trace, "artifact_write_ns": artifact_write_ns.map(|v| v as u64),
+            "stream": stream, "batches": (!read.batches.is_empty()).then_some(&read.batches), "trace_sink": trace, "artifact_write_ns": artifact_write_ns.map(|v| v as u64),
             "instrument_phase_ms": instrument_ms.map(|v| v as u64),
             "logging": {"level": log.level.name(), "format": log.format.name(), "records": log_records,
                         "sink_ns": log_sink_ns, "lock_wait_ns": log_lock_wait_ns},

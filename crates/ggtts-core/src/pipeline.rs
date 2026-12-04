@@ -8,7 +8,9 @@
 //! version, with a changed set of pipeline cases.
 
 use crate::audio::{judge_f32, trim_edges_f32, Judgement, Verdict};
-use crate::engine::{ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, Halves, Pcm, Stop};
+use crate::engine::{
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, Generated, Halves, Pcm, Stop,
+};
 use crate::hooks::Hooks;
 use crate::numeric::{log10, mean_f32, pow};
 use crate::profile::Profile;
@@ -164,6 +166,9 @@ pub struct Read {
     pub timings: Option<StageTimings>,
     /// What the stream's level step did, when the read was streamed ([`Output::Stream`]).
     pub stream: Option<StreamReport>,
+    /// The chunks each batched pass drew together, in the order drawn; empty unless `render.scheduler` `batched`
+    /// ran (#814). A chunk drawn alone (the first, a lone last one, a redraw) is in no batch.
+    pub batches: Vec<Vec<usize>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -931,6 +936,7 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
         opts,
         obs,
         stop_on_abort,
+        batches,
         ..
     } = work;
     let (profile, chunks, seeds, opts, stop_on_abort) = (&*profile, *chunks, *seeds, *opts, *stop_on_abort);
@@ -1004,7 +1010,17 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
                     let w = alone(&mut *generator, next, 0, ChunkDraws::new(opts), obs)?;
                     waiting.push_back(w);
                 } else {
+                    // Each row goes to the decoder as soon as it stops, while the batch's longer rows are drawn.
+                    let mut sent_early = vec![false; take];
                     let drawn = {
+                        let mut on_row_end = |r: usize, generated: &Generated| {
+                            if r < take
+                                && !sent_early[r]
+                                && jobs.send((((next + r) as u32, 0), generated.codes.clone())).is_ok()
+                            {
+                                sent_early[r] = true;
+                            }
+                        };
                         let mut failed: Option<RenderError> = None;
                         let mut on_step = |_: usize, _: &[u16]| {
                             if failed.is_some() || stalled.is_some() {
@@ -1035,6 +1051,7 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
                             opts,
                             cancel,
                             &mut on_step,
+                            &mut on_row_end,
                         );
                         if let Some(e) = failed {
                             return Err(e);
@@ -1044,10 +1061,22 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
                     if stop_on_abort && drawn.iter().any(|(d, _)| d.generated.stop == Stop::Abort) {
                         return Err(EngineError("aborted draw cannot provide complete stream evidence".into()).into());
                     }
-                    for (i, (mut draw, acc)) in (next..next + take).zip(drawn) {
-                        send(&mut draw)?;
-                        waiting.push_back(Waiting { index: i, draw, acc });
+                    for (r, (mut draw, acc)) in drawn.into_iter().enumerate() {
+                        if sent_early[r] {
+                            draw.generated.codes = Codes {
+                                codebooks: 0,
+                                frames: Vec::new(),
+                            };
+                        } else {
+                            send(&mut draw)?;
+                        }
+                        waiting.push_back(Waiting {
+                            index: next + r,
+                            draw,
+                            acc,
+                        });
                     }
+                    batches.push((next..next + take).collect());
                 }
                 next += take;
             }
@@ -1084,8 +1113,10 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
 }
 
 /// The first draws of the chunks `range`, drawn in one batched pass ([`ChunkGenerator::generate_batch`]) with
-/// `on_step` called after each of its steps. The pass's wall time is shared evenly between the chunks' `generate`
-/// stages and its component times go to the first chunk's, so the totals are the pass's.
+/// `on_step` called after each of its steps and `on_row_end` as each row stops. The pass's wall time is shared evenly
+/// between the chunks' `generate` stages and its component times go to the first chunk's, the others' zero, so the
+/// totals are the pass's.
+#[allow(clippy::too_many_arguments)]
 fn batch_draws(
     generator: &mut dyn ChunkGenerator,
     range: std::ops::Range<usize>,
@@ -1094,6 +1125,7 @@ fn batch_draws(
     opts: &RenderOptions,
     cancel: Option<&crate::cancel::CancelSignal>,
     on_step: &mut dyn FnMut(usize, &[u16]),
+    on_row_end: &mut dyn FnMut(usize, &Generated),
 ) -> Result<Vec<(GeneratedDraw, ChunkDraws)>, RenderError> {
     let reqs: Vec<ChunkRequest<'_>> = range
         .clone()
@@ -1108,7 +1140,7 @@ fn batch_draws(
         .collect();
     generator.take_component_times();
     let start = std::time::Instant::now();
-    let generated = match generator.generate_batch(&reqs, cancel, on_step)? {
+    let generated = match generator.generate_batch(&reqs, cancel, on_step, on_row_end)? {
         crate::cancel::CancelOutcome::Completed(g) => g,
         crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
         crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
@@ -1129,9 +1161,12 @@ fn batch_draws(
         let mut acc = ChunkDraws::new(opts);
         if let Some(t) = acc.timings.as_mut() {
             t.generate_ns += share;
-            if j == 0 {
-                crate::components::ComponentTimings::accumulate(&mut t.components, components);
-            }
+            let share = if j == 0 {
+                components
+            } else {
+                components.map(|_| Default::default())
+            };
+            crate::components::ComponentTimings::accumulate(&mut t.components, share);
         }
         out.push((
             GeneratedDraw {
@@ -1191,6 +1226,8 @@ pub struct Work<'w, 'o> {
     frame_out: Option<&'w mut FrameOut<'w>>,
     frame_next: &'w std::cell::Cell<usize>,
     frame_active: &'w std::cell::Cell<bool>,
+    /// The chunks each batched pass drew together, for [`Read::batches`].
+    batches: Vec<Vec<usize>>,
 }
 
 /// Where a frame-streamed draw's samples go as they are decoded, with their rate ([`RenderOptions::frame_streams`]).
@@ -2002,6 +2039,7 @@ pub fn render_plan_with(
         frame_out,
         frame_next: &frame_next,
         frame_active: &frame_active,
+        batches: Vec::new(),
     };
     // Join as each chunk is kept, in plan order, whatever order the scheduler draws in.
     let mut keep = |obs: &mut Observers<'_>, i: usize, kept: KeptChunk| -> Result<(), RenderError> {
@@ -2132,6 +2170,7 @@ pub fn render_plan_with(
         Ok(())
     };
     scheduler.run(&mut work, &mut keep)?;
+    let batches = std::mem::take(&mut work.batches);
     if opts.all_frame_streams() && (frame_active.get() || frame_next.get() != n) {
         return Err(RenderError::Engine(EngineError(
             "frame_all scheduler did not complete every chunk".into(),
@@ -2170,6 +2209,7 @@ pub fn render_plan_with(
         frames_generated: total_frames,
         timings,
         stream,
+        batches,
     })
 }
 

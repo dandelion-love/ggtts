@@ -148,14 +148,14 @@ statistics refuse it. Frame-level streaming (`render_streamed`) does not go thro
 `crates/ggtts-core/tests/overlapped.rs`).
 
 `Batched` (`render.scheduler` `batched`, #814, qwen3-tts only) draws the first chunk alone, then the following chunks
-in batches of the generator's `batch_rows` through one batched pass (#353), each draw sent to a decode worker as
-`Overlapped` sends it. Between the batch's steps and after it, the chunks whose decodes are back are judged and kept
+in batches of the generator's `batch_rows` through one batched pass (#353), each row sent to a decode worker as soon
+as it stops (`on_row_end`), while the batch's longer rows are still drawn. Between the batch's steps and after it, the chunks whose decodes are back are judged and kept
 in order on the calling thread; a rejected chunk is redrawn alone, ahead of the chunks behind it, and a lone last chunk
 is drawn alone. Every seed comes from the plan, but a batched row is summed in another order, so its identity class is
 distribution, not exact, and `auto` never runs it. C1 and C2 hold at batch granularity: a sink that refuses piece k
-stops the render at the next step of the batch in flight, and piece k reaches the sink before the batch after the one
+stops the render once the batch in flight has run to its end (a batch is not cut short), and piece k reaches the sink before the batch after the one
 in flight begins. C3 holds: the signal is polled at every step
-(`a_cancelled_batched_render_stops`). It refuses a trace (a batch emits no per-chunk events yet, #813), hooks,
+(`a_cancelled_batched_render_stops`). The record's `batches` lists the chunks each pass drew together. It refuses a trace (a batch emits no per-chunk events yet, #813), hooks,
 steering, layer statistics and `frame_all` before any draw
 (`batched_refuses_what_it_cannot_run_before_any_draw`). On a fake whose batch is exact it keeps what `Sequential`
 keeps, redraws included (`batched_keeps_what_sequential_keeps_on_an_exact_batch`).

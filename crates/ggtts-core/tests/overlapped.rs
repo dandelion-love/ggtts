@@ -142,12 +142,14 @@ impl ChunkGenerator for Gen {
         self.rows
     }
     /// Exact, unlike the engine's: each row is the draw [`generate`](ChunkGenerator::generate) gives, so a batched
-    /// render of this fake can be held to `sequential`'s samples. Three steps, each handing every row a frame.
+    /// render of this fake can be held to `sequential`'s samples. Three steps, each handing every live row a frame;
+    /// row `i` stops at step `i % 3`, ending there.
     fn generate_batch(
         &mut self,
         reqs: &[ChunkRequest<'_>],
         cancel: Option<&CancelSignal>,
         on_frame: &mut dyn FnMut(usize, &[u16]),
+        on_row_end: &mut dyn FnMut(usize, &Generated),
     ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
         let names: Vec<String> = reqs.iter().map(|r| format!("{}/{}", r.chunk, r.draw)).collect();
         self.log
@@ -162,7 +164,13 @@ impl ChunkGenerator for Gen {
             }
             std::thread::sleep(self.delay);
             for (i, g) in out.iter().enumerate() {
+                if i % 3 < step {
+                    continue;
+                }
                 on_frame(i, &g.codes.frames[step..step + 1]);
+                if i % 3 == step {
+                    on_row_end(i, g);
+                }
             }
         }
         Ok(CancelOutcome::Completed(out))

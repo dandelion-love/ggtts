@@ -1,6 +1,6 @@
 """options.py: every option through one argument, `options`, at load and per render; a refused option names its key.
 
-    python options.py                                   Qwen3-TTS with its default model (downloaded once, 2.33 GB)
+    python options.py                                   Qwen3-TTS with its default model (downloaded once, 1.59 GB)
     python options.py qwen3-tts talker.gguf codec.gguf  Qwen3-TTS with model files you already have
     python options.py fake                              the test engine: no files, a tone instead of speech
 """

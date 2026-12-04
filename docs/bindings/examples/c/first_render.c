@@ -1,6 +1,6 @@
 /* first_render.c: load an engine, render one line, write it to a WAV file.
  *
- *   ./first_render                                  Qwen3-TTS with its default model (downloaded once, 2.33 GB)
+ *   ./first_render                                  Qwen3-TTS with its default model (downloaded once, 1.59 GB)
  *   ./first_render qwen3-tts talker.gguf codec.gguf  Qwen3-TTS with model files you already have
  *   ./first_render kitten-tts-2 lm.gguf s3gen.gguf voice.json
  *   ./first_render fake                             the test engine: no files, a tone instead of speech

@@ -18,7 +18,9 @@ typedef ModelDestination = Future<ModelWriteTransaction> Function(
 );
 
 /// Download each missing, pinned file into the user's shared folder. Each
-/// published document is recorded before moving on to the next file.
+/// published document is recorded before moving on to the next file. With
+/// `wants`, a file it refuses is not fetched: the device profile's choice of
+/// optional files (#830).
 Future<SharedModelInventory> installSharedModel({
   required SharedModelInventoryStore store,
   required SharedModelInventory inventory,
@@ -28,9 +30,11 @@ Future<SharedModelInventory> installSharedModel({
   ModelSource source = httpsModelSource,
   ModelDestination destination = _androidDestination,
   void Function(PublishedModelFile file, int received, int total)? onProgress,
+  bool Function(PublishedModelFile file)? wants,
 }) async {
   if (cancellation.isCancelled) throw const ModelTransferCancelled();
   for (final file in inventory.missingFilesFor(tree, model)) {
+    if (wants != null && !wants(file)) continue;
     if (cancellation.isCancelled) throw const ModelTransferCancelled();
     final transaction = await destination(tree, file);
     final uri = await transferVerifiedModel(

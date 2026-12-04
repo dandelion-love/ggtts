@@ -4334,8 +4334,8 @@ const CONFIGURE: &[(&str, Cell)] = &[
     ("c-abi", Carried),
     ("python", Carried),
     ("kotlin", Carried),
-    // The app's "Optimize for this device" action, over the C ABI, lands with its download by profile (#830 AC4).
-    ("android", Gap(830)),
+    // The app's "Optimize for this device" action and its first install, over the C ABI (#830 AC4).
+    ("android", Carried),
     ("kitten", Refused(PARITY_TOOL)),
 ];
 
@@ -4421,10 +4421,9 @@ fn configure_probes() -> Vec<(&'static str, bool)> {
         out.push((id, configure_carried(&seen) && p["picked_by"] == "configured"));
         let _ = std::fs::remove_dir_all(&dir);
     }
-    // The C ABI: `ggtts_configure`, then `ggtts_load_opts`.
-    out.push((
-        "c-abi",
-        configure_resolved(
+    // The C ABI: `ggtts_configure`, then `ggtts_load_opts`. The Android app calls the same two through dart:ffi, so it
+    // is carried when this is and its binding looks `ggtts_configure` up.
+    let c_abi = configure_resolved(
             &|doc| {
                 use ggtts_ffi::{ggtts_configure, ggtts_string_free};
                 let doc = CString::new(doc).unwrap();
@@ -4442,7 +4441,11 @@ fn configure_probes() -> Vec<(&'static str, bool)> {
                 assert_eq!(code, 0, "c-abi load: {}", last_error());
                 let _freed = Freed(h);
             },
-        ),
+        );
+    out.push(("c-abi", c_abi));
+    out.push((
+        "android",
+        c_abi && read("apps/flutter/lib/ggtts.dart").contains("'ggtts_configure'"),
     ));
     // Python, through its core.
     out.push((

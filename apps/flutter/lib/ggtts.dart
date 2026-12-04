@@ -257,6 +257,8 @@ typedef _LastErrorC = Pointer<Utf8> Function();
 typedef _SchemaC = Pointer<Utf8> Function();
 typedef _CapabilitiesC = Int32 Function(Uint64, Pointer<Pointer<Utf8>>);
 typedef _CapabilitiesD = int Function(int, Pointer<Pointer<Utf8>>);
+typedef _ConfigureC = Int32 Function(Pointer<Utf8>, Pointer<Pointer<Utf8>>);
+typedef _ConfigureD = int Function(Pointer<Utf8>, Pointer<Pointer<Utf8>>);
 typedef _StringFreeC = Void Function(Pointer<Utf8>);
 typedef _StringFreeD = void Function(Pointer<Utf8>);
 
@@ -430,6 +432,34 @@ class Ggtts {
       throw const FormatException('Invalid model catalog.');
     }
     return Map<String, Object?>.from(value);
+  }
+
+  /// Sets this install up for the device (#830): ggtts_configure picks the
+  /// device profile (`auto`, or `load.profile`), fetches the files it lacks
+  /// unless `load.offline`, saves the choice in `load.cache_dir`, and returns
+  /// its report (`ggtts-profile/1`). Later loads without `load.profile` use it.
+  Map<String, Object?> configure(Map<String, Object?> options) {
+    if (_abiVersion() < 13) {
+      throw UnsupportedError('Device setup requires native ABI 13.');
+    }
+    final configure = _lib.lookupFunction<_ConfigureC, _ConfigureD>(
+      'ggtts_configure',
+    );
+    return using((arena) {
+      final doc = jsonEncode(options).toNativeUtf8(allocator: arena);
+      final out = arena<Pointer<Utf8>>();
+      _check(configure(doc, out));
+      try {
+        final value = jsonDecode(out.value.toDartString());
+        if (value is! Map<String, dynamic> ||
+            value['format'] != 'ggtts-profile/1') {
+          throw const FormatException('Invalid configure report.');
+        }
+        return Map<String, Object?>.from(value);
+      } finally {
+        _stringFree(out.value);
+      }
+    });
   }
 
   String _error() {

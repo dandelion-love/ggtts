@@ -211,10 +211,60 @@ pub fn resolve_steer_with(
         None => return Ok(()),
         Some(parsed) => parsed.map_err(refusal)?,
     };
-    let cache = cache().map_err(refusal)?;
-    let file = cache.fetch_url(&spec, o.load.offline, fetch, say).map_err(refusal)?;
-    o.render.steer = Some(file.path);
+    let file = prefetch_steer_spec(&spec, o.load.offline, cache, fetch, say)?;
+    o.render.steer = Some(file);
     Ok(())
+}
+
+/// Resolve and cache a steering URL independently of a model handle. This can
+/// be used before a render so a resident offline model need not be reloaded.
+/// Local paths are deliberately refused: this operation fetches URLs only.
+pub fn prefetch_steer(
+    text: &str,
+    cache_dir: Option<&std::path::Path>,
+    offline: bool,
+    say: &mut dyn FnMut(&str),
+) -> Result<PathBuf, ggtts_core::options::Refusal> {
+    prefetch_steer_with(
+        text,
+        offline,
+        &|| cache_root(cache_dir).map(Cache::new),
+        &ggtts_models::Http::default(),
+        say,
+    )
+}
+
+/// Dependency-injected variant of [`prefetch_steer`].
+pub fn prefetch_steer_with(
+    text: &str,
+    offline: bool,
+    cache: &dyn Fn() -> Result<Cache, String>,
+    fetch: &dyn Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Result<PathBuf, ggtts_core::options::Refusal> {
+    let refusal = |message: String| ggtts_core::options::Refusal {
+        key: "render.steer".into(),
+        message,
+    };
+    let spec = ggtts_models::UrlSpec::parse(text)
+        .ok_or_else(|| refusal("Steering prefetch requires a URL.".into()))?
+        .map_err(refusal)?;
+    prefetch_steer_spec(&spec, offline, cache, fetch, say)
+}
+
+fn prefetch_steer_spec(
+    spec: &ggtts_models::UrlSpec,
+    offline: bool,
+    cache: &dyn Fn() -> Result<Cache, String>,
+    fetch: &dyn Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Result<PathBuf, ggtts_core::options::Refusal> {
+    let refusal = |message: String| ggtts_core::options::Refusal {
+        key: "render.steer".into(),
+        message,
+    };
+    let cache = cache().map_err(refusal)?;
+    Ok(cache.fetch_url(spec, offline, fetch, say).map_err(refusal)?.path)
 }
 
 /// [`resolve`] with the request's cache (`cache_dir`, else the per-user cache) and HTTPS (notices to stderr), then [`load`].
@@ -252,9 +302,18 @@ pub struct Tuning {
     pub subtalker_draft_offsets: Option<std::path::PathBuf>,
     /// A tree of drafted codebooks per verify pass; none verifies a chain.
     pub subtalker_draft_tree: Option<std::path::PathBuf>,
+    /// CPU threads for the code predictor; unset is the load's threads.
+    pub subtalker_threads: Option<i32>,
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
+    /// The codec decoder's runtime ([`ggtts_core::options::CODEC_RUNTIMES`]); unset is ggml.
+    pub codec_runtime: Option<String>,
+    /// The codec decoder exported to LiteRT, for a LiteRT `codec_runtime`.
+    pub codec_litert: Option<std::path::PathBuf>,
+    /// Where LiteRT keeps the decoder's packed weights: `litert` under the cache root (`load.cache_dir`, else the
+    /// per-user cache); none when there is no cache root.
+    pub codec_litert_cache: Option<std::path::PathBuf>,
 }
 
 impl Tuning {
@@ -272,11 +331,15 @@ impl Tuning {
             subtalker_speculate: load.subtalker_speculate.as_deref().and_then(|k| k.parse().ok()),
             subtalker_draft_offsets: load.subtalker_draft_offsets.clone(),
             subtalker_draft_tree: load.subtalker_draft_tree.clone(),
+            subtalker_threads: load.subtalker_threads,
             max_frames: load.max_frames,
             language: load
                 .language
                 .as_deref()
                 .and_then(|l| ggtts_core::options::LANGUAGES.iter().copied().find(|k| *k == l)),
+            codec_runtime: load.codec_runtime.clone(),
+            codec_litert: load.codec_litert.clone(),
+            codec_litert_cache: cache_root(load.cache_dir.as_deref()).ok().map(|r| r.join("litert")),
         }
     }
 
@@ -304,12 +367,20 @@ impl Tuning {
         }
         voice.draft_offsets = self.subtalker_draft_offsets.clone();
         voice.draft_tree = self.subtalker_draft_tree.clone();
+        if let Some(n) = self.subtalker_threads {
+            voice.cp_threads = Some(n);
+        }
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
         }
         if let Some(l) = self.language {
             voice.language = l.to_string();
         }
+        if let Some(r) = &self.codec_runtime {
+            voice.codec_runtime.clone_from(r);
+        }
+        voice.codec_litert = self.codec_litert.clone();
+        voice.codec_litert_cache = self.codec_litert_cache.clone();
     }
 }
 
@@ -343,6 +414,34 @@ mod tuning_tests {
         let before = (v.speaker.clone(), format!("{:?}", v.device), v.trace.clone());
         Tuning::of(&o.load).apply(&mut v);
         assert_eq!((v.speaker.clone(), format!("{:?}", v.device), v.trace.clone()), before);
+    }
+
+    /// #782 AC1: with `load.subtalker_threads` unset, the code predictor keeps the engine's default threads.
+    #[test]
+    fn unset_subtalker_threads_keep_the_default() {
+        assert_eq!(voice(&[]).cp_threads, ggtts_qwen3_tts::engine::DEFAULT_CP_THREADS);
+        // The Android default (one thread), checked on any host: an unset setting must not write it back to none.
+        let o = Options::from_args(&[]).unwrap();
+        let mut v = Voice {
+            cp_threads: ggtts_qwen3_tts::engine::default_cp_threads(true),
+            ..Voice::default()
+        };
+        Tuning::of(&o.load).apply(&mut v);
+        assert_eq!(v.cp_threads, Some(1), "unset keeps Android's one-thread default");
+    }
+
+    /// #782 AC2: a given `load.subtalker_threads` replaces the default, on Android too.
+    #[test]
+    fn given_subtalker_threads_override_the_default() {
+        assert_eq!(voice(&["--subtalker-threads", "3"]).cp_threads, Some(3));
+        let args: Vec<String> = ["--subtalker-threads", "3"].iter().map(|s| s.to_string()).collect();
+        let o = Options::from_args(&args).unwrap();
+        let mut v = Voice {
+            cp_threads: ggtts_qwen3_tts::engine::default_cp_threads(true),
+            ..Voice::default()
+        };
+        Tuning::of(&o.load).apply(&mut v);
+        assert_eq!(v.cp_threads, Some(3));
     }
 
     /// #351 AC1: with none given, the voice is the engine's default, the one every render used before.

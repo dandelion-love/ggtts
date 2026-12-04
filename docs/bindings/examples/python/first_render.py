@@ -1,6 +1,6 @@
 """first_render.py: load an engine, render one line, write it to a FLAC file.
 
-    python first_render.py                                   Qwen3-TTS with its default model (downloaded once, 2.33 GB)
+    python first_render.py                                   Qwen3-TTS with its default model (downloaded once, 1.59 GB)
     python first_render.py qwen3-tts talker.gguf codec.gguf  Qwen3-TTS with model files you already have
     python first_render.py kitten-tts-2 lm.gguf s3gen.gguf voice.json
     python first_render.py fake                              the test engine: no files, a tone instead of speech

@@ -9,7 +9,7 @@ needs:
 ggtts-render --text "我哋聽日一齊去海邊睇日落。" --out x.flac
 ```
 
-The first such run downloads the two files below (2.33 GB in all) into a per-user cache, checks each against its
+The first such run downloads the two files below (1.59 GB in all) into a per-user cache, checks each against its
 pinned sha256, and renders; later runs download nothing. Before it starts, the run says what it will download, from
 where, how large, and where it will be stored, and it reports progress every 5 seconds. These lines print at every
 `--log-level`, so a download is never silent. The default speaker is `hk_voice_343`; the model's other speaker is
@@ -17,12 +17,15 @@ where, how large, and where it will be stored, and it reports progress every 5 s
 
 | Role | File | Size | sha256 | Licence |
 |---|---|---|---|---|
-| talker | `qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf` | 2,042,834,144 bytes | `4eb27e5a3434d15ca818814b8e4f0f1941716654afb8543866732b62f9227041` | Apache-2.0 |
+| talker | `qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf` | 1,298,869,472 bytes | `90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f` | Apache-2.0 |
 | codec | `qwen-tokenizer-12hz-q8_0.gguf` | 291,150,624 bytes | `7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824` | Apache-2.0 |
 
 Both come from [jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF)
-at its `v0.0.5` tag, fetched by the exact commit `e6a823291c0189031086865033d0f5e4ad02a8ac` so the files cannot
-change under a pinned hash. "Latest" means the newest release this build of ggtts knows about; a newer release
+fetched by the exact commit `3fc8293176c9208354759510817cfccc161dabbb` so the files cannot change under a pinned
+hash. The talker is the v0.0.5 release's 4-bit talker: the q8_0 talker with its transformer blocks' linear weights
+requantized to Q4_0 (`crates/ggtts-qwen3-tts/scripts/cp_requant.py`), heads, embeddings and norms as released. It
+generates about 1.45x faster on a desktop CPU than the q8_0 talker and was judged not worse in a blind listen. The
+q8_0 talker stays available as the named model `hk-cantonese-1.7b-q8`. "Latest" means the newest release this build of ggtts knows about; a newer release
 arrives with a new ggtts. The table is `ggtts_models::QWEN3_TTS` in `crates/ggtts-models`.
 
 **Licences of the files ggtts can fetch.** The repository's card gives the licence of the weights as "Apache-2.0,
@@ -45,7 +48,11 @@ ggtts-render --model hk-cantonese-1.7b --text "我哋聽日一齊去海邊睇日
 
 | Name | Engine | Files | Size | Licence | Default |
 |---|---|---|---|---|---|
-| `hk-cantonese-1.7b` | qwen3-tts | the talker and codec in the table above (v0.0.5, on Qwen3-TTS 12Hz 1.7B) | 2.33 GB | Apache-2.0 | yes |
+| `hk-cantonese-1.7b` | qwen3-tts | the talker and codec in the table above (v0.0.5, 4-bit talker, on Qwen3-TTS 12Hz 1.7B) | 1.59 GB | Apache-2.0 | yes |
+| `hk-cantonese-1.7b-q8` | qwen3-tts | the v0.0.5 8-bit talker (`qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf`, sha256 `4eb27e5a…9227041`, at commit `e6a82329…`) and the same codec | 2.33 GB | Apache-2.0 | no |
+| `hk-cantonese-0.6b` | qwen3-tts | the 0.6B v0.0.1 talker and the same codec | 1.26 GB | Apache-2.0 | no |
+
+The [0.6B model card](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-0.6B-GGUF) describes it as a pre-release with more reading errors than the 1.7B. Its talker is pinned at commit `bfa29a905295edf621ae914c2c8a77638bafa7b4`, 968,588,352 bytes, sha256 `e5644315b510765a7b9eb18bc92d8e45b3c9927a101a4f45f385b9aebcacbf7b`. The codec is bit-identical to the 1.7B's and is reused from the cache.
 
 `ggtts-render --models` prints this table from the build itself, with whether each model is already cached. A name
 picks its engine, so `--engine` is not needed. A name meant for a different `--engine` is refused, naming both

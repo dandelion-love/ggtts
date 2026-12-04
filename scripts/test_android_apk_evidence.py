@@ -20,6 +20,10 @@ NOTICES = [
     "META-INF/ggtts/LICENSE", "META-INF/ggtts/THIRD_PARTY.md", "META-INF/ggtts/BUILDINFO.json",
     "META-INF/ggtts/licenses/Apache-2.0.txt", "META-INF/ggtts/licenses/ggml-LICENSE.txt",
     "META-INF/ggtts/licenses/android-crates.txt", "META-INF/ggtts/licenses/libc++-LICENSE.txt",
+    # The build packs LiteRT's runtime with its notices (scripts/litert_runtime.sh), and check-apk requires them.
+    "META-INF/ggtts/licenses/LiteRT-LICENSE.txt", "META-INF/ggtts/licenses/LiteRT-THIRD_PARTY_NOTICE.txt",
+    # LiteRT opens its GPU accelerator from beside libLiteRt.so, and check-apk requires both.
+    "lib/arm64-v8a/libLiteRt.so", "lib/arm64-v8a/libLiteRtClGlAccelerator.so",
 ]
 
 @unittest.skipUnless(TOOL and TOOL.is_file(), "ANDROID_NDK_HOME with Linux NDK clang required")

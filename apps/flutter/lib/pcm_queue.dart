@@ -10,17 +10,21 @@ class PcmQueue {
     this._push, {
     void Function(Duration)? pause,
     this.maxRetries = 1000,
+    this.maxChunkSamples = 2048,
     this.onFirstHandoff,
   }) : _pause = pause ?? sleep;
   final int Function(Float32List) _push;
   final void Function(Duration) _pause;
   final int maxRetries;
+  final int maxChunkSamples;
   final void Function()? onFirstHandoff;
   bool _handedOff = false;
 
   void add(Float32List samples) {
-    for (var offset = 0; offset < samples.length; offset += 2048) {
-      final end = (offset + 2048).clamp(0, samples.length);
+    if (maxChunkSamples <= 0)
+      throw ArgumentError.value(maxChunkSamples, 'maxChunkSamples');
+    for (var offset = 0; offset < samples.length; offset += maxChunkSamples) {
+      final end = (offset + maxChunkSamples).clamp(0, samples.length);
       final chunk = Float32List.sublistView(samples, offset, end);
       var attempts = 0;
       while (true) {

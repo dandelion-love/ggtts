@@ -90,6 +90,8 @@ const INSTRUMENTS: &[&str] = &[
     "observe.report",
     "observe.run",
 ];
+const PLAYBACK_POLICY: &[&str] = &["output.adaptive_buffer_ms", "output.playback_prebuffer_ms"];
+const NO_PLAYBACK_POLICY: &str = "a playback sink owns buffering; this surface does not play audio";
 const STREAM_LEVEL: &[&str] = &["output.stream_raw", "output.stream_level_seconds"];
 const STREAM: &[&str] = &[
     "output.stream",
@@ -172,6 +174,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Carried),
             (&["output.out"], Carried),
             (STREAM, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
@@ -212,6 +215,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream", "output.stream_format"], Carried),
             (&["output.stream_raw"], Carried),
             (&["output.stream_level_seconds"], Refused(TEXT_HOLD)),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
@@ -244,6 +248,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Carried),
             (&["output.out"], Carried),
             (STREAM, Refused(BOOK_STREAM)),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Refused(BOOK_STREAM)),
             (BOOK, Carried),
@@ -280,6 +285,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
@@ -329,6 +335,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
@@ -377,6 +384,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
@@ -435,6 +443,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
@@ -472,6 +481,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Refused(PARITY_TOOL)),
             (&["output.out"], Refused(PARITY_TOOL)),
             (STREAM, Refused(PARITY_TOOL)),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Refused(PARITY_TOOL)),
             (STREAM_UNIT, Refused(PARITY_TOOL)),
             (BOOK, Refused(PARITY_TOOL)),
@@ -2830,6 +2840,50 @@ fn an_app_that_renders_without_its_document_fails() {
     );
 }
 
+// ── the Flutter app ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// The options the Flutter app carries on its own screens. The app is not a row of [`FRONT_ENDS`] (it has no cell for
+/// every option yet), so each option it does carry is listed here with the source line that sets it in the document
+/// the app hands to the C ABI unread (`composeLoadDocument`). Its Dart tests drive the screens; this holds the lines.
+const FLUTTER_CELLS: &[(&str, Cell, &str, &str)] = &[
+    // #766: the decoder runtime, offered from the loaded engine's capabilities.codec_runtimes.
+    (
+        "load.codec_runtime",
+        Carried,
+        "apps/flutter/lib/settings_page.dart",
+        "load['codec_runtime'] = _codecRuntime;",
+    ),
+    (
+        "load.codec_litert",
+        Carried,
+        "apps/flutter/lib/settings_page.dart",
+        "load['codec_litert'] = _codecLitert.text.trim();",
+    ),
+];
+
+/// The app offers the runtimes the engine states, never a list of its own: the line that reads them.
+const FLUTTER_CODEC_RUNTIMES: &str = "final listed = caps['codec_runtimes'];";
+
+/// #766 AC5: every option the Flutter app is said to carry is an option of the table, and the app's source still sets
+/// it; the decoder runtimes it offers are read from the engine's capabilities.
+#[test]
+fn the_flutter_app_carries_what_its_cells_say() {
+    let keys: BTreeSet<String> = TABLE.iter().map(Descriptor::key).collect();
+    for (key, cell, file, line) in FLUTTER_CELLS {
+        assert!(keys.contains(*key), "flutter: {key} is not an option of the table");
+        assert_eq!(*cell, Carried, "flutter: {key} is listed only when carried");
+        assert!(
+            read(file).contains(line),
+            "flutter: {key} is Carried but {file} no longer has {line:?}"
+        );
+    }
+    assert!(
+        read("apps/flutter/lib/main.dart").contains(FLUTTER_CODEC_RUNTIMES),
+        "the Flutter app no longer reads capabilities.codec_runtimes for its decoder runtime choice"
+    );
+    report(&format!("flutter: {} options carried", FLUTTER_CELLS.len()));
+}
+
 fn report(line: &str) {
     let _ = writeln!(std::io::stderr(), "conformance: {line}");
 }
@@ -3088,6 +3142,41 @@ fn the_published_table_and_schema_list_only_the_default_scheduler() {
     assert!(ggtts_core::variants::scheduler(PLANTED_SCHEDULER).is_some());
 }
 
+/// #759: the codec runtimes are one list. The table's choice, the committed schema's enum, the Qwen3-TTS capabilities,
+/// the options reference and the CLI's usage line all name the same values, `litert-gpu-fp16` among them, and the
+/// default stays unset (ggml).
+#[test]
+fn every_codec_runtime_is_in_the_table_schema_docs_and_capabilities() {
+    use ggtts_core::options::CODEC_RUNTIMES;
+    assert!(CODEC_RUNTIMES.contains(&"litert-gpu-fp16"));
+    let d = ggtts_core::options::descriptor("load.codec_runtime").unwrap();
+    assert_eq!(d.kind, Kind::Choice(CODEC_RUNTIMES));
+    assert_eq!(d.default, "null", "load.codec_runtime is unset (ggml) by default");
+    let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
+    assert_eq!(
+        committed["properties"]["load"]["properties"]["codec_runtime"]["enum"],
+        serde_json::json!(CODEC_RUNTIMES)
+    );
+    let caps = ggtts_core::capabilities::Capabilities::of("qwen3-tts").unwrap();
+    assert_eq!(caps.codec_runtimes, CODEC_RUNTIMES);
+    let docs = read("docs/options.md");
+    let row = docs
+        .lines()
+        .find(|l| l.starts_with("| `load.codec_runtime` |"))
+        .expect("docs/options.md has a load.codec_runtime row");
+    for runtime in CODEC_RUNTIMES {
+        assert!(
+            row.contains(&format!("`{runtime}`")),
+            "docs/options.md does not name {runtime}"
+        );
+    }
+    let usage = format!("[--codec-runtime {} ", CODEC_RUNTIMES.join("|"));
+    assert!(
+        read("crates/ggtts-cli/src/bin/ggtts-render.rs").contains(&usage),
+        "ggtts-render's usage does not list {usage:?}"
+    );
+}
+
 // ── plants: each check shown red ───────────────────────────────────────────────────────────────────────────────────
 
 /// AC2: an option the front ends do not list fails, naming it.
@@ -3231,7 +3320,7 @@ fn snapshot_diff(snapshot: &str, now: &[Entry]) -> Vec<String> {
             .map(|l| l.split(": ").nth(1).unwrap_or("").split(", ").collect::<Vec<_>>())
             .unwrap_or_default();
         for name in e.names.iter().filter(|n| !before.contains(&n.as_str())) {
-            if !known(TABLE, e.surface, name) {
+            if !known(TABLE, e.surface, name) && !surfaces::operation_parameter(e.surface, &e.item, name) {
                 out.push(format!(
                     "  {name}: no row of the options table spells it, so no front end's cell covers it"
                 ));

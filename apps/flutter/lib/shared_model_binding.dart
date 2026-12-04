@@ -1,0 +1,130 @@
+import 'dart:convert';
+
+import 'android_shared_model_storage.dart';
+import 'model_catalog.dart';
+
+/// Transfers ownership of a verified lease to the resident worker and returns
+/// an in-memory load document. The returned descriptor paths must never be
+/// persisted; the original document is left unchanged.
+Future<Map<String, Object?>> bindSharedModelLease({
+  required PublishedModel model,
+  required SharedModelLeaseHandle lease,
+  required Map<String, Object?> document,
+  required void Function(Future<void> Function()) adopt,
+}) async {
+  try {
+    final files = model.files;
+    if (files == null || files.isEmpty)
+      throw StateError('Model file pins are unavailable.');
+    final expected = <String, PublishedModelFile>{};
+    for (final file in files) {
+      final role = switch (file.role) {
+        'talker' => 'model',
+        'model' => 'model',
+        'codec' => 'codec',
+        _ => throw StateError('Unsupported published model file role.'),
+      };
+      if (expected.containsKey(role))
+        throw StateError('Ambiguous published model files.');
+      expected[role] = file;
+    }
+    if (!expected.containsKey('model'))
+      throw StateError('Published model has no model file.');
+    final allowed = {...expected.keys, if (model.requiresVoice) 'voice'};
+    if (!lease.paths.keys.toSet().containsAll(expected.keys) ||
+        lease.paths.keys.any((role) => !allowed.contains(role))) {
+      throw StateError('The shared model lease does not match this release.');
+    }
+    if (lease.pins.keys.toSet().length != lease.paths.length ||
+        !lease.pins.keys.toSet().containsAll(lease.paths.keys)) {
+      throw StateError('The shared model lease has incomplete pins.');
+    }
+    for (final entry in expected.entries) {
+      final pin = lease.pins[entry.key];
+      if (pin == null ||
+          pin.sizeBytes != entry.value.sizeBytes ||
+          pin.sha256 != entry.value.sha256) {
+        throw StateError('The shared model files do not match this release.');
+      }
+    }
+    final seen = <String>{};
+    for (final path in lease.paths.values) {
+      if (!RegExp(r'^/proc/self/fd/[0-9]+$').hasMatch(path) ||
+          !seen.add(path)) {
+        throw StateError('Invalid shared model descriptor.');
+      }
+    }
+    final copy = Map<String, Object?>.from(
+      jsonDecode(jsonEncode(document)) as Map,
+    );
+    final load = Map<String, Object?>.from((copy['load'] as Map?) ?? {});
+    final selected = load['model'];
+    if (selected != model.id &&
+        !(model.isDefault && (selected == null || selected == ''))) {
+      throw StateError('The selected model changed before loading.');
+    }
+    final engine = load['engine'];
+    if (engine != null && engine != 'auto' && engine != model.engine) {
+      throw StateError('The selected engine changed before loading.');
+    }
+    load['engine'] = model.engine;
+    for (final entry in lease.paths.entries) {
+      load[entry.key] = entry.value;
+    }
+    if (model.requiresVoice &&
+        (load['voice'] is! String || (load['voice'] as String).isEmpty)) {
+      throw StateError('This model requires a prepared reference voice.');
+    }
+    if (load['speaker'] == null &&
+        model.voices > 0 &&
+        model.defaultSpeaker == null) {
+      throw StateError('The published model default voice is unavailable.');
+    }
+    if (load['speaker'] == null && model.defaultSpeaker != null) {
+      load['speaker'] = model.defaultSpeaker;
+    }
+    copy['load'] = load;
+    // The adopter must either accept ownership synchronously or throw without
+    // retaining it. Nothing after adoption may fail before returning.
+    adopt(lease.release);
+    return copy;
+  } catch (error, stack) {
+    try {
+      await lease.release();
+    } catch (cleanup) {
+      Error.throwWithStackTrace(
+        SharedModelLeaseCleanupFailure(error, cleanup),
+        stack,
+      );
+    }
+    Error.throwWithStackTrace(error, stack);
+  }
+}
+
+class SharedModelLeaseCleanupFailure implements Exception {
+  const SharedModelLeaseCleanupFailure(this.cause, this.cleanup);
+  final Object cause, cleanup;
+  @override
+  String toString() =>
+      'Shared model binding failed: $cause; lease cleanup failed: $cleanup';
+}
+
+/// Apply a still-held lease to a fresh per-read load document. The reader may
+/// change the speaker between reads, but must continue using the same files.
+void applySharedModelForRead(
+  Map<String, Object?> document,
+  Map<String, Object?> bound, {
+  String? speaker,
+}) {
+  final shared = bound['load'];
+  final target = document['load'];
+  if (shared is! Map || target is! Map) {
+    throw StateError('Shared model load document is unavailable.');
+  }
+  for (final key in ['model', 'codec', 'voice', 'engine']) {
+    if (shared.containsKey(key)) target[key] = shared[key];
+  }
+  if (speaker == null && shared['speaker'] != null) {
+    target['speaker'] = shared['speaker'];
+  }
+}

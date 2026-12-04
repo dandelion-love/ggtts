@@ -14,6 +14,43 @@ ABI 6 adds one-shot cancellation tokens to the C API. Create a token, pass it to
 option. The Python and Kotlin bindings do not currently expose this cancellation API; their render calls
 cannot be stopped through these bindings.
 
+## Raw stream boundaries
+
+ABI 9 adds `ggtts_render_opts_boundaries_cancellable`: check `ggtts_abi_version()` or the optional symbol before use.
+
+ABI 10 adds a separately activated bounded software-output controller. It
+accepts caller-chosen sample rate, capacity, startup and rate-estimation bounds;
+creating a controller does not select or start a device. `ggtts_adaptive_available`
+reports the software controller, not whether a platform output supports it.
+A producer reports active generation time excluding model load, callbacks and
+backpressure; a consumer takes frames and acknowledges only verified cumulative
+downstream software progress. A sentence marker uses its committed absolute
+sample end. The caller fences the actual sink on Stop, joins all users before
+releasing their resources, and surfaces sink/monitor errors. Empty successful
+take is EOF; Stop is `GGTTS_ERR_STOPPED`. Metrics are software estimates, not
+audible playback. Finite buffering cannot ensure continuity when generation
+is slower than playback. The header documents ownership and blocking calls.
+
+It requires a cancellation token, a callback, and raw streaming; a levelled stream is refused before generation.
+It uses the same backend capability checks as the cancellable render; an engine without cancellation or the requested
+frame mode refuses it. Python and Kotlin do not yet expose the event stream.
+
+Each PCM event gives the actual planned chunk index, its borrowed UTF-8 text and the sample offset and count; the
+text is the planner's rendered text, not an offset into the original source. A separate completion event gives the
+exclusive sample end, including any gap, and independent flags for a profile-recognized sentence end, paragraph end
+and end of input. An unset sentence flag means the plan did not recognize one; it does not prove there was no natural
+break or that the chunk was forcibly cut. The exact-seed one-chunk path does not classify sentence punctuation.
+Qwen 1.7B's default planner may merge several sentences into one chunk; use the shared
+`render.split_at_sentence_end` option when sentence-end splitting is required. The planner can still split long
+sentences before their end, and the exact-seed path remains a single unclassified chunk. Book planning and resume
+semantics are unchanged. The stream reports no total or percentage. Callback pointers expire on return.
+
+First-chunk frame PCM can arrive before judgment and is marked provisional. All output and completion events are
+provisional until the render succeeds; neither completion nor a queued sample proves audible playback. A nonzero
+callback result or a signalled token stops the render cooperatively. An active callback is not preempted: a consumer
+that blocks in the callback must wake it on Stop, and the consumer must fence any result that arrives after its own
+operation ended. The API supplies boundaries; it does not itself buffer complete sentences or guarantee continuity.
+
 ## Get it
 
 **From a release.** Releases after v0.1.0-rc.10 carry the library and the header in every archive on the
@@ -51,7 +88,7 @@ ggtts-cli/bindgen,ggtts-ffi/ggml`.
   build command, by `scripts/check_pe_imports.py`): beyond Windows' own libraries, it needs `VCRUNTIME140.dll`,
   `VCRUNTIME140_1.dll`, `MSVCP140.dll` and `VCOMP140.dll` (OpenMP), all from that redistributable. MinGW is not
   tested.
-* **Disk and network**, for Qwen3-TTS's default model: 2.33 GB, downloaded once, only if you allow it (below).
+* **Disk and network**, for Qwen3-TTS's default model: 1.59 GB, downloaded once, only if you allow it (below).
 
 ## Build your program
 
@@ -73,13 +110,13 @@ rem or, with LLVM: clang -I %GGTTS%\include first_render.c %GGTTS%\lib\ggtts_ffi
 ## A first render
 
 This program loads Qwen3-TTS, renders one line and writes `first_render.wav`. Run it with no arguments. The first run
-downloads the default model (2.33 GB) into the cache and checks its sha256; later runs download nothing.
+downloads the default model (1.59 GB) into the cache and checks its sha256; later runs download nothing.
 
 <!-- example: examples/c/first_render.c -->
 ```c
 /* first_render.c: load an engine, render one line, write it to a WAV file.
  *
- *   ./first_render                                  Qwen3-TTS with its default model (downloaded once, 2.33 GB)
+ *   ./first_render                                  Qwen3-TTS with its default model (downloaded once, 1.59 GB)
  *   ./first_render qwen3-tts talker.gguf codec.gguf  Qwen3-TTS with model files you already have
  *   ./first_render kitten-tts-2 lm.gguf s3gen.gguf voice.json
  *   ./first_render fake                             the test engine: no files, a tone instead of speech
@@ -166,6 +203,8 @@ the calling thread is `ggtts_last_error()`.
 | `ggtts_load_with(engine, model, codec, voice, threads, &settings, &handle)` | Load an engine and write its handle. Use this one. |
 | `ggtts_load(engine, model, codec, voice, threads, &handle)` | Version 1: `ggtts_load_with` with no settings. It never uses the default model, so it needs paths. |
 | `ggtts_abi_version()` | The ABI version of the library actually loaded. |
+| `ggtts_model_catalog()` | ABI 10: static UTF-8 JSON describing verified named releases available to this build; do not free it. Newer catalogs also include a `files` array per release with the resolver's pinned role, filename, URL, size, SHA-256 and licence, plus `default_speaker` when applicable. Check for these fields: earlier ABI 10 libraries omit them. Clients must verify downloads before use. No model load or network access is needed. |
+| `ggtts_prefetch_steer(url, cache_dir, offline, &path)` | ABI 11: fetch or find a steering URL in the engine cache without loading a model. `cache_dir` may be NULL for the default cache; `offline` is 0 or 1. On success free `path` with `ggtts_string_free`. Network fetching is synchronous and not cancellable. |
 | `ggtts_render(handle, text, seed, &pcm, &len, &rate)` | Render the whole text. `pcm` gets `len` samples at `rate` Hz. |
 | `ggtts_render_stream(handle, text, seed, on_piece, user)` | Render, handing each piece to `on_piece` as soon as it is ready. |
 | `ggtts_pcm_free(pcm, len)` | Free a buffer `ggtts_render` returned. |
@@ -211,14 +250,14 @@ carries it.
 
 With engine `"qwen3-tts"` and `model` or `codec` NULL, the library uses the same default files as `ggtts-render`:
 the v0.0.5 talker and codec of
-[jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 2.33 GB in all,
+[jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 1.59 GB in all,
 each checked against a pinned sha256. A path you give is used as it is, and you may give one and not the other.
 Read the model's card before you use its voice; its licence is the model's, not this repository's.
 
 * **Downloading is off unless you turn it on.** With `allow_download = 0`, a default file missing from the cache is
   `GGTTS_ERR_ENGINE`, and the message names the file and its URL. With `allow_download = 1`, the missing files are
   downloaded over HTTPS inside the call. The call blocks until they are verified and reports no progress. Ask your
-  user before a 2.33 GB download.
+  user before a 1.59 GB download.
 * **The cache.** `$XDG_CACHE_HOME/ggtts` (else `~/.cache/ggtts`) on Linux, `~/Library/Caches/ggtts` on macOS, and
   `%LOCALAPPDATA%\ggtts\cache` on Windows. The environment variable `GGTTS_CACHE_DIR`, or the `cache_dir` setting,
   moves it. Each file is at `models/<sha256>/<file name>` under it. The README's
@@ -647,6 +686,12 @@ struct, a struct field or a code is added. A function never changes its signatur
 | 3 | `ggtts_settings.device`, `.cache_dir` and `.allow_download`: the device and the default model |
 | 4 | `ggtts_load_opts` and `ggtts_render_opts`: [options documents](#options-documents). `ggtts_settings` is frozen at version 3. |
 | 5 | `ggtts_options_schema`, `ggtts_capabilities` with `ggtts_string_free`, and `ggtts_last_error_key`: [what the library and an engine take](#what-the-library-and-an-engine-take) |
+| 6 | One-shot cancellation tokens and `ggtts_render_opts_cancellable` |
+| 7 | `ggtts_load_opts_with_progress` |
+| 8 | `ggtts_load_opts_cancellable` |
+| 9 | `ggtts_render_document_evidence_cancellable`: kept-chunk evidence with cooperative cancellation |
+
+The evidence callback's UTF-8 text and sample pointers are borrowed until the callback returns. Its `start` and `speech_end` are sample offsets in the generated stream, not a device playback position. A caller must copy anything it retains. Evidence is provisional until the render succeeds. Evidence streams refuse frame streaming because frames can arrive before a draw is kept.
 
 A program built against the version-3 header checks `ggtts_abi_version() >= 3` before passing the longer struct. A
 version-2 library refuses it with `GGTTS_ERR_ARG`, so the check gives a clearer message, not safety. A version-3
@@ -657,6 +702,5 @@ library loads a version-2 struct exactly as before.
 * Per-render speakers: the speaker is fixed when the engine loads. Load another engine to change it. (An instruction
   can change per render, in a render document.)
 * Write audio files. You get PCM; write it as you like (the example writes WAV).
-* Report download progress. `ggtts-render` and Python do.
 * The JNI entry points the Kotlin binding needs: the archive's library exports the C ABI only. See
   [Kotlin and Android](kotlin-android.md).

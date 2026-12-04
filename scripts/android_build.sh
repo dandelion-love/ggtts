@@ -43,9 +43,14 @@ say() { echo "android_build: $*" >&2; }
 target=aarch64-linux-android
 api=${ANDROID_API:-24}
 # The one feature string: the cargo build uses it, and BUILDINFO's features are read from it (see `features_json`).
-features=ggtts-cli/ggml,ggtts-ggml-sys/bindgen
-# The Android library: the C-ABI with its JNI entry points, over ggml.
-ffi_features=ggtts-ffi/ggml,ggtts-ffi/jni,ggtts-ggml-sys/bindgen
+features=ggtts-cli/ggml,ggtts-cli/litert,ggtts-ggml-sys/bindgen
+# The Android library: the C-ABI with its JNI entry points, over ggml. `litert` adds the codec decoder on LiteRT
+# (#583, #758, load.codec_runtime litert-cpu and litert-gpu); it opens libLiteRt.so at load with dlopen, so it links
+# nothing new, and LiteRT opens its GPU accelerator libLiteRtClGlAccelerator.so from beside it.
+ffi_features=ggtts-ffi/ggml,ggtts-ffi/jni,ggtts-ffi/litert,ggtts-ggml-sys/bindgen
+# LiteRT's runtime and GPU accelerator libraries, shipped beside libggtts_ffi.so when `litert` is built
+# (scripts/litert_runtime.sh pins them).
+litert_built() { case ",$ffi_features," in *,ggtts-ffi/litert,*) return 0 ;; *) return 1 ;; esac; }
 # Gradle for android/, pinned by version and by the sha256 Gradle publishes for that distribution.
 gradle_version=8.11.1
 gradle_sha256=f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
@@ -300,12 +305,15 @@ print(" ".join(i.filename for i in z.infolist() if not i.is_dir() and z.open(i).
     # An APK from a CPU-variant build (it packs any of ggml's shared libraries) must pack ggml, ggml-base and the
     # baseline, dot-product and int8-matrix variants: the library does not load without the first two, and a phone
     # falls back to slower code without the others.
-    local ggml_needed=""
+    local ggml_needed="" litert_needed=""
+    # A build with `litert` must pack LiteRT's runtime and its GPU accelerator, or load.codec_runtime litert-cpu or
+    # litert-gpu fails on the phone.
+    if litert_built; then litert_needed="lib/arm64-v8a/libLiteRt.so lib/arm64-v8a/libLiteRtClGlAccelerator.so"; fi
     if grep -q '^lib/arm64-v8a/libggml.*\.so$' <<<"$entries"; then
         ggml_needed="libggml.so libggml-base.so libggml-cpu-android_armv8.0_1.so libggml-cpu-android_armv8.2_1.so
                      libggml-cpu-android_armv8.6_1.so"
     fi
-    for f in lib/arm64-v8a/libggtts_ffi.so $notice_files $(for l in $ggml_needed; do echo "lib/arm64-v8a/$l"; done); do
+    for f in lib/arm64-v8a/libggtts_ffi.so $litert_needed $notice_files $(for l in $ggml_needed; do echo "lib/arm64-v8a/$l"; done); do
         grep -qx "$f" <<<"$entries" || missing="$missing $f"
     done
     if [ -n "$missing" ]; then
@@ -371,6 +379,10 @@ EOF
 notice_files="META-INF/ggtts/LICENSE META-INF/ggtts/THIRD_PARTY.md META-INF/ggtts/BUILDINFO.json
 META-INF/ggtts/licenses/Apache-2.0.txt META-INF/ggtts/licenses/ggml-LICENSE.txt
 META-INF/ggtts/licenses/android-crates.txt META-INF/ggtts/licenses/libc++-LICENSE.txt"
+if litert_built; then
+    notice_files="$notice_files META-INF/ggtts/licenses/LiteRT-LICENSE.txt
+META-INF/ggtts/licenses/LiteRT-THIRD_PARTY_NOTICE.txt"
+fi
 
 # Write DIR/META-INF/ggtts: ggtts's licence and THIRD_PARTY.md, the licences of ggml, of every Rust crate linked into
 # LIB (licenses/android-crates.txt, checked against Cargo.lock first) and of the NDK's libc++, and the build record.
@@ -383,6 +395,13 @@ notices() { # DIR LIB
     cp "$root/LICENSE" "$root/THIRD_PARTY.md" "$d/"
     cp "$root/licenses/Apache-2.0.txt" "$root/licenses/ggml-LICENSE.txt" "$root/licenses/android-crates.txt" \
         "$d/licenses/"
+    # libLiteRt.so's licence and the notices of what it bundles, as its AAR carries them.
+    if litert_built; then
+        local lr
+        lr=$(bash "$root/scripts/litert_runtime.sh" dir)
+        cp "$lr/LICENSE" "$d/licenses/LiteRT-LICENSE.txt"
+        cp "$lr/THIRD_PARTY_NOTICE.txt" "$d/licenses/LiteRT-THIRD_PARTY_NOTICE.txt"
+    fi
     # libc++_shared.so is LLVM's libc++, built by the NDK: its licence is the LLVM block of the NDK's own notice.
     llvm=$(awk '/^The LLVM Project is under the Apache License v2.0 with LLVM Exceptions:/ { on = 1 }
                 on && /^Software from third parties included in the LLVM Project/ { exit }
@@ -416,6 +435,7 @@ print(json.load(open(p)).get("pull_request", {}).get("head", {}).get("sha", "") 
   "min_sdk": $api,
   "ndk": "$(basename "$ANDROID_NDK_HOME")",
   "cargo_features": "$ffi_features",
+  "litert": "$(if litert_built; then bash "$root/scripts/litert_runtime.sh" version; fi)",
   "features": $(features_json "$(kernel_lib "$2" "$root/target")" "$ffi_features"),
   "cpu_variants": $(variants_json "$(ggml_dir "$root/target")"),
   "libraries": [$(cd "$root/target/android-jniLibs/arm64-v8a" && ls *.so | sed 's/.*/"&"/' | paste -sd, - | sed 's/,/, /g')],
@@ -460,6 +480,11 @@ app() { # OUT_DIR
     cp "$lib" "$jni/arm64-v8a/"
     ship_ggml "$tdir" "$jni/arm64-v8a" > /dev/null
     ship_libs "$lib" "$jni/arm64-v8a" > /dev/null
+    if litert_built; then
+        local lr
+        lr=$(bash "$root/scripts/litert_runtime.sh" dir)
+        cp "$lr/arm64-v8a/libLiteRt.so" "$lr/arm64-v8a/libLiteRtClGlAccelerator.so" "$jni/arm64-v8a/"
+    fi
     check_align "$jni"/arm64-v8a/*.so
     local meta="$tdir/android-meta"
     notices "$meta" "$lib"
@@ -500,6 +525,15 @@ app() { # OUT_DIR
     if check_aar "$p/no-lib.aar" 2>/dev/null; then say "planted: an AAR without libggtts_ffi.so passed"; return 1; fi
     plant_zip drop-jar "$out/ggtts.aar" "$p/no-notice.aar" META-INF/ggtts/licenses/android-crates.txt
     if check_aar "$p/no-notice.aar" 2>/dev/null; then say "planted: an AAR without its crate notices passed"; return 1; fi
+    if litert_built; then
+        plant_zip drop "$out/ggtts-demo-debug.apk" "$p/no-litert.apk" lib/arm64-v8a/libLiteRt.so
+        if check_apk "$p/no-litert.apk" 2>/dev/null; then say "planted: an APK without libLiteRt.so passed"; return 1; fi
+        plant_zip drop "$out/ggtts-demo-debug.apk" "$p/no-litert-gpu.apk" lib/arm64-v8a/libLiteRtClGlAccelerator.so
+        if check_apk "$p/no-litert-gpu.apk" 2>/dev/null; then
+            say "planted: an APK without libLiteRtClGlAccelerator.so passed"
+            return 1
+        fi
+    fi
     plant_zip add "$out/ggtts-demo-debug.apk" "$p/with-model.apk" assets/model.gguf
     if check_apk "$p/with-model.apk" 2>/dev/null; then say "planted: an APK carrying a .gguf passed"; return 1; fi
     plant_zip add "$out/ggtts-demo-debug.apk" "$p/with-renamed-model.apk" assets/voice.dat
@@ -542,6 +576,7 @@ app() { # OUT_DIR
     say "planted: an AAR without the library, an AAR without its notices, an APK with a .gguf, an APK with GGUF bytes" \
         "under another name, a manifest asking for INTERNET and a 4 KB-aligned library are all refused (a comment" \
         "naming INTERNET is not)"
+    if litert_built; then say "planted: an APK without libLiteRt.so, and one without libLiteRtClGlAccelerator.so, are refused"; fi
     say "built $out/ggtts.aar and $out/ggtts-demo-debug.apk"
 }
 

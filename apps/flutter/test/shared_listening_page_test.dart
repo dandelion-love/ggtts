@@ -144,15 +144,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Assigned'));
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.tap(find.text('A中😀𠀀，文'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Reopened the saved feedback page binding.'),
-      findsOneWidget,
-    );
+    await tester.tap(find.text('A中😀𠀀，文'));
+    final reopened = find.text('Reopened the saved feedback page binding.');
+    for (var i = 0; i < 250 && reopened.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(reopened, findsOneWidget);
     final result = jsonEncode({
       'format': 'ggtts-feedback-result/1',
       'id': id,

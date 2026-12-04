@@ -64,6 +64,11 @@ pub struct Pinned {
 pub struct Release {
     /// What `load.model` (`--model`) names it by. Never a file name: it has no path separator and no `.gguf`.
     pub name: &'static str,
+    /// Human-readable model name and brief guidance for a model picker.
+    pub title: &'static str,
+    pub description: &'static str,
+    /// Whether this release needs a caller-provided prepared reference voice.
+    pub requires_voice: bool,
     pub engine: &'static str,
     /// Where the files come from, for messages and the README.
     pub release: &'static str,
@@ -95,14 +100,52 @@ impl Release {
 /// An engine's default files are a release: the one [`defaults_for`] gives.
 pub type Defaults = Release;
 
-/// Qwen3-TTS, `hk-cantonese-1.7b`: the talker and the 12 Hz codec of `jmtl/hk-cantonese-cc0-qwen3-tts-GGUF` v0.0.5
-/// (commit `e6a823291c0189031086865033d0f5e4ad02a8ac`), on `Qwen3-TTS-12Hz-1.7B-Base`. Both files are Apache-2.0 by
-/// the repository's card. The default speaker is `hk_voice_343`, the voice the card's own example renders. It is the
-/// qwen3-tts engine's default.
+/// Qwen3-TTS, `hk-cantonese-1.7b`: the 4-bit talker and the 12 Hz codec of `jmtl/hk-cantonese-cc0-qwen3-tts-GGUF`
+/// v0.0.5 (commit `3fc8293176c9208354759510817cfccc161dabbb`), on `Qwen3-TTS-12Hz-1.7B-Base`. The talker is the
+/// release's q8_0 talker with its transformer blocks' linear weights requantized to Q4_0 and everything else as
+/// released (`crates/ggtts-qwen3-tts/scripts/cp_requant.py`, #602): 1.45x faster generation on a desktop CPU and
+/// judged not worse than q8_0 in a blind listen. Both files are Apache-2.0 by the repository's card. The default
+/// speaker is `hk_voice_343`, the voice the card's own example renders. It is the qwen3-tts engine's default; the
+/// 8-bit talker is [`QWEN3_TTS_Q8`].
 pub const QWEN3_TTS: Release = Release {
     name: "hk-cantonese-1.7b",
+    title: "Hong Kong Cantonese · Qwen3-TTS 1.7B",
+    description: "Recommended",
+    requires_voice: false,
     engine: "qwen3-tts",
-    release: "jmtl/hk-cantonese-cc0-qwen3-tts-GGUF v0.0.5",
+    release: "jmtl/hk-cantonese-cc0-qwen3-tts-GGUF v0.0.5 (4-bit talker)",
+    files: &[
+        Pinned {
+            role: "talker",
+            file_name: "qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf",
+            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/3fc8293176c9208354759510817cfccc161dabbb/qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf",
+            size: 1_298_869_472,
+            sha256: "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f",
+            licence: "Apache-2.0",
+        },
+        Pinned {
+            role: "codec",
+            file_name: "qwen-tokenizer-12hz-q8_0.gguf",
+            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/3fc8293176c9208354759510817cfccc161dabbb/qwen-tokenizer-12hz-q8_0.gguf",
+            size: 291_150_624,
+            sha256: "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
+            licence: "Apache-2.0",
+        },
+    ],
+    speakers: &["hk_voice_343", "hk_voice_777"],
+    default_speaker: Some("hk_voice_343"),
+};
+
+/// The same v0.0.5 release with its 8-bit (q8_0) talker, as `hk-cantonese-1.7b` pinned before the 4-bit talker
+/// became the default: 1.9 GB of talker weights instead of 1.2, for anyone who wants the release's own numerics.
+/// The codec is the same file.
+pub const QWEN3_TTS_Q8: Release = Release {
+    name: "hk-cantonese-1.7b-q8",
+    title: "Hong Kong Cantonese · Qwen3-TTS 1.7B (8-bit)",
+    description: "The 8-bit talker · larger, slower",
+    requires_voice: false,
+    engine: "qwen3-tts",
+    release: "jmtl/hk-cantonese-cc0-qwen3-tts-GGUF v0.0.5 (8-bit talker)",
     files: &[
         Pinned {
             role: "talker",
@@ -125,9 +168,70 @@ pub const QWEN3_TTS: Release = Release {
     default_speaker: Some("hk_voice_343"),
 };
 
+/// Smaller pre-release Cantonese model, v0.0.1. It has a single baked speaker and has not passed the 1.7B
+/// release's quality gate. The codec is bit-identical to the one used by the 1.7B release.
+pub const QWEN3_TTS_06: Release = Release {
+    name: "hk-cantonese-0.6b",
+    title: "Hong Kong Cantonese · Qwen3-TTS 0.6B",
+    description: "Smaller pre-release · more reading errors",
+    requires_voice: false,
+    engine: "qwen3-tts",
+    release: "jmtl/hk-cantonese-cc0-qwen3-tts-0.6B-GGUF v0.0.1 (pre-release)",
+    files: &[
+        Pinned {
+            role: "talker",
+            file_name: "qwen-talker-hk-cantonese-cc0-0.6B-v0.0.1-q8_0.gguf",
+            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-0.6B-GGUF/resolve/bfa29a905295edf621ae914c2c8a77638bafa7b4/qwen-talker-hk-cantonese-cc0-0.6B-v0.0.1-q8_0.gguf",
+            size: 968_588_352,
+            sha256: "e5644315b510765a7b9eb18bc92d8e45b3c9927a101a4f45f385b9aebcacbf7b",
+            licence: "Apache-2.0",
+        },
+        Pinned {
+            role: "codec",
+            file_name: "qwen-tokenizer-12hz-q8_0.gguf",
+            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-0.6B-GGUF/resolve/bfa29a905295edf621ae914c2c8a77638bafa7b4/qwen-tokenizer-12hz-q8_0.gguf",
+            size: 291_150_624,
+            sha256: "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
+            licence: "Apache-2.0",
+        },
+    ],
+    speakers: &["hk_voice_343"],
+    default_speaker: Some("hk_voice_343"),
+};
+
 /// Every named release this build can download, by [`Release::name`]. A new release is one more entry here, pinned
 /// like the others; it changes no engine's default unless [`ALL`] names it too.
-pub const RELEASES: &[&Release] = &[&QWEN3_TTS];
+/// Cantonese Kitten-TTS 2 QAT TQ1_0 release. It needs a prepared reference voice.
+pub const KITTEN_CANTONESE: Release = Release {
+    name: "hk-cantonese-kitten-tq1",
+    title: "Hong Kong Cantonese · Kitten-TTS 2",
+    description: "Ternary · requires a prepared reference voice",
+    requires_voice: true,
+    engine: "kitten-tts-2",
+    release: "jmtl/hk-cantonese-cc0-kitten-tts-2-qat-GGUF",
+    files: &[
+        Pinned {
+            role: "model",
+            file_name: "kitten-cantonese-qat-tq1_0.gguf",
+            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-kitten-tts-2-qat-GGUF/resolve/05ff6998a062181fd2b37d55558ed8003d64b8bf/kitten-cantonese-qat-tq1_0.gguf",
+            size: 1_260_087_264,
+            sha256: "11555aa314f8bd229da03292ad1db3743855a59b47ba7e3dfc002b1824641380",
+            licence: "Stellon Labs Community License",
+        },
+        Pinned {
+            role: "codec",
+            file_name: "kitten-s3gen.gguf",
+            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-kitten-tts-2-qat-GGUF/resolve/05ff6998a062181fd2b37d55558ed8003d64b8bf/kitten-s3gen.gguf",
+            size: 1_082_121_824,
+            sha256: "54ad2c36c0b322788a55f79dcd0207e3d9114bb6370b6e3f2800ac9b8e362321",
+            licence: "MIT",
+        },
+    ],
+    speakers: &[],
+    default_speaker: None,
+};
+
+pub const RELEASES: &[&Release] = &[&QWEN3_TTS, &QWEN3_TTS_Q8, &QWEN3_TTS_06, &KITTEN_CANTONESE];
 
 /// Every engine that has default files: the release a render of that engine uses when it names no model. An engine
 /// left out renders only from given paths or a named release.
@@ -1167,6 +1271,37 @@ mod tests {
     }
 
     #[test]
+    fn the_default_talker_is_the_4_bit_one_and_the_8_bit_one_stays_selectable_by_name() {
+        let talker = |r: &Release| *r.files.iter().find(|p| p.role == "talker").unwrap();
+        let codec = |r: &Release| *r.files.iter().find(|p| p.role == "codec").unwrap();
+        let default = defaults_for("qwen3-tts").unwrap();
+        let q4 = talker(default);
+        assert_eq!(q4.file_name, "qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf");
+        assert_eq!(
+            q4.sha256,
+            "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f"
+        );
+        assert_eq!(q4.size, 1_298_869_472);
+        assert!(
+            q4.url.contains("/resolve/3fc8293176c9208354759510817cfccc161dabbb/"),
+            "{}",
+            q4.url
+        );
+        assert!(q4.url.ends_with(q4.file_name), "{}", q4.url);
+        let q8 = named("hk-cantonese-1.7b-q8").expect("the 8-bit talker is a named release");
+        assert!(!is_default(q8));
+        assert_eq!(
+            talker(q8).sha256,
+            "4eb27e5a3434d15ca818814b8e4f0f1941716654afb8543866732b62f9227041"
+        );
+        assert!(talker(q8).url.ends_with(talker(q8).file_name), "{}", talker(q8).url);
+        // One codec for both: the same bytes, so a cached codec serves either.
+        assert_eq!(codec(default).sha256, codec(q8).sha256);
+        assert_eq!(q8.speakers, default.speakers);
+        assert_eq!(q8.default_speaker, default.default_speaker);
+    }
+
+    #[test]
     fn select_takes_a_name_a_path_or_nothing_and_refuses_the_rest_by_name() {
         let p = |s: &str| PathBuf::from(s);
         let name = |engine: &str, model: &str| select(engine, Some(&p(model))).map(|r| r.map(|r| r.name));
@@ -1174,6 +1309,9 @@ mod tests {
         for engine in ["auto", "qwen3-tts"] {
             let r = select(engine, Some(&p("hk-cantonese-1.7b"))).unwrap().unwrap();
             assert_eq!(r.name, "hk-cantonese-1.7b");
+            let compact = select(engine, Some(&p("hk-cantonese-0.6b"))).unwrap().unwrap();
+            assert_eq!(compact.name, "hk-cantonese-0.6b");
+            assert_eq!(compact.default_speaker, Some("hk_voice_343"));
         }
         let other = select("kitten-tts-2", Some(&p("hk-cantonese-1.7b"))).unwrap_err();
         assert!(
@@ -1212,13 +1350,23 @@ mod tests {
             [
                 "hk-cantonese-1.7b",
                 "qwen3-tts",
-                "2.33 GB (2333984768 bytes)",
+                "1.59 GB (1590020096 bytes)",
                 "Apache-2.0",
                 "not cached",
                 "default"
             ]
         );
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cantonese_releases_share_the_same_cached_codec() {
+        let cache = Cache::new(PathBuf::from("unused-cache"));
+        let large_codec = &QWEN3_TTS.files[1];
+        let small_codec = &QWEN3_TTS_06.files[1];
+        assert_eq!(large_codec.size, small_codec.size);
+        assert_eq!(large_codec.sha256, small_codec.sha256);
+        assert_eq!(cache.path_for(large_codec), cache.path_for(small_codec));
     }
 
     #[test]

@@ -19,6 +19,31 @@ void main() {
   });
 
   test(
+    'Android document selections persist without persisting descriptors',
+    () async {
+      final android = SettingsStore(
+        File('${directory.path}/manual.json'),
+        allowDocumentUris: true,
+      );
+      final document = <String, Object?>{
+        'load': {
+          'model': 'content://provider/document/model',
+          'codec': 'content://other/document/codec',
+        },
+      };
+      await android.save(document);
+      expect(await android.load(), document);
+      await expectLater(
+        android.save({
+          'load': {'model': 'content://user@provider/document/model'},
+        }),
+        throwsFormatException,
+      );
+      expect(await android.load(), document);
+    },
+  );
+
+  test(
     'round trip preserves the exact document supplied to the engine',
     () async {
       final document = <String, Object?>{

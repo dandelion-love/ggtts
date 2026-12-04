@@ -110,6 +110,9 @@ fn pinned(role: &'static str, file_name: &'static str, url: &'static str, conten
 fn defaults(files: Vec<Pinned>) -> &'static Defaults {
     Box::leak(Box::new(Defaults {
         name: "test-release",
+        title: "Test release",
+        description: "Test fixture",
+        requires_voice: false,
         engine: "test",
         release: "a test release",
         files: Box::leak(files.into_boxed_slice()),

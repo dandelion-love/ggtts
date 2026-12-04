@@ -1,0 +1,119 @@
+import 'package:material_ui/material_ui.dart';
+
+/// A searchable table of contents whose rows are built only as they appear.
+class ChapterPicker extends StatefulWidget {
+  const ChapterPicker({
+    super.key,
+    required this.titles,
+    required this.selected,
+  });
+  final List<String> titles;
+  final int selected;
+
+  @override
+  State<ChapterPicker> createState() => _ChapterPickerState();
+}
+
+class _ChapterPickerState extends State<ChapterPicker> {
+  String _query = '';
+  ScrollController? _scroll;
+
+  double get _rowHeight =>
+      72 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 3.0);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scroll ??= ScrollController(
+      initialScrollOffset:
+          widget.selected.clamp(0, widget.titles.length) * _rowHeight,
+    );
+  }
+
+  @override
+  void dispose() {
+    _scroll?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final terms = _query.trim().toLowerCase();
+    final matches = <int>[
+      for (var i = 0; i < widget.titles.length; i++)
+        if (terms.isEmpty ||
+            widget.titles[i].toLowerCase().contains(terms) ||
+            '${i + 1}'.contains(terms))
+          i,
+    ];
+    return AlertDialog(
+      title: const Text('Chapters'),
+      content: SizedBox(
+        width: 520,
+        height: (MediaQuery.sizeOf(context).height * .6).clamp(200.0, 520.0),
+        child: Column(
+          children: [
+            TextField(
+              key: const Key('chapter_search'),
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Find a chapter',
+              ),
+              onChanged: (value) {
+                setState(() => _query = value);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted ||
+                      _query != value ||
+                      _scroll?.hasClients != true) {
+                    return;
+                  }
+                  final offset = value.trim().isEmpty
+                      ? widget.selected.clamp(0, widget.titles.length) *
+                            _rowHeight
+                      : 0.0;
+                  _scroll!.jumpTo(
+                    offset.clamp(0.0, _scroll!.position.maxScrollExtent),
+                  );
+                });
+              },
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: matches.isEmpty
+                  ? const Center(child: Text('No matching chapters'))
+                  : ListView.builder(
+                      key: const Key('chapter_list'),
+                      controller: _scroll,
+                      itemExtent: _rowHeight,
+                      itemCount: matches.length,
+                      itemBuilder: (context, row) {
+                        final index = matches[row];
+                        return ListTile(
+                          key: ValueKey('chapter_option_$index'),
+                          leading: Text('${index + 1}'),
+                          title: Text(
+                            widget.titles[index],
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          selected: index == widget.selected,
+                          trailing: index == widget.selected
+                              ? const Icon(Icons.check)
+                              : null,
+                          onTap: () => Navigator.of(context).pop(index),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}

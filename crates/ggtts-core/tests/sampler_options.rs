@@ -20,6 +20,8 @@ fn sample(key: &str) -> &'static str {
         "load.language" => "en",
         "load.subtalker_draft_offsets" => "o.safetensors",
         "load.subtalker_draft_tree" => "t.json",
+        "load.codec_runtime" => "ggml",
+        "load.codec_litert" => "c.tflite",
         _ => "2",
     }
 }
@@ -59,6 +61,8 @@ fn each_setting_is_read_from_its_flag_and_from_a_document() {
             "load.subtalker_speculate" => "\"2\"",
             "load.subtalker_draft_offsets" => "\"o.safetensors\"",
             "load.subtalker_draft_tree" => "\"t.json\"",
+            "load.codec_runtime" => "\"ggml\"",
+            "load.codec_litert" => "\"c.tflite\"",
             _ => "2",
         };
         let doc = format!(r#"{{"load": {{"{}": {value}}}}}"#, row.name);
@@ -94,6 +98,9 @@ fn an_engine_without_them_refuses_each_by_its_key() {
         let mut given = vec![row.flags[0], sample(key)];
         if NEEDS_SPECULATION.contains(&key) {
             given.extend(["--subtalker-speculate", "2"]);
+        }
+        if key == "load.codec_litert" {
+            given.extend(["--codec-runtime", "litert-cpu"]);
         }
         check(&flags(&given), &qwen).unwrap_or_else(|e| panic!("{key}: {e}"));
     }
@@ -276,4 +283,74 @@ fn a_draft_tree_needs_speculation_and_is_recorded() {
         record(&o, &info)["sampling"],
         serde_json::json!({"subtalker_speculate": "2", "subtalker_draft_tree": "t.json"})
     );
+}
+
+/// #583, #758: the codec runtime. Each LiteRT runtime needs its file and the file needs one, and a build without
+/// LiteRT says so under the option's key.
+#[test]
+fn the_codec_runtime_is_refused_where_it_cannot_run() {
+    let qwen = Capabilities::of("qwen3-tts").unwrap();
+    let r = check(&flags(&["--codec-runtime", "litert-gpu"]), &qwen).unwrap_err();
+    assert_eq!(r.key, "load.codec_runtime");
+    assert!(
+        r.message.starts_with("litert-gpu needs load.codec_litert"),
+        "{}",
+        r.message
+    );
+    let gpu = flags(&["--codec-runtime", "litert-gpu", "--codec-litert", "c.tflite"]);
+    check(&gpu, &qwen).unwrap();
+    let r = check(&flags(&["--codec-runtime", "litert-cpu"]), &qwen).unwrap_err();
+    assert_eq!(r.key, "load.codec_runtime");
+    assert!(r.message.contains("load.codec_litert"), "{}", r.message);
+    let r = check(&flags(&["--codec-litert", "c.tflite"]), &qwen).unwrap_err();
+    assert_eq!(r.key, "load.codec_litert");
+    let both = flags(&["--codec-runtime", "litert-cpu", "--codec-litert", "c.tflite"]);
+    check(&both, &qwen).unwrap();
+    check(&flags(&["--codec-runtime", "ggml"]), &qwen).unwrap();
+    // A build without LiteRT lists ggml only, and refuses both LiteRT runtimes by their key.
+    let unbuilt = qwen.clone().compiled_codec_runtimes(false);
+    assert_eq!(unbuilt.codec_runtimes, vec!["ggml"]);
+    let r = check(&both, &unbuilt).unwrap_err();
+    assert_eq!(r.key, "load.codec_runtime");
+    assert_eq!(check(&gpu, &unbuilt).unwrap_err().key, "load.codec_runtime");
+    assert_eq!(
+        qwen.compiled_codec_runtimes(true).codec_runtimes,
+        vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"]
+    );
+}
+
+/// #759: the GPU decode at fp16 is its own value, `litert-gpu-fp16`. It parses from the flag and from a document,
+/// needs its file like every LiteRT runtime, and is refused under its key where LiteRT is not built and on an engine
+/// without LiteRT. It is never the default: unset is ggml, and `litert-gpu` names itself, not fp16.
+#[test]
+fn the_fp16_gpu_decode_is_its_own_opt_in_value() {
+    let qwen = Capabilities::of("qwen3-tts").unwrap();
+    let fp16 = flags(&["--codec-runtime", "litert-gpu-fp16", "--codec-litert", "c.tflite"]);
+    assert_eq!(fp16.load.codec_runtime.as_deref(), Some("litert-gpu-fp16"));
+    check(&fp16, &qwen).unwrap();
+    let doc = Options::from_json(
+        r#"{"version": 1, "load": {"codec_runtime": "litert-gpu-fp16", "codec_litert": "c.tflite"}}"#,
+    )
+    .unwrap_or_else(|e| panic!("{}", e.message));
+    assert_eq!(doc.load.codec_runtime.as_deref(), Some("litert-gpu-fp16"));
+    check(&doc, &qwen).unwrap();
+    let r = check(&flags(&["--codec-runtime", "litert-gpu-fp16"]), &qwen).unwrap_err();
+    assert_eq!(r.key, "load.codec_runtime");
+    assert!(
+        r.message.starts_with("litert-gpu-fp16 needs load.codec_litert"),
+        "{}",
+        r.message
+    );
+    // Where it cannot run: a build without LiteRT (every platform but the LiteRT builds), and an engine with none.
+    let unbuilt = qwen.clone().compiled_codec_runtimes(false);
+    assert_eq!(check(&fp16, &unbuilt).unwrap_err().key, "load.codec_runtime");
+    for engine in ["kitten-tts-2", "fake"] {
+        let caps = Capabilities::of(engine).unwrap();
+        assert_eq!(check(&fp16, &caps).unwrap_err().key, "load.codec_runtime", "{engine}");
+    }
+    // Never the default, and no other value is it.
+    assert_eq!(Options::default().load.codec_runtime, None);
+    let gpu = flags(&["--codec-runtime", "litert-gpu", "--codec-litert", "c.tflite"]);
+    assert_eq!(gpu.load.codec_runtime.as_deref(), Some("litert-gpu"));
+    assert_eq!(descriptor("load.codec_runtime").unwrap().default, "null");
 }

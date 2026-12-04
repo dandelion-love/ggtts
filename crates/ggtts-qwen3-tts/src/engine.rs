@@ -51,6 +51,34 @@ pub struct Voice {
     /// A tree of drafted codebooks per verify pass (#724, `load.subtalker_draft_tree`), read when `speculate` is above
     /// 1 and refused at load when malformed.
     pub draft_tree: Option<PathBuf>,
+    /// CPU threads for the default code predictor (#585, `load.subtalker_threads`); none runs it on the load's
+    /// threads, as the talker step and the decoder always do. Defaults to [`DEFAULT_CP_THREADS`].
+    pub cp_threads: Option<i32>,
+    /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu`, `litert-gpu`
+    /// and `litert-gpu-fp16` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds
+    /// with the `litert` feature.
+    pub codec_runtime: String,
+    /// The codec decoder exported to LiteRT (`load.codec_litert`), for a LiteRT `codec_runtime`.
+    pub codec_litert: Option<PathBuf>,
+    /// Where LiteRT keeps the decoder's packed weights between loads (`<cache root>/litert`, from `load.cache_dir`);
+    /// none packs them in memory on every load, at about 0.9 GB more peak memory on a phone (#583).
+    pub codec_litert_cache: Option<PathBuf>,
+}
+
+/// The code predictor's threads when `load.subtalker_threads` is not given (#585). On Android, 1: the predictor's
+/// step is about 190 small nodes, and a barrier per node across a phone's cores of different speeds costs more than
+/// the work. A 1.7B q8_0 render took 2.19 s per second of audio against 2.40 on a Galaxy Tab S9, and the predictor's
+/// frame 57 ms against 67 on a Galaxy Z Fold5, with byte-identical audio. Elsewhere, the load's threads: on a desktop
+/// x86 CPU (i9-12900K) one thread made the predictor 3x slower (127 ms a frame against 41.5).
+pub const DEFAULT_CP_THREADS: Option<i32> = default_cp_threads(cfg!(target_os = "android"));
+
+/// [`DEFAULT_CP_THREADS`] for a target, Android or not, so a host test can check both branches (#782).
+pub const fn default_cp_threads(android: bool) -> Option<i32> {
+    if android {
+        Some(1)
+    } else {
+        None
+    }
 }
 
 impl Default for Voice {
@@ -65,6 +93,10 @@ impl Default for Voice {
             speculate: 1,
             draft_offsets: None,
             draft_tree: None,
+            cp_threads: DEFAULT_CP_THREADS,
+            codec_runtime: "ggml".into(),
+            codec_litert: None,
+            codec_litert_cache: None,
         }
     }
 }
@@ -141,6 +173,7 @@ impl Qwen3Tts {
     ) -> Result<Self, EngineError> {
         // Speculative codebooks (#628): the same distribution in fewer code-predictor passes.
         let mut talker = talker;
+        talker.set_cp_threads(voice.cp_threads);
         if voice.speculate > 1 {
             let offsets = match &voice.draft_offsets {
                 Some(p) => Some(std::rc::Rc::new(talker.load_draft_offsets(p)?)),
@@ -181,18 +214,26 @@ impl Qwen3Tts {
             profile: crate::profile_for(talker.model_size()),
             info: EngineInfo {
                 family: "qwen3-tts".into(),
-                backend: if voice.device.is_cuda() {
-                    "ggml-cuda"
-                } else {
-                    "ggml-cpu"
+                backend: match (voice.device.is_cuda(), voice.codec_runtime.as_str()) {
+                    (true, _) => "ggml-cuda",
+                    (false, "litert-cpu") => "ggml-cpu+litert-cpu",
+                    (false, "litert-gpu") => "ggml-cpu+litert-gpu",
+                    (false, "litert-gpu-fp16") => "ggml-cpu+litert-gpu-fp16",
+                    (false, _) => "ggml-cpu",
                 }
                 .into(),
                 // Exact parity is measured on CPU only (the golden fixtures). CUDA stays `unmeasured` until fixtures
-                // recorded with the reference on CUDA pass both identity checks.
-                parity: if voice.device.is_cuda() { "unmeasured" } else { "exact" }.into(),
+                // recorded with the reference on CUDA pass both identity checks. LiteRT's decoder is a different
+                // numeric path (fp16 weights; within 0.0024 RMS of ggml's on the fixtures), so it is never exact.
+                parity: if voice.device.is_cuda() || voice.codec_runtime != "ggml" {
+                    "unmeasured"
+                } else {
+                    "exact"
+                }
+                .into(),
             },
             codec: QwenDecoder {
-                decoder: Box::new(Decoder::load_on(codec, threads, voice.device)?),
+                decoder: codec_decoder(codec, threads, &voice)?,
             },
             generator: QwenGenerator {
                 talker,
@@ -204,12 +245,67 @@ impl Qwen3Tts {
     }
 }
 
+/// The codec decoder `voice.codec_runtime` names (#583, #758, #759): ggml's, or LiteRT's on the CPU or the GPU (fp32,
+/// or fp16 only for `litert-gpu-fp16`) over `voice.codec_litert` with the codec GGUF's configuration. A runtime this build lacks is an error naming the
+/// option, never a fallback.
+fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    match voice.codec_runtime.as_str() {
+        "ggml" => Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?)),
+        runtime @ ("litert-cpu" | "litert-gpu" | "litert-gpu-fp16") => {
+            if voice.device.is_cuda() {
+                return Err(EngineError(format!(
+                    "load.codec_runtime {runtime}: the talker runs on cuda; LiteRT's decoder is for --device cpu"
+                )));
+            }
+            let Some(tflite) = &voice.codec_litert else {
+                return Err(EngineError(format!(
+                    "load.codec_runtime {runtime} needs load.codec_litert, the codec decoder exported to LiteRT"
+                )));
+            };
+            litert_decoder(runtime, codec, tflite, threads, voice.codec_litert_cache.as_deref())
+        }
+        other => Err(EngineError(format!(
+            "load.codec_runtime {other}: not a codec runtime this engine runs (ggml, litert-cpu, litert-gpu, litert-gpu-fp16)"
+        ))),
+    }
+}
+
+#[cfg(all(feature = "litert", unix))]
+fn litert_decoder(
+    runtime: &str,
+    codec: &Path,
+    tflite: &Path,
+    threads: i32,
+    cache: Option<&Path>,
+) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    let accel = crate::litert::Accel::of_runtime(runtime)
+        .ok_or_else(|| EngineError(format!("load.codec_runtime {runtime}: not a LiteRT runtime")))?;
+    let config = crate::codec::Config::of_file(codec)?;
+    Ok(Box::new(crate::litert::LiteRtDecoder::load(
+        tflite, config, accel, threads, cache,
+    )?))
+}
+
+#[cfg(not(all(feature = "litert", unix)))]
+fn litert_decoder(
+    runtime: &str,
+    _: &Path,
+    _: &Path,
+    _: i32,
+    _: Option<&Path>,
+) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    Err(EngineError(format!(
+        "load.codec_runtime {runtime}: this build of ggtts has no LiteRT (built without the litert feature)"
+    )))
+}
+
 /// What a Qwen3-TTS engine on `talker` supports: everything the family does, except a style instruction on a
 /// checkpoint that takes none, which then says why (its type and hidden size).
 fn capabilities_of(talker: &Talker) -> Capabilities {
     let mut c = Capabilities::of("qwen3-tts")
         .expect("qwen3-tts is an engine")
-        .compiled_devices(cfg!(feature = "cuda"));
+        .compiled_devices(cfg!(feature = "cuda"))
+        .compiled_codec_runtimes(cfg!(all(feature = "litert", unix)));
     if !talker.supports_instruction() {
         c.instruction = false;
         c.no_instruction_why = talker.check_instruction(Some("an instruction")).err().map(|e| e.0);
@@ -679,6 +775,30 @@ impl FrameStream for CarriedFrames<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #782: Android runs the code predictor on one thread when `load.subtalker_threads` is unset; other targets run it
+    /// on the load's threads (none).
+    #[test]
+    fn the_code_predictor_defaults_to_one_thread_on_android_only() {
+        assert_eq!(default_cp_threads(true), Some(1));
+        assert_eq!(default_cp_threads(false), None);
+        assert_eq!(DEFAULT_CP_THREADS, default_cp_threads(cfg!(target_os = "android")));
+        assert_eq!(Voice::default().cp_threads, DEFAULT_CP_THREADS);
+    }
+
+    /// #782: the build for Android carries the one-thread default (runs in the Android test build only).
+    #[cfg(target_os = "android")]
+    #[test]
+    fn an_android_build_defaults_the_code_predictor_to_one_thread() {
+        assert_eq!(DEFAULT_CP_THREADS, Some(1));
+    }
+
+    /// #782: every other build leaves the code predictor on the load's threads.
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_non_android_build_leaves_the_code_predictor_on_the_load_threads() {
+        assert_eq!(DEFAULT_CP_THREADS, None);
+    }
 
     /// #351 AC4: a greedy sub-talker is refused at load too, with the reason.
     #[test]

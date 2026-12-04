@@ -118,4 +118,47 @@ void main() {
     expect(tester.takeException(), isNull);
     semantics.dispose();
   });
+
+  testWidgets('the panel opens with the read\'s real-time factor', (
+    tester,
+  ) async {
+    // A story: 8.7 s to the first piece (model load), then pieces generated
+    // a little faster than they play.
+    const data = [
+      DeliveryTiming(8700, 7000),
+      DeliveryTiming(6500, 7100),
+      DeliveryTiming(6900, 7200),
+      DeliveryTiming(6600, 6900),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: PlaybackTimeline(deliveries: data)),
+      ),
+    );
+    expect(
+      find.text(
+        'Generated 28.2 s of audio in 28.7 s · 1.02× real time · after first audio 0.94×',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('About audio timings'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('The real-time factor is'), findsOneWidget);
+  });
+
+  test('no audio, no factor, and one piece has no second figure', () {
+    expect(realTimeSummary(const []), isNull);
+    expect(realTimeSummary(const [DeliveryTiming(500, 0)]), isNull);
+    expect(
+      realTimeSummary(const [DeliveryTiming(3000, 6000)]),
+      'Generated 6.0 s of audio in 3.0 s · 0.50× real time',
+    );
+    expect(
+      realTimeSummary(const [
+        DeliveryTiming(3000, 6000),
+        DeliveryTiming(10, 0),
+      ]),
+      'Generated 6.0 s of audio in 3.0 s · 0.50× real time',
+    );
+  });
 }

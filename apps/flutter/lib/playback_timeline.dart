@@ -19,6 +19,28 @@ class DeliveryTiming {
   final List<int>? spectrum;
 }
 
+/// The read's real-time factor (#850): the sum of the waits over the sum of
+/// the audio, then the same without the first piece, whose wait carries the
+/// model load and the first chunk. Below 1x the read keeps ahead of playback.
+/// Null until there is audio to divide by.
+String? realTimeSummary(List<DeliveryTiming> deliveries) {
+  String rtf(int wait, int audio) => '${(wait / audio).toStringAsFixed(2)}×';
+  String secs(int ms) => '${(ms / 1000).toStringAsFixed(1)} s';
+  var wait = 0, audio = 0;
+  for (final d in deliveries) {
+    wait += d.waitMs;
+    audio += d.audioMs;
+  }
+  if (audio <= 0) return null;
+  final line =
+      'Generated ${secs(audio)} of audio in ${secs(wait)} · '
+      '${rtf(wait, audio)} real time';
+  final rest = audio - deliveries.first.audioMs;
+  if (deliveries.length < 2 || rest <= 0) return line;
+  return '$line · after first audio '
+      '${rtf(wait - deliveries.first.waitMs, rest)}';
+}
+
 /// Callback gaps and software output durations, not playback position.
 class PlaybackTimeline extends StatelessWidget {
   const PlaybackTimeline({super.key, required this.deliveries});
@@ -42,6 +64,7 @@ class PlaybackTimeline extends StatelessWidget {
       return fraction.isEmpty ? '${whole}s' : '$whole.${fraction}s';
     }
 
+    final summary = realTimeSummary(deliveries);
     return Column(
       key: const Key('playback_timeline'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -61,7 +84,7 @@ class PlaybackTimeline extends StatelessWidget {
                   builder: (context) => AlertDialog(
                     title: const Text('About audio timings'),
                     content: const Text(
-                      'Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Orange shows wait; blue shows audio accepted into software output. Bars compare durations, not playback order. The grid shows sparse fixed-frequency samples of delivered audio on a fixed -80 to 0 dB full-scale color range, not pitch or continuous sound. Device playback is not measured.',
+                      'Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Orange shows wait; blue shows audio accepted into software output. Bars compare durations, not playback order. The grid shows sparse fixed-frequency samples of delivered audio on a fixed -80 to 0 dB full-scale color range, not pitch or continuous sound. Device playback is not measured. The real-time factor is the total wait over the total audio: below 1× the read generates faster than it plays, and "after first audio" leaves out the first piece, whose wait includes loading the model.',
                     ),
                     actions: [
                       TextButton(
@@ -75,6 +98,12 @@ class PlaybackTimeline extends StatelessWidget {
             ),
           ],
         ),
+        if (summary != null)
+          Text(
+            summary,
+            key: const Key('real_time_summary'),
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
         for (var i = 0; i < recent.length; i++) ...[
           Text(
             '${first + i + 1}: ${seconds(recent[i].waitMs)} wait · ${seconds(recent[i].audioMs)} audio',

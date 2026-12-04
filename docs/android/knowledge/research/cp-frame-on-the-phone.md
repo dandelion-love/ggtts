@@ -76,7 +76,7 @@ not shown.
 
 ```sh
 # Requantize the CP (host, x86 libggml-base.so from any ggtts build)
-python3 crates/ggtts-qwen3-tts/scripts/cp_requant.py talker-1.7b-q8_0.gguf talker-cp-q4_K.gguf --type q4_K --libggml PATH
+python3 crates/ggtts-qwen3-tts/scripts/cp_requant.py talker-1.7b-q8_0.gguf talker-cp-q4_K.gguf --type q4_K --scope code-predictor --libggml PATH
 # Build for the phone and time a frame
 cargo ndk -t arm64-v8a build --release -p ggtts-qwen3-tts --example cp_profile
 adb shell 'cd /data/local/tmp/p && LD_LIBRARY_PATH=. ./cp_profile talker.gguf --threads 1 --iters 20 --observed 0'

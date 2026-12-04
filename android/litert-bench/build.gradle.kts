@@ -52,9 +52,11 @@ dependencies {
     implementation("com.google.ai.edge.litert:litert:2.4.1")
     implementation("com.google.ai.edge.litert:litert-gpu:2.4.1")
     if (npu) {
-        // sha256 bcdb085afef54baea3624fa6effc98c0535a06aad97e969f7e87b25303e8599d (Google Maven).
+        // sha256 bcdb085afef54baea3624fa6effc98c0535a06aad97e969f7e87b25303e8599d as downloaded 2026-12-03 (Google Maven);
+        // recorded, not verified by the build (this project has no Gradle dependency verification).
         implementation("com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.4.1")
-        // sha256 02fb79bc70368e86a27c4d26f54cb030f51575f18ee1cc9bd5f2fdf195b30f6c (Maven Central).
+        // sha256 02fb79bc70368e86a27c4d26f54cb030f51575f18ee1cc9bd5f2fdf195b30f6c as downloaded 2026-12-03 (Maven Central);
+        // recorded, not verified by the build.
         implementation("com.qualcomm.qti:qnn-runtime:2.52.0")
     }
 }

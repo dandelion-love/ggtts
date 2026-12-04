@@ -36,7 +36,9 @@ import java.nio.ByteOrder
  * (`scripts/litert/cp_npu_parity.py`). `inputs=DIR` (`--es inputs DIR`) instead reads input n of signature s from
  * `DIR/<s>-i<n>.bin`, raw little-endian words, refusing a file whose size is not the buffer's, and writes the outputs
  * the same way; a case built in torch (`scripts/litert/cp_npu_case.py`) then gives a reference that does not depend on
- * either accelerator.
+ * either accelerator. `spec=K` (`adb shell` only) times a whole speculative verify pass of K rows instead, in parts
+ * (#756): the cache copy, the inputs, the trunk on `accel`, the hidden rows read back, and K heads plus K - 1 drafter
+ * heads on LiteRT's CPU.
  *
  * The same run from `adb shell`, with no activity, which a phone's background freezer cannot stop while the screen is
  * locked ([Main]): every extra as `key=value`, the output written to `out` (default `/data/local/tmp/litertbench`).
@@ -102,7 +104,7 @@ object Main {
                 a["model"] ?: error("model= is needed"), a["accel"] ?: "cpu", a["threads"]?.toInt() ?: 4,
                 a["runs"]?.toInt() ?: 5, (a["signatures"] ?: "t64,t128,t192").split(',').filter { it.isNotBlank() },
                 a["precision"] ?: "fp16", a["codes"], a["frames"]?.toInt() ?: 0, out, tag, a["cycle"] == "true",
-                a["xnnflags"]?.toInt(), a["wcache"], a["warm"]?.toInt() ?: 1, a["filled"] == "true", a["htp"] ?: "burst", a["inputs"],
+                a["xnnflags"]?.toInt(), a["wcache"], a["warm"]?.toInt() ?: 1, a["filled"] == "true", a["htp"] ?: "burst", a["inputs"], a["spec"]?.toInt() ?: 0,
             )
         } catch (e: Throwable) {
             e.printStackTrace()
@@ -134,6 +136,7 @@ object Bench {
         filled: Boolean = false,
         htp: String = "burst",
         inputsDir: String? = null,
+        spec: Int = 0,
     ): String {
         val env = if (accel == "npu") {
             // The HTP's skeleton library is loaded by the DSP from ADSP_LIBRARY_PATH.
@@ -173,7 +176,8 @@ object Bench {
         val codes = codesFile?.let { readInts(File(it)) }
         val rows = mutableListOf<String>()
         model.use { m ->
-            if (cycle) rows += cycled(m, signatures, runs, warm)
+            if (spec > 0) rows += passLoop(m, path, env, spec, runs, warm, inputsDir, threads)
+            else if (cycle) rows += cycled(m, signatures, runs, warm)
             else for (sig in signatures) {
                 // A codec signature is `t<frames>`, and so is any signature when `--ei frames N` is given (the
                 // decoder cut at a stage, #747: codes [1, 16, N] in). Any other signature (the code predictor's
@@ -233,6 +237,68 @@ object Bench {
             }
         }
         return input
+    }
+
+    /**
+     * #793: a whole speculative verify pass of `k` rows, as a frame would run it, `runs` times after `warm` passes. Each
+     * pass copies the previous pass's cache outputs into its cache inputs (`cache`), writes the rows' embeddings,
+     * positions and mask (`write`), runs `v<k>` on this model's accelerator (`trunk`), reads the hidden rows back
+     * (`read`), runs one head per row on LiteRT's CPU with an argmax over its logits (`heads`), and runs k - 1 more
+     * head calls for the next pass's drafts (`drafter`). Every part is timed on the wall clock; `total` is the pass.
+     */
+    private fun passLoop(m: CompiledModel, path: String, env: Environment, k: Int, runs: Int, warm: Int, inputsDir: String?, threads: Int): String {
+        val sig = "v$k"
+        val cpu = CompiledModel.create(path, CompiledModel.Options(Accelerator.CPU).apply {
+            cpuOptions = CompiledModel.CpuOptions(threads, null, null)
+        }, env)
+        val ins = m.createInputBuffers(sig)
+        val outs = m.createOutputBuffers(sig)
+        if (inputsDir != null) readCase(ins, File(inputsDir), sig) else fillCase(ins, sig)
+        val embed = ins[0].readFloat()
+        val pos = ins[1].readInt()
+        val mask = ins[2].readFloat()
+        val hIn = cpu.createInputBuffers("head")
+        val hOut = cpu.createOutputBuffers("head")
+        m.run(ins, outs, sig)
+        val parts = listOf("cache", "write", "trunk", "read", "heads", "drafter", "total")
+        val t = parts.map { DoubleArray(runs) }
+        var sink = 0L
+        fun head(row: FloatArray) {
+            hIn[0].writeFloat(row)
+            cpu.run(hIn, hOut, "head")
+            val logits = hOut[0].readFloat()
+            var best = 0
+            for (i in logits.indices) if (logits[i] > logits[best]) best = i
+            sink += best
+        }
+        for (r in -warm until runs) {
+            val a = System.nanoTime()
+            ins[3].writeFloat(outs[1].readFloat())
+            ins[4].writeFloat(outs[2].readFloat())
+            val b = System.nanoTime()
+            ins[0].writeFloat(embed)
+            ins[1].writeInt(pos)
+            ins[2].writeFloat(mask)
+            val c = System.nanoTime()
+            m.run(ins, outs, sig)
+            val d = System.nanoTime()
+            val h = outs[0].readFloat()
+            val e = System.nanoTime()
+            for (row in 0 until k) head(h.copyOfRange(row * 1024, (row + 1) * 1024))
+            val f = System.nanoTime()
+            for (j in 0 until k - 1) head(h.copyOfRange(0, 1024))
+            val g = System.nanoTime()
+            if (r >= 0) {
+                val marks = longArrayOf(a, b, c, d, e, f, g)
+                for (p in 0 until 6) t[p][r] = (marks[p + 1] - marks[p]) / 1e6
+                t[6][r] = (g - a) / 1e6
+            }
+        }
+        (ins + outs + hIn + hOut).forEach { it.close() }
+        cpu.close()
+        val medians = parts.indices.joinToString(", ") { "${quote(parts[it])}: ${t[it].sorted()[runs / 2]}" }
+        return "{\"signature\": ${quote(sig)}, \"spec\": $k, \"passes\": $runs, \"median_ms\": {$medians}, " +
+            "\"total_ms\": ${t[6].joinToString(prefix = "[", postfix = "]")}, \"argmax_sum\": $sink}"
     }
 
     /** Each signature run once per round, in order, `runs` rounds after `warm` warm-up rounds; zeros in every input. */

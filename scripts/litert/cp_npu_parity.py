@@ -1,17 +1,18 @@
 """Compare the code predictor's outputs from two runs on the same inputs (#756).
 
-    python3 scripts/litert/cp_npu_parity.py DIR REF_TAG TEST_TAG [--min 0.999]
+    python3 scripts/litert/cp_npu_parity.py DIR REF_TAG TEST_TAG [--min 0.999] [--start 1]
 
 `DIR` holds `<tag>-<signature>-o<i>.f32` files (raw little-endian float32): the litert bench's outputs with
-`inputs=DIR` or `filled=true`, or torch's from `scripts/litert/cp_npu_case.py` (tag `torch`). For every signature and
-output both tags wrote, it prints the Pearson correlation and the largest absolute difference relative to the
-reference's largest magnitude. It exits 1 if any output's correlation is below `--min`, or if the two tags share no
-outputs, so a failing or missing run cannot be timed as if it had passed.
+`inputs=DIR` or `filled=true`, or torch's from `scripts/litert/cp_npu_case.py` (tag `torch`). For every output the
+reference wrote, it prints the Pearson correlation and the largest absolute difference relative to the reference's
+largest magnitude. It exits 1 if any output's correlation is below `--min`, if the test tag is missing any output the
+reference has, or if there are no outputs at all, so a failing, partial or missing run cannot be timed as if it had
+passed. `scripts/litert/test_cp_npu_parity.py` plants each of those.
 
 A `v{k}` signature's hidden output is read row by row, and the worst row counts. The caches (`k_all`, `v_all`) pass
 the input cache through except in the slots the pass writes, which inflates their correlation, so they are read over
-the written slots alone: the cache is [5, 1, 8, 17, 128] and a pass of k rows writes slots 1..k (the cases of
-`cp_npu_case.py` and the bench's filled case both start at slot 1).
+the written slots alone: the cache is [5, 1, 8, 17, 128] and a pass of k rows at first position `--start` writes slots
+start..start+k-1 (pass the `--start` the case was built with; the bench's filled case starts at 1).
 """
 
 import argparse
@@ -40,6 +41,7 @@ def main():
     ap.add_argument("ref")
     ap.add_argument("test")
     ap.add_argument("--min", type=float, default=0.999)
+    ap.add_argument("--start", type=int, default=1, help="the first slot the case's rows write (its --start)")
     args = ap.parse_args()
     pat = re.compile(re.escape(args.ref) + r"-(.+)-o(\d+)\.f32$")
     rows, worst = [], 1.0
@@ -50,6 +52,8 @@ def main():
         sig, i = m.group(1), int(m.group(2))
         other = os.path.join(args.dir, f"{args.test}-{sig}-o{i}.f32")
         if not os.path.exists(other):
+            print(f"{sig:>5} o{i}: {args.test} wrote no output")
+            worst = float("nan")
             continue
         a = np.fromfile(path, dtype="<f4")
         b = np.fromfile(other, dtype="<f4")
@@ -61,9 +65,13 @@ def main():
         kind = "cache" if a.size == np.prod(CACHE) else "out"
         where = ""
         if kind == "cache" and k:
-            sel = (slice(None), slice(None), slice(None), slice(1, k + 1), slice(None))
+            if args.start + k > CACHE[3]:
+                print(f"{sig:>5} o{i}: slots {args.start}..{args.start + k - 1} do not fit a {CACHE[3]}-slot cache")
+                worst = float("nan")
+                continue
+            sel = (slice(None), slice(None), slice(None), slice(args.start, args.start + k), slice(None))
             r = corr(a.reshape(CACHE)[sel], b.reshape(CACHE)[sel])
-            where = f" (written slots 1..{k})"
+            where = f" (written slots {args.start}..{args.start + k - 1})"
         elif k and a.size == k * HIDDEN:
             r = min(corr(x, y) for x, y in zip(a.reshape(k, HIDDEN), b.reshape(k, HIDDEN)))
             where = f" (worst of {k} rows)"

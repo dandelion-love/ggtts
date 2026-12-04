@@ -1029,7 +1029,6 @@ mod tests {
         assert_eq!(performance_cores_of(&phone), Some(4));
     }
 
-    /// `SYSTEM_CPU_SET_INFORMATION` records as Windows lays them out, read back as `(core, class)`.
     /// A planted sysfs tree: `cpus` is each online CPU's `(core_id, cpufreq max)`, `p_cores` the `cpu_core` list.
     fn sysfs(name: &str, cpus: &[(u64, u64)], p_cores: Option<&str>) -> std::path::PathBuf {
         let root = std::env::temp_dir().join(format!("ggtts-sysfs-{name}-{}", std::process::id()));
@@ -1085,11 +1084,27 @@ mod tests {
             .collect();
         let x86 = sysfs("x86", &favoured, None);
         assert_eq!(pcores(&x86, false), None);
-        for r in [root, arm, x86] {
+        // A missing or garbled tree reads no classes, never a wrong count: no sysfs at all, an online list that does
+        // not parse, and a CPU without its core id.
+        let missing = std::env::temp_dir().join(format!("ggtts-sysfs-missing-{}", std::process::id()));
+        assert_eq!(pcores(&missing, true), None);
+        let garbled = sysfs("garbled", &phone, None);
+        std::fs::write(
+            garbled.join("devices/system/cpu/online"),
+            "0-x
+",
+        )
+        .unwrap();
+        assert_eq!(pcores(&garbled, true), None);
+        let no_core = sysfs("no-core", &phone, None);
+        std::fs::remove_file(no_core.join("devices/system/cpu/cpu5/topology/core_id")).unwrap();
+        assert_eq!(pcores(&no_core, true), None);
+        for r in [root, arm, x86, garbled, no_core] {
             let _ = std::fs::remove_dir_all(r);
         }
     }
 
+    /// `SYSTEM_CPU_SET_INFORMATION` records as Windows lays them out, read back as `(core, class)`.
     #[test]
     fn windows_cpu_sets_parse() {
         fn record(group: u16, lp: u8, core: u8, class: u8) -> Vec<u8> {

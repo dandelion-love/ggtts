@@ -239,7 +239,8 @@ pub const STATEMENT_FORMAT: &str = "ggtts-capabilities/1";
 
 /// A loaded engine's capability statement, the JSON a binding reads ([`Engine::capabilities`] and
 /// [`Engine::speakers`]): every field of [`Capabilities`] by its own name, with `hooks` as `{"p_stop", "logits"}`, and
-/// `speaker_names`, the speakers the loaded model has (empty for an engine with none). One function, so every front
+/// `speaker_names`, the speakers the loaded model has (empty for an engine with none), and `backend`, what it runs on
+/// ([`EngineInfo::backend`](crate::engine::EngineInfo::backend)). One function, so every front
 /// end that states an engine's capabilities says the same.
 ///
 /// [`Engine::capabilities`]: crate::engine::Engine::capabilities
@@ -278,6 +279,9 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         "schedulers": schedulers,
         "stream_units": stream_units,
         "codec_runtimes": codec_runtimes,
+        // The backend the loaded engine runs on, the codec runtime that loaded included (`ggml-cpu+litert-gpu-fp16`),
+        // so a front end can say which decoder an unnamed load.codec_runtime picked (#800).
+        "backend": engine.info().backend,
     })
 }
 

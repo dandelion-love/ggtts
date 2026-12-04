@@ -54,7 +54,15 @@ impl Variant {
 /// `overlapped` (#595) decodes chunk k on a worker thread while chunk k+1's first draw generates, with the judge,
 /// observers, hooks and keep on the calling thread: the same tokens and samples as `sequential`. It runs on an engine
 /// whose generator and decoder are separate halves, so only qwen3-tts.
+///
+/// `auto` (#800), the default, runs `overlapped` where it runs and `sequential` elsewhere, so on every engine: the
+/// same tokens and samples either way.
 pub const SCHEDULERS: &[Variant] = &[
+    Variant {
+        name: "auto",
+        identity: Identity::Exact,
+        engines: None,
+    },
     Variant {
         name: "sequential",
         identity: Identity::Exact,
@@ -141,10 +149,22 @@ pub const SPECULATE_NAMES: &[&str] = &["1", "2", "4", "8"];
 
 /// `render.scheduler`'s published values by name, as its table row's [`Kind::Choice`](crate::options::Kind::Choice)
 /// lists them. A test holds the two lists together.
-pub const SCHEDULER_NAMES: &[&str] = &["sequential", "overlapped"];
+pub const SCHEDULER_NAMES: &[&str] = &["auto", "sequential", "overlapped"];
 
 /// The scheduler every render runs when none is named.
-pub const DEFAULT_SCHEDULER: &str = "sequential";
+pub const DEFAULT_SCHEDULER: &str = "auto";
+
+/// The scheduler `auto` runs (#800): `overlapped` on an engine family that runs it, unless layer statistics are
+/// collected or every chunk streams by frame, where it would refuse; `sequential` otherwise. Records name this, the
+/// scheduler that ran, rather than `auto`.
+pub fn auto_scheduler(family: &str, layer_stats: bool, all_frame_streams: bool) -> &'static str {
+    let overlaps = scheduler("overlapped").is_some_and(|v| v.runs_on(family)) && !layer_stats && !all_frame_streams;
+    if overlaps {
+        "overlapped"
+    } else {
+        "sequential"
+    }
+}
 
 /// The test-only planted values of `render.scheduler`, compiled only under the `plant` feature: never in the table or
 /// the schema.

@@ -141,6 +141,12 @@ below. C3 and C6 hold unchanged under it (`c3_a_cancelled_render_stops_with_noth
 (C6's frame clause) is drawn as `Sequential` draws it, and the overlap starts at chunk 1; `frame_all` and layer
 statistics refuse it. Frame-level streaming (`render_streamed`) does not go through a scheduler and is unchanged.
 
+`Auto` (`render.scheduler` `auto`, #800) is the default: `Overlapped` where it runs, `Sequential` where a named
+`overlapped` would refuse (an engine that does not split, a decoder that may not move threads, layer statistics,
+`frame_all`). So every contract below holds under the default as it holds under the scheduler it runs
+(`the_default_scheduler_overlaps_where_it_can_and_runs_in_order_where_it_cannot` in
+`crates/ggtts-core/tests/overlapped.rs`).
+
 | # | Contract | Pinned by | State |
 |---|---|---|---|
 | C1 | A sink that returns an error stops the render before the next chunk is generated (`RenderError::Sink`). | `a_failing_sink_stops_the_render_before_the_next_chunk` (`crates/ggtts-core/tests/stream.rs`); `failing_sink_stops_the_evidence_stream` (`crates/ggtts-core/tests/stream_evidence_independent.rs`) | pinned, runs in CI |

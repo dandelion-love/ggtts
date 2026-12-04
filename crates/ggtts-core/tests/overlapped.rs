@@ -566,6 +566,47 @@ fn an_engine_that_cannot_overlap_refuses_before_any_draw() {
     }
 }
 
+/// #800: the default scheduler, `auto`, is the default, overlaps where `overlapped` runs, and renders sequentially
+/// where a named `overlapped` refuses (an engine that does not split, a decoder that may not move threads), with the
+/// same samples and codes as `sequential` either way.
+#[test]
+fn the_default_scheduler_overlaps_where_it_can_and_runs_in_order_where_it_cannot() {
+    assert_eq!(RenderOptions::for_profile(&ggtts_qwen3_tts::PROFILE).scheduler, "auto");
+    let paragraphs = &stories()[2];
+    let mut s = SplitFake::new(0);
+    let seq = run(
+        &mut s,
+        paragraphs,
+        &opts_for("sequential", 2),
+        &mut DurationJudge,
+        None,
+        None,
+    );
+    let seq_read = seq.read.unwrap();
+    for (split, sendable, overlaps) in [(true, true, true), (false, true, false), (true, false, false)] {
+        let mut e = SplitFake::new(20);
+        e.split = split;
+        e.dec.sendable = sendable;
+        let r = run(&mut e, paragraphs, &opts_for("auto", 2), &mut DurationJudge, None, None);
+        let read = r
+            .read
+            .unwrap_or_else(|err| panic!("split {split} sendable {sendable}: {err:?}"));
+        assert_eq!(
+            bits(&seq_read.samples),
+            bits(&read.samples),
+            "split {split} sendable {sendable}: samples"
+        );
+        assert_eq!(seq.codes, r.codes, "split {split} sendable {sendable}: codes");
+        let log = e.gen.log.lock().unwrap();
+        let me = std::thread::current().id();
+        let elsewhere = log.decode_threads.iter().any(|t| *t != me);
+        assert_eq!(
+            elsewhere, overlaps,
+            "split {split} sendable {sendable}: decoded on another thread"
+        );
+    }
+}
+
 /// An overlapped render's trace interleaves two chunks' events, and replay reads it as it reads a sequential one: the
 /// chunk-order sort gives back exactly the sequential trace's order, which it leaves unchanged.
 #[test]

@@ -160,7 +160,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _codec.text = load['codec'] as String? ?? '';
         _voice.text = load['voice'] as String? ?? '';
         final runtime = load['codec_runtime'];
-        _codecRuntime = runtime is String && runtime != 'ggml' ? runtime : null;
+        _codecRuntime = runtime is String ? runtime : null;
         _codecLitert.text = load['codec_litert'] as String? ?? '';
         final matching = models.where(
           (m) =>
@@ -294,11 +294,11 @@ class _SettingsPageState extends State<SettingsPage> {
       items: [
         for (final runtime in choices)
           DropdownMenuItem(
-            value: runtime == 'ggml' ? null : runtime,
+            value: runtime == fastestCodecRuntime ? null : runtime,
             child: Text(
-              runtime == 'ggml'
-                  ? 'ggml (default)'
-                  : widget.codecRuntimes.contains(runtime)
+              runtime == fastestCodecRuntime
+                  ? 'Fastest available (default)'
+                  : runtime == 'ggml' || widget.codecRuntimes.contains(runtime)
                   ? runtime
                   : '$runtime (saved)',
             ),
@@ -365,9 +365,18 @@ class _SettingsPageState extends State<SettingsPage> {
       } else {
         load['device'] = _device;
       }
-      // ggml is the default and takes no LiteRT file: the engine refuses one.
+      // Unset is the default: the engine decodes on the fastest runtime that
+      // loads, a LiteRT one when a file is given (#800). ggml named takes no
+      // LiteRT file: the engine refuses one.
       if (_codecRuntime == null) {
         load.remove('codec_runtime');
+        if (_codecLitert.text.trim().isEmpty) {
+          load.remove('codec_litert');
+        } else {
+          load['codec_litert'] = _codecLitert.text.trim();
+        }
+      } else if (_codecRuntime == 'ggml') {
+        load['codec_runtime'] = 'ggml';
         load.remove('codec_litert');
       } else {
         load['codec_runtime'] = _codecRuntime;
@@ -688,13 +697,15 @@ class _SettingsPageState extends State<SettingsPage> {
                               ),
                       ),
                       _codecRuntimeField(),
-                      if (_codecRuntime != null)
+                      if (_codecRuntime != 'ggml')
                         TextField(
                           key: const Key('codec_litert_path'),
                           controller: _codecLitert,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'LiteRT decoder file path',
-                            helperText: 'The codec decoder exported to LiteRT (.tflite), as an app-readable path.',
+                            helperText: _codecRuntime == null
+                                ? 'Optional. With the decoder exported to LiteRT (.tflite), the fastest LiteRT runtime that loads decodes, GPU fp16 first; without one, ggml.'
+                                : 'The codec decoder exported to LiteRT (.tflite), as an app-readable path.',
                           ),
                         ),
                       TextField(
@@ -712,7 +723,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         controller: _prebuffer,
                         keyboardType: TextInputType.number,
                         decoration: const InputDecoration(
-                          labelText: 'Playback prebuffer in ms (blank or 0: off)',
+                          labelText:
+                              'Playback prebuffer in ms (blank or 0: off)',
                           helperText: 'Optional, 0–20000. Requires a compatible output; may increase waiting.',
                         ),
                       ),
@@ -749,10 +761,16 @@ class _SettingsPageState extends State<SettingsPage> {
   );
 }
 
-/// The decoder runtimes the settings offer, in order: `ggml` (the default,
-/// every engine's own), then the engine's `capabilities.codec_runtimes`, then a
-/// saved choice the engine did not list, so it stays visible until changed.
+/// The settings' name for an unset `load.codec_runtime`: the engine's default,
+/// the fastest runtime that loads (#800). It is never saved.
+const fastestCodecRuntime = 'fastest';
+
+/// The decoder runtimes the settings offer, in order: [fastestCodecRuntime]
+/// (the default), `ggml` (every engine's own), then the engine's
+/// `capabilities.codec_runtimes`, then a saved choice the engine did not list,
+/// so it stays visible until changed.
 List<String> codecRuntimeChoices(List<String> supported, String? saved) => [
+  fastestCodecRuntime,
   'ggml',
   for (final runtime in supported)
     if (runtime != 'ggml') runtime,

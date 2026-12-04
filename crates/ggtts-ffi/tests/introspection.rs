@@ -75,7 +75,7 @@ fn steering_prefetch_validates_inputs_and_reports_offline_misses() {
 
 /// The statement an engine with `caps` and `speakers` must give, spelled out here rather than by the library's own
 /// function, so a field the library drops, renames or reshapes is red.
-fn expected(caps: &Capabilities, speakers: &[String]) -> Value {
+fn expected(caps: &Capabilities, speakers: &[String], backend: &str) -> Value {
     json!({
         "format": "ggtts-capabilities/1",
         "cancellable": false,
@@ -93,6 +93,7 @@ fn expected(caps: &Capabilities, speakers: &[String]) -> Value {
         "schedulers": caps.schedulers,
         "stream_units": caps.stream_units,
         "codec_runtimes": caps.codec_runtimes,
+        "backend": backend,
     })
 }
 
@@ -196,7 +197,7 @@ fn the_fake_engines_capabilities() {
     let (code, statement) = capabilities(h);
     assert_eq!(code, GGTTS_OK, "{}", last_error());
     let caps = ggtts_core::engine::Engine::capabilities(&ggtts_fake::FakeEngine::default());
-    assert_eq!(statement.unwrap(), expected(&caps, &[]));
+    assert_eq!(statement.unwrap(), expected(&caps, &[], "none"));
     assert_eq!(last_error(), "");
     assert_eq!(key(), None);
     assert_eq!(ggtts_free(h), GGTTS_OK);
@@ -348,7 +349,8 @@ fn a_qwen3_tts_models_capabilities_and_speakers() {
     caps.instruction = statement["instruction"].as_bool().unwrap();
     caps.no_instruction_why = statement["no_instruction_why"].as_str().map(str::to_string);
     assert_eq!(caps.instruction, caps.no_instruction_why.is_none(), "{statement}");
-    let mut expected_statement = expected(&caps, &speakers);
+    // The CPU talker with the decoder an unnamed load.codec_runtime picked (#800): ggml without a LiteRT file.
+    let mut expected_statement = expected(&caps, &speakers, "ggml-cpu");
     expected_statement["cancellable"] = json!(true);
     assert_eq!(statement, expected_statement);
     println!("qwen3-tts statement: {statement}");
@@ -373,7 +375,14 @@ fn a_kitten_tts_2_models_capabilities() {
     let (code, statement) = capabilities(h);
     assert_eq!(code, GGTTS_OK, "{}", last_error());
     let statement = statement.unwrap();
-    assert_eq!(statement, expected(&Capabilities::of("kitten-tts-2").unwrap(), &[]));
+    assert_eq!(
+        statement,
+        expected(
+            &Capabilities::of("kitten-tts-2").unwrap(),
+            &[],
+            statement["backend"].as_str().unwrap()
+        )
+    );
     println!("kitten-tts-2 statement: {statement}");
     assert_eq!(ggtts_free(h), GGTTS_OK);
 }

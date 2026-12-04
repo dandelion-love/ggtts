@@ -291,13 +291,14 @@ fn a_scheduler_named_by_the_options_runs_and_an_unknown_one_is_refused_before_an
     let fake = case.engine();
     let chunks = case.chunks(&fake);
     let mut opts = case.opts(&fake);
-    assert_eq!(opts.scheduler, "sequential", "the default");
+    assert_eq!(opts.scheduler, "auto", "the default (#800)");
+    assert_eq!(scheduler_named("auto").unwrap().name(), "auto");
     let mut names = vec!["no-such-scheduler"];
     // A plant build also has a variant the fake engine does not run.
     names.extend(
         ggtts_core::variants::schedulers()
             .map(|v| v.name)
-            .filter(|n| *n != "sequential"),
+            .filter(|n| !matches!(*n, "sequential" | "auto")),
     );
     for name in names {
         opts.scheduler = name.to_string();
@@ -364,7 +365,7 @@ fn the_engines_state_the_schedulers_they_run() {
                 .unwrap_err();
             assert_eq!(
                 r.message,
-                format!("the {family} engine cannot run the plant-shifted-draws scheduler; it runs sequential")
+                format!("the {family} engine cannot run the plant-shifted-draws scheduler; it runs auto or sequential")
             );
         }
     }

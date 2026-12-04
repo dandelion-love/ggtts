@@ -293,14 +293,9 @@ fn codec_decoder(
         _ => {}
     }
     if voice.codec_runtime == AUTO_RUNTIME {
-        // Unnamed (#800): the fastest that loads. LiteRT needs its file and a CPU talker; otherwise ggml, as before.
-        // On Android it also needs an OpenCL driver, without which its GPU would run on OpenGL (#853).
-        let litert_usable = crate::opencl::auto_takes_litert(
-            voice.codec_litert.is_some() && !voice.device.is_cuda() && cfg!(all(feature = "litert", unix)),
-            cfg!(target_os = "android"),
-            crate::opencl::loadable(),
-        );
-        return first_that_loads(auto_tries(litert_usable), |runtime| {
+        return first_that_loads(auto_tries_for(voice), |runtime| {
+            #[cfg(test)]
+            auto_runtime_tests::TRIED.with(|t| t.borrow_mut().push(runtime));
             let named = Voice {
                 codec_runtime: runtime.to_string(),
                 ..voice.clone()
@@ -333,9 +328,6 @@ fn codec_decoder(
                     "load.codec_runtime {runtime} needs load.codec_litert, the codec decoder exported to LiteRT"
                 )));
             };
-            if crate::opencl::named_runs_on_opengl(runtime, cfg!(target_os = "android"), crate::opencl::loadable()) {
-                eprintln!("ggtts: {}", crate::opencl::OPENGL_WARNING);
-            }
             // LiteRT fixes its CPU threads when it compiles, so the summed cap is read once, here.
             let threads = match beside {
                 Some(t) => ggtts_ggml_sys::threads_beside(threads, t, ggtts_ggml_sys::allowed_cpus_now()),
@@ -348,6 +340,14 @@ fn codec_decoder(
             "load.codec_runtime {other}: not a codec runtime this engine runs (ggml, litert-cpu, litert-gpu, litert-gpu-fp16)"
         ))),
     }
+}
+
+/// The runtimes an unnamed `load.codec_runtime` tries for `voice` (#800): LiteRT needs its file and a CPU talker,
+/// and, where its GPU would run on OpenGL for want of an OpenCL driver, is skipped (#853,
+/// [`crate::opencl::android_without_opencl`]); otherwise ggml, as before.
+fn auto_tries_for(voice: &Voice) -> Vec<&'static str> {
+    let usable = voice.codec_litert.is_some() && !voice.device.is_cuda() && cfg!(all(feature = "litert", unix));
+    auto_tries(usable && !crate::opencl::android_without_opencl())
 }
 
 /// The runtimes an unnamed `load.codec_runtime` tries, in order (#800): [`AUTO_ORDER`] when LiteRT can run, then
@@ -958,6 +958,40 @@ impl FrameStream for CarriedFrames<'_> {
 #[cfg(test)]
 mod auto_runtime_tests {
     use super::{auto_tries, first_that_loads, EngineError, AUTO_ORDER, AUTO_RUNTIME};
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// The runtimes the unnamed branch of `codec_decoder` tried on this thread, in order.
+        pub(super) static TRIED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// #853: the app binds the export as a file, so the engine is what keeps it off LiteRT. With the export given,
+    /// the runtime unset and no OpenCL driver (forced), `codec_decoder` tries ggml alone; unforced, a LiteRT build
+    /// tries the GPU first. Neither codec exists, so every try fails; what is checked is which runtimes were tried.
+    #[test]
+    fn without_opencl_a_given_export_decodes_with_ggml() {
+        let voice = super::Voice {
+            codec_litert: Some("missing-codec.tflite".into()),
+            ..Default::default()
+        };
+        let tried = |forced: bool| {
+            crate::opencl::force_android_without_opencl(forced);
+            TRIED.with(|t| t.borrow_mut().clear());
+            let _ = super::codec_decoder(std::path::Path::new("missing-codec.gguf"), 1, &voice);
+            crate::opencl::force_android_without_opencl(false);
+            TRIED.with(|t| std::mem::take(&mut *t.borrow_mut()))
+        };
+        assert_eq!(tried(true), ["ggml"], "no OpenCL: ggml alone");
+        let (_, loaded) = first_that_loads(super::auto_tries_for(&voice), |_| Ok::<_, EngineError>(())).unwrap();
+        if cfg!(all(feature = "litert", unix)) {
+            assert_eq!(tried(false), auto_tries(true), "with OpenCL: the GPU first, as before");
+            assert_eq!(loaded, "litert-gpu-fp16");
+        }
+        crate::opencl::force_android_without_opencl(true);
+        let (_, loaded) = first_that_loads(super::auto_tries_for(&voice), |_| Ok::<_, EngineError>(())).unwrap();
+        crate::opencl::force_android_without_opencl(false);
+        assert_eq!(loaded, "ggml", "no OpenCL: ggml is the backend that loads");
+    }
 
     /// #800 AC1: unnamed, with LiteRT usable, the fp16 GPU decoder is tried first, then the fp32 GPU, then LiteRT on
     /// the CPU, then ggml; a planted failure of each falls through to the next, and the result names the one that loaded.

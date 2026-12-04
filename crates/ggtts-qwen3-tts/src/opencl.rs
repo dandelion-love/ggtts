@@ -6,6 +6,9 @@
 //! 5.39 GB over one long read until the low-memory killer ended the app; on OpenCL the same read held 2.74 GB. So an
 //! unnamed codec runtime does not take LiteRT where [`loadable`] is false, and a named GPU runtime warns.
 //!
+//! What it cannot see: a driver that opens but does not work (a stub `libOpenCL.so`, or one whose context creation
+//! fails). LiteRT then still falls back to OpenGL, and nothing here notices; only its log line says so.
+//!
 //! An Android app reaches the vendor library only when its manifest declares it (`<uses-native-library>`, Android 12
 //! and later); a shell process (the CLI under `adb shell`) reaches it either way.
 
@@ -42,16 +45,26 @@ fn opens(name: &str) -> bool {
     true
 }
 
-/// Whether an unnamed codec runtime tries LiteRT (#853): it can run (`usable`), and on Android an OpenCL driver
-/// loads, since without one LiteRT's GPU would run on OpenGL.
-pub fn auto_takes_litert(usable: bool, android: bool, opencl: bool) -> bool {
-    usable && (!android || opencl)
+thread_local! {
+    static FORCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Whether a named LiteRT runtime is about to run on OpenGL (#853): a GPU runtime on Android with no OpenCL driver.
-/// It is still used as named; the load warns.
-pub fn named_runs_on_opengl(runtime: &str, android: bool, opencl: bool) -> bool {
-    runtime.starts_with("litert-gpu") && android && !opencl
+/// Test-only: make [`android_without_opencl`] true (or back) for loads on this thread, as on an Android device whose
+/// process cannot load an OpenCL driver, so a desktop test sees the engine and the load step take that path.
+#[doc(hidden)]
+pub fn force_android_without_opencl(on: bool) {
+    FORCED.with(|f| f.set(on));
+}
+
+/// Whether this load runs where LiteRT's GPU would fall back to OpenGL (#853): an Android build whose process cannot
+/// load an OpenCL driver ([`loadable`]), or forced by [`force_android_without_opencl`]. Probes only on Android.
+pub fn android_without_opencl() -> bool {
+    FORCED.with(std::cell::Cell::get) || (cfg!(target_os = "android") && !loadable())
+}
+
+/// Whether `runtime`, named, is a LiteRT GPU runtime (#853), the ones that would run on OpenGL without OpenCL.
+pub fn is_gpu_runtime(runtime: &str) -> bool {
+    runtime.starts_with("litert-gpu")
 }
 
 /// The load notice when an unnamed runtime skips LiteRT for want of OpenCL.
@@ -59,7 +72,7 @@ pub const SKIPPED_NOTICE: &str = "codec_litert: no OpenCL driver this process ca
      OpenGL (unchecked against ggml, and its memory grows over a long read); the codec decodes with ggml. Name \
      load.codec_runtime litert-gpu-fp16 to use LiteRT anyway";
 
-/// The load warning when a named GPU runtime will run on OpenGL.
+/// The load warning when a named GPU runtime will run on OpenGL. The load step says it, once, for every front end.
 pub const OPENGL_WARNING: &str = "codec_runtime: no OpenCL driver this process can load, so LiteRT's GPU runs on \
      OpenGL, which is unchecked against ggml and whose memory grows over a long read; used as named";
 
@@ -68,22 +81,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_unnamed_runtime_skips_litert_on_android_without_opencl() {
-        assert!(!auto_takes_litert(true, true, false), "Android, no OpenCL");
-        assert!(auto_takes_litert(true, true, true), "Android with OpenCL");
-        assert!(auto_takes_litert(true, false, false), "a desktop is unchanged");
-        assert!(!auto_takes_litert(false, true, true), "LiteRT not usable");
+    fn the_forced_state_is_per_thread_and_reversible() {
+        let before = android_without_opencl();
+        force_android_without_opencl(true);
+        assert!(android_without_opencl());
+        assert!(
+            !std::thread::spawn(android_without_opencl).join().unwrap() || before,
+            "another thread"
+        );
+        force_android_without_opencl(false);
+        assert_eq!(android_without_opencl(), before);
     }
 
     #[test]
-    fn a_named_gpu_runtime_warns_and_is_kept() {
-        for r in ["litert-gpu", "litert-gpu-fp16"] {
-            assert!(named_runs_on_opengl(r, true, false), "{r}");
-            assert!(!named_runs_on_opengl(r, true, true), "{r} with OpenCL");
-            assert!(!named_runs_on_opengl(r, false, false), "{r} on a desktop");
-        }
-        assert!(!named_runs_on_opengl("litert-cpu", true, false));
-        assert!(!named_runs_on_opengl("ggml", true, false));
+    fn the_gpu_runtimes_are_the_litert_gpu_ones() {
+        assert!(is_gpu_runtime("litert-gpu") && is_gpu_runtime("litert-gpu-fp16"));
+        assert!(!is_gpu_runtime("litert-cpu") && !is_gpu_runtime("ggml") && !is_gpu_runtime("auto"));
     }
 
     #[test]

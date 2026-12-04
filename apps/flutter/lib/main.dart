@@ -1139,6 +1139,7 @@ class ReadPage extends StatefulWidget {
     this.sharedInventoryStore,
     this.loadCatalogOverride,
     this.configureOverride,
+    this.deviceProfileFile,
     this.prefetchSteeringOverride,
     this.adaptiveTrialOverride,
     this.adaptiveConfig,
@@ -1184,6 +1185,11 @@ class ReadPage extends StatefulWidget {
   @visibleForTesting
   final Future<Map<String, Object?>> Function(Map<String, Object?>)?
   configureOverride;
+
+  /// Where the app keeps the last configure report; `device-profile.json` in
+  /// the app's support folder unless a test names another.
+  @visibleForTesting
+  final Future<File> Function()? deviceProfileFile;
   @visibleForTesting
   final Future<bool> Function(String, String?)? prefetchSteeringOverride;
   final bool? adaptiveTrialOverride;
@@ -1281,6 +1287,12 @@ class _ReadPageState extends State<ReadPage> {
 
   /// Set by "Optimize for this device": the next prepare configures again.
   bool _reconfigure = false;
+
+  /// Why the last configure failed, shown beside the device profile.
+  String? _configureError;
+
+  /// What the last "Optimize for this device" did.
+  String? _optimizeNote;
   bool _codecRuntimeRefused = false;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
@@ -1407,6 +1419,7 @@ class _ReadPageState extends State<ReadPage> {
     _sharedInbox?.onAvailable(_pollSharedText);
     _pollSharedText();
     _refreshPending();
+    unawaited(_readKeptProfile());
     if (widget.loadCatalogOverride != null ||
         (widget.prepare == null && widget.prepareWithProgress == null)) {
       unawaited(
@@ -1867,7 +1880,11 @@ class _ReadPageState extends State<ReadPage> {
     final profile = model.engine == 'qwen3-tts'
         ? await _configureDevice(load, offline: true, again: reconfigure)
         : null;
-    bool wants(PublishedModelFile file) => profile?.wants(file) ?? true;
+    final plan = SharedInstallPlan(profile, load);
+    // Optimize with a failed configure fetches nothing optional: only the
+    // offer's button is the user asking for the faster decoder.
+    final asked = fetchOptional && !reconfigure;
+    bool wants(PublishedModelFile file) => plan.fetches(file, asked: asked);
     final store = await _sharedInventoryStore();
     var inventory = await store.load();
     var tree = inventory.preferredTree;
@@ -1879,8 +1896,13 @@ class _ReadPageState extends State<ReadPage> {
       await store.save(inventory);
     }
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
+    final fetching = inventory
+        .missingFilesFor(tree, model)
+        .where(wants)
+        .map((f) => f.role)
+        .toList();
     if (inventory.documentsFor(tree, model) == null ||
-        (fetchOptional && inventory.missingFilesFor(tree, model).any(wants))) {
+        (fetchOptional && fetching.isNotEmpty)) {
       if (offline) throw const _SharedModelMissing(hasFolder: true);
       final cancellation = _modelTransferCancellation =
           ModelTransferCancellation();
@@ -1921,16 +1943,15 @@ class _ReadPageState extends State<ReadPage> {
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final files = inventory.documentsFor(tree, model, load: load);
     if (files == null) throw const _SharedModelMissing(hasFolder: true);
-    final optionalMissing = load['codec_litert'] != null
-        ? 0
-        : inventory
-              .missingFilesFor(tree, model)
-              .where((f) => f.optional && f.usedBy(load) && wants(f))
-              .fold<int>(0, (sum, f) => sum + f.sizeBytes);
+    final optionalMissing = inventory
+        .missingFilesFor(tree, model)
+        .where(plan.offers)
+        .fold<int>(0, (sum, f) => sum + f.sizeBytes);
     if (mounted) {
-      setState(
-        () => _decoderOffer = optionalMissing == 0 ? null : optionalMissing,
-      );
+      setState(() {
+        _decoderOffer = optionalMissing == 0 ? null : optionalMissing;
+        if (reconfigure) _optimizeNote = optimizeNote(profile, fetching);
+      });
     }
     final AndroidSharedModelLease lease;
     try {
@@ -1973,19 +1994,15 @@ class _ReadPageState extends State<ReadPage> {
     bool again = false,
   }) async {
     if (!again && _deviceProfile != null) return _deviceProfile;
+    if (!again) {
+      final profile = await _readKeptProfile();
+      if (profile != null) return profile;
+    }
     File? kept;
     try {
-      kept = File(
-        '${(await readAppSupportDirectory()).path}/device-profile.json',
-      );
-      if (!again) {
-        final profile = DeviceProfile.fromReport(
-          jsonDecode(await kept.readAsString()),
-        );
-        if (profile != null) return _setDeviceProfile(profile);
-      }
+      kept = await _keptProfileFile();
     } catch (_) {
-      // None kept yet: configure below.
+      // No support folder: the profile lasts this session.
     }
     final request = <String, Object?>{
       'offline': offline,
@@ -1997,15 +2014,48 @@ class _ReadPageState extends State<ReadPage> {
         'load': request,
       });
       final profile = DeviceProfile.fromReport(report);
-      if (profile == null) return null;
+      if (profile == null) {
+        _setConfigureError('the library returned no profile');
+        return null;
+      }
       try {
         await kept?.writeAsString(jsonEncode(report));
       } catch (_) {
         // Kept for this session only; the library saved its own copy.
       }
+      _setConfigureError(null);
       return _setDeviceProfile(profile);
-    } catch (_) {
+    } catch (error) {
+      _setConfigureError('$error');
       return null;
+    }
+  }
+
+  void _setConfigureError(String? error) {
+    if (mounted) {
+      setState(() => _configureError = error);
+    } else {
+      _configureError = error;
+    }
+  }
+
+  Future<File> _keptProfileFile() async => widget.deviceProfileFile != null
+      ? widget.deviceProfileFile!()
+      : File('${(await readAppSupportDirectory()).path}/device-profile.json');
+
+  /// The profile kept from the last configure, so the app shows it from the
+  /// start rather than "not set up" until the next configure.
+  Future<DeviceProfile?> _readKeptProfile() async {
+    try {
+      final profile = DeviceProfile.fromReport(
+        jsonDecode(await (await _keptProfileFile()).readAsString()),
+      );
+      if (profile != null && _deviceProfile == null) {
+        return _setDeviceProfile(profile);
+      }
+      return profile;
+    } catch (_) {
+      return null; // None kept yet.
     }
   }
 
@@ -2025,6 +2075,7 @@ class _ReadPageState extends State<ReadPage> {
       _reconfigure = true;
       _fetchDecoder = true;
       _decoderOffer = null;
+      _optimizeNote = null;
     });
     return _prepare(offline: false);
   }
@@ -2130,7 +2181,19 @@ class _ReadPageState extends State<ReadPage> {
         // the profile's files into it.
         _reconfigure = false;
         if (mounted) setState(() => _status = 'Setting up for this device…');
-        await _configureDevice(load, offline: offline, again: true);
+        final profile = await _configureDevice(
+          load,
+          offline: offline,
+          again: true,
+        );
+        if (mounted) {
+          setState(
+            () => _optimizeNote = optimizeNote(
+              profile,
+              profile?.fetched ?? const [],
+            ),
+          );
+        }
       }
       if (widget.sharedDocumentOverride != null ||
           (Platform.isAndroid &&
@@ -4393,6 +4456,11 @@ class _ReadPageState extends State<ReadPage> {
                               ? 'Device profile: not set up'
                               : 'Device profile: ${_deviceProfile!.summary}',
                         ),
+                        if (_configureError != null)
+                          Text(
+                            ' (configure failed: $_configureError)',
+                            key: const Key('configure_error'),
+                          ),
                         TextButton(
                           key: const Key('optimize_for_device'),
                           onPressed: _busy ? null : _optimizeForDevice,
@@ -4400,6 +4468,8 @@ class _ReadPageState extends State<ReadPage> {
                         ),
                       ],
                     ),
+                  if (_optimizeNote != null)
+                    Text(_optimizeNote!, key: const Key('optimize_note')),
                   if (_decoderOffer != null && !_preparing)
                     Row(
                       key: const Key('faster_decoder_offer'),

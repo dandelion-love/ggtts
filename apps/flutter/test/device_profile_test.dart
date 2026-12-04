@@ -39,6 +39,7 @@ void main() {
     String role,
     List<int> bytes, {
     bool optional = false,
+    List<String>? codecRuntimes,
   }) => PublishedModelFile(
     role: role,
     filename: '$role.gguf',
@@ -47,10 +48,16 @@ void main() {
     sha256: sha256.convert(bytes).toString(),
     licence: 'test',
     optional: optional,
+    codecRuntimes: codecRuntimes,
   );
   final talker = file('talker', [1, 2, 3]);
   final codec = file('codec', [4, 5]);
-  final litert = file('codec_litert', [6, 7, 8, 9], optional: true);
+  final litert = file(
+    'codec_litert',
+    [6, 7, 8, 9],
+    optional: true,
+    codecRuntimes: ['litert-gpu'],
+  );
   final model = PublishedModel(
     id: 'test',
     title: 'Test',
@@ -122,6 +129,58 @@ void main() {
     () async {
       expect(await install(gpu), ['talker', 'codec', 'codec_litert']);
       expect(await install(cpu), ['talker', 'codec']);
+    },
+  );
+
+  test('the install and the offer read one plan, and the load narrows it', () {
+    final files = [talker, codec, litert];
+    List<PublishedModelFile> fetched(SharedInstallPlan plan, bool asked) =>
+        files.where((f) => plan.fetches(f, asked: asked)).toList();
+    List<PublishedModelFile> offered(SharedInstallPlan plan) =>
+        files.where(plan.offers).toList();
+
+    // The profile decides when the load can use the export.
+    expect(fetched(SharedInstallPlan(gpu, {}), false), files);
+    expect(offered(SharedInstallPlan(gpu, {})), [litert]);
+    expect(fetched(SharedInstallPlan(cpu, {}), true), [talker, codec]);
+    expect(offered(SharedInstallPlan(cpu, {})), isEmpty);
+
+    // ggml chosen, or the user's own LiteRT file: never fetched nor offered,
+    // whatever the profile says.
+    for (final load in [
+      {'codec_runtime': 'ggml'},
+      {'codec_litert': '/sdcard/mine.tflite'},
+    ]) {
+      expect(fetched(SharedInstallPlan(gpu, load), true), [talker, codec]);
+      expect(offered(SharedInstallPlan(gpu, load)), isEmpty);
+    }
+
+    // No profile (configure failed): only what the user asked for.
+    expect(fetched(SharedInstallPlan(null, {}), false), [talker, codec]);
+    expect(fetched(SharedInstallPlan(null, {}), true), files);
+    expect(offered(SharedInstallPlan(null, {})), [litert]);
+  });
+
+  test(
+    'optimize says what it fetched, that nothing was, or that it failed',
+    () {
+      expect(
+        optimizeNote(gpu, ['codec_litert']),
+        'Set up for android-gpu (auto); fetched codec_litert.',
+      );
+      expect(
+        optimizeNote(cpu, []),
+        'Set up for android-cpu (auto); nothing to fetch.',
+      );
+      expect(optimizeNote(null, []), contains('Could not set up'));
+      final desktop = DeviceProfile.fromReport({
+        ...report('desktop-cpu', []),
+        'files': [
+          {'role': 'talker', 'fetched': true},
+          {'role': 'codec', 'fetched': false},
+        ],
+      })!;
+      expect(desktop.fetched, ['talker']);
     },
   );
 }

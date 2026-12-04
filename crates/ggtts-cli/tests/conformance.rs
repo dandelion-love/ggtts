@@ -4424,24 +4424,24 @@ fn configure_probes() -> Vec<(&'static str, bool)> {
     // The C ABI: `ggtts_configure`, then `ggtts_load_opts`. The Android app calls the same two through dart:ffi, so it
     // is carried when this is and its binding looks `ggtts_configure` up.
     let c_abi = configure_resolved(
-            &|doc| {
-                use ggtts_ffi::{ggtts_configure, ggtts_string_free};
-                let doc = CString::new(doc).unwrap();
-                let mut report = std::ptr::null_mut();
-                let code = unsafe { ggtts_configure(doc.as_ptr(), &mut report) };
-                assert_eq!(code, 0, "c-abi configure: {}", last_error());
-                let text = unsafe { CStr::from_ptr(report) }.to_string_lossy().into_owned();
-                unsafe { ggtts_string_free(report) };
-                assert!(text.contains("\"ggtts-profile/1\""), "{text}");
-            },
-            &|cache| {
-                let doc = CString::new(fake_load_doc(cache)).unwrap();
-                let mut h = 0u64;
-                let code = unsafe { ggtts_ffi::ggtts_load_opts(doc.as_ptr(), &mut h) };
-                assert_eq!(code, 0, "c-abi load: {}", last_error());
-                let _freed = Freed(h);
-            },
-        );
+        &|doc| {
+            use ggtts_ffi::{ggtts_configure, ggtts_string_free};
+            let doc = CString::new(doc).unwrap();
+            let mut report = std::ptr::null_mut();
+            let code = unsafe { ggtts_configure(doc.as_ptr(), &mut report) };
+            assert_eq!(code, 0, "c-abi configure: {}", last_error());
+            let text = unsafe { CStr::from_ptr(report) }.to_string_lossy().into_owned();
+            unsafe { ggtts_string_free(report) };
+            assert!(text.contains("\"ggtts-profile/1\""), "{text}");
+        },
+        &|cache| {
+            let doc = CString::new(fake_load_doc(cache)).unwrap();
+            let mut h = 0u64;
+            let code = unsafe { ggtts_ffi::ggtts_load_opts(doc.as_ptr(), &mut h) };
+            assert_eq!(code, 0, "c-abi load: {}", last_error());
+            let _freed = Freed(h);
+        },
+    );
     out.push(("c-abi", c_abi));
     out.push((
         "android",

@@ -62,4 +62,47 @@ class DeviceProfile {
 
   /// `android-gpu (auto)`.
   String get summary => '$name ($pickedBy)';
+
+  /// The files configure fetched into the library's cache, by role.
+  List<String> get fetched => [
+    for (final file in report['files'] as List)
+      if (file is Map && file['fetched'] == true) file['role'] as String,
+  ];
+}
+
+/// The one place a shared-folder install decides which optional files it
+/// fetches and which it offers (#830), so the two never disagree. An optional
+/// file is never fetched nor offered when the user's load cannot render with
+/// it: another codec runtime chosen (`usedBy`), or their own LiteRT export.
+/// Past that the profile decides; with no profile (configure failed or the
+/// library is older) the install fetches it only when the user asked for it.
+class SharedInstallPlan {
+  const SharedInstallPlan(this.profile, this.load);
+
+  final DeviceProfile? profile;
+  final Map load;
+
+  bool _usable(PublishedModelFile file) =>
+      file.usedBy(load) &&
+      !(file.role == 'codec_litert' && load['codec_litert'] != null);
+
+  /// Whether the install fetches `file`; `asked` is the user pressing the
+  /// faster-decoder offer.
+  bool fetches(PublishedModelFile file, {required bool asked}) =>
+      !file.optional || (_usable(file) && (profile?.wants(file) ?? asked));
+
+  /// Whether the faster-decoder offer counts `file` while it is missing.
+  bool offers(PublishedModelFile file) =>
+      file.optional && _usable(file) && (profile?.wants(file) ?? true);
+}
+
+/// What "Optimize for this device" says when it finishes: the profile, then
+/// what it fetched or that the install already had everything.
+String optimizeNote(DeviceProfile? profile, List<String> fetched) {
+  if (profile == null) {
+    return 'Could not set up for this device; the install is unchanged.';
+  }
+  return fetched.isEmpty
+      ? 'Set up for ${profile.summary}; nothing to fetch.'
+      : 'Set up for ${profile.summary}; fetched ${fetched.join(', ')}.';
 }

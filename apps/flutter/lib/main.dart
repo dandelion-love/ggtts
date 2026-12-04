@@ -1352,6 +1352,11 @@ class _ReadPageState extends State<ReadPage> {
   int _bufferSnapshotSequence = 0;
   Map<String, Object?>? _diagnosticEvidence;
   final List<DeliveryTiming> _deliveryTimings = [];
+
+  /// The current read reached its end (#850): set only where the queue is
+  /// marked completed, cleared when a read starts. Anything else (running,
+  /// stopped, failed) makes the timing panel's RTF line partial.
+  bool _readCompleted = false;
   bool _showEngineDetails = false;
   ImportedBook? _importedBook;
   int _chapter = 0;
@@ -2801,6 +2806,7 @@ class _ReadPageState extends State<ReadPage> {
     _bufferRate = null;
     _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
+    _readCompleted = false;
     _adaptiveTrialId = null;
     _adaptiveClockId = null;
     _adaptiveRateMillionths = null;
@@ -3421,7 +3427,7 @@ class _ReadPageState extends State<ReadPage> {
               mounted &&
               !_gate.terminal &&
               !_gate.stopRequested &&
-              _deliveryTimings.length < 128) {
+              _deliveryTimings.length < maxDeliveries) {
             setState(
               () => _deliveryTimings.add(
                 DeliveryTiming(
@@ -3567,6 +3573,7 @@ class _ReadPageState extends State<ReadPage> {
         }
         if (completedStatus != null && !_gate.stopRequested && !workerStopped) {
           _queue.completed();
+          _readCompleted = true;
           if (observeEvidence) _diagnosticEvidence = evidenceSummary;
         }
       }
@@ -4320,7 +4327,7 @@ class _ReadPageState extends State<ReadPage> {
                             ),
                           PlaybackTimeline(
                             deliveries: _deliveryTimings,
-                            partial: _busy || _gate.stopRequested,
+                            partial: !_readCompleted,
                           ),
                         ],
                       ],

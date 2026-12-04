@@ -1889,13 +1889,14 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
     Value::Object(m)
 }
 
-/// The fields of a [`record`] that every `ggtts-render` report (timing, duration, each instrument's inputs) and its
-/// trace header carry beside the model files: what the render was asked to do differently.
+/// The fields of a [`record`] that `ggtts-render`'s timing and duration reports and its trace header carry beside the
+/// model files: what the render was asked to do differently. An instrument's inputs take only `instruction` and
+/// `steer` of them.
 pub const REPORTED: [&str; 5] = ["instruction", "steer", "kitten_full_head", "sampling", "batches"];
 
 /// Adds what the render did to `record`, once it has run: `batches`, the chunks each batched pass drew together
-/// (`render.scheduler` `batched`, #814), when there was one. Every report then carries it with the other
-/// [`REPORTED`] fields, so a record shows batching ran without a timing report.
+/// (`render.scheduler` `batched`, #814), when there was one. The timing and duration reports then carry it with the
+/// other [`REPORTED`] fields. A batched render has no trace (it refuses one), and instruments are not given it.
 pub fn record_ran(record: &mut Value, batches: &[Vec<usize>]) {
     if let (Some(m), false) = (record.as_object_mut(), batches.is_empty()) {
         m.insert("batches".into(), json!(batches));

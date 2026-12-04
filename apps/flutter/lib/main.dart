@@ -1880,11 +1880,6 @@ class _ReadPageState extends State<ReadPage> {
     final profile = model.engine == 'qwen3-tts'
         ? await _configureDevice(load, offline: true, again: reconfigure)
         : null;
-    final plan = SharedInstallPlan(profile, load);
-    // Optimize with a failed configure fetches nothing optional: only the
-    // offer's button is the user asking for the faster decoder.
-    final asked = fetchOptional && !reconfigure;
-    bool wants(PublishedModelFile file) => plan.fetches(file, asked: asked);
     final store = await _sharedInventoryStore();
     var inventory = await store.load();
     var tree = inventory.preferredTree;
@@ -1896,61 +1891,62 @@ class _ReadPageState extends State<ReadPage> {
       await store.save(inventory);
     }
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
-    final fetching = inventory
-        .missingFilesFor(tree, model)
-        .where(wants)
-        .map((f) => f.role)
-        .toList();
-    if (inventory.documentsFor(tree, model) == null ||
-        (fetchOptional && fetching.isNotEmpty)) {
-      if (offline) throw const _SharedModelMissing(hasFolder: true);
-      final cancellation = _modelTransferCancellation =
-          ModelTransferCancellation();
-      final progressClock = Stopwatch()..start();
-      final progressThrottle = DownloadProgressThrottle();
-      inventory = await installSharedModel(
-        store: store,
-        inventory: inventory,
-        tree: tree,
-        model: model,
-        cancellation: cancellation,
-        wants: wants,
-        source: load['cache_dir'] is String
-            ? preferCachedModelSource(Directory(load['cache_dir'] as String))
-            : httpsModelSource,
-        onProgress: (file, received, total) {
-          if (mounted &&
-              !_prepareStopped &&
-              progressThrottle.shouldShow(
-                file.role,
-                received,
-                total,
-                progressClock.elapsed,
-              )) {
-            setState(() {
-              _downloadProgress = DownloadProgress(
-                received / 1000000,
-                total / 1000000,
-                (received * 100 ~/ total).clamp(0, 100),
-                0,
-              );
-              _status = 'Preparing model files…';
-            });
-          }
-        },
-      );
-    }
+    final installTree = tree;
+    final done = await installForProfile(
+      inventory: inventory,
+      tree: tree,
+      model: model,
+      plan: SharedInstallPlan(profile, load),
+      fetchOptional: fetchOptional,
+      reconfigure: reconfigure,
+      offline: offline,
+      install: (wants) {
+        final cancellation = _modelTransferCancellation =
+            ModelTransferCancellation();
+        final progressClock = Stopwatch()..start();
+        final progressThrottle = DownloadProgressThrottle();
+        return installSharedModel(
+          store: store,
+          inventory: inventory,
+          tree: installTree,
+          model: model,
+          cancellation: cancellation,
+          wants: wants,
+          source: load['cache_dir'] is String
+              ? preferCachedModelSource(Directory(load['cache_dir'] as String))
+              : httpsModelSource,
+          onProgress: (file, received, total) {
+            if (mounted &&
+                !_prepareStopped &&
+                progressThrottle.shouldShow(
+                  file.role,
+                  received,
+                  total,
+                  progressClock.elapsed,
+                )) {
+              setState(() {
+                _downloadProgress = DownloadProgress(
+                  received / 1000000,
+                  total / 1000000,
+                  (received * 100 ~/ total).clamp(0, 100),
+                  0,
+                );
+                _status = 'Preparing model files…';
+              });
+            }
+          },
+        );
+      },
+    );
+    if (done.needsDownload) throw const _SharedModelMissing(hasFolder: true);
+    inventory = done.inventory;
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final files = inventory.documentsFor(tree, model, load: load);
     if (files == null) throw const _SharedModelMissing(hasFolder: true);
-    final optionalMissing = inventory
-        .missingFilesFor(tree, model)
-        .where(plan.offers)
-        .fold<int>(0, (sum, f) => sum + f.sizeBytes);
     if (mounted) {
       setState(() {
-        _decoderOffer = optionalMissing == 0 ? null : optionalMissing;
-        if (reconfigure) _optimizeNote = optimizeNote(profile, fetching);
+        _decoderOffer = done.offerBytes == 0 ? null : done.offerBytes;
+        if (reconfigure) _optimizeNote = optimizeNote(profile, done.written);
       });
     }
     final AndroidSharedModelLease lease;
@@ -2010,7 +2006,7 @@ class _ReadPageState extends State<ReadPage> {
       if (load['device'] is String) 'device': load['device'],
     };
     try {
-      final report = await (widget.configureOverride ?? _configureNative)({
+      final report = await (widget.configureOverride ?? configureNative)({
         'load': request,
       });
       final profile = DeviceProfile.fromReport(report);
@@ -2063,10 +2059,6 @@ class _ReadPageState extends State<ReadPage> {
     if (mounted) setState(() => _deviceProfile = profile);
     return _deviceProfile = profile;
   }
-
-  static Future<Map<String, Object?>> _configureNative(
-    Map<String, Object?> document,
-  ) => Isolate.run(() => Ggtts(openGgtts()).configure(document));
 
   /// "Optimize for this device": pick the profile from the device again, fetch
   /// the files it renders with that the install lacks, and load with it.

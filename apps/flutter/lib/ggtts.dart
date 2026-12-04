@@ -4,6 +4,7 @@
 // (schemas/ggtts-options-1.schema.json), so the app carries whatever the shared table carries.
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:isolate';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -921,3 +922,14 @@ Uint8List wavBytes(Pcm pcm) {
   }
   return b.buffer.asUint8List();
 }
+
+/// The app's device setup (#830): ggtts_configure on a worker isolate, in the
+/// app's own library, or in `library` when a test names a built one.
+Future<Map<String, Object?>> configureNative(
+  Map<String, Object?> document, {
+  String? library,
+}) => Isolate.run(
+  () =>
+      Ggtts(library == null ? openGgtts() : DynamicLibrary.open(library))
+          .configure(document),
+);

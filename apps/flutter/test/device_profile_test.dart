@@ -183,4 +183,118 @@ void main() {
       expect(desktop.fetched, ['talker']);
     },
   );
+
+  /// One page load's shared-folder install, through the real installer with
+  /// a stand-in folder: what it wrote and what it offers.
+  Future<(ProfileInstall, List<String>)> page(
+    DeviceProfile? profile, {
+    Map load = const {},
+    bool existing = false,
+    bool fetchOptional = false,
+    bool reconfigure = false,
+    bool offline = false,
+  }) async {
+    final dir = await Directory.systemTemp.createTemp('ggtts-page-test-');
+    addTearDown(() => dir.delete(recursive: true));
+    var inventory = SharedModelInventory.empty().prefer(tree);
+    if (existing) {
+      for (final f in [talker, codec]) {
+        inventory = inventory.record(
+          tree,
+          model,
+          f,
+          Uri.parse('content://provider/document/${f.role}'),
+        );
+      }
+    }
+    final fetched = <String>[];
+    final store = SharedModelInventoryStore(File('${dir.path}/inventory.json'));
+    final done = await installForProfile(
+      inventory: inventory,
+      tree: tree,
+      model: model,
+      plan: SharedInstallPlan(profile, load),
+      fetchOptional: fetchOptional,
+      reconfigure: reconfigure,
+      offline: offline,
+      install: (wants) => installSharedModel(
+        store: store,
+        inventory: inventory,
+        tree: tree,
+        model: model,
+        cancellation: ModelTransferCancellation(),
+        wants: wants,
+        destination: (_, f) async =>
+            _Destination(Uri.parse('content://provider/document/${f.role}')),
+        source: (f, _) async* {
+          fetched.add(f.role);
+          yield switch (f.role) {
+            'talker' => [1, 2, 3],
+            'codec' => [4, 5],
+            _ => [6, 7, 8, 9],
+          };
+        },
+      ),
+    );
+    // What it says it wrote is what the folder received.
+    expect([...done.written]..sort(), [...fetched]..sort());
+    return (done, fetched);
+  }
+
+  test(
+    'a first install fetches the profile\'s files and offers nothing more',
+    () async {
+      var (done, fetched) = await page(gpu);
+      expect(fetched, ['talker', 'codec', 'codec_litert']);
+      expect(done.offerBytes, 0);
+      (done, fetched) = await page(cpu);
+      expect(fetched, ['talker', 'codec']);
+      expect(done.offerBytes, 0);
+    },
+  );
+
+  test(
+    'a load on ggml never fetches or offers the export, even for android-gpu',
+    () async {
+      var (done, fetched) = await page(gpu, load: {'codec_runtime': 'ggml'});
+      expect(fetched, ['talker', 'codec']);
+      expect(done.offerBytes, 0);
+      (done, fetched) = await page(
+        gpu,
+        load: {'codec_runtime': 'ggml'},
+        existing: true,
+        fetchOptional: true,
+      );
+      expect(fetched, isEmpty);
+      expect(done.offerBytes, 0);
+    },
+  );
+
+  test(
+    'with no profile, only the offer\'s button fetches the export',
+    () async {
+      var (done, fetched) = await page(null);
+      expect(fetched, ['talker', 'codec']);
+      expect(done.offerBytes, 4);
+      // Optimize whose configure failed: nothing optional.
+      (done, fetched) = await page(
+        null,
+        existing: true,
+        fetchOptional: true,
+        reconfigure: true,
+      );
+      expect(fetched, isEmpty);
+      expect(done.offerBytes, 4);
+      // The offer's button.
+      (done, fetched) = await page(null, existing: true, fetchOptional: true);
+      expect(fetched, ['codec_litert']);
+      expect(done.offerBytes, 0);
+    },
+  );
+
+  test('offline with files missing fetches nothing and says so', () async {
+    final (done, fetched) = await page(gpu, offline: true);
+    expect(done.needsDownload, isTrue);
+    expect(fetched, isEmpty);
+  });
 }

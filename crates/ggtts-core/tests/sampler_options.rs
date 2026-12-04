@@ -22,6 +22,7 @@ fn sample(key: &str) -> &'static str {
         "load.subtalker_draft_tree" => "t.json",
         "load.codec_runtime" => "ggml",
         "load.codec_litert" => "c.tflite",
+        "load.cpu_threadpool" => "persistent",
         _ => "2",
     }
 }
@@ -63,6 +64,7 @@ fn each_setting_is_read_from_its_flag_and_from_a_document() {
             "load.subtalker_draft_tree" => "\"t.json\"",
             "load.codec_runtime" => "\"ggml\"",
             "load.codec_litert" => "\"c.tflite\"",
+            "load.cpu_threadpool" => "\"persistent\"",
             _ => "2",
         };
         let doc = format!(r#"{{"load": {{"{}": {value}}}}}"#, row.name);

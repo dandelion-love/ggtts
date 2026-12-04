@@ -430,7 +430,9 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--cpu-threadpool"],
         variants: Some(crate::variants::CPU_THREADPOOLS),
-        help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). per_compute (unset) is ggml's default, a                disposable pool started for every compute, sixteen a frame; persistent keeps one pool per CPU backend                (talker and code predictor, and ggml's codec decoder) for the engine's lifetime, sized to its threads,                and never grows it. The codes and samples do not depend on it (identity class exact).",
+        help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). per_compute (unset) is ggml's default, a disposable pool started for every compute, sixteen a frame; \
+               persistent keeps one pool per CPU backend (talker and code predictor, and ggml's codec decoder) \
+               for the engine's lifetime, sized to its threads, and never grows it. The codes and samples do not depend on it (identity class exact).",
         ..row(
             "cpu_threadpool",
             SL,

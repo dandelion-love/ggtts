@@ -475,6 +475,15 @@ mod tuning_tests {
         }
     }
 
+    /// #593 AC3: `load.cpu_threadpool` `persistent` reaches the voice; unset or `per_compute` leaves ggml's pool per
+    /// compute.
+    #[test]
+    fn a_persistent_threadpool_reaches_the_voice_only_when_asked() {
+        assert!(!voice(&[]).persistent_pool);
+        assert!(!voice(&["--cpu-threadpool", "per_compute"]).persistent_pool);
+        assert!(voice(&["--cpu-threadpool", "persistent"]).persistent_pool);
+    }
+
     /// #351 AC1: with none given, the voice is the engine's default, the one every render used before.
     #[test]
     fn no_setting_leaves_the_default_voice() {

@@ -1,13 +1,14 @@
 ---
 type: Research Finding
 title: The code predictor's k-row verify on the phone NPU
-description: On a Galaxy Z Fold5 (Snapdragon 8 Gen 2) LiteRT runs the code predictor's verify pass whole on Qualcomm's NPU, matching torch only once grouped-query attention is written as a reshape; the NPU's part costs about 4.2 ms at 1 to 8 rows, but a whole speculative pass with its heads on the CPU costs 3.18 ms a code at K=4 against ggml's 2.95 ms one row, so speculation does not pay on the NPU either.
+description: On a Galaxy Z Fold5 (Snapdragon 8 Gen 2) LiteRT runs the code predictor's verify pass whole on Qualcomm's NPU, matching torch only once grouped-query attention is written as a reshape; the NPU's part costs about 4.2 ms at 1 to 8 rows, but a whole speculative pass with its heads on the CPU costs 3.18 ms a code at K=4 against ggml's 2.95 ms one row, so speculation does not pay on the NPU either. One batched head call with int8 heads brings K=4 to 2.93 ms a code, 4.9% under ggml's 3.08 in the same rounds, short of the 5% that would justify a second runtime.
 tags: [android, qwen3-tts, litert, npu, code-predictor, speculative, speed]
 status: draft
-generated: { by: claude-code/opus-5.5, at: 2026-12-03T20:45:00-07:00 }
+generated: { by: claude-code/opus-5.5, at: 2026-12-03T21:45:00-07:00 }
 sources:
   - { id: story, resource: "https://github.com/dandelion-love/ggtts/issues/756", title: "Measure the code predictor's batched verify cost on the phone NPU (issue 756)" }
   - { id: cpu, resource: "/research/litert-verify-on-the-phone.md", title: "The code predictor's k-row verify on LiteRT, on a phone" }
+  - { id: spec, resource: "https://github.com/dandelion-love/ggtts/issues/793", title: "Test K=4 speculation with the NPU verify in a whole render (issue 793)" }
   - { id: frame, resource: "/research/cp-frame-on-the-phone.md", title: "Where a 1.7B frame's time goes on the phone" }
 ---
 # The code predictor's k-row verify on the phone NPU
@@ -126,7 +127,7 @@ thread. Each cell is the median of the rounds' medians, with the rounds in brack
 | K heads, with argmax | 0.74 (0.76 / 0.74 / 0.62) | 1.22 (1.27 / 1.22 / 0.97) |
 | K−1 drafter heads | 0.39 (0.44 / 0.39 / 0.37) | 0.95 (1.07 / 0.95 / 0.79) |
 | **whole pass** | **5.55** (5.82 / 5.55 / 5.42) | **6.65** (7.00 / 6.65 / 6.30) |
-| **per code** | 5.55 / 1.745 = **3.18** | 6.65 / 1.78 = **3.73** |
+| **per code** | 5.55 / 1.745 = **3.18** | 6.65 / 1.78 = **3.74** |
 | ggml q8_0 one row, 1 thread | **2.95** (3.09 / 2.95 / 2.93) | 2.95 |
 | **against ggml** | **+7.9%: does not pay** | **+26.6%: does not pay** |
 
@@ -136,13 +137,43 @@ thread. Each cell is the median of the rounds' medians, with the rounds in brack
 * **The heads take the margin.** In a pass, a head costs about 0.185 ms (0.74 / 4). That covers writing its 1,024
   inputs, the call, reading back 2,048 logits and the argmax. Timed alone the call was 0.075 ms. At K=4 the seven
   head calls cost 1.13 ms.
-* **One change is untried.** A head signature serving all K rows in one call might bring the heads near 0.4 ms. That
-  is about 4.8 ms a pass, or 2.75 ms a code: roughly 7% under ggml, before sampling and before the talker and decoder
-  share the CPU. It is an estimate. If it were measured and held, it would be a small gain, not the 1.5x that would
-  justify a second runtime in the frame.
+* **One head call per pass, with int8 heads, was then measured.** It misses the bar by a tenth of a point; see below.
 * **ggml's own drafter heads would not help.** They cost about 0.8 ms for three,[^cpu] twice the CPU heads here.
 * **Tab S9: not measured.** It was not connected while this ran. It has the same Snapdragon 8 Gen 2, but its ggml one
   row was 3.89 ms on 4 threads in an earlier clean run.[^cpu]
+
+### One head call per pass, and int8 heads (#793)
+
+The heads above were timed with head 0's weights on every call, so its 8 MB of fp32 weights stayed in the CPU's cache.
+A real pass reads K verify heads and K - 1 drafter heads, each its own 8 MB. `--batched-heads` exports `hb<K>`, which
+takes the K hidden rows and returns all K verify rows and the K - 1 draft rows (from the last row) in one call. Its
+weights are heads 0..K-1 to verify and 1..K-1 to draft. The bench's `batch=true` times it in place of the separate
+calls. `heads=<file>` loads the heads from a second model on the CPU (`--heads-only`), so they can be int8 or fp16
+while the trunk stays fp32 on the NPU.[^spec]
+
+Three rounds of 20 passes each, ggml's one row in every round. Each cell is the median of the rounds' medians:
+
+| K=4 heads | heads (ms) | whole pass (ms) | per code (ms) | against ggml in the same rounds |
+|---|---|---|---|---|
+| head 0 seven times, fp32 (as above) | 0.58 + 0.37 | 5.35 | 3.06 | +1.2% (ggml 3.03) |
+| one `hb4` call, fp32, batched matmul | 1.54 + 0.03 | 6.09 | 3.49 | +16.9% (ggml 2.99) |
+| one `hb4` call, fp32, one FC op a row | 1.57 + 0.03 | 6.08 | 3.48 | +15.1% (ggml 3.03) |
+| one `hb4` call, fp16 heads | 1.59 + 0.03 | 6.15 | 3.53 | +14.5% (ggml 3.08) |
+| **one `hb4` call, int8 heads** | **0.64 + 0.03** | **5.11** | **2.93** | **−4.9% (ggml 3.08)** |
+| one `hb8` call, int8 heads (K=8) | 1.18 + 0.07 | 5.85 | 3.29 | +6.7% (ggml 3.08) |
+
+* **Seven different heads cost about 1.5 ms in fp32,** about 59 MB read from memory. Batching the call does not change that,
+  and neither does the form of the op. fp16 weights ran at fp32's speed on LiteRT's CPU here.
+* **int8 heads cut the bytes by four and the heads to 0.64 ms.** The pass is then 5.11 ms and a code 2.93 ms, 4.9%
+  under ggml's 3.08 in the same rounds. ggml's own one row read 2.99 and 3.03 in the earlier sweeps, and against those
+  the margin is 2 to 3%.
+* **Does not pay, under the stop rule set before this ran:** speculation on the NPU had to come in at least 5% under ggml
+  per code. It does not, and the margin it has is inside ggml's own spread between sweeps.
+* **What the number leaves out, all against the NPU:** sampling (an argmax here), the talker and decoder sharing the
+  CPU, and acceptance under int8 heads. The 1.745 codes a pass were measured with exact heads. Here int8 `hb` heads
+  agree with fp32 on the argmax of 94.3% of rows on Gaussian hidden states, and on all of the real case's rows
+  (`argmax_sum` 230720 both ways).
+* **Batching hurts K=8,** whose 15 heads read 2.2x the bytes of K=4's 7.
 
 ## Reproduce
 
@@ -165,6 +196,9 @@ cp case/torch-* out/
 python3 scripts/litert/cp_npu_parity.py out torch npu      # exits 1 below 0.999 or on a missing output
 python3 scripts/litert/test_cp_npu_parity.py              # the gate's planted failures
 # A whole speculative pass: add spec=4 (or 8) warm=20 runs=20 to the Main line above, accel=npu
+# One head call (#793): export with --batched-heads fc, and heads-only models with
+#   python3 scripts/litert/cp_verify_export.py $SNAP cp_heads_int8.tflite --rows 4 8 --quant int8 --batched-heads fc --heads-only --check
+# then add batch=true heads=/sdcard/Android/data/ggtts.litertbench.npu/files/cp_heads_int8.tflite
 # ggml's one row on the same phone
 adb shell 'cd /data/local/tmp/b && LD_LIBRARY_PATH=. ./cp_verify_bench talker-1.7b-q8_0.gguf --threads 1 --iters 30 --rows 1,2,4,8'
 ```

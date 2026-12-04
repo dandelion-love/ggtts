@@ -304,6 +304,8 @@ pub struct Tuning {
     pub subtalker_draft_tree: Option<std::path::PathBuf>,
     /// CPU threads for the code predictor; unset is the load's threads.
     pub subtalker_threads: Option<i32>,
+    /// CPU threads for the codec decoder; unset is the load's threads.
+    pub decoder_threads: Option<i32>,
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
@@ -332,6 +334,7 @@ impl Tuning {
             subtalker_draft_offsets: load.subtalker_draft_offsets.clone(),
             subtalker_draft_tree: load.subtalker_draft_tree.clone(),
             subtalker_threads: load.subtalker_threads,
+            decoder_threads: load.decoder_threads,
             max_frames: load.max_frames,
             language: load
                 .language
@@ -369,6 +372,9 @@ impl Tuning {
         voice.draft_tree = self.subtalker_draft_tree.clone();
         if let Some(n) = self.subtalker_threads {
             voice.cp_threads = Some(n);
+        }
+        if let Some(n) = self.decoder_threads {
+            voice.decoder_threads = Some(n);
         }
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
@@ -442,6 +448,26 @@ mod tuning_tests {
         };
         Tuning::of(&o.load).apply(&mut v);
         assert_eq!(v.cp_threads, Some(3));
+    }
+
+    /// #595 AC2: `load.decoder_threads` reaches the voice when given and stays unset (the load's threads) when not.
+    #[test]
+    fn decoder_threads_reach_the_voice_only_when_given() {
+        assert_eq!(voice(&[]).decoder_threads, None);
+        assert_eq!(voice(&["--decoder-threads", "6"]).decoder_threads, Some(6));
+    }
+
+    /// #595 AC2: zero or a negative count is refused by name.
+    #[test]
+    fn a_decoder_thread_count_below_one_is_refused_by_name() {
+        for n in ["0", "-2"] {
+            let args: Vec<String> = ["--decoder-threads", n].iter().map(|s| s.to_string()).collect();
+            let e = Options::from_args(&args).unwrap_err().to_string();
+            assert!(e.contains("load.decoder_threads"), "{n}: {e}");
+            let doc = format!(r#"{{"load": {{"decoder_threads": {n}}}}}"#);
+            let e = Options::from_json(&doc).unwrap_err().to_string();
+            assert!(e.contains("load.decoder_threads"), "{n}: {e}");
+        }
     }
 
     /// #351 AC1: with none given, the voice is the engine's default, the one every render used before.

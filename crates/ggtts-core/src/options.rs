@@ -169,7 +169,7 @@ pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu", "liter
 
 /// The Qwen3-TTS sampler settings, frame cap, language and codec runtime, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 15] = [
+pub const SAMPLER: [&str; 16] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -181,6 +181,7 @@ pub const SAMPLER: [&str; 15] = [
     "load.subtalker_draft_offsets",
     "load.subtalker_draft_tree",
     "load.subtalker_threads",
+    "load.decoder_threads",
     "load.max_frames",
     "load.language",
     "load.codec_runtime",
@@ -410,6 +411,22 @@ pub const TABLE: &[Descriptor] = &[
         )
     },
     Descriptor {
+        flags: &["--decoder-threads"],
+        help: "Qwen3-TTS only: CPU threads for the codec decoder; unset is load.threads. Given, the talker's and the \
+               decoder's threads together are capped at the CPUs this process may use, since under the overlapped \
+               scheduler they run at once (#595). The decoded samples do not depend on the count.",
+        ..row(
+            "decoder_threads",
+            SL,
+            L,
+            Kind::Int {
+                min: 1,
+                max: i32::MAX as i64,
+            },
+            "null",
+        )
+    },
+    Descriptor {
         flags: &["--subtalker-draft-offsets"],
         help: "Qwen3-TTS only: trained offsets for the speculative codebooks' drafter (#685), a safetensors file of \
                draft.{j}.{d}.down and draft.{j}.{d}.up tensors made for this talker. Each draft's hidden row is moved \
@@ -578,7 +595,8 @@ pub const TABLE: &[Descriptor] = &[
         flags: &["--scheduler"],
         variants: Some(SCHEDULERS),
         help: "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k \
-               before chunk k+1. A variant: the record names the one that ran, with its identity class.",
+               before chunk k+1; overlapped (qwen3-tts) decodes chunk k on its own thread while chunk k+1 generates, \
+               with the same audio. A variant: the record names the one that ran, with its identity class.",
         ..row("scheduler", SR, R, Kind::Choice(SCHEDULER_NAMES), "\"sequential\"")
     },
     Descriptor {
@@ -888,6 +906,9 @@ pub struct Load {
     /// Qwen3-TTS's code-predictor CPU threads (#585); `threads` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtalker_threads: Option<i32>,
+    /// Qwen3-TTS's codec decoder CPU threads (#595); `threads` when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoder_threads: Option<i32>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
@@ -933,6 +954,7 @@ impl Load {
                 .map(|p| Value::from(p.display().to_string())),
         );
         put("subtalker_threads", self.subtalker_threads.map(Value::from));
+        put("decoder_threads", self.decoder_threads.map(Value::from));
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));
         put("codec_runtime", self.codec_runtime.clone().map(Value::from));
@@ -968,6 +990,7 @@ impl Default for Load {
             subtalker_draft_offsets: None,
             subtalker_draft_tree: None,
             subtalker_threads: None,
+            decoder_threads: None,
             max_frames: None,
             language: None,
             codec_runtime: None,

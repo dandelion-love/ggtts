@@ -83,6 +83,16 @@
           ],
           "x-ggtts-phase": "load"
         },
+        "decoder_threads": {
+          "description": "Qwen3-TTS only: CPU threads for the codec decoder; unset is load.threads. Given, the talker's and the decoder's threads together are capped at the CPUs this process may use, since under the overlapped scheduler they run at once (#595). The decoded samples do not depend on the count.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-ggtts-flags": [
+            "--decoder-threads"
+          ],
+          "x-ggtts-phase": "load"
+        },
         "device": {
           "description": "cpu or cuda; unset is cpu.",
           "enum": [
@@ -730,14 +740,16 @@
         },
         "scheduler": {
           "default": "sequential",
-          "description": "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k before chunk k+1. A variant: the record names the one that ran, with its identity class.",
+          "description": "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k before chunk k+1; overlapped (qwen3-tts) decodes chunk k on its own thread while chunk k+1 generates, with the same audio. A variant: the record names the one that ran, with its identity class.",
           "enum": [
-            "sequential"
+            "sequential",
+            "overlapped"
           ],
           "x-ggtts-flags": [
             "--scheduler"
           ],
           "x-ggtts-identity": {
+            "overlapped": "exact",
             "sequential": "exact"
           },
           "x-ggtts-phase": "render"

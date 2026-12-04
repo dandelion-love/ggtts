@@ -38,6 +38,18 @@ pub fn cap_threads(configured: i32, allowed: usize) -> i32 {
     configured.min(allowed.clamp(1, i32::MAX as usize) as i32)
 }
 
+/// The threads a graph asking for `configured` may run on while another asking for `beside` runs at once (#595: the
+/// codec decoder beside the talker under the overlapped scheduler): `configured`, capped so that the two together ask
+/// for no more than `allowed` CPUs, and never below one. The other graph keeps its own cap ([`cap_threads`]), so when
+/// it alone takes every CPU this one still gets one.
+pub fn threads_beside(configured: i32, beside: i32, allowed: usize) -> i32 {
+    if configured <= 0 {
+        return configured;
+    }
+    let other = cap_threads(beside.max(0), allowed).max(0) as usize;
+    cap_threads(configured, allowed.saturating_sub(other).max(1))
+}
+
 /// The CPUs the calling thread may run on, as `std::thread::available_parallelism` reports them, read afresh.
 ///
 /// * **Linux and Android:** the calling thread's affinity mask (`sched_getaffinity(0)`), and cgroup CPU quotas. A
@@ -450,6 +462,30 @@ mod tests {
         assert_eq!(cap_threads(0, 8), 0, "unset stays unset: the loaded count stands");
         assert_eq!(cap_threads(-2, 8), -2);
         assert_eq!(cap_threads(8, usize::MAX), 8);
+    }
+
+    /// #595 AC2: a decoder beside the talker gets what the talker leaves of the allowed CPUs, never below one, and the
+    /// two together never ask for more than are allowed while the talker leaves any.
+    #[test]
+    fn threads_beside_another_graph_share_the_allowed_cpus() {
+        assert_eq!(threads_beside(4, 4, 12), 4, "room for both");
+        assert_eq!(threads_beside(8, 8, 12), 4, "the sum is capped: 8 + 4 = 12");
+        assert_eq!(threads_beside(8, 4, 8), 4);
+        assert_eq!(threads_beside(4, 12, 12), 1, "the talker takes every CPU: the decoder keeps one");
+        assert_eq!(threads_beside(4, 16, 12), 1, "the talker's own cap applies first");
+        assert_eq!(threads_beside(4, 4, 3), 1);
+        assert_eq!(threads_beside(0, 4, 12), 0, "unset stays unset");
+        for allowed in 1..=16usize {
+            for t in 1..=16 {
+                for d in 1..=16 {
+                    let n = threads_beside(d, t, allowed);
+                    assert!(n >= 1 && n <= d);
+                    if (t as usize) < allowed {
+                        assert!(cap_threads(t, allowed) as usize + n as usize <= allowed, "{d} beside {t} on {allowed}");
+                    }
+                }
+            }
+        }
     }
 
     /// A thread confined to one CPU must read one allowed CPU, so the cap gives it one thread, through every reader

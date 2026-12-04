@@ -54,6 +54,11 @@ pub struct Voice {
     /// CPU threads for the default code predictor (#585, `load.subtalker_threads`); none runs it on the load's
     /// threads, as the talker step and the decoder always do. Defaults to [`DEFAULT_CP_THREADS`].
     pub cp_threads: Option<i32>,
+    /// CPU threads for the codec decoder (#595, `load.decoder_threads`); none runs it on the load's threads, alone
+    /// under the CPU cap as today. Given, the decoder's threads are capped at the CPUs this process may use less the
+    /// load's threads, so a talker and a decoder running at once (`render.scheduler` `overlapped`) never ask for more
+    /// CPUs together than there are.
+    pub decoder_threads: Option<i32>,
     /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu`, `litert-gpu`
     /// and `litert-gpu-fp16` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds
     /// with the `litert` feature.
@@ -94,6 +99,7 @@ impl Default for Voice {
             draft_offsets: None,
             draft_tree: None,
             cp_threads: DEFAULT_CP_THREADS,
+            decoder_threads: None,
             codec_runtime: "ggml".into(),
             codec_litert: None,
             codec_litert_cache: None,
@@ -249,8 +255,19 @@ impl Qwen3Tts {
 /// or fp16 only for `litert-gpu-fp16`) over `voice.codec_litert` with the codec GGUF's configuration. A runtime this build lacks is an error naming the
 /// option, never a fallback.
 fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    match voice.decoder_threads {
+        Some(n) if n < 1 => {
+            return Err(EngineError(format!(
+                "load.decoder_threads {n}: the codec decoder needs at least one CPU thread"
+            )))
+        }
+        _ => {}
+    }
+    // The load's threads run beside a decoder given its own count, which is capped to leave them their CPUs.
+    let beside = voice.decoder_threads.map(|_| threads);
+    let threads = voice.decoder_threads.unwrap_or(threads);
     match voice.codec_runtime.as_str() {
-        "ggml" => Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?)),
+        "ggml" => Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?.beside(beside))),
         runtime @ ("litert-cpu" | "litert-gpu" | "litert-gpu-fp16") => {
             if voice.device.is_cuda() {
                 return Err(EngineError(format!(
@@ -261,6 +278,11 @@ fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn Co
                 return Err(EngineError(format!(
                     "load.codec_runtime {runtime} needs load.codec_litert, the codec decoder exported to LiteRT"
                 )));
+            };
+            // LiteRT fixes its CPU threads when it compiles, so the summed cap is read once, here.
+            let threads = match beside {
+                Some(t) => ggtts_ggml_sys::threads_beside(threads, t, ggtts_ggml_sys::allowed_cpus_now()),
+                None => threads,
             };
             litert_decoder(runtime, codec, tflite, threads, voice.codec_litert_cache.as_deref())
         }
@@ -714,7 +736,21 @@ impl QwenGenerator {
     }
 }
 
+// SAFETY (#595, `render.scheduler` `overlapped`): the decoder is not `Send` to the compiler only for the raw pointers
+// behind its codec decoder: ggml's (its own weights context, graphs, backend and scheduler, allocated by
+// `Decoder::load_on` and reachable only through it) or LiteRT's (its own environment, model and compiled model
+// handles). It holds no `Rc` and no thread-local, and it shares nothing with the generator half, which owns its own
+// backends. ggml's CPU backend keeps no per-thread state between graph runs, and its CUDA backend selects its device on
+// every call; LiteRT's handles are used through the C API by one thread at a time. So the decoder may run on another
+// thread, used by that thread alone while the generator runs on this one: overlapped borrows it to one worker for the
+// length of a render, and the generator never reaches it.
+unsafe impl Send for QwenDecoder {}
+
 impl ChunkDecoder for QwenDecoder {
+    fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {
+        Some(self)
+    }
+
     fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
         if codes.codebooks != 16 {
             return Err(EngineError(format!(

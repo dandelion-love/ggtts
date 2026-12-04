@@ -151,16 +151,28 @@ fn instrument_readings(r: &Rendered, root: &Path) -> BTreeMap<String, String> {
     // join and the end) last. The overlapped scheduler interleaves the next chunk's generation events with this one's
     // decode by design; within each (chunk, draw) group the order is the scheduler's own, and the grouped trace
     // comparison has already required it equal.
-    let mut ordered: Vec<&Map<String, Value>> = r.trace.iter().collect();
-    ordered.sort_by_key(|m| {
-        if m.get("ev").and_then(Value::as_str) == Some("trace") || m.get("ev").and_then(Value::as_str) == Some("header")
-        {
-            return (i64::MIN, i64::MIN);
-        }
-        let chunk = m.get("chunk").and_then(Value::as_i64).unwrap_or(i64::MAX);
-        let draw = m.get("draw").and_then(Value::as_i64).unwrap_or(-1);
-        (chunk, draw)
-    });
+    // An event without a draw (a step) belongs to the draw its chunk last began, which is where both schedulers write
+    // it; an event without a chunk (the join, the end) goes last, and the header first.
+    let mut drawing: BTreeMap<i64, i64> = BTreeMap::new();
+    let mut keyed: Vec<((i64, i64), &Map<String, Value>)> = Vec::new();
+    for m in &r.trace {
+        let ev = m.get("ev").and_then(Value::as_str);
+        let key = if matches!(ev, Some("trace" | "header")) {
+            (i64::MIN, i64::MIN)
+        } else {
+            match (m.get("chunk").and_then(Value::as_i64), m.get("draw").and_then(Value::as_i64)) {
+                (Some(c), Some(d)) => {
+                    drawing.insert(c, d);
+                    (c, d)
+                }
+                (Some(c), None) => (c, drawing.get(&c).copied().unwrap_or(-1)),
+                (None, _) => (i64::MAX, i64::MAX),
+            }
+        };
+        keyed.push((key, m));
+    }
+    keyed.sort_by_key(|(k, _)| *k);
+    let ordered: Vec<&Map<String, Value>> = keyed.into_iter().map(|(_, m)| m).collect();
     let lines: Vec<String> = ordered
         .into_iter()
         .map(|l| {
@@ -237,11 +249,24 @@ fn mask_times(body: &str) -> String {
                     mask_value(&mut v);
                     v.to_string()
                 }
-                Err(_) => l.to_string(),
+                Err(_) => mask_run_ms(l),
             })
             .collect::<Vec<_>>()
             .join("\n"),
     }
+}
+
+/// A run log's line with the instrument's own wall time masked: `... ok (exited with code 0, 599 ms)` ends
+/// `... ok (exited with code 0, <ms>)`, since how long the instrument took is not what it read.
+fn mask_run_ms(line: &str) -> String {
+    if let Some(body) = line.strip_suffix(" ms)") {
+        if let Some((head, n)) = body.rsplit_once(", ") {
+            if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
+                return format!("{head}, <ms>)");
+            }
+        }
+    }
+    line.to_string()
 }
 
 fn mask_value(v: &mut Value) {

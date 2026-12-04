@@ -1294,41 +1294,60 @@ pub fn options_schema_text() -> String {
 }
 
 /// Verified releases understood by this library. Static UTF-8 JSON, never freed.
-/// This lists installable releases, not arbitrary repositories or local files.
+/// This lists installable releases, not arbitrary repositories or local files. A release's `files` are the ones
+/// installing it fetches on this build ([`ggtts_models::install_files`]): on Android with LiteRT, a Qwen3-TTS release
+/// also lists the codec's LiteRT export (role `codec_litert`, #818), which a load takes as `load.codec_litert`. It is
+/// marked `"optional": true` and left out of `size_bytes`: an install without it loads, decoding on ggml.
 #[no_mangle]
 pub extern "C" fn ggtts_model_catalog() -> *const c_char {
     static CATALOG: OnceLock<CString> = OnceLock::new();
     CATALOG
-        .get_or_init(|| {
-            let releases: Vec<_> = ggtts_models::RELEASES
-                .iter()
-                .map(|r| {
-                    serde_json::json!({
-                        "id": r.name,
-                        "title": r.title,
-                        "description": r.description,
-                        "engine": r.engine,
-                        "size_bytes": r.size(),
-                        "voices": r.speakers.len(),
-                        "default_speaker": r.default_speaker,
-                        "default": ggtts_models::is_default(r),
-                        "requires_voice": r.requires_voice,
-                        "licences": r.licences(),
-                        "files": r.files.iter().map(|f| serde_json::json!({
-                            "role": f.role,
-                            "filename": f.file_name,
-                            "url": f.url,
-                            "size_bytes": f.size,
-                            "sha256": f.sha256,
-                            "licence": f.licence,
-                        })).collect::<Vec<_>>(),
-                    })
-                })
-                .collect();
-            CString::new(serde_json::json!({"format": "ggtts-model-catalog/1", "models": releases}).to_string())
-                .expect("JSON contains no NUL")
-        })
+        .get_or_init(|| CString::new(model_catalog_text(ggtts_load::ANDROID_LITERT)).expect("JSON contains no NUL"))
         .as_ptr()
+}
+
+/// The text [`ggtts_model_catalog`] returns, for a build that is (`android_litert`) or is not for Android with LiteRT.
+pub fn model_catalog_text(android_litert: bool) -> String {
+    let releases: Vec<_> = ggtts_models::RELEASES
+        .iter()
+        .map(|r| {
+            let files = ggtts_models::install_files(r, android_litert);
+            serde_json::json!({
+                "id": r.name,
+                "title": r.title,
+                "description": r.description,
+                "engine": r.engine,
+                "size_bytes": files
+                    .iter()
+                    .filter(|f| !ggtts_models::is_optional_install(f))
+                    .map(|f| f.size)
+                    .sum::<u64>(),
+                "voices": r.speakers.len(),
+                "default_speaker": r.default_speaker,
+                "default": ggtts_models::is_default(r),
+                "requires_voice": r.requires_voice,
+                "licences": r.licences(),
+                "files": files.iter().map(|f| {
+                    let mut file = serde_json::json!({
+                        "role": f.role,
+                        "filename": f.file_name,
+                        "url": f.url,
+                        "size_bytes": f.size,
+                        "sha256": f.sha256,
+                        "licence": f.licence,
+                        "optional": ggtts_models::is_optional_install(f),
+                    });
+                    // The decoder runtimes that use the export (with load.codec_runtime unset): a front end leases,
+                    // binds and offers it only under one of them, by the engine's rule.
+                    if ggtts_models::is_optional_install(f) {
+                        file["codec_runtimes"] = serde_json::json!(ggtts_models::CODEC_LITERT_RUNTIMES);
+                    }
+                    file
+                }).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::json!({"format": "ggtts-model-catalog/1", "models": releases}).to_string()
 }
 
 /// The capability statement of the engine `handle` names (C-ABI version 5): what it supports, and the speakers its

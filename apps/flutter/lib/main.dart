@@ -1259,6 +1259,13 @@ class _ReadPageState extends State<ReadPage> {
   // with; and whether the last preparation was refused for the decoder runtime.
   List<String> _codecRuntimes = const [];
   String? _activeCodecRuntime;
+
+  /// Bytes of optional release files (the codec's LiteRT export) the shared
+  /// install lacks; non-null shows the one-line offer to download them.
+  int? _decoderOffer;
+
+  /// Set by the offer's button: the next prepare also fetches optional files.
+  bool _fetchDecoder = false;
   bool _codecRuntimeRefused = false;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
@@ -1816,6 +1823,8 @@ class _ReadPageState extends State<ReadPage> {
     final load = document['load'] as Map;
     final selected = load['model'];
     final engine = load['engine'];
+    final fetchOptional = _fetchDecoder;
+    _fetchDecoder = false;
     if (load['codec'] != null ||
         (selected is String &&
             selected.isNotEmpty &&
@@ -1847,7 +1856,8 @@ class _ReadPageState extends State<ReadPage> {
       await store.save(inventory);
     }
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
-    if (inventory.documentsFor(tree, model) == null) {
+    if (inventory.documentsFor(tree, model) == null ||
+        (fetchOptional && inventory.missingFilesFor(tree, model).isNotEmpty)) {
       if (offline) throw const _SharedModelMissing(hasFolder: true);
       final cancellation = _modelTransferCancellation =
           ModelTransferCancellation();
@@ -1885,8 +1895,19 @@ class _ReadPageState extends State<ReadPage> {
       );
     }
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
-    final files = inventory.documentsFor(tree, model);
+    final files = inventory.documentsFor(tree, model, load: load);
     if (files == null) throw const _SharedModelMissing(hasFolder: true);
+    final optionalMissing = load['codec_litert'] != null
+        ? 0
+        : inventory
+              .missingFilesFor(tree, model)
+              .where((f) => f.optional && f.usedBy(load))
+              .fold<int>(0, (sum, f) => sum + f.sizeBytes);
+    if (mounted) {
+      setState(
+        () => _decoderOffer = optionalMissing == 0 ? null : optionalMissing,
+      );
+    }
     final AndroidSharedModelLease lease;
     try {
       lease = await AndroidSharedModelLease.open(tree: tree, files: files);
@@ -1916,6 +1937,15 @@ class _ReadPageState extends State<ReadPage> {
     adopt: _resident.adoptModelLease,
     cancelled: () => _prepareStopped || !mounted,
   );
+
+  /// The offer's button: fetch the optional files and load again with them.
+  Future<void> _downloadDecoder() {
+    setState(() {
+      _fetchDecoder = true;
+      _decoderOffer = null;
+    });
+    return _prepare(offline: false);
+  }
 
   Future<void> _prepare({bool offline = true}) async {
     _epubGeneration++;
@@ -3841,7 +3871,7 @@ class _ReadPageState extends State<ReadPage> {
             _preparing
                 ? 'Preparing model…'
                 : _missingCachedModel && _selectedPublishedModel != null
-                ? 'Up to ${(_selectedPublishedModel!.sizeBytes / 1000000000).toStringAsFixed(2)} GB'
+                ? 'Up to ${(_publishedInstallBytes(_selectedPublishedModel!) / 1000000000).toStringAsFixed(2)} GB'
                 : _caps == null
                 ? 'Model not ready'
                 : _status == 'Model ready.'
@@ -4250,6 +4280,23 @@ class _ReadPageState extends State<ReadPage> {
                       );
                     },
                   ),
+                  if (_decoderOffer != null && !_preparing)
+                    Row(
+                      key: const Key('faster_decoder_offer'),
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'A faster decoder is available '
+                            '(${(_decoderOffer! / 1000000).round()} MB).',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _busy ? null : _downloadDecoder,
+                          child: const Text('Download'),
+                        ),
+                      ],
+                    ),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -4715,6 +4762,15 @@ class LicencePage extends StatelessWidget {
     ),
   );
 }
+
+/// What installing `model` downloads: its required files and, on a build
+/// whose catalog lists them, its optional ones (the codec's LiteRT export),
+/// which a new install fetches too.
+int _publishedInstallBytes(PublishedModel model) =>
+    model.sizeBytes +
+    (model.files ?? const <PublishedModelFile>[])
+        .where((f) => f.optional)
+        .fold<int>(0, (sum, f) => sum + f.sizeBytes);
 
 /// A loaded engine's `capabilities.codec_runtimes`: the decoder runtimes it
 /// runs. An engine that states none runs its own, ggml.

@@ -22,8 +22,14 @@ Future<Map<String, Object?>> bindSharedModelLease({
         'talker' => 'model',
         'model' => 'model',
         'codec' => 'codec',
+        // The codec's LiteRT export: the engine's catalog lists it on an
+        // Android LiteRT build (#818).
+        'codec_litert' => 'codec_litert',
         _ => throw StateError('Unsupported published model file role.'),
       };
+      // An optional file the install lacks is not bound: the codec then
+      // decodes on ggml.
+      if (file.optional && !lease.paths.containsKey(role)) continue;
       if (expected.containsKey(role))
         throw StateError('Ambiguous published model files.');
       expected[role] = file;
@@ -69,7 +75,18 @@ Future<Map<String, Object?>> bindSharedModelLease({
     }
     load['engine'] = model.engine;
     for (final entry in lease.paths.entries) {
-      load[entry.key] = entry.value;
+      // A LiteRT file the person chose in Settings stays theirs, and a load
+      // that names a runtime the export is not for (ggml, litert-cpu) never
+      // gets it: the engine would refuse it.
+      if (entry.key == 'codec_litert') {
+        final pin = model.files?.where((f) => f.role == 'codec_litert');
+        if (pin != null && pin.isNotEmpty && !pin.first.usedBy(load)) {
+          continue;
+        }
+        load.putIfAbsent(entry.key, () => entry.value);
+      } else {
+        load[entry.key] = entry.value;
+      }
     }
     if (model.requiresVoice &&
         (load['voice'] is! String || (load['voice'] as String).isEmpty)) {
@@ -121,7 +138,7 @@ void applySharedModelForRead(
   if (shared is! Map || target is! Map) {
     throw StateError('Shared model load document is unavailable.');
   }
-  for (final key in ['model', 'codec', 'voice', 'engine']) {
+  for (final key in ['model', 'codec', 'codec_litert', 'voice', 'engine']) {
     if (shared.containsKey(key)) target[key] = shared[key];
   }
   if (speaker == null && shared['speaker'] != null) {

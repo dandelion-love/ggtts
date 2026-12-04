@@ -15,10 +15,31 @@ class PublishedModelFile {
     required this.sizeBytes,
     required this.sha256,
     required this.licence,
+    this.optional = false,
+    this.codecRuntimes,
   });
   final String role, filename, sha256, licence;
   final Uri url;
   final int sizeBytes;
+
+  /// An install without this file still loads: the codec's LiteRT export,
+  /// without which the codec decodes on ggml. A new install fetches it too.
+  final bool optional;
+
+  /// The `load.codec_runtime` values that use this file, from the engine's
+  /// catalog (unset is one too); null: every load uses it.
+  final List<String>? codecRuntimes;
+
+  /// Whether a load with `load` uses this file, by the engine's rule: no
+  /// `codec_runtime`, or one this file lists. A load naming `ggml` or
+  /// `litert-cpu` never leases, binds or is offered the GPU export.
+  bool usedBy(Map load) {
+    final runtimes = codecRuntimes;
+    if (runtimes == null) return true;
+    final runtime = load['codec_runtime'];
+    return runtime == null ||
+        (runtime is String && (runtime.isEmpty || runtimes.contains(runtime)));
+  }
 }
 
 class PublishedModel {
@@ -88,7 +109,11 @@ List<PublishedModelFile> _parseFiles(Object? value, int totalBytes) {
         row['url'] is! String ||
         row['size_bytes'] is! int ||
         row['sha256'] is! String ||
-        row['licence'] is! String) {
+        row['licence'] is! String ||
+        (row.containsKey('optional') && row['optional'] is! bool) ||
+        (row.containsKey('codec_runtimes') &&
+            (row['codec_runtimes'] is! List ||
+                (row['codec_runtimes'] as List).any((r) => r is! String)))) {
       throw const FormatException('Invalid model file');
     }
     final role = row['role'] as String;
@@ -109,7 +134,8 @@ List<PublishedModelFile> _parseFiles(Object? value, int totalBytes) {
         (row['licence'] as String).isEmpty) {
       throw const FormatException('Invalid model file');
     }
-    total += size;
+    final optional = row['optional'] == true;
+    if (!optional) total += size;
     files.add(
       PublishedModelFile(
         role: role,
@@ -118,6 +144,10 @@ List<PublishedModelFile> _parseFiles(Object? value, int totalBytes) {
         sizeBytes: size,
         sha256: digest,
         licence: row['licence'] as String,
+        optional: optional,
+        codecRuntimes: row['codec_runtimes'] == null
+            ? null
+            : List.unmodifiable(row['codec_runtimes'] as List),
       ),
     );
   }

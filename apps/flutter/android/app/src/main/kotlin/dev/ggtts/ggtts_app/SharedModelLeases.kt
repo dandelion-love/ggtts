@@ -26,10 +26,10 @@ internal class SharedModelLeases(private val backend: SharedModelReadBackend) : 
 
     override fun open(tree: String, files: List<SharedModelReadSpec>): SharedModelLease {
         check(!closed && !poisoned && token == null) { "A shared model lease is unavailable" }
-        require(files.isNotEmpty() && files.size <= 3)
+        require(files.isNotEmpty() && files.size <= 4)
         require(files.map { it.role }.toSet().size == files.size)
         for (file in files) {
-            require(file.role in setOf("model", "codec", "voice"))
+            require(file.role in setOf("model", "codec", "codec_litert", "voice"))
             require(file.size > 0 && file.sha256.matches(Regex("[0-9a-f]{64}")))
         }
         val opened = mutableListOf<SharedModelDescriptor>()

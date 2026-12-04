@@ -2,6 +2,11 @@
 
 ## 2026-12-03
 
+- Ran the code predictor's verify pass whole on the Fold5's NPU through LiteRT (#756). The NPU computes K and V
+  repeated to 16 heads wrong (scores saturate at about 11,600), so the export gained `--gqa reshape`, which matches
+  torch at 0.99994. A pass then costs 4.1 to 4.3 ms at 1 to 8 rows against ggml's 2.94 ms one row on one thread: a K=4
+  chain meets the speculative bar by about 9% with its heads on LiteRT's CPU, before per-pass costs not yet measured;
+  K=8 does not. The Tab S9 was not measured.
 - Measured LiteRT's GPU fp16 codec decode against fp32 and ggml on 24 lines (#759): its log-mel distance from fp32
   is 10.2x the no-op floor's largest (fp32 against ggml), with ASR CER inside the floor's spread, and 20 and 30 dB of
   planted noise were seen. Measurably different with no functional failure; audibly untested until a blind listen.

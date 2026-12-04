@@ -24,6 +24,12 @@ calls can be timed between verify passes with each head's own weights.
 
 `--check` compares each `v{k}` against k one-row steps in torch from the same cache, and the LiteRT output against
 torch, and prints the largest difference.
+
+`--gqa reshape` (#756) lets q's 16 heads read the 8 KV heads by reshaping q to `[1, 8, 2k, 128]`, where the default
+repeats K and V to 16 heads with `repeat_interleave`. The two are the same function. Qualcomm's NPU (the HTP, through
+LiteRT's dispatch) computes the repeated form wrong: the attention scores saturate at about +-11,600 and the hidden
+output does not correlate with the CPU's (0.03), while q and the cache match. The reshaped form matches torch at a
+worst row correlation of 0.99994. The CPU gives the same output either way.
 """
 
 import argparse
@@ -39,6 +45,9 @@ LAYERS, HEADS, KV_HEADS, HEAD_DIM, HIDDEN = 5, 16, 8, 128, 1024
 VOCAB, CACHE = 2048, 17
 EPS, THETA = 1e-6, 1e6
 PREFIX = "talker.code_predictor."
+
+
+GQA = "repeat"
 
 
 def rms(x, weight):
@@ -91,10 +100,19 @@ class Verify(nn.Module):
             vc = v_all[i] * (1.0 - written) + torch.matmul(scatter, vv)
             k_new.append(kc)
             v_new.append(vc)
-            kr = kc.repeat_interleave(HEADS // KV_HEADS, dim=1)
-            vr = vc.repeat_interleave(HEADS // KV_HEADS, dim=1)
-            att = torch.matmul(q, kr.transpose(2, 3)) * (HEAD_DIM**-0.5) + mask
-            out = torch.matmul(att.softmax(dim=-1), vr).transpose(1, 2).reshape(1, k, HEADS * HEAD_DIM)
+            if GQA == "reshape":
+                # q head h reads KV head h // G: [1, 16, k, 128] -> [1, 8, G*k, 128], row g*k + r.
+                g = HEADS // KV_HEADS
+                qg = q.reshape(1, KV_HEADS, g * k, HEAD_DIM)
+                mg = torch.cat([mask] * g, dim=2)
+                att = torch.matmul(qg, kc.transpose(2, 3)) * (HEAD_DIM**-0.5) + mg
+                out = torch.matmul(att.softmax(dim=-1), vc).reshape(1, HEADS, k, HEAD_DIM)
+                out = out.transpose(1, 2).reshape(1, k, HEADS * HEAD_DIM)
+            else:
+                kr = kc.repeat_interleave(HEADS // KV_HEADS, dim=1)
+                vr = vc.repeat_interleave(HEADS // KV_HEADS, dim=1)
+                att = torch.matmul(q, kr.transpose(2, 3)) * (HEAD_DIM**-0.5) + mask
+                out = torch.matmul(att.softmax(dim=-1), vr).transpose(1, 2).reshape(1, k, HEADS * HEAD_DIM)
             x = x + F.linear(out, self.w(i, "self_attn.o_proj.weight"))
             h2 = rms(x, self.w(i, "post_attention_layernorm.weight"))
             gate = F.silu(F.linear(h2, self.w(i, "mlp.gate_proj.weight")))
@@ -174,7 +192,7 @@ def check(module, out, rows):
 
 
 def main():
-    global LAYERS
+    global LAYERS, GQA
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("snapshot")
     p.add_argument("out")
@@ -183,7 +201,10 @@ def main():
     p.add_argument("--check", action="store_true")
     p.add_argument("--layers", type=int, default=LAYERS, help="profiling: keep the first L layers")
     p.add_argument("--heads", type=int, default=1, help="profiling: export heads 0..N-1 as h0.. in place of head")
+    p.add_argument("--gqa", choices=["repeat", "reshape"], default="repeat",
+                   help="repeat K and V to 16 heads, or reshape q onto the 8 KV heads (needed on Qualcomm's NPU, #756)")
     args = p.parse_args()
+    GQA = args.gqa
     assert 1 <= args.layers <= LAYERS and 1 <= args.heads <= 15
     LAYERS = args.layers
     assert all(1 <= k <= 15 for k in args.rows), "rows are 1 to 15"

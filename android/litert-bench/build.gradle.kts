@@ -34,8 +34,27 @@ kotlin {
     }
 }
 
+// #756: the Qualcomm NPU (`--es accel npu`) needs LiteRT's Qualcomm dispatch and compiler plugin (Apache-2.0) and
+// Qualcomm's QNN runtime, which is under Qualcomm's own AI Stack License (revocable, with an indemnity; object code may
+// be redistributed only inside an application). Neither is fetched unless -Pggtts.litertNpu=true is given, so building
+// the bench does not accept that licence for anyone who did not ask for the NPU.
+val npu = providers.gradleProperty("ggtts.litertNpu").orNull == "true"
+
+android {
+    // The QNN libraries are opened from the app's native library directory, so they must be extracted to it.
+    packaging { jniLibs { useLegacyPackaging = npu } }
+    // Its own package, so it installs beside a CPU/GPU bench without replacing it or its files.
+    if (npu) defaultConfig { applicationIdSuffix = ".npu" }
+}
+
 dependencies {
     // Google's LiteRT runtime and its GPU accelerator, pinned (Apache-2.0).
     implementation("com.google.ai.edge.litert:litert:2.4.1")
     implementation("com.google.ai.edge.litert:litert-gpu:2.4.1")
+    if (npu) {
+        // sha256 bcdb085afef54baea3624fa6effc98c0535a06aad97e969f7e87b25303e8599d (Google Maven).
+        implementation("com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.4.1")
+        // sha256 02fb79bc70368e86a27c4d26f54cb030f51575f18ee1cc9bd5f2fdf195b30f6c (Maven Central).
+        implementation("com.qualcomm.qti:qnn-runtime:2.52.0")
+    }
 }

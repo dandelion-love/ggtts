@@ -267,6 +267,19 @@ pub fn pick(facts: &Facts, device: Option<&str>) -> &'static Profile {
     profiles::profile(name).expect("every name pick returns is a profile")
 }
 
+/// Why this build cannot run `profile`, or `None` when it can (#830): a profile that sets a device needs that
+/// backend. A saved one is ignored for it and a configure refuses it, so a cache shared by a CUDA build and a CPU
+/// build never leaves the CPU build refusing every load.
+pub fn cannot_run(profile: &Profile, facts: &Facts) -> Option<String> {
+    match profile.device {
+        Some("cuda") if !facts.cuda_built => Some(format!(
+            "{} needs CUDA, and this build has no CUDA backend",
+            profile.name
+        )),
+        _ => None,
+    }
+}
+
 /// The threads a profile asks for on `facts`.
 pub fn threads(profile: &Profile, facts: &Facts) -> i32 {
     match profile.threads {
@@ -386,7 +399,10 @@ pub fn apply_saved(load: &mut Load, facts: Facts, saved: Option<Result<String, S
     let given = load.profile.clone();
     let (saved_name, saved_ignored) = match (&given, saved) {
         (None, Some(Ok(n))) => match profiles::profile(&n) {
-            Some(_) => (Some(n), None),
+            Some(p) => match cannot_run(p, &facts) {
+                None => (Some(n), None),
+                Some(why) => (None, Some(format!("the saved profile {n:?} cannot run here: {why}"))),
+            },
             None => (
                 None,
                 Some(format!("the saved profile {n:?} is not a profile in this build")),
@@ -568,6 +584,18 @@ pub fn configure_with(
     };
     let r = apply_with(&mut load, facts)?;
     let profile = profiles::profile(r.profile).expect("apply_with returns a profile");
+    if let Some(why) = cannot_run(profile, &r.facts) {
+        return Err(format!(
+            "load.profile: {why}; it would make every later load here refuse"
+        ));
+    }
+    // A device given to configure only steers `auto`'s pick; one this build cannot run is said, never saved.
+    let device_ignored = match req.device.as_deref() {
+        Some("cuda") if !r.facts.cuda_built => {
+            Some("load.device cuda: this build has no CUDA backend, so the profile is for the CPU".to_string())
+        }
+        _ => None,
+    };
     let root = crate::cache_root(req.cache_dir.as_deref())?;
     let cache = ggtts_models::Cache::new(root.clone());
     let files = fetch_files(&cache, profile.files, req.offline, fetch, say)?;
@@ -581,16 +609,36 @@ pub fn configure_with(
         "files": files,
         "ggtts": env!("CARGO_PKG_VERSION"),
     });
+    if let Some(note) = device_ignored {
+        record["device_ignored"] = note.into();
+    }
+    let path = write_saved(&root, &format!("{record:#}\n"))?;
+    record["saved"] = path.display().to_string().into();
+    Ok(record)
+}
+
+/// Writes the saved profile in `root` whole or not at all: to a name no other writer in this process or another one
+/// uses, then renamed over [`SAVED_FILE`], so a load never reads half a file and two configures never share a
+/// temporary file.
+fn write_saved(root: &Path, text: &str) -> Result<PathBuf, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let path = root.join(SAVED_FILE);
-    std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let tmp = root.join(format!("{SAVED_FILE}.tmp-{}", std::process::id()));
-    std::fs::write(&tmp, format!("{record:#}\n")).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp = root.join(format!(
+        "{SAVED_FILE}.tmp-{}-{}-{nanos}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("{}: {e}", path.display())
     })?;
-    record["saved"] = path.display().to_string().into();
-    Ok(record)
+    Ok(path)
 }
 
 /// Each of `files` in `cache`: present already, fetched now (unless `offline`), or missing.
@@ -633,7 +681,12 @@ pub fn configure_lines(report: &serde_json::Value) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default();
-    let mut lines = vec![format!(
+    let mut lines: Vec<String> = report["device_ignored"]
+        .as_str()
+        .map(String::from)
+        .into_iter()
+        .collect();
+    lines.push(format!(
         "profile {} ({}): {}",
         report["profile"].as_str().unwrap_or("?"),
         report["picked_by"].as_str().unwrap_or("?"),
@@ -642,7 +695,7 @@ pub fn configure_lines(report: &serde_json::Value) -> Vec<String> {
         } else {
             settings.join(", ")
         }
-    )];
+    ));
     for f in report["files"].as_array().into_iter().flatten() {
         let state = match (f["present"].as_bool(), f["fetched"].as_bool()) {
             (Some(true), Some(true)) => "downloaded",
@@ -650,7 +703,7 @@ pub fn configure_lines(report: &serde_json::Value) -> Vec<String> {
             _ => "missing (offline)",
         };
         lines.push(format!(
-            "  {:<8} {} ({}) {state}",
+            "  {:<8} {}, {}: {state}",
             f["role"].as_str().unwrap_or(""),
             f["file"].as_str().unwrap_or(""),
             ggtts_models::human(f["size"].as_u64().unwrap_or(0)),
@@ -1299,6 +1352,83 @@ mod tests {
         };
         assert!(configure_with(&req, android(true), &NoNetwork, &mut |_| {}).is_err());
         assert_eq!(read_saved(Some(&dir)), None, "a refused configure saves nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A CUDA profile on a build without CUDA (#830 review F1): configure refuses to save it, and a load that finds
+    /// one saved (a CUDA build sharing the cache) ignores it with a reason and picks `auto`, so it never refuses. On a
+    /// CUDA build the saved one is used. A device given to configure that the build cannot run is said (F5).
+    #[test]
+    fn a_profile_this_build_cannot_run_is_never_saved_and_a_saved_one_is_ignored() {
+        let dir = scratch("cuda");
+        let named = Configure {
+            profile: Some("desktop-cuda".into()),
+            offline: true,
+            cache_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let e = configure_with(&named, desktop(Some(8), 16, 24), &NoNetwork, &mut |_| {}).unwrap_err();
+        assert!(e.contains("no CUDA backend"), "{e}");
+        assert_eq!(read_saved(Some(&dir)), None, "a refused configure saves nothing");
+        // A CUDA build saves it.
+        configure_with(&named, cuda(), &NoNetwork, &mut |_| {}).unwrap();
+        assert_eq!(read_saved(Some(&dir)), Some(Ok("desktop-cuda".to_string())));
+        // A CPU build sharing the cache loads without it, on the CPU, and says why.
+        let mut load = Load::default();
+        let r = apply_saved(&mut load, desktop(Some(8), 16, 24), read_saved(Some(&dir))).unwrap();
+        assert_eq!((r.profile, r.picked_by), ("desktop-cpu", PickedBy::Auto));
+        assert_eq!(load.device, None, "a saved profile never puts a CPU build on cuda");
+        let why = r.saved_ignored.as_deref().unwrap_or_default();
+        assert!(why.contains("desktop-cuda") && why.contains("no CUDA backend"), "{why}");
+        // The CUDA build uses it.
+        let mut load = Load::default();
+        let r = apply_saved(&mut load, cuda(), read_saved(Some(&dir))).unwrap();
+        assert_eq!(
+            (r.profile, r.picked_by, load.device.as_deref()),
+            ("desktop-cuda", PickedBy::Configured, Some("cuda"))
+        );
+        // configure --device cuda on a CPU build: the CPU profile, and the device said to be unused.
+        let req = Configure {
+            device: Some("cuda".into()),
+            offline: true,
+            cache_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let report = configure_with(&req, desktop(Some(8), 16, 24), &NoNetwork, &mut |_| {}).unwrap();
+        assert_eq!(report["profile"], "desktop-cpu");
+        let lines = configure_lines(&report);
+        assert!(lines[0].contains("no CUDA backend"), "{lines:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The saved file is replaced whole (F3): written to a temporary name unique to the writer and renamed, never
+    /// written in place. A hard link to the old file keeps the old text, which an in-place write would change, and
+    /// writers at once each succeed.
+    #[test]
+    fn the_saved_profile_is_replaced_never_written_in_place() {
+        let dir = scratch("replace");
+        std::fs::create_dir_all(&dir).unwrap();
+        let elsewhere = dir.join("elsewhere.json");
+        std::fs::write(&elsewhere, "old").unwrap();
+        std::fs::hard_link(&elsewhere, dir.join(SAVED_FILE)).unwrap();
+        write_saved(&dir, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(SAVED_FILE)).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "old", "written in place");
+        let writers: Vec<_> = (0..8)
+            .map(|i| {
+                let dir = dir.clone();
+                std::thread::spawn(move || write_saved(&dir, &format!("writer {i}")))
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap().unwrap();
+        }
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(left.is_empty(), "temporary files left: {left:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -918,6 +918,11 @@ pub fn select_release(
     ggtts_models::select(engine, model).map_err(|m| key_err("load.model", format!("load.model: {m}")))
 }
 
+/// The notice a load gives when it could not use the saved profile: why, and the profile `auto` picked instead.
+pub fn saved_ignored_notice(picked: &str, why: &str) -> String {
+    format!("profile: the saved profile was not used ({why}); auto picked {picked}")
+}
+
 /// Load an engine. `notice` receives the download notice and progress of a default model file. Every refusal comes
 /// before any text is rendered; a setting the engine does not take, and `cuda` on a build without it, before any file
 /// is read or downloaded.
@@ -941,7 +946,14 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
         cache_dir: req.tuning.cache_dir.clone(),
         ..Default::default()
     };
-    crate::profile::apply_for(name, &mut profiled).map_err(|e| key_err("load.profile", e))?;
+    let resolved = crate::profile::apply_for(name, &mut profiled).map_err(|e| key_err("load.profile", e))?;
+    // A saved profile the load could not use is said through the notice every front end hands its caller (#830),
+    // never only in a timing report.
+    if let Some(r) = &resolved {
+        if let Some(why) = &r.saved_ignored {
+            notice(&saved_ignored_notice(r.profile, why));
+        }
+    }
     let threads = profiled.threads.filter(|n| *n > 0).unwrap_or(DEFAULT_THREADS);
     req.device = match profiled.device.as_deref() {
         Some("cuda") => Device::Cuda,
@@ -1432,6 +1444,42 @@ mod tests {
             &wording(),
             &mut |_| {},
         )
+    }
+
+    /// #830 review F2: a saved profile the load cannot use is said through the load's notice, which every front end
+    /// hands its caller, not only in a timing report.
+    #[test]
+    fn an_unusable_saved_profile_is_a_notice() {
+        let dir = std::env::temp_dir().join(format!("ggtts-saved-notice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(crate::profile::SAVED_FILE), "not json").unwrap();
+        let mut said = Vec::new();
+        let opened = open(
+            Request {
+                engine: "fake",
+                model: None,
+                codec: None,
+                voice: None,
+                speaker: None,
+                instruction: None,
+                device: Device::Cpu,
+                threads: 0,
+                models: None,
+                tuning: crate::Tuning {
+                    cache_dir: Some(dir.clone()),
+                    ..Default::default()
+                },
+            },
+            &wording(),
+            &mut |m| said.push(m.to_string()),
+        );
+        assert!(opened.is_ok());
+        assert!(
+            said.iter()
+                .any(|m| m.starts_with("profile: the saved profile was not used") && m.contains("not JSON")),
+            "{said:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #830: an explicit cpu device wins over a named desktop-cuda; with no device given, the named profile's cuda is

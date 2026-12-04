@@ -941,6 +941,12 @@ fn render_with_models(
     // The device profile (#830): `auto` picked from the platform, its settings filling only what is unset, in the one
     // step every front end runs (`ggtts_load::profile`), before anything is planned or loaded.
     let profile = ggtts_load::profile::apply_for(&name, &mut a.load)?;
+    if let Some(why) = profile
+        .as_ref()
+        .and_then(|r| r.saved_ignored.as_deref().map(|w| (r.profile, w)))
+    {
+        eprintln!("{}", ggtts_load::binding::saved_ignored_notice(why.0, why.1));
+    }
     load_steering(&mut a, log)?;
     // Validate and plan before opening output files or loading model weights.
     let preplanned = if let Some((title, paragraphs)) = story_input {

@@ -98,8 +98,10 @@ platform, or the one named), downloads the files that profile renders with that 
 saves the choice as `profile.json` in the cache root. Every later load with `load.profile` unset then uses the saved
 profile, and the timing report says `picked_by: configured`. `load.profile` `auto` picks from the platform again, and an
 option given explicitly still wins. A saved file that cannot be used (unreadable, another format, a profile this build
-does not have) never fails a load: `auto` picks, and the report's `saved_ignored` says why. Run it again to change the
-choice.
+does not have, or one it cannot run, such as `desktop-cuda` saved by a CUDA build that shares the cache) never fails a
+load: `auto` picks, the load's notice says why (each front end hands it on as it does a download notice), and so does
+the timing report's `saved_ignored`. Configure refuses to save a profile this build cannot run, and a `--device cuda`
+that a build without CUDA cannot use is said on its first line, never saved. Run it again to change the choice.
 
 It is one function, `ggtts_load::profile::configure`, and every front end calls it with the same request: `load.engine`,
 `load.profile`, `load.device`, `load.offline` and `load.cache_dir`. Any other option is refused by name.
@@ -117,8 +119,8 @@ with whether it is present, its size and whether this run fetched it. On a deskt
 ```
 $ ggtts-render --configure
 profile desktop-cpu (auto): threads 8
-  talker   qwen3-tts-...-q4_0.gguf (1.2 GiB) present
-  codec    qwen3-tts-...-codec.gguf (291 MiB) present
+  talker   qwen3-tts-...-q4_0.gguf, 1.30 GB (1298869472 bytes): present
+  codec    qwen3-tts-...-codec.gguf, 291.15 MB (291150624 bytes): present
 saved C:\Users\me\AppData\Local\ggtts\cache\profile.json
 ```
 

@@ -67,7 +67,11 @@ pub fn resolve(
         return Err(unknown(&req.engine));
     }
     let engine = req.engine.clone();
-    profile::apply_for(&engine, req)?;
+    if let Some(r) = profile::apply_for(&engine, req)? {
+        if let Some(why) = &r.saved_ignored {
+            say(&binding::saved_ignored_notice(r.profile, why));
+        }
+    }
     // A model named by release is that release's files, resolved like a default ([`ggtts_models::select`]).
     let named = ggtts_models::select(&req.engine, req.model.as_deref()).map_err(|m| format!("--model: {m}"))?;
     if named.is_some() {

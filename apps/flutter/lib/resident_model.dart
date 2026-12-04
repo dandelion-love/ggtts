@@ -9,9 +9,15 @@ import 'dart:convert';
 /// Cancellation must be signalled independently while a native call blocks;
 /// [cancelled] is checked again after load, before any operation can start.
 class ResidentModel<T extends Object> {
-  ResidentModel({required this.load, required this.release});
+  ResidentModel({required this.load, required this.release, this.onReplace});
 
   final FutureOr<T> Function(Map<String, Object?> document) load;
+
+  /// Told the dotted keys whose values differ when a loaded model is replaced
+  /// by a changed document (never the values, which can hold private paths),
+  /// so a log can say why a read reloaded the engine.
+  final void Function(List<String> changed)? onReplace;
+  Map<String, Object?>? _document;
   final FutureOr<void> Function(T model) release;
   Future<void> _tail = Future<void>.value();
   Future<void>? _closeFuture;
@@ -36,6 +42,7 @@ class ResidentModel<T extends Object> {
     final old = _model;
     _model = null;
     _key = null;
+    _document = null;
     if (old != null) {
       try {
         await release(old);
@@ -87,11 +94,16 @@ class ResidentModel<T extends Object> {
 
       if (await interrupted()) throw const ResidentStopped();
       if (_key != key || _model == null) {
+        final previous = _document;
+        if (_model != null && previous != null) {
+          onReplace?.call(changedKeys(previous, snapshot));
+        }
         await _evict();
         if (await interrupted()) throw const ResidentStopped();
         final value = await (open ?? load)(snapshot);
         _model = value;
         _key = key;
+        _document = snapshot;
       }
       try {
         if (await interrupted()) throw const ResidentStopped();
@@ -181,4 +193,24 @@ Object? _canonical(Object? value) {
   }
   if (value is List) return value.map(_canonical).toList();
   return value;
+}
+
+/// The dotted keys whose values differ between two documents, sorted: a key in
+/// only one of them, or a leaf whose JSON differs. Maps are walked; lists and
+/// other values compare whole.
+List<String> changedKeys(Map a, Map b, [String prefix = '']) {
+  final out = <String>[];
+  final keys = {...a.keys, ...b.keys}.map((k) => k.toString()).toList()..sort();
+  for (final key in keys) {
+    final path = prefix.isEmpty ? key : '$prefix.$key';
+    final x = a[key], y = b[key];
+    if (x is Map && y is Map) {
+      out.addAll(changedKeys(x, y, path));
+    } else if (!a.containsKey(key) ||
+        !b.containsKey(key) ||
+        jsonEncode(x) != jsonEncode(y)) {
+      out.add(path);
+    }
+  }
+  return out;
 }

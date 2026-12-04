@@ -27,6 +27,28 @@ class MemoryReaderSettings extends SettingsStore {
 }
 
 void main() {
+  // The engine is prepared online (the cache lacked a file, so the person chose
+  // to download). A plain read must send that same offline value, or the
+  // resident engine sees a changed document and reloads (a LiteRT GPU decoder
+  // then compiles again).
+  testWidgets('after an online prepare a plain read sends offline=false', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, downloadFirst: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (event) => event['kind'] == 'render_request',
+      );
+      expect(((request['load'] as Map)['load'] as Map)['offline'], false);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+
   for (final supported in [true, false]) {
     testWidgets(
       'preset prefetch $supported preserves the correct load policy',
@@ -1046,6 +1068,7 @@ class Harness {
     bool enlargedText = false,
     bool steering = false,
     Future<bool> Function(String, String?)? prefetchSteering,
+    bool downloadFirst = false,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -1112,33 +1135,41 @@ class Harness {
               )
             : null,
         home: ReadPage(
-          prepare: (_) async => {
-            'stream_evidence': follow || followGeneration || followHandoff,
-            'schema':
-                !legacySchema &&
-                    (frameCapable || unsupportedSavedFrame || steering)
-                ? <String, Object?>{
-                    'properties': {
-                      'render': {
-                        'properties': {
-                          if (frameCapable || unsupportedSavedFrame)
-                            'stream_unit': {},
-                          if (steering) ...{
-                            'steer': {},
-                            'steer_scale': {},
-                            'steer_layers': {},
+          prepare: (doc) async =>
+              downloadFirst && (doc['load'] as Map)['offline'] == true
+              ? throw StateError(
+                  'ggtts error -3: talker test.gguf is not in the cache (/cache/test.gguf) and offline mode does not download it from https://example.test/test.gguf',
+                )
+              : {
+                  'stream_evidence':
+                      follow || followGeneration || followHandoff,
+                  'schema':
+                      !legacySchema &&
+                          (frameCapable || unsupportedSavedFrame || steering)
+                      ? <String, Object?>{
+                          'properties': {
+                            'render': {
+                              'properties': {
+                                if (frameCapable || unsupportedSavedFrame)
+                                  'stream_unit': {},
+                                if (steering) ...{
+                                  'steer': {},
+                                  'steer_scale': {},
+                                  'steer_layers': {},
+                                },
+                              },
+                            },
                           },
-                        },
-                      },
-                    },
-                  }
-                : <String, Object?>{},
-            'capabilities': <String, Object?>{
-              'cancellable': cancellable,
-              if (steering) 'steering': true,
-              'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
-            },
-          },
+                        }
+                      : <String, Object?>{},
+                  'capabilities': <String, Object?>{
+                    'cancellable': cancellable,
+                    if (steering) 'steering': true,
+                    'stream_units': frameCapable
+                        ? ['chunk', 'frame']
+                        : ['chunk'],
+                  },
+                },
           loadSettings: choiceStore.load,
           openSettingsStore: () async => choiceStore,
           readDirectory: () async {
@@ -1185,6 +1216,10 @@ class Harness {
         ),
       ),
     );
+    if (downloadFirst) {
+      await harness.waitText('Download missing model files');
+      await tester.tap(find.text('Download missing model files'));
+    }
     await harness.waitText('Model ready.');
     return harness;
   }

@@ -132,6 +132,28 @@ class Head(nn.Module):
         return F.linear(hidden, self.weight)
 
 
+class HeadsBatch(nn.Module):
+    """A pass's heads in one call (#793): `[k, 1024]` hidden rows -> `[k, 2048]` verify logits, row r through its own
+    head, and `[k - 1, 2048]` draft logits, the last row through k - 1 further heads. Heads 0..k-1 verify and heads
+    1..k-1 draft here; which heads a row takes changes no cost."""
+
+    def __init__(self, verify, draft, form="bmm"):
+        super().__init__()
+        self.form = form
+        self.register_buffer("verify", verify.transpose(1, 2).contiguous(), persistent=False)  # [k, 1024, 2048]
+        self.register_buffer("verify_fc", verify.clone(), persistent=False)  # [k, 2048, 1024]
+        self.register_buffer("draft", draft.reshape(-1, HIDDEN), persistent=False)  # [(k - 1) * 2048, 1024]
+        self.k = verify.shape[0]
+
+    def forward(self, rows):
+        if self.form == "bmm":
+            v = torch.bmm(rows.unsqueeze(1), self.verify).squeeze(1)
+        else:  # one fully connected op per row
+            v = torch.cat([F.linear(rows[r : r + 1], self.verify_fc[r]) for r in range(self.k)])
+        d = F.linear(rows[-1:], self.draft).reshape(self.k - 1, -1)
+        return v, d
+
+
 def load(snapshot):
     r = safe_open(os.path.join(snapshot, "model.safetensors"), framework="pt")
     weights = {}
@@ -191,6 +213,30 @@ def check(module, out, rows):
     return worst
 
 
+def check_hb(heads, path, ks):
+    """Each hb{k} against the heads run one at a time in torch, on Gaussian rows: the worst |difference| over the
+    largest |logit|, and the share of rows (verify and draft, 16 draws per k) whose argmax agrees."""
+    from ai_edge_litert.interpreter import Interpreter
+
+    tfl = Interpreter(model_path=path)
+    rng = np.random.default_rng(793)
+    worst, same, total = 0.0, 0, 0
+    for k, _ in ((k, n) for k in ks for n in range(16)):
+        rows = rng.standard_normal((k, HIDDEN)).astype(np.float32)
+        run = tfl.get_signature_runner(f"hb{k}")
+        out = run(**{next(iter(run.get_input_details())): rows})
+        v, d = sorted(out.values(), key=lambda a: a.shape[0], reverse=True)
+        t = torch.from_numpy(rows)
+        rv = torch.stack([F.linear(t[r], heads[r]) for r in range(k)]).numpy()
+        rd = torch.stack([F.linear(t[-1], heads[1 + j]) for j in range(k - 1)]).numpy()
+        for a, b in ((v, rv), (d, rd)):
+            assert a.shape == b.shape, (k, a.shape, b.shape)
+            worst = max(worst, float(np.abs(a - b).max() / np.abs(b).max()))
+            same += int((a.argmax(-1) == b.argmax(-1)).sum())
+            total += a.shape[0]
+    return worst, same / total
+
+
 def main():
     global LAYERS, GQA
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -201,6 +247,12 @@ def main():
     p.add_argument("--check", action="store_true")
     p.add_argument("--layers", type=int, default=LAYERS, help="profiling: keep the first L layers")
     p.add_argument("--heads", type=int, default=1, help="profiling: export heads 0..N-1 as h0.. in place of head")
+    p.add_argument("--batched-heads", choices=["bmm", "fc"],
+                   help="also export hb{k} for each k > 1: a pass's k verify heads and k - 1 drafter heads in one call "
+                   "(#793), as one batched matmul or one fully connected op per row")
+    p.add_argument("--heads-only", action="store_true",
+                   help="export the heads alone (head, and hb{k} with --batched-heads), for a CPU heads model such as "
+                   "--quant int8 beside an fp32 trunk on the NPU (#793)")
     p.add_argument("--gqa", choices=["repeat", "reshape"], default="repeat",
                    help="repeat K and V to 16 heads, or reshape q onto the 8 KV heads (needed on Qualcomm's NPU, #756)")
     args = p.parse_args()
@@ -214,13 +266,25 @@ def main():
     weights, heads = load(args.snapshot)
     module = Verify(weights).eval()
     conv = None
-    for k in sorted(args.rows):
-        conv = (litert_torch.signature if conv is None else conv.signature)(f"v{k}", module, sample(k))
+
+    def add(name, mod, args_):
+        nonlocal_conv[0] = (litert_torch.signature if nonlocal_conv[0] is None else nonlocal_conv[0].signature)(
+            name, mod, args_)
+
+    nonlocal_conv = [None]
+    if not args.heads_only:
+        for k in sorted(args.rows):
+            add(f"v{k}", module, sample(k))
     if args.heads == 1:
-        conv = conv.signature("head", Head(heads[0].clone()).eval(), (torch.zeros(1, HIDDEN),))
+        add("head", Head(heads[0].clone()).eval(), (torch.zeros(1, HIDDEN),))
     else:
         for i in range(args.heads):
-            conv = conv.signature(f"h{i}", Head(heads[i].clone()).eval(), (torch.zeros(1, HIDDEN),))
+            add(f"h{i}", Head(heads[i].clone()).eval(), (torch.zeros(1, HIDDEN),))
+    if args.batched_heads:
+        for k in sorted(r for r in args.rows if r > 1):
+            add(f"hb{k}", HeadsBatch(heads[:k].clone(), heads[1:k].clone(), args.batched_heads).eval(),
+                (torch.zeros(k, HIDDEN),))
+    conv = nonlocal_conv[0]
     kw = {}
     if args.quant != "fp32":
         from litert_torch.generative.quantize import quant_recipes
@@ -228,12 +292,17 @@ def main():
         kw["quant_config"] = (quant_recipes.full_fp16_recipe() if args.quant == "fp16"
                               else quant_recipes.full_dynamic_recipe())
     conv.convert(**kw).export(args.out)
-    print(f"exported {args.out}: {args.layers} layers, signatures {', '.join(f'v{k}' for k in sorted(args.rows))}, "
+    trunk = "no trunk" if args.heads_only else ", ".join(f"v{k}" for k in sorted(args.rows))
+    print(f"exported {args.out}: {args.layers} layers, signatures {trunk}, "
           f"{'head' if args.heads == 1 else f'h0..h{args.heads - 1}'}; "
           f"{args.quant} weights, {os.path.getsize(args.out):,} bytes")
     if args.check:
-        worst = check(module, args.out, sorted(args.rows))
-        print(f"worst LiteRT difference: {worst:.2e} of the largest value")
+        if not args.heads_only:
+            worst = check(module, args.out, sorted(args.rows))
+            print(f"worst LiteRT difference: {worst:.2e} of the largest value")
+        if args.batched_heads:
+            worst, agree = check_hb(heads, args.out, sorted(r for r in args.rows if r > 1))
+            print(f"hb worst difference: {worst:.2e}; argmax agrees on {agree:.1%} of rows")
 
 
 if __name__ == "__main__":

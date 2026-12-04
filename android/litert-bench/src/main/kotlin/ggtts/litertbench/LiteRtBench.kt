@@ -105,6 +105,7 @@ object Main {
                 a["runs"]?.toInt() ?: 5, (a["signatures"] ?: "t64,t128,t192").split(',').filter { it.isNotBlank() },
                 a["precision"] ?: "fp16", a["codes"], a["frames"]?.toInt() ?: 0, out, tag, a["cycle"] == "true",
                 a["xnnflags"]?.toInt(), a["wcache"], a["warm"]?.toInt() ?: 1, a["filled"] == "true", a["htp"] ?: "burst", a["inputs"], a["spec"]?.toInt() ?: 0,
+                a["batch"] == "true", a["heads"],
             )
         } catch (e: Throwable) {
             e.printStackTrace()
@@ -137,6 +138,8 @@ object Bench {
         htp: String = "burst",
         inputsDir: String? = null,
         spec: Int = 0,
+        batch: Boolean = false,
+        headsPath: String? = null,
     ): String {
         val env = if (accel == "npu") {
             // The HTP's skeleton library is loaded by the DSP from ADSP_LIBRARY_PATH.
@@ -176,7 +179,7 @@ object Bench {
         val codes = codesFile?.let { readInts(File(it)) }
         val rows = mutableListOf<String>()
         model.use { m ->
-            if (spec > 0) rows += passLoop(m, path, env, spec, runs, warm, inputsDir, threads)
+            if (spec > 0) rows += passLoop(m, headsPath ?: path, env, spec, runs, warm, inputsDir, threads, batch)
             else if (cycle) rows += cycled(m, signatures, runs, warm)
             else for (sig in signatures) {
                 // A codec signature is `t<frames>`, and so is any signature when `--ei frames N` is given (the
@@ -245,8 +248,12 @@ object Bench {
      * positions and mask (`write`), runs `v<k>` on this model's accelerator (`trunk`), reads the hidden rows back
      * (`read`), runs one head per row on LiteRT's CPU with an argmax over its logits (`heads`), and runs k - 1 more
      * head calls for the next pass's drafts (`drafter`). Every part is timed on the wall clock; `total` is the pass.
+     * With `batch`, `heads` is one call of `hb<k>` (all k verify heads and the k - 1 drafter heads, exported with
+     * `--batched-heads`) with the argmax of its verify rows, and `drafter` is the argmax of its draft rows. Before
+     * timing, both ways run once on the same rows and `hb_vs_head` is their worst difference over the largest logit.
+     * `path` is the model the heads load from on the CPU: the trunk's own file, or `heads=<file>` (`--heads-only`).
      */
-    private fun passLoop(m: CompiledModel, path: String, env: Environment, k: Int, runs: Int, warm: Int, inputsDir: String?, threads: Int): String {
+    private fun passLoop(m: CompiledModel, path: String, env: Environment, k: Int, runs: Int, warm: Int, inputsDir: String?, threads: Int, batch: Boolean = false): String {
         val sig = "v$k"
         val cpu = CompiledModel.create(path, CompiledModel.Options(Accelerator.CPU).apply {
             cpuOptions = CompiledModel.CpuOptions(threads, null, null)
@@ -259,6 +266,11 @@ object Bench {
         val mask = ins[2].readFloat()
         val hIn = cpu.createInputBuffers("head")
         val hOut = cpu.createOutputBuffers("head")
+        val bSig = "hb$k"
+        val bIn = if (batch) cpu.createInputBuffers(bSig) else emptyList()
+        val bOut = if (batch) cpu.createOutputBuffers(bSig) else emptyList()
+        // hb's two outputs in either order: the verify logits are the k-row one.
+        val (bV, bD) = if (batch && bOut[0].readFloat().size == k * 2048) Pair(0, 1) else Pair(1, 0)
         m.run(ins, outs, sig)
         val parts = listOf("cache", "write", "trunk", "read", "heads", "drafter", "total")
         val t = parts.map { DoubleArray(runs) }
@@ -270,6 +282,29 @@ object Bench {
             var best = 0
             for (i in logits.indices) if (logits[i] > logits[best]) best = i
             sink += best
+        }
+        fun argmaxRows(x: FloatArray, n: Int) {
+            for (row in 0 until n) {
+                var best = row * 2048
+                for (i in row * 2048 until (row + 1) * 2048) if (x[i] > x[best]) best = i
+                sink += best - row * 2048
+            }
+        }
+        var hbVsHead = Double.NaN
+        if (batch) {
+            val h0 = outs[0].readFloat()
+            bIn[0].writeFloat(h0)
+            cpu.run(bIn, bOut, bSig)
+            val bv = bOut[bV].readFloat()
+            val bd = bOut[bD].readFloat()
+            // Head 0 is the only single head exported, so compare row 0 of the verify logits; hb's export checks the rest.
+            hIn[0].writeFloat(h0.copyOfRange(0, 1024))
+            cpu.run(hIn, hOut, "head")
+            val ref = hOut[0].readFloat()
+            var diff = 0.0; var big = 0.0
+            for (i in ref.indices) { diff = maxOf(diff, Math.abs((bv[i] - ref[i]).toDouble())); big = maxOf(big, Math.abs(ref[i].toDouble())) }
+            hbVsHead = diff / big
+            check(bd.size == (k - 1) * 2048) { "hb$k draft rows: ${bd.size}" }
         }
         for (r in -warm until runs) {
             val a = System.nanoTime()
@@ -284,9 +319,18 @@ object Bench {
             val d = System.nanoTime()
             val h = outs[0].readFloat()
             val e = System.nanoTime()
-            for (row in 0 until k) head(h.copyOfRange(row * 1024, (row + 1) * 1024))
-            val f = System.nanoTime()
-            for (j in 0 until k - 1) head(h.copyOfRange(0, 1024))
+            val f: Long
+            if (batch) {
+                bIn[0].writeFloat(h)
+                cpu.run(bIn, bOut, bSig)
+                argmaxRows(bOut[bV].readFloat(), k)
+                f = System.nanoTime()
+                argmaxRows(bOut[bD].readFloat(), k - 1)
+            } else {
+                for (row in 0 until k) head(h.copyOfRange(row * 1024, (row + 1) * 1024))
+                f = System.nanoTime()
+                for (j in 0 until k - 1) head(h.copyOfRange(0, 1024))
+            }
             val g = System.nanoTime()
             if (r >= 0) {
                 val marks = longArrayOf(a, b, c, d, e, f, g)
@@ -294,10 +338,10 @@ object Bench {
                 t[6][r] = (g - a) / 1e6
             }
         }
-        (ins + outs + hIn + hOut).forEach { it.close() }
+        (ins + outs + hIn + hOut + bIn + bOut).forEach { it.close() }
         cpu.close()
         val medians = parts.indices.joinToString(", ") { "${quote(parts[it])}: ${t[it].sorted()[runs / 2]}" }
-        return "{\"signature\": ${quote(sig)}, \"spec\": $k, \"passes\": $runs, \"median_ms\": {$medians}, " +
+        return "{\"signature\": ${quote(sig)}, \"spec\": $k, \"batch\": $batch, \"hb_vs_head\": ${if (hbVsHead.isNaN()) "null" else hbVsHead}, \"passes\": $runs, \"median_ms\": {$medians}, " +
             "\"total_ms\": ${t[6].joinToString(prefix = "[", postfix = "]")}, \"argmax_sum\": $sink}"
     }
 

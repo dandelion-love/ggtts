@@ -2,6 +2,10 @@
 
 ## 2026-12-03
 
+- Timed the speculative pass's heads as one call (#793). Seven different fp32 heads cost about 1.5 ms however they are
+  batched, because each reads its own 8 MB. Earlier timings reused head 0 from cache. With int8 heads on the CPU, a K=4
+  pass costs 2.93 ms a code against ggml's 3.08 in the same rounds (−4.9%). That misses the preset 5% bar, and
+  speculation on the NPU is closed.
 - Ran the code predictor's verify pass whole on the Fold5's NPU through LiteRT (#756). The NPU computes K and V
   repeated to 16 heads wrong (scores saturate at about 11,600), so the export gained `--gqa reshape`, which matches
   torch at 0.99994. The NPU's part of a pass is 4.1 to 4.3 ms at 1 to 8 rows, but a whole K=4 pass, with the cache

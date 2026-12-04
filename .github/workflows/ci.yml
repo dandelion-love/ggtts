@@ -383,6 +383,8 @@ jobs:
           one events.log cargo test --locked --release -p ggtts-cli --features ggml --test no_change_real \
             each_event_instrument_preserves_real_qwen_tokens_and_samples -- --exact --ignored --nocapture
           grep -F "model=tiny-fixture" events.log
+          # A batched render's reports list its batches and every component time is measured (#814).
+          one batched-cli.log cargo test --locked --release -p ggtts-cli --features ggml --test batched_cli -- --ignored --nocapture
       - name: The book's steering on the tiny model (a steered chapter differs from an unsteered one, and does not resume it)
         run: |
           set -euo pipefail

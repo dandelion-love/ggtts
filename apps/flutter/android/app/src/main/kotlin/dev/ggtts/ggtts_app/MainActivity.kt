@@ -2,6 +2,7 @@ package dev.ggtts.ggtts_app
 
 import android.app.Dialog
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.ViewGroup
@@ -19,8 +20,11 @@ import java.security.MessageDigest
 
 class MainActivity : FlutterActivity() {
     private val modelPicker by lazy { ModelFilePicker(this) }
+    private val epubPicker by lazy { EpubFilePicker(this) }
     private val sharedText = SharedTextQueue()
     private var sharedTextChannel: MethodChannel? = null
+    private var sharedModelStorage: SharedModelStorage? = null
+    private val sharedModelFolderPicker by lazy { SharedModelFolderPicker(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,12 +57,26 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         modelPicker.close()
+        epubPicker.close()
+        sharedModelStorage?.close()
+        sharedModelFolderPicker.close()
         closeActive?.invoke()
         super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Only a debuggable, explicitly instrumented build reads this private
+        // bootstrap file. The token is never passed in an intent or log.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/diagnostics")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "token" || applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
+                    result.notImplemented()
+                } else {
+                    val token = runCatching { File(filesDir, "ggtts-diagnostics-token").readText().trim() }.getOrNull()
+                    result.success(token?.takeIf { it.matches(Regex("[0-9a-f]{64}")) })
+                }
+            }
         sharedTextChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_text").also { channel ->
             channel.setMethodCallHandler { call, result ->
                 if (call.method == "take") result.success(sharedText.take()) else result.notImplemented()
@@ -66,8 +84,32 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/model_picker")
             .setMethodCallHandler { call, result ->
-                if (call.method != "pick") result.notImplemented()
-                else modelPicker.pick(call.argument<String>("kind"), result)
+                when (call.method) {
+                    "pick", "pickDocument" -> modelPicker.pick(call.argument<String>("kind"), result, call.method == "pickDocument")
+                    "settleDocuments" -> try {
+                        modelPicker.settleDocuments(requireNotNull(call.argument<List<String>>("keep")))
+                        result.success(null)
+                    } catch (_: Exception) { result.error("grant_cleanup", "Could not release unused document access.", null) }
+                    else -> result.notImplemented()
+                }
+            }
+        val diagnosticsStorage = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
+            File(filesDir, "ggtts-diagnostics-token").isFile
+        sharedModelStorage = SharedModelStorage(applicationContext.contentResolver, diagnosticsStorage).also { storage ->
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_model_storage")
+                .setMethodCallHandler { call, result ->
+                    if (call.method == "chooseFolder") sharedModelFolderPicker.pick(result, call.argument<String>("initialTree"))
+                    else storage.handle(call, result)
+                }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/epub_picker")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pick" -> epubPicker.pick(result)
+                    "cancel" -> { epubPicker.cancel(); result.success(null) }
+                    "release" -> result.success(epubPicker.release(call.argument<String>("handle")))
+                    else -> result.notImplemented()
+                }
             }
         AndroidPlaybackBridge.configure(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_feedback")
@@ -99,6 +141,8 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         modelPicker.result(requestCode, resultCode, data)
+        epubPicker.result(requestCode, resultCode, data)
+        sharedModelFolderPicker.result(requestCode, resultCode, data)
     }
 
     private fun showPage(page: String, digest: String, result: MethodChannel.Result) {

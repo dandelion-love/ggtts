@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ggtts-core.workspace = true
+ggtts-book = { path = "../ggtts-book" }
 # The engine glue the C-ABI shares with the Python binding: loading, refusals, rendering and the panic guard.
 ggtts-load.workspace = true
 # The pinned default model files, their cache and their verified download: the same as ggtts-render's.
@@ -22,7 +23,14 @@ ggtts-models.workspace = true
 serde_json.workspace = true
 jni = { version = "0.21", optional = true, default-features = false }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
+zip = { version = "2.4", default-features = false, features = ["deflate-flate2", "flate2"] }
 ggtts-fake.workspace = true
 
 [features]
@@ -31,6 +39,8 @@ default = []
 ggml = ["ggtts-load/ggml"]
 # The CUDA backend as well, for the `cuda` device setting. Without it, asking for that device is refused.
 cuda = ["ggml", "ggtts-load/cuda"]
+# The Qwen3-TTS codec decoder on LiteRT as well (load.codec_runtime litert-cpu, #583).
+litert = ["ggml", "ggtts-load/litert"]
 # The JNI entry points the Kotlin class calls (`Java_ggtts_Native_*`).
 jni = ["dep:jni"]
 # Test-only engines (`ggtts-load`'s): `panic` (generating panics), `slow` and `panic-load`, for the boundary tests.

@@ -10,14 +10,18 @@ c ggtts_settings: size, speaker, instruction, device, cache_dir, allow_download
 c ggtts_load: engine, model, codec, voice, threads, handle
 c ggtts_load_with: engine, model, codec, voice, threads, settings, handle
 c ggtts_abi_version:
+c ggtts_model_catalog:
+c ggtts_prefetch_steer: url, cache_dir, offline, path
 c ggtts_render: handle, text, seed, pcm, len, rate
 c ggtts_render_stream: handle, text, seed, on_piece, user
 c ggtts_render_stream_evidence: handle, text, seed, callback, user
 c ggtts_render_document_evidence: handle, text, options_json, callback, user
+c ggtts_render_document_evidence_cancellable: handle, text, options_json, token, callback, user
 c ggtts_cancel_new: out
 c ggtts_cancel_signal: token
 c ggtts_cancel_free: token
 c ggtts_render_opts_cancellable: handle, text, options_json, token, on_piece, user
+c ggtts_render_opts_boundaries_cancellable: handle, text, options_json, token, callback, user
 c ggtts_pcm_free: pcm, len
 c ggtts_free: handle
 c ggtts_last_error:
@@ -27,8 +31,28 @@ c ggtts_load_opts_cancellable: options_json, handle, token, callback, context
 c ggtts_render_opts: handle, text, options_json, on_piece, user, pcm, len, rate
 c ggtts_options_schema:
 c ggtts_capabilities: handle, json
+c ggtts_book_inspect: path, token, json
 c ggtts_string_free: s
 c ggtts_last_error_key:
+c ggtts_adaptive_available:
+c ggtts_adaptive_new: config, out
+c ggtts_adaptive_push: id, pcm, len, rate_hz
+c ggtts_adaptive_take: id, limit, out, len
+c ggtts_adaptive_boundary: id, offset
+c ggtts_adaptive_end: id
+c ggtts_adaptive_ack: id, offset
+c ggtts_adaptive_metrics: id, out
+c ggtts_adaptive_clock_new: out
+c ggtts_adaptive_clock_start: clock
+c ggtts_adaptive_clock_bind: clock, buffer
+c ggtts_adaptive_clock_record_first: clock, frames
+c ggtts_adaptive_clock_tick: clock, frames, end, accepted
+c ggtts_adaptive_clock_pause: clock, pause
+c ggtts_adaptive_clock_is_stopped: clock, out
+c ggtts_adaptive_clock_stop: clock
+c ggtts_adaptive_clock_free: clock
+c ggtts_adaptive_stop: id
+c ggtts_adaptive_free: id
 kotlin load: engine, model, codec, voice, threads
 kotlin loadWith: engine, model, codec, voice, threads, speaker, instruction
 kotlin loadWithModels: engine, model, codec, voice, threads, speaker, instruction, cacheDir, allowDownload
@@ -42,6 +66,8 @@ kotlin optionsSchema:
 kotlin capabilities: handle
 kotlin free: handle
 dart Ggtts: lib
+dart prefetchSteer: url, cacheDir, offline
+dart modelCatalog:
 dart abiVersion:
 dart load: options
 dart loadWithProgress: options, notice, cancellationToken
@@ -49,4 +75,6 @@ dart optionsSchema:
 dart capabilities: handle
 dart render: handle, text, options
 dart renderStream: handle, text, options, onPiece, cancellationToken
+dart renderEvidence: handle, text, options, onPiece, cancellationToken
+dart renderBoundaryStream: handle, text, options, onPiece, onBoundary, cancellationToken, onEventEntry, onEventExit
 dart free: handle

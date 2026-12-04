@@ -53,11 +53,10 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use ggtts_book::plan::{engine_profile, plan_book, DEFAULT_SEED_ROOT};
+use ggtts_book::plan::DEFAULT_SEED_ROOT;
 use ggtts_book::render::{render_command_options, LoadedEngine};
 use ggtts_book::Book;
 use ggtts_core::options::Options;
-use serde_json::json;
 
 const USAGE: &str = "usage: ggtts-book inspect BOOK.epub [--engine qwen3-tts|fake] [--seed-root R]\n       \
 ggtts-book render BOOK.epub --out DIR [--engine qwen3-tts|kitten-tts-2|fake] [--seed-root R]\n                  \
@@ -108,47 +107,14 @@ fn main() -> ExitCode {
 fn inspect(book_path: &Path, o: Options) -> ExitCode {
     let engine = o.load.engine;
     let seed_root = o.book.seed_root.unwrap_or_else(|| DEFAULT_SEED_ROOT.to_string());
-    let profile = match engine_profile(&engine) {
-        Ok(p) => p,
-        Err(e) => return fail(&e),
-    };
     let book = match Book::open(book_path) {
         Ok(book) => book,
         Err(e) => return fail(&e.to_string()),
     };
-    let plans = match plan_book(&profile, &book, &seed_root) {
-        Ok(plans) => plans,
+    let out = match ggtts_book::inspect::inspect_book(&book, &engine, &seed_root) {
+        Ok(out) => out,
         Err(e) => return fail(&e),
     };
-    let mut out = book.to_json();
-    out["plan"] = json!({
-        "engine": engine,
-        "profile": profile.name,
-        "ceiling": profile.story_ceiling,
-        "seed_root": seed_root,
-        "seed_key": ggtts_book::plan::SEED_KEY_VERSION,
-    });
-    for (chapter, plan) in out["chapters"]
-        .as_array_mut()
-        .expect("chapters is an array")
-        .iter_mut()
-        .zip(&plans)
-    {
-        chapter["chunks"] = plan
-            .chunks
-            .iter()
-            .map(|c| {
-                json!({
-                    "index": c.index,
-                    "paragraph": c.paragraph,
-                    "chunk": c.chunk,
-                    "text": c.text,
-                    "text_sha256": c.text_sha256,
-                    "seed": c.seed,
-                })
-            })
-            .collect();
-    }
     println!("{}", serde_json::to_string_pretty(&out).expect("JSON values serialize"));
     ExitCode::SUCCESS
 }

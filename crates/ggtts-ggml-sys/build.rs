@@ -13,6 +13,8 @@
 //! * `GGML_CPU_ARM_ARCH`: passed to ggml's CMake as is, for an ARM build's `-march` (unset: ggml's default). The
 //!   Android build's planted check sets `armv8-a+nosimd` to show its NEON check goes red. Setting it also turns the
 //!   CPU variants below off, since ggml refuses both at once.
+//! * `GGTTS_GGML_LLAMAFILE`, `GGTTS_GGML_CPU_KLEIDIAI` (`ON` or `OFF`): passed to ggml's CMake as `GGML_LLAMAFILE` and
+//!   `GGML_CPU_KLEIDIAI` when set (unset: ggml's defaults as pinned, both off here), to measure those kernels (#722).
 //! * `GGTTS_GGML_CPU_VARIANTS=off`: build arm64 Android as one static ggml for the baseline CPU, as before the
 //!   variants.
 //!
@@ -128,6 +130,13 @@ mod with_ggml {
         if let Ok(arch) = env::var("GGML_CPU_ARM_ARCH") {
             cfg.define("GGML_CPU_ARM_ARCH", arch);
         }
+        // Measurement switches (#722): ggml's own CPU options, passed through when set, defaults otherwise.
+        for opt in ["GGML_LLAMAFILE", "GGML_CPU_KLEIDIAI"] {
+            println!("cargo:rerun-if-env-changed=GGTTS_{opt}");
+            if let Ok(v) = env::var(format!("GGTTS_{opt}")) {
+                cfg.define(opt, v);
+            }
+        }
         let variants = cpu_variants();
         if variants {
             cfg.define("BUILD_SHARED_LIBS", "ON")
@@ -149,6 +158,9 @@ mod with_ggml {
             .define("GGML_BUILD_TESTS", "OFF")
             .define("GGML_BUILD_EXAMPLES", "OFF")
             .define("GGML_CUDA", if cfg!(feature = "cuda") { "ON" } else { "OFF" })
+            // CUDA graphs: a graph computed again with the same nodes and data pointers (a replayed one) launches
+            // as one CUDA graph instead of one kernel at a time. ggml's CMake leaves it off outside llama.cpp.
+            .define("GGML_CUDA_GRAPHS", if cfg!(feature = "cuda") { "ON" } else { "OFF" })
             .define(
                 "CMAKE_CUDA_ARCHITECTURES",
                 env::var("GGML_CUDA_ARCH").unwrap_or_else(|_| "86".into()),

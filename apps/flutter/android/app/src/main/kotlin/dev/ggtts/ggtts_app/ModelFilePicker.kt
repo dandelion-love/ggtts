@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.net.Uri
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
@@ -16,19 +17,30 @@ internal class ModelFilePicker(private val activity: Activity) {
     private var pending: MethodChannel.Result? = null
     private var kind: String? = null
     private var cancellation: AtomicBoolean? = null
+    private var retainDocument = false
+    private val newGrants = PendingDocumentGrants { value ->
+        activity.contentResolver.releasePersistableUriPermission(Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
 
-    fun pick(kind: String?, result: MethodChannel.Result) {
+    fun settleDocuments(keep: List<String>) {
+        require(keep.size <= 3)
+        newGrants.settle(keep.toSet())
+    }
+
+    fun pick(kind: String?, result: MethodChannel.Result, retainDocument: Boolean = false) {
         if (pending != null || kind !in listOf("model", "codec", "voice")) {
             result.error("unavailable", "A file selection is already active or invalid.", null)
             return
         }
         pending = result
         this.kind = kind
+        this.retainDocument = retainDocument
         cancellation = AtomicBoolean(false)
         try {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
+                if (retainDocument) addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
             }
             @Suppress("DEPRECATION")
             activity.startActivityForResult(intent, REQUEST)
@@ -41,7 +53,7 @@ internal class ModelFilePicker(private val activity: Activity) {
         if (requestCode != REQUEST) return false
         val current = pending ?: return true
         if (resultCode != Activity.RESULT_OK) {
-            pending = null; kind = null; cancellation = null
+            pending = null; kind = null; cancellation = null; retainDocument = false
             current.success(null)
             return true
         }
@@ -50,6 +62,20 @@ internal class ModelFilePicker(private val activity: Activity) {
         val cancel = cancellation
         if (uri == null || uri.scheme != "content" || selectedKind == null || cancel == null) {
             finishError("The selected document is unavailable.")
+            return true
+        }
+        if (retainDocument) {
+            try {
+                require((data?.flags ?: 0) and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+                val alreadyGranted = activity.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+                activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                newGrants.acquired(uri.toString(), alreadyGranted)
+                check(activity.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission })
+                pending = null; kind = null; cancellation = null; retainDocument = false
+                current.success(uri.toString())
+            } catch (_: Exception) {
+                finishError("Could not retain access to the selected document.")
+            }
             return true
         }
         try {
@@ -79,13 +105,13 @@ internal class ModelFilePicker(private val activity: Activity) {
     fun close() {
         cancellation?.set(true)
         pending?.error("cancelled", "File selection was interrupted.", null)
-        pending = null; kind = null; cancellation = null
+        pending = null; kind = null; cancellation = null; retainDocument = false
         worker.shutdownNow()
     }
 
     private fun finishError(message: String) {
         val reply = pending
-        pending = null; kind = null; cancellation = null
+        pending = null; kind = null; cancellation = null; retainDocument = false
         reply?.error("picker_failed", message, null)
     }
 

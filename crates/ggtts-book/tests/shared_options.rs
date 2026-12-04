@@ -400,3 +400,12 @@ fn a_manifest_written_before_render_options_resumes_as_none() {
     let (field, manifest, _) = refused(serde_json::json!({ "steer": steer }));
     assert_eq!((field, manifest.as_str()), ("steering", "none"));
 }
+
+#[test]
+fn book_render_refuses_adaptive_playback_before_opening_or_loading() {
+    let mut options = ggtts_core::options::Options::default();
+    options.output.adaptive_buffer_ms = Some(5000);
+    let error =
+        render_command_options(Path::new("missing.epub"), &options, || panic!("loader must not run")).unwrap_err();
+    assert!(error.contains("output.adaptive_buffer_ms"), "{error}");
+}

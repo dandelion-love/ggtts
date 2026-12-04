@@ -1,5 +1,11 @@
 # Options
 
+For the default model files, cache, offline use and their complete download table, see [Model downloads](model-downloads.md).
+Run `ggtts-render --models` to list the named models, or select one with `--model hk-cantonese-1.7b`.
+The detailed renderer and engine guide is in the [technical reference](rc-technical-reference.md).
+Current trace output is `ggtts-trace/3`; readers also accept `/2`, while `/1` is no longer read.
+
+
 Every option a ggtts front end takes is defined once, in `ggtts_core::options`: a value (`Options`) with a version and
 five sections, and a table (`options::TABLE`) with one row per option. The schema,
 [`schemas/ggtts-options-1.schema.json`](../schemas/ggtts-options-1.schema.json), is generated from the table, and a test
@@ -38,6 +44,28 @@ binding, the C ABI and the Kotlin binding. A test reads each front end's source 
 `ggtts.load` and the render methods, `ggtts_settings` and `ggtts_load_with`, `Ggtts.load`) and fails on a spelling no
 row has.
 
+### Adaptive playback buffering
+
+`output.adaptive_buffer_ms` is an optional integer from 0 to 20000; unset or 0
+disables the policy. A supporting playback sink uses a positive value as a
+maximum active wait for a software-buffer release decision. This bound excludes
+user pause and waiting for previously submitted output to advance. It is not a
+guarantee of first audio: generation and model setup may take longer. A sink must reject a
+request it cannot honor, and bindings that do not play audio refuse this option.
+Finite buffering trades startup and refill wait against gaps; it does not prove
+audible continuity or overcome a sustained slower-than-playback generator.
+
+### Playback buffering
+
+`output.playback_prebuffer_ms` is an optional integer from 0 to 20000. Unset or 0 leaves playback unbuffered;
+there is no calibrated default. A supporting playback sink waits for the chosen amount in its bounded software
+queue before output and may wait again when the queue falls to one quarter of the target. That low-water rule is a
+policy choice, not a measured guarantee. The sink releases a shorter final tail when input ends.
+The Flutter reader validates this option and passes it to its audio sink, not the model's render document. An
+unsupported sink refuses the request; the model bindings, which deliver PCM to a caller rather than playing it,
+also refuse it. A target above a device sink's queue capacity is refused. Buffering increases startup or rebuffer
+waiting and cannot guarantee continuous or audible playback.
+
 ## Phases
 
 A **load** option is fixed when the engine is opened; a **render** option is chosen per render. A render document
@@ -61,8 +89,14 @@ unset is the value every render had before these options existed, so a render th
 | `load.subtalker_temperature` | `--subtalker-temperature` | the talker's | the code predictor (codebooks 1 to 15); above 0, for the same reason |
 | `load.subtalker_top_k` | `--subtalker-top-k` | the talker's | 1 is greedy decoding, and is refused |
 | `load.subtalker_top_p` | `--subtalker-top-p` | the talker's | 0 and 1.0 are off |
+| `load.subtalker_speculate` | `--subtalker-speculate` | off (`1`) | speculative codebooks ([#628](https://github.com/dandelion-love/ggtts/issues/628)): `2`, `4` or `8` codes per code-predictor pass, drafted by the later depths' heads and accepted by rejection sampling. A variant option, identity class `distribution`: the same seed gives different codes from the same distribution. Refused beside a greedy sub-talker. |
+| `load.subtalker_draft_offsets` | `--subtalker-draft-offsets` | none | trained offsets for the speculative codebooks' drafter ([#685](https://github.com/dandelion-love/ggtts/issues/685)): a safetensors file of `draft.{j}.{d}.down` and `draft.{j}.{d}.up` tensors made for the talker. Each draft's hidden row is moved by its offset before the later depth's head, so more drafts are accepted; the verifier is unchanged, so the codes keep their distribution. Refused without `load.subtalker_speculate` above 1, and at load when a tensor does not fit the talker. |
+| `load.subtalker_draft_tree` | `--subtalker-draft-tree` | none | a tree of drafted codebooks to verify per code-predictor pass, a JSON file (`draft_tree measure` writes one per node budget), checked in one pass whose mask lets a node see only its ancestors. `{"nodes": [[0], [1], [0, 0], ...]}` ([#724](https://github.com/dandelion-love/ggtts/issues/724)) lists candidate-rank paths and draws every code with the default predictor's own uniform, so the codes are the default's (identity class exact). `{"branching": [4, 1, 1]}` ([#728](https://github.com/dandelion-love/ggtts/issues/728)) samples that many drafts per node at each depth and accepts by multi-round speculative sampling against the residual (identity class distribution, as the chain). Needs `load.subtalker_speculate` above 1, and replaces its chain. |
+| `load.subtalker_threads` | `--subtalker-threads` | 1 on Android, `load.threads` elsewhere | CPU threads for the default code predictor, at most `load.threads`. Its step is about 190 small nodes, so on a phone one thread can beat four ([#585](https://github.com/dandelion-love/ggtts/issues/585)). The talker step and the decoder keep `load.threads`. |
 | `load.max_frames` | `--max-frames` | 1200 | the frame cap of one chunk, at 12.5 frames a second |
 | `load.language` | `--language` | `zh` | the reference CLI's `-l` names: `auto`, `en`, `ru`, `zh`, `ja`, `ko`, `de`, `fr`, `es`, `it`, `pt` |
+| `load.codec_runtime` | `--codec-runtime` | `ggml` | the runtime the codec decoder runs on ([#583](https://github.com/dandelion-love/ggtts/issues/583)): `ggml`, ggtts's own; `litert-cpu`, Google's LiteRT on the CPU, in builds with the `litert` feature (capabilities list it), from the file `load.codec_litert` names, each chunk decoded whole by the smallest window that holds it and a longer chunk refused. Never exact (fp16 weights; parity `unmeasured`). `litert-gpu`, LiteRT on the GPU at fp32 precision ([#758](https://github.com/dandelion-love/ggtts/issues/758)), from the same file, which must be exported with the GPU fixes (`codec_export_shared.py` marks it with a `gpufix1` signature; without it LiteRT 2.4.1's GPU decodes wrong with no error, [#747](https://github.com/dandelion-love/ggtts/issues/747)); it needs LiteRT's GPU accelerator `libLiteRtClGlAccelerator.so` beside `libLiteRt.so`, and is refused at load when no GPU accelerator registers, never run on the CPU alone; the CPU runs only the ops the GPU delegate cannot (the codebook lookup and the weights' dequantize, about 170 of each window's 1,160). `litert-gpu-fp16`, the same GPU decode at fp16 precision ([#759](https://github.com/dandelion-love/ggtts/issues/759)): opt-in, never the default and never what `litert-gpu` runs, with the same file, library and refusals as `litert-gpu`. On a Galaxy Z Fold5 it took about 119 ms per second of audio against fp32's 262, with about half the GPU memory. Its output is measurably different from fp32's (log-mel L1 about 10x the distance between two equivalent decoders, with no rise in ASR errors; `docs/android/knowledge/research/litert-gpu-fp16-decode.md`), and a blind A/B listen heard no difference on 6 of 6 pairs (6 pairs, one voice, one phone GPU, Adreno 740), so another GPU's fp16 path is unmeasured. A missing library or file is an error naming the option, never a fallback to ggml. |
+| `load.codec_litert` | `--codec-litert` | none | the codec decoder exported to LiteRT (`scripts/litert/codec_export_shared.py`): one `.tflite` file with a signature `t<N>` per window of N frames. Needs a LiteRT `load.codec_runtime` (`litert-cpu`, `litert-gpu` or `litert-gpu-fp16`); `load.codec` still names the codec GGUF, whose configuration it reports. XNNPACK's packed weights are kept in `litert/` under the cache root (`load.cache_dir`, else the per-user cache): written on the first load, mapped on later ones (on the CPU; the GPU keeps no cache). On a Galaxy Z Fold5 that took a render's peak memory from about 4.6 GB to 3.8 GB (ggml's decoder: 3.3 GB); with no cache root the weights are packed in memory on every load. On `litert-gpu` each window takes about 1 GB of GPU memory at fp32, so a file for the GPU is best exported with one window (`--frames 192`: 1.35 GB on a Fold5, against 3.1 GB for three). |
 
 They are load options because the engine reads them when it opens: to compare settings, load once per setting. The
 reference CLI has no sub-talker settings (its code predictor samples with the talker's temperature, top-k and top-p,
@@ -163,7 +197,7 @@ An engine states the values it runs (`Capabilities::schedulers`, `schedulers` in
 value is refused by the parser and one the engine does not run by its capabilities, both under `render.scheduler` and
 before anything is drawn, on every front end. The record names the one that ran: `"scheduler": {"name", "identity"}`.
 
-The second is `load.decoder_snake` (#596): how the Qwen3-TTS codec decoder builds its Snake activations. Type enum,
+Another is `load.decoder_snake` (#596): how the Qwen3-TTS codec decoder builds its Snake activations. Type enum,
 `nodes` (five graph nodes, every device) or `fused` (one CPU op), both `exact`; unset is `nodes`; phase load; flag
 `--decoder-snake`, document key `load.decoder_snake`. `fused` runs the five nodes' f32 steps in their order with the C
 library's `sinf`, so its samples are the nodes' byte for byte on a given CPU platform. Engines without the decoder
@@ -171,6 +205,26 @@ library's `sinf`, so its samples are the nodes' byte for byte on a given CPU pla
 refuses `fused` by name. Every front end carries it: `ggtts-render` and `ggtts-book` by flag, the bindings in their
 load documents. A qwen3-tts record names the Snake that was built, given or by default:
 `"decoder_snake": {"name", "identity"}`.
+The second is `render.stream_unit` ([#626](https://github.com/dandelion-love/ggtts/issues/626)): type enum,
+default `chunk` (exact), phase render, flag `--stream-unit`, document key `render.stream_unit`. `chunk` hands the
+output each kept chunk, judged and trimmed, as every render always has. `frame` (qwen3-tts only, class unmeasured)
+hands it the plan's first chunk as its frames are decoded by the carried-state frame decoder, in blocks of about a
+second, so on a raw stream first audio no longer waits for the whole first chunk (a levelled stream writes first
+when its hold is full, by default 5 s of audio, so there `frame` gains only when the hold is short); that chunk is drawn once and not trimmed, and later
+chunks stream by chunk (contract C6's frame clause in [render-pipeline.md](render-pipeline.md)). The opt-in
+`frame_all` mode (qwen3-tts only, identity unmeasured) streams every chunk by frame, in sequential order over raw
+PCM. Each chunk is drawn once, untrimmed and not redrawn; its frame pieces are provisional until completion.
+Generated audio can differ from `chunk` and `frame`, and uninterrupted playback is not guaranteed. Legacy evidence
+streams and non-streaming or levelled output refuse this mode. Each front end:
+
+* `ggtts-render` (`--story` and `--text`): carried, by flag or document;
+* `ggtts-book`: refused, as the stream options are (a book is written as one FLAC per chapter, not streamed);
+* the C ABI, Python and Kotlin: carried through the render document;
+* the Android app: carried, by handing its document to the Kotlin binding.
+
+An engine states the units it runs (`Capabilities::stream_units`, `stream_units` in the C ABI's statement); Kitten-TTS 2
+and the fake engine run `chunk` only and refuse frame modes under `render.stream_unit` before anything is drawn, as does a
+stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
 
 The test-only `plant` feature adds one planted scheduler, which the tests select as data; it is never in the table or
 the schema. `GGTTS_CPU_VARIANT` is not a variant option: it is machine configuration

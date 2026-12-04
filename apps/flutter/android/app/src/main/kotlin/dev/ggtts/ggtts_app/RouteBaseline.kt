@@ -1,21 +1,38 @@
 package dev.ggtts.ggtts_app
 
 /**
- * Classifies an initial route event without blocking the first write. A route
- * callback after any write attempt is treated as an interruption, even if it
- * may only be a delayed initial event. Event delivery may itself be delayed;
- * this class cannot prove that no interruption is pending at completion.
+ * No frames are written until a non-null initial route callback establishes a
+ * baseline. Every later callback invalidates the session. Event delivery may
+ * itself be delayed; this cannot prove no interruption is pending at completion.
  */
 internal class RouteBaseline {
-    private var attemptedWrite = false
-    private var initialObserved = false
+    private var route: Int? = null
+    private var trackingValid = true
+    private var revision = 0L
+    private var adaptiveValid = true
+    private var adaptiveEventRevision = 0L
 
-    @Synchronized fun beforeWrite() { attemptedWrite = true }
+    @Synchronized fun beginWrite(): Boolean = route != null
+    @Synchronized fun routeId(): Int? = route
+    @Synchronized fun trackingValid(): Boolean = trackingValid
+    @Synchronized fun revision(): Long = revision
 
-    /** True means the event is an initial baseline before any write attempt. */
+    /** Track-head accounting observes callbacks, not physical route history. */
+    @Synchronized fun adaptiveObservation(): LongArray = longArrayOf(
+        adaptiveEventRevision, if (adaptiveValid) 1 else 0, if (route != null) 1 else 0
+    )
+
+    /** True only for the first non-null route event. */
     @Synchronized fun initialEvent(routeId: Int?): Boolean {
-        if (routeId == null || attemptedWrite || initialObserved) return false
-        initialObserved = true
+        if (adaptiveEventRevision == Long.MAX_VALUE) adaptiveValid = false
+        else adaptiveEventRevision++
+        if (routeId == null || (route != null && route != routeId)) adaptiveValid = false
+        if (routeId == null || route != null) {
+            trackingValid = false
+            if (revision < Long.MAX_VALUE) revision++
+            return false
+        }
+        route = routeId
         return true
     }
 }

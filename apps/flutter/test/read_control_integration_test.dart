@@ -1,12 +1,828 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:developer' show Timeline;
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/book_chapter_view.dart';
+import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/saved_reads.dart';
+import 'package:ggtts_app/settings_store.dart';
+import 'package:ggtts_app/android_epub_import.dart';
+import 'package:ggtts_app/android_epub_inspection.dart';
+import 'package:ggtts_app/queue_monitor.dart';
+
+class MemoryReaderSettings extends SettingsStore {
+  MemoryReaderSettings(this.value) : super(File('unused'));
+  Map<String, Object?> value;
+  @override
+  Future<Map<String, Object?>> load() async => Map.of(value);
+  @override
+  Future<void> save(Map<String, Object?> document) async =>
+      value = Map.of(document);
+}
 
 void main() {
+  for (final supported in [true, false]) {
+    testWidgets(
+      'preset prefetch $supported preserves the correct load policy',
+      (tester) async {
+        String? requested;
+        final harness = await Harness.start(
+          tester,
+          steering: true,
+          prefetchSteering: (url, _) async {
+            requested = url;
+            return supported;
+          },
+        );
+        try {
+          await tester.ensureVisible(
+            find.byKey(const Key('advanced_controls')),
+          );
+          await tester.tap(find.byKey(const Key('advanced_controls')));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.byKey(const Key('steering_preset')));
+          await tester.tap(find.byKey(const Key('steering_preset')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Sad').last);
+          await tester.pumpAndSettle();
+          await harness.speak();
+          await harness.waitFor('worker');
+          expect(requested, contains('/sad.safetensors'));
+          final request = harness.events.whereType<Map>().firstWhere(
+            (event) => event['kind'] == 'render_request',
+          );
+          expect(
+            ((request['load'] as Map)['load'] as Map)['offline'],
+            supported,
+          );
+          harness.worker!.send('stopped');
+          await harness.waitText('Read stopped.');
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+  }
+
+  testWidgets('stopping while prefetch waits never starts rendering', (
+    tester,
+  ) async {
+    final prefetch = Completer<bool>();
+    final began = Completer<void>();
+    final harness = await Harness.start(
+      tester,
+      steering: true,
+      prefetchSteering: (_, _) {
+        began.complete();
+        return prefetch.future;
+      },
+    );
+    try {
+      await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+      await tester.tap(find.byKey(const Key('advanced_controls')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('steering_preset')));
+      await tester.tap(find.byKey(const Key('steering_preset')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sad').last);
+      await tester.pumpAndSettle();
+      await harness.speak();
+      for (var i = 0; i < 100 && !began.isCompleted; i++) {
+        await harness.tick();
+      }
+      expect(began.isCompleted, isTrue);
+      await harness.tap('Stop');
+      prefetch.complete(true);
+      await harness.waitText('Read stopped.');
+      expect(harness.worker, isNull);
+    } finally {
+      if (!prefetch.isCompleted) prefetch.complete(true);
+      await harness.close();
+    }
+  });
+  testWidgets('playback controls and activity share a row on a wide screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final harness = await Harness.start(tester);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      await tester.pump();
+      final stop = tester.getCenter(find.text('Stop'));
+      final status = tester.getCenter(find.byKey(const Key('status')));
+      expect((stop.dy - status.dy).abs(), lessThan(2));
+      expect(tester.takeException(), isNull);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('book playback and chapter navigation fit enlarged text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final harness = await Harness.start(
+      tester,
+      book: true,
+      followGeneration: true,
+      enlargedText: true,
+    );
+    try {
+      expect(find.text('Open book'), findsOneWidget);
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      expect(find.text('Change book'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.byTooltip('Next chapter'));
+      await tester.tap(find.byTooltip('Next chapter'));
+      await tester.pump();
+      expect(find.text('2 / 2 · Two'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await harness.speak();
+      await harness.waitFor('worker');
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Change book'))
+            .onPressed,
+        isNull,
+      );
+      expect(find.widgetWithText(FilledButton, 'Speak'), findsNothing);
+      expect(find.text('Stop'), findsOneWidget);
+      expect(find.text('Pause'), findsOneWidget);
+      harness.worker!.send('start_follow');
+      await harness.waitText('Following generated text · audio may be behind');
+      expect(tester.takeException(), isNull);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('experimental recovery resumes only after a fenced position', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      book: true,
+      follow: true,
+      recovery: true,
+    );
+    try {
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      expect(find.text('Test book'), findsOneWidget);
+      final chapterText = tester
+          .widget<BookChapterView>(find.byType(BookChapterView))
+          .text;
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('start_follow');
+      await harness.waitFor('followMonitor');
+      harness.followMonitor!.send(1);
+      await harness.waitText('1 / 2 · One');
+      expect(
+        identical(
+          tester.widget<BookChapterView>(find.byType(BookChapterView)).text,
+          chapterText,
+        ),
+        isTrue,
+      );
+      await tester.tap(find.byTooltip('Next chapter'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Previous chapter'));
+      await tester.pump();
+      expect(find.byKey(const Key('resume_following')), findsOneWidget);
+      harness.followMonitor!.send('invalid');
+      await harness.waitText('Following unavailable');
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
+      expect(find.byKey(const Key('resume_following')), findsNothing);
+      harness.followMonitor!.send({
+        'head': 5,
+        'submitted': 10,
+        'rate': 10,
+        'fence': 5,
+      });
+      for (var i = 0; i < 5; i++) {
+        await harness.tick();
+      }
+      expect(find.text('Following unavailable'), findsOneWidget);
+      expect(find.text('1 / 2 · One'), findsOneWidget);
+      harness.followMonitor!.send({
+        'head': 6,
+        'submitted': 10,
+        'rate': 10,
+        'fence': 5,
+      });
+      for (var i = 0; i < 5; i++) {
+        await harness.tick();
+      }
+      expect(find.text('1 / 2 · One'), findsOneWidget);
+      expect(find.byKey(const Key('resume_following')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('resume_following')));
+      await tester.pump();
+      await harness.waitText('2 / 2 · Two');
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      expect(find.text('12 characters from this chapter'), findsOneWidget);
+      expect(find.text('Following unavailable'), findsNothing);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('follows a verified playback head and lets the reader browse', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, book: true, follow: true);
+    try {
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('start_follow');
+      await harness.waitFor('followMonitor');
+      harness.followMonitor!.send(1);
+      await harness.waitText('1 / 2 · One');
+      for (
+        var i = 0;
+        i < 30 &&
+            find.byKey(const Key('active_spoken_text')).evaluate().isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
+      harness.followMonitor!.send(6);
+      await harness.waitText('2 / 2 · Two');
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('Previous chapter'));
+      await tester.tap(find.byTooltip('Previous chapter'));
+      await tester.pump();
+      expect(find.byKey(const Key('resume_following')), findsOneWidget);
+      harness.followMonitor!.send(7);
+      await harness.tick();
+      expect(find.text('1 / 2 · One'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('resume_following')));
+      await tester.pump();
+      expect(find.text('2 / 2 · Two'), findsOneWidget);
+      harness.followMonitor!.send('invalid');
+      for (var i = 0; i < 20; i++) {
+        await harness.tick();
+      }
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('desktop follows generated text with an explicit timing label', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final harness = await Harness.start(
+      tester,
+      book: true,
+      followGeneration: true,
+    );
+    try {
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('start_follow');
+      await harness.waitText('2 / 2 · Two');
+      expect(find.byKey(const Key('generation_follow_label')), findsOneWidget);
+      expect(
+        find.text('Following generated text · audio may be behind'),
+        findsOneWidget,
+      );
+      final controls = find.byKey(const Key('chapter_follow_controls'));
+      expect(
+        find.descendant(
+          of: controls,
+          matching: find.byKey(const Key('generation_follow_label')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: controls,
+          matching: find.byKey(const Key('read_selected_chapter')),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      await tester.tap(find.byTooltip('Previous chapter'));
+      await tester.pump();
+      expect(find.byKey(const Key('resume_following')), findsOneWidget);
+      expect(
+        (tester.getCenter(find.byKey(const Key('resume_following'))).dy -
+                tester
+                    .getCenter(find.byKey(const Key('read_selected_chapter')))
+                    .dy)
+            .abs(),
+        lessThan(2),
+      );
+      expect(find.byKey(const Key('generation_follow_label')), findsNothing);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('desktop follows output handoff and stops on invalid evidence', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      book: true,
+      followHandoff: true,
+    );
+    try {
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('start_follow');
+      await harness.waitFor('followMonitor');
+      expect(find.byKey(const Key('handoff_follow_label')), findsOneWidget);
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
+      harness.followMonitor!.send(1);
+      for (
+        var i = 0;
+        i < 100 &&
+            find.byKey(const Key('active_spoken_text')).evaluate().isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      harness.followMonitor!.send(6);
+      await harness.waitText('2 / 2 · Two');
+      await tester.tap(find.byTooltip('Previous chapter'));
+      await tester.pump();
+      expect(find.byKey(const Key('resume_following')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('resume_following')));
+      await tester.pump();
+      expect(find.text('2 / 2 · Two'), findsOneWidget);
+      harness.followMonitor!.send('invalid');
+      await harness.waitText('Following unavailable');
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('chapter restart does not begin if audio cleanup fails', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, book: true, failClose: true);
+    try {
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      await harness.speak();
+      await harness.waitFor('worker');
+      await tester.tap(find.byTooltip('Next chapter'));
+      await tester.pump();
+      await tester.ensureVisible(
+        find.byKey(const Key('read_selected_chapter')),
+      );
+      await tester.tap(find.byKey(const Key('read_selected_chapter')));
+      await harness.waitFor('stop');
+      harness.worker!.send('stopped');
+      await harness.waitFor('close');
+      for (var i = 0; i < 20; i++) {
+        await harness.tick();
+      }
+      expect(harness.events.where((e) => e == 'worker'), hasLength(1));
+      await harness.tap('Technical details');
+      expect(find.textContaining('planted close failure'), findsOneWidget);
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets(
+    'reading from a selected chapter stops and closes before restarting',
+    (tester) async {
+      final harness = await Harness.start(tester, book: true);
+      try {
+        await tester.tap(find.byTooltip('Open EPUB'));
+        await tester.pumpAndSettle();
+        await harness.speak();
+        await harness.waitFor('worker');
+        await tester.tap(find.byTooltip('Next chapter'));
+        await tester.pump();
+        await tester.ensureVisible(
+          find.byKey(const Key('read_selected_chapter')),
+        );
+        await tester.tap(find.byKey(const Key('read_selected_chapter')));
+        await harness.waitFor('stop');
+        expect(harness.events.where((e) => e == 'worker'), hasLength(1));
+        harness.worker!.send('stopped');
+        await harness.waitFor('close');
+        await harness.waitFor('worker', count: 2);
+        final requests = harness.events
+            .whereType<Map>()
+            .where((e) => e['kind'] == 'render_request')
+            .toList();
+        expect(requests.first['text'], 'First words\nSecond words');
+        expect(requests.last['text'], 'Second words');
+        expect(
+          harness.events.indexOf('close'),
+          lessThan(harness.events.lastIndexOf('worker')),
+        );
+        harness.worker!.send('stopped');
+        await harness.waitText('Read stopped.');
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+  testWidgets('trial override matches saved-read metadata and sink request', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(request['playbackPrebufferMs'], 1000);
+      expect((request['options'] as Map)['playback_prebuffer_ms'], 1000);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  }, skip: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS') != 1000);
+  testWidgets('buffered output uses neutral reading status', (tester) async {
+    final harness = await Harness.start(tester, playbackPrebufferMs: 1200);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('bufferedAudio');
+      await harness.waitText('Reading...');
+      expect(find.text('Generating buffered audio…'), findsNothing);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets(
+    'saved playback policy reaches the sink request, not the engine document',
+    (tester) async {
+      final harness = await Harness.start(tester, playbackPrebufferMs: 1200);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        final request = harness.events.whereType<Map>().firstWhere(
+          (e) => e['kind'] == 'render_request',
+        );
+        expect(request['playbackPrebufferMs'], 1200);
+        expect((request['options'] as Map)['playback_prebuffer_ms'], 1200);
+        expect((request['render'] as Map)['output'], {'stream': 'raw'});
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+  testWidgets('read and recovery-list errors are both visible', (tester) async {
+    final harness = await Harness.start(
+      tester,
+      failRecovery: true,
+      delayInitial: true,
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('unsupported');
+      await harness.waitSpeakReady();
+      harness.initialDirectory!.complete(harness.root);
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      await harness.tap('Technical details');
+      expect(find.textContaining('cancellation unsupported'), findsOneWidget);
+      expect(
+        find.textContaining('Could not check unsaved reads'),
+        findsOneWidget,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('stale initial failure cannot replace a later successful scan', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, delayInitial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('unsupported');
+      await harness.waitSpeakReady();
+      harness.initialDirectory!.completeError(StateError('old scan failure'));
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      await harness.tap('Technical details');
+      expect(find.textContaining('cancellation unsupported'), findsOneWidget);
+      expect(
+        find.textContaining('Could not check unsaved reads'),
+        findsNothing,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('stale manager scan cannot erase newer pending read or count', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      delayManagerScan: true,
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('1 unsaved read on this device — manage');
+      await harness.tap('1 unsaved read on this device — manage');
+      await harness.waitText('Completed reads to recover');
+      await tester.pageBack();
+      await tester.pump();
+      for (var i = 0; i < 100 && !harness.managerScanStarted.isCompleted; i++) {
+        await harness.tick();
+      }
+      expect(harness.managerScanStarted.isCompleted, isTrue);
+      await harness.speak();
+      await harness.waitFor('worker', count: 2);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('2 unsaved reads on this device — manage');
+      harness.managerScan!.complete([]);
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(
+        find.text('2 unsaved reads on this device — manage'),
+        findsOneWidget,
+      );
+      expect(find.text('Save read'), findsOneWidget);
+      expect(find.text('Discard read'), findsOneWidget);
+    } finally {
+      if (harness.managerScan != null && !harness.managerScan!.isCompleted)
+        harness.managerScan!.complete([]);
+      await harness.close();
+    }
+  });
+
+  testWidgets('multiple completed reads survive another failure and restart', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, realPending: true);
+    Future<List<PendingReadInfo>> pendingReads() async => (await tester
+        .runAsync(() => SavedReads(harness.root).completedPending()))!;
+    Future<List<SavedRead>> savedReads() async =>
+        (await tester.runAsync(() => SavedReads(harness.root).list()))!;
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('1 unsaved read on this device — manage');
+      await harness.speak();
+      await harness.waitFor('worker', count: 2);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.waitText('2 unsaved reads on this device — manage');
+      await harness.speak();
+      await harness.waitFor('worker', count: 3);
+      harness.worker!.send('unsupported');
+      await harness.waitText('Read failed.');
+      await harness.waitSpeakReady();
+      await harness.speak();
+      await harness.waitFor('worker', count: 4);
+      await harness.tap('Stop');
+      await harness.waitFor('stop');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+      await harness.waitSpeakReady();
+      expect(await pendingReads(), hasLength(2));
+      expect(await savedReads(), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadPage(
+            prepare: (_) async => {
+              'schema': <String, Object?>{},
+              'capabilities': <String, Object?>{},
+            },
+            loadSettings: () async => {},
+            readDirectory: () async => harness.root,
+          ),
+        ),
+      );
+      await harness.waitText('2 unsaved reads on this device — manage');
+      await harness.tap('2 unsaved reads on this device — manage');
+      await harness.waitText('Completed reads to recover');
+      await tester.pump(const Duration(seconds: 1));
+      final pending = await pendingReads();
+      expect(pending, hasLength(2));
+      final first = find.byKey(ValueKey('pending-${pending[0].token}'));
+      await tester.tap(
+        find.descendant(of: first, matching: find.byTooltip('Recover')),
+      );
+      await harness.tick();
+      for (var i = 0; i < 100 && (await savedReads()).isEmpty; i++) {
+        await harness.tick();
+      }
+      expect(await savedReads(), hasLength(1));
+      final second = find.byKey(ValueKey('pending-${pending[1].token}'));
+      final discard = find
+          .descendant(of: second, matching: find.byType(IconButton))
+          .last;
+      for (
+        var i = 0;
+        i < 100 && tester.widget<IconButton>(discard).onPressed == null;
+        i++
+      ) {
+        await harness.tick();
+      }
+      await tester.tap(discard);
+      for (var i = 0; i < 100 && (await pendingReads()).isNotEmpty; i++) {
+        await harness.tick();
+      }
+      expect(await pendingReads(), isEmpty);
+      expect(await savedReads(), hasLength(1));
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('completed read remains recoverable when control close fails', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      failClose: true,
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitText('Read failed.');
+      await harness.waitText('1 unsaved read on this device — manage');
+      await harness.tap('Technical details');
+      expect(find.textContaining('planted close failure'), findsOneWidget);
+      expect(find.text('Buffer error'), findsNothing);
+      final pending = await tester.runAsync(
+        () => SavedReads(harness.root).completedPending(),
+      );
+      expect(pending, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      final afterUnmount = await tester.runAsync(
+        () => SavedReads(harness.root).completedPending(),
+      );
+      expect(afterUnmount, hasLength(1));
+      expect(afterUnmount!.single.token, pending!.single.token);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('frame choice reaches the render worker with saved options', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, frameCapable: true);
+    try {
+      await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+      await tester.tap(find.byKey(const Key('advanced_controls')));
+      await tester.pumpAndSettle();
+      final choice = find.byKey(const Key('frame_streaming'));
+      await tester.ensureVisible(choice);
+      expect(find.text('Start audio sooner'), findsOneWidget);
+      expect(
+        find.textContaining('Text following is unavailable'),
+        findsOneWidget,
+      );
+      await tester.tap(choice);
+      await tester.pump();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(request['cancellable'], isTrue);
+      expect((request['render'] as Map)['render'], {
+        'seed': 42,
+        'stream_unit': 'frame',
+      });
+      expect((request['render'] as Map)['output'], {
+        'stream': 'levelled',
+        'stream_level_seconds': 2,
+      });
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('older schema accepts explicit return to default chunk mode', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      unsupportedSavedFrame: true,
+      legacySchema: true,
+    );
+    try {
+      await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+      await tester.tap(find.byKey(const Key('advanced_controls')));
+      await tester.pumpAndSettle();
+      final choice = find.byKey(const Key('frame_streaming'));
+      expect(tester.widget<SwitchListTile>(choice).value, isTrue);
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(
+        (request['render'] as Map)['render'],
+        isNot(contains('stream_unit')),
+      );
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('unsupported saved frame is visible and may be turned off', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, unsupportedSavedFrame: true);
+    try {
+      await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+      await tester.tap(find.byKey(const Key('advanced_controls')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Earlier playback is unavailable for this model.'),
+        findsOneWidget,
+      );
+      final choice = find.byKey(const Key('frame_streaming'));
+      expect(tester.widget<SwitchListTile>(choice).value, isTrue);
+      await harness.speak();
+      expect(
+        find.textContaining('Choose another mode to continue'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect((request['render'] as Map)['render']['stream_unit'], 'chunk');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
   testWidgets('stop before first audio and start a second read', (
     tester,
   ) async {
@@ -17,12 +833,13 @@ void main() {
     await harness.waitFor('stop');
     harness.worker!.send('stopped');
     await harness.waitText('Read stopped.');
+    expect(find.text('Buffer stopped'), findsOneWidget);
     await harness.waitSpeakReady();
     expect(harness.events.where((e) => e == 'stop'), hasLength(1));
     await harness.speak();
     await harness.waitFor('worker', count: 2);
     harness.worker!.send('done');
-    await harness.waitText('Audio submitted. Save the read or discard it.');
+    await harness.waitText('Ready to save');
     await harness.close();
   });
 
@@ -56,9 +873,11 @@ void main() {
     await harness.waitFor('worker');
     harness.worker!.send('done');
     await harness.waitFor('close');
+    await harness.waitText('Finishing read...');
+    expect(find.text('Ready to save'), findsNothing);
     expect(find.text('Stop'), findsNothing);
     harness.control!.send({'releaseClose': true});
-    await harness.waitText('Audio submitted. Save the read or discard it.');
+    await harness.waitText('Ready to save');
     expect(harness.events.where((e) => e == 'stop'), isEmpty);
     await harness.waitButton('Discard read');
     await harness.tap('Discard read');
@@ -79,14 +898,15 @@ void main() {
     await harness.speak();
     await harness.waitFor('worker');
     expect(find.text('Stop'), findsNothing);
-    expect(find.text('Stop is unavailable for this engine.'), findsOneWidget);
+    expect(find.text('Stop unavailable'), findsOneWidget);
+    expect(
+      find.byTooltip('Stop is unavailable for this engine.'),
+      findsOneWidget,
+    );
     harness.worker!.send('done');
     await harness.waitFor('close');
     await harness.waitButton('Discard read');
-    expect(
-      find.text('Audio submitted. Save the read or discard it.'),
-      findsOneWidget,
-    );
+    expect(find.text('Ready to save'), findsOneWidget);
     await harness.close();
   });
 
@@ -99,9 +919,92 @@ void main() {
     harness.worker!.send('unsupported');
     await harness.waitFor('close');
     await harness.waitText('Read failed.');
+    await harness.tap('Technical details');
     expect(find.textContaining('cancellation unsupported'), findsOneWidget);
     await harness.close();
   });
+  for (final scenario in ['finished', 'next read', 'stopped']) {
+    for (final reply in [null, 'late pause error']) {
+      testWidgets(
+        'late pause ${reply == null ? 'success' : 'error'} is ignored after $scenario',
+        (tester) async {
+          final harness = await Harness.start(tester, holdPause: true);
+          await harness.speak();
+          await harness.waitFor('worker');
+          harness.worker!.send('audio');
+          await harness.waitButton('Pause');
+          await harness.tap('Pause');
+          await harness.waitFor('pauseReply');
+          final lateReply = harness.pauseReply!;
+          if (scenario == 'stopped') {
+            await harness.tap('Stop');
+            harness.worker!.send('stopped');
+            await harness.waitText('Read stopped.');
+          } else {
+            harness.worker!.send('done');
+            await harness.waitText('Ready to save');
+            if (scenario == 'next read') {
+              await harness.waitButton('Discard read');
+              await harness.tap('Discard read');
+              await harness.waitText('Read discarded.');
+              await harness.waitSpeakReady();
+              await harness.speak();
+              await harness.waitFor('worker', count: 2);
+              harness.worker!.send('audio');
+              await harness.waitButton('Pause');
+            }
+          }
+          lateReply.send(reply);
+          await harness.tick();
+          expect(find.textContaining('late pause error'), findsNothing);
+          if (scenario == 'finished') {
+            expect(find.text('Ready to save'), findsOneWidget);
+          } else if (scenario == 'stopped') {
+            expect(find.text('Read stopped.'), findsOneWidget);
+          } else {
+            expect(find.text('Reading...'), findsOneWidget);
+            expect(find.text('Pause'), findsOneWidget);
+            harness.worker!.send('stopped');
+            await harness.waitText('Read stopped.');
+          }
+          await harness.close();
+        },
+      );
+    }
+  }
+  for (final nextRead in [false, true]) {
+    testWidgets(
+      'late Stop error is ignored after ${nextRead ? 'next read' : 'terminal'}',
+      (tester) async {
+        final harness = await Harness.start(tester, holdStop: true);
+        await harness.speak();
+        await harness.waitFor('worker');
+        await harness.tap('Stop');
+        await harness.waitFor('stopReply');
+        final lateReply = harness.stopReply!;
+        harness.worker!.send('stopped');
+        await harness.waitText('Read stopped.');
+        if (nextRead) {
+          await harness.waitSpeakReady();
+          await harness.speak();
+          await harness.waitFor('worker', count: 2);
+          harness.worker!.send('audio');
+          await harness.waitButton('Pause');
+        }
+        lateReply.send('late stop error');
+        await harness.tick();
+        expect(find.textContaining('late stop error'), findsNothing);
+        if (nextRead) {
+          expect(find.text('Reading...'), findsOneWidget);
+          harness.worker!.send('stopped');
+          await harness.waitText('Read stopped.');
+        } else {
+          expect(find.text('Read stopped.'), findsOneWidget);
+        }
+        await harness.close();
+      },
+    );
+  }
 }
 
 class Harness {
@@ -111,14 +1014,41 @@ class Harness {
   final ReceivePort inbox;
   final StreamSubscription<dynamic> subscription;
   final List<Object?> events;
+  Completer<Directory>? initialDirectory;
+  Completer<List<PendingReadInfo>>? managerScan;
+  final managerScanStarted = Completer<void>();
   SendPort? worker;
   SendPort? control;
+  SendPort? pauseReply;
+  SendPort? stopReply;
+  SendPort? followMonitor;
 
   static Future<Harness> start(
     WidgetTester tester, {
     bool holdClose = false,
+    bool failClose = false,
+    bool holdPause = false,
+    bool holdStop = false,
     bool cancellable = true,
+    bool realPending = false,
+    bool failRecovery = false,
+    bool delayInitial = false,
+    bool delayManagerScan = false,
+    bool frameCapable = false,
+    bool unsupportedSavedFrame = false,
+    bool legacySchema = false,
+    int? playbackPrebufferMs,
+    bool book = false,
+    bool follow = false,
+    bool followGeneration = false,
+    bool followHandoff = false,
+    bool recovery = false,
+    bool enlargedText = false,
+    bool steering = false,
+    Future<bool> Function(String, String?)? prefetchSteering,
   }) async {
+    var readDirectoryCalls = 0;
+    var pendingScanCalls = 0;
     final root = Directory.systemTemp.createTempSync('ggtts-read-test-');
     final inbox = ReceivePort();
     final events = <Object?>[];
@@ -130,29 +1060,131 @@ class Harness {
       } else if (event is Map && event['kind'] == 'control') {
         harness.control = event['port'] as SendPort;
         events.add('control');
+      } else if (event is Map && event['kind'] == 'pauseReply') {
+        harness.pauseReply = event['port'] as SendPort;
+        events.add('pauseReply');
+      } else if (event is Map && event['kind'] == 'stopReply') {
+        harness.stopReply = event['port'] as SendPort;
+        events.add('stopReply');
+      } else if (event is Map && event['kind'] == 'followMonitor') {
+        harness.followMonitor = event['port'] as SendPort;
+        events.add('followMonitor');
       } else {
         events.add(event);
       }
     });
     harness = Harness(tester, root, inbox, sub, events);
+    if (delayInitial) harness.initialDirectory = Completer<Directory>();
     final eventPort = inbox.sendPort;
-    final fakeControl = makeFakeControl(eventPort, holdClose);
-    final fakeRender = makeFakeRender(eventPort);
+    final fakeControl = makeFakeControl(
+      eventPort,
+      holdClose,
+      failClose,
+      holdPause,
+      holdStop,
+    );
+    final fakeRender = realPending
+        ? makePendingRender(eventPort)
+        : makeFakeRender(eventPort);
+    final choiceStore = MemoryReaderSettings(
+      playbackPrebufferMs != null
+          ? {
+              'output': {'playback_prebuffer_ms': playbackPrebufferMs},
+            }
+          : frameCapable
+          ? {
+              'render': {'seed': 42},
+              'output': {'stream': 'levelled', 'stream_level_seconds': 2},
+            }
+          : unsupportedSavedFrame
+          ? {
+              'render': {'stream_unit': 'frame'},
+            }
+          : {},
+    );
     await tester.pumpWidget(
       MaterialApp(
+        builder: enlargedText
+            ? (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(2)),
+                child: child!,
+              )
+            : null,
         home: ReadPage(
           prepare: (_) async => {
-            'schema': <String, Object?>{},
-            'capabilities': <String, Object?>{'cancellable': cancellable},
+            'stream_evidence': follow || followGeneration || followHandoff,
+            'schema':
+                !legacySchema &&
+                    (frameCapable || unsupportedSavedFrame || steering)
+                ? <String, Object?>{
+                    'properties': {
+                      'render': {
+                        'properties': {
+                          if (frameCapable || unsupportedSavedFrame)
+                            'stream_unit': {},
+                          if (steering) ...{
+                            'steer': {},
+                            'steer_scale': {},
+                            'steer_layers': {},
+                          },
+                        },
+                      },
+                    },
+                  }
+                : <String, Object?>{},
+            'capabilities': <String, Object?>{
+              'cancellable': cancellable,
+              if (steering) 'steering': true,
+              'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
+            },
           },
-          loadSettings: () async => {},
-          readDirectory: () async => root,
+          loadSettings: choiceStore.load,
+          openSettingsStore: () async => choiceStore,
+          readDirectory: () async {
+            readDirectoryCalls++;
+            if (delayInitial && readDirectoryCalls == 1)
+              return await harness.initialDirectory!.future;
+            if (failRecovery && readDirectoryCalls > 2)
+              throw StateError('recovery unavailable');
+            return root;
+          },
+          pendingScan: delayManagerScan
+              ? (library) {
+                  pendingScanCalls++;
+                  if (pendingScanCalls == 3) {
+                    harness.managerScan = Completer<List<PendingReadInfo>>();
+                    harness.managerScanStarted.complete();
+                    return harness.managerScan!.future;
+                  }
+                  return library.completedPending();
+                }
+              : null,
           controlEntry: fakeControl,
           renderEntry: fakeRender,
+          followPlaybackOverride: follow,
+          followHandoffOverride: followHandoff,
+          followRecoveryOverride: recovery,
+          prefetchSteeringOverride: prefetchSteering,
+          queueMonitorEntry: follow || followHandoff
+              ? makeFollowMonitor(eventPort, handoff: followHandoff)
+              : queueMonitorWorker,
+          androidEpubImport: book
+              ? () => AndroidEpubImport(
+                  pick: () async => {'handle': 'owned', 'path': 'snapshot'},
+                  release: (_) async => true,
+                  cancelPicker: () async {},
+                  inspector: () => AndroidEpubInspection.forTesting(
+                    () => 1,
+                    (_) {},
+                    (_) {},
+                    (_, _) async => '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"Second words"}],"chunks":[{"paragraph":0}]}]}',
+                  ),
+                )
+              : null,
         ),
       ),
     );
-    await harness.tap('Prepare model (download if needed)');
     await harness.waitText('Model ready.');
     return harness;
   }
@@ -206,11 +1238,13 @@ class Harness {
   }
 
   Future<void> waitSpeakReady() async {
-    for (var i = 0; i < 100; i++) {
-      final button = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Speak'),
-      );
-      if (button.onPressed != null) return;
+    // Completing a read includes real temporary-file and isolate cleanup;
+    // allow a busy host time to finish it while still requiring readiness.
+    for (var i = 0; i < 500; i++) {
+      final button = find.widgetWithText(FilledButton, 'Speak');
+      if (button.evaluate().isNotEmpty &&
+          tester.widget<FilledButton>(button).onPressed != null)
+        return;
       await tick();
     }
     fail('Speak did not become available');
@@ -222,12 +1256,31 @@ class Harness {
 
   Future<void> close() async {
     await tester.pumpWidget(const SizedBox());
+    for (var i = 0; i < 10; i++) {
+      await tick();
+    }
     inbox.close();
-    root.deleteSync(recursive: true);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 50; i++) {
+        try {
+          await root.delete(recursive: true);
+          return;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+      await root.delete(recursive: true);
+    });
   }
 }
 
-void Function(SendPort) makeFakeControl(SendPort eventPort, bool holdClose) {
+void Function(SendPort) makeFakeControl(
+  SendPort eventPort,
+  bool holdClose,
+  bool failClose,
+  bool holdPause,
+  bool holdStop,
+) {
   return (SendPort parent) {
     final commands = ReceivePort();
     SendPort? closeReply;
@@ -243,10 +1296,14 @@ void Function(SendPort) makeFakeControl(SendPort eventPort, bool holdClose) {
       final op = command['op'] as String;
       eventPort.send(op);
       final reply = command['reply'] as SendPort;
-      if (op == 'close' && holdClose) {
+      if (op == 'stop' && holdStop) {
+        eventPort.send({'kind': 'stopReply', 'port': reply});
+      } else if (op == 'pause' && holdPause) {
+        eventPort.send({'kind': 'pauseReply', 'port': reply});
+      } else if (op == 'close' && holdClose) {
         closeReply = reply;
       } else {
-        reply.send(null);
+        reply.send(op == 'close' && failClose ? 'planted close failure' : null);
         if (op == 'close') commands.close();
       }
     });
@@ -257,11 +1314,132 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
   return (Map<String, Object?> request) {
     final commands = ReceivePort();
     final parent = request['port'] as SendPort;
+    eventPort.send({
+      'kind': 'render_request',
+      'load': request['load'],
+      'render': request['render'],
+      'options': request['options'],
+      'text': request['text'],
+      'cancellable': request['cancellable'],
+      'followEvidence': request['followEvidence'],
+      'playbackPrebufferMs': request['playbackPrebufferMs'],
+    });
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
       switch (command) {
+        case 'start_follow':
+          parent.send({
+            'followChunk': {
+              'chunk': 0,
+              'text': 'First words',
+              'start': 0,
+              'speechEnd': 4,
+              'end': 5,
+              'rate': 10,
+            },
+          });
+          parent.send({
+            'followChunk': {
+              'chunk': 1,
+              'text': 'Second words',
+              'start': 5,
+              'speechEnd': 9,
+              'end': 10,
+              'rate': 10,
+            },
+          });
+          parent.send({'audioReady': true, 'rate': 10});
+          parent.send({'audioHandedOff': true, 'rate': 10});
+        case 'adaptive-safe-failure':
+          parent.send({'adaptiveSafe': true});
+          parent.send({'error': 'safe pre-allocation refusal'});
+          commands.close();
+        case 'adaptive-death':
+          parent.send(null);
+          commands.close();
+        case 'adaptive-unsafe':
+          parent.send({'adaptiveUnsafe': true});
+          parent.send({'error': 'unsafe adaptive cleanup'});
+          commands.close();
+        case 'adaptive-failure':
+          parent.send({
+            'adaptiveFailure': 'planted adaptive output failure',
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-combined-terminal':
+          parent.send({'adaptiveSafe': true});
+          parent.send({
+            'error': 'planted adaptive output failure; additionally: planted adaptive monitor failure',
+          });
+          Future<void>.delayed(const Duration(milliseconds: 25), () {
+            parent.send({
+              'adaptiveFailure': 'planted adaptive monitor failure',
+              'adaptiveReadId': request['adaptiveReadId'],
+            });
+            commands.close();
+          });
+        case 'adaptive-failure-second':
+          parent.send({
+            'adaptiveFailure': 'planted adaptive monitor failure',
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-safe-done':
+          parent.send({'adaptiveSafe': true});
+          parent.send({
+            'done': true,
+            'token': '0123456789abcdef0123456789abcdef',
+          });
+          commands.close();
+        case 'adaptive-safe-stopped':
+          parent.send({'adaptiveSafe': true});
+          parent.send({'stopped': true});
+          commands.close();
+        case 'adaptive-metrics':
+          parent.send({
+            'adaptiveMetrics': {
+              'rate': 420000,
+              'stale': false,
+              'pending': 23040,
+            },
+            'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'adaptive-id':
+          parent.send({'adaptiveId': 42});
+        case 'adaptive-detach':
+          final ack = ReceivePort();
+          parent.send({
+            'adaptiveDetach': 42,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'ack': ack.sendPort,
+          });
+          ack.first.then((_) {
+            eventPort.send('adaptive-detached');
+            ack.close();
+          });
+        case 'direct-future':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'monoUs': developer.Timeline.now + 60000000,
+          });
+        case 'direct-old':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': -1,
+            'monoUs': developer.Timeline.now,
+          });
+        case 'direct-handoff':
+          parent.send({
+            'adaptiveFirstHandoffDirect': true,
+            'adaptiveReadId': request['adaptiveReadId'],
+            'monoUs': developer.Timeline.now,
+          });
+        case 'delayed-relay':
+          parent.send({'audioHandedOff': true});
         case 'audio':
           parent.send({'audioReady': true});
+        case 'bufferedAudio':
+          parent.send({'audioReady': true, 'buffered': true});
         case 'stopped':
           parent.send({'stopped': true});
           commands.close();
@@ -275,6 +1453,57 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
           parent.send({'error': 'cancellation unsupported'});
           commands.close();
       }
+    });
+  };
+}
+
+void Function(Map<String, Object?>) makeFollowMonitor(
+  SendPort eventPort, {
+  bool handoff = false,
+}) {
+  return (request) {
+    final commands = ReceivePort();
+    var sequence = 0;
+    eventPort.send({'kind': 'followMonitor', 'port': commands.sendPort});
+    commands.listen((dynamic head) {
+      (request['port'] as SendPort).send({
+        'readId': request['readId'],
+        'sequence': ++sequence,
+        'observedAtUs': Timeline.now,
+        if (handoff) ...{
+          'handoffRate': 10,
+          'handoffValid': head is int,
+          if (head is int) 'handedOff': head,
+        } else ...{
+          'presentationRate': 10,
+          if (head is! Map) 'presentationValid': head is int,
+          if (head is int) 'presented': head,
+          if (head is int) 'submitted': head <= 5 ? 5 : 10,
+          if (head is Map) 'presentationRecovery': head,
+        },
+      });
+    });
+  };
+}
+
+void Function(Map<String, Object?>) makePendingRender(SendPort eventPort) {
+  return (request) {
+    final commands = ReceivePort();
+    final parent = request['port'] as SendPort;
+    eventPort.send({'kind': 'worker', 'port': commands.sendPort});
+    commands.listen((dynamic command) async {
+      if (command == 'done') {
+        final pending = await SavedReads(
+          Directory(request['library'] as String),
+        ).begin(text: request['text'] as String, options: {});
+        pending.append(Pcm(Float32List.fromList([0.1, -0.1]), 24000));
+        parent.send({'done': true, 'token': pending.finish()});
+      } else if (command == 'unsupported') {
+        parent.send({'error': 'planted failure'});
+      } else {
+        parent.send({'stopped': true});
+      }
+      commands.close();
     });
   };
 }

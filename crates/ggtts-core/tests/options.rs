@@ -16,6 +16,19 @@ fn root() -> &'static Path {
 
 const SCHEMA: &str = "schemas/ggtts-options-1.schema.json";
 
+#[test]
+fn playback_prebuffer_is_bounded_and_off_when_unset() {
+    assert_eq!(Options::default().output.playback_prebuffer_ms, None);
+    for ms in [0, 1000, 20000] {
+        let doc = json!({"output": {"playback_prebuffer_ms": ms}});
+        assert_eq!(Options::from_value(doc).unwrap().output.playback_prebuffer_ms, Some(ms));
+    }
+    for value in [json!(-1), json!(20001), json!(1.5), json!("1000"), json!(null)] {
+        let err = Options::from_value(json!({"output": {"playback_prebuffer_ms": value}})).unwrap_err();
+        assert_eq!(err.key, "output.playback_prebuffer_ms");
+    }
+}
+
 fn fixtures() -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = std::fs::read_dir(root().join("fixtures/options"))
         .expect("fixtures/options")
@@ -490,4 +503,22 @@ fn a_flag_or_document_value_the_engine_lacks_is_refused() {
     let r = d.apply_engine_rule("fake", &lacks, &mut |_| warnings += 1).unwrap_err();
     assert_eq!(r.key, "load.cache_dir");
     assert_eq!(warnings, 0);
+}
+
+#[test]
+fn adaptive_playback_option_is_optional_and_bounded() {
+    assert_eq!(Options::default().output.adaptive_buffer_ms, None);
+    for value in [0, 5000, 20000] {
+        let doc = format!(r#"{{"output":{{"adaptive_buffer_ms":{value}}}}}"#);
+        assert_eq!(
+            Options::from_render_json(&doc).unwrap().output.adaptive_buffer_ms,
+            Some(value)
+        );
+    }
+    for doc in [
+        r#"{"output":{"adaptive_buffer_ms":20001}}"#,
+        r#"{"output":{"adaptive_buffer_ms":-1}}"#,
+    ] {
+        assert!(Options::from_render_json(doc).is_err(), "{doc}");
+    }
 }

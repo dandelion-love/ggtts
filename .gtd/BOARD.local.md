@@ -42,14 +42,21 @@ The full list is the `software` profile's (`profile_get`).
 This repo has no `project-sync.yml`, so an agent that sets one of these labels also sets Status with
 `project_set_status`, as kit rule 3 says.
 
+The board's Status options are Proposed, Pre-registered, Queued, Running, Awaiting ears, Analyzing, Verdict, Blocked,
+Void, Done and Abandoned. Each label maps to one of them:
+
 | Label | Status column |
 | --- | --- |
-| agent-running | In Progress |
-| waiting-for-review | In Review |
+| agent-proposed | Proposed |
+| agent-ready | Queued |
+| agent-running | Running |
+| waiting-for-review | Analyzing |
 | blocked | Blocked |
 | agent-failed | Blocked |
-| needs:james | Needs owner |
-| agent-proposed | Backlog |
+| needs:james | Blocked |
+
+- **On a claim**, pass `project: "dandelion-love/4"` to `item_claim`. Set Status to Running, and swap `agent-proposed` or `agent-ready` for `agent-running`.
+- **On a hand-back**, set Status to Analyzing and add `waiting-for-review`.
 
 Closed items: Done, set by the server's bot on close. See `.gtd/kit/knowledge/model/board-fields.md`, "Closed is
 Done".
@@ -144,3 +151,28 @@ meet the problem. A request stays `agent-proposed` until the maintainer, or a re
 ## Merge grants
 
 None by file. Merges follow "Merges into `rc`" above.
+
+## Takeover grants
+
+### takeover: claude-rejoin
+- grantee: agent:claude-cloud-route
+- holders:
+  - agent:claude
+- expires: 2026-12-31
+- granted_by: hobpond
+- date: 2026-11-29
+- link: https://github.com/dandelion-love/ggtts/issues/621
+
+The agent identity `agent:claude` was re-joined as `agent:claude-cloud-route`. This grant lets the new identity take over board claims the old one still holds, until it expires. Undo: delete this section.
+
+## Priority grants
+
+### priority: maintainer-raise
+- grantee: agent:claude-cloud-route
+- scope: raise-only
+- expires: 2026-12-31
+- granted_by: hobpond
+- date: 2026-11-29
+- link: https://github.com/dandelion-love/ggtts/issues/637
+
+This lets the maintainer's agent raise a Priority that an agent set on this repo's board items. It never lowers one and never changes a value a person set. Undo: delete this section.

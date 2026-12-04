@@ -56,6 +56,78 @@ pub const SCHEDULERS: &[Variant] = &[Variant {
     engines: None,
 }];
 
+/// The published values of `load.subtalker_speculate` (#628): how many codes a speculative code-predictor pass covers,
+/// `1` being off (the default predictor, bit for bit) and the rest drawn from the same distribution with other codes.
+pub const SPECULATE: &[Variant] = &[
+    Variant {
+        name: "1",
+        identity: Identity::Exact,
+        engines: None,
+    },
+    Variant {
+        name: "2",
+        identity: Identity::Distribution,
+        engines: Some(&["qwen3-tts"]),
+    },
+    Variant {
+        name: "4",
+        identity: Identity::Distribution,
+        engines: Some(&["qwen3-tts"]),
+    },
+    Variant {
+        name: "8",
+        identity: Identity::Distribution,
+        engines: Some(&["qwen3-tts"]),
+    },
+];
+
+/// The published values of `render.stream_unit` (#626): what a render hands its output at a time. `chunk` (the
+/// default) hands each kept chunk, judged and trimmed. `frame` hands the plan's first chunk as its frames are decoded,
+/// through the engine's carried-state frame decoder, drawn once and untrimmed, and every later chunk as `chunk` does
+/// (contract C6 in `docs/render-pipeline.md`). Its first chunk's samples are the carried decoder's, which are not
+/// bit-identical to the batch decode, so its class is unmeasured. `frame_all` opts every chunk into the same
+/// untrimmed, no-redraw frame path; it requires ordered sequential scheduling and raw streaming.
+pub const STREAM_UNITS: &[Variant] = &[
+    Variant {
+        name: "chunk",
+        identity: Identity::Exact,
+        engines: None,
+    },
+    Variant {
+        name: "frame",
+        identity: Identity::Unmeasured,
+        engines: Some(&["qwen3-tts"]),
+    },
+    Variant {
+        name: "frame_all",
+        identity: Identity::Unmeasured,
+        engines: Some(&["qwen3-tts"]),
+    },
+];
+
+/// `render.stream_unit`'s values by name, as its table row lists them.
+pub const STREAM_UNIT_NAMES: &[&str] = &["chunk", "frame", "frame_all"];
+
+/// The stream unit every render runs when none is named.
+pub const DEFAULT_STREAM_UNIT: &str = "chunk";
+
+/// The `render.stream_unit` value named `name`.
+pub fn stream_unit(name: &str) -> Option<&'static Variant> {
+    STREAM_UNITS.iter().find(|v| v.name == name)
+}
+
+/// The values of `render.stream_unit` the engine family `family` runs.
+pub fn stream_units_for(family: &str) -> Vec<&'static str> {
+    STREAM_UNITS
+        .iter()
+        .filter(|v| v.runs_on(family))
+        .map(|v| v.name)
+        .collect()
+}
+
+/// `load.subtalker_speculate`'s values by name, as its table row lists them.
+pub const SPECULATE_NAMES: &[&str] = &["1", "2", "4", "8"];
+
 /// `render.scheduler`'s published values by name, as its table row's [`Kind::Choice`](crate::options::Kind::Choice)
 /// lists them. A test holds the two lists together.
 pub const SCHEDULER_NAMES: &[&str] = &["sequential"];

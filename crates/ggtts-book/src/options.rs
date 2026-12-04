@@ -34,8 +34,14 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.subtalker_temperature",
     "load.subtalker_top_k",
     "load.subtalker_top_p",
+    "load.subtalker_speculate",
+    "load.subtalker_draft_offsets",
+    "load.subtalker_draft_tree",
+    "load.subtalker_threads",
     "load.max_frames",
     "load.language",
+    "load.codec_runtime",
+    "load.codec_litert",
     "render.instruction",
     "render.steer",
     "render.steer_scale",
@@ -69,11 +75,16 @@ pub const DEFAULT_ENGINE: &str = "qwen3-tts";
 /// Why a book does not take the option `key` (a schema name), for any option outside [`RENDER_TAKES`].
 pub fn refusal(key: &str) -> &'static str {
     match key {
+        "output.adaptive_buffer_ms" | "output.playback_prebuffer_ms" => {
+            "a playback sink owns buffering; this surface does not play audio"
+        }
         "render.text" | "render.story" => "a book renders its chapters, not a text or a story file",
         "render.seed" | "render.seed_salt" => "a book's seeds come from --seed-root and each chunk's place in the book",
-        "output.stream" | "output.stream_format" | "output.stream_raw" | "output.stream_level_seconds" => {
-            "a book is written as one FLAC per chapter, not streamed"
-        }
+        "output.stream"
+        | "output.stream_format"
+        | "output.stream_raw"
+        | "output.stream_level_seconds"
+        | "render.stream_unit" => "a book is written as one FLAC per chapter, not streamed",
         "observe.timing_report" | "observe.duration_report" => "a book writes no timing or duration report",
         "observe.log_level" | "observe.log_format" => "a book writes no log",
         "observe.feedback_page" => "a book does not produce a feedback page yet",

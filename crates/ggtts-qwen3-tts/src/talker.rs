@@ -41,6 +41,10 @@ const MAX_NODES: usize = 16384;
 const CODE_PRED_MAX_NODES: usize = 4096;
 /// The code predictor's KV cache length (`init_code_pred_kv_cache(16)`).
 const CODE_PRED_CTX: i64 = 16;
+/// Cache slots past [`CODE_PRED_CTX`] for a tree verify pass's nodes (#724): each node writes its keys and values to
+/// its own slot, since siblings share a position, and the accepted path is copied to the positions' slots after the
+/// pass. Every other graph views only the first [`CODE_PRED_CTX`] slots, so they read what they always read.
+pub const CODE_PRED_TREE_SLOTS: usize = 64;
 
 fn speaker_names(speakers: &HashMap<String, i32>) -> Vec<String> {
     let mut names: Vec<String> = speakers.keys().cloned().collect();
@@ -517,6 +521,48 @@ impl CodePredictor for GraphCodePredictor {
     }
 }
 
+/// One code-predictor graph built once per load and replayed (#635; the mechanism #593's AC2 asks for). It owns its
+/// context and its allocation, so its nodes and data pointers are the same on every call: the same kernels on the
+/// same data as a graph rebuilt per step, without the rebuild, and stable enough for ggml's CUDA backend to replay
+/// it as a CUDA graph.
+struct ReplayGraph {
+    /// The context's memory; it outlives `ctx`.
+    _meta: Meta,
+    ctx: Ctx,
+    gf: *mut g::ggml_cgraph,
+    galloc: g::ggml_gallocr_t,
+    /// What is uploaded per call: the prefill's hidden row and codebook 0, or a step's previous code.
+    inputs: Vec<T>,
+    logits: T,
+}
+
+impl Drop for ReplayGraph {
+    fn drop(&mut self) {
+        // SAFETY: created once by `build_cp_replay`, freed once here.
+        unsafe {
+            if !self.galloc.is_null() {
+                g::ggml_gallocr_free(self.galloc);
+            }
+            g::ggml_free(self.ctx);
+        }
+    }
+}
+
+/// The code predictor's prefill graph and its step graphs, in codebook order (#635).
+struct CpReplay {
+    graphs: Vec<ReplayGraph>,
+}
+
+/// The talker step graph built for one padded KV length over one KV cache (#635). Its inputs are, in order, the
+/// frame's codes, the text overlay, the positions, the M-RoPE positions (null when the model has none) and the mask;
+/// `hidden` is its second output.
+struct TalkerReplay {
+    n_kv_pad: i64,
+    cache_key: usize,
+    graph: ReplayGraph,
+    hidden: T,
+}
+
 /// The loaded talker, code predictor and text tokenizer: the weights, caches and execution context the frame-level
 /// components run on.
 pub struct TalkerModel {
@@ -539,6 +585,16 @@ pub struct TalkerModel {
     cp_embd: Vec<T>,
     cp_head: Vec<T>,
     cp_output_norm: T,
+    /// The code predictor's graphs, built once and replayed (#635); dropped before the backends they run on.
+    cp_replay: Option<CpReplay>,
+    /// Why the predictor is not replayed, once that was decided (`GGTTS_CP_REPLAY=0`, or an unsupported node).
+    cp_replay_off: Option<String>,
+    /// CPU threads for the default predictor's computes (#585); none uses the load's.
+    cp_threads: Option<i32>,
+    /// The talker step graph for the current padded KV length and cache, replayed while both hold (#635).
+    talker_replay: Option<TalkerReplay>,
+    /// Why the talker step is not replayed (`GGTTS_TALKER_REPLAY=0`, or an unsupported node).
+    talker_replay_off: Option<String>,
     cpu: Cpu,
     meta: Meta,
     cp_meta: Meta,
@@ -949,6 +1005,11 @@ impl Talker {
             cp_embd,
             cp_head,
             cp_output_norm,
+            cp_replay: None,
+            cp_replay_off: None,
+            cp_threads: None,
+            talker_replay: None,
+            talker_replay_off: None,
             cpu: Cpu::on(device, threads, MAX_NODES)?,
             meta: Meta::new(MAX_NODES),
             cp_meta: Meta::new(CODE_PRED_MAX_NODES),
@@ -986,6 +1047,38 @@ impl Talker {
     /// Replace the talker step, returning the one it replaces.
     pub fn set_talker_step(&mut self, step: Box<dyn TalkerStep>) -> Box<dyn TalkerStep> {
         std::mem::replace(&mut self.step, step)
+    }
+
+    /// The code predictor's hidden width: what a drafter offset applies to (#685).
+    pub fn cp_hidden_size(&self) -> usize {
+        self.model.config.cp_hidden_size as usize
+    }
+
+    /// Trained drafter offsets for this talker's code predictor (#685), checked against its hidden width, its
+    /// vocabulary and its identity ([`head_probe`]): offsets trained on another talker are refused.
+    pub fn load_draft_offsets(&mut self, path: &Path) -> Result<DraftOffsets, EngineError> {
+        let c = &self.model.config;
+        let o = DraftOffsets::load(path, c.cp_hidden_size as usize, c.cp_vocab_size as usize)?;
+        let mine = head_probe(&mut self.model)?;
+        let close = o.head_probe.len() == mine.len()
+            && o.head_probe
+                .iter()
+                .zip(&mine)
+                .all(|(a, b)| (a - b).abs() <= HEAD_PROBE_TOLERANCE * (1.0 + b.abs()));
+        if !close {
+            return Err(err(format!(
+                "draft offsets {}: trained on another talker (its head_probe {:?} is not this talker's {:?})",
+                path.display(),
+                o.head_probe,
+                mine
+            )));
+        }
+        Ok(o)
+    }
+
+    /// This talker's identity for drafter offsets ([`head_probe`]).
+    pub fn head_probe(&mut self) -> Result<Vec<f32>, EngineError> {
+        head_probe(&mut self.model)
     }
 
     /// Replace the code predictor, returning the one it replaces.
@@ -1161,8 +1254,9 @@ impl Talker {
         )
     }
 
+    /// Every generate entry point's body: layer outputs, step and frame hooks, and a cancel signal, all optional.
     #[allow(clippy::too_many_arguments)]
-    fn generate_steered_inner(
+    pub(crate) fn generate_steered_inner(
         &mut self,
         text: &str,
         instruction: Option<&str>,
@@ -1283,6 +1377,8 @@ impl Talker {
             .as_ref()
             .is_some_and(|k| k.n_ctx >= required && k.n_ctx <= (required * 2).max(512));
         if !reuse {
+            // A replayed talker step points into the cache it was built over (#635).
+            self.talker_replay = None;
             self.cache = None;
             self.cache = Some(self.new_cache(
                 g::GGML_TYPE_F16,
@@ -1294,7 +1390,11 @@ impl Talker {
         if self.cp_cache.is_none() {
             self.cp_cache = Some(self.new_cache(
                 g::GGML_TYPE_F16,
-                [c.cp_head_dim as i64, CODE_PRED_CTX, c.cp_n_kv_heads as i64],
+                [
+                    c.cp_head_dim as i64,
+                    CODE_PRED_CTX + CODE_PRED_TREE_SLOTS as i64,
+                    c.cp_n_kv_heads as i64,
+                ],
                 c.cp_layers as usize,
                 CODE_PRED_CTX,
             )?);
@@ -2085,6 +2185,11 @@ impl TalkerModel {
         if n_past + 1 > self.cache.as_ref().unwrap().n_ctx {
             return Err(err("context length exceeded"));
         }
+        if steer.is_empty() && layer_indices.is_empty() {
+            if let Some(out) = self.talker_step_replayed(codes, overlay, n_past, n_kv_pad)? {
+                return Ok(out);
+            }
+        }
         // SAFETY: as in talker_prefill.
         unsafe {
             let ctx = self.meta.context();
@@ -2153,6 +2258,25 @@ impl TalkerModel {
 
     /// The code predictor's layer stack (`transformer_graph_code_pred.cpp:242-321`, `:439-549`).
     unsafe fn cp_layers(&self, ctx: Ctx, gf: *mut g::ggml_cgraph, inp: T, n_tokens: i64, pos: T, mask: T) -> T {
+        let n_view = self.cp_cache.as_ref().unwrap().n_ctx;
+        self.cp_layers_at(ctx, gf, inp, n_tokens, pos, pos, n_view, mask)
+    }
+
+    /// [`cp_layers`](Self::cp_layers) with each row's keys and values written to cache slot `slots[r]` rather than
+    /// its position, and attention over the first `n_view` slots (`mask` is `n_view` wide): a tree pass's nodes
+    /// (#724) share positions, so each writes its own slot past [`CODE_PRED_CTX`].
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn cp_layers_at(
+        &self,
+        ctx: Ctx,
+        gf: *mut g::ggml_cgraph,
+        inp: T,
+        n_tokens: i64,
+        pos: T,
+        slots: T,
+        n_view: i64,
+        mask: T,
+    ) -> T {
         let c = &self.config;
         let cache = self.cp_cache.as_ref().unwrap();
         let (hd, nh, nkv) = (c.cp_head_dim as i64, c.cp_n_heads as i64, c.cp_n_kv_heads as i64);
@@ -2203,10 +2327,10 @@ impl TalkerModel {
             let vc = cache.v[il];
             let kcache = g::ggml_cont(ctx, g::ggml_permute(ctx, k, 0, 2, 1, 3));
             let vcache = g::ggml_cont(ctx, g::ggml_permute(ctx, v, 0, 2, 1, 3));
-            g::ggml_build_forward_expand(gf, g::ggml_set_rows(ctx, kc, kcache, pos));
-            g::ggml_build_forward_expand(gf, g::ggml_set_rows(ctx, vc, vcache, pos));
-            let kfull = g::ggml_view_3d(ctx, kc, hd, cache.n_ctx, nkv, (*kc).nb[1], (*kc).nb[2], 0);
-            let vfull = g::ggml_view_3d(ctx, vc, hd, cache.n_ctx, nkv, (*vc).nb[1], (*vc).nb[2], 0);
+            g::ggml_build_forward_expand(gf, g::ggml_set_rows(ctx, kc, kcache, slots));
+            g::ggml_build_forward_expand(gf, g::ggml_set_rows(ctx, vc, vcache, slots));
+            let kfull = g::ggml_view_3d(ctx, kc, hd, n_view, nkv, (*kc).nb[1], (*kc).nb[2], 0);
+            let vfull = g::ggml_view_3d(ctx, vc, hd, n_view, nkv, (*vc).nb[1], (*vc).nb[2], 0);
             let qq = g::ggml_permute(ctx, q, 0, 2, 1, 3);
             let fa = g::ggml_flash_attn_ext(ctx, qq, kfull, vfull, mask, 1.0 / (hd as f32).sqrt(), 0.0, 0.0);
             g::ggml_flash_attn_ext_set_prec(fa, g::GGML_PREC_F32);
@@ -2236,8 +2360,34 @@ impl TalkerModel {
         cur
     }
 
-    /// `predict_codes_autoregressive`: codebooks 1 to 15 for one frame, drawing from the shared stream.
+    /// CPU threads for the default code predictor's computes (#585): none runs it on the load's threads. The
+    /// predictor's step is about 190 small nodes, and on a phone one thread can beat four. Every other compute (the
+    /// talker step, the speculative verify) sets the load's threads again before it runs.
+    pub fn set_cp_threads(&mut self, threads: Option<i32>) {
+        self.cp_threads = threads.filter(|n| *n > 0);
+    }
+
+    /// `predict_codes_autoregressive`: codebooks 1 to 15 for one frame, drawing from the shared stream, on
+    /// [`set_cp_threads`](Self::set_cp_threads)'s threads when given.
     fn predict_codes(
+        &mut self,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        let Some(n) = self.cp_threads else {
+            return self.predict_codes_on_threads(hidden, cb0, sampling, rng, cancel);
+        };
+        let load = self.cpu.threads;
+        self.cpu.threads = n.min(load);
+        let r = self.predict_codes_on_threads(hidden, cb0, sampling, rng, cancel);
+        self.cpu.threads = load;
+        r
+    }
+
+    fn predict_codes_on_threads(
         &mut self,
         hidden: &[f32],
         cb0: i32,
@@ -2247,6 +2397,20 @@ impl TalkerModel {
     ) -> Result<Option<Vec<i32>>, EngineError> {
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Ok(None);
+        }
+        if self.cp_replay.is_none() && self.cp_replay_off.is_none() {
+            if std::env::var("GGTTS_CP_REPLAY").is_ok_and(|v| v == "0") {
+                self.cp_replay_off = Some("GGTTS_CP_REPLAY=0".into());
+            } else {
+                // SAFETY: builds graphs over this model's live weights and cache.
+                match unsafe { self.build_cp_replay() } {
+                    Ok(r) => self.cp_replay = Some(r),
+                    Err(why) => self.cp_replay_off = Some(why),
+                }
+            }
+        }
+        if self.cp_replay.is_some() {
+            return self.predict_codes_replayed(hidden, cb0, sampling, rng, cancel);
         }
         let c = self.config.clone();
         let h = c.hidden_size as i64;
@@ -2348,6 +2512,1817 @@ impl TalkerModel {
             };
             out[step] = sample_top_k_p(&mut logits, sampling.subtalker(), rng);
         }
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+
+    /// The CPU scheduler this model's graphs run through, for a profiler that observes its nodes
+    /// (`examples/cp_profile.rs`). A replayed graph runs on the backend directly and is never seen by it.
+    #[doc(hidden)]
+    pub fn cpu_sched(&self) -> g::ggml_backend_sched_t {
+        self.cpu.sched
+    }
+
+    /// The code predictor's prefill for the speculative predictor (#594): the graph
+    /// [`predict_codes`](Self::predict_codes) runs, which also returns the last row's hidden state (after the output
+    /// norm, before the head) for a drafter. Codebook 1's logits and that hidden row.
+    pub fn cp_prefill_with_hidden(&mut self, hidden: &[f32], cb0: i32) -> Result<(Vec<f32>, Vec<f32>), EngineError> {
+        let c = self.config.clone();
+        let h = c.hidden_size as i64;
+        let hs = c.cp_hidden_size as i64;
+        let vocab = c.cp_vocab_size as usize;
+        let n_ctx = CODE_PRED_CTX;
+        let zero = unsafe { g::ggml_fp32_to_fp16(0.0) };
+        let neg = unsafe { g::ggml_fp32_to_fp16(f32::NEG_INFINITY) };
+        // SAFETY: as in talker_prefill.
+        unsafe {
+            let ctx = self.cp_meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let inp_hidden = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_F32, h);
+            g::ggml_set_input(inp_hidden);
+            let inp_cb0 = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+            g::ggml_set_input(inp_cb0);
+            let pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 2);
+            g::ggml_set_input(pos);
+            let mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_ctx, 2);
+            g::ggml_set_input(mask);
+            let hid2 = g::ggml_reshape_2d(ctx, inp_hidden, h, 1);
+            let cb0_2d = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.codec_embd, inp_cb0), h, 1);
+            let cur = g::ggml_concat(ctx, hid2, cb0_2d, 1);
+            let cur = self.small_to_mtp(ctx, cur);
+            let cur = self.cp_layers(ctx, gf, cur, 2, pos, mask);
+            let last = g::ggml_view_2d(ctx, cur, hs, 1, (*cur).nb[1], hs as usize * 4);
+            let logits = g::ggml_mul_mat(ctx, self.cp_head[0], last);
+            g::ggml_set_output(logits);
+            g::ggml_set_output(cur);
+            g::ggml_build_forward_expand(gf, logits);
+            let mut m = vec![neg; 2 * n_ctx as usize];
+            m[0] = zero;
+            m[n_ctx as usize] = zero;
+            m[n_ctx as usize + 1] = zero;
+            self.run(
+                ctx,
+                gf,
+                || {
+                    g::ggml_backend_tensor_set(inp_hidden, hidden.as_ptr().cast(), 0, hidden.len() * 4);
+                    g::ggml_backend_tensor_set(inp_cb0, (&cb0 as *const i32).cast(), 0, 4);
+                    let p = [0i32, 1];
+                    g::ggml_backend_tensor_set(pos, p.as_ptr().cast(), 0, 8);
+                    g::ggml_backend_tensor_set(mask, m.as_ptr().cast(), 0, m.len() * 2);
+                },
+                || {
+                    let mut l = vec![0f32; vocab];
+                    g::ggml_backend_tensor_get(logits, l.as_mut_ptr().cast(), 0, vocab * 4);
+                    let mut row = vec![0f32; hs as usize];
+                    g::ggml_backend_tensor_get(cur, row.as_mut_ptr().cast(), hs as usize * 4, hs as usize * 4);
+                    (l, row)
+                },
+            )
+        }
+    }
+
+    /// One verify pass of the speculative predictor (#594): `inputs.len()` rows in one graph, so the predictor's
+    /// weights are read once for all of them. Indices are into the frame's 15 residual codes (`out[0]` is codebook 1).
+    /// Row `j` feeds `inputs[j]` (row 0 `out[first - 1]`, the rest drafts of `out[first ..]`) at position
+    /// `first + 1 + j`, embedded with table `first - 1 + j`, and gives the logits of `out[first + j]` from head
+    /// `first + j`: what the step graph of [`predict_codes`](Self::predict_codes) gives one row at a time. Rows past a rejected draft are written to the cache and overwritten by the next
+    /// pass, which the causal mask keeps them out of until then. Each row's logits, and each row's hidden state.
+    pub fn cp_verify(&mut self, first: usize, inputs: &[i32]) -> Result<(Rows, Rows), EngineError> {
+        let c = self.config.clone();
+        let k = inputs.len();
+        let last_codebook = (c.n_codebooks - 1) as usize;
+        if k == 0 || first == 0 || first + k > last_codebook {
+            return Err(err(format!(
+                "a verify pass covers codebooks 1 to {last_codebook}, not {first} to {}",
+                first + k
+            )));
+        }
+        let h = c.hidden_size as i64;
+        let hs = c.cp_hidden_size as i64;
+        let vocab = c.cp_vocab_size as usize;
+        let n_ctx = CODE_PRED_CTX;
+        let zero = unsafe { g::ggml_fp32_to_fp16(0.0) };
+        let neg = unsafe { g::ggml_fp32_to_fp16(f32::NEG_INFINITY) };
+        // SAFETY: as in talker_prefill.
+        unsafe {
+            let ctx = self.cp_meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let mut codes = Vec::with_capacity(k);
+            let mut cur: T = ptr::null_mut();
+            for j in 0..k {
+                let code = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(code);
+                codes.push(code);
+                let row = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.cp_embd[first - 1 + j], code), h, 1);
+                cur = if j == 0 { row } else { g::ggml_concat(ctx, cur, row, 1) };
+            }
+            let pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, k as i64);
+            g::ggml_set_input(pos);
+            let mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_ctx, k as i64);
+            g::ggml_set_input(mask);
+            let cur = self.small_to_mtp(ctx, cur);
+            let cur = self.cp_layers(ctx, gf, cur, k as i64, pos, mask);
+            g::ggml_set_output(cur);
+            let mut heads = Vec::with_capacity(k);
+            for j in 0..k {
+                // One row needs no view: the step graph applies the head to the whole one-row output.
+                let row = if k == 1 {
+                    cur
+                } else {
+                    g::ggml_view_2d(ctx, cur, hs, 1, (*cur).nb[1], j * (*cur).nb[1])
+                };
+                let logits = g::ggml_mul_mat(ctx, self.cp_head[first + j], row);
+                g::ggml_set_output(logits);
+                g::ggml_build_forward_expand(gf, logits);
+                heads.push(logits);
+            }
+            let mut m = vec![neg; k * n_ctx as usize];
+            for j in 0..k {
+                let visible = (n_ctx as usize - 1).min(first + 1 + j);
+                for x in m[j * n_ctx as usize..].iter_mut().take(visible + 1) {
+                    *x = zero;
+                }
+            }
+            let positions: Vec<i32> = (0..k).map(|j| (first + 1 + j) as i32).collect();
+            self.run(
+                ctx,
+                gf,
+                || {
+                    for (t, code) in codes.iter().zip(inputs) {
+                        g::ggml_backend_tensor_set(*t, (code as *const i32).cast(), 0, 4);
+                    }
+                    g::ggml_backend_tensor_set(pos, positions.as_ptr().cast(), 0, k * 4);
+                    g::ggml_backend_tensor_set(mask, m.as_ptr().cast(), 0, m.len() * 2);
+                },
+                || {
+                    let logits = heads
+                        .iter()
+                        .map(|t| {
+                            let mut l = vec![0f32; vocab];
+                            g::ggml_backend_tensor_get(*t, l.as_mut_ptr().cast(), 0, vocab * 4);
+                            l
+                        })
+                        .collect();
+                    let hidden = (0..k)
+                        .map(|j| {
+                            let mut row = vec![0f32; hs as usize];
+                            g::ggml_backend_tensor_get(
+                                cur,
+                                row.as_mut_ptr().cast(),
+                                j * hs as usize * 4,
+                                hs as usize * 4,
+                            );
+                            row
+                        })
+                        .collect();
+                    (logits, hidden)
+                },
+            )
+        }
+    }
+
+    /// One tree verify pass (#724). The root row feeds `root` (`out[first - 1]`) at position `first + 1`, as
+    /// [`cp_verify`](Self::cp_verify)'s first row does, and gives the logits of `out[first]`. Each node is `(code,
+    /// depth, parent)`, parent `None` being the root and parents coming before their children. A node at depth `d`
+    /// feeds a drafted `out[first - 1 + d]` at position `first + 1 + d`, and gives the logits of `out[first + d]` from
+    /// head `first + d`. Each row sees the frame's cache up to position `first`, the root, its own ancestors and
+    /// itself, never a sibling or a cousin, so a node's logits are those a chain through its path would give. The
+    /// root's keys and values land in its position's slot, and node `r`'s in tree slot `r` until
+    /// [`cp_commit_tree`](Self::cp_commit_tree) copies the accepted path to the positions' slots. Returns each row's
+    /// logits and hidden state, root first.
+    pub fn cp_verify_tree(
+        &mut self,
+        first: usize,
+        root: i32,
+        nodes: &[(i32, usize, Option<usize>)],
+        leak: bool,
+    ) -> Result<(Rows, Rows), EngineError> {
+        let c = self.config.clone();
+        let last_codebook = (c.n_codebooks - 1) as usize;
+        let r = nodes.len();
+        if first == 0 || first >= last_codebook || r > CODE_PRED_TREE_SLOTS {
+            return Err(err(format!(
+                "a tree pass covers codebooks 1 to {last_codebook} with at most {CODE_PRED_TREE_SLOTS} nodes, not \
+                 codebook {first} with {r}"
+            )));
+        }
+        for (i, &(_, depth, parent)) in nodes.iter().enumerate() {
+            let parent_ok = match parent {
+                None => depth == 1,
+                Some(p) => p < i && nodes[p].1 + 1 == depth,
+            };
+            if depth == 0 || first + depth >= last_codebook || !parent_ok {
+                return Err(err(format!(
+                    "tree node {i} at depth {depth} under {parent:?} does not fit a pass at codebook {first}"
+                )));
+            }
+        }
+        let h = c.hidden_size as i64;
+        let hs = c.cp_hidden_size as i64;
+        let vocab = c.cp_vocab_size as usize;
+        let n_ctx = CODE_PRED_CTX as usize;
+        let n_view = n_ctx + r;
+        let rows = r + 1;
+        let zero = unsafe { g::ggml_fp32_to_fp16(0.0) };
+        let neg = unsafe { g::ggml_fp32_to_fp16(f32::NEG_INFINITY) };
+        // Per row: its input code, embedding table, position, slot and head.
+        let mut plan: Vec<(i32, usize, i32, i32, usize)> =
+            vec![(root, first - 1, (first + 1) as i32, (first + 1) as i32, first)];
+        for (i, &(code, depth, _)) in nodes.iter().enumerate() {
+            plan.push((
+                code,
+                first - 1 + depth,
+                (first + 1 + depth) as i32,
+                (n_ctx + i) as i32,
+                first + depth,
+            ));
+        }
+        let mut m = vec![neg; rows * n_view];
+        for row in 0..rows {
+            let line = &mut m[row * n_view..(row + 1) * n_view];
+            line[..=first + 1].iter_mut().for_each(|x| *x = zero);
+            let mut at = row.checked_sub(1);
+            while let Some(i) = at {
+                line[n_ctx + i] = zero;
+                at = nodes[i].2;
+            }
+            if leak && row > 0 {
+                // Planted: every node also sees every other node of the pass.
+                line[n_ctx..n_ctx + r].iter_mut().for_each(|x| *x = zero);
+            }
+        }
+        let positions: Vec<i32> = plan.iter().map(|p| p.2).collect();
+        let slot_ids: Vec<i32> = plan.iter().map(|p| p.3).collect();
+        // SAFETY: as in talker_prefill.
+        unsafe {
+            let ctx = self.cp_meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let mut codes = Vec::with_capacity(rows);
+            let mut cur: T = ptr::null_mut();
+            for (j, p) in plan.iter().enumerate() {
+                let code = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(code);
+                codes.push(code);
+                let row = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.cp_embd[p.1], code), h, 1);
+                cur = if j == 0 { row } else { g::ggml_concat(ctx, cur, row, 1) };
+            }
+            let pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, rows as i64);
+            g::ggml_set_input(pos);
+            let slots = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, rows as i64);
+            g::ggml_set_input(slots);
+            let mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_view as i64, rows as i64);
+            g::ggml_set_input(mask);
+            let cur = self.small_to_mtp(ctx, cur);
+            let cur = self.cp_layers_at(ctx, gf, cur, rows as i64, pos, slots, n_view as i64, mask);
+            g::ggml_set_output(cur);
+            let mut heads = Vec::with_capacity(rows);
+            for (j, p) in plan.iter().enumerate() {
+                let row = if rows == 1 {
+                    cur
+                } else {
+                    g::ggml_view_2d(ctx, cur, hs, 1, (*cur).nb[1], j * (*cur).nb[1])
+                };
+                let logits = g::ggml_mul_mat(ctx, self.cp_head[p.4], row);
+                g::ggml_set_output(logits);
+                g::ggml_build_forward_expand(gf, logits);
+                heads.push(logits);
+            }
+            self.run(
+                ctx,
+                gf,
+                || {
+                    for (t, p) in codes.iter().zip(&plan) {
+                        g::ggml_backend_tensor_set(*t, (&p.0 as *const i32).cast(), 0, 4);
+                    }
+                    g::ggml_backend_tensor_set(pos, positions.as_ptr().cast(), 0, rows * 4);
+                    g::ggml_backend_tensor_set(slots, slot_ids.as_ptr().cast(), 0, rows * 4);
+                    g::ggml_backend_tensor_set(mask, m.as_ptr().cast(), 0, m.len() * 2);
+                },
+                || {
+                    let logits = heads
+                        .iter()
+                        .map(|t| {
+                            let mut l = vec![0f32; vocab];
+                            g::ggml_backend_tensor_get(*t, l.as_mut_ptr().cast(), 0, vocab * 4);
+                            l
+                        })
+                        .collect();
+                    let hidden = (0..rows)
+                        .map(|j| {
+                            let mut row = vec![0f32; hs as usize];
+                            g::ggml_backend_tensor_get(
+                                cur,
+                                row.as_mut_ptr().cast(),
+                                j * hs as usize * 4,
+                                hs as usize * 4,
+                            );
+                            row
+                        })
+                        .collect();
+                    (logits, hidden)
+                },
+            )
+        }
+    }
+
+    /// After a tree pass at `first` (#724): node `path[i]` (depth `i + 1`) was accepted, so its keys and values move
+    /// from its tree slot to position `first + 2 + i`'s slot, where the next pass's rows look for them.
+    pub fn cp_commit_tree(&mut self, first: usize, path: &[usize]) -> Result<(), EngineError> {
+        let cache = self
+            .cp_cache
+            .as_ref()
+            .ok_or_else(|| err("the code predictor's cache does not exist yet"))?;
+        let c = &self.config;
+        let (hd, nkv) = (c.cp_head_dim as usize, c.cp_n_kv_heads as usize);
+        let row_bytes = hd * 2;
+        let n_ctx = CODE_PRED_CTX as usize;
+        let mut buf = vec![0u8; row_bytes];
+        // SAFETY: offsets stay inside each cache tensor: slots below CODE_PRED_CTX + CODE_PRED_TREE_SLOTS, heads below
+        // the tensor's third dimension, one row of `hd` f16 values each.
+        unsafe {
+            for &t in cache.k.iter().chain(&cache.v) {
+                let (nb1, nb2) = ((*t).nb[1], (*t).nb[2]);
+                for (i, &node) in path.iter().enumerate() {
+                    let (from, to) = (n_ctx + node, first + 2 + i);
+                    if node >= CODE_PRED_TREE_SLOTS || to >= n_ctx {
+                        return Err(err(format!("tree node {node} cannot move to position {to}")));
+                    }
+                    for hh in 0..nkv {
+                        g::ggml_backend_tensor_get(t, buf.as_mut_ptr().cast(), hh * nb2 + from * nb1, row_bytes);
+                        g::ggml_backend_tensor_set(t, buf.as_ptr().cast(), hh * nb2 + to * nb1, row_bytes);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The heads of `out[first .. first + n]` applied to one hidden row (#627): each depth's logits as the drafter
+    /// sees them, one GEMV per head and no layer. `hidden` is the code predictor's hidden state after its output norm.
+    pub fn cp_heads_on(&mut self, hidden: &[f32], first: usize, n: usize) -> Result<Vec<Vec<f32>>, EngineError> {
+        let c = self.config.clone();
+        let hs = c.cp_hidden_size as i64;
+        let vocab = c.cp_vocab_size as usize;
+        if hidden.len() != hs as usize || n == 0 || first + n > self.cp_head.len() {
+            return Err(err(format!(
+                "heads {first} to {} on a hidden row of {}: the predictor has {} heads of width {hs}",
+                first + n,
+                hidden.len(),
+                self.cp_head.len()
+            )));
+        }
+        // SAFETY: as in talker_prefill.
+        unsafe {
+            let ctx = self.cp_meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let x = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, hs, 1);
+            g::ggml_set_input(x);
+            let heads: Vec<T> = (0..n)
+                .map(|i| {
+                    let l = g::ggml_mul_mat(ctx, self.cp_head[first + i], x);
+                    g::ggml_set_output(l);
+                    g::ggml_build_forward_expand(gf, l);
+                    l
+                })
+                .collect();
+            self.run(
+                ctx,
+                gf,
+                || g::ggml_backend_tensor_set(x, hidden.as_ptr().cast(), 0, hidden.len() * 4),
+                || {
+                    heads
+                        .iter()
+                        .map(|t| {
+                            let mut l = vec![0f32; vocab];
+                            g::ggml_backend_tensor_get(*t, l.as_mut_ptr().cast(), 0, vocab * 4);
+                            l
+                        })
+                        .collect()
+                },
+            )
+        }
+    }
+}
+
+// ── speculative codebooks (#594) ──
+
+/// One vector per row of a verify pass: each row's logits, or each row's hidden state.
+pub type Rows = Vec<Vec<f32>>;
+
+/// A drafted code for one codebook and the distribution it was drawn from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draft {
+    pub code: i32,
+    /// The drafter's distribution over the vocabulary, normalised, with `q[code] > 0`; `None` when the draft is a
+    /// point mass at `code` (a drafter that takes an argmax).
+    pub q: Option<Vec<f32>>,
+}
+
+/// What a drafter sees before a verify pass.
+#[derive(Debug, Clone, Copy)]
+pub struct DraftContext<'a> {
+    /// The frame's codebook 0.
+    pub cb0: i32,
+    /// The residual codes already drawn, `out[..first]` (`out[0]` is codebook 1).
+    pub codes: &'a [i32],
+    /// The index of the first code to draft (1 to 14): drafts are for `out[first ..]`.
+    pub first: usize,
+    /// The code predictor's hidden state at the row that gave `out[first - 1]`'s logits (after the output norm,
+    /// before the head): what the next depths' heads apply to.
+    pub hidden: &'a [f32],
+    /// The sub-talker's sampler settings, which the verifier filters the predictor's own logits with.
+    pub sampling: Sampling,
+}
+
+/// Drafts the next codebooks of a frame for [`SpeculativeCodePredictor`] to verify (the drafter itself is #627).
+pub trait Drafter {
+    /// Up to `n` drafts for `out[ctx.first ..]`, in order. Every draw it makes comes from `rng`, the
+    /// speculative predictor's private stream, never the frame's shared one.
+    fn draft(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        n: usize,
+        rng: &mut Philox,
+    ) -> Result<Vec<Draft>, EngineError>;
+
+    /// The `m` most likely candidates for `out[ctx.first - 1 + depth]`, best first, for a tree pass (#724). `prev` is
+    /// the code right before the target: `out[ctx.first - 1]` at depth 1, otherwise the candidate the node descends
+    /// from. Deterministic: a tree draws nothing. `None` for a drafter that cannot rank, which a tree refuses.
+    fn ranked(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        depth: usize,
+        prev: i32,
+        m: usize,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        let _ = (model, ctx, depth, prev, m);
+        Ok(None)
+    }
+
+    /// The distribution `q` this drafter draws `out[ctx.first - 1 + depth]` from, normalised over the vocabulary, for a
+    /// tree of sampled drafts (#728): the tree samples a node's children from it on the private stream and verifies
+    /// them against it. `prev` is as for [`ranked`](Self::ranked). `None` for a drafter that drafts a point mass,
+    /// which a sampled tree refuses.
+    fn distribution(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        depth: usize,
+        prev: i32,
+    ) -> Result<Option<Vec<f32>>, EngineError> {
+        let _ = (model, ctx, depth, prev);
+        Ok(None)
+    }
+}
+
+/// The shape of a tree verify pass (#724): each node a path of candidate ranks from the root, `[0]` the best
+/// candidate for the first drafted code, `[0, 1]` the second-best for the next code under it, and so on. Read from a
+/// JSON file `{"nodes": [[0], [1], [0, 0], ...]}`, as `draft_tree measure` writes it from calibration statistics.
+/// Every node's parent path must be a node too, ranks are below [`TreeShape::MAX_RANK`], depth is at most
+/// [`TreeShape::MAX_DEPTH`], and there are at most [`CODE_PRED_TREE_SLOTS`] nodes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeShape {
+    /// Paths, parents before children; empty for a sampled tree.
+    nodes: Vec<Vec<u8>>,
+    /// A tree of sampled drafts (#728): `branching[d - 1]` children sampled from the drafter's `q` under every node at
+    /// depth `d - 1`, the root being depth 0. Read from `{"branching": [4, 1, 1]}`.
+    branching: Vec<usize>,
+}
+
+impl TreeShape {
+    pub const MAX_RANK: u8 = 64;
+    pub const MAX_DEPTH: usize = 7;
+
+    /// A tree from its paths, refused when a path is empty, too deep, ranks too far, repeats, or has no parent.
+    pub fn new(mut nodes: Vec<Vec<u8>>) -> Result<Self, EngineError> {
+        nodes.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+        if nodes.is_empty() || nodes.len() > CODE_PRED_TREE_SLOTS {
+            return Err(err(format!(
+                "a tree has 1 to {CODE_PRED_TREE_SLOTS} nodes, not {}",
+                nodes.len()
+            )));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for p in &nodes {
+            if p.is_empty() || p.len() > Self::MAX_DEPTH || p.iter().any(|&r| r >= Self::MAX_RANK) {
+                return Err(err(format!(
+                    "tree node {p:?}: a path of 1 to {} ranks, each below {}",
+                    Self::MAX_DEPTH,
+                    Self::MAX_RANK
+                )));
+            }
+            if p.len() > 1 && !seen.contains(&p[..p.len() - 1]) {
+                return Err(err(format!("tree node {p:?} has no parent {:?}", &p[..p.len() - 1])));
+            }
+            if !seen.insert(p.clone()) {
+                return Err(err(format!("tree node {p:?} is given twice")));
+            }
+        }
+        Ok(Self {
+            nodes,
+            branching: Vec::new(),
+        })
+    }
+
+    /// The most children a sampled node takes.
+    pub const MAX_BRANCH: usize = 16;
+
+    /// A tree of sampled drafts (#728), refused when a depth has no children or too many, it is too deep, or it
+    /// spends more nodes than the tree slots hold.
+    pub fn sampled(branching: Vec<usize>) -> Result<Self, EngineError> {
+        if branching.is_empty() || branching.len() > Self::MAX_DEPTH {
+            return Err(err(format!(
+                "a sampled tree is 1 to {} deep, not {}",
+                Self::MAX_DEPTH,
+                branching.len()
+            )));
+        }
+        if let Some(b) = branching.iter().find(|&&b| b == 0 || b > Self::MAX_BRANCH) {
+            return Err(err(format!(
+                "a sampled tree gives each node 1 to {} children, not {b}",
+                Self::MAX_BRANCH
+            )));
+        }
+        let mut width = 1usize;
+        let nodes: usize = branching
+            .iter()
+            .map(|&b| {
+                width = width.saturating_mul(b);
+                width
+            })
+            .sum();
+        if nodes > CODE_PRED_TREE_SLOTS {
+            return Err(err(format!(
+                "a sampled tree of {branching:?} spends {nodes} nodes; a pass holds {CODE_PRED_TREE_SLOTS}"
+            )));
+        }
+        Ok(Self {
+            nodes: Vec::new(),
+            branching,
+        })
+    }
+
+    /// The children per node at each depth of a sampled tree; empty for a tree of ranked candidates.
+    pub fn branching(&self) -> &[usize] {
+        &self.branching
+    }
+
+    /// Whether the tree's nodes are sampled drafts (#728) rather than ranked candidates (#724).
+    pub fn is_sampled(&self) -> bool {
+        !self.branching.is_empty()
+    }
+
+    /// Reads a tree file (see [`TreeShape`]).
+    pub fn load(path: &Path) -> Result<Self, EngineError> {
+        let bad = |why: String| err(format!("draft tree {}: {why}", path.display()));
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).map_err(|e| bad(e.to_string()))?)
+            .map_err(|e| bad(e.to_string()))?;
+        if let Some(b) = v.get("branching") {
+            let branching = b
+                .as_array()
+                .and_then(|a| {
+                    a.iter()
+                        .map(|x| x.as_u64().map(|x| x as usize))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .ok_or_else(|| bad(format!("{b}: not a list of children per depth")))?;
+            return Self::sampled(branching).map_err(|e| bad(e.0));
+        }
+        let nodes = v["nodes"]
+            .as_array()
+            .ok_or_else(|| bad("no \"nodes\" list".into()))?
+            .iter()
+            .map(|p| {
+                p.as_array()
+                    .and_then(|a| {
+                        a.iter()
+                            .map(|r| r.as_u64().and_then(|r| u8::try_from(r).ok()))
+                            .collect()
+                    })
+                    .ok_or_else(|| bad(format!("{p}: not a list of ranks")))
+            })
+            .collect::<Result<Vec<Vec<u8>>, _>>()?;
+        Self::new(nodes).map_err(|e| bad(e.0))
+    }
+
+    /// The paths, parents before children.
+    pub fn nodes(&self) -> &[Vec<u8>] {
+        &self.nodes
+    }
+
+    /// The deepest path's length.
+    pub fn depth(&self) -> usize {
+        if self.is_sampled() {
+            return self.branching.len();
+        }
+        self.nodes.iter().map(Vec::len).max().unwrap_or(0)
+    }
+}
+
+/// Trained offsets for [`HeadDrafter`] (#685): for each drafted code `j` (`out[j]`, 1 to 14) and draft distance `d`
+/// (1 to 7, so the draft is the `d`-th of its pass and reads the row that gave `out[j - d]`), a low-rank residual
+/// `h + up · silu(down · h)` applied to that row before head `j`. Read from a safetensors file of `F32` tensors named
+/// `draft.{j}.{d}.down` (`rank` by the hidden width) and `draft.{j}.{d}.up` (the hidden width by `rank`). A pair the
+/// file does not hold drafts from the row unchanged, as the untrained drafter does. A pair may also carry
+/// `draft.{j}.{d}.anchor` and `draft.{j}.{d}.prev` (the vocabulary by `rank`), embeddings of two codes the drafter holds
+/// when it drafts: `out[j - d]`, the code sampled just before the pass, and `out[j - 1]`, the code right before the
+/// target (that code at `d = 1`, otherwise the drafter's own preceding draft). Their rows are added inside the silu:
+/// `h + up · silu(down · h + anchor[out[j - d]] + prev[out[j - 1]])`. The verifier is unchanged, so the codes keep
+/// their distribution whatever the offsets are; only acceptance moves.
+#[derive(Debug, Clone, Default)]
+pub struct DraftOffsets {
+    pairs: HashMap<(usize, usize), Pair>,
+    hidden: usize,
+    /// The talker the offsets were trained on, as `__metadata__.head_probe` records it: see [`head_probe`].
+    head_probe: Vec<f32>,
+}
+
+/// The tolerance on a recorded [`head_probe`]: the trainer reads it from the same engine path, so it agrees to
+/// rounding; another talker's heads differ in the first digits.
+const HEAD_PROBE_TOLERANCE: f32 = 1e-3;
+
+/// A talker's identity for drafter offsets (#685): each of the code predictor's 15 heads applied to the first basis
+/// vector, summed over the vocabulary. Cheap (15 GEMVs), and a trainer can compute it from the heads `cp_dump` writes
+/// (`heads.f32[j][0][..]`, summed), so a file names the talker it was trained on without hashing the whole GGUF.
+pub fn head_probe(model: &mut TalkerModel) -> Result<Vec<f32>, EngineError> {
+    let hs = model.config.cp_hidden_size as usize;
+    let n = (model.config.n_codebooks - 1) as usize;
+    let mut e = vec![0f32; hs];
+    e[0] = 1.0;
+    Ok(model.cp_heads_on(&e, 0, n)?.iter().map(|r| r.iter().sum()).collect())
+}
+
+/// A safetensors file's tensors by `(code, distance, part)`: values and shape.
+type Tensors<'a> = HashMap<(usize, usize, &'a str), (Vec<f32>, Vec<usize>)>;
+
+#[derive(Debug, Clone, Default)]
+struct Pair {
+    /// A constant offset added to the row (`draft.{j}.{d}.bias`, the hidden width): the per-distance offset of
+    /// position-aware RVQ speculation (arXiv 2609.37007), which shares one vector across every code at a distance.
+    bias: Option<Vec<f32>>,
+    /// The low-rank residual; `rank` 0 when the pair has only a bias.
+    down: Vec<f32>,
+    up: Vec<f32>,
+    rank: usize,
+    /// `anchor` and `prev`, each the vocabulary by `rank`, and the vocabulary size; empty when the pair has none.
+    codes: Option<(Vec<f32>, Vec<f32>, usize)>,
+}
+
+impl DraftOffsets {
+    /// Reads `path`, refusing a file that is not safetensors, holds a tensor other than `F32`, names a pair out of
+    /// range, has `down` and `up` shapes that disagree with each other or with `hidden`, the predictor's width, or
+    /// code tables whose vocabulary is not `vocab`, the predictor's. It must record `head_probe` in its metadata, a
+    /// JSON list of 15 numbers; [`Talker::load_draft_offsets`] checks it against the talker.
+    pub fn load(path: &Path, hidden: usize, vocab: usize) -> Result<Self, EngineError> {
+        let o = Self::load_unchecked(path, hidden, vocab)?;
+        if o.head_probe.is_empty() {
+            return Err(err(format!(
+                "draft offsets {}: its metadata names no talker (head_probe): it cannot be checked against one",
+                path.display()
+            )));
+        }
+        Ok(o)
+    }
+
+    /// [`load`](Self::load) without requiring the talker identity: for offline tools that read offsets against the
+    /// heads a dump recorded, never for a render. [`head_probe`](Self::head_probe) is empty when the file has none.
+    pub fn load_unchecked(path: &Path, hidden: usize, vocab: usize) -> Result<Self, EngineError> {
+        let bad = |why: String| err(format!("draft offsets {}: {why}", path.display()));
+        let bytes = std::fs::read(path).map_err(|e| bad(e.to_string()))?;
+        if bytes.len() < 8 {
+            return Err(bad("too short for a safetensors header".into()));
+        }
+        let n = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        let body = bytes
+            .get(8..8usize.saturating_add(n))
+            .ok_or_else(|| bad("the header runs past the end".into()))?;
+        let data = &bytes[8 + n..];
+        let header: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(body).map_err(|e| bad(format!("header: {e}")))?;
+        let mut tensors: Tensors<'_> = HashMap::new();
+        for (name, t) in &header {
+            if name == "__metadata__" {
+                continue;
+            }
+            let parts: Vec<&str> = name.split('.').collect();
+            let (j, d, which) = match parts.as_slice() {
+                ["draft", j, d, which @ ("down" | "up" | "anchor" | "prev" | "bias")] => (
+                    j.parse::<usize>().map_err(|_| bad(format!("{name}: not a pair")))?,
+                    d.parse::<usize>().map_err(|_| bad(format!("{name}: not a pair")))?,
+                    *which,
+                ),
+                _ => return Err(bad(format!("{name}: not a draft offset tensor"))),
+            };
+            if !(1..15).contains(&j) || !(1..=7).contains(&d) || d > j {
+                return Err(bad(format!("{name}: code {j} at distance {d} is out of range")));
+            }
+            if t["dtype"] != "F32" {
+                return Err(bad(format!("{name}: dtype {}, not F32", t["dtype"])));
+            }
+            let ints = |key: &str| -> Vec<usize> {
+                t[key]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect())
+                    .unwrap_or_default()
+            };
+            let (shape, off) = (ints("shape"), ints("data_offsets"));
+            let dims = if which == "bias" { 1 } else { 2 };
+            if shape.len() != dims
+                || off.len() != 2
+                || off[1] < off[0]
+                || off[1] - off[0] != 4 * shape.iter().product::<usize>()
+                || off[1] > data.len()
+            {
+                return Err(bad(format!("{name}: shape {shape:?} and offsets {off:?} do not agree")));
+            }
+            let v = data[off[0]..off[1]]
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                .collect();
+            tensors.insert((j, d, which), (v, shape));
+        }
+        let mut pairs = HashMap::new();
+        let mut used = 0;
+        let mut keys: Vec<(usize, usize)> = tensors.keys().map(|&(j, d, _)| (j, d)).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        for (j, d) in keys {
+            let bias = match tensors.get(&(j, d, "bias")) {
+                Some((b, bs)) => {
+                    if bs[0] != hidden {
+                        return Err(bad(format!(
+                            "draft.{j}.{d}.bias: {bs:?} does not fit a hidden width of {hidden}"
+                        )));
+                    }
+                    used += 1;
+                    Some(b.clone())
+                }
+                None => None,
+            };
+            let Some((down, ds)) = tensors.get(&(j, d, "down")) else {
+                if tensors.contains_key(&(j, d, "up")) {
+                    return Err(bad(format!("draft.{j}.{d}.up has no down")));
+                }
+                if bias.is_none() {
+                    return Err(bad(format!("draft.{j}.{d}: code tables without a down and up pair")));
+                }
+                pairs.insert(
+                    (j, d),
+                    Pair {
+                        bias,
+                        ..Default::default()
+                    },
+                );
+                continue;
+            };
+            let (u, us) = tensors
+                .get(&(j, d, "up"))
+                .ok_or_else(|| bad(format!("draft.{j}.{d}.down has no up")))?;
+            let rank = ds[0];
+            if ds[1] != hidden || us[0] != hidden || us[1] != rank {
+                return Err(bad(format!(
+                    "draft.{j}.{d}: down {ds:?} and up {us:?} do not fit a hidden width of {hidden}"
+                )));
+            }
+            used += 2;
+            let codes = match (tensors.get(&(j, d, "anchor")), tensors.get(&(j, d, "prev"))) {
+                (None, None) => None,
+                (Some((a, a_s)), Some((p, p_s))) => {
+                    if a_s[0] != vocab {
+                        return Err(bad(format!(
+                            "draft.{j}.{d}: code tables of {} codes, but the talker's code predictor has {vocab}",
+                            a_s[0]
+                        )));
+                    }
+                    if a_s[1] != rank || a_s != p_s {
+                        return Err(bad(format!(
+                            "draft.{j}.{d}: anchor {a_s:?} and prev {p_s:?} must both be the vocabulary by rank {rank}"
+                        )));
+                    }
+                    used += 2;
+                    Some((a.clone(), p.clone(), a_s[0]))
+                }
+                _ => return Err(bad(format!("draft.{j}.{d}: anchor and prev come together"))),
+            };
+            pairs.insert(
+                (j, d),
+                Pair {
+                    bias,
+                    down: down.clone(),
+                    up: u.clone(),
+                    rank,
+                    codes,
+                },
+            );
+        }
+        if used != tensors.len() {
+            return Err(bad("a tensor belongs to no down and up pair".into()));
+        }
+        let head_probe: Vec<f32> = header
+            .get("__metadata__")
+            .and_then(|m| m.get("head_probe"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| serde_json::from_str::<Vec<f32>>(s).ok())
+            .unwrap_or_default();
+        Ok(Self {
+            pairs,
+            hidden,
+            head_probe,
+        })
+    }
+
+    /// The talker identity the file records ([`head_probe`]).
+    pub fn head_probe(&self) -> &[f32] {
+        &self.head_probe
+    }
+
+    /// The pairs the file holds.
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+
+    /// The row head `j` drafts from at distance `d`: `h` moved by that pair's offset, or `h` itself. `anchor` is
+    /// `out[j - d]` and `prev` is `out[j - 1]` (or the drafter's own preceding draft); a pair without code
+    /// embeddings ignores them, and a code outside a pair's vocabulary adds no row.
+    pub fn apply(&self, j: usize, d: usize, h: &[f32], anchor: i32, prev: i32) -> Vec<f32> {
+        let Some(pair) = self.pairs.get(&(j, d)) else {
+            return h.to_vec();
+        };
+        let (hs, rank) = (self.hidden, pair.rank);
+        let h: Vec<f32> = match &pair.bias {
+            Some(b) => h.iter().zip(b).map(|(x, y)| x + y).collect(),
+            None => h.to_vec(),
+        };
+        if rank == 0 {
+            return h;
+        }
+        let row = |table: &[f32], vocab: usize, code: i32, r: usize| -> f32 {
+            if code >= 0 && (code as usize) < vocab {
+                table[code as usize * rank + r]
+            } else {
+                0.0
+            }
+        };
+        let z: Vec<f32> = (0..rank)
+            .map(|r| {
+                let mut x: f32 = pair.down[r * hs..(r + 1) * hs].iter().zip(&h).map(|(a, b)| a * b).sum();
+                if let Some((a, p, vocab)) = &pair.codes {
+                    x += row(a, *vocab, anchor, r) + row(p, *vocab, prev, r);
+                }
+                x / (1.0 + (-x).exp())
+            })
+            .collect();
+        (0..hs)
+            .map(|i| {
+                h[i] + pair.up[i * rank..(i + 1) * rank]
+                    .iter()
+                    .zip(&z)
+                    .map(|(a, b)| a * b)
+                    .sum::<f32>()
+            })
+            .collect()
+    }
+}
+
+/// The drafter of #627: the later depths' own heads applied to the latest hidden row
+/// ([`TalkerModel::cp_heads_on`]), with no new weights and no training. Each draft is drawn from the head's logits
+/// filtered as the verifier filters the predictor's own (temperature, top-k, top-p), and carries that distribution,
+/// so the verifier accepts it with probability `min(1, p / q)`. With `greedy` it takes the argmax instead and drafts a
+/// point mass, drawing nothing. With `offsets` (#685) each draft's row is first moved by its trained offset.
+#[derive(Debug, Clone, Default)]
+pub struct HeadDrafter {
+    pub greedy: bool,
+    pub offsets: Option<std::rc::Rc<DraftOffsets>>,
+}
+
+impl Drafter for HeadDrafter {
+    fn draft(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        n: usize,
+        rng: &mut Philox,
+    ) -> Result<Vec<Draft>, EngineError> {
+        let draw = |mut logits: Vec<f32>, rng: &mut Philox| {
+            if self.greedy {
+                return Draft {
+                    code: argmax(&logits),
+                    q: None,
+                };
+            }
+            let q = filtered(&logits, ctx.sampling);
+            let code = sample_top_k_p(&mut logits, ctx.sampling, rng);
+            Draft { code, q: Some(q) }
+        };
+        let Some(o) = self.offsets.clone() else {
+            let rows = model.cp_heads_on(ctx.hidden, ctx.first, n)?;
+            return Ok(rows.into_iter().map(|logits| draw(logits, rng)).collect());
+        };
+        // Each draft conditions on the one before it, so they are drafted in order.
+        let anchor = ctx.codes[ctx.first - 1];
+        let mut drafts: Vec<Draft> = Vec::with_capacity(n);
+        for i in 0..n {
+            let j = ctx.first + i;
+            let prev = drafts.last().map_or(anchor, |d| d.code);
+            let h = o.apply(j, i + 1, ctx.hidden, anchor, prev);
+            let logits = model.cp_heads_on(&h, j, 1)?.remove(0);
+            drafts.push(draw(logits, rng));
+        }
+        Ok(drafts)
+    }
+
+    fn ranked(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        depth: usize,
+        prev: i32,
+        m: usize,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        let j = ctx.first - 1 + depth;
+        let logits = match &self.offsets {
+            Some(o) => {
+                let h = o.apply(j, depth, ctx.hidden, ctx.codes[ctx.first - 1], prev);
+                model.cp_heads_on(&h, j, 1)?.remove(0)
+            }
+            None => model.cp_heads_on(ctx.hidden, j, 1)?.remove(0),
+        };
+        Ok(Some(top(&logits, m)))
+    }
+
+    fn distribution(
+        &mut self,
+        model: &mut TalkerModel,
+        ctx: DraftContext<'_>,
+        depth: usize,
+        prev: i32,
+    ) -> Result<Option<Vec<f32>>, EngineError> {
+        if self.greedy {
+            return Ok(None);
+        }
+        let j = ctx.first - 1 + depth;
+        let logits = match &self.offsets {
+            Some(o) => {
+                let h = o.apply(j, depth, ctx.hidden, ctx.codes[ctx.first - 1], prev);
+                model.cp_heads_on(&h, j, 1)?.remove(0)
+            }
+            None => model.cp_heads_on(ctx.hidden, j, 1)?.remove(0),
+        };
+        Ok(Some(filtered(&logits, ctx.sampling)))
+    }
+}
+
+/// The `m` best indices of `logits`, highest first, a lower index first among equals.
+fn top(logits: &[f32], m: usize) -> Vec<i32> {
+    let mut idx: Vec<i32> = (0..logits.len() as i32).collect();
+    let m = m.min(idx.len());
+    let by = |a: &i32, b: &i32| logits[*b as usize].total_cmp(&logits[*a as usize]).then(a.cmp(b));
+    if m < idx.len() {
+        idx.select_nth_unstable_by(m, by);
+        idx.truncate(m);
+    }
+    idx.sort_by(by);
+    idx
+}
+
+/// Where the speculative predictor's private stream starts: far past any subsequence the shared stream reaches (a
+/// frame uses 16), so the two never meet. Each frame's private draws start at `PRIVATE_BASE + 64 * base`, `base`
+/// being the shared stream's position at the frame's first code-predictor draw; a frame makes fewer than 64 of them.
+pub const PRIVATE_BASE: i64 = 1 << 48;
+
+/// The code predictor with speculative codebooks (#594): codebooks drafted `k - 1` at a time are checked in one
+/// `k`-row pass ([`TalkerModel::cp_verify`]) and accepted by speculative rejection sampling against the sub-talker's
+/// filtered distribution (temperature, top-k and top-p, as [`sample_top_k_p`] filters it), with a bonus draw when a
+/// pass accepts every draft. The codes are drawn from the same distribution as [`GraphCodePredictor`]'s.
+///
+/// **The draw order (contract C5's speculative clause).** Codebook `j` (1 to 15) of a frame owns the shared stream's
+/// subsequence `base + j - 1`, where `base` is the stream's position when the predictor is called. Its uniform there
+/// is either its sampling draw (codebook 1, the first codebook of each pass and a pass's bonus) or the acceptance
+/// test of its draft. A rejected draft's replacement, and every draw the drafter makes, come from a private stream at
+/// [`PRIVATE_BASE`]` + 64 * base`, in the order they are made. The shared stream is left at `base + 15`, whatever was
+/// accepted, so the next frame's codebook 0 draws where it always did. At `k = 1` there is no draft, every codebook
+/// is drawn at its own subsequence from the same logits, and the codes are [`GraphCodePredictor`]'s bit for bit.
+pub struct SpeculativeCodePredictor {
+    /// Rows per verify pass: `k - 1` drafts and the row that verifies the last of them. 1 is no speculation.
+    pub k: usize,
+    pub drafter: Box<dyn Drafter>,
+    /// A tree of candidates to verify per pass instead of a chain (#724); see [`TreeShape`] and the tree pass below.
+    pub tree: Option<std::rc::Rc<TreeShape>>,
+    /// Test-only (`plant`): a wrong verifier, for showing that the exactness test sees each.
+    #[cfg(feature = "plant")]
+    pub plant: SpeculativePlant,
+    /// Drafts proposed and accepted, per position, and the passes and frames run, since construction. Shared, so a
+    /// caller can read them after installing the predictor with [`Talker::set_code_predictor`].
+    pub stats: std::rc::Rc<std::cell::RefCell<SpeculativeStats>>,
+    /// Where the predictor's time goes (#722), since construction: shared like `stats`, and kept apart from it so
+    /// two runs' stats still compare equal.
+    pub times: std::rc::Rc<std::cell::RefCell<SpeculativeTimes>>,
+}
+
+/// Nanoseconds a [`SpeculativeCodePredictor`] spent in each part of its frames (#722): the prefill and its draw, the
+/// drafter, the verify graph, and the acceptance (filtering each row, the tests, the replacement and bonus draws).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SpeculativeTimes {
+    pub prefill_ns: u64,
+    pub draft_ns: u64,
+    pub verify_ns: u64,
+    pub accept_ns: u64,
+}
+
+/// What a [`SpeculativeCodePredictor`] did: per residual code position (`out[0]` is codebook 1), the drafts proposed
+/// and accepted there, and the verify passes and frames run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpeculativeStats {
+    pub proposed: [u64; 15],
+    pub accepted: [u64; 15],
+    pub passes: u64,
+    pub frames: u64,
+}
+
+impl SpeculativeStats {
+    /// Accepted over proposed at one position; `None` where nothing was proposed.
+    pub fn rate(&self, at: usize) -> Option<f64> {
+        (self.proposed[at] > 0).then(|| self.accepted[at] as f64 / self.proposed[at] as f64)
+    }
+
+    /// Codes per verify pass, counting the prefill's code as its own pass: 15 per frame over prefills and passes.
+    pub fn codes_per_pass(&self) -> Option<f64> {
+        let calls = self.passes + self.frames;
+        (calls > 0).then(|| 15.0 * self.frames as f64 / calls as f64)
+    }
+}
+
+impl SpeculativeCodePredictor {
+    pub fn new(k: usize, drafter: Box<dyn Drafter>) -> Self {
+        Self {
+            k: k.max(1),
+            drafter,
+            tree: None,
+            #[cfg(feature = "plant")]
+            plant: SpeculativePlant::None,
+            stats: Default::default(),
+            times: Default::default(),
+        }
+    }
+}
+
+/// Test-only (`plant`): verifiers that look right and are not, each of which the exactness test must see.
+#[cfg(feature = "plant")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SpeculativePlant {
+    #[default]
+    None,
+    /// Accept every draft without the rejection test: the drafter's distribution.
+    AcceptEveryDraft,
+    /// Replace a rejected draft with a draw from `p`, not from `max(0, p - q)` (M1).
+    RedrawFromP,
+    /// Accept a draft with probability `p(d)`, ignoring `q` (M2).
+    IgnoreQ,
+    /// A tree pass whose mask lets every node see every other node of the pass, siblings included (#724).
+    TreeSiblingLeak,
+    /// A sampled tree that tests every child against `p`, never updating the residual between rounds (#728).
+    TreeNoResidual,
+    /// A sampled tree that draws a node's code from `p` when every child is rejected, not from the residual (#728).
+    TreeRedrawFromP,
+}
+
+/// The sub-talker's filtered distribution over the vocabulary: [`sample_top_k_p`]'s weights, normalised.
+fn filtered(logits: &[f32], s: Sampling) -> Vec<f32> {
+    let mut w = logits.to_vec();
+    let sum = sampler_weights(&mut w, s);
+    w.iter_mut().for_each(|x| *x /= sum);
+    w
+}
+
+/// A draw from `p - q` where positive, renormalised: the replacement of a rejected draft.
+fn residual(p: &[f32], draft: &Draft, rng: &mut Philox) -> i32 {
+    let r: Vec<f32> = match &draft.q {
+        Some(q) => p.iter().zip(q).map(|(a, b)| (a - b).max(0.0)).collect(),
+        None => p
+            .iter()
+            .enumerate()
+            .map(|(i, &a)| if i as i32 == draft.code { 0.0 } else { a })
+            .collect(),
+    };
+    let sum: f32 = r.iter().sum();
+    let (w, sum) = if sum > 0.0 { (&r[..], sum) } else { (p, p.iter().sum()) };
+    let target = rng.next_uniform() * sum;
+    let mut acc = 0f32;
+    for (i, &x) in w.iter().enumerate() {
+        acc += x;
+        if acc >= target && x > 0.0 {
+            return i as i32;
+        }
+    }
+    w.iter().rposition(|&x| x > 0.0).unwrap_or(0) as i32
+}
+
+impl SpeculativeCodePredictor {
+    /// The tree pass (#724), after the prefill drew `out[0]`. Each pass drafts the tree's candidates from the row that
+    /// gave `out[s - 1]`, verifies them in one [`TalkerModel::cp_verify_tree`] pass, then walks it: the root row's
+    /// logits draw `out[s]` at codebook `s + 1`'s own subsequence, exactly as [`GraphCodePredictor`] draws it, and while
+    /// the code drawn is a child of the current node, that child's row draws the next code the same way. The draws are
+    /// the default predictor's (the same uniforms on logits computed from the same codes), so a tree changes how many
+    /// codes a pass yields, never which: a pass yields one code plus one per matched depth. The accepted path's keys
+    /// and values are then moved to their positions ([`TalkerModel::cp_commit_tree`]).
+    #[allow(clippy::too_many_arguments)]
+    fn predict_tree(
+        &mut self,
+        model: &mut TalkerModel,
+        tree: &TreeShape,
+        mut out: Vec<i32>,
+        mut last_hidden: Vec<f32>,
+        cb0: i32,
+        sub: Sampling,
+        rng: &mut Philox,
+        base: i64,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        let n = out.len();
+        let seed = rng.seed;
+        let slot = |j: usize| Philox {
+            seed,
+            subseq: base + j as i64 - 1,
+        };
+        #[cfg(feature = "plant")]
+        let leak = self.plant == SpeculativePlant::TreeSiblingLeak;
+        #[cfg(not(feature = "plant"))]
+        let leak = false;
+        let mut s = 1;
+        while s < n {
+            if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Ok(None);
+            }
+            // Nodes whose rows draw a code: depth d draws out[s + d], so d is at most n - 1 - s.
+            let cap = n - 1 - s;
+            let ctx = DraftContext {
+                cb0,
+                codes: &out[..s],
+                first: s,
+                hidden: &last_hidden,
+                sampling: sub,
+            };
+            // Candidates per parent, as many as the tree's children of that parent rank to.
+            let shape: Vec<&Vec<u8>> = tree.nodes().iter().filter(|p| p.len() <= cap).collect();
+            let mut nodes: Vec<(i32, usize, Option<usize>)> = Vec::with_capacity(shape.len());
+            let mut index: std::collections::HashMap<&[u8], usize> = std::collections::HashMap::new();
+            let mut ranked: std::collections::HashMap<Option<usize>, Vec<i32>> = std::collections::HashMap::new();
+            for path in &shape {
+                let depth = path.len();
+                let parent = (depth > 1).then(|| index[&path[..depth - 1]]);
+                if let std::collections::hash_map::Entry::Vacant(e) = ranked.entry(parent) {
+                    let m = shape
+                        .iter()
+                        .filter(|q| q.len() == depth && q[..depth - 1] == path[..depth - 1])
+                        .map(|q| q[depth - 1] as usize + 1)
+                        .max()
+                        .unwrap_or(1);
+                    let prev = parent.map_or(out[s - 1], |p| nodes[p].0);
+                    let cands = self
+                        .drafter
+                        .ranked(model, ctx, depth, prev, m)?
+                        .ok_or_else(|| err("this drafter cannot rank candidates, so it cannot fill a tree"))?;
+                    e.insert(cands);
+                }
+                let code = ranked[&parent][path[depth - 1] as usize];
+                index.insert(path.as_slice(), nodes.len());
+                nodes.push((code, depth, parent));
+            }
+            let (rows, hiddens) = model.cp_verify_tree(s, out[s - 1], &nodes, leak)?;
+            self.stats.borrow_mut().passes += 1;
+            let mut row = 0usize;
+            let mut path = Vec::new();
+            let mut j = s;
+            loop {
+                let mut logits = rows[row].clone();
+                out[j] = sample_top_k_p(&mut logits, sub, &mut slot(j + 1));
+                last_hidden = hiddens[row].clone();
+                j += 1;
+                if j >= n {
+                    break;
+                }
+                // The code just drawn was drafted at this depth when the current node has children; it is accepted when
+                // one of them is that code.
+                let depth = path.len() + 1;
+                let parent = path.last().copied();
+                if !nodes.iter().any(|&(_, d, p)| d == depth && p == parent) {
+                    break;
+                }
+                self.stats.borrow_mut().proposed[j - 1] += 1;
+                let child = nodes
+                    .iter()
+                    .position(|&(code, d, p)| d == depth && p == parent && code == out[j - 1]);
+                let Some(c) = child else { break };
+                self.stats.borrow_mut().accepted[j - 1] += 1;
+                path.push(c);
+                row = c + 1;
+            }
+            model.cp_commit_tree(s, &path)?;
+            s = j;
+        }
+        self.stats.borrow_mut().frames += 1;
+        rng.subseq = base + n as i64;
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+}
+
+/// A draw from `w` (unnormalised, non-negative) with one uniform from `rng`.
+fn draw_from(w: &[f32], rng: &mut Philox) -> i32 {
+    let sum: f32 = w.iter().sum();
+    let target = rng.next_uniform() * sum;
+    let mut acc = 0f32;
+    for (i, &x) in w.iter().enumerate() {
+        acc += x;
+        if acc >= target && x > 0.0 {
+            return i as i32;
+        }
+    }
+    w.iter().rposition(|&x| x > 0.0).unwrap_or(0) as i32
+}
+
+impl SpeculativeCodePredictor {
+    /// The sampled tree pass (#728), after the prefill drew `out[0]`. Each pass samples the children of every node
+    /// from the drafter's `q` on the private stream (`branching[d - 1]` per node at depth `d - 1`), checks the tree in
+    /// one [`TalkerModel::cp_verify_tree`] pass, then walks it by multi-round speculative sampling (SpecInfer): at a
+    /// node whose row gives `p` for the next code, its children are tried in turn, each accepted with
+    /// `min(1, r(x) / q(x))` against the residual `r`, which starts at `p` and becomes `max(r - q, 0)`, normalised,
+    /// after each rejection. An accepted child is descended into; when every child is rejected the code is drawn from
+    /// the last residual and the pass ends; a node without children draws its code from `p` (the bonus). Each code
+    /// then has `p`'s distribution, as in the chain. Uniforms: a code's first test, and a bonus draw, use its
+    /// codebook's own subsequence of the shared stream, as the chain's do; later tests and residual draws come from the
+    /// private stream. The shared stream ends at `base + 15`.
+    #[allow(clippy::too_many_arguments)]
+    fn predict_sampled_tree(
+        &mut self,
+        model: &mut TalkerModel,
+        tree: &TreeShape,
+        mut out: Vec<i32>,
+        mut last_hidden: Vec<f32>,
+        cb0: i32,
+        sub: Sampling,
+        rng: &mut Philox,
+        base: i64,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        let n = out.len();
+        let seed = rng.seed;
+        let slot = |j: usize| Philox {
+            seed,
+            subseq: base + j as i64 - 1,
+        };
+        let mut private = Philox {
+            seed,
+            subseq: PRIVATE_BASE + 64 * base,
+        };
+        #[cfg(feature = "plant")]
+        let plant = self.plant;
+        let branching = tree.branching().to_vec();
+        let mut s = 1;
+        while s < n {
+            if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Ok(None);
+            }
+            let cap = (n - 1 - s).min(branching.len());
+            let ctx = DraftContext {
+                cb0,
+                codes: &out[..s],
+                first: s,
+                hidden: &last_hidden,
+                sampling: sub,
+            };
+            // Breadth first: each parent's children sampled from the q the parent's code conditions.
+            let mut nodes: Vec<(i32, usize, Option<usize>)> = Vec::new();
+            let mut qs: Vec<Vec<f32>> = Vec::new(); // q per parent: index 0 the root's, i + 1 node i's
+            let mut kids: Vec<Vec<usize>> = Vec::new();
+            let mut frontier: Vec<Option<usize>> = vec![None];
+            for depth in 1..=cap {
+                let mut next = Vec::new();
+                for &parent in &frontier {
+                    let prev = parent.map_or(out[s - 1], |p| nodes[p].0);
+                    let q = self
+                        .drafter
+                        .distribution(model, ctx, depth, prev)?
+                        .ok_or_else(|| err("this drafter drafts a point mass, so it cannot sample a tree"))?;
+                    let at = parent.map_or(0, |p| p + 1);
+                    if qs.len() <= at {
+                        qs.resize(at + 1, Vec::new());
+                        kids.resize(at + 1, Vec::new());
+                    }
+                    for _ in 0..branching[depth - 1] {
+                        let code = draw_from(&q, &mut private);
+                        kids[at].push(nodes.len());
+                        next.push(Some(nodes.len()));
+                        nodes.push((code, depth, parent));
+                    }
+                    qs[at] = q;
+                }
+                frontier = next;
+            }
+            qs.resize(nodes.len() + 1, Vec::new());
+            kids.resize(nodes.len() + 1, Vec::new());
+            let (rows, hiddens) = model.cp_verify_tree(s, out[s - 1], &nodes, false)?;
+            self.stats.borrow_mut().passes += 1;
+            // Walk: `at` is the current node's row (0 the root), `j` the code its row draws.
+            let mut at = 0usize;
+            let mut path = Vec::new();
+            let mut j = s;
+            loop {
+                let p = filtered(&rows[at], sub);
+                last_hidden = hiddens[at].clone();
+                if kids[at].is_empty() {
+                    let mut logits = rows[at].clone();
+                    out[j] = sample_top_k_p(&mut logits, sub, &mut slot(j + 1));
+                    j += 1;
+                    break;
+                }
+                let q = &qs[at];
+                let mut r = p.clone();
+                let mut accepted = None;
+                self.stats.borrow_mut().proposed[j] += 1;
+                for (round, &c) in kids[at].iter().enumerate() {
+                    let x = nodes[c].0 as usize;
+                    let u = if round == 0 {
+                        slot(j + 1).next_uniform()
+                    } else {
+                        private.next_uniform()
+                    };
+                    if u * q[x] < r[x] {
+                        accepted = Some(c);
+                        break;
+                    }
+                    #[cfg(feature = "plant")]
+                    if plant == SpeculativePlant::TreeNoResidual {
+                        continue;
+                    }
+                    let mut next: Vec<f32> = r.iter().zip(q).map(|(a, b)| (a - b).max(0.0)).collect();
+                    let sum: f32 = next.iter().sum();
+                    if sum > 0.0 {
+                        next.iter_mut().for_each(|x| *x /= sum);
+                        r = next;
+                    }
+                }
+                match accepted {
+                    Some(c) => {
+                        self.stats.borrow_mut().accepted[j] += 1;
+                        out[j] = nodes[c].0;
+                        j += 1;
+                        path.push(c);
+                        at = c + 1;
+                        if j >= n {
+                            break;
+                        }
+                    }
+                    None => {
+                        #[cfg(feature = "plant")]
+                        if plant == SpeculativePlant::TreeRedrawFromP {
+                            r = p;
+                        }
+                        out[j] = draw_from(&r, &mut private);
+                        j += 1;
+                        break;
+                    }
+                }
+            }
+            model.cp_commit_tree(s, &path)?;
+            s = j;
+        }
+        self.stats.borrow_mut().frames += 1;
+        rng.subseq = base + n as i64;
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+}
+
+impl CodePredictor for SpeculativeCodePredictor {
+    fn predict(
+        &mut self,
+        model: &mut TalkerModel,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Ok(None);
+        }
+        let n = (model.config.n_codebooks - 1) as usize;
+        let sub = sampling.subtalker();
+        let (seed, base) = (rng.seed, rng.subseq);
+        let slot = |j: usize| Philox {
+            seed,
+            subseq: base + j as i64 - 1,
+        };
+        let mut private = Philox {
+            seed,
+            subseq: PRIVATE_BASE + 64 * base,
+        };
+        let mut out = vec![0i32; n];
+        let ns = |t: std::time::Instant| t.elapsed().as_nanos() as u64;
+        let t = std::time::Instant::now();
+        let (mut logits, mut last_hidden) = model.cp_prefill_with_hidden(hidden, cb0)?;
+        out[0] = sample_top_k_p(&mut logits, sub, &mut slot(1));
+        self.times.borrow_mut().prefill_ns += ns(t);
+        if let Some(tree) = self.tree.clone() {
+            if tree.is_sampled() {
+                return self.predict_sampled_tree(model, &tree, out, last_hidden, cb0, sub, rng, base, cancel);
+            }
+            return self.predict_tree(model, &tree, out, last_hidden, cb0, sub, rng, base, cancel);
+        }
+        let mut s = 1;
+        while s < n {
+            if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Ok(None);
+            }
+            let k = self.k.min(n - s);
+            let t = std::time::Instant::now();
+            let mut drafts = if k > 1 {
+                let ctx = DraftContext {
+                    cb0,
+                    codes: &out[..s],
+                    first: s,
+                    hidden: &last_hidden,
+                    sampling: sub,
+                };
+                self.drafter.draft(model, ctx, k - 1, &mut private)?
+            } else {
+                Vec::new()
+            };
+            drafts.truncate(k - 1);
+            self.times.borrow_mut().draft_ns += ns(t);
+            let mut inputs = vec![out[s - 1]];
+            inputs.extend(drafts.iter().map(|d| d.code));
+            let t = std::time::Instant::now();
+            let (rows, hiddens) = model.cp_verify(s, &inputs)?;
+            self.times.borrow_mut().verify_ns += ns(t);
+            let t = std::time::Instant::now();
+            self.stats.borrow_mut().passes += 1;
+            let mut advanced = rows.len();
+            for (j, row) in rows.into_iter().enumerate() {
+                let codebook = s + j + 1;
+                let Some(draft) = drafts.get(j) else {
+                    // Every draft before this row was accepted: the bonus draw, at this codebook's own subsequence.
+                    let mut row = row;
+                    out[s + j] = sample_top_k_p(&mut row, sub, &mut slot(codebook));
+                    last_hidden = hiddens[j].clone();
+                    break;
+                };
+                self.stats.borrow_mut().proposed[s + j] += 1;
+                let p = filtered(&row, sub);
+                let u = slot(codebook).next_uniform();
+                let q = draft.q.as_ref().map_or(1.0, |q| q[draft.code as usize]);
+                let accept = u * q < p[draft.code as usize];
+                #[cfg(feature = "plant")]
+                let accept = match self.plant {
+                    SpeculativePlant::AcceptEveryDraft => true,
+                    SpeculativePlant::IgnoreQ => u < p[draft.code as usize],
+                    _ => accept,
+                };
+                if accept {
+                    self.stats.borrow_mut().accepted[s + j] += 1;
+                    out[s + j] = draft.code;
+                    continue;
+                }
+                #[cfg(feature = "plant")]
+                if self.plant == SpeculativePlant::RedrawFromP {
+                    let point = Draft { code: -1, q: None };
+                    out[s + j] = residual(&p, &point, &mut private);
+                    last_hidden = hiddens[j].clone();
+                    advanced = j + 1;
+                    break;
+                }
+                out[s + j] = residual(&p, draft, &mut private);
+                last_hidden = hiddens[j].clone();
+                advanced = j + 1;
+                break;
+            }
+            self.times.borrow_mut().accept_ns += ns(t);
+            s += advanced;
+        }
+        self.stats.borrow_mut().frames += 1;
+        rng.subseq = base + n as i64;
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+}
+
+impl TalkerModel {
+    /// Why the code predictor is not replayed (`None` while it is, or before its first frame).
+    pub fn code_predictor_replay_off(&self) -> Option<&str> {
+        self.cp_replay_off.as_deref()
+    }
+
+    /// Builds the code predictor's prefill graph and its step graphs once (#635), exactly as `predict_codes` builds
+    /// them per call, each in its own context and allocated once on the compute backend's buffer type. The positions
+    /// and the mask are constants of each graph, so they are set here. `Err` says why not: every node must run on
+    /// the compute backend, since a replayed graph runs there without the scheduler's fallback.
+    unsafe fn build_cp_replay(&mut self) -> Result<CpReplay, String> {
+        if self.cp_cache.is_none() {
+            return Err("the code predictor's cache does not exist yet".into());
+        }
+        let c = self.config.clone();
+        let h = c.hidden_size as i64;
+        let n_ctx = CODE_PRED_CTX;
+        let zero = g::ggml_fp32_to_fp16(0.0);
+        let neg = g::ggml_fp32_to_fp16(f32::NEG_INFINITY);
+        let backend = self.cpu.backend;
+        let n = (c.n_codebooks - 1) as usize;
+        let mut graphs = Vec::with_capacity(n);
+        for step in 0..n {
+            let mut meta = Meta::new(CODE_PRED_MAX_NODES);
+            let ctx = meta.context();
+            if ctx.is_null() {
+                return Err("ggml_init failed for a code-predictor graph".into());
+            }
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let mut rg = ReplayGraph {
+                _meta: meta,
+                ctx,
+                gf,
+                galloc: ptr::null_mut(),
+                inputs: Vec::new(),
+                logits: ptr::null_mut(),
+            };
+            let (pos, mask, posv, maskv);
+            if step == 0 {
+                let inp_hidden = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_F32, h);
+                g::ggml_set_input(inp_hidden);
+                let inp_cb0 = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(inp_cb0);
+                pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 2);
+                g::ggml_set_input(pos);
+                mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_ctx, 2);
+                g::ggml_set_input(mask);
+                let hid2 = g::ggml_reshape_2d(ctx, inp_hidden, h, 1);
+                let cb0_2d = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.codec_embd, inp_cb0), h, 1);
+                let cur = g::ggml_concat(ctx, hid2, cb0_2d, 1);
+                let cur = self.small_to_mtp(ctx, cur);
+                let cur = self.cp_layers(ctx, gf, cur, 2, pos, mask);
+                let hs = c.cp_hidden_size as i64;
+                let last = g::ggml_view_2d(ctx, cur, hs, 1, (*cur).nb[1], hs as usize * 4);
+                rg.logits = g::ggml_mul_mat(ctx, self.cp_head[0], last);
+                rg.inputs = vec![inp_hidden, inp_cb0];
+                posv = vec![0i32, 1];
+                let mut m = vec![neg; 2 * n_ctx as usize];
+                m[0] = zero;
+                m[n_ctx as usize] = zero;
+                m[n_ctx as usize + 1] = zero;
+                maskv = m;
+            } else {
+                let inp_code = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(inp_code);
+                pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 1);
+                g::ggml_set_input(pos);
+                mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_ctx, 1);
+                g::ggml_set_input(mask);
+                let cur = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.cp_embd[step - 1], inp_code), h, 1);
+                let cur = self.small_to_mtp(ctx, cur);
+                let cur = self.cp_layers(ctx, gf, cur, 1, pos, mask);
+                rg.logits = g::ggml_mul_mat(ctx, self.cp_head[step], cur);
+                rg.inputs = vec![inp_code];
+                posv = vec![step as i32 + 1];
+                let mut m = vec![neg; n_ctx as usize];
+                let max_unmasked = (n_ctx as i32 - 1).min(step as i32 + 1);
+                for x in m.iter_mut().take(max_unmasked as usize + 1) {
+                    *x = zero;
+                }
+                maskv = m;
+            }
+            g::ggml_set_output(rg.logits);
+            // The positions and the mask are set once, below, and read on every replay: marked as outputs so the
+            // allocator never lends their memory to a later node of the graph (it reuses an input's memory once its
+            // last reader has run).
+            g::ggml_set_output(pos);
+            g::ggml_set_output(mask);
+            g::ggml_build_forward_expand(gf, rg.logits);
+            for i in 0..g::ggml_graph_n_nodes(gf) {
+                let node = g::ggml_graph_node(gf, i);
+                if !g::ggml_backend_supports_op(backend, node) {
+                    let op = std::ffi::CStr::from_ptr(g::ggml_op_desc(node))
+                        .to_string_lossy()
+                        .into_owned();
+                    return Err(format!(
+                        "the compute backend does not run {op} (code-predictor graph {step})"
+                    ));
+                }
+            }
+            rg.galloc = g::ggml_gallocr_new(g::ggml_backend_get_default_buffer_type(backend));
+            if rg.galloc.is_null() || !g::ggml_gallocr_alloc_graph(rg.galloc, gf) {
+                return Err(format!("could not allocate code-predictor graph {step}"));
+            }
+            g::ggml_backend_tensor_set(pos, posv.as_ptr().cast(), 0, posv.len() * 4);
+            g::ggml_backend_tensor_set(mask, maskv.as_ptr().cast(), 0, maskv.len() * 2);
+            graphs.push(rg);
+        }
+        Ok(CpReplay { graphs })
+    }
+
+    /// The talker step on a replayed graph (#635): `Ok(None)` when it is not replayed, and the per-step path runs.
+    /// The graph is the one `talker_step` builds with no steering and no captured layers, built once per padded KV
+    /// length and KV cache, and rebuilt when either changes (a longer chunk, or a cache reallocated for it).
+    fn talker_step_replayed(
+        &mut self,
+        codes: &[i32],
+        overlay: &[f32],
+        n_past: i64,
+        n_kv_pad: i64,
+    ) -> Result<Option<TalkerOutput>, EngineError> {
+        if self.talker_replay_off.is_some() {
+            return Ok(None);
+        }
+        if std::env::var("GGTTS_TALKER_REPLAY").is_ok_and(|v| v == "0") {
+            self.talker_replay_off = Some("GGTTS_TALKER_REPLAY=0".into());
+            return Ok(None);
+        }
+        let cache_key = self.cache.as_ref().map_or(0, |c| c.k[0] as usize);
+        if self
+            .talker_replay
+            .as_ref()
+            .is_none_or(|r| r.n_kv_pad != n_kv_pad || r.cache_key != cache_key)
+        {
+            self.talker_replay = None;
+            // SAFETY: builds a graph over this model's live weights and cache.
+            match unsafe { self.build_talker_replay(n_kv_pad, cache_key) } {
+                Ok(r) => self.talker_replay = Some(r),
+                Err(why) => {
+                    self.talker_replay_off = Some(why);
+                    return Ok(None);
+                }
+            }
+        }
+        let h = self.config.hidden_size as usize;
+        let vocab = self.config.codec_vocab_size as usize;
+        let backend = self.cpu.backend;
+        let r = self.talker_replay.as_ref().expect("built above");
+        let inp = &r.graph.inputs;
+        // The positions and mask as set_positions builds them, uploaded on the backend's stream.
+        let p = [n_past as i32];
+        let mrope = [n_past as i32, n_past as i32, n_past as i32, 0];
+        let zero = unsafe { g::ggml_fp32_to_fp16(0.0) };
+        let neg = unsafe { g::ggml_fp32_to_fp16(f32::NEG_INFINITY) };
+        let mut mk = vec![neg; n_kv_pad as usize];
+        let last = n_past.min(n_kv_pad - 1);
+        for x in mk.iter_mut().take(last as usize + 1) {
+            *x = zero;
+        }
+        let mut l = vec![0f32; vocab];
+        let mut hid = vec![0f32; h];
+        // SAFETY: the graph and its inputs were allocated by build_talker_replay and live as long as `r`.
+        unsafe {
+            g::ggml_backend_tensor_set_async(backend, inp[0], codes.as_ptr().cast(), 0, codes.len() * 4);
+            g::ggml_backend_tensor_set_async(backend, inp[1], overlay.as_ptr().cast(), 0, overlay.len() * 4);
+            g::ggml_backend_tensor_set_async(backend, inp[2], p.as_ptr().cast(), 0, 4);
+            if !inp[3].is_null() {
+                g::ggml_backend_tensor_set_async(backend, inp[3], mrope.as_ptr().cast(), 0, 16);
+            }
+            g::ggml_backend_tensor_set_async(backend, inp[4], mk.as_ptr().cast(), 0, mk.len() * 2);
+            self.cpu.cap_threads();
+            if g::ggml_backend_graph_compute(backend, r.graph.gf) != g::GGML_STATUS_SUCCESS {
+                return Err(err("graph compute failed"));
+            }
+            g::ggml_backend_tensor_get(r.graph.logits, l.as_mut_ptr().cast(), 0, vocab * 4);
+            g::ggml_backend_tensor_get(r.hidden, hid.as_mut_ptr().cast(), 0, h * 4);
+        }
+        Ok(Some((l, hid, Vec::new())))
+    }
+
+    unsafe fn build_talker_replay(&mut self, n_kv_pad: i64, cache_key: usize) -> Result<TalkerReplay, String> {
+        let h = self.config.hidden_size as i64;
+        let ncb = self.config.n_codebooks as i64;
+        let backend = self.cpu.backend;
+        let mut meta = Meta::new(MAX_NODES);
+        let ctx = meta.context();
+        if ctx.is_null() {
+            return Err("ggml_init failed for the talker step graph".into());
+        }
+        let gf = g::ggml_new_graph_custom(ctx, MAX_NODES, false);
+        let mut rg = ReplayGraph {
+            _meta: meta,
+            ctx,
+            gf,
+            galloc: ptr::null_mut(),
+            inputs: Vec::new(),
+            logits: ptr::null_mut(),
+        };
+        let inp_codes = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, ncb);
+        g::ggml_set_input(inp_codes);
+        let inp_overlay = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, h, 1);
+        g::ggml_set_input(inp_overlay);
+        let idx = g::ggml_view_1d(ctx, inp_codes, 1, 0);
+        let mut cur = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.codec_embd, idx), h, 1);
+        for cb in 1..ncb as usize {
+            let idx = g::ggml_view_1d(ctx, inp_codes, 1, cb * 4);
+            let e = g::ggml_reshape_2d(ctx, g::ggml_get_rows(ctx, self.cp_embd[cb - 1], idx), h, 1);
+            cur = g::ggml_add(ctx, cur, e);
+        }
+        cur = g::ggml_add(ctx, cur, inp_overlay);
+        let (pos, mrope_pos, mask) = self.talker_inputs(ctx, 1, n_kv_pad);
+        let mut layer_tensors = Vec::new();
+        let hidden = self.talker_layers(
+            ctx,
+            gf,
+            cur,
+            1,
+            n_kv_pad,
+            pos,
+            mrope_pos,
+            mask,
+            false,
+            &[],
+            &[],
+            &mut layer_tensors,
+        );
+        g::ggml_set_output(hidden);
+        rg.logits = g::ggml_mul_mat(ctx, self.codec_head, hidden);
+        g::ggml_set_output(rg.logits);
+        g::ggml_build_forward_expand(gf, rg.logits);
+        rg.inputs = vec![inp_codes, inp_overlay, pos, mrope_pos, mask];
+        for i in 0..g::ggml_graph_n_nodes(gf) {
+            let node = g::ggml_graph_node(gf, i);
+            if !g::ggml_backend_supports_op(backend, node) {
+                let op = std::ffi::CStr::from_ptr(g::ggml_op_desc(node))
+                    .to_string_lossy()
+                    .into_owned();
+                return Err(format!("the compute backend does not run {op} (talker step graph)"));
+            }
+        }
+        rg.galloc = g::ggml_gallocr_new(g::ggml_backend_get_default_buffer_type(backend));
+        if rg.galloc.is_null() || !g::ggml_gallocr_alloc_graph(rg.galloc, gf) {
+            return Err("could not allocate the talker step graph".into());
+        }
+        Ok(TalkerReplay {
+            n_kv_pad,
+            cache_key,
+            graph: rg,
+            hidden,
+        })
+    }
+
+    /// `predict_codes` on the replayed graphs: the same graphs, inputs, draws and cancellation points, with only the
+    /// per-call inputs uploaded (on the backend's stream) before each compute.
+    fn predict_codes_replayed(
+        &mut self,
+        hidden: &[f32],
+        cb0: i32,
+        sampling: Sampling,
+        rng: &mut Philox,
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<Option<Vec<i32>>, EngineError> {
+        let vocab = self.config.cp_vocab_size as usize;
+        let n = (self.config.n_codebooks - 1) as usize;
+        let backend = self.cpu.backend;
+        let mut out = vec![0i32; n];
+        let mut prefill_ns = None;
+        let replay = self.cp_replay.as_ref().expect("replay built");
+        for step in 0..n {
+            if step > 0 && cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Ok(None);
+            }
+            let watch = crate::timers::Stopwatch::start();
+            let rg = &replay.graphs[step];
+            let prev = if step > 0 { out[step - 1] } else { cb0 };
+            let mut logits = vec![0f32; vocab];
+            // SAFETY: the graph and its inputs were allocated by build_cp_replay and live as long as `replay`.
+            unsafe {
+                if step == 0 {
+                    g::ggml_backend_tensor_set_async(
+                        backend,
+                        rg.inputs[0],
+                        hidden.as_ptr().cast(),
+                        0,
+                        hidden.len() * 4,
+                    );
+                    g::ggml_backend_tensor_set_async(backend, rg.inputs[1], (&prev as *const i32).cast(), 0, 4);
+                } else {
+                    g::ggml_backend_tensor_set_async(backend, rg.inputs[0], (&prev as *const i32).cast(), 0, 4);
+                }
+                self.cpu.cap_threads();
+                if g::ggml_backend_graph_compute(backend, rg.gf) != g::GGML_STATUS_SUCCESS {
+                    return Err(err("graph compute failed"));
+                }
+                g::ggml_backend_tensor_get(rg.logits, logits.as_mut_ptr().cast(), 0, vocab * 4);
+            }
+            if step == 0 {
+                prefill_ns = Some(watch.ns());
+            }
+            out[step] = sample_top_k_p(&mut logits, sampling.subtalker(), rng);
+        }
+        self.cp_prefill_ns = prefill_ns;
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Ok(None);
         }
@@ -2507,7 +4482,7 @@ fn repetition_penalty(logits: &mut [f32], history: &[i32], penalty: f32) {
 }
 
 /// `transformer_sample_top_k_p` (`transformer_sampling.h:113-213`).
-fn sample_top_k_p(logits: &mut [f32], s: Sampling, rng: &mut Philox) -> i32 {
+pub fn sample_top_k_p(logits: &mut [f32], s: Sampling, rng: &mut Philox) -> i32 {
     let n = logits.len();
     if s.temperature <= 0.0 {
         return argmax(logits);
@@ -2532,10 +4507,12 @@ fn sampler_weights(logits: &mut [f32], s: Sampling) -> f32 {
         *x *= inv;
     }
     if s.top_k > 0 && (s.top_k as usize) < n {
-        // The k-th largest value, as nth_element with std::greater finds it.
+        // The k-th largest value, as nth_element with std::greater finds it: a selection, not a sort (#722). The
+        // value at position k - 1 is the same one a full descending sort puts there, so the weights are unchanged.
         let mut sorted = logits.to_vec();
-        sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
-        let threshold = sorted[s.top_k as usize - 1];
+        let k = s.top_k as usize - 1;
+        sorted.select_nth_unstable_by(k, |a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        let threshold = sorted[k];
         for x in logits.iter_mut() {
             if *x < threshold {
                 *x = f32::NEG_INFINITY;

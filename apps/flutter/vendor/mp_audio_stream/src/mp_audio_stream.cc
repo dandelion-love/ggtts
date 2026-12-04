@@ -1,3 +1,4 @@
+#include "ggtts_buffer_counters.h"
 #define MA_NO_DECODING
 #define MA_NO_ENCODING
 #define MINIAUDIO_IMPLEMENTATION
@@ -21,7 +22,10 @@ extern "C" ma_result ggtts_test_ma_context_uninit(ma_context*);
 
 #include "mp_audio_stream.h"
 #include "ggtts_audio_control.h"
+#include <atomic>
+#include <limits>
 #include <mutex>
+#include <atomic>
 
 #define DEVICE_FORMAT       ma_format_f32
 
@@ -85,6 +89,29 @@ public:
 static ControlledDevice controlled_device;
 static GgttsAudioControl control(controlled_device);
 static GgttsAudioLifecycle lifecycle;
+// Callback only observes this atomic; target is read/written under lifecycle admission.
+static std::atomic<bool> prebuffer_waiting{false};
+static ma_uint32 prebuffer_target_frames = 0;
+static ma_uint32 prebuffer_low_frames = 0;
+static ma_uint32 prebuffer_capacity_frames = 0;
+static std::atomic<bool> prebuffer_ended{false};
+static std::atomic<bool> prebuffer_first_push{false};
+static std::atomic<bool> prebuffer_force_progress{false};
+// One callback writer publishes all three saturating counters together.
+// bits 0..7 observed gate entries, 8..15 releases, 16..31 active shortfall callbacks.
+static_assert(ATOMIC_INT_LOCK_FREE == 2, "callback diagnostics require lock-free 32-bit atomics");
+static std::atomic<uint32_t> prebuffer_diagnostics{0};
+static GgttsBufferCounters prebuffer_frame_counters;
+static bool prebuffer_diagnostics_enabled = false;
+static bool prebuffer_callback_waiting = false;  // callback-only; reset before device start
+static uint32_t increment_field(uint32_t value, unsigned shift, uint32_t maximum) {
+    const uint32_t field = (value >> shift) & maximum;
+    return field == maximum ? value : value + (1u << shift);
+}
+// Counts source frames copied into output callbacks, excluding generated
+// silence. This is a handoff position, not a device presentation clock.
+static std::atomic<uint64_t> handed_off_frames{0};
+static bool track_handoff = false; // set before starting the device
 int64_t ma_stream_pause() { std::lock_guard<std::mutex> lock(lifecycle.mutex()); return lifecycle.legacyAllowed() && control.pause() ? 0 : -1; }
 int64_t ma_stream_resume_controlled() { std::lock_guard<std::mutex> lock(lifecycle.mutex()); return lifecycle.legacyAllowed() && control.resume() ? 0 : -1; }
 int64_t ma_stream_stop_controlled() { return lifecycle.stop(control); }
@@ -166,6 +193,42 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
 #endif
     float * out = (float *)pOutput;
 
+    // Rebuffer at low water while input is still open. Recheck after publishing
+    // the gate: a producer or end_input may have raced the transition.
+    if (prebuffer_target_frames > 0 && !prebuffer_ended.load(std::memory_order_acquire) &&
+        !prebuffer_waiting.load(std::memory_order_acquire) &&
+        !prebuffer_force_progress.load(std::memory_order_acquire) &&
+        ma_pcm_rb_available_read(&_ctx->rb) <= prebuffer_low_frames) {
+        prebuffer_waiting.store(true, std::memory_order_release);
+        if (prebuffer_ended.load(std::memory_order_acquire) ||
+            prebuffer_force_progress.load(std::memory_order_acquire) ||
+            ma_pcm_rb_available_read(&_ctx->rb) >= prebuffer_target_frames)
+            prebuffer_waiting.store(false, std::memory_order_release);
+    }
+
+    // The device may already be running, but no queued audio is consumed until
+    // the startup threshold or end-of-input releases this gate.
+    const bool gate = prebuffer_waiting.load(std::memory_order_acquire);
+    uint32_t diagnostic = 0;
+    if (prebuffer_diagnostics_enabled) {
+        diagnostic = prebuffer_diagnostics.load(std::memory_order_relaxed);
+        if (gate != prebuffer_callback_waiting) {
+            diagnostic = increment_field(diagnostic, gate ? 0 : 8, 255);
+            prebuffer_callback_waiting = gate;
+        }
+    }
+    const bool active = prebuffer_diagnostics_enabled &&
+        prebuffer_first_push.load(std::memory_order_acquire) &&
+        !prebuffer_ended.load(std::memory_order_acquire);
+    if (gate) {
+        if (prebuffer_diagnostics_enabled) {
+            prebuffer_frame_counters.record(true, frame_count, 0, active);
+            prebuffer_diagnostics.store(diagnostic, std::memory_order_release);
+        }
+        memset(out, 0, frame_count * _ctx->channels * sizeof(float));
+        return;
+    }
+
     ma_uint32 plyable_size = ma_pcm_rb_available_read(&_ctx->rb) * _ctx->channels;
 
     if (_ctx->is_exhaust && _ctx->exhaust_recover_size > plyable_size) {
@@ -176,15 +239,26 @@ void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uin
 
     _ctx->is_exhaust = false;
     ma_uint32 read_frames = rb_read(out, frame_count);
+    if (read_frames > 0) prebuffer_force_progress.store(false, std::memory_order_release);
     // fade in the read frames, and fade out the rest if any
     write_frames(out, frame_count, read_frames);
+    if (track_handoff && read_frames) {
+        handed_off_frames.fetch_add(read_frames, std::memory_order_relaxed);
+    }
 #ifdef GGTTS_TEST_OBSERVE_CALLBACK
     ggtts_test_observe(out, read_frames * _ctx->channels);
 #endif
 
     if (read_frames < frame_count) {
+        if (prebuffer_diagnostics_enabled && prebuffer_first_push.load(std::memory_order_acquire) &&
+            !prebuffer_ended.load(std::memory_order_acquire))
+            diagnostic = increment_field(diagnostic, 16, 65535);
         _ctx->is_exhaust = true;
         _ctx->exhaust_count++;
+    }
+    if (prebuffer_diagnostics_enabled) {
+        prebuffer_frame_counters.record(false, frame_count, read_frames, active);
+        prebuffer_diagnostics.store(diagnostic, std::memory_order_release);
     }
 }
 
@@ -210,11 +284,25 @@ static int64_t push_locked(float* buf, int64_t length) {
 
     // ignore if no buffer remains
     if (ma_pcm_rb_available_write(&_ctx->rb) < frames) {
+        // With all-or-nothing writes a high watermark can be unreachable.
+        // Release only if this write can fit an empty ring and data is queued.
+        if (frames <= prebuffer_capacity_frames &&
+            ma_pcm_rb_available_read(&_ctx->rb) > 0 &&
+            prebuffer_waiting.load(std::memory_order_acquire)) {
+            prebuffer_force_progress.store(true, std::memory_order_release);
+            prebuffer_waiting.store(false, std::memory_order_release);
+        }
         _ctx->full_count++;
         return -1;
     }
 
     rb_write(buf, frames);
+    if (frames > 0) prebuffer_first_push.store(true, std::memory_order_release);
+
+    if (prebuffer_waiting.load(std::memory_order_relaxed) &&
+        ma_pcm_rb_available_read(&_ctx->rb) >= prebuffer_target_frames) {
+        prebuffer_waiting.store(false, std::memory_order_release);
+    }
 
     return 0;
     });
@@ -243,7 +331,7 @@ int64_t ma_stream_uninit_checked() {
 // Preserve the upstream ABI; new callers use the checked variant.
 void ma_stream_uninit() { (void)ma_stream_uninit_checked(); }
 
-static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust)
+static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust, int64_t prebuffer_frames = 0, bool diagnostics = false)
 {
     // miniaudio takes 32-bit values, so reject the ones out of range
     if (channels < 1 || channels > MA_MAX_CHANNELS
@@ -254,6 +342,7 @@ static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, in
         return -7;
     }
     const ma_uint32 ch = (ma_uint32)channels;
+    if (prebuffer_frames < 0 || prebuffer_frames > max_buffer_size / channels) return -7;
     const ma_uint32 rate = (ma_uint32)sample_rate;
 
     if (control.state() == GgttsAudioControl::State::running ||
@@ -321,6 +410,22 @@ static int64_t init_locked(int64_t max_buffer_size, int64_t keep_buffer_size, in
     _ctx->decay = expf(-1.0f / (FADE_SEC * (float)rate));
     _ctx->fade = fade_on_exhaust != 0;
 
+    handed_off_frames.store(0, std::memory_order_relaxed);
+    // Do not introduce a hidden lock into the real-time callback on targets
+    // where 64-bit atomic operations are not lock-free.
+    track_handoff = handed_off_frames.is_lock_free();
+    prebuffer_diagnostics_enabled = diagnostics;
+    prebuffer_target_frames = (ma_uint32)prebuffer_frames;
+    prebuffer_low_frames = prebuffer_target_frames / 4;
+    prebuffer_capacity_frames = (ma_uint32)(max_buffer_size / channels);
+    prebuffer_ended.store(false, std::memory_order_release);
+    prebuffer_first_push.store(false, std::memory_order_release);
+    prebuffer_force_progress.store(false, std::memory_order_release);
+    prebuffer_diagnostics.store(0, std::memory_order_release);
+    prebuffer_frame_counters.reset();
+    prebuffer_callback_waiting = false;
+    prebuffer_waiting.store(prebuffer_frames > 0, std::memory_order_release);
+
     ma_result start_result = ma_device_start(&_ctx->device);
 #if defined(__ANDROID__) || defined(GGTTS_TEST_ANDROID_FALLBACK)
     if (start_result != MA_SUCCESS && _ctx->device.pContext->backend == ma_backend_aaudio) {
@@ -371,6 +476,32 @@ uint64_t ma_stream_session_new() { return lifecycle.reserve(); }
 int64_t ma_stream_session_init(uint64_t id, int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust) {
     return lifecycle.initialize(id, [&] { return init_locked(max_buffer_size, keep_buffer_size, channels, sample_rate, fade_on_exhaust); });
 }
+int64_t ma_stream_session_init_buffered(uint64_t id, int64_t max_buffer_size, int64_t keep_buffer_size, int64_t channels, int64_t sample_rate, int64_t fade_on_exhaust, int64_t prebuffer_frames) {
+    // The legacy exhaust recovery gate could prevent a short end-of-input tail
+    // from draining. The buffered policy owns recovery and requires zero here.
+    if (keep_buffer_size != 0) return -7;
+    return lifecycle.initialize(id, [&] { return init_locked(max_buffer_size, keep_buffer_size, channels, sample_rate, fade_on_exhaust, prebuffer_frames, true); });
+}
+// A short or empty input must not wait forever for a threshold it cannot reach.
+int64_t ma_stream_session_end_input(uint64_t id) {
+    return lifecycle.invokeSession(id, [&] {
+        prebuffer_ended.store(true, std::memory_order_release);
+        prebuffer_waiting.store(false, std::memory_order_release);
+        return 0;
+    });
+}
+int64_t ma_stream_session_buffering(uint64_t id) {
+    return lifecycle.invokeSession(id, [&] { return prebuffer_waiting.load(std::memory_order_acquire) ? 1 : 0; });
+}
+int64_t ma_stream_session_buffer_diagnostics(uint64_t id) {
+    return lifecycle.observeSession(id, [&] { return static_cast<int64_t>(prebuffer_diagnostics.load(std::memory_order_acquire)); });
+}
+int64_t ma_stream_session_buffer_diagnostics_v2(uint64_t id, uint32_t* out, uint64_t length) {
+    if (!out || length < GgttsBufferCounters::kFields) return -7;
+    return lifecycle.observeSession(id, [&] {
+        return prebuffer_frame_counters.snapshot(out) ? int64_t(0) : int64_t(-2);
+    });
+}
 int64_t ma_stream_session_pause(uint64_t id) { return lifecycle.invokeSession(id, [&] { return control.pause() ? 0 : -1; }); }
 int64_t ma_stream_session_resume(uint64_t id) { return lifecycle.invokeSession(id, [&] { return control.resume() ? 0 : -1; }); }
 int64_t ma_stream_session_stop(uint64_t id) { return lifecycle.stopSession(id, control); }
@@ -388,5 +519,16 @@ int64_t ma_stream_session_software_empty(uint64_t id) {
 int64_t ma_stream_session_queued_frames(uint64_t id) {
     return lifecycle.invokeSession(id, [&] { return control.queuedFrames(); });
 }
+
+int64_t ma_stream_session_handed_off_frames(uint64_t id) {
+    return lifecycle.invokeSession(id, [&] {
+        if (!track_handoff) return int64_t(-1);
+        const uint64_t value = handed_off_frames.load(std::memory_order_relaxed);
+        return value > uint64_t((std::numeric_limits<int64_t>::max)())
+            ? int64_t(-1) : static_cast<int64_t>(value);
+    });
+}
+
+int64_t ma_stream_handoff_supported() { return handed_off_frames.is_lock_free() ? 1 : 0; }
 
 int64_t ma_stream_session_state(uint64_t id) { return lifecycle.sessionState(id, control); }

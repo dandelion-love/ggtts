@@ -1,0 +1,7 @@
+ggml: load_backend: loaded CPU backend from libggml-cpu-android_armv8.6_1.so
+ggtts: ggml CPU variant android_armv8.6_1 (forced by GGTTS_CPU_VARIANT; score 23; backend CPU)
+ggtts: 250 weights (1632 MB) repacked for ggml's ARM kernels (GGTTS_CPU_REPACK=0 turns it off)
+ggtts-render: talker /sdcard/Android/data/ggtts.demo/files/models/qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf sha256 4eb27e5a3434d15ca818814b8e4f0f1941716654afb8543866732b62f9227041 (path, hashed in 5.1 s)
+ggtts-render: codec /sdcard/Android/data/ggtts.demo/files/models/qwen-tokenizer-12hz-q8_0.gguf sha256 7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824 (path, hashed in 0.9 s)
+ggtts-render: 129 frames, stop Eos, generate 14901 ms, decode 11022 ms
+ggtts-render: wrote fp-untimed-2.flac (247680 samples at 24000 Hz) with qwen3-tts on ggml-cpu, parity exact; load 2607 ms, render 25925 ms

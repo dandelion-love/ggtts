@@ -10,7 +10,7 @@ from io import StringIO
 
 from select_specialized_ci import GGML_GATED_CRATES, GGML_GATED_FILES
 from select_specialized_ci import cuda_decision, cuda_drift, cuda_push_path, pushed_paths
-from select_specialized_ci import TINY_JOB, tiny_decision, tiny_path, workflow_touches
+from select_specialized_ci import TINY_JOB, TINY_JOBS, tiny_decision, tiny_path, workflow_touches
 from select_specialized_ci import JOBS, LOGGING_PACKAGES, decide, logging_lockfile_change, main, tomllib, workflow_changes, workflow_sections
 
 
@@ -34,6 +34,82 @@ def logging_fixtures():
     return (lock_text(base), lock_text([head_core, base[1], *added]),
             '[dependencies]\nserde_json = "1"\n',
             '[dependencies]\nserde_json = "1"\ntracing = "0.1.44"\ntracing-subscriber = "0.3.23"\n')
+
+
+class TinyDiagnosticExceptionTest(unittest.TestCase):
+    def test_only_the_pinned_job_addition_is_exempt(self):
+        root = Path(__file__).resolve().parent.parent
+        current = (root / '.github/workflows/ci.yml').read_text()
+        job = workflow_sections(current)[1]['tiny-cpu-diagnostic']
+        before = current.replace('  tiny-cpu-diagnostic:' + job.split(':', 1)[1], '', 1)
+        self.assertNotIn('tiny-cpu-diagnostic', workflow_sections(before)[1])
+        self.assertEqual(workflow_changes(before, current), set())
+        self.assertEqual(workflow_changes(before, current.replace("github.base_ref == 'rc'", "github.base_ref != 'rc'")), set(JOBS))
+        self.assertEqual(workflow_changes(current, before), set(JOBS))
+        self.assertEqual(workflow_changes(before, current.replace('permissions:\n  contents: read', 'permissions:\n  contents: write')), set(JOBS))
+        self.assertTrue(tiny_decision('pull_request', 'main', 'rc', True, '', []))
+        exact = workflow_changes(before, current)
+        mixed = decide('pull_request', 'rc', 'gtd/issue-654', True, ['.github/workflows/ci.yml', 'crates/ggtts-ffi/src/lib.rs'], exact)
+        self.assertTrue({'package', 'binding', 'android', 'ggml'} <= mixed)
+        flutter = decide('pull_request', 'rc', 'gtd/issue-654', True, ['.github/workflows/ci.yml', 'apps/flutter/lib/main.dart'], exact)
+        self.assertIn('android', flutter)
+        self.assertEqual(decide('pull_request', 'main', 'rc', True, [], exact), set(JOBS))
+        self.assertTrue(cuda_decision('pull_request', 'main', '', []))
+
+
+class HistoricalReleaseVerificationTest(unittest.TestCase):
+    def test_only_main_pr_rechecks_historical_release_and_tags_verify_their_assets(self):
+        root = Path(__file__).resolve().parent.parent
+        ci = workflow_sections((root / ".github/workflows/ci.yml").read_text())[1]["release-build"]
+        marker = "      - name: Verify the latest published release as release.yml's verify-published does"
+        self.assertEqual(ci.count(marker), 1)
+        step = ci[ci.index(marker):].split("\n      - name:", 1)[0]
+        self.assertIn("if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.base_ref == 'main'", step)
+        self.assertIn('scripts/release_smoke.sh published "$tag" "$GITHUB_REPOSITORY"', step)
+        # Feature PRs retain their own newly built artifact's real render/smoke.
+        self.assertIn('scripts/release_smoke.sh render dist/release-ci', ci)
+        self.assertIn('scripts/release_smoke.sh container dist/release-ci', ci)
+        self.assertEqual(decide("pull_request", "rc", "feature", True, ["scripts/release_smoke.sh"]), {"package", "release"})
+        self.assertEqual(decide("pull_request", "main", "rc", True, []), set(JOBS))
+        release = (root / ".github/workflows/release.yml").read_text()
+        self.assertIn('tags: ["v*"]', release)
+        verify = workflow_sections(release)[1]["verify-published"]
+        self.assertIn("needs: publish", verify)
+        self.assertIn('scripts/release_smoke.sh published "$TAG" "$GITHUB_REPOSITORY" sums', verify)
+
+    @unittest.skipUnless(os.name != "nt", "published verifier requires POSIX bash")
+    def test_missing_attestation_fails_published_release_verification(self):
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            mock = Path(tmp) / "gh"
+            mock.write_text("""#!/usr/bin/env bash
+set -eu
+case "$1 $2" in
+  'release download')
+    while [ "$1" != '-D' ]; do shift; done
+    mkdir -p "$2"; printf x > "$2/asset.tar.gz" ;;
+  'api '*) echo 'asset.tar.gz sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881' ;;
+  'attestation verify') [ "${MISSING_ATTESTATION:-0}" = 0 ] ;;
+  *) exit 2 ;;
+esac
+""")
+            mock.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"])
+            command = ["bash", str(root / "scripts/release_smoke.sh"), "published", "v1", "test/repo"]
+            sums = Path(tmp) / "sums"
+            sums.mkdir()
+            (sums / "asset.tar.gz.sha256").write_text(
+                "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881  asset.tar.gz\n"
+            )
+            # Promotion verifies GitHub's digest; a tag release also supplies build sums.
+            for args in (command, [*command, str(sums)]):
+                good = subprocess.run(args, env=env, capture_output=True, text=True)
+                self.assertEqual(good.returncode, 0, good.stderr)
+                env["MISSING_ATTESTATION"] = "1"
+                missing = subprocess.run(args, env=env, capture_output=True, text=True)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn("gh attestation verify refused asset.tar.gz", missing.stderr)
+                del env["MISSING_ATTESTATION"]
 
 
 class SelectionTest(unittest.TestCase):
@@ -81,7 +157,8 @@ class SelectionTest(unittest.TestCase):
                   "crates/ggtts-ggml-sys/ggml", "crates/ggtts-ggml-sys/build.rs",
                   "crates/ggtts-instruments/src/runner.rs", "crates/ggtts-cli/tests/no_change_real.rs",
                   "instruments/examples/python/loudness-ends/instrument.py", "scripts/tiny_fixture.sh",
-                  "scripts/cut_tiny_fixture.py", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".gitmodules",
+                  "scripts/cut_tiny_fixture.py", "scripts/check_tiny_partition.py", "scripts/select_specialized_ci.py",
+                  "scripts/test_select_specialized_ci.py", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".gitmodules",
                   "crates/ggtts-book/tests/steer_tiny.rs")
         for path in engine:
             self.assertTrue(tiny_path(path), path)
@@ -104,6 +181,8 @@ class SelectionTest(unittest.TestCase):
         # An unreadable pushed range runs it; it is never read as "nothing changed".
         self.assertTrue(tiny_decision("push", "", "", False, "refs/heads/rc", None))
         self.assertFalse(tiny_decision("push", "", "", False, "refs/heads/rc", []))
+        self.assertTrue(tiny_decision("push", "", "", False, "refs/heads/rc", [".github/workflows/ci.yml"], workflow_touched=True))
+        self.assertFalse(tiny_decision("push", "", "", False, "refs/heads/rc", [".github/workflows/ci.yml"], workflow_touched=False))
         # A ci.yml edit runs it only when it touches the job, the selection job or the shared header.
         wf = ".github/workflows/ci.yml"
         self.assertTrue(tiny_decision("pull_request", "rc", "f", True, "r", [wf], workflow_touched=True))
@@ -121,7 +200,68 @@ class SelectionTest(unittest.TestCase):
         jobs = workflow_sections((root / ".github/workflows/ci.yml").read_text())[1]
         self.assertIn(TINY_JOB, jobs)
         self.assertIn("if: needs.specialized-selection.outputs.tiny == 'true'", jobs[TINY_JOB])
+        # Its golden check runs in its own job under the same selection.
+        self.assertIn("if: needs.specialized-selection.outputs.tiny == 'true'", jobs["tiny-model-golden"])
         self.assertIn("tiny: ${{ steps.select.outputs.tiny }}", jobs["specialized-selection"])
+
+    def test_tiny_split_keeps_coverage_and_selects_each_job_change(self):
+        root = Path(__file__).resolve().parent.parent
+        text = (root / '.github/workflows/ci.yml').read_text()
+        jobs = workflow_sections(text)[1]
+        cases = {
+            'tiny-model-batch': 'the_stream_is_the_batch_decode_on_the_tiny_model',
+            'tiny-model-speculative': 'speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_model',
+        }
+        for job in TINY_JOBS:
+            self.assertIn(job, jobs)
+            self.assertIn("if: needs.specialized-selection.outputs.tiny == 'true'", jobs[job])
+            self.assertTrue(workflow_touches(text, text.replace('  '+job+':', '  '+job+'-removed:', 1), job))
+            self.assertTrue(workflow_touches(text, text.replace(jobs[job], jobs[job]+'    # change\n', 1), job))
+        broad = jobs[TINY_JOB]
+        for case in (*cases.values(), 'the_carried_stream_is_within_the_golden_tolerance'):
+            self.assertIn('--skip '+case, broad)
+        self.assertEqual(broad.count('--skip '), 3)
+        for job, case in cases.items():
+            block = jobs[job]
+            self.assertIn(case+' -- --exact --ignored --nocapture', block)
+            self.assertIn('set -euo pipefail', block)
+            self.assertIn('test result: ok. 1 passed; 0 failed', block)
+            self.assertIn('scripts/tiny_fixture.sh', block)
+        for preserved in ('stop_trace_tensor_hook_preserves_real_tokens_and_samples',
+                          'a_hook_boundary_logit_mutation_is_detected_on_real_qwen',
+                          'each_event_instrument_preserves_real_qwen_tokens_and_samples',
+                          'steer_tiny', 'is not the pinned file', 'tokens DIFFER'):
+            self.assertIn(preserved, broad)
+
+    def test_tiny_inventory_rejects_suffix_collision_and_missing_cases(self):
+        from check_tiny_partition import SPLIT, check
+        lines = [name + ': test' for name in SPLIT] + ['new_unrelated_case: test']
+        check(lines)
+        with self.assertRaises(ValueError):
+            check(lines + [SPLIT[0] + '_new: test'])
+        with self.assertRaises(ValueError):
+            check(lines[1:])
+        with self.assertRaises(ValueError):
+            check([])
+
+    @unittest.skipUnless(os.name == 'posix', 'requires hosted Linux shell')
+    def test_tiny_exact_steps_fail_closed_on_zero_or_failure(self):
+        root = Path(__file__).resolve().parent.parent
+        jobs = workflow_sections((root / '.github/workflows/ci.yml').read_text())[1]
+        for job in ('tiny-model-batch', 'tiny-model-speculative'):
+            block = jobs[job]
+            marker = '        run: |\n          set -euo pipefail\n          # Cargo exits zero'
+            start = block.index(marker)
+            command = block[start:].split('\n', 1)[1]
+            command = '\n'.join(line[10:] for line in command.splitlines() if line.startswith('          '))
+            for outcome, expected in (('pass', 0), ('zero', 1), ('failure', 1)):
+                with self.subTest(job=job, outcome=outcome), tempfile.TemporaryDirectory() as d:
+                    cargo = Path(d) / 'cargo'
+                    cargo.write_text('#!/bin/sh\ncase "$OUTCOME" in\npass) echo "test result: ok. 1 passed; 0 failed";;\nzero) echo "test result: ok. 0 passed; 0 failed";;\nfailure) echo "test result: FAILED. 0 passed; 1 failed"; exit 1;;\nesac\n')
+                    cargo.chmod(0o755)
+                    env = dict(os.environ, PATH=d+os.pathsep+os.environ['PATH'], OUTCOME=outcome)
+                    result = subprocess.run(['bash', '-c', command], cwd=d, env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, expected == 0, result.stdout + result.stderr)
 
     def test_cuda_compile_cannot_drift_from_the_release_cuda_build(self):
         root = Path(__file__).resolve().parent.parent
@@ -251,7 +391,9 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(select(["android/demo.kt"]), {"android", "binding"})
         self.assertEqual(select(["scripts/package_and_smoke.sh"]), {"package"})
         self.assertEqual(select(["scripts/check_release_version.py"]), {"package"})
-        self.assertEqual(select([".github/workflows/release.yml"]), {"package", "release", "python"})
+        self.assertEqual(select([".github/workflows/release.yml"]), {"package", "release", "python", "android"})
+        self.assertEqual(select(["apps/flutter/lib/main.dart"]), {"android"})
+        self.assertEqual(select(["scripts/release_android.sh"]), {"android"})
         self.assertEqual(select(["scripts/package_cuda_release.sh"]), {"package", "release"})
         self.assertEqual(select(["scripts/release_smoke.sh"]), {"package", "release"})
         self.assertEqual(select(["scripts/buildinfo_engines.sh"]), {"ggml", "release"})
@@ -546,6 +688,21 @@ class SelectionTest(unittest.TestCase):
             self.assertEqual(result.stdout.count("=false"), len(JOBS) + 2)
             self.assertIn("cuda=false", result.stdout)
             self.assertIn("tiny=false", result.stdout)
+            self.assertIn("docs_only=true", result.stdout)
+            # Both paths qualify by name, but a rename still requires the full checks.
+            git("mv", "README.md", "CHANGELOG.md")
+            git("commit", "-qm", "rename docs")
+            env.update(BASE_SHA=head, HEAD_SHA=git("rev-parse", "HEAD"))
+            renamed = subprocess.run([sys.executable, str(script)], cwd=d, env=env, capture_output=True, text=True)
+            self.assertEqual(renamed.returncode, 0, renamed.stderr)
+            self.assertIn("docs_only=false", renamed.stdout)
+            git("rm", "CHANGELOG.md")
+            git("commit", "-qm", "delete docs")
+            env.update(BASE_SHA=head, HEAD_SHA=git("rev-parse", "HEAD"))
+            deleted = subprocess.run([sys.executable, str(script)], cwd=d, env=env, capture_output=True, text=True)
+            self.assertEqual(deleted.returncode, 0, deleted.stderr)
+            self.assertIn("docs_only=false", deleted.stdout)
+            env["BASE_SHA"] = base
             (Path(d) / "scripts").mkdir()
             (Path(d) / "scripts" / "android_build.sh").write_text("build")
             git("add", ".")
@@ -563,6 +720,7 @@ class SelectionTest(unittest.TestCase):
             git("add", ".")
             git("commit", "-qm", "workflow")
             env["BASE_SHA"] = git("rev-parse", "HEAD")
+            workflow_base = env["BASE_SHA"]
             workflow.write_text(workflow.read_text().replace("run: old", "run: new"))
             git("commit", "-qam", "package workflow")
             env["HEAD_SHA"] = git("rev-parse", "HEAD")
@@ -588,9 +746,14 @@ class SelectionTest(unittest.TestCase):
             push["PUSH_AFTER"] = git("rev-parse", "HEAD")
             result = subprocess.run([sys.executable, str(script)], cwd=d, env=push, capture_output=True, text=True)
             self.assertIn("cuda=true", result.stdout.splitlines())
-            # The pushed range touches neither the engine nor the fixture, so the tiny-model job is not selected.
+            # A missing prior workflow fails closed.
+            self.assertIn("tiny=true", result.stdout.splitlines())
+            self.assertEqual(result.stdout.count("=true"), 2)
+            # An unrelated workflow job does not select the tiny proof.
+            push["PUSH_BEFORE"] = workflow_base
+            result = subprocess.run([sys.executable, str(script)], cwd=d, env=push, capture_output=True, text=True)
             self.assertIn("tiny=false", result.stdout.splitlines())
-            self.assertEqual(result.stdout.count("=true"), 1)
+            push["PUSH_BEFORE"] = base
             push["REF"] = "refs/heads/main"
             result = subprocess.run([sys.executable, str(script)], cwd=d, env=push, capture_output=True, text=True)
             self.assertIn("cuda=false", result.stdout)
@@ -598,6 +761,40 @@ class SelectionTest(unittest.TestCase):
             result = subprocess.run([sys.executable, str(script)], cwd=d, env=push, capture_output=True, text=True)
             self.assertIn("cuda=true", result.stdout)
             self.assertIn("tiny=true", result.stdout)
+
+
+class DocsOnlySelectionTest(unittest.TestCase):
+    def test_narrow_allowlist_and_fail_closed(self):
+        from select_specialized_ci import docs_only_pr
+        self.assertTrue(docs_only_pr("pull_request", "rc", ["CHANGELOG.md", "docs/book.md"], False))
+        for event, base, paths, deleted in [
+            ("pull_request", "main", ["README.md"], False),
+            ("pull_request", "", ["README.md"], False),
+            ("push", "rc", ["README.md"], False),
+            ("release", "rc", ["README.md"], False),
+            ("pull_request", "rc", [], False),
+            ("pull_request", "rc", ["README.md"], True),
+            ("pull_request", "rc", ["docs/bindings/c.md"], False),
+            ("pull_request", "rc", ["docs/../Cargo.toml"], False),
+            ("pull_request", "rc", ["README.md", "Cargo.lock"], False),
+            ("pull_request", "rc", [".github/workflows/ci.yml"], False),
+            ("pull_request", "rc", ["scripts/check_changelog.sh"], False),
+        ]:
+            with self.subTest(event=event, base=base, paths=paths, deleted=deleted):
+                self.assertFalse(docs_only_pr(event, base, paths, deleted))
+
+    def test_named_checks_keep_non_rust_validations_and_fail_closed(self):
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml").read_text()
+        _, jobs = workflow_sections(workflow)
+        cond = "needs.specialized-selection.outputs.docs_only != 'true'"
+        for job in ("build-test", "planted-ceiling"):
+            self.assertIn("needs: specialized-selection", jobs[job])
+            self.assertIn(cond, jobs[job])
+            self.assertIn("    if: " + cond, jobs[job])
+        for script in ("scripts/test_publish_release.sh", "scripts/check_doc_examples.py",
+                       "scripts/check_conformance_base.py"):
+            self.assertIn(script, jobs["check"])
+        self.assertIn("docs_only: ${{ steps.select.outputs.docs_only }}", jobs["specialized-selection"])
 
 
 # CI invokes this suite explicitly; include the logging probe launch test.

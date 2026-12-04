@@ -75,6 +75,39 @@ void main() {
     expect(received, input);
   });
 
+  test('first handoff fires once after first accepted nonempty subwrite', () {
+    final events = <String>[];
+    var pushes = 0;
+    final queue = PcmQueue(
+      (piece) {
+        pushes++;
+        events.add('push $pushes');
+        if (pushes == 1) return -1;
+        return 0;
+      },
+      pause: (_) {},
+      onFirstHandoff: () => events.add('first'),
+    );
+    queue.add(Float32List(4096));
+    queue.add(Float32List(1));
+    expect(events, ['push 1', 'push 2', 'first', 'push 3', 'push 4']);
+  });
+
+  test('subwrites fit a smaller ring without dropping samples', () {
+    final received = <double>[];
+    final queue = PcmQueue((part) {
+      expect(part.length, lessThanOrEqualTo(3));
+      received.addAll(part);
+      return 0;
+    }, maxChunkSamples: 3);
+    queue.add(Float32List.fromList([1, 2, 3, 4, 5, 6, 7]));
+    expect(received, [1, 2, 3, 4, 5, 6, 7]);
+    expect(
+      () => PcmQueue((_) => 0, maxChunkSamples: 0).add(Float32List(1)),
+      throwsArgumentError,
+    );
+  });
+
   test('a permanently full output fails rather than retrying forever', () {
     var calls = 0;
     final queue = PcmQueue(

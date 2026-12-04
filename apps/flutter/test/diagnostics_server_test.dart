@@ -65,6 +65,9 @@ void main() {
       expect((await request('status', origin: 'https://example.test')).$1, 403);
       expect((await request('status', host: 'evil.test')).$1, 403);
       expect((await request('shell')).$1, 404);
+      expect((await request('error_details', auth: null)).$1, 403);
+      expect((await request('error_details', body: '{"extra":true}')).$1, 400);
+      expect((await request('error_details')).$1, 200);
       expect(
         (await request(
           'text',
@@ -95,6 +98,15 @@ void main() {
         413,
       );
       expect((await request('status')).$1, 200);
+      expect((await request('chapter', body: '{"index":-1}')).$1, 400);
+      expect((await request('chapter', body: '{"index":"1"}')).$1, 400);
+      expect((await request('preset', body: '{"name":"sad"}')).$1, 200);
+      expect((await request('preset', body: '{"name":""}')).$1, 200);
+      expect((await request('preset', body: '{"name":"../../file"}')).$1, 400);
+      expect((await request('preset', body: '{"name":42}')).$1, 400);
+      expect((await request('preset_probe', auth: null)).$1, 403);
+      expect((await request('preset_probe', body: '{"extra":true}')).$1, 400);
+      expect((await request('preset_probe')).$1, 200);
       expect(
         (await request('reopen', body: jsonEncode({'id': '../x'}))).$1,
         400,
@@ -104,10 +116,14 @@ void main() {
       expect((await request('save')).$1, 409);
       expect((await request('status')).$1, 200);
       expect((await request('screenshot')).$1, 200);
+      expect((await request('chapter', body: '{"index":1}')).$1, 200);
+      expect((await request('follow')).$1, 200);
+      expect((await request('pause')).$1, 200);
+      expect((await request('resume')).$1, 200);
       expect((await request('stop')).$1, 200);
       release.complete();
       expect((await speaking).$1, 200);
-      expect(called, 7);
+      expect(called, 15);
     },
   );
 }

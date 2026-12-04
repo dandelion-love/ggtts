@@ -202,9 +202,9 @@ impl StreamTiming {
 const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac \
 [--engine auto|qwen3-tts|kitten-tts-2|fake] [--threads N (capped at the CPUs allowed)] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--decoder-snake nodes|fused] [--speaker NAME] [--instruction TEXT] \
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
-[--subtalker-top-p X] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] \
+[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
-[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler sequential] \
+[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler sequential] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
 [--instrument-device cpu|cuda|auto] [--on-instrument-error continue|abort] [--instrument-timeout S] [--report DIR] [--run ID] \
 [--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --version";
@@ -653,6 +653,16 @@ fn render_with_models(
     stream_opener: impl FnOnce(&Options) -> Result<Option<StreamWriter<Box<dyn std::io::Write>>>, String>,
     resolve: impl FnOnce(&mut Options, &str, LogSettings) -> Result<Vec<ggtts_models::ModelFile>, String>,
 ) -> Result<u8, String> {
+    if a.output.adaptive_buffer_ms.is_some() {
+        return Err(
+            "output.adaptive_buffer_ms: a playback sink owns buffering; this surface does not play audio".into(),
+        );
+    }
+    if a.output.playback_prebuffer_ms.is_some() {
+        return Err(
+            "output.playback_prebuffer_ms: a playback sink owns buffering; this surface does not play audio".into(),
+        );
+    }
     if let Some(path) = &a.observe.layer_stats {
         if a.output.out.is_none() || a.observe.trace.is_none() || a.observe.codes.is_none() {
             return Err(
@@ -1685,7 +1695,8 @@ mod tests {
     }
 
     /// AC1 of #289: the flags `USAGE` names are the table's flags of every section `ggtts-render` takes (each row by
-    /// its first spelling), and every spelling of those rows is accepted. A `ggtts-book` flag is refused.
+    /// its first spelling, and a three-state boolean by its `--no-` spelling too), and every spelling of those rows is
+    /// accepted. A `ggtts-book` flag is refused.
     #[test]
     fn usage_names_every_table_flag_ggtts_render_takes_and_no_other() {
         use std::collections::BTreeSet;
@@ -1693,10 +1704,15 @@ mod tests {
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .filter(|w| w.starts_with("--") && *w != "--version" && *w != "--models")
             .collect();
+        // Each row by its first spelling, and a three-state boolean by its negative spelling too (`--no-<flag>`).
         let table: BTreeSet<&str> = options::TABLE
             .iter()
             .filter(|d| accepts(d))
-            .filter_map(|d| d.flags.first().copied())
+            .flat_map(|d| {
+                let first = d.flags.first().copied();
+                let negative = d.flags.iter().copied().find(|f| f.starts_with("--no-"));
+                first.into_iter().chain(negative)
+            })
             .collect();
         assert_eq!(usage, table, "USAGE and the table's ggtts-render flags differ");
         let sample = |d: &options::Descriptor| match d.kind {
@@ -3401,5 +3417,13 @@ mod text_path {
             }
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn refuses_adaptive_playback_before_model_or_output() {
+        let mut options = Options::default();
+        options.output.adaptive_buffer_ms = Some(5000);
+        let result = render_with_loader(options, LogSettings::default(), |_, _, _| panic!("loader must not run"));
+        let error = result.unwrap_err();
+        assert!(error.contains("output.adaptive_buffer_ms"), "{error}");
     }
 }

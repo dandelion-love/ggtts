@@ -1,0 +1,155 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+
+import 'android_shared_model_storage.dart';
+import 'model_catalog.dart';
+import 'shared_model_inventory.dart';
+import 'verified_model_transfer.dart';
+
+typedef ModelSource = Stream<List<int>> Function(
+  PublishedModelFile file,
+  ModelTransferCancellation cancellation,
+);
+typedef ModelDestination = Future<ModelWriteTransaction> Function(
+  Uri tree,
+  PublishedModelFile file,
+);
+
+/// Download each missing, pinned file into the user's shared folder. Each
+/// published document is recorded before moving on to the next file.
+Future<SharedModelInventory> installSharedModel({
+  required SharedModelInventoryStore store,
+  required SharedModelInventory inventory,
+  required Uri tree,
+  required PublishedModel model,
+  required ModelTransferCancellation cancellation,
+  ModelSource source = httpsModelSource,
+  ModelDestination destination = _androidDestination,
+  void Function(PublishedModelFile file, int received, int total)? onProgress,
+}) async {
+  if (cancellation.isCancelled) throw const ModelTransferCancelled();
+  for (final file in inventory.missingFilesFor(tree, model)) {
+    if (cancellation.isCancelled) throw const ModelTransferCancelled();
+    final transaction = await destination(tree, file);
+    final uri = await transferVerifiedModel(
+      file: file,
+      // Defer even a synchronously throwing source until the transfer owns
+      // cleanup of the temporary destination.
+      source: (() async* {
+        yield* source(file, cancellation);
+      })(),
+      transaction: transaction,
+      cancellation: cancellation,
+      onProgress: (received, total) => onProgress?.call(file, received, total),
+    );
+    inventory = inventory.record(tree, model, file, uri);
+    await store.save(inventory);
+    // Publication is atomic from the transfer's perspective. Record the
+    // committed document before honoring a stop requested during verification
+    // or publication, so the next attempt can reuse it safely.
+    if (cancellation.isCancelled) throw const ModelTransferCancelled();
+  }
+  return inventory;
+}
+
+Future<ModelWriteTransaction> _androidDestination(
+  Uri tree,
+  PublishedModelFile file,
+) => AndroidSharedModelTransaction.begin(tree: tree, file: file);
+
+/// Prefer an existing engine cache file if its bytes still match the release.
+/// The transfer checks the pin again while copying, so replacement between
+/// this probe and the copy cannot publish a different file.
+ModelSource preferCachedModelSource(
+  Directory cache, {
+  ModelSource fallback = httpsModelSource,
+}) => (file, cancellation) async* {
+  if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(file.sha256) ||
+      !RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$').hasMatch(file.filename)) {
+    throw const FormatException('Invalid model cache entry.');
+  }
+  final cached = File('${cache.path}/models/${file.sha256}/${file.filename}');
+  var valid = false;
+  try {
+    if (await cached.length() == file.sizeBytes) {
+      final iterator = StreamIterator(sha256.bind(cached.openRead()));
+      unawaited(
+        cancellation.whenCancelled.then((_) async {
+          try {
+            await iterator.cancel();
+          } catch (_) {
+            /* transfer reports cancellation */
+          }
+        }),
+      );
+      try {
+        valid =
+            await iterator.moveNext() &&
+            iterator.current.toString() == file.sha256;
+      } finally {
+        await iterator.cancel();
+      }
+    }
+  } on FileSystemException {
+    // A missing or unreadable cache is a normal first installation.
+  }
+  if (cancellation.isCancelled) throw const ModelTransferCancelled();
+  if (valid) {
+    yield* cached.openRead();
+  } else {
+    yield* fallback(file, cancellation);
+  }
+};
+
+/// Follow Hugging Face's CDN redirects only over HTTPS. The exact bytes remain
+/// subject to the catalog's size and SHA-256 pins before they are published.
+Stream<List<int>> httpsModelSource(
+  PublishedModelFile file,
+  ModelTransferCancellation cancellation,
+) async* {
+  final client = HttpClient();
+  // Pins describe the repository bytes, not a transparently decompressed body.
+  client.autoUncompress = false;
+  unawaited(cancellation.whenCancelled.then((_) => client.close(force: true)));
+  try {
+    var uri = file.url;
+    for (var redirects = 0; redirects <= 5; redirects++) {
+      if (cancellation.isCancelled) throw const ModelTransferCancelled();
+      if (uri.scheme != 'https' ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty ||
+          uri.hasFragment) {
+        throw const FormatException('Invalid model download URL.');
+      }
+      final request = await client.getUrl(uri);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      final response = await request.close();
+      if (response.isRedirect) {
+        final location = response.headers.value(HttpHeaders.locationHeader);
+        await response.drain<void>();
+        if (location == null || redirects == 5) {
+          throw const HttpException('Invalid model download redirect.');
+        }
+        uri = uri.resolve(location);
+        continue;
+      }
+      if (response.statusCode != HttpStatus.ok) {
+        throw HttpException('Model download failed (${response.statusCode}).');
+      }
+      if (response.contentLength >= 0 &&
+          response.contentLength != file.sizeBytes) {
+        throw const FormatException(
+          'Model download size does not match its catalog.',
+        );
+      }
+      yield* response;
+      return;
+    }
+    throw const HttpException('Too many model download redirects.');
+  } finally {
+    client.close(force: true);
+  }
+}

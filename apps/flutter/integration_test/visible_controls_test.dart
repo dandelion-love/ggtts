@@ -98,13 +98,8 @@ void main() {
     await event('app_started');
     await screenshot('start');
     if (mode == 'read') {
+      await waitFor(find.text('Model ready.'), const Duration(seconds: 120));
       await tester.enterText(find.byType(TextField).first, passage);
-      await event('prepare_clicked');
-      await tap(find.text('Prepare offline (selected or cached files)'));
-      await waitFor(
-        find.text('Prepare model again (download if needed)'),
-        const Duration(seconds: 120),
-      );
       await event('model_prepared');
       await screenshot('prepared');
       await captureReady();

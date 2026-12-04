@@ -9,9 +9,11 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
+use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::capabilities::Capabilities;
 use ggtts_core::engine::{
-    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Split,
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, FrameStream, Generated, Pcm,
+    Split,
 };
 use ggtts_core::hooks::{Hooks, LayerStep, Step, StopTrace, TensorHook, Wants};
 use ggtts_core::profile::Profile;
@@ -20,7 +22,8 @@ use ggtts_core::trace::{Event, Events, NullEvents};
 
 use crate::codec::{CodecDecoder, Decoder, DecoderSnake};
 use crate::cpu::Device;
-use crate::talker::{language_id, Sampling, Talker};
+use crate::stream::{Context, FrameDecoder};
+use crate::talker::{language_id, FrameHook, Generation, Sampling, Talker};
 
 /// What a request is rendered with besides its text and seed. The defaults are the reference CLI's, with the
 /// model's default speaker, on CPU, untraced.
@@ -41,6 +44,43 @@ pub struct Voice {
     pub trace: Option<PathBuf>,
     /// How the codec decoder builds its Snake activations (`load.decoder_snake`); `Fused` is refused on CUDA at load.
     pub decoder_snake: DecoderSnake,
+    /// Codes per speculative code-predictor pass (#628, `load.subtalker_speculate`): 1 is the default predictor;
+    /// above 1 installs [`SpeculativeCodePredictor`](crate::talker::SpeculativeCodePredictor) with the head drafter.
+    pub speculate: usize,
+    /// Trained drafter offsets (#685, `load.subtalker_draft_offsets`) for the head drafter; read when `speculate` is
+    /// above 1, and refused at load when they do not fit the talker.
+    pub draft_offsets: Option<PathBuf>,
+    /// A tree of drafted codebooks per verify pass (#724, `load.subtalker_draft_tree`), read when `speculate` is above
+    /// 1 and refused at load when malformed.
+    pub draft_tree: Option<PathBuf>,
+    /// CPU threads for the default code predictor (#585, `load.subtalker_threads`); none runs it on the load's
+    /// threads, as the talker step and the decoder always do. Defaults to [`DEFAULT_CP_THREADS`].
+    pub cp_threads: Option<i32>,
+    /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu`, `litert-gpu`
+    /// and `litert-gpu-fp16` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds
+    /// with the `litert` feature.
+    pub codec_runtime: String,
+    /// The codec decoder exported to LiteRT (`load.codec_litert`), for a LiteRT `codec_runtime`.
+    pub codec_litert: Option<PathBuf>,
+    /// Where LiteRT keeps the decoder's packed weights between loads (`<cache root>/litert`, from `load.cache_dir`);
+    /// none packs them in memory on every load, at about 0.9 GB more peak memory on a phone (#583).
+    pub codec_litert_cache: Option<PathBuf>,
+}
+
+/// The code predictor's threads when `load.subtalker_threads` is not given (#585). On Android, 1: the predictor's
+/// step is about 190 small nodes, and a barrier per node across a phone's cores of different speeds costs more than
+/// the work. A 1.7B q8_0 render took 2.19 s per second of audio against 2.40 on a Galaxy Tab S9, and the predictor's
+/// frame 57 ms against 67 on a Galaxy Z Fold5, with byte-identical audio. Elsewhere, the load's threads: on a desktop
+/// x86 CPU (i9-12900K) one thread made the predictor 3x slower (127 ms a frame against 41.5).
+pub const DEFAULT_CP_THREADS: Option<i32> = default_cp_threads(cfg!(target_os = "android"));
+
+/// [`DEFAULT_CP_THREADS`] for a target, Android or not, so a host test can check both branches (#782).
+pub const fn default_cp_threads(android: bool) -> Option<i32> {
+    if android {
+        Some(1)
+    } else {
+        None
+    }
 }
 
 impl Default for Voice {
@@ -53,6 +93,13 @@ impl Default for Voice {
             device: Device::Cpu,
             trace: None,
             decoder_snake: DecoderSnake::default(),
+            speculate: 1,
+            draft_offsets: None,
+            draft_tree: None,
+            cp_threads: DEFAULT_CP_THREADS,
+            codec_runtime: "ggml".into(),
+            codec_litert: None,
+            codec_litert_cache: None,
         }
     }
 }
@@ -127,6 +174,26 @@ impl Qwen3Tts {
         mut voice: Voice,
         instruction: Option<&str>,
     ) -> Result<Self, EngineError> {
+        // Speculative codebooks (#628): the same distribution in fewer code-predictor passes.
+        let mut talker = talker;
+        talker.set_cp_threads(voice.cp_threads);
+        if voice.speculate > 1 {
+            let offsets = match &voice.draft_offsets {
+                Some(p) => Some(std::rc::Rc::new(talker.load_draft_offsets(p)?)),
+                None => None,
+            };
+            let mut predictor = crate::talker::SpeculativeCodePredictor::new(
+                voice.speculate,
+                Box::new(crate::talker::HeadDrafter {
+                    offsets,
+                    ..Default::default()
+                }),
+            );
+            if let Some(p) = &voice.draft_tree {
+                predictor.tree = Some(std::rc::Rc::new(crate::talker::TreeShape::load(p)?));
+            }
+            talker.set_code_predictor(Box::new(predictor));
+        }
         // A checkpoint that takes no instruction refuses one here, in the words every front end shows.
         capabilities_of(&talker)
             .check_instruction(instruction)
@@ -150,15 +217,23 @@ impl Qwen3Tts {
             profile: crate::profile_for(talker.model_size()),
             info: EngineInfo {
                 family: "qwen3-tts".into(),
-                backend: if voice.device.is_cuda() {
-                    "ggml-cuda"
-                } else {
-                    "ggml-cpu"
+                backend: match (voice.device.is_cuda(), voice.codec_runtime.as_str()) {
+                    (true, _) => "ggml-cuda",
+                    (false, "litert-cpu") => "ggml-cpu+litert-cpu",
+                    (false, "litert-gpu") => "ggml-cpu+litert-gpu",
+                    (false, "litert-gpu-fp16") => "ggml-cpu+litert-gpu-fp16",
+                    (false, _) => "ggml-cpu",
                 }
                 .into(),
                 // Exact parity is measured on CPU only (the golden fixtures). CUDA stays `unmeasured` until fixtures
-                // recorded with the reference on CUDA pass both identity checks.
-                parity: if voice.device.is_cuda() { "unmeasured" } else { "exact" }.into(),
+                // recorded with the reference on CUDA pass both identity checks. LiteRT's decoder is a different
+                // numeric path (fp16 weights; within 0.0024 RMS of ggml's on the fixtures), so it is never exact.
+                parity: if voice.device.is_cuda() || voice.codec_runtime != "ggml" {
+                    "unmeasured"
+                } else {
+                    "exact"
+                }
+                .into(),
             },
             codec: QwenDecoder {
                 decoder: {
@@ -166,6 +241,7 @@ impl Qwen3Tts {
                     d.set_snake(voice.decoder_snake)?;
                     Box::new(d)
                 },
+                decoder: codec_decoder(codec, threads, &voice)?,
             },
             generator: QwenGenerator {
                 talker,
@@ -177,12 +253,67 @@ impl Qwen3Tts {
     }
 }
 
+/// The codec decoder `voice.codec_runtime` names (#583, #758, #759): ggml's, or LiteRT's on the CPU or the GPU (fp32,
+/// or fp16 only for `litert-gpu-fp16`) over `voice.codec_litert` with the codec GGUF's configuration. A runtime this build lacks is an error naming the
+/// option, never a fallback.
+fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    match voice.codec_runtime.as_str() {
+        "ggml" => Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?)),
+        runtime @ ("litert-cpu" | "litert-gpu" | "litert-gpu-fp16") => {
+            if voice.device.is_cuda() {
+                return Err(EngineError(format!(
+                    "load.codec_runtime {runtime}: the talker runs on cuda; LiteRT's decoder is for --device cpu"
+                )));
+            }
+            let Some(tflite) = &voice.codec_litert else {
+                return Err(EngineError(format!(
+                    "load.codec_runtime {runtime} needs load.codec_litert, the codec decoder exported to LiteRT"
+                )));
+            };
+            litert_decoder(runtime, codec, tflite, threads, voice.codec_litert_cache.as_deref())
+        }
+        other => Err(EngineError(format!(
+            "load.codec_runtime {other}: not a codec runtime this engine runs (ggml, litert-cpu, litert-gpu, litert-gpu-fp16)"
+        ))),
+    }
+}
+
+#[cfg(all(feature = "litert", unix))]
+fn litert_decoder(
+    runtime: &str,
+    codec: &Path,
+    tflite: &Path,
+    threads: i32,
+    cache: Option<&Path>,
+) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    let accel = crate::litert::Accel::of_runtime(runtime)
+        .ok_or_else(|| EngineError(format!("load.codec_runtime {runtime}: not a LiteRT runtime")))?;
+    let config = crate::codec::Config::of_file(codec)?;
+    Ok(Box::new(crate::litert::LiteRtDecoder::load(
+        tflite, config, accel, threads, cache,
+    )?))
+}
+
+#[cfg(not(all(feature = "litert", unix)))]
+fn litert_decoder(
+    runtime: &str,
+    _: &Path,
+    _: &Path,
+    _: i32,
+    _: Option<&Path>,
+) -> Result<Box<dyn CodecDecoder>, EngineError> {
+    Err(EngineError(format!(
+        "load.codec_runtime {runtime}: this build of ggtts has no LiteRT (built without the litert feature)"
+    )))
+}
+
 /// What a Qwen3-TTS engine on `talker` supports: everything the family does, except a style instruction on a
 /// checkpoint that takes none, which then says why (its type and hidden size).
 fn capabilities_of(talker: &Talker) -> Capabilities {
     let mut c = Capabilities::of("qwen3-tts")
         .expect("qwen3-tts is an engine")
-        .compiled_devices(cfg!(feature = "cuda"));
+        .compiled_devices(cfg!(feature = "cuda"))
+        .compiled_codec_runtimes(cfg!(all(feature = "litert", unix)));
     if !talker.supports_instruction() {
         c.instruction = false;
         c.no_instruction_why = talker.check_instruction(Some("an instruction")).err().map(|e| e.0);
@@ -446,6 +577,90 @@ impl ChunkGenerator for QwenGenerator {
         events: &mut dyn Events,
         hooks: &mut Hooks,
     ) -> Result<Generated, EngineError> {
+        match self.generate_with(req, events, hooks, None, None)? {
+            CancelOutcome::Completed(g) => Ok(g),
+            _ => unreachable!("generation without a cancel signal cannot stop or be unsupported"),
+        }
+    }
+
+    fn generate_framed(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(&[u16]),
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        // As generate_cancellable: the voice's own trace cannot be stopped part way.
+        if cancel.is_some() && self.trace.is_some() {
+            return Ok(CancelOutcome::Unsupported);
+        }
+        let mut frame = Vec::with_capacity(16);
+        let mut hook = |codes: &[i32]| {
+            frame.clear();
+            // A code the codec cannot take is refused when the generation's codes are read back, below.
+            frame.extend(codes.iter().map(|&c| u16::try_from(c).unwrap_or(u16::MAX)));
+            on_frame(&frame);
+        };
+        self.generate_with(req, events, hooks, Some(&mut hook), cancel)
+    }
+
+    fn supports_cancellation(&self) -> bool {
+        self.trace.is_none()
+    }
+
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &ggtts_core::cancel::CancelSignal,
+    ) -> Result<ggtts_core::cancel::CancelOutcome<Generated>, EngineError> {
+        use ggtts_core::cancel::CancelOutcome;
+        if self.trace.is_some() {
+            return Ok(CancelOutcome::Unsupported);
+        }
+        match self.talker.generate_cancellable(
+            req.text,
+            req.instruction(),
+            &self.voice.speaker,
+            self.language_id,
+            req.seed,
+            self.voice.max_frames,
+            self.voice.sampling,
+            req.steer,
+            signal,
+        )? {
+            CancelOutcome::Stopped => Ok(CancelOutcome::Stopped),
+            CancelOutcome::Unsupported => Ok(CancelOutcome::Unsupported),
+            CancelOutcome::Completed(g) => Ok(CancelOutcome::Completed(generated_of(g)?)),
+        }
+    }
+}
+
+/// The talker's generation as the core's: frame-major `u16` codes, 16 codebooks.
+fn generated_of(g: Generation) -> Result<Generated, EngineError> {
+    let frames = g
+        .codes
+        .iter()
+        .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Generated {
+        codes: Codes { codebooks: 16, frames },
+        stop: g.stop,
+    })
+}
+
+impl QwenGenerator {
+    /// The body of [`generate_hooked`](ChunkGenerator::generate_hooked) and
+    /// [`generate_framed`](ChunkGenerator::generate_framed): the trace's step events, the hooks' steps and layers,
+    /// and, when given, each frame to `on_frame` and `cancel` polled.
+    fn generate_with(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+        on_frame: Option<&mut FrameHook<'_>>,
+        cancel: Option<&CancelSignal>,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
         let tracing = events.level() > 0;
         let wants = wants_of(hooks, self.trace.is_some() || tracing);
         let layers = hooks.layers();
@@ -483,7 +698,7 @@ impl ChunkGenerator for QwenGenerator {
             hooks.borrow_mut().layer(&step);
         };
         let layer_callback = (!layers.is_empty()).then_some(&mut on_layer as &mut _);
-        let g = self.talker.generate_steered_with_layers(
+        let outcome = self.talker.generate_steered_inner(
             req.text,
             req.instruction(),
             &self.voice.speaker,
@@ -495,58 +710,15 @@ impl ChunkGenerator for QwenGenerator {
             &layers,
             layer_callback,
             wants.any().then_some((wants, &mut on_step as &mut _)),
-            None,
+            on_frame,
+            cancel,
         )?;
         own_trace_error(&self.trace)?;
-        let frames = g
-            .codes
-            .iter()
-            .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Generated {
-            codes: Codes { codebooks: 16, frames },
-            stop: g.stop,
+        Ok(match outcome {
+            CancelOutcome::Completed(g) => CancelOutcome::Completed(generated_of(g)?),
+            CancelOutcome::Stopped => CancelOutcome::Stopped,
+            CancelOutcome::Unsupported => CancelOutcome::Unsupported,
         })
-    }
-
-    fn supports_cancellation(&self) -> bool {
-        self.trace.is_none()
-    }
-
-    fn generate_cancellable(
-        &mut self,
-        req: &ChunkRequest<'_>,
-        signal: &ggtts_core::cancel::CancelSignal,
-    ) -> Result<ggtts_core::cancel::CancelOutcome<Generated>, EngineError> {
-        use ggtts_core::cancel::CancelOutcome;
-        if self.trace.is_some() {
-            return Ok(CancelOutcome::Unsupported);
-        }
-        match self.talker.generate_cancellable(
-            req.text,
-            req.instruction(),
-            &self.voice.speaker,
-            self.language_id,
-            req.seed,
-            self.voice.max_frames,
-            self.voice.sampling,
-            req.steer,
-            signal,
-        )? {
-            CancelOutcome::Stopped => Ok(CancelOutcome::Stopped),
-            CancelOutcome::Unsupported => Ok(CancelOutcome::Unsupported),
-            CancelOutcome::Completed(g) => {
-                let frames = g
-                    .codes
-                    .iter()
-                    .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(CancelOutcome::Completed(Generated {
-                    codes: Codes { codebooks: 16, frames },
-                    stop: g.stop,
-                }))
-            }
-        }
     }
 }
 
@@ -567,11 +739,74 @@ impl ChunkDecoder for QwenDecoder {
         let c: Vec<i32> = codes.frames.iter().map(|&x| i32::from(x)).collect();
         self.decoder.decode(&c)
     }
+
+    /// The carried-state frame decoder ([`Context::Carried`], #597) in blocks of
+    /// [`DEFAULT_EVERY`](crate::stream::DEFAULT_EVERY) frames (about a second), for `render.stream_unit` `frame`.
+    fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+        let sample_rate = self.decoder.config().sample_rate as u32;
+        let inner = self.decoder.stream_in(
+            crate::stream::DEFAULT_EVERY,
+            crate::stream::DEFAULT_HOLD,
+            Context::Carried,
+        )?;
+        Ok(Box::new(CarriedFrames {
+            inner,
+            sample_rate,
+            frame: Vec::with_capacity(16),
+        }))
+    }
+}
+
+/// [`QwenDecoder::frame_stream`]'s stream: the codec's frame decoder, taking the core's `u16` codes.
+struct CarriedFrames<'d> {
+    inner: Box<dyn FrameDecoder + 'd>,
+    sample_rate: u32,
+    frame: Vec<i32>,
+}
+
+impl FrameStream for CarriedFrames<'_> {
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn push(&mut self, frame: &[u16]) -> Result<Vec<f32>, EngineError> {
+        self.frame.clear();
+        self.frame.extend(frame.iter().map(|&c| i32::from(c)));
+        Ok(self.inner.push(&self.frame)?.unwrap_or_default())
+    }
+
+    fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+        self.inner.finish()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #782: Android runs the code predictor on one thread when `load.subtalker_threads` is unset; other targets run it
+    /// on the load's threads (none).
+    #[test]
+    fn the_code_predictor_defaults_to_one_thread_on_android_only() {
+        assert_eq!(default_cp_threads(true), Some(1));
+        assert_eq!(default_cp_threads(false), None);
+        assert_eq!(DEFAULT_CP_THREADS, default_cp_threads(cfg!(target_os = "android")));
+        assert_eq!(Voice::default().cp_threads, DEFAULT_CP_THREADS);
+    }
+
+    /// #782: the build for Android carries the one-thread default (runs in the Android test build only).
+    #[cfg(target_os = "android")]
+    #[test]
+    fn an_android_build_defaults_the_code_predictor_to_one_thread() {
+        assert_eq!(DEFAULT_CP_THREADS, Some(1));
+    }
+
+    /// #782: every other build leaves the code predictor on the load's threads.
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_non_android_build_leaves_the_code_predictor_on_the_load_threads() {
+        assert_eq!(DEFAULT_CP_THREADS, None);
+    }
 
     /// #351 AC4: a greedy sub-talker is refused at load too, with the reason.
     #[test]

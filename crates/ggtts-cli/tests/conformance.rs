@@ -93,6 +93,8 @@ const INSTRUMENTS: &[&str] = &[
     "observe.report",
     "observe.run",
 ];
+const PLAYBACK_POLICY: &[&str] = &["output.adaptive_buffer_ms", "output.playback_prebuffer_ms"];
+const NO_PLAYBACK_POLICY: &str = "a playback sink owns buffering; this surface does not play audio";
 const STREAM_LEVEL: &[&str] = &["output.stream_raw", "output.stream_level_seconds"];
 const STREAM: &[&str] = &[
     "output.stream",
@@ -104,6 +106,9 @@ const BOOK: &[&str] = &["book.seed_root", "book.include_skippable"];
 /// The scheduler variant (#609): every front end carries it through the options value to the engine's capabilities,
 /// which refuse a value the engine does not run before anything is drawn.
 const SCHEDULER: &[&str] = &["render.scheduler"];
+/// The stream unit variant (#626): carried to the engine's capabilities as the scheduler is; the fake engine every
+/// probe loads refuses `frame` in their words.
+const STREAM_UNIT: &[&str] = &["render.stream_unit"];
 
 const NOT_A_BOOK: &str = "ggtts-book's own options: ggtts-render renders a text or a story, not a book";
 const ONE_OF: &str = "--text and --story are one or the other";
@@ -173,7 +178,9 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Carried),
             (&["output.out"], Carried),
             (STREAM, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
         ],
     },
@@ -213,7 +220,9 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream", "output.stream_format"], Carried),
             (&["output.stream_raw"], Carried),
             (&["output.stream_level_seconds"], Refused(TEXT_HOLD)),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
         ],
     },
@@ -245,7 +254,9 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Carried),
             (&["output.out"], Carried),
             (STREAM, Refused(BOOK_STREAM)),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Refused(BOOK_STREAM)),
             (BOOK, Carried),
         ],
     },
@@ -281,7 +292,9 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -330,7 +343,9 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -378,7 +393,9 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -436,7 +453,9 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
             (STREAM_LEVEL, Carried),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
     },
@@ -473,7 +492,9 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (INSTRUMENTS, Refused(PARITY_TOOL)),
             (&["output.out"], Refused(PARITY_TOOL)),
             (STREAM, Refused(PARITY_TOOL)),
+            (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Refused(PARITY_TOOL)),
+            (STREAM_UNIT, Refused(PARITY_TOOL)),
             (BOOK, Refused(PARITY_TOOL)),
         ],
     },
@@ -1107,6 +1128,29 @@ fn snake_refusal() -> String {
 
 /// A load document on the fake engine that asks for the fused decoder Snake.
 const SNAKE_LOAD: &str = r#"{"load": {"engine": "fake", "decoder_snake": "fused"}}"#;
+/// The fake engine's refusal of `render.stream_unit` `frame`, as every front end shows it: frame streaming is the
+/// qwen3-tts engine's.
+fn stream_unit_refusal() -> String {
+    ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal("render.stream_unit", Some("frame"))
+        .to_string()
+}
+
+/// A render document that streams by frame.
+const STREAM_UNIT_DOCUMENT: &str = r#"{"render": {"stream_unit": "frame"}}"#;
+
+/// A binding render of [`STREAM_UNIT_DOCUMENT`] on the fake engine: carried when the engine's capabilities refuse it
+/// by its key in exactly their words, refused when the binding refuses the key itself, dropped when the render goes
+/// ahead.
+fn stream_unit_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
+    match r {
+        Err(((_, msg), Some(k))) if k == "render.stream_unit" && msg == stream_unit_refusal() => Seen::Carried,
+        Err(((_, _), Some(k))) if k == "render.stream_unit" => Seen::Refused,
+        Err(e) => panic!("{fe}: render.stream_unit gave {e:?}"),
+        Ok(_) => Seen::Dropped,
+    }
+}
 
 /// A value to give a flag of `d` in a probe.
 fn sample_value(d: &Descriptor) -> Option<&'static str> {
@@ -1136,6 +1180,7 @@ fn sampler_documents() -> Vec<(String, String)> {
         .map(|d| {
             let value = match d.kind {
                 Kind::Choice(c) => format!("{:?}", c[0]),
+                Kind::Path => "\"x\"".to_string(),
                 _ => "1".to_string(),
             };
             (
@@ -1433,6 +1478,9 @@ fn render_probes() -> Vec<Probe> {
         // The planted qwen3-tts-only scheduler reaches the fake engine's capabilities, which refuse it in their words.
         let r = render(&p("scheduler"), mode, &["--scheduler", PLANTED_SCHEDULER]);
         push("render.scheduler", by_engine_refusal(&r, &scheduler_refusal()));
+        // Frame streaming reaches the fake engine's capabilities, which refuse it in their words.
+        let r = render(&p("stream-unit"), mode, &["--stream-unit", "frame"]);
+        push("render.stream_unit", by_engine_refusal(&r, &stream_unit_refusal()));
         let r = render(&p("kitten-head"), mode, &["--kitten-full-head"]);
         push("load.kitten_full_head", by_engine_refusal(&r, "load.kitten_full_head"));
         // The decoder Snake reaches the fake engine's capabilities, which have no such decoder.
@@ -1797,6 +1845,15 @@ fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
             (code, _) => panic!("c-abi: the scheduler gave {code}: {}", last_error()),
         },
     );
+    push(
+        "render.stream_unit",
+        match render(STREAM_UNIT_DOCUMENT) {
+            (GGTTS_ERR_ARG, _) if last_error() == stream_unit_refusal() => Seen::Carried,
+            (GGTTS_ERR_ARG, _) if last_error().starts_with("render.stream_unit: ") => Seen::Refused,
+            (GGTTS_OK, _) => Seen::Dropped,
+            (code, _) => panic!("c-abi: the stream unit gave {code}: {}", last_error()),
+        },
+    );
     // The edge kept at each chunk changes the read's length.
     let (code, n) = render(r#"{"render": {"edge_s": 1.5}}"#);
     assert_eq!(code, GGTTS_OK, "{}", last_error());
@@ -1940,6 +1997,10 @@ fn python_probes() -> Vec<Probe> {
     push(
         "render.scheduler",
         scheduler_seen("python", render(&scheduler_document())),
+    );
+    push(
+        "render.stream_unit",
+        stream_unit_seen("python", render(STREAM_UNIT_DOCUMENT)),
     );
     // The edge kept at each chunk, given in a render document, changes the read's length.
     let edged = render(r#"{"render": {"edge_s": 1.5}}"#).unwrap().0;
@@ -2275,6 +2336,10 @@ fn kotlin_probes() -> Vec<Probe> {
     push(
         "render.scheduler",
         scheduler_seen("kotlin", render(&scheduler_document())),
+    );
+    push(
+        "render.stream_unit",
+        stream_unit_seen("kotlin", render(STREAM_UNIT_DOCUMENT)),
     );
     let edged = render(r#"{"render": {"edge_s": 1.5}}"#).unwrap().0;
     push(
@@ -2807,6 +2872,50 @@ fn an_app_that_renders_without_its_document_fails() {
     );
 }
 
+// ── the Flutter app ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// The options the Flutter app carries on its own screens. The app is not a row of [`FRONT_ENDS`] (it has no cell for
+/// every option yet), so each option it does carry is listed here with the source line that sets it in the document
+/// the app hands to the C ABI unread (`composeLoadDocument`). Its Dart tests drive the screens; this holds the lines.
+const FLUTTER_CELLS: &[(&str, Cell, &str, &str)] = &[
+    // #766: the decoder runtime, offered from the loaded engine's capabilities.codec_runtimes.
+    (
+        "load.codec_runtime",
+        Carried,
+        "apps/flutter/lib/settings_page.dart",
+        "load['codec_runtime'] = _codecRuntime;",
+    ),
+    (
+        "load.codec_litert",
+        Carried,
+        "apps/flutter/lib/settings_page.dart",
+        "load['codec_litert'] = _codecLitert.text.trim();",
+    ),
+];
+
+/// The app offers the runtimes the engine states, never a list of its own: the line that reads them.
+const FLUTTER_CODEC_RUNTIMES: &str = "final listed = caps['codec_runtimes'];";
+
+/// #766 AC5: every option the Flutter app is said to carry is an option of the table, and the app's source still sets
+/// it; the decoder runtimes it offers are read from the engine's capabilities.
+#[test]
+fn the_flutter_app_carries_what_its_cells_say() {
+    let keys: BTreeSet<String> = TABLE.iter().map(Descriptor::key).collect();
+    for (key, cell, file, line) in FLUTTER_CELLS {
+        assert!(keys.contains(*key), "flutter: {key} is not an option of the table");
+        assert_eq!(*cell, Carried, "flutter: {key} is listed only when carried");
+        assert!(
+            read(file).contains(line),
+            "flutter: {key} is Carried but {file} no longer has {line:?}"
+        );
+    }
+    assert!(
+        read("apps/flutter/lib/main.dart").contains(FLUTTER_CODEC_RUNTIMES),
+        "the Flutter app no longer reads capabilities.codec_runtimes for its decoder runtime choice"
+    );
+    report(&format!("flutter: {} options carried", FLUTTER_CELLS.len()));
+}
+
 fn report(line: &str) {
     let _ = writeln!(std::io::stderr(), "conformance: {line}");
 }
@@ -3065,6 +3174,41 @@ fn the_published_table_and_schema_list_only_the_default_scheduler() {
     assert!(ggtts_core::variants::scheduler(PLANTED_SCHEDULER).is_some());
 }
 
+/// #759: the codec runtimes are one list. The table's choice, the committed schema's enum, the Qwen3-TTS capabilities,
+/// the options reference and the CLI's usage line all name the same values, `litert-gpu-fp16` among them, and the
+/// default stays unset (ggml).
+#[test]
+fn every_codec_runtime_is_in_the_table_schema_docs_and_capabilities() {
+    use ggtts_core::options::CODEC_RUNTIMES;
+    assert!(CODEC_RUNTIMES.contains(&"litert-gpu-fp16"));
+    let d = ggtts_core::options::descriptor("load.codec_runtime").unwrap();
+    assert_eq!(d.kind, Kind::Choice(CODEC_RUNTIMES));
+    assert_eq!(d.default, "null", "load.codec_runtime is unset (ggml) by default");
+    let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
+    assert_eq!(
+        committed["properties"]["load"]["properties"]["codec_runtime"]["enum"],
+        serde_json::json!(CODEC_RUNTIMES)
+    );
+    let caps = ggtts_core::capabilities::Capabilities::of("qwen3-tts").unwrap();
+    assert_eq!(caps.codec_runtimes, CODEC_RUNTIMES);
+    let docs = read("docs/options.md");
+    let row = docs
+        .lines()
+        .find(|l| l.starts_with("| `load.codec_runtime` |"))
+        .expect("docs/options.md has a load.codec_runtime row");
+    for runtime in CODEC_RUNTIMES {
+        assert!(
+            row.contains(&format!("`{runtime}`")),
+            "docs/options.md does not name {runtime}"
+        );
+    }
+    let usage = format!("[--codec-runtime {} ", CODEC_RUNTIMES.join("|"));
+    assert!(
+        read("crates/ggtts-cli/src/bin/ggtts-render.rs").contains(&usage),
+        "ggtts-render's usage does not list {usage:?}"
+    );
+}
+
 // ── plants: each check shown red ───────────────────────────────────────────────────────────────────────────────────
 
 /// AC2: an option the front ends do not list fails, naming it.
@@ -3208,7 +3352,7 @@ fn snapshot_diff(snapshot: &str, now: &[Entry]) -> Vec<String> {
             .map(|l| l.split(": ").nth(1).unwrap_or("").split(", ").collect::<Vec<_>>())
             .unwrap_or_default();
         for name in e.names.iter().filter(|n| !before.contains(&n.as_str())) {
-            if !known(TABLE, e.surface, name) {
+            if !known(TABLE, e.surface, name) && !surfaces::operation_parameter(e.surface, &e.item, name) {
                 out.push(format!(
                     "  {name}: no row of the options table spells it, so no front end's cell covers it"
                 ));

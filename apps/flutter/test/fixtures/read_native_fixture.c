@@ -5,7 +5,8 @@
 #include <string.h>
 
 typedef int32_t (*piece_fn)(void *, const float *, size_t, uint32_t);
-static atomic_int mode, stage, cancelled, pushes, paused_pushes, state, buffer_samples;
+static atomic_int mode, stage, cancelled, pushes, paused_pushes, state, buffer_samples, force_output_success;
+void fake_output_success(int value) { atomic_store(&force_output_success, value); }
 static atomic_ulong token_id, session_id, next_token, next_session;
 void fake_mode(int m) { atomic_store(&mode,m); atomic_store(&stage,0); atomic_store(&pushes,0); atomic_store(&paused_pushes,0); }
 int fake_stage(void) { return atomic_load(&stage); }
@@ -68,6 +69,11 @@ int64_t ma_stream_session_uninit(uint64_t id) {
   if(id!=atomic_load(&session_id)) return -1;
   atomic_store(&session_id,0); return 0;
 }
+// This fixture drains audio immediately; it never has queued frames.
+int64_t ma_stream_session_queued_frames(uint64_t id) {
+  int current = atomic_load(&state);
+  return id != 0 && id == atomic_load(&session_id) && (current == 1 || current == 2) ? 0 : -1;
+}
 int64_t ma_stream_session_software_empty(uint64_t id) {
   return id==atomic_load(&session_id)&&atomic_load(&state)==1 ? 1 : -1;
 }
@@ -75,5 +81,5 @@ int64_t ma_stream_session_push(uint64_t id,float *p,int64_t n) {
   (void)p;(void)n;
   if(id!=atomic_load(&session_id)||atomic_load(&state)==3) return -3;
   if(atomic_load(&state)==2) { atomic_fetch_add(&paused_pushes,1); return -2; }
-  atomic_fetch_add(&pushes,1); return atomic_load(&mode)>=2 ? 0 : -1;
+  atomic_fetch_add(&pushes,1); return atomic_load(&mode)>=2 || atomic_load(&force_output_success) ? 0 : -1;
 }

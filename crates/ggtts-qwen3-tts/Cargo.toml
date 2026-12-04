@@ -21,6 +21,9 @@ bindgen = ["ggml", "ggtts-ggml-sys/bindgen"]
 # that each check can fail, and the core's planted render variant (`ggtts_core::variants::planted`), which the tiny
 # model selects as data. A build without it has no way to plant one.
 plant = ["ggml", "ggtts-core/plant"]
+# The codec decoder on Google's LiteRT runtime (#583, `load.codec_runtime = "litert-cpu"`), opened with dlopen at
+# load, so the build links nothing new. Unix only; elsewhere the option is refused as not built.
+litert = ["ggml"]
 # Measurement control: compiles out the per-component timers (`timers`), so a render with them can be compared with
 # one without. Every other build carries them.
 untimed = []
@@ -47,4 +50,20 @@ required-features = ["ggml"]
 
 [[example]]
 name = "generate"
+required-features = ["ggml"]
+
+[[example]]
+name = "cp_dump"
+required-features = ["ggml"]
+
+[[example]]
+name = "cp_profile"
+required-features = ["ggml"]
+
+[[example]]
+name = "draft_tree"
+required-features = ["ggml"]
+
+[[example]]
+name = "cp_verify_bench"
 required-features = ["ggml"]

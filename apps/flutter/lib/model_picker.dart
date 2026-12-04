@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
-/// Select a model file. Android imports its content into app-private storage;
+/// Select a model file. Android retains access to the selected document;
 /// desktop platforms return the selected filesystem path.
 Future<String?> pickModelFile(String kind) async {
   if (!const ['model', 'codec', 'voice'].contains(kind)) {
@@ -11,7 +11,7 @@ Future<String?> pickModelFile(String kind) async {
   }
   if (Platform.isAndroid) {
     return const MethodChannel('ggtts/model_picker')
-        .invokeMethod<String>('pick', {'kind': kind});
+        .invokeMethod<String>('pickDocument', {'kind': kind});
   }
   if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
     final file = await openFile(
@@ -25,4 +25,12 @@ Future<String?> pickModelFile(String kind) async {
     return file?.path;
   }
   throw UnsupportedError('File selection is unavailable on this platform.');
+}
+
+/// Keep documents referenced by saved settings and release newly acquired,
+/// unsaved grants. Previously held grants are never released by the picker.
+Future<void> settleModelDocumentGrants(Set<String> keep) async {
+  if (!Platform.isAndroid) return;
+  await const MethodChannel('ggtts/model_picker')
+      .invokeMethod<void>('settleDocuments', {'keep': keep.toList()});
 }

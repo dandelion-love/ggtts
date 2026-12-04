@@ -48,6 +48,39 @@ class RacingInbox implements SharedTextInbox {
 }
 
 void main() {
+  testWidgets('shared text actions fit a narrow screen with enlarged text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final inbox = FakeSharedTextInbox()..send('A shared passage');
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: ReadPage(
+          sharedTextInbox: inbox,
+          loadSettings: () async => {},
+          prepare: (_) async => {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Use shared text'));
+    await tester.tap(find.text('Use shared text'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('text'))).controller!.text,
+      'A shared passage',
+    );
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('notification during initial empty poll is not lost', (
     tester,
   ) async {
@@ -159,7 +192,7 @@ void main() {
     await tester.tap(find.text('Use shared text'));
     await tester.pumpAndSettle();
     expect(field().controller!.text, second);
-    expect(preparations, 0);
+    expect(preparations, 1);
     await tester.pumpWidget(const SizedBox());
     expect(inbox.closed, isTrue);
   });
@@ -178,7 +211,6 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Prepare model (download if needed)'));
     await tester.pump();
     inbox.send('new text');
     await tester.pump();

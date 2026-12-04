@@ -15,7 +15,7 @@ use ggtts_ggml_sys as g;
 
 use crate::cpu::{Cpu, Device, Meta};
 use crate::gguf::{set_name, Gguf, Weights};
-use crate::stream::{FrameDecoder, IncrementalDecoder};
+use crate::stream::{CarriedDecoder, Context, FrameDecoder, IncrementalDecoder};
 
 type T = *mut g::ggml_tensor;
 type Ctx = *mut g::ggml_context;
@@ -40,6 +40,79 @@ pub struct Config {
     pub rope_theta: f32,
 }
 
+impl Config {
+    /// The codec's configuration from its GGUF's metadata, without reading the weights: what [`Decoder`] loads with,
+    /// and what a decoder on another runtime (the LiteRT decoder) reports beside the same codec file.
+    pub fn of_file(path: &Path) -> Result<Self, EngineError> {
+        Self::read(&Gguf::open(path)?)
+    }
+
+    fn read(gguf: &Gguf) -> Result<Self, EngineError> {
+        Self::from_lookup(|key, default| gguf.u32_or(key, default))
+    }
+
+    /// The configuration with every value the GGUF may override at its default: the 12 Hz codec's.
+    pub fn of_defaults() -> Self {
+        Self::from_lookup(|_, default| default).expect("the defaults have 16 codebooks")
+    }
+
+    fn from_lookup(u32_or: impl Fn(&str, i32) -> i32) -> Result<Self, EngineError> {
+        let gguf = Lookup(u32_or);
+        let config = Config {
+            sample_rate: gguf.u32_or(
+                "qwen3-tts-tokenizer.sample_rate",
+                gguf.u32_or(
+                    "qwen3-tts-tokenizer.output_sample_rate",
+                    gguf.u32_or("qwen3-tts.tokenizer.sample_rate", 24000),
+                ),
+            ),
+            n_codebooks: gguf.u32_or(
+                "qwen3-tts-tokenizer.num_codebooks",
+                gguf.u32_or(
+                    "qwen3-tts-tokenizer.decoder.num_quantizers",
+                    gguf.u32_or("qwen3-tts.tokenizer.num_codebooks", 16),
+                ),
+            ),
+            codebook_size: gguf.u32_or(
+                "qwen3-tts-tokenizer.codebook_size",
+                gguf.u32_or(
+                    "qwen3-tts-tokenizer.decoder.codebook_size",
+                    gguf.u32_or("qwen3-tts.tokenizer.codebook_size", 2048),
+                ),
+            ),
+            codebook_dim: 256,
+            latent_dim: 1024,
+            hidden_dim: 512,
+            n_pre_tfm_layers: 8,
+            n_heads: 16,
+            sliding_window: gguf.u32_or(
+                "qwen3-tts-tokenizer.decoder.sliding_window",
+                gguf.u32_or("qwen3-tts.tokenizer.decoder.sliding_window", 72),
+            ),
+            decoder_dim: 1536,
+            upsample_rates: [8, 5, 4, 3],
+            rms_norm_eps: 1e-5,
+            rope_theta: 10000.0,
+        };
+        if config.n_codebooks != 16 {
+            return Err(err(format!(
+                "codec has {} codebooks; this decoder needs 16",
+                config.n_codebooks
+            )));
+        }
+        Ok(config)
+    }
+}
+
+/// A metadata lookup shaped like [`Gguf::u32_or`], so [`Config::from_lookup`] reads the same keys either way.
+struct Lookup<F>(F);
+
+impl<F: Fn(&str, i32) -> i32> Lookup<F> {
+    fn u32_or(&self, key: &str, default: i32) -> i32 {
+        (self.0)(key, default)
+    }
+}
+
 #[cfg(feature = "plant")]
 pub use planted::Plant;
 #[cfg(not(feature = "plant"))]
@@ -62,6 +135,10 @@ mod planted {
         /// The fused Snake op (#596) with its `sinf` left out, so a check run on the fused form is shown to run it.
         /// Takes effect only once the decoder is set to [`DecoderSnake::Fused`](super::DecoderSnake::Fused).
         FusedSnakeNoSin,
+        /// A codec whose transposed convs overhang more than one block, as one with a kernel above twice its stride
+        /// would (#597): [`streams_with_carried_state`](super::Decoder::streams_with_carried_state) says no, so the
+        /// carried stream's refusal can be shown on the published codec, whose kernels never do.
+        OverhangBeyondOneBlock,
     }
 
     #[cfg(feature = "plant")]
@@ -74,6 +151,7 @@ mod planted {
                 "snake-no-epsilon" => Self::SnakeNoEpsilon,
                 "window-off-by-one" => Self::WindowOffByOne,
                 "fused-snake-no-sin" => Self::FusedSnakeNoSin,
+                "overhang-beyond-one-block" => Self::OverhangBeyondOneBlock,
                 _ => return None,
             })
         }
@@ -181,8 +259,18 @@ pub trait CodecDecoder {
     fn decode(&mut self, codes: &[i32]) -> Result<Pcm, EngineError>;
 
     /// A frame decoder over this decoder, for one utterance: frames go in as they arrive, and samples come out every
-    /// `every` frames up to `hold` frames behind the newest ([`crate::stream`]).
+    /// `every` frames up to `hold` frames behind the newest ([`crate::stream`]). The default context, the exact prefix.
     fn stream(&mut self, every: usize, hold: usize) -> Box<dyn FrameDecoder + '_>;
+
+    /// [`stream`](Self::stream) in `context`: the prefix decoder for [`Context::Prefix`], and for
+    /// [`Context::Carried`] one that carries each layer's state from block to block, which a decoder that cannot
+    /// carry it refuses, before any frame is decoded.
+    fn stream_in(
+        &mut self,
+        every: usize,
+        hold: usize,
+        context: Context,
+    ) -> Result<Box<dyn FrameDecoder + '_>, EngineError>;
 }
 
 impl CodecDecoder for Decoder {
@@ -196,6 +284,54 @@ impl CodecDecoder for Decoder {
 
     fn stream(&mut self, every: usize, hold: usize) -> Box<dyn FrameDecoder + '_> {
         Box::new(IncrementalDecoder::new(self, every, hold))
+    }
+
+    fn stream_in(
+        &mut self,
+        every: usize,
+        hold: usize,
+        context: Context,
+    ) -> Result<Box<dyn FrameDecoder + '_>, EngineError> {
+        if !context.carries_state() {
+            return Ok(Box::new(IncrementalDecoder::with_context(self, every, hold, context)));
+        }
+        if !self.streams_with_carried_state() {
+            return Err(err(
+                "this codec cannot stream with carried state: a transposed conv's kernel is more than twice its \
+                 stride, so its overhang spans more than one block; stream it with the prefix context",
+            ));
+        }
+        Ok(Box::new(CarriedDecoder::in_context(self, every, context)))
+    }
+}
+
+/// One stream's carried decoder state, between [`Decoder::decode_block`] calls: every seam's last output in build
+/// order, and the position of the next frame. A new stream starts from the default, which is the batch decode's
+/// zero padding at frame 0.
+#[derive(Debug, Clone, Default)]
+pub struct Carry {
+    pads: Vec<Vec<f32>>,
+    overlaps: Vec<Vec<f32>>,
+    keys: Vec<(Vec<f32>, Vec<f32>)>,
+    kv_len: usize,
+    next: i32,
+}
+
+impl Carry {
+    /// Frames decoded so far.
+    pub fn frames(&self) -> usize {
+        self.next as usize
+    }
+
+    /// Forget every carried tensor but keep the position: what decoding each block alone would see. Only for the
+    /// planted defect that shows the identity check sees a seam.
+    #[cfg(feature = "plant")]
+    pub fn forget(&mut self) {
+        let next = self.next;
+        *self = Self {
+            next,
+            ..Self::default()
+        };
     }
 }
 
@@ -298,48 +434,7 @@ impl Decoder {
 
     fn load_with(path: &Path, threads: i32, device: Device, plant: Plant) -> Result<Self, EngineError> {
         let gguf = Gguf::open(path)?;
-        let config = Config {
-            sample_rate: gguf.u32_or(
-                "qwen3-tts-tokenizer.sample_rate",
-                gguf.u32_or(
-                    "qwen3-tts-tokenizer.output_sample_rate",
-                    gguf.u32_or("qwen3-tts.tokenizer.sample_rate", 24000),
-                ),
-            ),
-            n_codebooks: gguf.u32_or(
-                "qwen3-tts-tokenizer.num_codebooks",
-                gguf.u32_or(
-                    "qwen3-tts-tokenizer.decoder.num_quantizers",
-                    gguf.u32_or("qwen3-tts.tokenizer.num_codebooks", 16),
-                ),
-            ),
-            codebook_size: gguf.u32_or(
-                "qwen3-tts-tokenizer.codebook_size",
-                gguf.u32_or(
-                    "qwen3-tts-tokenizer.decoder.codebook_size",
-                    gguf.u32_or("qwen3-tts.tokenizer.codebook_size", 2048),
-                ),
-            ),
-            codebook_dim: 256,
-            latent_dim: 1024,
-            hidden_dim: 512,
-            n_pre_tfm_layers: 8,
-            n_heads: 16,
-            sliding_window: gguf.u32_or(
-                "qwen3-tts-tokenizer.decoder.sliding_window",
-                gguf.u32_or("qwen3-tts.tokenizer.decoder.sliding_window", 72),
-            ),
-            decoder_dim: 1536,
-            upsample_rates: [8, 5, 4, 3],
-            rms_norm_eps: 1e-5,
-            rope_theta: 10000.0,
-        };
-        if config.n_codebooks != 16 {
-            return Err(err(format!(
-                "codec has {} codebooks; this decoder needs 16",
-                config.n_codebooks
-            )));
-        }
+        let config = Config::read(&gguf)?;
 
         // The tensor context: every tok_dec.* tensor, plus room for the derived snake and permuted tensors.
         let names: Vec<String> = (0..gguf.n_tensors())
@@ -724,8 +819,145 @@ impl Decoder {
         }
     }
 
+    /// The pre-transformer's attention window in frames as the mask applies it (the whole utterance for no window), and
+    /// for `n` frames when there is none.
+    fn window(&self, n: i32) -> i32 {
+        let mut window = if self.config.sliding_window > 0 {
+            self.config.sliding_window
+        } else {
+            n
+        };
+        if self.plant == Plant::WindowOffByOne {
+            window -= 1;
+        }
+        window
+    }
+
+    /// Whether every transposed conv overlaps at most the next input's span (kernel at most twice the stride), which
+    /// [`decode_block`](Self::decode_block)'s one-block overhang assumes.
+    pub fn streams_with_carried_state(&self) -> bool {
+        self.plant != Plant::OverhangBeyondOneBlock
+            && self
+                .blocks
+                .iter()
+                .zip(self.config.upsample_rates)
+                .all(|(b, rate)| unsafe { (*b.conv_t_w).ne[0] as i32 } <= 2 * rate)
+    }
+
+    /// Decodes the next block of one stream's frames (`codes`, frame-major) with the state `carry` holds from the
+    /// blocks before it, and leaves in `carry` what the next block needs: the causal convs' last input rows, the
+    /// transposed convs' overhangs, the attention layers' last `window - 1` keys and values, and the next frame's
+    /// position. Nothing is decoded again from frame 0. The samples are this block's frames', and they are final: the
+    /// decoder is causal, so no later frame changes them.
+    pub fn decode_block(&mut self, codes: &[i32], carry: &mut Carry) -> Result<Pcm, EngineError> {
+        let nc = self.config.n_codebooks as usize;
+        if codes.is_empty() || codes.len() % nc != 0 {
+            return Err(err("codes must be a non-empty whole number of 16-code frames"));
+        }
+        if !self.streams_with_carried_state() {
+            return Err(err(
+                "a transposed conv's kernel is more than twice its stride: its overhang spans more than one block",
+            ));
+        }
+        let n = (codes.len() / nc) as i32;
+        let limit = self.config.codebook_size;
+        if let Some(bad) = codes.iter().find(|&&c| c < 0 || c >= limit) {
+            return Err(err(format!("codec token {bad} is outside 0..{limit}")));
+        }
+        let window = self.window(i32::MAX);
+        let keep = (self.config.sliding_window > 0).then_some((window - 1).max(0) as usize);
+        let ctx = self.meta.context();
+        let mut seams = Seams::stream(carry.kv_len, keep);
+        // SAFETY: as `decode`: a fresh no-alloc context, live tensors, inputs set after allocation and all in the graph.
+        unsafe {
+            let (gf, inputs, positions, mask, audio) = self.build_with(ctx, n, &mut seams);
+            let sched = self.cpu.sched;
+            if !g::ggml_backend_sched_alloc_graph(sched, gf) {
+                g::ggml_free(ctx);
+                return Err(err("failed to allocate the decoder graph"));
+            }
+            for (cb, &t) in inputs.iter().enumerate() {
+                let col: Vec<i32> = (0..n as usize).map(|f| codes[f * nc + cb]).collect();
+                g::ggml_backend_tensor_set(t, col.as_ptr().cast(), 0, col.len() * 4);
+            }
+            let first = carry.next;
+            let pos: Vec<i32> = (first..first + n).collect();
+            g::ggml_backend_tensor_set(positions, pos.as_ptr().cast(), 0, pos.len() * 4);
+            // Key `k` of the carried window and this block is at position `first - kv_len + k`.
+            let kv_len = carry.kv_len as i32;
+            let n_kv = (kv_len + n) as usize;
+            let mut m = vec![f32::NEG_INFINITY; n_kv * n as usize];
+            for q in 0..n {
+                let at = first + q;
+                for k in 0..n_kv as i32 {
+                    let key = first - kv_len + k;
+                    if key <= at && key > at - window {
+                        m[q as usize * n_kv + k as usize] = 0.0;
+                    }
+                }
+            }
+            g::ggml_backend_tensor_set(mask, m.as_ptr().cast(), 0, m.len() * 4);
+            let set = |seam: &Seam, held: Option<&Vec<f32>>| {
+                let len = g::ggml_nelements(seam.input) as usize;
+                let zeros;
+                let values = match held {
+                    Some(v) if v.len() == len => v,
+                    _ => {
+                        zeros = vec![0f32; len];
+                        &zeros
+                    }
+                };
+                g::ggml_backend_tensor_set(seam.input, values.as_ptr().cast(), 0, len * 4);
+            };
+            for (i, seam) in seams.pads.iter().enumerate() {
+                set(seam, carry.pads.get(i));
+            }
+            for (i, seam) in seams.overlaps.iter().enumerate() {
+                set(seam, carry.overlaps.get(i));
+            }
+            if kv_len > 0 {
+                for (i, (k, v)) in seams.keys.iter().enumerate() {
+                    let (hk, hv) = &carry.keys[i];
+                    set(k, Some(hk));
+                    set(v, Some(hv));
+                }
+            }
+            self.cpu.cap_threads();
+            if g::ggml_backend_sched_graph_compute(sched, gf) != g::GGML_STATUS_SUCCESS {
+                g::ggml_backend_sched_reset(sched);
+                g::ggml_free(ctx);
+                return Err(err("decoder graph compute failed"));
+            }
+            let ns = (*audio).ne[0] as usize;
+            let mut samples = vec![0f32; ns];
+            g::ggml_backend_tensor_get(audio, samples.as_mut_ptr().cast(), 0, ns * 4);
+            carry.pads = seams.pads.iter().map(|s| get_f32(s.output)).collect();
+            carry.overlaps = seams.overlaps.iter().map(|s| get_f32(s.output)).collect();
+            carry.keys = seams
+                .keys
+                .iter()
+                .map(|(k, v)| (get_f32(k.output), get_f32(v.output)))
+                .collect();
+            carry.kv_len = seams.keys.first().map_or(0, |(k, _)| (*k.output).ne[2] as usize);
+            carry.next += n;
+            g::ggml_backend_sched_reset(sched);
+            g::ggml_free(ctx);
+            Ok(Pcm {
+                samples,
+                sample_rate: self.config.sample_rate as u32,
+            })
+        }
+    }
+
     /// `build_graph_impl` (`decoder_graph.cpp:82-283`).
     unsafe fn build(&self, ctx: Ctx, n: i32) -> (*mut g::ggml_cgraph, [T; 16], T, T, T) {
+        self.build_with(ctx, n, &mut Seams::batch())
+    }
+
+    /// [`build`](Self::build), with every causal seam going through `s`: in batch mode the graph is `build`'s, op for
+    /// op; in stream mode each left pad, transposed-conv overlap and key/value window is carried in from the previous
+    /// block and out to the next ([`Seams`]).
+    unsafe fn build_with(&self, ctx: Ctx, n: i32, s: &mut Seams) -> (*mut g::ggml_cgraph, [T; 16], T, T, T) {
         let c = &self.config;
         let n64 = n as i64;
         let gf = g::ggml_new_graph_custom(ctx, MAX_NODES, false);
@@ -777,7 +1009,7 @@ impl Decoder {
         let latent = g::ggml_cont(ctx, g::ggml_transpose(ctx, latent));
         let latent = g::ggml_reshape_3d(ctx, latent, n64, c.hidden_dim as i64, 1);
         let latent = g::ggml_cont(ctx, latent);
-        let padded = g::ggml_pad_ext(ctx, latent, 2, 0, 0, 0, 0, 0, 0, 0);
+        let padded = s.pad(ctx, latent, 2);
         let mut cur = g::ggml_conv_1d(ctx, f16w(ctx, self.pre_conv_w), padded, 1, 0, 1);
         if !self.pre_conv_b.is_null() {
             cur = g::ggml_add(
@@ -795,11 +1027,13 @@ impl Decoder {
         let positions = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, n64);
         set_name(positions, "positions");
         g::ggml_set_input(positions);
-        let mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, n64, n64);
+        // Keys: this graph's frames, after the carried window in stream mode.
+        let n_kv = n64 + s.kv_len as i64;
+        let mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, n_kv, n64);
         set_name(mask, "mask");
         g::ggml_set_input(mask);
         for layer in &self.layers {
-            cur = self.pre_tfm_layer(ctx, cur, layer, n64, positions, mask);
+            cur = self.pre_tfm_layer(ctx, cur, layer, n64, positions, mask, s);
         }
         if !self.pre_tfm_norm_w.is_null() {
             cur = rms(ctx, cur, self.pre_tfm_norm_w, c.rms_norm_eps);
@@ -812,9 +1046,9 @@ impl Decoder {
         cur = g::ggml_cont(ctx, cur);
         cur = g::ggml_reshape_3d(ctx, cur, n64, c.latent_dim as i64, 1);
         for u in &self.upsample {
-            cur = upsample_block(ctx, cur, u);
+            cur = upsample_block(ctx, cur, u, s);
         }
-        cur = g::ggml_pad_ext(ctx, cur, 6, 0, 0, 0, 0, 0, 0, 0);
+        cur = s.pad(ctx, cur, 6);
         cur = g::ggml_conv_1d(ctx, f16w(ctx, self.dec0_conv_w), cur, 1, 0, 1);
         if !self.dec0_conv_b.is_null() {
             cur = g::ggml_add(
@@ -824,12 +1058,12 @@ impl Decoder {
             );
         }
         for (i, b) in self.blocks.iter().enumerate() {
-            cur = decoder_block(ctx, cur, b, c.upsample_rates[i]);
+            cur = decoder_block(ctx, cur, b, c.upsample_rates[i], s);
         }
         if !self.dec5.alpha_exp.is_null() {
             cur = snake(ctx, cur, &self.dec5);
         }
-        cur = g::ggml_pad_ext(ctx, cur, 6, 0, 0, 0, 0, 0, 0, 0);
+        cur = s.pad(ctx, cur, 6);
         cur = g::ggml_conv_1d(ctx, f16w(ctx, self.dec6_conv_w), cur, 1, 0, 1);
         if !self.dec6_conv_b.is_null() {
             cur = g::ggml_add(ctx, cur, g::ggml_reshape_3d(ctx, self.dec6_conv_b, 1, 1, 1));
@@ -839,11 +1073,17 @@ impl Decoder {
         set_name(cur, "audio");
         g::ggml_set_output(cur);
         g::ggml_build_forward_expand(gf, cur);
+        // The carried-out state is not on the path to the audio, so it is added to the graph on its own.
+        for out in s.outputs() {
+            g::ggml_build_forward_expand(gf, out);
+        }
         (gf, inputs, positions, mask, cur)
     }
 
-    /// `apply_pre_tfm_layer` (`decoder_layers.cpp:128-203`).
-    unsafe fn pre_tfm_layer(&self, ctx: Ctx, x: T, l: &Layer, n: i64, positions: T, mask: T) -> T {
+    /// `apply_pre_tfm_layer` (`decoder_layers.cpp:128-203`). In stream mode the keys and values are the carried
+    /// window's, after RoPE, followed by this block's ([`Seams::keys`]); the queries are this block's only.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn pre_tfm_layer(&self, ctx: Ctx, x: T, l: &Layer, n: i64, positions: T, mask: T, s: &mut Seams) -> T {
         let c = &self.config;
         let heads = c.n_heads as i64;
         let hd = (c.latent_dim / c.n_heads) as i64;
@@ -887,6 +1127,7 @@ impl Decoder {
             0.0,
             0.0,
         );
+        let (k, v) = s.keys(ctx, k, v);
         let q = g::ggml_permute(ctx, q, 0, 2, 1, 3);
         let k = g::ggml_permute(ctx, k, 0, 2, 1, 3);
         let v = g::ggml_permute(ctx, v, 0, 2, 1, 3);
@@ -1024,13 +1265,18 @@ unsafe extern "C" fn snake_fused(
     }
 }
 
-/// `qwen_causal_trans_conv1d` (`decoder_layers.cpp:17-40`).
-unsafe fn trans_conv(ctx: Ctx, w_perm: T, b: T, x: T, stride: i32, kernel: i32, out_channels: i32) -> T {
+/// `qwen_causal_trans_conv1d` (`decoder_layers.cpp:17-40`). In stream mode the overhang it trims is this block's
+/// partial sum for the next block's first samples, carried out, and the previous block's is added to this block's
+/// first samples ([`Seams::overlap`]).
+#[allow(clippy::too_many_arguments)]
+unsafe fn trans_conv(ctx: Ctx, w_perm: T, b: T, x: T, stride: i32, kernel: i32, out_channels: i32, s: &mut Seams) -> T {
     let trim = kernel - stride;
     let xt = g::ggml_cont(ctx, g::ggml_transpose(ctx, x));
     let col = g::ggml_mul_mat(ctx, w_perm, xt);
     let mut y = g::ggml_col2im_1d(ctx, col, stride, out_channels, 0);
-    if trim > 0 {
+    if s.stream && trim > 0 {
+        y = s.overlap(ctx, y, trim as i64);
+    } else if trim > 0 {
         let keep = (*y).ne[0] - trim as i64;
         y = g::ggml_view_2d(ctx, y, keep, (*y).ne[1], (*y).nb[1], 0);
     }
@@ -1041,16 +1287,16 @@ unsafe fn trans_conv(ctx: Ctx, w_perm: T, b: T, x: T, stride: i32, kernel: i32, 
 }
 
 /// `apply_upsample_block` (`decoder_layers.cpp:291-355`), with the permuted transposed-conv weight.
-unsafe fn upsample_block(ctx: Ctx, x: T, u: &Upsample) -> T {
+unsafe fn upsample_block(ctx: Ctx, x: T, u: &Upsample, s: &mut Seams) -> T {
     let seq = (*x).ne[0];
     let ch = (*x).ne[1];
     let x2 = g::ggml_reshape_2d(ctx, x, seq, ch);
-    let x2 = trans_conv(ctx, u.conv_w_perm, u.conv_b, x2, 2, 2, ch as i32);
+    let x2 = trans_conv(ctx, u.conv_w_perm, u.conv_b, x2, 2, 2, ch as i32, s);
     let new_seq = (*x2).ne[0];
     let mut x = g::ggml_reshape_3d(ctx, x2, new_seq, ch, 1);
     let residual = x;
     if !u.dwconv_w.is_null() {
-        x = g::ggml_pad_ext(ctx, x, 6, 0, 0, 0, 0, 0, 0, 0);
+        x = s.pad(ctx, x, 6);
         x = g::ggml_conv_1d_dw(ctx, f16w(ctx, u.dwconv_w), x, 1, 0, 1);
         if !u.dwconv_b.is_null() {
             x = g::ggml_add(ctx, x, g::ggml_reshape_3d(ctx, u.dwconv_b, 1, ch, 1));
@@ -1081,14 +1327,14 @@ unsafe fn upsample_block(ctx: Ctx, x: T, u: &Upsample) -> T {
 }
 
 /// `apply_residual_block` (`decoder_layers.cpp:393-423`).
-unsafe fn residual_block(ctx: Ctx, x: T, r: &Residual) -> T {
+unsafe fn residual_block(ctx: Ctx, x: T, r: &Residual, s: &mut Seams) -> T {
     let residual = x;
     let mut x = x;
     if !r.act1.alpha_exp.is_null() {
         x = snake(ctx, x, &r.act1);
     }
     let oc = (*r.conv1_w).ne[2];
-    x = g::ggml_pad_ext(ctx, x, 6 * r.dilation, 0, 0, 0, 0, 0, 0, 0);
+    x = s.pad(ctx, x, 6 * r.dilation);
     x = g::ggml_conv_1d(ctx, f16w(ctx, r.conv1_w), x, 1, 0, r.dilation);
     if !r.conv1_b.is_null() {
         x = g::ggml_add(ctx, x, g::ggml_reshape_3d(ctx, r.conv1_b, 1, oc, 1));
@@ -1105,7 +1351,7 @@ unsafe fn residual_block(ctx: Ctx, x: T, r: &Residual) -> T {
 }
 
 /// `apply_decoder_block` (`decoder_layers.cpp:425-474`), with the permuted transposed-conv weight.
-unsafe fn decoder_block(ctx: Ctx, x: T, b: &Block, rate: i32) -> T {
+unsafe fn decoder_block(ctx: Ctx, x: T, b: &Block, rate: i32, s: &mut Seams) -> T {
     let mut x = x;
     if !b.snake.alpha_exp.is_null() {
         x = snake(ctx, x, &b.snake);
@@ -1115,13 +1361,201 @@ unsafe fn decoder_block(ctx: Ctx, x: T, b: &Block, rate: i32) -> T {
     let oc = (*b.conv_t_w).ne[1];
     let kernel = (*b.conv_t_w).ne[0] as i32;
     let x2 = g::ggml_reshape_2d(ctx, x, seq, ic);
-    let x2 = trans_conv(ctx, b.conv_t_w_perm, b.conv_t_b, x2, rate, kernel, oc as i32);
+    let x2 = trans_conv(ctx, b.conv_t_w_perm, b.conv_t_b, x2, rate, kernel, oc as i32, s);
     let new_seq = (*x2).ne[0];
     x = g::ggml_reshape_3d(ctx, x2, new_seq, oc, 1);
     for r in &b.res {
-        x = residual_block(ctx, x, r);
+        x = residual_block(ctx, x, r, s);
     }
     x
+}
+
+/// One block's carried state at one seam: the tensor it comes in on and the one the next block's goes out on.
+struct Seam {
+    input: T,
+    output: T,
+}
+
+/// Where a decoder graph's causal seams go ([`Decoder::build_with`]).
+///
+/// In batch mode (`stream` false) every method builds what the batch graph has always built, so the batch decode is
+/// unchanged op for op. In stream mode the graph decodes one block of new frames, and each place the decoder looks
+/// back is fed from the previous block instead of from padding or the whole prefix:
+/// * a causal conv's left pad ([`pad`](Self::pad)) is the previous block's last input rows;
+/// * a transposed conv's trimmed overhang ([`overlap`](Self::overlap)) is the previous block's partial sum for this
+///   block's first samples;
+/// * an attention layer's keys and values ([`keys`](Self::keys)) are the last `window - 1` frames' (after RoPE).
+///
+/// The seams are taken in build order, which is the same for every block, so the `i`-th seam of one block feeds the
+/// `i`-th of the next.
+struct Seams {
+    stream: bool,
+    /// Frames of carried keys and values per layer in this graph.
+    kv_len: usize,
+    /// Frames of keys and values carried out: the window less the newest frame (every frame for no window).
+    kv_keep: Option<usize>,
+    pads: Vec<Seam>,
+    overlaps: Vec<Seam>,
+    keys: Vec<(Seam, Seam)>,
+}
+
+impl Seams {
+    fn batch() -> Self {
+        Self {
+            stream: false,
+            kv_len: 0,
+            kv_keep: None,
+            pads: Vec::new(),
+            overlaps: Vec::new(),
+            keys: Vec::new(),
+        }
+    }
+
+    fn stream(kv_len: usize, kv_keep: Option<usize>) -> Self {
+        Self {
+            stream: true,
+            kv_len,
+            kv_keep,
+            ..Self::batch()
+        }
+    }
+
+    /// Every carried-out tensor, in build order (none in batch mode).
+    fn outputs(&self) -> Vec<T> {
+        let mut out: Vec<T> = self.pads.iter().map(|s| s.output).collect();
+        out.extend(self.overlaps.iter().map(|s| s.output));
+        out.extend(self.keys.iter().flat_map(|(k, v)| [k.output, v.output]));
+        out
+    }
+
+    /// An input tensor of `ne` (F32), for carried state.
+    unsafe fn carried(ctx: Ctx, ne: [i64; 3]) -> T {
+        let t = g::ggml_new_tensor_3d(ctx, g::GGML_TYPE_F32, ne[0], ne[1], ne[2]);
+        g::ggml_set_input(t);
+        t
+    }
+
+    /// `t[from .. from + len)` along dim 0, contiguous, as a graph output.
+    unsafe fn tail(ctx: Ctx, t: T, from: i64, len: i64) -> T {
+        let v = g::ggml_view_3d(
+            ctx,
+            t,
+            len,
+            (*t).ne[1],
+            (*t).ne[2],
+            (*t).nb[1],
+            (*t).nb[2],
+            from as usize * (*t).nb[0],
+        );
+        let v = g::ggml_cont(ctx, v);
+        g::ggml_set_output(v);
+        v
+    }
+
+    /// `x` (`[time, channels, 1]`) with `p` frames of left context: zeros in batch mode (the causal pad), the
+    /// previous block's last `p` input rows in stream mode.
+    unsafe fn pad(&mut self, ctx: Ctx, x: T, p: i32) -> T {
+        if !self.stream {
+            return g::ggml_pad_ext(ctx, x, p, 0, 0, 0, 0, 0, 0, 0);
+        }
+        let p = p as i64;
+        let input = Self::carried(ctx, [p, (*x).ne[1], (*x).ne[2]]);
+        let cat = g::ggml_concat(ctx, input, x, 0);
+        let output = Self::tail(ctx, cat, (*cat).ne[0] - p, p);
+        self.pads.push(Seam { input, output });
+        cat
+    }
+
+    /// A transposed conv's untrimmed output `y` (`[time, channels]`) in stream mode: its first `trim` samples plus the
+    /// previous block's overhang, then the rest up to the overhang, which is carried out. Each overlapped sample is a
+    /// sum of two contributions, the previous block's and this one's, as in the batch decode's `col2im`.
+    unsafe fn overlap(&mut self, ctx: Ctx, y: T, trim: i64) -> T {
+        let len = (*y).ne[0];
+        let ch = (*y).ne[1];
+        let y3 = g::ggml_reshape_3d(ctx, y, len, ch, 1);
+        let input = Self::carried(ctx, [trim, ch, 1]);
+        let head = g::ggml_add(ctx, Self::tail_view(ctx, y3, 0, trim), input);
+        let output = Self::tail(ctx, y3, len - trim, trim);
+        self.overlaps.push(Seam { input, output });
+        // A block of one frame through a kernel twice its stride has nothing between the two overlaps.
+        let joined = if len > 2 * trim {
+            g::ggml_concat(ctx, head, Self::tail_view(ctx, y3, trim, len - 2 * trim), 0)
+        } else {
+            head
+        };
+        g::ggml_reshape_2d(ctx, joined, len - trim, ch)
+    }
+
+    /// `t[from .. from + len)` along dim 0, contiguous, not an output.
+    unsafe fn tail_view(ctx: Ctx, t: T, from: i64, len: i64) -> T {
+        let v = g::ggml_view_3d(
+            ctx,
+            t,
+            len,
+            (*t).ne[1],
+            (*t).ne[2],
+            (*t).nb[1],
+            (*t).nb[2],
+            from as usize * (*t).nb[0],
+        );
+        g::ggml_cont(ctx, v)
+    }
+
+    /// An attention layer's keys and values (`[head_dim, heads, frames]`, keys after RoPE): this block's alone in
+    /// batch mode, the carried window's followed by this block's in stream mode, whose last `kv_keep` frames are
+    /// carried out.
+    unsafe fn keys(&mut self, ctx: Ctx, k: T, v: T) -> (T, T) {
+        if !self.stream {
+            return (k, v);
+        }
+        // The first block has no carried window: no input, nothing to join.
+        let kv_len = self.kv_len as i64;
+        let carried = |t: T| {
+            if kv_len == 0 {
+                ptr::null_mut()
+            } else {
+                Self::carried(ctx, [(*t).ne[0], (*t).ne[1], kv_len])
+            }
+        };
+        let (k_in, v_in) = (carried(k), carried(v));
+        let join = |t: T, carried: T| {
+            if carried.is_null() {
+                t
+            } else {
+                g::ggml_concat(ctx, carried, t, 2)
+            }
+        };
+        let (k_all, v_all) = (join(k, k_in), join(v, v_in));
+        let total = (*k_all).ne[2];
+        let keep = self.kv_keep.map_or(total, |w| (w as i64).min(total));
+        let out = |t: T| {
+            let view = g::ggml_view_3d(
+                ctx,
+                t,
+                (*t).ne[0],
+                (*t).ne[1],
+                keep,
+                (*t).nb[1],
+                (*t).nb[2],
+                (total - keep) as usize * (*t).nb[2],
+            );
+            let c = g::ggml_cont(ctx, view);
+            g::ggml_set_output(c);
+            c
+        };
+        let (k_out, v_out) = (out(k_all), out(v_all));
+        self.keys.push((
+            Seam {
+                input: k_in,
+                output: k_out,
+            },
+            Seam {
+                input: v_in,
+                output: v_out,
+            },
+        ));
+        (k_all, v_all)
+    }
 }
 
 #[cfg(test)]

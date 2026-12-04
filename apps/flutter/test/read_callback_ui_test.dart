@@ -48,10 +48,10 @@ void main() {
             ),
           ),
         );
-        await tap('Prepare model (download if needed)');
         await waitFor(find.text('Model ready.'));
         await tap('Speak');
         await waitFor(find.text('Read failed.'));
+        await tap('Technical details');
         expect(
           find.textContaining('Audio sample rate changed during the read.'),
           findsOneWidget,
@@ -63,12 +63,44 @@ void main() {
           reason: 'first callback reached audio',
         );
         expect(root.listSync(), isEmpty);
+        // The failure message can appear before the recovery scan and control
+        // cleanup finish. Retry only once the button can accept the tap.
+        final speak = find.widgetWithText(FilledButton, 'Speak');
+        await waitFor(speak);
+        for (
+          var i = 0;
+          i < 500 && tester.widget<FilledButton>(speak).onPressed == null;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(tester.widget<FilledButton>(speak).onPressed, isNotNull);
         mode(2);
         await tap('Speak');
-        await waitFor(
-          find.text('Audio submitted. Save the read or discard it.'),
-        );
-        await waitFor(find.text('Discard read'));
+        await waitFor(find.text('Ready to save'));
+        // The real fixture callback hands off 2048 PCM frames; the same read's
+        // UI receives its sampled spectrum, including silent-but-valid PCM.
+        await tap('Details');
+        await waitFor(find.byKey(const Key('spectrum_1')));
+        expect(find.textContaining('Frequency samples:'), findsOneWidget);
+        final discard = find.widgetWithText(TextButton, 'Discard read');
+        await waitFor(discard);
+        // Completion is displayed before the control isolate has closed. Wait
+        // until cleanup makes the action usable, not merely visible.
+        for (
+          var i = 0;
+          i < 500 && tester.widget<TextButton>(discard).onPressed == null;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(tester.widget<TextButton>(discard).onPressed, isNotNull);
         await tap('Discard read');
         await waitFor(find.text('Read discarded.'));
       } finally {

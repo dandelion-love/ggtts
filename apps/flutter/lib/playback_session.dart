@@ -4,11 +4,15 @@ import 'dart:typed_data';
 import 'package:jni/jni.dart';
 import 'package:mp_audio_stream/ggtts_audio_session.dart';
 
-/// The Android AudioTrack/JNI prototype is opt-in until its route ordering and
-/// actual Android execution are verified. Software handoff is not presentation.
+/// Android uses controlled AudioTrack playback to observe the presentation
+/// head. A build can opt out if the platform output is unavailable.
 const bool experimentalAndroidPlayback = bool.fromEnvironment(
   'GGTTS_EXPERIMENTAL_ANDROID_AUDIO',
-  defaultValue: false,
+  defaultValue: true,
+);
+const bool experimentalRouteRecovery = bool.fromEnvironment(
+  'GGTTS_EXPERIMENTAL_ROUTE_RECOVERY',
+  defaultValue: true,
 );
 
 bool useAndroidPlaybackBridge({
@@ -33,11 +37,74 @@ int playbackBufferMs(int sampleRate) {
   return bounded < targetPlaybackBufferMs ? bounded : targetPlaybackBufferMs;
 }
 
-/// Synchronous per-read output. All platforms default to miniaudio.
-class PlaybackSession {
+/// Largest mono write guaranteed to fit the configured native software ring.
+/// Uses the exact integer sizing passed to AudioSession.init.
+int adaptiveOutputChunkFrames(int sampleRate) {
+  final frames = playbackBufferMs(sampleRate) * sampleRate ~/ 1000;
+  if (frames <= 0)
+    throw UnsupportedError('Audio output ring capacity is unavailable.');
+  return frames < 2048 ? frames : 2048;
+}
+
+/// Per-read output operations used by the renderer.
+abstract interface class ReadPlayback {
+  bool get usesPresentationTracking;
+  int init({required int sampleRate});
+  int state();
+  int release();
+  int queuedFrames();
+  int submitted();
+  int head();
+  int push(Float32List samples);
+}
+
+/// Optional bounded startup/refill gate on the shared software output session.
+abstract interface class BufferedReadPlayback {
+  bool get supportsBufferedStart;
+  bool get supportsBufferDiagnostics;
+  List<int>? bufferDiagnostics();
+  int initBuffered({required int sampleRate, required int prebufferMs});
+  int endInput();
+}
+
+/// Whether the current output still supports trustworthy text following.
+abstract interface class PlaybackTrackingValidity {
+  bool trackingValid();
+}
+
+/// Source PCM handed to a software output callback, not heard audio.
+abstract interface class PlaybackHandoffSource {
+  bool get supportsHandoff;
+  int handedOffFrames();
+}
+
+class PlaybackRecoveryCandidate {
+  const PlaybackRecoveryCandidate(
+    this.generation,
+    this.fence,
+    this.head,
+    this.submitted,
+  );
+  final int generation, fence, head, submitted;
+}
+
+abstract interface class PlaybackRecoverySource {
+  int recoveryGeneration();
+  PlaybackRecoveryCandidate? recoveryCandidate();
+}
+
+/// Synchronous per-read output. Other platforms use miniaudio.
+class PlaybackSession
+    implements
+        ReadPlayback,
+        PlaybackTrackingValidity,
+        PlaybackRecoverySource,
+        PlaybackHandoffSource,
+        BufferedReadPlayback {
   PlaybackSession._(this.id, this._native);
   final int id;
   final AudioSession? _native;
+  static bool get nativeHandoffAvailable => AudioSession.handoffAvailable();
   static JClass get _host =>
       JClass.forName('dev/ggtts/ggtts_app/AndroidPlaybackBridge');
 
@@ -75,30 +142,136 @@ class PlaybackSession {
       ? PlaybackSession._(id, null)
       : PlaybackSession._(id, AudioSession.attach(id));
 
+  @override
   bool get usesPresentationTracking => _native == null;
 
+  @override
+  bool get supportsHandoff => _native?.supportsHandoff ?? false;
+
+  @override
+  int handedOffFrames() => _native?.handedOffFrames() ?? -1;
+
+  @override
+  bool trackingValid() =>
+      _native == null && _callInt('trackingValid', '(J)I', [id]) == 1;
+
+  @override
+  int recoveryGeneration() {
+    if (_native != null || !experimentalRouteRecovery) return -1;
+    try {
+      return _call('recoveryGeneration', '(J)J', [id]);
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  @override
+  PlaybackRecoveryCandidate? recoveryCandidate() {
+    if (_native != null || !experimentalRouteRecovery) return null;
+    try {
+      final generation = recoveryGeneration();
+      if (generation <= 0) return null;
+      final fence = _call('recoveryFence', '(J)J', [id]);
+      final head = _call('recoveryFrame', '(J)J', [id]);
+      final submitted = _call('recoverySubmitted', '(J)J', [id]);
+      if (recoveryGeneration() != generation ||
+          fence < 0 ||
+          head <= fence ||
+          submitted < head)
+        return null;
+      return PlaybackRecoveryCandidate(generation, fence, head, submitted);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
   int init({required int sampleRate}) =>
       _native?.init(
         sampleRate: sampleRate,
         bufferMs: playbackBufferMs(sampleRate),
       ) ??
       _callInt('init', '(JI)I', [id, sampleRate]);
+  @override
+  bool get supportsBufferedStart => _native?.supportsBufferedStart ?? false;
+
+  @override
+  bool get supportsBufferDiagnostics =>
+      _native?.supportsBufferDiagnostics ?? false;
+
+  @override
+  int initBuffered({required int sampleRate, required int prebufferMs}) {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError(
+        'Buffered output is unavailable for this audio backend.',
+      );
+    }
+    return _native!.initBuffered(
+      sampleRate: sampleRate,
+      bufferMs: playbackBufferMs(sampleRate),
+      prebufferMs: prebufferMs,
+    );
+  }
+
+  @override
+  int endInput() {
+    if (!supportsBufferedStart) {
+      throw UnsupportedError(
+        'Buffered output is unavailable for this audio backend.',
+      );
+    }
+    return _native!.endInput();
+  }
+
+  /// Packed atomic software callback counters; null for unsupported output.
+  @override
+  List<int>? bufferDiagnostics() => _native?.bufferDiagnostics();
+
   int pause() => _native?.pause() ?? _callInt('pause', '(J)I', [id]);
   int resume() => _native?.resume() ?? _callInt('resume', '(J)I', [id]);
   int stop() => _native?.stop() ?? _callInt('stop', '(J)I', [id]);
+  @override
   int release() => _native?.release() ?? _callInt('release', '(J)I', [id]);
+  @override
   int state() {
     final value = _native?.state() ?? _callInt('status', '(J)I', [id]);
     if (value == -2) throw StateError('Android audio was interrupted.');
     return value;
   }
 
+  /// Coherent AudioTrack head snapshot at a validated route revision.
+  /// It describes track progress at observation time, not audible output.
+  List<int> adaptiveTrackProgress() {
+    if (_native != null) throw StateError('AudioTrack snapshot unavailable.');
+    final host = _host;
+    try {
+      final values = host.staticMethodId('adaptiveProgress', '(J)[J').call(
+        host,
+        JLongArray.type,
+        [id],
+      );
+      try {
+        if (values.length != 5)
+          throw StateError('Invalid AudioTrack snapshot.');
+        return List<int>.generate(5, (i) => values[i], growable: false);
+      } finally {
+        values.release();
+      }
+    } finally {
+      host.release();
+    }
+  }
+
   int softwareEmpty() => _native!.softwareEmpty();
+  @override
   int queuedFrames() => _native!.queuedFrames();
+  @override
   int submitted() => _call('submitted', '(J)J', [id]);
+  @override
   int head() => _call('head', '(J)J', [id]);
 
   /// Bounded nonblocking writes, preserving partial-write offsets.
+  @override
   int push(Float32List samples) {
     if (_native != null) return _native.push(samples);
     final deadline = Stopwatch()..start();

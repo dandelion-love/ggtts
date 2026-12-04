@@ -69,9 +69,23 @@ class DiagnosticsServer {
             '/status',
             '/text',
             '/epub',
+            '/chapter',
+            '/follow',
+            '/preview_follow',
+            '/chapters',
+            '/read_chapter',
+            '/settings',
+            '/preset',
+            '/storage_probe',
+            '/preset_probe',
+            '/error_details',
             '/prepare',
+            '/download',
             '/speak',
+            '/evidence_speak',
             '/stop',
+            '/pause',
+            '/resume',
             '/save',
             '/replay',
             '/reopen',
@@ -127,6 +141,29 @@ class DiagnosticsServer {
             (input['path'] as String).isEmpty) {
           throw const FormatException();
         }
+      } else if (operation == 'chapter') {
+        if (input.length != 1 ||
+            input['index'] is! int ||
+            (input['index'] as int) < 0 ||
+            (input['index'] as int) > 100000) {
+          throw const FormatException();
+        }
+      } else if (operation == 'preset') {
+        if (input.length != 1 ||
+            !const {'', 'angry', 'fear', 'sad'}.contains(input['name'])) {
+          throw const FormatException();
+        }
+      } else if (operation == 'preview_follow') {
+        if (input.length != 3 ||
+            input['chapter'] is! int ||
+            input['start'] is! int ||
+            input['end'] is! int ||
+            (input['chapter'] as int) < 0 ||
+            (input['start'] as int) < 0 ||
+            (input['end'] as int) <= (input['start'] as int) ||
+            (input['end'] as int) > 4000000) {
+          throw const FormatException();
+        }
       } else if (operation == 'reopen') {
         if (input.length != 1 ||
             input['id'] is! String ||
@@ -136,15 +173,20 @@ class DiagnosticsServer {
       } else if (input.isNotEmpty) {
         throw const FormatException();
       }
-      final readonly =
+      final concurrent =
           operation == 'status' ||
           operation == 'stop' ||
+          operation == 'pause' ||
+          operation == 'resume' ||
+          operation == 'chapter' ||
+          operation == 'follow' ||
+          operation == 'read_chapter' ||
           operation == 'screenshot';
-      if (!readonly && _busy) {
+      if (!concurrent && _busy) {
         response.statusCode = HttpStatus.conflict;
         return;
       }
-      if (!readonly) _busy = true;
+      if (!concurrent) _busy = true;
       try {
         final result = await _action(operation, input);
         if (result is Uint8List) {
@@ -157,7 +199,7 @@ class DiagnosticsServer {
           response.write(jsonEncode(result));
         }
       } finally {
-        if (!readonly) _busy = false;
+        if (!concurrent) _busy = false;
       }
     } on FormatException {
       response.statusCode = HttpStatus.badRequest;

@@ -146,7 +146,7 @@ pub const QWEN3_TTS: Release = Release {
 pub const QWEN3_TTS_CODEC_LITERT: Pinned = Pinned {
     role: "codec_litert",
     file_name: "qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
-    url: "https://github.com/dandelion-love/ggtts/releases/download/codec-litert-1/qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
+    url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/576b5156ab3cf88d2e08c57838c2f5d418ab43b9/qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
     size: 232_413_728,
     sha256: "ad3573703b3985831b7b0153450296af0aebd7038b09bd309370b98e1312b2d4",
     licence: "Apache-2.0",

@@ -260,8 +260,26 @@ fn mask_times(body: &str) -> String {
 }
 
 /// A run log's line with the instrument's own wall time masked: `... ok (exited with code 0, 599 ms)` ends
-/// `... ok (exited with code 0, <ms>)`, since how long the instrument took is not what it read.
+/// `... ok (exited with code 0, <ms>)`, since how long the instrument took is not what it read. A report's
+/// `overhead:` line is the instrument phase timing itself, so every `N ms` in it is masked the same way; any
+/// other line keeps its numbers, since those are readings of the audio.
 fn mask_run_ms(line: &str) -> String {
+    if line.trim_start().starts_with("overhead:") {
+        let words: Vec<&str> = line.split(' ').collect();
+        let mut out: Vec<&str> = Vec::with_capacity(words.len());
+        for (i, w) in words.iter().enumerate() {
+            let digits = w.trim_start_matches(['+', '-']);
+            let next_is_ms = words
+                .get(i + 1)
+                .is_some_and(|n| n.trim_end_matches([')', ',', ';', ':']) == "ms");
+            if next_is_ms && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                out.push("<n>");
+            } else {
+                out.push(w);
+            }
+        }
+        return out.join(" ");
+    }
     if let Some(body) = line.strip_suffix(" ms)") {
         if let Some((head, n)) = body.rsplit_once(", ") {
             if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
@@ -270,6 +288,20 @@ fn mask_run_ms(line: &str) -> String {
         }
     }
     line.to_string()
+}
+
+#[test]
+fn masking_hides_the_instruments_own_time_and_keeps_what_they_read() {
+    let a = "overhead: time to first audio +0 ms (instruments start after the audio is written); instrument phase 201 ms = instruments 198 ms + runner 3 ms (budget 150 ms: within)";
+    let b = "overhead: time to first audio +0 ms (instruments start after the audio is written); instrument phase 267 ms = instruments 264 ms + runner 3 ms (budget 150 ms: within)";
+    assert_eq!(mask_run_ms(a), mask_run_ms(b));
+    assert!(mask_run_ms(a).contains("instrument phase <n> ms"));
+    assert_eq!(
+        mask_run_ms("render-totals ... ok (exited with code 0, 599 ms)"),
+        "render-totals ... ok (exited with code 0, <ms>)"
+    );
+    // A reading of the audio keeps its number, so a difference there still reads red.
+    assert_ne!(mask_run_ms("chunk gap 120 ms"), mask_run_ms("chunk gap 140 ms"));
 }
 
 fn mask_value(v: &mut Value) {

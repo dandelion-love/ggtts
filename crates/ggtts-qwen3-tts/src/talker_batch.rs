@@ -421,6 +421,11 @@ impl Talker {
     ///
     /// Each chunk's `seed` is used as given, so a request's chunk and draw (which its seed is made from) are honoured.
     /// A chunk that reaches `max_len` comes back with its frames and [`Stop::Cap`].
+    ///
+    /// `on_row_end(i, generation)` is called once for each chunk, as soon as it stops, with what the call will return
+    /// for it, so its codes can be decoded while the longer chunks are still drawn. After it, `on_frame` is never
+    /// called for that chunk again. A cancelled call returns [`Stopped`](ggtts_core::cancel::CancelOutcome::Stopped)
+    /// and the chunks it ended are discarded with it.
     #[allow(clippy::too_many_arguments)]
     pub fn generate_batch(
         &mut self,
@@ -431,6 +436,7 @@ impl Talker {
         sampling: Sampling,
         rows: usize,
         on_frame: &mut dyn FnMut(usize, &[i32]),
+        on_row_end: &mut dyn FnMut(usize, &Generation),
         cancel: Option<&ggtts_core::cancel::CancelSignal>,
     ) -> Result<ggtts_core::cancel::CancelOutcome<Vec<Generation>>, EngineError> {
         let at: Vec<usize> = (0..chunks.len()).collect();
@@ -443,6 +449,7 @@ impl Talker {
             sampling,
             rows,
             on_frame,
+            on_row_end,
             cancel,
         )
     }
@@ -460,6 +467,7 @@ impl Talker {
         sampling: Sampling,
         rows: usize,
         on_frame: &mut dyn FnMut(usize, &[i32]),
+        on_row_end: &mut dyn FnMut(usize, &Generation),
         cancel: Option<&ggtts_core::cancel::CancelSignal>,
     ) -> Result<ggtts_core::cancel::CancelOutcome<Vec<Generation>>, EngineError> {
         use ggtts_core::cancel::CancelOutcome;
@@ -513,6 +521,9 @@ impl Talker {
                 codes: Vec::new(),
                 stop: Stop::Cap,
             };
+            for i in 0..chunks.len() {
+                on_row_end(i, &empty);
+            }
             return Ok(CancelOutcome::Completed(vec![empty; chunks.len()]));
         }
         let positions = lanes.iter().map(|l| l.prompt.prefill_len).max().unwrap() + max_len as i64 + 8;
@@ -530,6 +541,7 @@ impl Talker {
 
         let suppress_start = c.cp_vocab_size.min(c.codec_vocab_size);
         let bi = rows as i64;
+        let mut ended = vec![false; lanes.len()];
         for frame in 0..max_len {
             if stopped() {
                 return Ok(CancelOutcome::Stopped);
@@ -558,6 +570,18 @@ impl Talker {
             for lane in &lanes {
                 if lane.stop.is_none() {
                     cb0[lane.row] = *lane.history.last().unwrap();
+                }
+            }
+            for (i, lane) in lanes.iter().enumerate() {
+                if let (Some(stop), false) = (lane.stop, ended[i]) {
+                    ended[i] = true;
+                    on_row_end(
+                        i,
+                        &Generation {
+                            codes: lane.out.clone(),
+                            stop,
+                        },
+                    );
                 }
             }
             if lanes.iter().all(|l| l.stop.is_some()) {
@@ -602,6 +626,18 @@ impl Talker {
                 }
                 if frame + 1 >= max_len {
                     lane.stop = Some(Stop::Cap);
+                }
+            }
+            for (i, lane) in lanes.iter().enumerate() {
+                if let (Some(stop), false) = (lane.stop, ended[i]) {
+                    ended[i] = true;
+                    on_row_end(
+                        i,
+                        &Generation {
+                            codes: lane.out.clone(),
+                            stop,
+                        },
+                    );
                 }
             }
             if lanes.iter().all(|l| l.stop.is_some()) {

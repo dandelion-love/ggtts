@@ -82,6 +82,7 @@ fn main() {
                 Sampling::default(),
                 rows,
                 &mut |_, _| {},
+                &mut |_, _| {},
                 None,
             )
             .unwrap();
@@ -97,6 +98,7 @@ fn main() {
                 frames,
                 Sampling::default(),
                 rows,
+                &mut |_, _| {},
                 &mut |_, _| {},
                 None,
             )

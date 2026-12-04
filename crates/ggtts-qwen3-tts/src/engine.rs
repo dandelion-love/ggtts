@@ -694,6 +694,7 @@ impl ChunkGenerator for QwenGenerator {
         reqs: &[ChunkRequest<'_>],
         cancel: Option<&CancelSignal>,
         on_frame: &mut dyn FnMut(usize, &[u16]),
+        on_row_end: &mut dyn FnMut(usize, &Generated),
     ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
         if self.trace.is_some() {
             return Err(EngineError(
@@ -718,6 +719,12 @@ impl ChunkGenerator for QwenGenerator {
             frame.extend(codes.iter().map(|&c| u16::try_from(c).unwrap_or(u16::MAX)));
             on_frame(i, &frame);
         };
+        // A chunk whose codes the codec cannot take is not handed out early; the same error ends the call below.
+        let mut end = |i: usize, g: &crate::talker::Generation| {
+            if let Ok(generated) = generated_of(g.clone()) {
+                on_row_end(i, &generated);
+            }
+        };
         let outcome = self.talker.generate_batch(
             &chunks,
             &self.voice.speaker,
@@ -726,6 +733,7 @@ impl ChunkGenerator for QwenGenerator {
             self.voice.sampling,
             crate::talker::BATCH_ROWS,
             &mut hook,
+            &mut end,
             cancel,
         )?;
         Ok(match outcome {

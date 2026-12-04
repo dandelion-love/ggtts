@@ -4,6 +4,7 @@
 //! * The exactness control: a chunk alone in a padded batch (one real row, the rest dead) gives the same codes as the
 //!   same chunk in the same row of a full batch, at the same seed, in every row. Rows never see each other.
 //! * Every chunk of a full batch finishes with frames, and the frames streamed per chunk are its codes.
+//! * Each chunk's end is reported once, with what the call returns for it, and no frame of it arrives after.
 //! * The same batch twice gives the same codes.
 //! * A batch the call cannot take is refused before anything is generated.
 //!
@@ -70,7 +71,8 @@ fn texts() -> Vec<String> {
 
 fn run(t: &mut Talker, chunks: &[BatchChunk<'_>], rows: usize) -> (Vec<Generation>, Vec<Vec<i32>>) {
     let speaker = t.default_speaker().unwrap();
-    let mut streamed = vec![Vec::new(); chunks.len()];
+    let streamed = std::cell::RefCell::new(vec![Vec::new(); chunks.len()]);
+    let mut ended: Vec<Option<Generation>> = vec![None; chunks.len()];
     let out = t
         .generate_batch(
             chunks,
@@ -79,13 +81,32 @@ fn run(t: &mut Talker, chunks: &[BatchChunk<'_>], rows: usize) -> (Vec<Generatio
             FRAMES,
             Sampling::default(),
             rows,
-            &mut |i, codes| streamed[i].extend_from_slice(codes),
+            &mut |i, codes| streamed.borrow_mut()[i].extend_from_slice(codes),
+            &mut |i, g| {
+                assert!(ended[i].is_none(), "chunk {i}'s end was reported twice");
+                assert_eq!(
+                    streamed.borrow()[i],
+                    g.codes,
+                    "chunk {i} ended with codes it did not stream"
+                );
+                ended[i] = Some(g.clone());
+            },
             None,
         )
         .unwrap();
     let CancelOutcome::Completed(g) = out else {
         panic!("not cancelled, yet stopped")
     };
+    let streamed = streamed.into_inner();
+    for (i, e) in ended.iter().enumerate() {
+        assert_eq!(
+            e.as_ref(),
+            Some(&g[i]),
+            "chunk {i}'s reported end is not what the call returned"
+        );
+        // Frames after the end would make the streamed codes longer than the reported ones.
+        assert_eq!(streamed[i], g[i].codes, "chunk {i} streamed a frame after its end");
+    }
     (g, streamed)
 }
 
@@ -129,6 +150,7 @@ fn a_chunk_alone_in_a_padded_batch_matches_its_row_in_a_full_one() {
                 Sampling::default(),
                 BATCH_ROWS,
                 &mut |_, _| {},
+                &mut |_, _| {},
                 None,
             )
             .unwrap();
@@ -161,6 +183,7 @@ fn a_batch_it_cannot_take_is_refused() {
             Sampling::default(),
             rows,
             &mut |_, _| {},
+            &mut |_, _| {},
             None,
         )
         .err()
@@ -179,6 +202,7 @@ fn a_batch_it_cannot_take_is_refused() {
             FRAMES,
             Sampling::default(),
             BATCH_ROWS,
+            &mut |_, _| {},
             &mut |_, _| {},
             None,
         )
@@ -212,14 +236,29 @@ fn the_engine_batches_four_chunks_and_refuses_a_steered_one() {
         .collect();
     let split = e.split().unwrap();
     assert_eq!(split.generator.batch_rows(), BATCH_ROWS);
-    let mut frames = vec![0usize; reqs.len()];
+    let frames = std::cell::RefCell::new(vec![0usize; reqs.len()]);
+    let mut ends = vec![0usize; reqs.len()];
     let out = split
         .generator
-        .generate_batch(&reqs, None, &mut |i, f| {
-            assert_eq!(f.len(), 16);
-            frames[i] += 1;
-        })
+        .generate_batch(
+            &reqs,
+            None,
+            &mut |i, f| {
+                assert_eq!(f.len(), 16);
+                frames.borrow_mut()[i] += 1;
+            },
+            &mut |i, g| {
+                ends[i] += 1;
+                assert_eq!(
+                    g.codes.frames.len(),
+                    frames.borrow()[i] * 16,
+                    "chunk {i} ended before its frames"
+                );
+            },
+        )
         .unwrap();
+    let frames = frames.into_inner();
+    assert_eq!(ends, vec![1; reqs.len()], "each chunk's end is reported once");
     let CancelOutcome::Completed(gs) = out else {
         panic!("not cancelled, yet stopped")
     };
@@ -242,7 +281,7 @@ fn the_engine_batches_four_chunks_and_refuses_a_steered_one() {
     steered[1].steer = Some(&steer);
     let e = split
         .generator
-        .generate_batch(&steered, None, &mut |_, _| {})
+        .generate_batch(&steered, None, &mut |_, _| {}, &mut |_, _| {})
         .unwrap_err();
     println!("{}", e.0);
     assert!(e.0.contains("request 1 is steered"), "{}", e.0);

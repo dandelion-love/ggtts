@@ -283,13 +283,18 @@ pub trait ChunkGenerator {
     /// per step. One result per request, in order; a chunk that ends early waits for the batch's longest. Each chunk
     /// keeps its own seed, and its tokens are those it gives in any batch of the same rows, padding included: the
     /// same distribution as [`generate`](Self::generate), not the same draw. The default refuses.
+    ///
+    /// `on_row_end(i, generated)` is called once per request, as soon as its chunk stops, with what the call will
+    /// return for it, so a caller can decode it while the batch's longer chunks are still drawn; `on_frame` is not
+    /// called for that request after it. A cancelled batch is discarded whole, the chunks it ended included.
     fn generate_batch(
         &mut self,
         reqs: &[ChunkRequest<'_>],
         cancel: Option<&CancelSignal>,
         on_frame: &mut dyn FnMut(usize, &[u16]),
+        on_row_end: &mut dyn FnMut(usize, &Generated),
     ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
-        let _ = (reqs, cancel, on_frame);
+        let _ = (reqs, cancel, on_frame, on_row_end);
         Err(EngineError(format!(
             "the {} engine cannot generate chunks in a batch",
             self.family()

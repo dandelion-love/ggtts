@@ -160,7 +160,10 @@ fn instrument_readings(r: &Rendered, root: &Path) -> BTreeMap<String, String> {
         let key = if matches!(ev, Some("trace" | "header")) {
             (i64::MIN, i64::MIN)
         } else {
-            match (m.get("chunk").and_then(Value::as_i64), m.get("draw").and_then(Value::as_i64)) {
+            match (
+                m.get("chunk").and_then(Value::as_i64),
+                m.get("draw").and_then(Value::as_i64),
+            ) {
                 (Some(c), Some(d)) => {
                     drawing.insert(c, d);
                     (c, d)

@@ -80,9 +80,11 @@ fastest on a kind of device. The profiles are data in one place, `ggtts_models::
 | `desktop-cpu` | anything else | talker, codec | the performance cores, at most 8 and at most the CPUs allowed | cpu |
 
 Unset is `auto`. An option given explicitly always wins: a profile fills only what is unset. `auto` never moves a
-load onto CUDA by itself, since CUDA's output is not the CPU's. A desktop reads its performance cores from Linux's
-`cpu_core` list on a hybrid part, and elsewhere counts its physical cores (`num_cpus`), so on Windows or macOS a
-hybrid part with fewer than 8 performance cores reads its physical count, capped at 8. Every setting a profile has
+load onto CUDA by itself, since CUDA's output is not the CPU's. A desktop reads its performance cores from the OS:
+on Windows each core's efficiency class (`GetSystemCpuSetInformation`), on Linux the `cpu_core` list of a hybrid
+Intel part (and on Arm each core's cpufreq maximum), on macOS `hw.perflevel0.physicalcpu`. A performance core is
+any core outside the slowest class, counted once whatever its threads. A part with one kind of core counts its
+physical cores (`num_cpus`). Either way the count is capped at 8. Every setting a profile has
 leaves the output byte-identical: the codes and samples do not depend on the thread count. On an i9-12900K (8
 performance and 8 efficiency cores) a line read at RTF 1.31 with 4 threads and 0.88 with 8, and 16 was no faster
 than 8 ([#602](https://github.com/dandelion-love/ggtts/issues/602)). `ggtts-render`'s timing report carries the

@@ -356,6 +356,10 @@ jobs:
             echo "GGTTS_TALKER=$GGTTS_TINY_TALKER"
             echo "GGTTS_CODEC=$GGTTS_CODEC"
           } >> "$GITHUB_ENV"
+      - name: Prefix stream case partition and deterministic context plant
+        run: |
+          cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test stream_structure
+          cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model tiny_stream_case_partition_preserves_asserted_cases -- --exact
       - name: Verify the ignored-test split cannot silently omit new tests
         run: |
           set -euo pipefail

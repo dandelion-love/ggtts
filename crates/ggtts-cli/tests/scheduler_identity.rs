@@ -153,7 +153,8 @@ fn instrument_readings(r: &Rendered, root: &Path) -> BTreeMap<String, String> {
     // comparison has already required it equal.
     let mut ordered: Vec<&Map<String, Value>> = r.trace.iter().collect();
     ordered.sort_by_key(|m| {
-        if m.get("ev").and_then(Value::as_str) == Some("trace") || m.get("ev").and_then(Value::as_str) == Some("header") {
+        if m.get("ev").and_then(Value::as_str) == Some("trace") || m.get("ev").and_then(Value::as_str) == Some("header")
+        {
             return (i64::MIN, i64::MIN);
         }
         let chunk = m.get("chunk").and_then(Value::as_i64).unwrap_or(i64::MAX);
@@ -193,7 +194,9 @@ fn instrument_readings(r: &Rendered, root: &Path) -> BTreeMap<String, String> {
             audio_state: ggtts_core::report::AudioState::Trimmed,
             audio_seconds: Some(r.samples.len() as f64 / f64::from(r.rate)),
             events: Some(events.clone()),
-            bin_dir: Path::new(env!("CARGO_BIN_EXE_ggtts-render")).parent().map(Path::to_path_buf),
+            bin_dir: Path::new(env!("CARGO_BIN_EXE_ggtts-render"))
+                .parent()
+                .map(Path::to_path_buf),
             instruments_dir: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../instruments")),
             models: None,
             instruction: None,
@@ -206,11 +209,14 @@ fn instrument_readings(r: &Rendered, root: &Path) -> BTreeMap<String, String> {
         files.sort();
         for f in files {
             let body = std::fs::read_to_string(&f).unwrap_or_default();
-            let body = body.replace(&root.display().to_string(), "<root>").replace(
-                &root.display().to_string().replace('\\', "/"),
-                "<root>",
-            );
-            text.push_str(&format!("== {}\n{}\n", f.strip_prefix(&dir).unwrap().display(), mask_times(&body)));
+            let body = body
+                .replace(&root.display().to_string(), "<root>")
+                .replace(&root.display().to_string().replace('\\', "/"), "<root>");
+            text.push_str(&format!(
+                "== {}\n{}\n",
+                f.strip_prefix(&dir).unwrap().display(),
+                mask_times(&body)
+            ));
         }
         out.insert(item.name.to_string(), text);
     }
@@ -318,7 +324,11 @@ fn overlapped_is_exact_against_sequential_and_a_planted_overlap_is_red() {
     let threads: Vec<i32> = std::env::var("GGTTS_THREADS")
         .unwrap_or_else(|_| "4,8".into())
         .split(',')
-        .map(|t| t.trim().parse().expect("GGTTS_THREADS is a comma-separated list of counts"))
+        .map(|t| {
+            t.trim()
+                .parse()
+                .expect("GGTTS_THREADS is a comma-separated list of counts")
+        })
         .collect();
     let max_frames: i32 = std::env::var("GGTTS_MAX_FRAMES").map_or(240, |v| v.parse().unwrap());
     let scratch = std::env::temp_dir().join(format!("ggtts-scheduler-identity-{}", std::process::id()));
@@ -351,7 +361,11 @@ fn overlapped_is_exact_against_sequential_and_a_planted_overlap_is_red() {
                     println!(
                         "{case}: {chunks} chunks, {} draws, overlapped {}",
                         seq.draws,
-                        if diff.is_empty() { "identical".to_string() } else { format!("DIFFERS in {diff:?}") }
+                        if diff.is_empty() {
+                            "identical".to_string()
+                        } else {
+                            format!("DIFFERS in {diff:?}")
+                        }
                     );
                     if !diff.is_empty() {
                         failures.push(format!("{case}: {diff:?}"));
@@ -375,7 +389,14 @@ fn overlapped_is_exact_against_sequential_and_a_planted_overlap_is_red() {
                     if chunks > 1 {
                         let planted = render(&mut engine, paragraphs, "plant-overlap-next-pcm", redraw);
                         let seen = differences(&seq, &planted);
-                        println!("{case}: planted overlap {}", if seen.is_empty() { "BLIND".to_string() } else { format!("red in {seen:?}") });
+                        println!(
+                            "{case}: planted overlap {}",
+                            if seen.is_empty() {
+                                "BLIND".to_string()
+                            } else {
+                                format!("red in {seen:?}")
+                            }
+                        );
                         if seen.is_empty() {
                             planted_blind.push(case);
                         }
@@ -388,5 +409,8 @@ fn overlapped_is_exact_against_sequential_and_a_planted_overlap_is_red() {
     println!("instrument readings compared: {instruments_checked}");
     assert!(instruments_checked > 0, "no instrument reading was compared");
     assert!(failures.is_empty(), "overlapped differs from sequential: {failures:#?}");
-    assert!(planted_blind.is_empty(), "the planted overlap was not seen: {planted_blind:#?}");
+    assert!(
+        planted_blind.is_empty(),
+        "the planted overlap was not seen: {planted_blind:#?}"
+    );
 }

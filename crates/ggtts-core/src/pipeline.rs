@@ -591,7 +591,9 @@ fn overlapped<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>, next_pcm: bo
     };
     let generator = &mut *split.generator;
     let Some(decoder) = split.decoder.sendable() else {
-        return Err(overlap_refusal("needs a decoder that may run on another thread, and this engine's may not"));
+        return Err(overlap_refusal(
+            "needs a decoder that may run on another thread, and this engine's may not",
+        ));
     };
     let redraws = opts.redraw;
     std::thread::scope(|scope| -> Result<(), RenderError> {
@@ -667,7 +669,14 @@ fn overlapped<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>, next_pcm: bo
                 }
                 pending = Some(gen(i, k + 1, &mut acc, obs)?);
             }
-            let kept = finish_chunk(std::mem::replace(&mut acc, ChunkDraws::new(opts)), i, profile, opts, obs, false)?;
+            let kept = finish_chunk(
+                std::mem::replace(&mut acc, ChunkDraws::new(opts)),
+                i,
+                profile,
+                opts,
+                obs,
+                false,
+            )?;
             keep(obs, i, kept)?;
             if let Some((next, next_acc)) = ahead.take() {
                 pending = Some(next);
@@ -966,11 +975,32 @@ fn draw_chunk(
                 let (generator, decoder) = halves.both().ok_or_else(|| {
                     EngineError("streaming by frame needs an engine whose generator and decoder run apart".into())
                 })?;
-                let (draw, pcm) =
-                    generate_draw(generator, Some((decoder, out)), text, index, k, seeds, opts, obs, stop_on_abort, &mut acc)?;
+                let (draw, pcm) = generate_draw(
+                    generator,
+                    Some((decoder, out)),
+                    text,
+                    index,
+                    k,
+                    seeds,
+                    opts,
+                    obs,
+                    stop_on_abort,
+                    &mut acc,
+                )?;
                 (draw, pcm)
             }
-            None => generate_draw(halves.generator(), None, text, index, k, seeds, opts, obs, stop_on_abort, &mut acc)?,
+            None => generate_draw(
+                halves.generator(),
+                None,
+                text,
+                index,
+                k,
+                seeds,
+                opts,
+                obs,
+                stop_on_abort,
+                &mut acc,
+            )?,
         };
         // Streamed by frame, the decode ran inside the generation and its time is in the generate stage.
         let pcm = match framed_pcm {

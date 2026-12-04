@@ -185,7 +185,7 @@ private fun defaultModel() {
                 // A build with engines names the missing file and its URL; one without says it has no engine.
                 check(
                     said.contains("no qwen3-tts engine") ||
-                        (said.contains("qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf") && said.contains("https://huggingface.co/")),
+                        (said.contains("qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf") && said.contains("https://huggingface.co/")),
                     "the refusal names the missing file and its URL, or the missing engine: $said",
                 )
                 throw e

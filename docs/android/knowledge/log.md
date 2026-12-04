@@ -2,6 +2,9 @@
 
 ## 2026-12-03
 
+- Timed the same int8 one-call K=4 pass on a Tab S9 (#756). Parity passes on the NPU (worst 0.99994) and on LiteRT's
+  CPU, and a code costs 2.87 ms against ggml's 3.09 in the same rounds (−7.2%; rounds −2.9, −7.4, −8.1%). Two phones
+  of one chip straddle the 5% bar, so the margin is about the spread between devices.
 - Ran a 1.7B talker step on the Fold5's NPU through LiteRT (#795), at 4 and 8 of its 28 layers. It matches torch
   (0.9990 or better), but costs 3.15 ms a layer: about 88 ms a step against ggml's 44.5 ms on 4 threads in the same
   rounds (+97%). int8 weights ran no faster and failed parity. The talker stays on the CPU.

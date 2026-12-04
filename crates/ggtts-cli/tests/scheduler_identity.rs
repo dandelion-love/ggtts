@@ -151,16 +151,31 @@ fn instrument_readings(r: &Rendered, root: &Path) -> BTreeMap<String, String> {
     // join and the end) last. The overlapped scheduler interleaves the next chunk's generation events with this one's
     // decode by design; within each (chunk, draw) group the order is the scheduler's own, and the grouped trace
     // comparison has already required it equal.
-    let mut ordered: Vec<&Map<String, Value>> = r.trace.iter().collect();
-    ordered.sort_by_key(|m| {
-        if m.get("ev").and_then(Value::as_str) == Some("trace") || m.get("ev").and_then(Value::as_str) == Some("header")
-        {
-            return (i64::MIN, i64::MIN);
-        }
-        let chunk = m.get("chunk").and_then(Value::as_i64).unwrap_or(i64::MAX);
-        let draw = m.get("draw").and_then(Value::as_i64).unwrap_or(-1);
-        (chunk, draw)
-    });
+    // An event without a draw (a step) belongs to the draw its chunk last began, which is where both schedulers write
+    // it; an event without a chunk (the join, the end) goes last, and the header first.
+    let mut drawing: BTreeMap<i64, i64> = BTreeMap::new();
+    let mut keyed: Vec<((i64, i64), &Map<String, Value>)> = Vec::new();
+    for m in &r.trace {
+        let ev = m.get("ev").and_then(Value::as_str);
+        let key = if matches!(ev, Some("trace" | "header")) {
+            (i64::MIN, i64::MIN)
+        } else {
+            match (
+                m.get("chunk").and_then(Value::as_i64),
+                m.get("draw").and_then(Value::as_i64),
+            ) {
+                (Some(c), Some(d)) => {
+                    drawing.insert(c, d);
+                    (c, d)
+                }
+                (Some(c), None) => (c, drawing.get(&c).copied().unwrap_or(-1)),
+                (None, _) => (i64::MAX, i64::MAX),
+            }
+        };
+        keyed.push((key, m));
+    }
+    keyed.sort_by_key(|(k, _)| *k);
+    let ordered: Vec<&Map<String, Value>> = keyed.into_iter().map(|(_, m)| m).collect();
     let lines: Vec<String> = ordered
         .into_iter()
         .map(|l| {
@@ -237,11 +252,56 @@ fn mask_times(body: &str) -> String {
                     mask_value(&mut v);
                     v.to_string()
                 }
-                Err(_) => l.to_string(),
+                Err(_) => mask_run_ms(l),
             })
             .collect::<Vec<_>>()
             .join("\n"),
     }
+}
+
+/// A run log's line with the instrument's own wall time masked: `... ok (exited with code 0, 599 ms)` ends
+/// `... ok (exited with code 0, <ms>)`, since how long the instrument took is not what it read. A report's
+/// `overhead:` line is the instrument phase timing itself, so every `N ms` in it is masked the same way; any
+/// other line keeps its numbers, since those are readings of the audio.
+fn mask_run_ms(line: &str) -> String {
+    if line.trim_start().starts_with("overhead:") {
+        let words: Vec<&str> = line.split(' ').collect();
+        let mut out: Vec<&str> = Vec::with_capacity(words.len());
+        for (i, w) in words.iter().enumerate() {
+            let digits = w.trim_start_matches(['+', '-']);
+            let next_is_ms = words
+                .get(i + 1)
+                .is_some_and(|n| n.trim_end_matches([')', ',', ';', ':']) == "ms");
+            if next_is_ms && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                out.push("<n>");
+            } else {
+                out.push(w);
+            }
+        }
+        return out.join(" ");
+    }
+    if let Some(body) = line.strip_suffix(" ms)") {
+        if let Some((head, n)) = body.rsplit_once(", ") {
+            if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
+                return format!("{head}, <ms>)");
+            }
+        }
+    }
+    line.to_string()
+}
+
+#[test]
+fn masking_hides_the_instruments_own_time_and_keeps_what_they_read() {
+    let a = "overhead: time to first audio +0 ms (instruments start after the audio is written); instrument phase 201 ms = instruments 198 ms + runner 3 ms (budget 150 ms: within)";
+    let b = "overhead: time to first audio +0 ms (instruments start after the audio is written); instrument phase 267 ms = instruments 264 ms + runner 3 ms (budget 150 ms: within)";
+    assert_eq!(mask_run_ms(a), mask_run_ms(b));
+    assert!(mask_run_ms(a).contains("instrument phase <n> ms"));
+    assert_eq!(
+        mask_run_ms("render-totals ... ok (exited with code 0, 599 ms)"),
+        "render-totals ... ok (exited with code 0, <ms>)"
+    );
+    // A reading of the audio keeps its number, so a difference there still reads red.
+    assert_ne!(mask_run_ms("chunk gap 120 ms"), mask_run_ms("chunk gap 140 ms"));
 }
 
 fn mask_value(v: &mut Value) {

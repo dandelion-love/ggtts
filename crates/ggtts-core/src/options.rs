@@ -164,6 +164,10 @@ const NONE: &[&str] = &[];
 /// The languages `load.language` takes: the reference CLI's `-l` short names (`src/main.cpp:679-689`).
 pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt"];
 
+/// `load.profile`'s values (#830): `auto` picks one from the platform; each other names a device profile, whose files
+/// and settings `ggtts_models::profiles` holds and `ggtts_load::profile` applies.
+pub const PROFILES: &[&str] = &["auto", "android-gpu", "android-cpu", "desktop-cuda", "desktop-cpu"];
+
 /// The runtimes `load.codec_runtime` names; an engine runs those [`Capabilities::codec_runtimes`] lists.
 pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"];
 
@@ -287,7 +291,8 @@ pub const TABLE: &[Descriptor] = &[
         python: &["threads"],
         c: &["threads"],
         kotlin: &["threads"],
-        help: "CPU threads asked for, capped at the CPUs this process may use; unset is 4.",
+        help: "CPU threads asked for, capped at the CPUs this process may use; unset is load.profile's: 4 on Android \
+               and with CUDA, and on a desktop CPU its performance cores, at most 8.",
         ..row(
             "threads",
             SL,
@@ -298,6 +303,15 @@ pub const TABLE: &[Descriptor] = &[
             },
             "null",
         )
+    },
+    Descriptor {
+        flags: &["--profile"],
+        help: "The device profile (#830): the files and speed-only settings that are fastest on a kind of device. \
+               auto (unset) picks android-gpu on an Android build with LiteRT, android-cpu on other Android builds, \
+               desktop-cuda when load.device is cuda in a CUDA build, and desktop-cpu otherwise; a named profile is \
+               used as named. An option given explicitly always wins over the profile's value for it. The timing \
+               report records the profile and the platform facts it was picked from.",
+        ..row("profile", SL, L, Kind::Choice(PROFILES), "null")
     },
     Descriptor {
         flags: &["--offline"],
@@ -886,9 +900,13 @@ pub struct Load {
     /// `cpu` (the default) or `cuda`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
-    /// CPU threads; 4 when not given.
+    /// CPU threads; the profile's when not given (`ggtts_load::profile`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<i32>,
+    /// The device profile, one of [`PROFILES`]; `auto` when not given. Resolution replaces `auto` with the profile it
+    /// picked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// Never download a default file.
     #[serde(skip_serializing_if = "is_false")]
     pub offline: bool,
@@ -1007,6 +1025,7 @@ impl Default for Load {
             speaker: None,
             device: None,
             threads: None,
+            profile: None,
             offline: false,
             cache_dir: None,
             kitten_full_head: false,

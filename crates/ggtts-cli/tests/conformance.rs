@@ -67,6 +67,8 @@ const LOAD: &[&str] = &[
     "load.cache_dir",
 ];
 const KITTEN_HEAD: &[&str] = &["load.kitten_full_head"];
+/// The device profile (#830): resolved in `ggtts_load::profile`, the one step every front end runs before loading.
+const PROFILE: &[&str] = &["load.profile"];
 const SAMPLER: &[&str] = &ggtts_core::options::SAMPLER;
 const STEER: &[&str] = &[
     "render.steer",
@@ -149,6 +151,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -185,6 +188,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -226,6 +230,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (&["render.instruction", "render.redraw", "render.judge"], Carried),
             (STEER, Carried),
@@ -259,6 +264,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -309,6 +315,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             ),
             (&["load.cache_dir"], Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -359,6 +366,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             ),
             (&["load.device"], Refused(CPU_ONLY)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -412,6 +420,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.device"], Refused(CPU_ONLY)),
             (&["load.offline"], Refused(NEVER_DOWNLOADS)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (PROFILE, Carried),
             // The app hands its options document to the Kotlin binding, which carries them.
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
@@ -454,6 +463,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Refused(PARITY_TOOL)),
             (KITTEN_HEAD, Refused(PARITY_TOOL)),
+            (PROFILE, Refused(PARITY_TOOL)),
             (SAMPLER, Refused(PARITY_TOOL)),
             (
                 &[
@@ -4081,4 +4091,158 @@ fn a_new_c_cancellation_parameter_fails_the_snapshot() {
         diff.iter().any(|l| l.contains("mystery: no row of the options table")),
         "{diff:?}"
     );
+}
+
+// ── the device profile (#830) ──────────────────────────────────────────────────────────────────────────────────────
+
+/// What a probe saw resolved, on a planted desktop with 6 performance cores: unset (`auto`) and named `android-cpu`.
+/// Carried when `auto` picked `desktop-cpu` with 6 threads and the named profile was used, with 4.
+fn profile_carried(auto: &[(String, Option<i32>)], named: &[(String, Option<i32>)]) -> bool {
+    auto == [("desktop-cpu".to_string(), Some(6))] && named == [("android-cpu".to_string(), Some(4))]
+}
+
+/// Run `load` once with no profile and once with `android-cpu` named, on a planted 6-core desktop: what each resolved.
+fn profile_resolved(load: &dyn Fn(Option<&str>)) -> bool {
+    ggtts_load::profile::plant::plant(ggtts_load::profile::plant::platform("desktop:6"));
+    let _ = ggtts_load::profile::plant::taken();
+    load(None);
+    let auto = ggtts_load::profile::plant::taken();
+    load(Some("android-cpu"));
+    let named = ggtts_load::profile::plant::taken();
+    ggtts_load::profile::plant::plant(None);
+    profile_carried(&auto, &named)
+}
+
+/// The probes: each front end loading the fake engine with the profile unset and named.
+fn profile_probes() -> Vec<(&'static str, bool)> {
+    let mut out = Vec::new();
+    // ggtts-render, in both modes: a child process on a planted platform; the timing report records the resolution.
+    for (id, mode) in [("render-story", "--story"), ("render-text", "--text")] {
+        let run = |profile: Option<&str>| {
+            let dir = scratch(&format!("profile-{id}"));
+            let input = if mode == "--story" { "s.txt" } else { "你好。" };
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_ggtts-render"));
+            cmd.args(["--engine", "fake", mode, input, "--out", "o.flac", "--timing-report", "t.json"])
+                .args(["--log-level", "error"])
+                .current_dir(&dir)
+                .env(ggtts_load::profile::plant::ENV, "desktop:6")
+                .env_remove("GGTTS_LOG_LEVEL")
+                .env_remove("GGTTS_LOG_FORMAT");
+            if let Some(p) = profile {
+                cmd.args(["--profile", p]);
+            }
+            let status = cmd.output().unwrap();
+            let report: serde_json::Value = std::fs::read_to_string(dir.join("t.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(status.status.success(), "{id}: {}", String::from_utf8_lossy(&status.stderr));
+            let p = &report["profile"];
+            let threads = p["filled"]["load.threads"].as_str().and_then(|n| n.parse().ok());
+            vec![(p["name"].as_str().unwrap_or_default().to_string(), threads)]
+        };
+        out.push((id, profile_carried(&run(None), &run(Some("android-cpu")))));
+    }
+    // ggtts-book: its parsed options through the loader it renders with (`ggtts_load::resolve`).
+    out.push((
+        "book",
+        profile_resolved(&|profile| {
+            let mut args: Vec<String> = ["b.epub", "--engine", "fake"].map(String::from).to_vec();
+            if let Some(p) = profile {
+                args.extend(["--profile".to_string(), p.to_string()]);
+            }
+            let (_, mut o) = ggtts_book::options::parse("render", &args, &|_| None).unwrap();
+            ggtts_load::resolve(
+                &mut o.load,
+                &|| Err("no cache".into()),
+                &ggtts_models::Http::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+        }),
+    ));
+    // The C ABI's load document; the Android app hands its document to it as well.
+    let c_abi = |profile: Option<&str>| {
+        use ggtts_ffi::ggtts_load_opts;
+        let mut load = serde_json::json!({"engine": "fake"});
+        if let Some(p) = profile {
+            load["profile"] = p.into();
+        }
+        let doc = CString::new(serde_json::json!({ "load": load }).to_string()).unwrap();
+        let mut h = 0u64;
+        let code = unsafe { ggtts_load_opts(doc.as_ptr(), &mut h) };
+        assert_eq!(code, 0, "c-abi: {}", last_error());
+        let _freed = Freed(h);
+    };
+    out.push(("c-abi", profile_resolved(&c_abi)));
+    out.push(("android", profile_resolved(&c_abi)));
+    // Python, through its core.
+    out.push((
+        "python",
+        profile_resolved(&|profile| {
+            use ggtts_py::core::{load, LoadRequest};
+            let doc = match profile {
+                Some(p) => serde_json::json!({"load": {"profile": p}}),
+                None => serde_json::json!({"load": {}}),
+            };
+            let req = LoadRequest {
+                engine: Some("fake".into()),
+                options: Some(doc.to_string()),
+                ..Default::default()
+            };
+            load(&req, &mut |_| {}).map_err(|(_, m)| m).unwrap();
+        }),
+    ));
+    // Kotlin, through the core under its JNI layer.
+    out.push((
+        "kotlin",
+        profile_resolved(&|profile| {
+            use ggtts_ffi::kotlin;
+            let doc = match profile {
+                Some(p) => serde_json::json!({"load": {"profile": p}}),
+                None => serde_json::json!({"load": {}}),
+            };
+            let args = kotlin::LoadArgs {
+                engine: Some("fake".into()),
+                ..Default::default()
+            };
+            let h = kotlin::load(&doc.to_string(), &args).map_err(|(_, m)| m).unwrap();
+            let _freed = Freed(h);
+        }),
+    ));
+    out
+}
+
+/// #830 AC5: every front end resolves `load.profile` in the one step, or refuses it with a reason: unset, `auto` picks
+/// from the platform; named, the profile is used. Every Carried cell is probed on a planted platform.
+#[test]
+fn every_front_end_resolves_or_refuses_the_device_profile() {
+    let table = cells(TABLE, FRONT_ENDS).unwrap();
+    let probes = profile_probes();
+    for fe in FRONT_ENDS {
+        match table[&(fe.id.to_string(), "load.profile".to_string())] {
+            Carried => {
+                let seen = probes.iter().find(|(f, _)| *f == fe.id);
+                assert!(
+                    matches!(seen, Some((_, true))),
+                    "{}: load.profile is Carried and the probe saw {seen:?}",
+                    fe.id
+                );
+            }
+            Refused(why) => assert!(!why.is_empty()),
+            Gap(i) => panic!("{}: load.profile is a gap (#{i}): it is carried or refused", fe.id),
+        }
+    }
+}
+
+/// The probe sees a front end that drops the profile: a load that never runs the step resolves nothing.
+#[test]
+fn a_front_end_that_skips_the_profile_step_fails() {
+    assert!(!profile_resolved(&|_| {
+        let _ = ggtts_load::load(&ggtts_load::Request {
+            engine: "fake".into(),
+            ..Default::default()
+        });
+    }));
 }

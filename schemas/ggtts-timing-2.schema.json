@@ -397,6 +397,30 @@
         }
       }
     },
+    "profile": {
+      "description": "The device profile the load used (load.profile, #830): its name, whether auto picked it or it was named, the options it filled because they were unset, and the platform facts it was picked from. Null for an engine the profiles do not apply to. Added within this format version.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["name", "picked_by", "filled", "facts"],
+      "properties": {
+        "name": {"enum": ["android-gpu", "android-cpu", "desktop-cuda", "desktop-cpu"]},
+        "picked_by": {"enum": ["auto", "named"]},
+        "filled": {"type": "object", "additionalProperties": {"type": "string"}},
+        "facts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["os", "android_litert", "cuda_built", "performance_cores", "physical_cores", "allowed_cpus"],
+          "properties": {
+            "os": {"type": "string"},
+            "android_litert": {"type": "boolean"},
+            "cuda_built": {"type": "boolean"},
+            "performance_cores": {"type": ["integer", "null"], "minimum": 1},
+            "physical_cores": {"type": "integer", "minimum": 1},
+            "allowed_cpus": {"type": "integer", "minimum": 1}
+          }
+        }
+      }
+    },
     "models": {
       "description": "Every model file the render used: a default file from the cache by its verified pinned sha256, a path given on the command line by the sha256 of its content.",
       "type": "array",

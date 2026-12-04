@@ -224,6 +224,20 @@
             "offline"
           ]
         },
+        "profile": {
+          "description": "The device profile (#830): the files and speed-only settings that are fastest on a kind of device. auto (unset) picks android-gpu on an Android build with LiteRT, android-cpu on other Android builds, desktop-cuda when load.device is cuda in a CUDA build, and desktop-cpu otherwise; a named profile is used as named. An option given explicitly always wins over the profile's value for it. The timing report records the profile and the platform facts it was picked from.",
+          "enum": [
+            "auto",
+            "android-gpu",
+            "android-cpu",
+            "desktop-cuda",
+            "desktop-cpu"
+          ],
+          "x-ggtts-flags": [
+            "--profile"
+          ],
+          "x-ggtts-phase": "load"
+        },
         "repetition_penalty": {
           "description": "Qwen3-TTS only: the talker's repetition penalty on codebook 0, above 0; unset is 1.05, the reference CLI's.",
           "type": "number",
@@ -333,7 +347,7 @@
           "x-ggtts-phase": "load"
         },
         "threads": {
-          "description": "CPU threads asked for, capped at the CPUs this process may use; unset is 4.",
+          "description": "CPU threads asked for, capped at the CPUs this process may use; unset is load.profile's: 4 on Android and with CUDA, and on a desktop CPU its performance cores, at most 8.",
           "maximum": 2147483647,
           "minimum": 1,
           "type": "integer",

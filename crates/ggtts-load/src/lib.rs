@@ -16,6 +16,7 @@
 //! (`ggtts-py`) load, refuse, render and guard against panics through it, with the codes and messages they give.
 
 pub mod binding;
+pub mod profile;
 
 use std::path::{Path, PathBuf};
 
@@ -65,6 +66,8 @@ pub fn resolve(
     if req.engine != "fake" && !ENGINES.contains(&req.engine.as_str()) {
         return Err(unknown(&req.engine));
     }
+    let engine = req.engine.clone();
+    profile::apply_for(&engine, req)?;
     // A model named by release is that release's files, resolved like a default ([`ggtts_models::select`]).
     let named = ggtts_models::select(&req.engine, req.model.as_deref()).map_err(|m| format!("--model: {m}"))?;
     if named.is_some() {
@@ -446,6 +449,9 @@ pub struct Tuning {
     /// Where LiteRT keeps the decoder's packed weights: `litert` under the cache root (`load.cache_dir`, else the
     /// per-user cache); none when there is no cache root.
     pub codec_litert_cache: Option<std::path::PathBuf>,
+    /// The device profile (`load.profile`, #830); unset is `auto`. A binding's load resolves it in
+    /// [`binding::open`], with [`profile::apply_for`] as every front end does.
+    pub profile: Option<String>,
 }
 
 impl Tuning {
@@ -474,6 +480,7 @@ impl Tuning {
             codec_runtime: load.codec_runtime.clone(),
             codec_litert: load.codec_litert.clone(),
             codec_litert_cache: cache_root(load.cache_dir.as_deref()).ok().map(|r| r.join("litert")),
+            profile: load.profile.clone(),
         }
     }
 

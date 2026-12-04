@@ -907,7 +907,20 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
     let name = req.engine;
     let speaker = req.speaker.filter(|s| !s.is_empty());
     let instruction = req.instruction.filter(|s| !s.is_empty());
-    let threads = if req.threads <= 0 { DEFAULT_THREADS } else { req.threads };
+    // The device profile (#830), in the step every front end runs: it fills the threads when none are given, and the
+    // device when the binding was given its default (cpu). A binding has no unset device: cpu is its default, so a
+    // profile that names a device (desktop-cuda, named) takes it.
+    let mut profiled = ggtts_core::options::Load {
+        profile: req.tuning.profile.clone(),
+        threads: (req.threads > 0).then_some(req.threads),
+        device: (req.device == Device::Cuda).then(|| "cuda".to_string()),
+        ..Default::default()
+    };
+    crate::profile::apply_for(name, &mut profiled).map_err(|e| key_err("load.profile", e))?;
+    let threads = profiled.threads.filter(|n| *n > 0).unwrap_or(DEFAULT_THREADS);
+    if profiled.device.as_deref() == Some("cuda") {
+        req.device = Device::Cuda;
+    }
     if name != "qwen3-tts" {
         refuse_settings(name, speaker, instruction)?;
     }

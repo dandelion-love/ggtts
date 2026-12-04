@@ -7,6 +7,7 @@
     "speaker": "hk_voice_343",
     "device": "cuda",
     "threads": 8,
+    "profile": "desktop-cpu",
     "offline": true,
     "cache_dir": "cache",
     "kitten_full_head": true,

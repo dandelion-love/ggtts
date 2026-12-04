@@ -193,10 +193,11 @@ void main() {
     bool fetchOptional = false,
     bool reconfigure = false,
     bool offline = false,
+    SharedModelInventory? from,
   }) async {
     final dir = await Directory.systemTemp.createTemp('ggtts-page-test-');
     addTearDown(() => dir.delete(recursive: true));
-    var inventory = SharedModelInventory.empty().prefer(tree);
+    var inventory = from ?? SharedModelInventory.empty().prefer(tree);
     if (existing) {
       for (final f in [talker, codec]) {
         inventory = inventory.record(
@@ -291,6 +292,25 @@ void main() {
       expect(done.offerBytes, 0);
     },
   );
+
+  test('Optimize on an install without the export fetches it once', () async {
+    final (first, fetched) = await page(
+      gpu,
+      existing: true,
+      fetchOptional: true,
+      reconfigure: true,
+    );
+    expect(fetched, ['codec_litert']);
+    expect(first.offerBytes, 0);
+    final (again, refetched) = await page(
+      gpu,
+      fetchOptional: true,
+      reconfigure: true,
+      from: first.inventory,
+    );
+    expect(refetched, isEmpty);
+    expect(again.written, isEmpty);
+  });
 
   test('offline with files missing fetches nothing and says so', () async {
     final (done, fetched) = await page(gpu, offline: true);

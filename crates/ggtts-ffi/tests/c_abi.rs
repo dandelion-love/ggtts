@@ -394,7 +394,7 @@ fn no_model_resolves_the_default_files_and_never_downloads_unless_allowed() {
     // Whether the library has its engines is ggtts-load's feature, not this crate's (as for CUDA above).
     if ggtts_load::engines_built() {
         assert!(
-            msg.contains("qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf")
+            msg.contains("qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf")
                 && msg.contains("https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/")
                 && msg.contains("allow_download"),
             "{msg}"

@@ -2,6 +2,18 @@
 
 ## 2026-12-03
 
+- Ran a 1.7B talker step on the Fold5's NPU through LiteRT (#795), at 4 and 8 of its 28 layers. It matches torch
+  (0.9990 or better), but costs 3.15 ms a layer: about 88 ms a step against ggml's 44.5 ms on 4 threads in the same
+  rounds (+97%). int8 weights ran no faster and failed parity. The talker stays on the CPU.
+- Timed the speculative pass's heads as one call (#793). Seven different fp32 heads cost about 1.5 ms however they are
+  batched, because each reads its own 8 MB. Earlier timings reused head 0 from cache. With int8 heads on the CPU, a K=4
+  pass costs 2.93 ms a code against ggml's 3.08 in the same rounds (−4.9%). That misses the preset 5% bar, and
+  speculation on the NPU is closed.
+- Ran the code predictor's verify pass whole on the Fold5's NPU through LiteRT (#756). The NPU computes K and V
+  repeated to 16 heads wrong (scores saturate at about 11,600), so the export gained `--gqa reshape`, which matches
+  torch at 0.99994. The NPU's part of a pass is 4.1 to 4.3 ms at 1 to 8 rows, but a whole K=4 pass, with the cache
+  copy and its heads on LiteRT's CPU, costs 3.18 ms a code against ggml's 2.95 ms one row on one thread (+7.9%; K=8
+  +26.6%). Speculative codebooks do not pay on the NPU either. The Tab S9 was not measured.
 - Measured LiteRT's GPU fp16 codec decode against fp32 and ggml on 24 lines (#759): its log-mel distance from fp32
   is 10.2x the no-op floor's largest (fp32 against ggml), with ASR CER inside the floor's spread, and 20 and 30 dB of
   planted noise were seen. Measurably different with no functional failure; audibly untested until a blind listen.

@@ -84,12 +84,45 @@ load onto CUDA by itself, since CUDA's output is not the CPU's. A desktop reads 
 on Windows each core's efficiency class (`GetSystemCpuSetInformation`), on Linux the `cpu_core` list of a hybrid
 Intel part (and on Arm each core's cpufreq maximum), on macOS `hw.perflevel0.physicalcpu`. A performance core is
 any core outside the slowest class, counted once whatever its threads. A part with one kind of core counts its
-physical cores (`num_cpus`). Either way the count is capped at 8. Every setting a profile has
+physical cores (`num_cpus`), and so does a hybrid part none of these names, such as an AMD Zen 5 part with Zen 5c cores on Linux. Either way the count is capped at 8. Every setting a profile has
 leaves the output byte-identical: the codes and samples do not depend on the thread count. On an i9-12900K (8
 performance and 8 efficiency cores) a line read at RTF 1.31 with 4 threads and 0.88 with 8, and 16 was no faster
 than 8 ([#602](https://github.com/dandelion-love/ggtts/issues/602)). `ggtts-render`'s timing report carries the
 profile, whether `auto` picked it, what it filled, and the facts it was picked from. Profiles are measured on
 Qwen3-TTS only: Kitten keeps its own defaults, and a profile named for it is refused.
+
+#### Setting up an install: configure
+
+A person sets their own install up for their device once, with **configure**. It picks the profile (`auto` from the
+platform, or the one named), downloads the files that profile renders with that the cache lacks (never offline), and
+saves the choice as `profile.json` in the cache root. Every later load with `load.profile` unset then uses the saved
+profile, and the timing report says `picked_by: configured`. `load.profile` `auto` picks from the platform again, and an
+option given explicitly still wins. A saved file that cannot be used (unreadable, another format, a profile this build
+does not have, or one it cannot run, such as `desktop-cuda` saved by a CUDA build that shares the cache) never fails a
+load: `auto` picks, the load's notice says why (each front end hands it on as it does a download notice), and so does
+the timing report's `saved_ignored`. Configure refuses to save a profile this build cannot run, and a `--device cuda`
+that a build without CUDA cannot use is said on its first line, never saved. Run it again to change the choice.
+
+It is one function, `ggtts_load::profile::configure`, and every front end calls it with the same request: `load.engine`,
+`load.profile`, `load.device`, `load.offline` and `load.cache_dir`. Any other option is refused by name.
+
+| Front end | Call |
+|---|---|
+| `ggtts-render` | `ggtts-render --configure [--profile P] [--device cpu\|cuda] [--offline]` (`GGTTS_CACHE_DIR` sets the cache) |
+| C ABI | `ggtts_configure(options_json, &report)` (version 13) |
+| Python | `ggtts.configure({"load": {...}})` |
+| Kotlin | `Ggtts.configure(optionsJson)` |
+
+Each returns the saved record: the profile, how it was picked, the settings it fills, the platform facts, and each file
+with whether it is present, its size and whether this run fetched it. On a desktop:
+
+```
+$ ggtts-render --configure
+profile desktop-cpu (auto): threads 8
+  talker   qwen3-tts-...-q4_0.gguf, 1.30 GB (1298869472 bytes): present
+  codec    qwen3-tts-...-codec.gguf, 291.15 MB (291150624 bytes): present
+saved C:\Users\me\AppData\Local\ggtts\cache\profile.json
+```
 
 ## Phases
 

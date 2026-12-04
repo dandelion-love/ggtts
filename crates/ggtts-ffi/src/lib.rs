@@ -72,7 +72,8 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 10 adds an engine-owned catalog of verified model releases.
 /// Version 11 adds independent steering URL prefetch.
 /// Version 12 combines the evidence, boundary-stream, catalog, steering and adaptive-clock APIs.
-pub const GGTTS_ABI_VERSION: u32 = 12;
+/// Version 13 adds [`ggtts_configure`]: a person sets the install up for the device once (#830).
+pub const GGTTS_ABI_VERSION: u32 = 13;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -1543,7 +1544,39 @@ pub unsafe extern "C" fn ggtts_prefetch_steer(
     })
 }
 
-/// Free a string returned by [`ggtts_capabilities`], [`ggtts_book_inspect`] or [`ggtts_prefetch_steer`]. NULL is no string.
+/// [`ggtts_configure`] and the Kotlin binding's `Native.configure`: [`binding::configure_document`], the entry every
+/// binding shares.
+pub fn configure_document(json: &str, fetch: &dyn ggtts_models::Fetch) -> Result<String, Fail> {
+    binding::configure_document(json, fetch)
+}
+
+/// Set this install up for this device, once, at a person's request (C-ABI version 13, #830): pick the device
+/// profile (`load.profile`, `auto` when unset, from the platform), download the files it renders with that the cache
+/// lacks (never with `load.offline`), and save the choice in the cache root (`load.cache_dir`, else the per-user
+/// cache), so every later load with `load.profile` unset uses it. `options_json` is an options document giving only
+/// `load.engine`, `load.profile`, `load.device`, `load.offline` and `load.cache_dir`; another option is
+/// [`GGTTS_ERR_ARG`]. `*report` gets the saved record as JSON (format `ggtts-profile/1`, with `saved`, its path), to
+/// free with [`ggtts_string_free`], and NULL on any error.
+///
+/// # Safety
+/// `options_json` is NULL or NUL-terminated; `report` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_configure(options_json: *const c_char, report: *mut *mut c_char) -> i32 {
+    guard(|| {
+        if report.is_null() {
+            return Err((GGTTS_ERR_ARG, "report is NULL".into()));
+        }
+        unsafe { *report = std::ptr::null_mut() };
+        let json = unsafe { arg(options_json, "options_json") }?;
+        let text = configure_document(json, &ggtts_models::Http::default())?;
+        let out = CString::new(text).map_err(|_| (GGTTS_ERR_ENGINE, "report contains NUL".into()))?;
+        unsafe { *report = out.into_raw() };
+        Ok(())
+    })
+}
+
+/// Free a string returned by [`ggtts_capabilities`], [`ggtts_book_inspect`], [`ggtts_prefetch_steer`] or
+/// [`ggtts_configure`]. NULL is no string.
 ///
 /// # Safety
 /// `s` is NULL or exactly one returned string, freed once.

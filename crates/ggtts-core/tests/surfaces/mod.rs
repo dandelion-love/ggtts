@@ -41,6 +41,11 @@ pub const NOT_OPTIONS: &[(Surface, &str, &str)] = &[
     ),
     (Surface::Flag, "-h", "a command: prints the usage"),
     (
+        Surface::Flag,
+        "--configure",
+        "a command: sets the install up for the device and saves the profile (#830)",
+    ),
+    (
         Surface::Python,
         "progress",
         "a callback for download messages, not a value",
@@ -139,6 +144,8 @@ pub fn operation_parameter(surface: Surface, item: &str, name: &str) -> bool {
     match (surface, item) {
         (Surface::C, "ggtts_prefetch_steer") => ["url", "cache_dir", "offline", "path"].contains(&name),
         (Surface::Dart, "prefetchSteer") => ["url", "cacheDir", "offline"].contains(&name),
+        // `ggtts_configure` (#830) takes an options document and hands back its report.
+        (Surface::C, "ggtts_configure") => name == "report",
         _ => false,
     }
 }
@@ -150,6 +157,8 @@ fn prefetch_exemptions_do_not_hide_other_parameters() {
     assert!(!operation_parameter(Surface::Dart, "renderEvidence", "offline"));
     assert!(!operation_parameter(Surface::Dart, "prefetchSteer", "newOption"));
     assert!(!operation_parameter(Surface::C, "ggtts_render_opts", "url"));
+    assert!(operation_parameter(Surface::C, "ggtts_configure", "report"));
+    assert!(!operation_parameter(Surface::C, "ggtts_configure", "threads"));
 }
 
 /// The spellings in `found` that no row of `table` has and that are not listed as not options.

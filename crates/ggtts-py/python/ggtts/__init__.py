@@ -50,7 +50,7 @@ except ImportError:  # pragma: no cover - exercised by the fallback test
     _np = None
 
 __all__ = [
-    "Audio", "TTS", "GgttsError", "OptionError", "load", "options_schema", "write_flac", "DEFAULT_SEED", "ENGINES", "VERSION", "COMMIT",
+    "Audio", "TTS", "GgttsError", "OptionError", "load", "configure", "options_schema", "write_flac", "DEFAULT_SEED", "ENGINES", "VERSION", "COMMIT",
     "OK", "ERR_ARG", "ERR_HANDLE", "ERR_ENGINE", "ERR_PANIC", "ERR_STOPPED", "ERR_BUSY",
 ]
 
@@ -337,6 +337,21 @@ def load(
         progress=progress,
     )
     return TTS(native)
+
+
+def configure(options: Optional[Options] = None) -> dict:
+    """Set this install up for this device, once (the C-ABI's ``ggtts_configure``): pick the device profile
+    (``load.profile``, ``"auto"`` when not given, from the platform), download the files it renders with that the
+    cache lacks (never with ``load.offline``), and save the choice in the cache root, so every later ``load`` with no
+    ``load.profile`` uses it. ``options`` gives only ``load.engine``, ``load.profile``, ``load.device``,
+    ``load.offline`` and ``load.cache_dir``. Returns the saved record: the profile, how it was picked, the facts read,
+    the settings it fills, each file, and ``saved``, its path.
+
+    >>> ggtts.configure()                                   # doctest: +SKIP
+    {'profile': 'desktop-cpu', 'picked_by': 'auto', 'settings': {'load.threads': '8'}, ...}
+    """
+    doc = _document(options)
+    return json.loads(_call(_native.configure, doc, doc))
 
 
 def options_schema() -> dict:

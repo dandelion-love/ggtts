@@ -190,6 +190,11 @@ pub fn options_schema() -> String {
     options_schema_text()
 }
 
+/// `Native.configure`: [`crate::configure_document`], the text `ggtts_configure` returns.
+pub fn configure(json: &str) -> Result<String, Fail> {
+    crate::configure_document(json, &ggtts_models::Http::default())
+}
+
 /// `Native.capabilities`: the capability statement of the engine `handle` names, the text `ggtts_capabilities`
 /// returns (`ggtts_core::capabilities::statement`).
 pub fn capabilities(handle: u64) -> Result<String, Fail> {

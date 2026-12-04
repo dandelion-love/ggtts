@@ -67,7 +67,11 @@ pub fn resolve(
         return Err(unknown(&req.engine));
     }
     let engine = req.engine.clone();
-    profile::apply_for(&engine, req)?;
+    if let Some(r) = profile::apply_for(&engine, req)? {
+        if let Some(why) = &r.saved_ignored {
+            say(&binding::saved_ignored_notice(r.profile, why));
+        }
+    }
     // A model named by release is that release's files, resolved like a default ([`ggtts_models::select`]).
     let named = ggtts_models::select(&req.engine, req.model.as_deref()).map_err(|m| format!("--model: {m}"))?;
     if named.is_some() {
@@ -455,6 +459,8 @@ pub struct Tuning {
     /// `load.device` as the load gave it (`None`: not given). A binding's request always has a device, cpu by
     /// default; this tells an explicit `cpu` from that default, so a named profile never overrides it (#830).
     pub device: Option<String>,
+    /// `load.cache_dir`, where the load reads the profile [`profile::configure`] saved (#830).
+    pub cache_dir: Option<std::path::PathBuf>,
 }
 
 impl Tuning {
@@ -485,6 +491,7 @@ impl Tuning {
             codec_litert_cache: cache_root(load.cache_dir.as_deref()).ok().map(|r| r.join("litert")),
             profile: load.profile.clone(),
             device: load.device.clone(),
+            cache_dir: load.cache_dir.clone(),
         }
     }
 

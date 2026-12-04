@@ -4319,3 +4319,222 @@ fn a_front_end_that_skips_the_profile_step_fails() {
         });
     }));
 }
+
+// ── configure: a person sets their install up for the device (#830 AC8) ──────────────────────────────────────────
+
+/// Where each front end runs `configure` ([`ggtts_load::profile::configure`], the one step): Carried, or Refused with
+/// a reason, or a Gap naming the issue that closes it. Every front end in [`FRONT_ENDS`] has a row.
+const CONFIGURE: &[(&str, Cell)] = &[
+    ("render-story", Carried),
+    ("render-text", Carried),
+    (
+        "book",
+        Refused("ggtts-book renders with the install ggtts-render --configure sets up; it has no setup of its own"),
+    ),
+    ("c-abi", Carried),
+    ("python", Carried),
+    ("kotlin", Carried),
+    // The app's "Optimize for this device" action, over the C ABI, lands with its download by profile (#830 AC4).
+    ("android", Gap(830)),
+    ("kitten", Refused(PARITY_TOOL)),
+];
+
+/// What a probe sees: after configuring `android-cpu` by name in a fresh cache on a planted 6-core desktop, a load in
+/// that cache with `load.profile` unset uses `android-cpu` (4 threads), where `auto` would pick `desktop-cpu` (6).
+fn configure_carried(after: &[(String, Option<i32>)]) -> bool {
+    after == [("android-cpu".to_string(), Some(4))]
+}
+
+/// Run `configure` (given the configure document) then `load` (given the cache), in-process, on a planted 6-core
+/// desktop that reads the real saved file.
+fn configure_resolved(configure: &dyn Fn(&str), load: &dyn Fn(&Path)) -> bool {
+    use ggtts_load::profile::plant;
+    let dir = scratch("configure-probe");
+    plant::plant(plant::platform("desktop:6"));
+    plant::plant_saved(plant::Saved::File);
+    let doc = serde_json::json!({"load": {
+        "engine": "fake", "profile": "android-cpu", "offline": true, "cache_dir": dir.join("cache"),
+    }});
+    configure(&doc.to_string());
+    let _ = plant::taken();
+    load(&dir.join("cache"));
+    let after = plant::taken();
+    plant::plant(None);
+    let _ = std::fs::remove_dir_all(&dir);
+    configure_carried(&after)
+}
+
+fn fake_load_doc(cache: &Path) -> String {
+    serde_json::json!({"load": {"engine": "fake", "cache_dir": cache}}).to_string()
+}
+
+fn configure_probes() -> Vec<(&'static str, bool)> {
+    let mut out = Vec::new();
+    // ggtts-render: `--configure`, then a render in the same cache; the timing report records the resolution.
+    for (id, mode) in [("render-story", "--story"), ("render-text", "--text")] {
+        let dir = scratch(&format!("configure-{id}"));
+        let cache = dir.join("cache");
+        let run = |args: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_ggtts-render"))
+                .args(args)
+                .current_dir(&dir)
+                .env(ggtts_load::profile::plant::ENV, "desktop:6")
+                .env(ggtts_models::CACHE_ENV, &cache)
+                .env_remove("GGTTS_LOG_LEVEL")
+                .env_remove("GGTTS_LOG_FORMAT")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{id} {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let said = run(&[
+            "--configure",
+            "--engine",
+            "fake",
+            "--profile",
+            "android-cpu",
+            "--offline",
+        ]);
+        assert!(said.starts_with("profile android-cpu (named)"), "{id}: {said}");
+        let input = if mode == "--story" { "s.txt" } else { "你好。" };
+        run(&[
+            "--engine",
+            "fake",
+            mode,
+            input,
+            "--out",
+            "o.flac",
+            "--timing-report",
+            "t.json",
+            "--log-level",
+            "error",
+        ]);
+        let report: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("t.json")).unwrap()).unwrap();
+        let p = &report["profile"];
+        let threads = p["filled"]["load.threads"].as_str().and_then(|n| n.parse().ok());
+        let seen = vec![(p["name"].as_str().unwrap_or_default().to_string(), threads)];
+        out.push((id, configure_carried(&seen) && p["picked_by"] == "configured"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    // The C ABI: `ggtts_configure`, then `ggtts_load_opts`.
+    out.push((
+        "c-abi",
+        configure_resolved(
+            &|doc| {
+                use ggtts_ffi::{ggtts_configure, ggtts_string_free};
+                let doc = CString::new(doc).unwrap();
+                let mut report = std::ptr::null_mut();
+                let code = unsafe { ggtts_configure(doc.as_ptr(), &mut report) };
+                assert_eq!(code, 0, "c-abi configure: {}", last_error());
+                let text = unsafe { CStr::from_ptr(report) }.to_string_lossy().into_owned();
+                unsafe { ggtts_string_free(report) };
+                assert!(text.contains("\"ggtts-profile/1\""), "{text}");
+            },
+            &|cache| {
+                let doc = CString::new(fake_load_doc(cache)).unwrap();
+                let mut h = 0u64;
+                let code = unsafe { ggtts_ffi::ggtts_load_opts(doc.as_ptr(), &mut h) };
+                assert_eq!(code, 0, "c-abi load: {}", last_error());
+                let _freed = Freed(h);
+            },
+        ),
+    ));
+    // Python, through its core.
+    out.push((
+        "python",
+        configure_resolved(
+            &|doc| {
+                ggtts_py::core::configure(Some(doc)).map_err(|(_, m)| m).unwrap();
+            },
+            &|cache| {
+                let req = ggtts_py::core::LoadRequest {
+                    options: Some(fake_load_doc(cache)),
+                    ..Default::default()
+                };
+                ggtts_py::core::load(&req, &mut |_| {}).map_err(|(_, m)| m).unwrap();
+            },
+        ),
+    ));
+    // Kotlin, through the core under its JNI layer.
+    out.push((
+        "kotlin",
+        configure_resolved(
+            &|doc| {
+                ggtts_ffi::kotlin::configure(doc).map_err(|(_, m)| m).unwrap();
+            },
+            &|cache| {
+                let h = ggtts_ffi::kotlin::load(&fake_load_doc(cache), &ggtts_ffi::kotlin::LoadArgs::default())
+                    .map_err(|(_, m)| m)
+                    .unwrap();
+                let _freed = Freed(h);
+            },
+        ),
+    ));
+    out
+}
+
+/// #830 AC8: every front end runs `configure` through the one step, refuses it with a reason, or names the issue that
+/// closes its gap; and a Carried one is probed: a load after it, with `load.profile` unset, uses the saved profile.
+#[test]
+fn every_front_end_configures_through_the_one_step_or_refuses() {
+    let ids: BTreeSet<&str> = FRONT_ENDS.iter().map(|f| f.id).collect();
+    let rows: BTreeSet<&str> = CONFIGURE.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, rows, "every front end has a configure row, and only they do");
+    let probes = configure_probes();
+    for (id, cell) in CONFIGURE {
+        match cell {
+            Carried => {
+                let seen = probes.iter().find(|(f, _)| f == id);
+                assert!(
+                    matches!(seen, Some((_, true))),
+                    "{id}: configure is Carried and the probe saw {seen:?}"
+                );
+            }
+            Refused(why) => assert!(!why.is_empty()),
+            Gap(i) => assert_eq!(*i, 830, "{id}: a configure gap closes with #830"),
+        }
+    }
+}
+
+/// The probe sees a front end whose configure saves nothing: the later load is `auto`'s, not the configured one.
+#[test]
+fn a_front_end_whose_configure_saves_nothing_fails() {
+    assert!(!configure_resolved(&|_| {}, &|cache| {
+        let doc = CString::new(fake_load_doc(cache)).unwrap();
+        let mut h = 0u64;
+        assert_eq!(
+            unsafe { ggtts_ffi::ggtts_load_opts(doc.as_ptr(), &mut h) },
+            0,
+            "{}",
+            last_error()
+        );
+        let _freed = Freed(h);
+    },));
+}
+
+/// A configure document that gives an option configure does not take is refused, naming it, on every in-process
+/// front end; and nothing is saved.
+#[test]
+fn configure_refuses_an_option_it_does_not_take() {
+    let dir = scratch("configure-refuse");
+    let doc = serde_json::json!({"load": {"engine": "fake", "threads": 2, "cache_dir": dir.join("cache")}}).to_string();
+    let c = CString::new(doc.clone()).unwrap();
+    let mut report = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { ggtts_ffi::ggtts_configure(c.as_ptr(), &mut report) },
+        ggtts_ffi::GGTTS_ERR_ARG
+    );
+    assert!(report.is_null());
+    assert!(last_error().contains("load.threads"), "{}", last_error());
+    let e = ggtts_py::core::configure(Some(&doc)).unwrap_err();
+    assert!(e.1.contains("load.threads"), "{e:?}");
+    let e = ggtts_ffi::kotlin::configure(&doc).unwrap_err();
+    assert!(e.1.contains("load.threads"), "{e:?}");
+    assert!(!dir.join("cache").join(ggtts_load::profile::SAVED_FILE).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

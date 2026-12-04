@@ -231,11 +231,11 @@ fn the_header_reads_the_same_with_lf_and_crlf_endings() {
 }
 
 #[test]
-fn the_abi_version_is_12_in_the_library_and_the_header() {
-    assert_eq!(ggtts_abi_version(), 12);
-    assert_eq!(GGTTS_ABI_VERSION, 12);
+fn the_abi_version_is_13_in_the_library_and_the_header() {
+    assert_eq!(ggtts_abi_version(), 13);
+    assert_eq!(GGTTS_ABI_VERSION, 13);
     let header = include_str!("../include/ggtts.h");
-    assert_eq!(header_version(header), Some(12), "the header's version");
+    assert_eq!(header_version(header), Some(13), "the header's version");
     // Version 5's functions are declared as the library exports them.
     for decl in [
         "const char *ggtts_model_catalog(void);",
@@ -337,6 +337,47 @@ fn load_on(engine: &str, device: &str) -> (i32, u64) {
     let mut h = 0u64;
     let code = unsafe { ggtts_load_with(e.as_ptr(), ptr::null(), ptr::null(), ptr::null(), 0, &st, &mut h) };
     (code, h)
+}
+
+/// #830: a desktop-cuda profile saved in the cache (by a CUDA build sharing it) never stops this build loading. A
+/// struct's `cpu` loads; so does a struct with no device, since a build without CUDA ignores the saved profile. The
+/// fake engine runs on the CPU only, so a saved cuda reaching it would be refused.
+#[test]
+fn a_saved_cuda_profile_never_stops_a_struct_load() {
+    let dir = std::env::temp_dir().join(format!("ggtts-struct-device-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("profile.json"),
+        r#"{"format": "ggtts-profile/1", "profile": "desktop-cuda"}"#,
+    )
+    .unwrap();
+    let (e, cache) = (c("fake"), c(dir.to_str().unwrap()));
+    let load = |device: Option<&CString>| {
+        let st = GgttsSettings {
+            device: device.map_or(ptr::null(), |d| d.as_ptr()),
+            cache_dir: cache.as_ptr(),
+            ..unset()
+        };
+        let mut h = 0u64;
+        let code = unsafe { ggtts_load_with(e.as_ptr(), ptr::null(), ptr::null(), ptr::null(), 0, &st, &mut h) };
+        (code, h)
+    };
+    let (code, h) = load(Some(&c("cpu")));
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+    let (code, h) = load(None);
+    if cfg!(feature = "cuda") {
+        assert_ne!(code, GGTTS_OK, "a CUDA build uses the saved desktop-cuda");
+    } else {
+        assert_eq!(
+            code,
+            GGTTS_OK,
+            "the saved desktop-cuda reached a build without CUDA: {}",
+            last_error()
+        );
+        assert_eq!(ggtts_free(h), GGTTS_OK);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The device setting: `cpu` (or none) is what `ggtts_load` gives; an unknown device is an argument error; the fake

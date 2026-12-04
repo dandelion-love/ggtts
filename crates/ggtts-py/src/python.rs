@@ -241,6 +241,17 @@ fn options_schema() -> String {
     core::options_schema()
 }
 
+/// Set this install up for this device, once: pick the device profile, download the files it needs, and save the
+/// choice so every later load with `load.profile` unset uses it. `options` is an options document (JSON) giving only
+/// `load.engine`, `load.profile`, `load.device`, `load.offline` and `load.cache_dir`. Returns the report as JSON. The
+/// GIL is released while it runs (and downloads).
+#[pyfunction]
+#[pyo3(signature = (options=None))]
+fn configure(py: Python<'_>, options: Option<String>) -> PyResult<String> {
+    let r = py.allow_threads(|| core::guard_keyed(|| core::configure(options.as_deref())));
+    r.map_err(|(e, key)| keyed_error(py, e, key))
+}
+
 /// The engines this build can load: `fake` always, the model engines with the ggml feature, the planted test
 /// engines with the plant feature.
 fn built_engines() -> Vec<&'static str> {
@@ -262,6 +273,7 @@ fn native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(load, m)?)?;
     m.add_function(wrap_pyfunction!(write_flac, m)?)?;
     m.add_function(wrap_pyfunction!(options_schema, m)?)?;
+    m.add_function(wrap_pyfunction!(configure, m)?)?;
     m.add("OK", core::OK)?;
     m.add("ERR_ARG", core::ERR_ARG)?;
     m.add("ERR_HANDLE", core::ERR_HANDLE)?;

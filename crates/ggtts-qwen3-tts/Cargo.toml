@@ -75,3 +75,7 @@ required-features = ["ggml"]
 [[example]]
 name = "batch_bench"
 required-features = ["ggml"]
+
+[[example]]
+name = "batch_identity"
+required-features = ["ggml"]

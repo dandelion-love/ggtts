@@ -598,7 +598,12 @@ impl ChunkGenerator for QwenGenerator {
     }
 
     fn batch_rows(&self) -> usize {
-        crate::talker::BATCH_ROWS
+        // A batch runs the plain code predictor, so a voice that drafts speculative codebooks is drawn alone.
+        if self.voice.speculate > 1 {
+            1
+        } else {
+            crate::talker::BATCH_ROWS
+        }
     }
 
     /// [`Talker::generate_batch`] at [`BATCH_ROWS`](crate::talker::BATCH_ROWS) rows. Steering and the voice's own
@@ -614,6 +619,12 @@ impl ChunkGenerator for QwenGenerator {
             return Err(EngineError(
                 "a voice with its own trace cannot generate chunks in a batch".into(),
             ));
+        }
+        if self.voice.speculate > 1 {
+            return Err(EngineError(format!(
+                "a voice with speculative codebooks (speculate {}) cannot generate chunks in a batch",
+                self.voice.speculate
+            )));
         }
         if let Some(i) = reqs.iter().position(|r| r.steer.is_some()) {
             return Err(EngineError(format!("request {i} is steered; a batch cannot steer")));

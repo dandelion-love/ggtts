@@ -2,7 +2,9 @@
 //! published v0.0.1 talker cut to one talker layer). A model that small cannot speak; these checks are about tokens.
 //!
 //! * The exactness control: a chunk alone in a padded batch (one real row, the rest dead) gives the same codes as the
-//!   same chunk in the same row of a full batch, at the same seed, in every row. Rows never see each other.
+//!   same chunk in the same row of a full batch, at the same seed, in every row, each call on a fresh talker. Rows
+//!   never see each other: also with prompts of different lengths, and (with the `plant` feature) with rows that end
+//!   on different frames.
 //! * Every chunk of a full batch finishes with frames, and the frames streamed per chunk are its codes.
 //! * Each chunk's end is reported once, with what the call returns for it, and no frame of it arrives after.
 //! * The same batch twice gives the same codes.
@@ -10,7 +12,7 @@
 //!
 //! ```text
 //! eval "$(scripts/tiny_fixture.sh)"
-//! cargo test --release -p ggtts-qwen3-tts --features ggml --test batch -- --ignored --nocapture
+//! cargo test --release -p ggtts-qwen3-tts --features ggml,plant --test batch -- --ignored --nocapture
 //! ```
 #![cfg(feature = "ggml")]
 
@@ -122,24 +124,20 @@ fn chunks(texts: &[String]) -> Vec<BatchChunk<'_>> {
         .collect()
 }
 
-#[test]
-#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
-fn a_chunk_alone_in_a_padded_batch_matches_its_row_in_a_full_one() {
-    let mut t = Talker::load(&tiny(), 4).unwrap();
-    let texts = texts();
-    assert_eq!(texts.len(), BATCH_ROWS);
-    let all = chunks(&texts);
-    let (full, streamed) = run(&mut t, &all, BATCH_ROWS);
-
-    let ncb = t.config.n_codebooks as usize;
+/// The exactness control in every row. Every call gets a freshly loaded talker from `load`, so nothing a full batch
+/// left in the batch caches can carry into the padded single that is compared with it: a planted write into another
+/// lane's slots stays green when one talker is reused, and goes red here.
+fn exact_in_every_row(load: &dyn Fn() -> Talker, all: &[BatchChunk<'_>]) -> Vec<Generation> {
+    assert_eq!(all.len(), BATCH_ROWS);
+    let (full, _) = run(&mut load(), all, BATCH_ROWS);
+    let ncb = load().config.n_codebooks as usize;
     for (i, g) in full.iter().enumerate() {
         println!("chunk {i}: {} frames, stop {:?}", g.codes.len() / ncb, g.stop);
         assert!(!g.codes.is_empty(), "chunk {i} produced no frames");
-        assert_eq!(streamed[i], g.codes, "chunk {i}'s streamed frames are not its codes");
     }
-    // The exactness control in every row: chunk k alone in row k, the other rows dead.
-    let speaker = t.default_speaker().unwrap();
     for (k, chunk) in all.iter().enumerate() {
+        let mut t = load();
+        let speaker = t.default_speaker().unwrap();
         let out = t
             .generate_batch_at(
                 std::slice::from_ref(chunk),
@@ -162,8 +160,83 @@ fn a_chunk_alone_in_a_padded_batch_matches_its_row_in_a_full_one() {
             "chunk {k} alone in row {k} differs from its row in a full batch"
         );
     }
-    let (again, _) = run(&mut t, &all, BATCH_ROWS);
+    let (again, _) = run(&mut load(), all, BATCH_ROWS);
     assert_eq!(again, full, "the same batch twice differs");
+    full
+}
+
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn a_chunk_alone_in_a_padded_batch_matches_its_row_in_a_full_one() {
+    let path = tiny();
+    let texts = texts();
+    assert_eq!(texts.len(), BATCH_ROWS);
+    exact_in_every_row(&|| Talker::load(&path, 4).unwrap(), &chunks(&texts));
+}
+
+/// Rows whose prompts differ in length (two carry a style instruction, of different lengths), so each lane's rope
+/// positions and cache slots run at their own offsets: a row reading another's position would show here.
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn rows_with_prompts_of_different_lengths_keep_their_own_positions() {
+    let path = tiny();
+    let texts = texts();
+    let instructions = [
+        None,
+        Some("用輕快嘅語氣講"),
+        None,
+        Some("慢慢講，好似講故事咁，語氣溫柔啲"),
+    ];
+    let all: Vec<BatchChunk<'_>> = chunks(&texts)
+        .into_iter()
+        .zip(instructions)
+        .map(|(c, instruction)| BatchChunk { instruction, ..c })
+        .collect();
+    exact_in_every_row(&|| Talker::load(&path, 4).unwrap(), &all);
+}
+
+/// Rows that end on different frames (a planted end of speech at frame `3 + seed % 8`, as alone as in the batch):
+/// the live rows after a row goes dead are unchanged, and each end is reported when its row stops, before the batch
+/// returns.
+#[cfg(feature = "plant")]
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn rows_that_end_on_different_frames_leave_the_others_unchanged() {
+    use ggtts_qwen3_tts::talker::Plant;
+    let path = tiny();
+    let texts = texts();
+    let all = chunks(&texts);
+    let load = || Talker::load_planted(&path, 4, Default::default(), Plant::BatchStaggeredEos).unwrap();
+    let full = exact_in_every_row(&load, &all);
+    let ncb = load().config.n_codebooks as usize;
+    let lens: Vec<usize> = full.iter().map(|g| g.codes.len() / ncb).collect();
+    let mut distinct = lens.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert!(
+        distinct.len() > 1,
+        "the planted ends did not stagger the rows: {lens:?}"
+    );
+    // The order the ends arrive in follows the frames they end on.
+    let mut t = load();
+    let speaker = t.default_speaker().unwrap();
+    let mut order = Vec::new();
+    t.generate_batch(
+        &all,
+        &speaker,
+        language_id("chinese").unwrap(),
+        FRAMES,
+        Sampling::default(),
+        BATCH_ROWS,
+        &mut |_, _| {},
+        &mut |i, g| order.push((g.codes.len() / ncb, i)),
+        None,
+    )
+    .unwrap();
+    let mut sorted = order.clone();
+    sorted.sort();
+    assert_eq!(order, sorted, "row ends were not reported as their rows stopped");
+    println!("row ends (frames, chunk): {order:?}");
 }
 
 #[test]
@@ -285,4 +358,38 @@ fn the_engine_batches_four_chunks_and_refuses_a_steered_one() {
         .unwrap_err();
     println!("{}", e.0);
     assert!(e.0.contains("request 1 is steered"), "{}", e.0);
+}
+
+/// A voice that drafts speculative codebooks is not batched: it reports one row, and a batch asked of it is refused.
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn a_speculative_voice_is_not_batched() {
+    let voice = Voice {
+        max_frames: FRAMES,
+        speculate: 2,
+        ..Default::default()
+    };
+    let mut e = Qwen3Tts::load(&tiny(), &codec(), 4, voice).unwrap();
+    let texts = texts();
+    let reqs: Vec<ChunkRequest<'_>> = texts
+        .iter()
+        .take(2)
+        .enumerate()
+        .map(|(i, t)| ChunkRequest {
+            text: t,
+            seed: SEED + i as u64,
+            chunk: i as u32,
+            draw: 0,
+            instruction: None,
+            steer: None,
+        })
+        .collect();
+    let split = e.split().unwrap();
+    assert_eq!(split.generator.batch_rows(), 1);
+    let err = split
+        .generator
+        .generate_batch(&reqs, None, &mut |_, _| {}, &mut |_, _| {})
+        .unwrap_err();
+    println!("{}", err.0);
+    assert!(err.0.contains("speculative codebooks"), "{}", err.0);
 }

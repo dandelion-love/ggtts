@@ -11,9 +11,14 @@
 //! **What is the same as one chunk alone, and what is not.** Each chunk keeps its own seed and its own sampler
 //! stream, drawn in the order one chunk draws (codebook 0, then 1 to 15, per frame), and a dead row draws nothing.
 //! A row's result in a 4-row product does not depend on the other rows, so a chunk gives the same tokens in any
-//! batch of the same `rows`, dead rows included: a batch of one real row is the exactness control. It does not give
-//! the tokens [`Talker::generate`] gives, because a GEMM sums in another order than the GEMV a single row takes:
-//! the same distribution, not the same draw.
+//! batch of the same `rows`, dead rows included: a batch of one real row is the exactness control. It is not
+//! promised the tokens [`Talker::generate`] gives: where a multi-row product takes another kernel than one row (a GEMM
+//! summing in another order than the GEMV, as on a phone's repacked kernels), the draw can move, so the promise is the
+//! same distribution. Where the kernels agree it is the same draw: on an x86 desktop a 4-row batch gave the same codes
+//! and the same audio as one chunk at a time.
+//!
+//! **Not batched here.** Speculative codebooks (`speculate` above 1) are refused by the engine: a batch runs the plain
+//! predictor.
 use super::*;
 
 /// One chunk of a batch.
@@ -48,6 +53,8 @@ struct Lane {
     logits: Vec<f32>,
     hidden: Vec<f32>,
     n_past: i64,
+    /// The frame a planted end of speech lands on ([`Plant::BatchStaggeredEos`]); `None` unplanted.
+    eos_at: Option<i32>,
 }
 
 /// The f16 attention mask for `visible[r]`, the cache rows query row `r` may see, `n_kv` wide.
@@ -476,7 +483,10 @@ impl Talker {
             return Ok(CancelOutcome::Stopped);
         }
         sampling.check()?;
-        if chunks.is_empty() || rows < chunks.len() || rows > MAX_BATCH_ROWS {
+        if rows > MAX_BATCH_ROWS {
+            return Err(err(format!("a batch has at most {MAX_BATCH_ROWS} rows, not {rows}")));
+        }
+        if chunks.is_empty() || rows < chunks.len() {
             return Err(err(format!(
                 "a batch takes 1 to {rows} chunks in {rows} rows (at most {MAX_BATCH_ROWS}), not {}",
                 chunks.len()
@@ -514,6 +524,7 @@ impl Talker {
                 stop: None,
                 logits: Vec::new(),
                 hidden: Vec::new(),
+                eos_at: (self.plant == Plant::BatchStaggeredEos).then(|| 3 + (ch.seed % 8) as i32),
             });
         }
         if max_len <= 0 {
@@ -561,7 +572,7 @@ impl Talker {
                 } else {
                     sample_top_k_p(logits, sampling, &mut lane.rng)
                 };
-                if next == c.codec_eos_id {
+                if next == c.codec_eos_id || lane.eos_at.is_some_and(|f| frame >= f) {
                     lane.stop = Some(Stop::Eos);
                 } else {
                     lane.history.push(next);

@@ -273,6 +273,28 @@ pub trait ChunkGenerator {
             self.family()
         )))
     }
+    /// How many chunks [`generate_batch`](Self::generate_batch) runs in one pass. 1, the default, means the engine
+    /// does not batch.
+    fn batch_rows(&self) -> usize {
+        1
+    }
+    /// Generates up to [`batch_rows`](Self::batch_rows) chunks together, each weight read once per step for all of
+    /// them (#353), handing each chunk's frames to `on_frame(i, frame)` as they are drawn and polling `cancel` once
+    /// per step. One result per request, in order; a chunk that ends early waits for the batch's longest. Each chunk
+    /// keeps its own seed, and its tokens are those it gives in any batch of the same rows, padding included: the
+    /// same distribution as [`generate`](Self::generate), not the same draw. The default refuses.
+    fn generate_batch(
+        &mut self,
+        reqs: &[ChunkRequest<'_>],
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(usize, &[u16]),
+    ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
+        let _ = (reqs, cancel, on_frame);
+        Err(EngineError(format!(
+            "the {} engine cannot generate chunks in a batch",
+            self.family()
+        )))
+    }
 }
 
 /// The decoder half of an engine: codec tokens to PCM ([`Engine::decode`]).

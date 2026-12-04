@@ -1,0 +1,210 @@
+//! Several chunks in one batched pass (`Talker::generate_batch`) on the tiny fixture (`fixtures/tiny/`: the
+//! published v0.0.1 talker cut to one talker layer). A model that small cannot speak; these checks are about tokens.
+//!
+//! * The exactness control: a chunk alone in a padded batch (one real row, the rest dead) gives the same codes as the
+//!   same chunk in the same row of a full batch, at the same seed. Rows never see each other.
+//! * Every chunk of a full batch finishes with frames, and the frames streamed per chunk are its codes.
+//! * The same batch twice gives the same codes.
+//! * A batch the call cannot take is refused before anything is generated.
+//!
+//! ```text
+//! eval "$(scripts/tiny_fixture.sh)"
+//! cargo test --release -p ggtts-qwen3-tts --features ggml --test batch -- --ignored --nocapture
+//! ```
+#![cfg(feature = "ggml")]
+
+use std::path::PathBuf;
+
+use ggtts_core::cancel::CancelOutcome;
+use ggtts_core::engine::{ChunkRequest, Engine};
+use ggtts_qwen3_tts::engine::{Qwen3Tts, Voice};
+use ggtts_qwen3_tts::talker::{language_id, BatchChunk, Generation, Sampling, Talker, BATCH_ROWS};
+use sha2::{Digest, Sha256};
+
+const FRAMES: i32 = 24;
+const SEED: u64 = 20260905;
+
+fn here() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn source(key: &str) -> String {
+    let text = std::fs::read_to_string(here().join("fixtures/tiny/SOURCE")).unwrap();
+    text.lines()
+        .find_map(|l| l.strip_prefix(&format!("{key}=")))
+        .unwrap_or_else(|| panic!("fixtures/tiny/SOURCE has no {key}"))
+        .trim()
+        .to_string()
+}
+
+/// The tiny talker, refused unless it is the pinned file.
+fn tiny() -> PathBuf {
+    let p = PathBuf::from(std::env::var("GGTTS_TINY_TALKER").expect("set GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"));
+    let got: String = Sha256::digest(std::fs::read(&p).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(got, source("CUT_SHA256"), "GGTTS_TINY_TALKER is not the pinned file");
+    p
+}
+
+fn codec() -> PathBuf {
+    let p = PathBuf::from(std::env::var("GGTTS_CODEC").expect("set GGTTS_CODEC (scripts/tiny_fixture.sh)"));
+    let got: String = Sha256::digest(std::fs::read(&p).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(got, source("CODEC_SHA256"), "GGTTS_CODEC is not the pinned file");
+    p
+}
+
+fn texts() -> Vec<String> {
+    std::fs::read_to_string(here().join("fixtures/cpu/texts.tsv"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(_, t)| t.to_string())
+        .take(BATCH_ROWS)
+        .collect()
+}
+
+fn run(t: &mut Talker, chunks: &[BatchChunk<'_>], rows: usize) -> (Vec<Generation>, Vec<Vec<i32>>) {
+    let speaker = t.default_speaker().unwrap();
+    let mut streamed = vec![Vec::new(); chunks.len()];
+    let out = t
+        .generate_batch(
+            chunks,
+            &speaker,
+            language_id("chinese").unwrap(),
+            FRAMES,
+            Sampling::default(),
+            rows,
+            &mut |i, codes| streamed[i].extend_from_slice(codes),
+            None,
+        )
+        .unwrap();
+    let CancelOutcome::Completed(g) = out else {
+        panic!("not cancelled, yet stopped")
+    };
+    (g, streamed)
+}
+
+fn chunks(texts: &[String]) -> Vec<BatchChunk<'_>> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| BatchChunk {
+            text: t,
+            instruction: None,
+            seed: SEED + i as u64,
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn a_chunk_alone_in_a_padded_batch_matches_its_row_in_a_full_one() {
+    let mut t = Talker::load(&tiny(), 4).unwrap();
+    let texts = texts();
+    assert_eq!(texts.len(), BATCH_ROWS);
+    let all = chunks(&texts);
+    let (full, streamed) = run(&mut t, &all, BATCH_ROWS);
+    let (alone, _) = run(&mut t, &all[..1], BATCH_ROWS);
+    let ncb = t.config.n_codebooks as usize;
+    for (i, g) in full.iter().enumerate() {
+        println!("chunk {i}: {} frames, stop {:?}", g.codes.len() / ncb, g.stop);
+        assert!(!g.codes.is_empty(), "chunk {i} produced no frames");
+        assert_eq!(streamed[i], g.codes, "chunk {i}'s streamed frames are not its codes");
+    }
+    assert_eq!(alone[0], full[0], "row 0 alone differs from row 0 in a full batch");
+    let (again, _) = run(&mut t, &all, BATCH_ROWS);
+    assert_eq!(again, full, "the same batch twice differs");
+}
+
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn a_batch_it_cannot_take_is_refused() {
+    let mut t = Talker::load(&tiny(), 4).unwrap();
+    let texts = texts();
+    let speaker = t.default_speaker().unwrap();
+    let lang = language_id("chinese").unwrap();
+    let all = chunks(&texts);
+    let mut refused = |c: &[BatchChunk<'_>], rows: usize| {
+        t.generate_batch(
+            c,
+            &speaker,
+            lang,
+            FRAMES,
+            Sampling::default(),
+            rows,
+            &mut |_, _| {},
+            None,
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{} chunks in {rows} rows were not refused", c.len()))
+        .0
+    };
+    println!("{}", refused(&[], BATCH_ROWS));
+    println!("{}", refused(&all, 2));
+    println!("{}", refused(&all, 17));
+}
+
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn the_engine_batches_four_chunks_and_refuses_a_steered_one() {
+    let voice = Voice {
+        max_frames: FRAMES,
+        ..Default::default()
+    };
+    let mut e = Qwen3Tts::load(&tiny(), &codec(), 4, voice).unwrap();
+    let h = Talker::load(&tiny(), 1).unwrap().config.hidden_size as usize;
+    let texts = texts();
+    let reqs: Vec<ChunkRequest<'_>> = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| ChunkRequest {
+            text: t,
+            seed: SEED + i as u64,
+            chunk: i as u32,
+            draw: 0,
+            instruction: None,
+            steer: None,
+        })
+        .collect();
+    let split = e.split().unwrap();
+    assert_eq!(split.generator.batch_rows(), BATCH_ROWS);
+    let mut frames = vec![0usize; reqs.len()];
+    let out = split
+        .generator
+        .generate_batch(&reqs, None, &mut |i, f| {
+            assert_eq!(f.len(), 16);
+            frames[i] += 1;
+        })
+        .unwrap();
+    let CancelOutcome::Completed(gs) = out else {
+        panic!("not cancelled, yet stopped")
+    };
+    assert_eq!(gs.len(), reqs.len());
+    for (i, g) in gs.iter().enumerate() {
+        assert_eq!(
+            g.codes.frames.len(),
+            frames[i] * 16,
+            "chunk {i}'s streamed frames are not its codes"
+        );
+        assert!(frames[i] > 0, "chunk {i} produced no frames");
+    }
+    let v = vec![0.0f32; h];
+    let file = ggtts_core::steer::write_safetensors(&[("talker.layer.0", v.as_slice())]);
+    let steer = ggtts_core::steer::SteerFile::parse(&file)
+        .unwrap()
+        .select(None, 1.0)
+        .unwrap();
+    let mut steered = reqs.clone();
+    steered[1].steer = Some(&steer);
+    let e = split
+        .generator
+        .generate_batch(&steered, None, &mut |_, _| {})
+        .unwrap_err();
+    println!("{}", e.0);
+    assert!(e.0.contains("request 1 is steered"), "{}", e.0);
+}

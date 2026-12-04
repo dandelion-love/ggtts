@@ -191,6 +191,10 @@ impl Sampling {
 
 #[cfg(feature = "plant")]
 pub use planted::Plant;
+
+#[path = "talker_batch.rs"]
+mod batch;
+pub use batch::{BatchChunk, BATCH_ROWS, MAX_BATCH_ROWS};
 #[cfg(not(feature = "plant"))]
 use planted::Plant;
 
@@ -600,6 +604,8 @@ pub struct TalkerModel {
     cp_meta: Meta,
     cache: Option<Cache>,
     cp_cache: Option<Cache>,
+    /// The caches a batch of chunks runs over (#353).
+    batch: Option<batch::BatchCaches>,
     /// The default code predictor's last prefill time, which its caller collects (#610).
     cp_prefill_ns: Option<u128>,
     plant: Plant,
@@ -1015,6 +1021,7 @@ impl Talker {
             cp_meta: Meta::new(CODE_PRED_MAX_NODES),
             cache: None,
             cp_cache: None,
+            batch: None,
             cp_prefill_ns: None,
             plant,
         }))
@@ -1291,84 +1298,20 @@ impl Talker {
         let steer = self.steer_rows(steer)?;
         let c = self.config.clone();
         let h = c.hidden_size as usize;
-        let spk = self
-            .speaker_id(speaker)
-            .ok_or_else(|| err(format!("unknown speaker: {speaker}")))?;
-        let speaker_embd = self.model.embedding_rows(self.model.codec_embd, &[spk])?;
-        let text_tokens = self.tokenizer.encode_for_tts(text.as_bytes())?;
-        if text_tokens.len() < 4 {
-            return Err(err("need at least 4 text tokens"));
-        }
+        let (spk, text_tokens) = self.prompt_tokens(text, speaker)?;
         if max_len <= 0 {
             return Ok(ggtts_core::cancel::CancelOutcome::Completed(Generation {
                 codes: Vec::new(),
                 stop: Stop::Cap,
             }));
         }
-
-        // The prompt (`build_prefill_graph`, non-ICL branch).
-        let special = self.project_text(&[c.tts_bos_id, c.tts_eos_id, c.tts_pad_id])?;
-        let tts_bos = special[0..h].to_vec();
-        let tts_eos = special[h..2 * h].to_vec();
-        let tts_pad = special[2 * h..3 * h].to_vec();
-        // The instruction's rows: `encode_instruct` (`pipeline_synthesize.cpp:1321-1324`), then the text projection
-        // (`transformer_embeddings.cpp:301-314`). Nothing for no instruction or an empty one.
-        let instruct_tokens = match instruction {
-            Some(i) if !i.is_empty() => self.tokenizer.encode_instruct(i.as_bytes())?,
-            _ => Vec::new(),
-        };
-        let instruct = if instruct_tokens.is_empty() {
-            Vec::new()
-        } else {
-            self.project_text(&instruct_tokens)?
-        };
-        let role = self.project_text(&text_tokens[..3])?;
-        let codec_prefill: Vec<i32> = if language_id < 0 {
-            vec![c.codec_nothink_id, c.codec_think_bos_id, c.codec_think_eos_id]
-        } else {
-            vec![
-                c.codec_think_id,
-                c.codec_think_bos_id,
-                language_id,
-                c.codec_think_eos_id,
-            ]
-        };
-        let codec_prefill_embed = self.model.embedding_rows(self.model.codec_embd, &codec_prefill)?;
-        let codec_tail_embed = self
-            .model
-            .embedding_rows(self.model.codec_embd, &[c.codec_pad_id, c.codec_bos_id])?;
-        let mut codec_input = codec_prefill_embed;
-        codec_input.extend_from_slice(&speaker_embd);
-        codec_input.extend_from_slice(&codec_tail_embed);
-        let codec_input_len = codec_input.len() / h;
-        let overlay_len = codec_input_len - 1;
-        let mut codec_plus_overlay = vec![0f32; overlay_len * h];
-        for t in 0..overlay_len {
-            let overlay = if t == overlay_len - 1 { &tts_bos } else { &tts_pad };
-            for j in 0..h {
-                codec_plus_overlay[t * h + j] = overlay[j] + codec_input[t * h + j];
-            }
-        }
-        let body_count = text_tokens.len() as i64 - 3 - 5;
-        if body_count <= 0 {
-            return Err(err("the text has no body tokens"));
-        }
-        let body = self.project_text(&text_tokens[3..3 + body_count as usize])?;
-        let codec_bos = &codec_tail_embed[h..2 * h];
-        // The instruction rows first, then the role rows (`transformer_embeddings.cpp:656-668`).
-        let (first, second) = if self.plant == Plant::InstructionAfterRole {
-            (role, instruct)
-        } else {
-            (instruct, role)
-        };
-        let mut prefill = first;
-        prefill.extend_from_slice(&second);
-        prefill.extend_from_slice(&codec_plus_overlay);
-        prefill.extend((0..h).map(|j| body[j] + codec_bos[j]));
-        let prefill_len = (prefill.len() / h) as i64;
-        let mut trailing: Vec<f32> = body[h..].to_vec();
-        trailing.extend_from_slice(&tts_eos);
-        let trailing_len = trailing.len() / h;
+        let Prompt {
+            prefill,
+            prefill_len,
+            trailing,
+            trailing_len,
+            tts_pad,
+        } = self.prompt_rows(spk, &text_tokens, instruction, language_id)?;
 
         // Caches: the talker's sized to the request (`generate:140-152`), the predictor's 16 rows.
         let required = prefill_len + max_len as i64 + 8;
@@ -1531,6 +1474,114 @@ impl Talker {
             codes: out,
             stop,
         }))
+    }
+}
+
+/// A chunk's talker prompt: the prefill rows, then the text rows the steps overlay one per frame (`trailing`), and
+/// the pad row they overlay after it (`build_prefill_graph`, non-ICL branch).
+pub(crate) struct Prompt {
+    pub(crate) prefill: Vec<f32>,
+    pub(crate) prefill_len: i64,
+    pub(crate) trailing: Vec<f32>,
+    pub(crate) trailing_len: usize,
+    pub(crate) tts_pad: Vec<f32>,
+}
+
+impl Talker {
+    /// The speaker id and the text's tokens, refusing an unknown speaker or a text under 4 tokens.
+    pub(crate) fn prompt_tokens(&mut self, text: &str, speaker: &str) -> Result<(i32, Vec<i32>), EngineError> {
+        let spk = self
+            .speaker_id(speaker)
+            .ok_or_else(|| err(format!("unknown speaker: {speaker}")))?;
+        let text_tokens = self.tokenizer.encode_for_tts(text.as_bytes())?;
+        if text_tokens.len() < 4 {
+            return Err(err("need at least 4 text tokens"));
+        }
+        Ok((spk, text_tokens))
+    }
+
+    /// The prompt rows for a speaker and a text's tokens ([`prompt_tokens`](Self::prompt_tokens)).
+    pub(crate) fn prompt_rows(
+        &mut self,
+        spk: i32,
+        text_tokens: &[i32],
+        instruction: Option<&str>,
+        language_id: i32,
+    ) -> Result<Prompt, EngineError> {
+        let c = self.config.clone();
+        let h = c.hidden_size as usize;
+        let speaker_embd = self.model.embedding_rows(self.model.codec_embd, &[spk])?;
+
+        // The prompt (`build_prefill_graph`, non-ICL branch).
+        let special = self.project_text(&[c.tts_bos_id, c.tts_eos_id, c.tts_pad_id])?;
+        let tts_bos = special[0..h].to_vec();
+        let tts_eos = special[h..2 * h].to_vec();
+        let tts_pad = special[2 * h..3 * h].to_vec();
+        // The instruction's rows: `encode_instruct` (`pipeline_synthesize.cpp:1321-1324`), then the text projection
+        // (`transformer_embeddings.cpp:301-314`). Nothing for no instruction or an empty one.
+        let instruct_tokens = match instruction {
+            Some(i) if !i.is_empty() => self.tokenizer.encode_instruct(i.as_bytes())?,
+            _ => Vec::new(),
+        };
+        let instruct = if instruct_tokens.is_empty() {
+            Vec::new()
+        } else {
+            self.project_text(&instruct_tokens)?
+        };
+        let role = self.project_text(&text_tokens[..3])?;
+        let codec_prefill: Vec<i32> = if language_id < 0 {
+            vec![c.codec_nothink_id, c.codec_think_bos_id, c.codec_think_eos_id]
+        } else {
+            vec![
+                c.codec_think_id,
+                c.codec_think_bos_id,
+                language_id,
+                c.codec_think_eos_id,
+            ]
+        };
+        let codec_prefill_embed = self.model.embedding_rows(self.model.codec_embd, &codec_prefill)?;
+        let codec_tail_embed = self
+            .model
+            .embedding_rows(self.model.codec_embd, &[c.codec_pad_id, c.codec_bos_id])?;
+        let mut codec_input = codec_prefill_embed;
+        codec_input.extend_from_slice(&speaker_embd);
+        codec_input.extend_from_slice(&codec_tail_embed);
+        let codec_input_len = codec_input.len() / h;
+        let overlay_len = codec_input_len - 1;
+        let mut codec_plus_overlay = vec![0f32; overlay_len * h];
+        for t in 0..overlay_len {
+            let overlay = if t == overlay_len - 1 { &tts_bos } else { &tts_pad };
+            for j in 0..h {
+                codec_plus_overlay[t * h + j] = overlay[j] + codec_input[t * h + j];
+            }
+        }
+        let body_count = text_tokens.len() as i64 - 3 - 5;
+        if body_count <= 0 {
+            return Err(err("the text has no body tokens"));
+        }
+        let body = self.project_text(&text_tokens[3..3 + body_count as usize])?;
+        let codec_bos = &codec_tail_embed[h..2 * h];
+        // The instruction rows first, then the role rows (`transformer_embeddings.cpp:656-668`).
+        let (first, second) = if self.plant == Plant::InstructionAfterRole {
+            (role, instruct)
+        } else {
+            (instruct, role)
+        };
+        let mut prefill = first;
+        prefill.extend_from_slice(&second);
+        prefill.extend_from_slice(&codec_plus_overlay);
+        prefill.extend((0..h).map(|j| body[j] + codec_bos[j]));
+        let prefill_len = (prefill.len() / h) as i64;
+        let mut trailing: Vec<f32> = body[h..].to_vec();
+        trailing.extend_from_slice(&tts_eos);
+        let trailing_len = trailing.len() / h;
+        Ok(Prompt {
+            prefill,
+            prefill_len,
+            trailing,
+            trailing_len,
+            tts_pad,
+        })
     }
 }
 
@@ -1743,8 +1794,46 @@ impl TalkerModel {
         layer_indices: &[usize],
         layer_outputs: &mut Vec<(usize, T)>,
     ) -> T {
-        let c = &self.config;
         let cache = self.cache.as_ref().unwrap();
+        self.talker_layers_on(
+            ctx,
+            gf,
+            cache,
+            inp,
+            n_tokens,
+            n_kv_pad,
+            pos,
+            pos,
+            mrope_pos,
+            mask,
+            prefill,
+            steer,
+            layer_indices,
+            layer_outputs,
+        )
+    }
+
+    /// [`talker_layers`](Self::talker_layers) over `cache`, each row's keys and values written to cache row
+    /// `slots[r]` rather than its position: a batch (#353) interleaves its chunks' rows in one cache.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn talker_layers_on(
+        &self,
+        ctx: Ctx,
+        gf: *mut g::ggml_cgraph,
+        cache: &Cache,
+        inp: T,
+        n_tokens: i64,
+        n_kv_pad: i64,
+        pos: T,
+        slots: T,
+        mrope_pos: T,
+        mask: T,
+        prefill: bool,
+        steer: &[(usize, T)],
+        layer_indices: &[usize],
+        layer_outputs: &mut Vec<(usize, T)>,
+    ) -> T {
+        let c = &self.config;
         let (hd, nh, nkv) = (c.head_dim as i64, c.n_heads as i64, c.n_kv_heads as i64);
         let eps = c.rms_norm_eps;
         let mut sections = c.mrope_section.map(|s| [s[0], s[1], s[2], 0]).unwrap_or([0; 4]);
@@ -1863,8 +1952,8 @@ impl TalkerModel {
             let vc2 = g::ggml_view_2d(ctx, vc, hd * nkv, cache.n_ctx, (*vc).nb[2], 0);
             let k2 = g::ggml_view_2d(ctx, k, hd * nkv, n_tokens, (*k).nb[2], 0);
             let v2 = g::ggml_view_2d(ctx, v, hd * nkv, n_tokens, (*v).nb[2], 0);
-            g::ggml_build_forward_expand(gf, g::ggml_set_rows(ctx, kc2, k2, pos));
-            g::ggml_build_forward_expand(gf, g::ggml_set_rows(ctx, vc2, v2, pos));
+            g::ggml_build_forward_expand(gf, g::ggml_set_rows(ctx, kc2, k2, slots));
+            g::ggml_build_forward_expand(gf, g::ggml_set_rows(ctx, vc2, v2, slots));
             let kk = g::ggml_view_3d(ctx, kc, hd, nkv, n_kv_pad, (*kc).nb[1], (*kc).nb[2], 0);
             let vv = g::ggml_view_3d(ctx, vc, hd, nkv, n_kv_pad, (*vc).nb[1], (*vc).nb[2], 0);
             let qq = g::ggml_permute(ctx, q, 0, 2, 1, 3);
@@ -2277,8 +2366,25 @@ impl TalkerModel {
         n_view: i64,
         mask: T,
     ) -> T {
-        let c = &self.config;
         let cache = self.cp_cache.as_ref().unwrap();
+        self.cp_layers_on(ctx, gf, cache, inp, n_tokens, pos, slots, n_view, mask)
+    }
+
+    /// [`cp_layers_at`](Self::cp_layers_at) over `cache`: a batch (#353) runs its rows over its own cache.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn cp_layers_on(
+        &self,
+        ctx: Ctx,
+        gf: *mut g::ggml_cgraph,
+        cache: &Cache,
+        inp: T,
+        n_tokens: i64,
+        pos: T,
+        slots: T,
+        n_view: i64,
+        mask: T,
+    ) -> T {
+        let c = &self.config;
         let (hd, nh, nkv) = (c.cp_head_dim as i64, c.cp_n_heads as i64, c.cp_n_kv_heads as i64);
         let eps = c.cp_rms_norm_eps;
         let neox = g::GGML_ROPE_TYPE_NEOX as i32;

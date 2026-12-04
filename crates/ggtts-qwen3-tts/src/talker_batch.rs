@@ -1,0 +1,625 @@
+//! Several chunks in one batched pass (#353): the talker step and the code predictor's passes run once for up to
+//! `rows` chunks, so each weight is read once for all of them. On a phone's repacked kernels a 4-row product costs
+//! about 1.4x a 1-row one (the talker) to 1.7x (a code-predictor pass), where 2 and 3 rows cost nearly 2x and 3x:
+//! ggml runs a GEMM per block of 4 rows and a GEMV for each row left over. So a batch is padded to `rows` with dead
+//! rows rather than shrunk.
+//!
+//! **Layout.** One talker cache and one code-predictor cache hold every row, interleaved: row `b`'s position `p` is
+//! cache row `p * rows + b`. The attention mask lets each row see only its own positions, so rows never mix, and a
+//! dead row sees only the slot it writes. Each chunk is prefilled alone into its lane at the start.
+//!
+//! **What is the same as one chunk alone, and what is not.** Each chunk keeps its own seed and its own sampler
+//! stream, drawn in the order one chunk draws (codebook 0, then 1 to 15, per frame), and a dead row draws nothing.
+//! A row's result in a 4-row product does not depend on the other rows, so a chunk gives the same tokens in any
+//! batch of the same `rows`, dead rows included: a batch of one real row is the exactness control. It does not give
+//! the tokens [`Talker::generate`] gives, because a GEMM sums in another order than the GEMV a single row takes:
+//! the same distribution, not the same draw.
+use super::*;
+
+/// One chunk of a batch.
+#[derive(Debug, Clone, Copy)]
+pub struct BatchChunk<'a> {
+    pub text: &'a str,
+    pub instruction: Option<&'a str>,
+    pub seed: u64,
+}
+
+/// The rows a batch runs at unless told otherwise: the repacked kernels' GEMM block.
+pub const BATCH_ROWS: usize = 4;
+
+/// The largest batch [`Talker::generate_batch`] takes.
+pub const MAX_BATCH_ROWS: usize = 16;
+
+/// The talker and code-predictor caches a batch runs over, kept across calls while they are large enough.
+pub(crate) struct BatchCaches {
+    talker: Cache,
+    cp: Cache,
+    rows: usize,
+}
+
+/// A row's chunk state inside [`Talker::generate_batch`].
+struct Lane {
+    prompt: Prompt,
+    rng: Philox,
+    history: Vec<i32>,
+    out: Vec<i32>,
+    stop: Option<Stop>,
+    logits: Vec<f32>,
+    hidden: Vec<f32>,
+    n_past: i64,
+}
+
+/// The f16 attention mask for `visible[r]`, the cache rows query row `r` may see, `n_kv` wide.
+fn mask_rows(n_kv: i64, visible: &[Vec<i64>]) -> Vec<u16> {
+    // SAFETY: plain conversions.
+    let (zero, neg) = unsafe { (g::ggml_fp32_to_fp16(0.0), g::ggml_fp32_to_fp16(f32::NEG_INFINITY)) };
+    let mut m = vec![neg; visible.len() * n_kv as usize];
+    for (r, v) in visible.iter().enumerate() {
+        for &k in v {
+            if k < n_kv {
+                m[r * n_kv as usize + k as usize] = zero;
+            }
+        }
+    }
+    m
+}
+
+impl TalkerModel {
+    /// Caches for `rows` lanes of `positions` each, reused when the last ones were made for as many rows and are
+    /// large enough.
+    fn batch_caches(&mut self, rows: usize, positions: i64) -> Result<(), EngineError> {
+        let need = positions * rows as i64;
+        if self.batch.as_ref().is_some_and(|b| {
+            b.rows == rows && b.talker.n_ctx >= need && b.talker.n_ctx <= (need * 2).max(512 * rows as i64)
+        }) {
+            return Ok(());
+        }
+        self.batch = None;
+        let c = self.config.clone();
+        let talker = self.new_cache(
+            g::GGML_TYPE_F16,
+            [c.head_dim as i64, c.n_kv_heads as i64, need],
+            c.n_layers as usize,
+            need,
+        )?;
+        let cp_ctx = CODE_PRED_CTX * rows as i64;
+        let cp = self.new_cache(
+            g::GGML_TYPE_F16,
+            [c.cp_head_dim as i64, cp_ctx, c.cp_n_kv_heads as i64],
+            c.cp_layers as usize,
+            cp_ctx,
+        )?;
+        self.batch = Some(BatchCaches { talker, cp, rows });
+        Ok(())
+    }
+
+    /// The talker inputs for `n` query rows at rope positions `rope`, writing cache rows `slots`: (pos, slots,
+    /// M-RoPE pos or null, mask).
+    unsafe fn batch_inputs(&self, ctx: Ctx, n: i64, n_kv: i64) -> (T, T, T, T) {
+        let (pos, mrope_pos, mask) = self.talker_inputs(ctx, n, n_kv);
+        let slots = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, n);
+        g::ggml_set_input(slots);
+        (pos, slots, mrope_pos, mask)
+    }
+
+    unsafe fn set_batch_inputs(
+        &self,
+        (pos, slots, mrope_pos, mask): (T, T, T, T),
+        rope: &[i32],
+        slot: &[i32],
+        n_kv: i64,
+        visible: &[Vec<i64>],
+    ) {
+        let n = rope.len();
+        // Under M-RoPE the plain positions feed nothing (the slots index the cache), so ggml gave them no buffer.
+        if !(*pos).buffer.is_null() {
+            g::ggml_backend_tensor_set(pos, rope.as_ptr().cast(), 0, n * 4);
+        }
+        g::ggml_backend_tensor_set(slots, slot.as_ptr().cast(), 0, n * 4);
+        if !mrope_pos.is_null() {
+            let mut m = vec![0i32; 4 * n];
+            for (i, &v) in rope.iter().enumerate() {
+                m[i] = v;
+                m[i + n] = v;
+                m[i + 2 * n] = v;
+            }
+            g::ggml_backend_tensor_set(mrope_pos, m.as_ptr().cast(), 0, m.len() * 4);
+        }
+        let mk = mask_rows(n_kv, visible);
+        g::ggml_backend_tensor_set(mask, mk.as_ptr().cast(), 0, mk.len() * 2);
+    }
+
+    /// The batch's talker cache width to attend over, covering every cache row up to `max_slot`.
+    fn batch_kv(&self, max_slot: i64) -> i64 {
+        let n_ctx = self.batch.as_ref().unwrap().talker.n_ctx;
+        n_ctx.min(ggtts_ggml_sys::pad_to(max_slot + 1, 256))
+    }
+
+    /// Prefills lane `lane` of `rows` with `embd` (`n` prompt rows) from position 0: the last row's logits and
+    /// hidden state, as [`talker_prefill`](Self::talker_prefill) returns them.
+    fn batch_prefill(
+        &mut self,
+        lane: usize,
+        rows: usize,
+        embd: &[f32],
+        n: i64,
+    ) -> Result<(Vec<f32>, Vec<f32>), EngineError> {
+        let h = self.config.hidden_size as i64;
+        let vocab = self.config.codec_vocab_size as usize;
+        let b = rows as i64;
+        let rope: Vec<i32> = (0..n as i32).collect();
+        let slot: Vec<i32> = (0..n).map(|p| (p * b + lane as i64) as i32).collect();
+        let n_kv = self.batch_kv(*slot.last().unwrap() as i64);
+        let visible: Vec<Vec<i64>> = (0..n).map(|q| (0..=q).map(|p| p * b + lane as i64).collect()).collect();
+        // SAFETY: as in talker_prefill_rows.
+        unsafe {
+            let ctx = self.meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, MAX_NODES, false);
+            let inp = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, h, n);
+            g::ggml_set_input(inp);
+            let ins = self.batch_inputs(ctx, n, n_kv);
+            let cache = &self.batch.as_ref().unwrap().talker;
+            let hidden = self.talker_layers_on(
+                ctx,
+                gf,
+                cache,
+                inp,
+                n,
+                n_kv,
+                ins.0,
+                ins.1,
+                ins.2,
+                ins.3,
+                true,
+                &[],
+                &[],
+                &mut Vec::new(),
+            );
+            g::ggml_set_output(hidden);
+            let logits = g::ggml_mul_mat(ctx, self.codec_head, hidden);
+            g::ggml_set_output(logits);
+            g::ggml_build_forward_expand(gf, logits);
+            self.run(
+                ctx,
+                gf,
+                || {
+                    g::ggml_backend_tensor_set(inp, embd.as_ptr().cast(), 0, embd.len() * 4);
+                    self.set_batch_inputs(ins, &rope, &slot, n_kv, &visible);
+                },
+                || {
+                    let last = n as usize - 1;
+                    let mut l = vec![0f32; vocab];
+                    g::ggml_backend_tensor_get(logits, l.as_mut_ptr().cast(), last * vocab * 4, vocab * 4);
+                    let mut hid = vec![0f32; h as usize];
+                    g::ggml_backend_tensor_get(hidden, hid.as_mut_ptr().cast(), last * h as usize * 4, h as usize * 4);
+                    (l, hid)
+                },
+            )
+        }
+    }
+
+    /// One talker step for every row: `codes` codebook-major (`codes[cb * rows + r]`), one overlay row each, row `r`
+    /// at rope position `rope[r]` writing cache row `slot[r]` and seeing `visible[r]`. Every row's logits and hidden
+    /// state, row-major.
+    fn batch_step(
+        &mut self,
+        codes: &[i32],
+        overlay: &[f32],
+        rope: &[i32],
+        slot: &[i32],
+        visible: &[Vec<i64>],
+    ) -> Result<(Vec<f32>, Vec<f32>), EngineError> {
+        let h = self.config.hidden_size as i64;
+        let vocab = self.config.codec_vocab_size as usize;
+        let ncb = self.config.n_codebooks as usize;
+        let n = rope.len() as i64;
+        let n_kv = self.batch_kv(*slot.iter().max().unwrap() as i64);
+        // SAFETY: as in talker_step.
+        unsafe {
+            let ctx = self.meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, MAX_NODES, false);
+            let inp_codes = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, ncb as i64 * n);
+            g::ggml_set_input(inp_codes);
+            let inp_overlay = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, h, n);
+            g::ggml_set_input(inp_overlay);
+            let idx = g::ggml_view_1d(ctx, inp_codes, n, 0);
+            let mut cur = g::ggml_get_rows(ctx, self.codec_embd, idx);
+            for cb in 1..ncb {
+                let idx = g::ggml_view_1d(ctx, inp_codes, n, cb * n as usize * 4);
+                cur = g::ggml_add(ctx, cur, g::ggml_get_rows(ctx, self.cp_embd[cb - 1], idx));
+            }
+            cur = g::ggml_add(ctx, cur, inp_overlay);
+            let ins = self.batch_inputs(ctx, n, n_kv);
+            let cache = &self.batch.as_ref().unwrap().talker;
+            let hidden = self.talker_layers_on(
+                ctx,
+                gf,
+                cache,
+                cur,
+                n,
+                n_kv,
+                ins.0,
+                ins.1,
+                ins.2,
+                ins.3,
+                false,
+                &[],
+                &[],
+                &mut Vec::new(),
+            );
+            g::ggml_set_output(hidden);
+            let logits = g::ggml_mul_mat(ctx, self.codec_head, hidden);
+            g::ggml_set_output(logits);
+            g::ggml_build_forward_expand(gf, logits);
+            self.run(
+                ctx,
+                gf,
+                || {
+                    g::ggml_backend_tensor_set(inp_codes, codes.as_ptr().cast(), 0, codes.len() * 4);
+                    g::ggml_backend_tensor_set(inp_overlay, overlay.as_ptr().cast(), 0, overlay.len() * 4);
+                    self.set_batch_inputs(ins, rope, slot, n_kv, visible);
+                },
+                || {
+                    let mut l = vec![0f32; vocab * n as usize];
+                    g::ggml_backend_tensor_get(logits, l.as_mut_ptr().cast(), 0, l.len() * 4);
+                    let mut hid = vec![0f32; h as usize * n as usize];
+                    g::ggml_backend_tensor_get(hidden, hid.as_mut_ptr().cast(), 0, hid.len() * 4);
+                    (l, hid)
+                },
+            )
+        }
+    }
+
+    /// Codebooks 1 to 15 for every row ([`predict_codes`](Self::predict_codes) per row): `hidden` row-major, `cb0`
+    /// per row. A live row draws from its own stream in codebook order; a dead row draws nothing and returns zeros.
+    fn batch_predict(
+        &mut self,
+        hidden: &[f32],
+        cb0: &[i32],
+        sampling: Sampling,
+        rngs: &mut [Option<&mut Philox>],
+    ) -> Result<Vec<Vec<i32>>, EngineError> {
+        let Some(t) = self.cp_threads else {
+            return self.batch_predict_on_threads(hidden, cb0, sampling, rngs);
+        };
+        let load = self.cpu.threads;
+        self.cpu.threads = t.min(load);
+        let r = self.batch_predict_on_threads(hidden, cb0, sampling, rngs);
+        self.cpu.threads = load;
+        r
+    }
+
+    fn batch_predict_on_threads(
+        &mut self,
+        hidden: &[f32],
+        cb0: &[i32],
+        sampling: Sampling,
+        rngs: &mut [Option<&mut Philox>],
+    ) -> Result<Vec<Vec<i32>>, EngineError> {
+        let c = self.config.clone();
+        let h = c.hidden_size as i64;
+        let vocab = c.cp_vocab_size as usize;
+        let n = cb0.len();
+        let b = n as i64;
+        let n_view = CODE_PRED_CTX * b;
+        let mut out = vec![vec![0i32; (c.n_codebooks - 1) as usize]; n];
+        let draw = |logits: &mut [f32], out: &mut [Vec<i32>], rngs: &mut [Option<&mut Philox>], step: usize| {
+            for r in 0..n {
+                if let Some(rng) = rngs[r].as_deref_mut() {
+                    let row = &mut logits[r * vocab..(r + 1) * vocab];
+                    out[r][step] = sample_top_k_p(row, sampling.subtalker(), rng);
+                }
+            }
+        };
+        // Prefill: rows 0..n are the hidden states at position 0, rows n..2n codebook 0's embeddings at position 1.
+        let rope: Vec<i32> = (0..2 * n).map(|i| (i / n) as i32).collect();
+        let slot: Vec<i32> = (0..2 * n as i32).collect();
+        let visible: Vec<Vec<i64>> = (0..2 * n)
+            .map(|i| {
+                let (p, r) = ((i / n) as i64, (i % n) as i64);
+                (0..=p).map(|k| k * b + r).collect()
+            })
+            .collect();
+        // SAFETY: as in predict_codes_on_threads.
+        let mut logits = unsafe {
+            let ctx = self.cp_meta.context();
+            let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+            let inp_hidden = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, h, b);
+            g::ggml_set_input(inp_hidden);
+            let inp_cb0 = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, b);
+            g::ggml_set_input(inp_cb0);
+            let pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 2 * b);
+            g::ggml_set_input(pos);
+            let slots = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, 2 * b);
+            g::ggml_set_input(slots);
+            let mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_view, 2 * b);
+            g::ggml_set_input(mask);
+            let e = g::ggml_get_rows(ctx, self.codec_embd, inp_cb0);
+            let cur = g::ggml_concat(ctx, inp_hidden, e, 1);
+            let cur = self.small_to_mtp(ctx, cur);
+            let cache = &self.batch.as_ref().unwrap().cp;
+            let cur = self.cp_layers_on(ctx, gf, cache, cur, 2 * b, pos, slots, n_view, mask);
+            let hs = c.cp_hidden_size as i64;
+            let last = g::ggml_view_2d(ctx, cur, hs, b, (*cur).nb[1], b as usize * (*cur).nb[1]);
+            let logits = g::ggml_mul_mat(ctx, self.cp_head[0], last);
+            g::ggml_set_output(logits);
+            g::ggml_build_forward_expand(gf, logits);
+            let m = mask_rows(n_view, &visible);
+            self.run(
+                ctx,
+                gf,
+                || {
+                    g::ggml_backend_tensor_set(inp_hidden, hidden.as_ptr().cast(), 0, hidden.len() * 4);
+                    g::ggml_backend_tensor_set(inp_cb0, cb0.as_ptr().cast(), 0, n * 4);
+                    g::ggml_backend_tensor_set(pos, rope.as_ptr().cast(), 0, rope.len() * 4);
+                    g::ggml_backend_tensor_set(slots, slot.as_ptr().cast(), 0, slot.len() * 4);
+                    g::ggml_backend_tensor_set(mask, m.as_ptr().cast(), 0, m.len() * 2);
+                },
+                || {
+                    let mut l = vec![0f32; vocab * n];
+                    g::ggml_backend_tensor_get(logits, l.as_mut_ptr().cast(), 0, l.len() * 4);
+                    l
+                },
+            )?
+        };
+        draw(&mut logits, &mut out, rngs, 0);
+        for step in 1..(c.n_codebooks - 1) as usize {
+            let p = step as i64 + 1;
+            let rope = vec![p as i32; n];
+            let slot: Vec<i32> = (0..n).map(|r| (p * b + r as i64) as i32).collect();
+            let visible: Vec<Vec<i64>> = (0..n).map(|r| (0..=p).map(|k| k * b + r as i64).collect()).collect();
+            let prev: Vec<i32> = out.iter().map(|o| o[step - 1]).collect();
+            // SAFETY: as above.
+            let mut logits = unsafe {
+                let ctx = self.cp_meta.context();
+                let gf = g::ggml_new_graph_custom(ctx, CODE_PRED_MAX_NODES, false);
+                let inp_code = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, b);
+                g::ggml_set_input(inp_code);
+                let pos = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, b);
+                g::ggml_set_input(pos);
+                let slots = g::ggml_new_tensor_1d(ctx, g::GGML_TYPE_I32, b);
+                g::ggml_set_input(slots);
+                let mask = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F16, n_view, b);
+                g::ggml_set_input(mask);
+                let cur = g::ggml_get_rows(ctx, self.cp_embd[step - 1], inp_code);
+                let cur = self.small_to_mtp(ctx, cur);
+                let cache = &self.batch.as_ref().unwrap().cp;
+                let cur = self.cp_layers_on(ctx, gf, cache, cur, b, pos, slots, n_view, mask);
+                let logits = g::ggml_mul_mat(ctx, self.cp_head[step], cur);
+                g::ggml_set_output(logits);
+                g::ggml_build_forward_expand(gf, logits);
+                let m = mask_rows(n_view, &visible);
+                self.run(
+                    ctx,
+                    gf,
+                    || {
+                        g::ggml_backend_tensor_set(inp_code, prev.as_ptr().cast(), 0, n * 4);
+                        g::ggml_backend_tensor_set(pos, rope.as_ptr().cast(), 0, n * 4);
+                        g::ggml_backend_tensor_set(slots, slot.as_ptr().cast(), 0, n * 4);
+                        g::ggml_backend_tensor_set(mask, m.as_ptr().cast(), 0, m.len() * 2);
+                    },
+                    || {
+                        let mut l = vec![0f32; vocab * n];
+                        g::ggml_backend_tensor_get(logits, l.as_mut_ptr().cast(), 0, l.len() * 4);
+                        l
+                    },
+                )?
+            };
+            draw(&mut logits, &mut out, rngs, step);
+        }
+        Ok(out)
+    }
+}
+
+impl Talker {
+    /// Generates `chunks` together, `rows` rows per pass (at least the chunk count; [`BATCH_ROWS`] is the phone's
+    /// best), padding with dead rows. One [`Generation`] per chunk, in order. `on_frame(i, codes)` gets chunk `i`'s
+    /// kept frames as they are drawn: per step, the live chunks in index order. A chunk that stops (end of speech,
+    /// or `max_len` frames) drops out and its row goes dead; the call returns when the last one stops. `cancel` is
+    /// polled once per step. See the module's notes for what matches a chunk rendered alone.
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_batch(
+        &mut self,
+        chunks: &[BatchChunk<'_>],
+        speaker: &str,
+        language_id: i32,
+        max_len: i32,
+        sampling: Sampling,
+        rows: usize,
+        on_frame: &mut dyn FnMut(usize, &[i32]),
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<ggtts_core::cancel::CancelOutcome<Vec<Generation>>, EngineError> {
+        use ggtts_core::cancel::CancelOutcome;
+        let stopped = || cancel.is_some_and(|s| s.is_cancelled());
+        if stopped() {
+            return Ok(CancelOutcome::Stopped);
+        }
+        sampling.check()?;
+        if chunks.is_empty() || rows < chunks.len() || rows > MAX_BATCH_ROWS {
+            return Err(err(format!(
+                "a batch takes 1 to {rows} chunks in {rows} rows (at most {MAX_BATCH_ROWS}), not {}",
+                chunks.len()
+            )));
+        }
+        let c = self.config.clone();
+        let h = c.hidden_size as usize;
+        let vocab = c.codec_vocab_size as usize;
+        let ncb = c.n_codebooks as usize;
+        let mut lanes = Vec::with_capacity(chunks.len());
+        for ch in chunks {
+            self.check_instruction(ch.instruction)?;
+            let (spk, tokens) = self.prompt_tokens(ch.text, speaker)?;
+            if max_len <= 0 {
+                continue;
+            }
+            let prompt = self.prompt_rows(spk, &tokens, ch.instruction, language_id)?;
+            lanes.push(Lane {
+                n_past: prompt.prefill_len,
+                prompt,
+                rng: Philox {
+                    seed: ch.seed as i64,
+                    subseq: if self.plant == Plant::SamplerOffByOne { 1 } else { 0 },
+                },
+                history: Vec::new(),
+                out: Vec::new(),
+                stop: None,
+                logits: Vec::new(),
+                hidden: Vec::new(),
+            });
+        }
+        if max_len <= 0 {
+            let empty = Generation {
+                codes: Vec::new(),
+                stop: Stop::Cap,
+            };
+            return Ok(CancelOutcome::Completed(vec![empty; chunks.len()]));
+        }
+        let positions = lanes.iter().map(|l| l.prompt.prefill_len).max().unwrap() + max_len as i64 + 8;
+        self.model.batch_caches(rows, positions)?;
+
+        let watch = crate::timers::Stopwatch::start();
+        for (b, lane) in lanes.iter_mut().enumerate() {
+            let (l, hid) = self
+                .model
+                .batch_prefill(b, rows, &lane.prompt.prefill, lane.prompt.prefill_len)?;
+            lane.logits = l;
+            lane.hidden = hid;
+        }
+        self.times.talker_prefill_ns += watch.ns();
+
+        let suppress_start = c.cp_vocab_size.min(c.codec_vocab_size);
+        let bi = rows as i64;
+        for frame in 0..max_len {
+            if stopped() {
+                return Ok(CancelOutcome::Stopped);
+            }
+            // Codebook 0 for each live row, from its own stream.
+            let mut cb0 = vec![0i32; rows];
+            for lane in lanes.iter_mut().filter(|l| l.stop.is_none()) {
+                let logits = &mut lane.logits;
+                for i in suppress_start..c.codec_vocab_size {
+                    if i != c.codec_eos_id {
+                        logits[i as usize] = f32::NEG_INFINITY;
+                    }
+                }
+                repetition_penalty(logits, &lane.history, sampling.repetition_penalty);
+                let next = if sampling.temperature <= 0.0 {
+                    argmax(logits)
+                } else {
+                    sample_top_k_p(logits, sampling, &mut lane.rng)
+                };
+                if next == c.codec_eos_id {
+                    lane.stop = Some(Stop::Eos);
+                } else {
+                    lane.history.push(next);
+                }
+            }
+            for (b, lane) in lanes.iter().enumerate() {
+                if lane.stop.is_none() {
+                    cb0[b] = *lane.history.last().unwrap();
+                }
+            }
+            if lanes.iter().all(|l| l.stop.is_some()) {
+                break;
+            }
+            // Codebooks 1 to 15 for every row; dead rows draw nothing.
+            let mut hidden = vec![0f32; rows * h];
+            for (b, lane) in lanes.iter().enumerate() {
+                if lane.stop.is_none() {
+                    hidden[b * h..(b + 1) * h].copy_from_slice(&lane.hidden);
+                }
+            }
+            let live = lanes.iter().filter(|l| l.stop.is_none()).count() as u64;
+            let watch = crate::timers::Stopwatch::start();
+            let rest = {
+                let mut rngs: Vec<Option<&mut Philox>> = lanes
+                    .iter_mut()
+                    .map(|l| if l.stop.is_none() { Some(&mut l.rng) } else { None })
+                    .collect();
+                rngs.resize_with(rows, || None);
+                self.model.batch_predict(&hidden, &cb0, sampling, &mut rngs)?
+            };
+            self.times.code_predictor_ns += watch.ns();
+            self.times.code_predictor_calls += live;
+            if stopped() {
+                return Ok(CancelOutcome::Stopped);
+            }
+            let mut codes = vec![0i32; ncb * rows];
+            for (b, lane) in lanes.iter_mut().enumerate() {
+                if lane.stop.is_some() {
+                    continue;
+                }
+                let mut frame_codes = vec![cb0[b]; ncb];
+                frame_codes[1..].copy_from_slice(&rest[b]);
+                let thinking = cb0[b] >= c.codec_think_id && cb0[b] <= c.codec_think_eos_id;
+                if !thinking {
+                    lane.out.extend_from_slice(&frame_codes);
+                    on_frame(b, &frame_codes);
+                }
+                for (cb, &v) in frame_codes.iter().enumerate() {
+                    codes[cb * rows + b] = v;
+                }
+                if frame + 1 >= max_len {
+                    lane.stop = Some(Stop::Cap);
+                }
+            }
+            if lanes.iter().all(|l| l.stop.is_some()) {
+                break;
+            }
+            // The talker step for every row. A dead row (stopped, or padding) writes its next slot and sees only it.
+            let mut overlay = vec![0f32; rows * h];
+            let mut rope = vec![0i32; rows];
+            let mut slot = vec![0i32; rows];
+            let mut visible = vec![Vec::new(); rows];
+            for b in 0..rows {
+                let lane = lanes.get(b);
+                match lane {
+                    Some(l) if l.stop.is_none() => {
+                        let row = if (frame as usize) < l.prompt.trailing_len {
+                            &l.prompt.trailing[frame as usize * h..(frame as usize + 1) * h]
+                        } else {
+                            &l.prompt.tts_pad[..]
+                        };
+                        overlay[b * h..(b + 1) * h].copy_from_slice(row);
+                        rope[b] = l.n_past as i32;
+                        slot[b] = (l.n_past * bi + b as i64) as i32;
+                        visible[b] = (0..=l.n_past).map(|p| p * bi + b as i64).collect();
+                    }
+                    Some(l) => {
+                        // Its lane is never read again; the next slot is inside the cache.
+                        let s = l.n_past.min(positions - 1) * bi + b as i64;
+                        slot[b] = s as i32;
+                        visible[b] = vec![s];
+                    }
+                    None => {
+                        slot[b] = b as i32;
+                        visible[b] = vec![b as i64];
+                    }
+                }
+            }
+            let watch = crate::timers::Stopwatch::start();
+            let (l, hid) = self.model.batch_step(&codes, &overlay, &rope, &slot, &visible)?;
+            self.times.talker_step_ns += watch.ns();
+            self.times.talker_steps += live;
+            for (b, lane) in lanes.iter_mut().enumerate() {
+                if lane.stop.is_none() {
+                    lane.logits = l[b * vocab..(b + 1) * vocab].to_vec();
+                    lane.hidden = hid[b * h..(b + 1) * h].to_vec();
+                    lane.n_past += 1;
+                }
+            }
+        }
+        if stopped() {
+            return Ok(CancelOutcome::Stopped);
+        }
+        Ok(CancelOutcome::Completed(
+            lanes
+                .into_iter()
+                .map(|l| Generation {
+                    codes: l.out,
+                    stop: l.stop.unwrap_or(Stop::Cap),
+                })
+                .collect(),
+        ))
+    }
+}

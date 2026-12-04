@@ -66,16 +66,17 @@ Future<void> pumpSettings(
 }
 
 void main() {
-  test('the choices follow capabilities.codec_runtimes, ggml first', () {
-    expect(codecRuntimeChoices(const ['ggml'], null), ['ggml']);
+  test('the choices follow capabilities.codec_runtimes, the fastest first', () {
+    expect(codecRuntimeChoices(const ['ggml'], null), ['fastest', 'ggml']);
     expect(codecRuntimeChoices(const ['ggml', 'litert-cpu'], null), [
+      'fastest',
       'ggml',
       'litert-cpu',
     ]);
     // A runtime the engine adds later appears with no app change.
     expect(
       codecRuntimeChoices(const ['ggml', 'litert-cpu', 'litert-gpu'], null),
-      ['ggml', 'litert-cpu', 'litert-gpu'],
+      ['fastest', 'ggml', 'litert-cpu', 'litert-gpu'],
     );
     expect(
       codecRuntimeChoices(const [
@@ -84,10 +85,23 @@ void main() {
         'litert-gpu',
         'litert-gpu-fp16',
       ], null),
-      ['ggml', 'litert-cpu', 'litert-gpu', 'litert-gpu-fp16'],
+      ['fastest', 'ggml', 'litert-cpu', 'litert-gpu', 'litert-gpu-fp16'],
     );
-    // Before a model is prepared, only the default and the saved choice.
-    expect(codecRuntimeChoices(const [], 'litert-cpu'), ['ggml', 'litert-cpu']);
+    // Before a model is prepared, only the default, ggml and the saved choice.
+    expect(codecRuntimeChoices(const [], 'litert-cpu'), [
+      'fastest',
+      'ggml',
+      'litert-cpu',
+    ]);
+    // The runtime in use is the engine's word for it (#800): the backend's
+    // part after '+', ggml without one, the request when no backend is stated.
+    expect(
+      activeCodecRuntimeOf({'backend': 'ggml-cpu+litert-gpu-fp16'}, null),
+      'litert-gpu-fp16',
+    );
+    expect(activeCodecRuntimeOf({'backend': 'ggml-cpu'}, null), 'ggml');
+    expect(activeCodecRuntimeOf({}, 'litert-cpu'), 'litert-cpu');
+    expect(activeCodecRuntimeOf({}, null), 'ggml');
     expect(
       codecRuntimesOf({
         'codec_runtimes': ['ggml', 'litert-cpu'],
@@ -116,7 +130,11 @@ void main() {
 
   testWidgets('the menu lists exactly the engine runtimes', (tester) async {
     await pumpSettings(tester, FakeStore(), const ['ggml', 'litert-cpu']);
-    expect(await runtimeLabels(tester), ['ggml (default)', 'litert-cpu']);
+    expect(await runtimeLabels(tester), [
+      'Fastest available (default)',
+      'ggml',
+      'litert-cpu',
+    ]);
     await tester.pumpWidget(const SizedBox());
     await pumpSettings(tester, FakeStore(), const [
       'ggml',
@@ -124,22 +142,40 @@ void main() {
       'litert-gpu',
       'litert-gpu-fp16',
     ]);
-    // The fp16 GPU decode is its own entry beside litert-gpu, never the
-    // default (#759).
+    // The fp16 GPU decode is its own entry beside litert-gpu; the default is
+    // the fastest that loads, which tries it first (#800).
     expect(await runtimeLabels(tester), [
-      'ggml (default)',
+      'Fastest available (default)',
+      'ggml',
       'litert-cpu',
       'litert-gpu',
       'litert-gpu-fp16',
     ]);
   });
 
-  testWidgets('a chosen runtime and its file persist; ggml clears both', (
+  testWidgets('the default keeps a LiteRT file and names no runtime', (
+    tester,
+  ) async {
+    final store = FakeStore();
+    await pumpSettings(tester, store, const ['ggml', 'litert-gpu-fp16']);
+    // The default takes an optional file: with one, the engine decodes on
+    // the fastest LiteRT runtime that loads (#800).
+    await tester.enterText(
+      find.byKey(const Key('codec_litert_path')),
+      '/decoder.tflite',
+    );
+    await tester.ensureVisible(find.text('Save settings'));
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(store.document['load'], {'codec_litert': '/decoder.tflite'});
+  });
+
+  testWidgets('a chosen runtime and its file persist; ggml clears the file', (
     tester,
   ) async {
     final store = FakeStore();
     await pumpSettings(tester, store, const ['ggml', 'litert-cpu']);
-    expect(find.byKey(const Key('codec_litert_path')), findsNothing);
+    expect(find.byKey(const Key('codec_litert_path')), findsOneWidget);
     await runtimeLabels(tester);
     await tester.tap(find.text('litert-cpu').last);
     await tester.pumpAndSettle();
@@ -155,7 +191,8 @@ void main() {
       'codec_litert': '/decoder.tflite',
     });
 
-    // Reopened, the saved choice is shown; choosing ggml removes both keys.
+    // Reopened, the saved choice is shown; choosing ggml names it and drops
+    // the file, which ggml refuses.
     await tester.pumpWidget(const SizedBox());
     await pumpSettings(tester, store, const ['ggml', 'litert-cpu']);
     expect(
@@ -163,12 +200,13 @@ void main() {
       'litert-cpu',
     );
     await runtimeLabels(tester);
-    await tester.tap(find.text('ggml (default)').last);
+    await tester.tap(find.text('ggml').last);
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('codec_litert_path')), findsNothing);
     await tester.ensureVisible(find.text('Save settings'));
     await tester.tap(find.text('Save settings'));
     await tester.pumpAndSettle();
-    expect(store.document['load'], <String, Object?>{});
+    expect(store.document['load'], {'codec_runtime': 'ggml'});
   });
 
   test('a document link is refused for the LiteRT file', () {

@@ -306,6 +306,12 @@ pub trait ChunkDecoder {
     fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
         Err(EngineError("this engine has no frame decoder".into()))
     }
+    /// This decoder as one that may run on another thread while the generator runs on this one (`render.scheduler`
+    /// `overlapped`, #595). The default is `None`: a decoder is not handed to another thread unless its engine says
+    /// it may be.
+    fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {
+        None
+    }
 }
 
 /// One draw's frames in as they are generated, samples out as they are ready ([`ChunkDecoder::frame_stream`]). The

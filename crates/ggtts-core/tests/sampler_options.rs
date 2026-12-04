@@ -285,8 +285,8 @@ fn a_draft_tree_needs_speculation_and_is_recorded() {
     );
 }
 
-/// #583, #758: the codec runtime. Each LiteRT runtime needs its file and the file needs one, and a build without
-/// LiteRT says so under the option's key.
+/// #583, #758, #800: the codec runtime. Each LiteRT runtime needs its file, the file is refused beside ggml named, and
+/// a build without LiteRT refuses a named LiteRT runtime under the option's key.
 #[test]
 fn the_codec_runtime_is_refused_where_it_cannot_run() {
     let qwen = Capabilities::of("qwen3-tts").unwrap();
@@ -302,8 +302,17 @@ fn the_codec_runtime_is_refused_where_it_cannot_run() {
     let r = check(&flags(&["--codec-runtime", "litert-cpu"]), &qwen).unwrap_err();
     assert_eq!(r.key, "load.codec_runtime");
     assert!(r.message.contains("load.codec_litert"), "{}", r.message);
-    let r = check(&flags(&["--codec-litert", "c.tflite"]), &qwen).unwrap_err();
+    // #800: a file with no runtime named is the default, the fastest LiteRT runtime that loads; a file with ggml
+    // named is refused, since ggml would not read it.
+    let file_only = flags(&["--codec-litert", "c.tflite"]);
+    check(&file_only, &qwen).unwrap();
+    let r = check(
+        &flags(&["--codec-runtime", "ggml", "--codec-litert", "c.tflite"]),
+        &qwen,
+    )
+    .unwrap_err();
     assert_eq!(r.key, "load.codec_litert");
+    assert!(r.message.contains("unset"), "{}", r.message);
     let both = flags(&["--codec-runtime", "litert-cpu", "--codec-litert", "c.tflite"]);
     check(&both, &qwen).unwrap();
     check(&flags(&["--codec-runtime", "ggml"]), &qwen).unwrap();
@@ -313,6 +322,8 @@ fn the_codec_runtime_is_refused_where_it_cannot_run() {
     let r = check(&both, &unbuilt).unwrap_err();
     assert_eq!(r.key, "load.codec_runtime");
     assert_eq!(check(&gpu, &unbuilt).unwrap_err().key, "load.codec_runtime");
+    // Unnamed, a build without LiteRT decodes on ggml rather than refusing (#800).
+    check(&file_only, &unbuilt).unwrap();
     assert_eq!(
         qwen.compiled_codec_runtimes(true).codec_runtimes,
         vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"]
@@ -353,4 +364,30 @@ fn the_fp16_gpu_decode_is_its_own_opt_in_value() {
     let gpu = flags(&["--codec-runtime", "litert-gpu", "--codec-litert", "c.tflite"]);
     assert_eq!(gpu.load.codec_runtime.as_deref(), Some("litert-gpu"));
     assert_eq!(descriptor("load.codec_runtime").unwrap().default, "null");
+}
+
+/// #800: the default scheduler is recorded as the one it runs: overlapped on qwen3-tts, sequential on an engine that
+/// does not split and where overlapped would refuse (every chunk streamed by frame). A named scheduler is recorded as
+/// named.
+#[test]
+fn the_default_scheduler_is_recorded_as_the_one_that_runs() {
+    let info = |family: &str| EngineInfo {
+        family: family.into(),
+        backend: "cpu".into(),
+        parity: "exact".into(),
+    };
+    let named = |o: &Options, family: &str| record(o, &info(family))["scheduler"].clone();
+    let exact = |name: &str| serde_json::json!({"name": name, "identity": "exact"});
+    let unset = flags(&[]);
+    assert_eq!(unset.render.scheduler, "auto");
+    assert_eq!(named(&unset, "qwen3-tts"), exact("overlapped"));
+    assert_eq!(named(&unset, "kitten-tts-2"), exact("sequential"));
+    assert_eq!(
+        named(&flags(&["--stream-unit", "frame_all"]), "qwen3-tts"),
+        exact("sequential")
+    );
+    assert_eq!(
+        named(&flags(&["--scheduler", "sequential"]), "qwen3-tts"),
+        exact("sequential")
+    );
 }

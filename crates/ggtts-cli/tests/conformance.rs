@@ -3121,37 +3121,71 @@ fn a_front_end_that_drops_the_scheduler_fails() {
     }
 }
 
-/// #609 AC3: the published table and the schema list only the default scheduler, though this test build has the
-/// planted one (it selects it above): the plant is data a `plant` build accepts, never a published value.
+/// #609 AC3, #595 AC1, #800: the published table and the schema list the published schedulers, `auto` (the default),
+/// `sequential` and `overlapped`, all exact, though this test build has the planted ones (it selects one above): a plant is data a
+/// `plant` build accepts, never a published value.
 #[test]
-fn the_published_table_and_schema_list_only_the_default_scheduler() {
+fn the_published_table_and_schema_list_only_the_published_schedulers() {
     let d = ggtts_core::options::descriptor("render.scheduler").unwrap();
-    assert_eq!(d.kind, Kind::Choice(&["sequential"]));
+    assert_eq!(d.kind, Kind::Choice(&["auto", "sequential", "overlapped"]));
+    assert_eq!(d.default, "\"auto\"");
     let names: Vec<&str> = d.variants.unwrap().iter().map(|v| v.name).collect();
-    assert_eq!(names, ["sequential"]);
+    assert_eq!(names, ["auto", "sequential", "overlapped"]);
     let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
     let row = &committed["properties"]["render"]["properties"]["scheduler"];
-    assert_eq!(row["enum"], serde_json::json!(["sequential"]));
-    assert_eq!(row["x-ggtts-identity"], serde_json::json!({"sequential": "exact"}));
+    assert_eq!(row["enum"], serde_json::json!(["auto", "sequential", "overlapped"]));
+    assert_eq!(row["default"], serde_json::json!("auto"));
+    assert_eq!(
+        row["x-ggtts-identity"],
+        serde_json::json!({"auto": "exact", "sequential": "exact", "overlapped": "exact"})
+    );
     assert_eq!(
         ggtts_core::options::schema()["properties"]["render"]["properties"]["scheduler"],
         *row
     );
-    assert!(!read("schemas/ggtts-options-1.schema.json").contains(PLANTED_SCHEDULER));
-    // And this build does have it: the absence above is not for want of compiling it.
-    assert!(ggtts_core::variants::scheduler(PLANTED_SCHEDULER).is_some());
+    let schema = read("schemas/ggtts-options-1.schema.json");
+    for plant in ggtts_core::variants::planted::SCHEDULERS {
+        assert!(!schema.contains(plant.name), "{}", plant.name);
+        // And this build does have it: the absence above is not for want of compiling it.
+        assert!(ggtts_core::variants::scheduler(plant.name).is_some());
+    }
+}
+
+/// #595 AC1, #800 AC3: `overlapped` runs only on an engine whose halves run apart. Kitten-TTS 2 and the fake engine do
+/// not split, so each refuses it named, under `render.scheduler`, in the capabilities' words, before anything is
+/// drawn, and runs the default `auto` (sequentially there); qwen3-tts runs both.
+#[test]
+fn an_engine_that_does_not_split_refuses_overlapped() {
+    for family in ["kitten-tts-2", "fake"] {
+        let caps = ggtts_core::capabilities::Capabilities::of(family).unwrap();
+        let e = caps.check_scheduler("overlapped").unwrap_err();
+        assert_eq!(e.key, "render.scheduler", "{family}");
+        assert_eq!(
+            e.to_string(),
+            format!(
+                "render.scheduler: the {family} engine cannot run the overlapped scheduler; it runs auto or sequential"
+            )
+        );
+        assert!(caps.check_scheduler("auto").is_ok(), "{family}");
+    }
+    let qwen = ggtts_core::capabilities::Capabilities::of("qwen3-tts").unwrap();
+    assert!(qwen.check_scheduler("overlapped").is_ok());
+    assert!(qwen.check_scheduler("auto").is_ok());
 }
 
 /// #759: the codec runtimes are one list. The table's choice, the committed schema's enum, the Qwen3-TTS capabilities,
 /// the options reference and the CLI's usage line all name the same values, `litert-gpu-fp16` among them, and the
-/// default stays unset (ggml).
+/// default stays unset: the fastest runtime that loads (#800).
 #[test]
 fn every_codec_runtime_is_in_the_table_schema_docs_and_capabilities() {
     use ggtts_core::options::CODEC_RUNTIMES;
     assert!(CODEC_RUNTIMES.contains(&"litert-gpu-fp16"));
     let d = ggtts_core::options::descriptor("load.codec_runtime").unwrap();
     assert_eq!(d.kind, Kind::Choice(CODEC_RUNTIMES));
-    assert_eq!(d.default, "null", "load.codec_runtime is unset (ggml) by default");
+    assert_eq!(
+        d.default, "null",
+        "load.codec_runtime is unset by default: the fastest that loads (#800)"
+    );
     let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
     assert_eq!(
         committed["properties"]["load"]["properties"]["codec_runtime"]["enum"],

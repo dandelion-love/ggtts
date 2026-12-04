@@ -2051,7 +2051,7 @@ class _ReadPageState extends State<ReadPage> {
         _caps = caps;
         _schema = schema;
         _codecRuntimes = codecRuntimesOf(caps);
-        _activeCodecRuntime = runtime is String ? runtime : 'ggml';
+        _activeCodecRuntime = activeCodecRuntimeOf(caps, runtime);
         _preparedOffline =
             ((document['load'] as Map)['offline'] as bool?) ?? false;
         _supportsEvidence = result['stream_evidence'] == true;
@@ -4722,6 +4722,20 @@ List<String> codecRuntimesOf(Map<String, Object?> caps) {
   final listed = caps['codec_runtimes'];
   if (listed is! List) return const ['ggml'];
   return listed.whereType<String>().toList();
+}
+
+/// The decoder runtime the loaded engine runs: the part of the statement's
+/// `backend` after `+` (`ggml-cpu+litert-gpu-fp16`), `ggml` for a backend
+/// without one, and the requested runtime (or `ggml`) when the statement names
+/// no backend. An unset `load.codec_runtime` is the fastest that loaded (#800),
+/// so only the engine can say which.
+String activeCodecRuntimeOf(Map<String, Object?> caps, Object? requested) {
+  final backend = caps['backend'];
+  if (backend is String) {
+    final plus = backend.indexOf('+');
+    return plus < 0 ? 'ggml' : backend.substring(plus + 1);
+  }
+  return requested is String ? requested : 'ggml';
 }
 
 /// Whether a failed preparation was the engine refusing the decoder runtime

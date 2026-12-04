@@ -132,10 +132,27 @@ sink before chunk k+1 is generated, and inside generate each frame is sampled, p
 scheduler that overlaps or batches any of this (#595, #353, #594) must keep these contracts, or change one explicitly
 in its own story and its test. Every test named here is on `rc`.
 
+`Overlapped` (`render.scheduler` `overlapped`, #595, qwen3-tts only) is the first that overlaps: chunk k's draw decodes
+on a worker thread while the calling thread generates chunk k+1's first draw. The judge, the observers, the hooks, the
+trace and the keep stay on the calling thread, each chunk's draws are judged and redrawn in order, and every draw's
+seed comes from the plan, so its tokens and samples are `Sequential`'s (identity class exact). It restates C1 and C2
+below. C3 and C6 hold unchanged under it (`c3_a_cancelled_render_stops_with_nothing_further_kept`,
+`c6_a_judge_that_faults_stops_the_render` in `crates/ggtts-core/tests/overlapped.rs`). A first chunk streamed by frame
+(C6's frame clause) is drawn as `Sequential` draws it, and the overlap starts at chunk 1; `frame_all` and layer
+statistics refuse it. Frame-level streaming (`render_streamed`) does not go through a scheduler and is unchanged.
+
+`Auto` (`render.scheduler` `auto`, #800) is the default: `Overlapped` where it runs, `Sequential` where a named
+`overlapped` would refuse (an engine that does not split, a decoder that may not move threads, layer statistics,
+`frame_all`). So every contract below holds under the default as it holds under the scheduler it runs
+(`the_default_scheduler_overlaps_where_it_can_and_runs_in_order_where_it_cannot` in
+`crates/ggtts-core/tests/overlapped.rs`).
+
 | # | Contract | Pinned by | State |
 |---|---|---|---|
 | C1 | A sink that returns an error stops the render before the next chunk is generated (`RenderError::Sink`). | `a_failing_sink_stops_the_render_before_the_next_chunk` (`crates/ggtts-core/tests/stream.rs`); `failing_sink_stops_the_evidence_stream` (`crates/ggtts-core/tests/stream_evidence_independent.rs`) | pinned, runs in CI |
+| C1, overlapped ([#595](https://github.com/dandelion-love/ggtts/issues/595)) | Under `render.scheduler` `overlapped`, chunk k+1's first draw generates while chunk k decodes, so a sink that refuses piece k stops the render before chunk k+2 is generated; chunk k+1's draw, if it ran, is discarded unheard. | `c1_a_failing_sink_stops_the_render_before_chunk_k_plus_2` (`crates/ggtts-core/tests/overlapped.rs`) | pinned, runs in CI |
 | C2 | A raw stream's piece for chunk k reaches the sink before chunk k+1 begins. #595 changes this on purpose (k+1 generates while k decodes) and must restate it, for example "before chunk k+2 begins". | `each_piece_arrives_before_the_next_chunk_is_generated` (`crates/ggtts-core/tests/stream.rs`) | pinned, runs in CI |
+| C2, overlapped ([#595](https://github.com/dandelion-love/ggtts/issues/595)) | Under `overlapped`, a raw stream's piece for chunk k reaches the sink before chunk k+2 begins. Chunks are still kept, and pieces handed out, in plan order. | `c2_each_piece_arrives_before_chunk_k_plus_2_begins` (`crates/ggtts-core/tests/overlapped.rs`) | pinned, runs in CI |
 | C3 | Cancellation: a cancelled render returns `RenderError::Stopped`, decodes nothing further and delivers no partial draw; an engine that cannot poll is refused before generating. | `unsupported_engine_refuses_before_generation_even_if_already_cancelled`, `pipeline_stops_blocked_generation_without_decode_or_delivery`, `cancellation_during_judge_prevents_keep_and_stream_callback` (`crates/ggtts-core/tests/cancellation.rs`) | pinned, runs in CI |
 | C4 | Every draw's seed comes from the seed source, for (chunk, text, draw), never from render order; only the kept draw and its seed are heard. This is what keeps a chunk generated early identical. | `the_step_takes_its_seeds_and_its_judge_from_the_caller` (`crates/ggtts-core/tests/render_plan.rs`); `multi_chunk_redraw_keeps_only_the_heard_draw_and_its_seed` (`crates/ggtts-core/tests/layer_stats_pipeline.rs`) | pinned, runs in CI |
 | C5 | When sampling, the talker and the code predictor draw from one `Philox` stream in a fixed order: codebook 0, then codebooks 1 to 15, frame by frame; an observer never draws. At a temperature of 0 or below the sampler takes the argmax and draws nothing (`sample_top_k_p`, `crates/ggtts-qwen3-tts/src/talker.rs`); greedy talker and sub-talker sampling are both refused at load (`Sampling::check`), so a render always draws. | `sampler_refactor_preserves_previous_draws_weights_and_rng` (unit test, `crates/ggtts-qwen3-tts/src/talker.rs`): the sampler alone. `a_quiet_hook_changes_no_token_and_a_drawing_hook_is_red_on_the_tiny_model` (`crates/ggtts-qwen3-tts/tests/tiny_model.rs`, in CI): an observer that draws is caught, but a reorder in both arms is not. `an_unsteered_render_is_the_render_before_steering` (`crates/ggtts-qwen3-tts/tests/steer.rs`): recorded token hashes on the tiny fixture, but CI does not run it. `codec_tokens_are_identical_to_the_reference` (`crates/ggtts-qwen3-tts/tests/token_identity.rs`): end to end, ignored, needs the published talker. | **gap**: no CI check fails when the order changes on a real graph. Captured as [#612](https://github.com/dandelion-love/ggtts/issues/612). |

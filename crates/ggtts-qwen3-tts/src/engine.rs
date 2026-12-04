@@ -22,6 +22,7 @@ use ggtts_core::trace::{Event, Events, NullEvents};
 
 use crate::codec::{CodecDecoder, Decoder};
 use crate::cpu::Device;
+use crate::decoder_thread::DecoderThread;
 use crate::stream::{Context, FrameDecoder};
 use crate::talker::{language_id, FrameHook, Generation, Sampling, Talker};
 
@@ -54,9 +55,16 @@ pub struct Voice {
     /// CPU threads for the default code predictor (#585, `load.subtalker_threads`); none runs it on the load's
     /// threads, as the talker step and the decoder always do. Defaults to [`DEFAULT_CP_THREADS`].
     pub cp_threads: Option<i32>,
+    /// CPU threads for the codec decoder (#595, `load.decoder_threads`); none starts from the load's threads. Either
+    /// way the decoder's threads are capped at the CPUs this process may use less generation's (the larger of the
+    /// load's and the code predictor's), so a talker and a decoder running at once (`render.scheduler` `overlapped`,
+    /// which `auto` picks where it can) never ask for more CPUs together than there are. At the defaults (4 and 4)
+    /// the cap bites only below 8 CPUs.
+    pub decoder_threads: Option<i32>,
     /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu`, `litert-gpu`
     /// and `litert-gpu-fp16` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds
-    /// with the `litert` feature.
+    /// with the `litert` feature. [`AUTO_RUNTIME`], the default, is the fastest that loads (#800): with a LiteRT file,
+    /// [`AUTO_ORDER`] in turn and then `ggml`; without one, `ggml`. A named runtime is used or refused, never swapped.
     pub codec_runtime: String,
     /// The codec decoder exported to LiteRT (`load.codec_litert`), for a LiteRT `codec_runtime`.
     pub codec_litert: Option<PathBuf>,
@@ -64,6 +72,13 @@ pub struct Voice {
     /// none packs them in memory on every load, at about 0.9 GB more peak memory on a phone (#583).
     pub codec_litert_cache: Option<PathBuf>,
 }
+
+/// `load.codec_runtime` not given (#800): the fastest decoder this build and device load, by [`AUTO_ORDER`].
+pub const AUTO_RUNTIME: &str = "auto";
+
+/// The runtimes an unnamed `load.codec_runtime` tries over a LiteRT file, fastest first (#800): the GPU at fp16 (about
+/// 2.2x fp32 on a phone GPU, #759), the GPU at fp32, then LiteRT on the CPU. If none loads, `ggml` decodes.
+pub const AUTO_ORDER: [&str; 3] = ["litert-gpu-fp16", "litert-gpu", "litert-cpu"];
 
 /// The code predictor's threads when `load.subtalker_threads` is not given (#585). On Android, 1: the predictor's
 /// step is about 190 small nodes, and a barrier per node across a phone's cores of different speeds costs more than
@@ -94,7 +109,8 @@ impl Default for Voice {
             draft_offsets: None,
             draft_tree: None,
             cp_threads: DEFAULT_CP_THREADS,
-            codec_runtime: "ggml".into(),
+            decoder_threads: None,
+            codec_runtime: AUTO_RUNTIME.into(),
             codec_litert: None,
             codec_litert_cache: None,
         }
@@ -121,8 +137,9 @@ pub struct QwenGenerator {
 
 /// The decoder half ([`ChunkDecoder`]): the codec decoder, whole frames to 24 kHz samples.
 pub struct QwenDecoder {
-    /// The codec decoder, batch and streamed, behind its interface; today's is [`Decoder`].
-    decoder: Box<dyn CodecDecoder>,
+    /// The codec decoder, batch and streamed, on its own thread from load ([`DecoderThread`]): every call into the
+    /// runtime is made on the thread that created it, whichever thread asks.
+    decoder: DecoderThread,
 }
 
 impl Qwen3Tts {
@@ -210,6 +227,14 @@ impl Qwen3Tts {
             ))),
             None => None,
         };
+        // The decoder is built on its own thread and lives there (#595), so a GPU runtime is only ever used from the
+        // thread that created it; the runtime that loaded comes back with it.
+        let (decoder, runtime) = {
+            let (codec, decoder_voice) = (codec.to_path_buf(), voice.clone());
+            DecoderThread::spawn(move || codec_decoder(&codec, threads, &decoder_voice))?
+        };
+        // The runtime that loaded, so the backend and every report name it rather than "auto".
+        voice.codec_runtime = runtime.to_string();
         Ok(Self {
             profile: crate::profile_for(talker.model_size()),
             info: EngineInfo {
@@ -232,9 +257,7 @@ impl Qwen3Tts {
                 }
                 .into(),
             },
-            codec: QwenDecoder {
-                decoder: codec_decoder(codec, threads, &voice)?,
-            },
+            codec: QwenDecoder { decoder },
             generator: QwenGenerator {
                 talker,
                 voice,
@@ -248,9 +271,43 @@ impl Qwen3Tts {
 /// The codec decoder `voice.codec_runtime` names (#583, #758, #759): ggml's, or LiteRT's on the CPU or the GPU (fp32,
 /// or fp16 only for `litert-gpu-fp16`) over `voice.codec_litert` with the codec GGUF's configuration. A runtime this build lacks is an error naming the
 /// option, never a fallback.
-fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn CodecDecoder>, EngineError> {
+fn codec_decoder(
+    codec: &Path,
+    threads: i32,
+    voice: &Voice,
+) -> Result<(Box<dyn CodecDecoder>, &'static str), EngineError> {
+    match voice.decoder_threads {
+        Some(n) if n < 1 => {
+            return Err(EngineError(format!(
+                "load.decoder_threads {n}: the codec decoder needs at least one CPU thread"
+            )))
+        }
+        _ => {}
+    }
+    if voice.codec_runtime == AUTO_RUNTIME {
+        // Unnamed (#800): the fastest that loads. LiteRT needs its file and a CPU talker; otherwise ggml, as before.
+        let litert_usable =
+            voice.codec_litert.is_some() && !voice.device.is_cuda() && cfg!(all(feature = "litert", unix));
+        return first_that_loads(auto_tries(litert_usable), |runtime| {
+            let named = Voice {
+                codec_runtime: runtime.to_string(),
+                ..voice.clone()
+            };
+            codec_decoder(codec, threads, &named).map(|(decoder, _)| decoder)
+        });
+    }
+    // Generation may run beside the decoder (the default scheduler overlaps where it can), so the decoder's count,
+    // given or not, is capped to leave generation its CPUs. Generation is the talker's step on the load's threads,
+    // then the code predictor's on its own count, one after the other, so it needs the larger of the two at once.
+    // The decoded samples do not depend on the count.
+    let generation = voice.cp_threads.map_or(threads, |cp| cp.max(threads));
+    let beside = Some(generation);
+    let threads = voice.decoder_threads.unwrap_or(threads);
+    let ggml = || -> Result<Box<dyn CodecDecoder>, EngineError> {
+        Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?.beside(beside)))
+    };
     match voice.codec_runtime.as_str() {
-        "ggml" => Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?)),
+        "ggml" => Ok((ggml()?, "ggml")),
         runtime @ ("litert-cpu" | "litert-gpu" | "litert-gpu-fp16") => {
             if voice.device.is_cuda() {
                 return Err(EngineError(format!(
@@ -262,12 +319,41 @@ fn codec_decoder(codec: &Path, threads: i32, voice: &Voice) -> Result<Box<dyn Co
                     "load.codec_runtime {runtime} needs load.codec_litert, the codec decoder exported to LiteRT"
                 )));
             };
-            litert_decoder(runtime, codec, tflite, threads, voice.codec_litert_cache.as_deref())
+            // LiteRT fixes its CPU threads when it compiles, so the summed cap is read once, here.
+            let threads = match beside {
+                Some(t) => ggtts_ggml_sys::threads_beside(threads, t, ggtts_ggml_sys::allowed_cpus_now()),
+                None => threads,
+            };
+            let runtime = AUTO_ORDER.into_iter().find(|r| *r == runtime).unwrap_or("litert-cpu");
+            Ok((litert_decoder(runtime, codec, tflite, threads, voice.codec_litert_cache.as_deref())?, runtime))
         }
         other => Err(EngineError(format!(
             "load.codec_runtime {other}: not a codec runtime this engine runs (ggml, litert-cpu, litert-gpu, litert-gpu-fp16)"
         ))),
     }
+}
+
+/// The runtimes an unnamed `load.codec_runtime` tries, in order (#800): [`AUTO_ORDER`] when LiteRT can run, then
+/// `ggml`, which always can.
+fn auto_tries(litert_usable: bool) -> Vec<&'static str> {
+    let mut tries = if litert_usable { AUTO_ORDER.to_vec() } else { Vec::new() };
+    tries.push("ggml");
+    tries
+}
+
+/// The first of `tries` that `load` loads, with its name; the last one's error when none does.
+fn first_that_loads<T>(
+    tries: Vec<&'static str>,
+    mut load: impl FnMut(&'static str) -> Result<T, EngineError>,
+) -> Result<(T, &'static str), EngineError> {
+    let mut last = EngineError("load.codec_runtime: no runtime to try".into());
+    for runtime in tries {
+        match load(runtime) {
+            Ok(found) => return Ok((found, runtime)),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 #[cfg(all(feature = "litert", unix))]
@@ -768,7 +854,14 @@ impl QwenGenerator {
     }
 }
 
+// The decoder half holds only the channels to its decoder thread, so it is `Send` without an `unsafe impl`: the
+// overlapped scheduler's worker may ask it to decode, and the runtime still runs on the thread that created it.
+
 impl ChunkDecoder for QwenDecoder {
+    fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {
+        Some(self)
+    }
+
     fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
         if codes.codebooks != 16 {
             return Err(EngineError(format!(
@@ -823,6 +916,48 @@ impl FrameStream for CarriedFrames<'_> {
 
     fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
         self.inner.finish()
+    }
+}
+
+#[cfg(test)]
+mod auto_runtime_tests {
+    use super::{auto_tries, first_that_loads, EngineError, AUTO_ORDER, AUTO_RUNTIME};
+
+    /// #800 AC1: unnamed, with LiteRT usable, the fp16 GPU decoder is tried first, then the fp32 GPU, then LiteRT on
+    /// the CPU, then ggml; a planted failure of each falls through to the next, and the result names the one that loaded.
+    #[test]
+    fn an_unnamed_runtime_is_the_fastest_that_loads() {
+        assert_eq!(super::Voice::default().codec_runtime, AUTO_RUNTIME);
+        assert_eq!(
+            auto_tries(true),
+            ["litert-gpu-fp16", "litert-gpu", "litert-cpu", "ggml"]
+        );
+        assert_eq!(auto_tries(false), ["ggml"]);
+        assert_eq!(AUTO_ORDER[0], "litert-gpu-fp16");
+        for failing in 0..4 {
+            let mut tried = Vec::new();
+            let (_, loaded) = first_that_loads(auto_tries(true), |r| {
+                tried.push(r);
+                if tried.len() <= failing {
+                    Err(EngineError(format!("load.codec_runtime {r}: planted failure")))
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap();
+            assert_eq!(loaded, auto_tries(true)[failing], "{failing} planted failures");
+            assert_eq!(tried, auto_tries(true)[..=failing]);
+        }
+    }
+
+    /// #800 AC2: when nothing loads, not even ggml, the error is ggml's, the last tried.
+    #[test]
+    fn when_nothing_loads_the_error_is_the_last_runtimes() {
+        let e = first_that_loads(auto_tries(true), |r| -> Result<(), _> {
+            Err(EngineError(format!("{r} failed")))
+        })
+        .unwrap_err();
+        assert_eq!(e.0, "ggml failed");
     }
 }
 

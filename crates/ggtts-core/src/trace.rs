@@ -646,6 +646,28 @@ pub fn compare(recorded: &[Map<String, Value>], replayed: &[Map<String, Value>])
     None
 }
 
+/// `lines` in the order a sequential render writes them: the header first, then each chunk's events together in chunk
+/// order, then the events of no chunk (`join`, `end`). The overlapped scheduler (#595) begins chunk k+1's first draw
+/// before chunk k's draw ends, so its trace interleaves two chunks' events; within one chunk the order is the one
+/// sequential writes. A stable sort by chunk therefore gives back the sequential order, and a sequential trace is
+/// unchanged by it.
+pub fn in_chunk_order(lines: &[Map<String, Value>]) -> Vec<Map<String, Value>> {
+    let mut ordered = lines.to_vec();
+    ordered.sort_by_key(chunk_rank);
+    ordered
+}
+
+/// Where a trace line sorts in [`in_chunk_order`]: the header, then chunk by chunk, then the lines of no chunk.
+fn chunk_rank(m: &Map<String, Value>) -> (u8, u64) {
+    if m.get("ev").and_then(Value::as_str) == Some("trace") {
+        return (0, 0);
+    }
+    match m.get("chunk").and_then(Value::as_u64) {
+        Some(c) => (1, c),
+        None => (2, 0),
+    }
+}
+
 /// The events replay regenerates, all of each chunk's own: `chunk_begin`, the `step`s, `chunk_end` with the judge's
 /// `spc` and `verdict`, and the kept draw's `trim`. Each depends only on that chunk's tokens, its decoded samples and
 /// the profile, so replay can blame the decoder as well as the generator. `join` and `end` depend on the whole read
@@ -701,6 +723,8 @@ pub fn replay_steered(
     lines: &[Map<String, Value>],
     steer: Option<&Steering>,
 ) -> Result<ReplayReport, TraceError> {
+    let ordered = in_chunk_order(lines);
+    let lines = &ordered[..];
     let head = lines.first().ok_or_else(|| TraceError("empty trace".into()))?;
     let given = steer.map(Steering::record);
     if head.get("steer") != given.as_ref() {

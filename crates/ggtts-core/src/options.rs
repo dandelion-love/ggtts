@@ -496,8 +496,10 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--codec-litert"],
         help: "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one \
-               .tflite file with a signature t<N> per window of N frames; each chunk is decoded whole by the \
-               smallest window that holds it. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, \
+               .tflite file with a signature t<N> per decode size of N frames; each chunk is right-padded to the \
+               smallest size that holds it (the decoder is causal, so the padding never reaches the kept samples) and \
+               a longer chunk is refused. Unset, Android builds with LiteRT take the default model's export when \
+               the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, \
                or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec \
                GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under \
                load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",

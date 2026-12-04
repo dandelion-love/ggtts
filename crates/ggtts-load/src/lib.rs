@@ -207,7 +207,6 @@ pub fn default_codec_litert(
     // The cheap conditions first, so a desktop load never hashes its codec.
     if !ggtts_models::codec_litert_default(
         defaults.engine,
-        true,
         codec_litert_given,
         codec_runtime,
         cuda,

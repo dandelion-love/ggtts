@@ -152,13 +152,13 @@ pub const QWEN3_TTS_CODEC_LITERT: Pinned = Pinned {
     licence: "Apache-2.0",
 };
 
-/// Whether a load takes [`QWEN3_TTS_CODEC_LITERT`] as its `load.codec_litert` (#818): the engine is Qwen3-TTS, its
-/// codec came from a release's pinned files (a given codec GGUF keeps the decoder it is given), no LiteRT file is
-/// given, `load.codec_runtime` is unset or a GPU one, the talker is not on CUDA, and the build is for Android with
-/// LiteRT (`android_litert`). Every front end asks this one rule.
+/// Whether a load may take [`QWEN3_TTS_CODEC_LITERT`] as its `load.codec_litert` (#818), on the conditions that need
+/// no file read: the engine is Qwen3-TTS, no LiteRT file is given, `load.codec_runtime` is unset or a GPU one, the
+/// talker is not on CUDA, and the build is for Android with LiteRT (`android_litert`). The codec must also be the
+/// release's: resolved from the cache, or given as a path whose bytes are the pinned codec's ([`is_pinned`]), which
+/// `ggtts_load::default_codec_litert` checks only after this rule passes, so a desktop load never hashes its codec.
 pub fn codec_litert_default(
     engine: &str,
-    codec_from_release: bool,
     codec_litert_given: bool,
     codec_runtime: Option<&str>,
     cuda: bool,
@@ -166,7 +166,6 @@ pub fn codec_litert_default(
 ) -> bool {
     android_litert
         && engine == "qwen3-tts"
-        && codec_from_release
         && !codec_litert_given
         && !cuda
         && matches!(codec_runtime, None | Some("auto" | "litert-gpu-fp16" | "litert-gpu"))
@@ -1341,27 +1340,24 @@ pub fn resolve(
 mod tests {
     use super::*;
 
-    /// #818: the default codec's LiteRT export is taken only on an Android build with LiteRT, for Qwen3-TTS, when the
-    /// codec came from a release, no LiteRT file is given, the codec runtime is unset or a GPU one, and the talker is
-    /// not on CUDA. Each condition alone turns it off.
+    /// #818: the default codec's LiteRT export is taken only on an Android build with LiteRT, for Qwen3-TTS, when no
+    /// LiteRT file is given, the codec runtime is unset or a GPU one, and the talker is not on CUDA. Each condition
+    /// alone turns it off. (Whether the codec is the release's is `is_pinned`'s, tested in `tests/cache.rs`.)
     #[test]
     fn the_default_codec_brings_its_litert_export_only_where_it_can_decode_on_the_gpu() {
-        let yes = |engine, release, given, runtime, cuda, android| {
-            codec_litert_default(engine, release, given, runtime, cuda, android)
-        };
+        let yes = codec_litert_default;
         for runtime in [None, Some("auto"), Some("litert-gpu-fp16"), Some("litert-gpu")] {
-            assert!(yes("qwen3-tts", true, false, runtime, false, true), "{runtime:?}");
+            assert!(yes("qwen3-tts", false, runtime, false, true), "{runtime:?}");
         }
         assert!(
-            !yes("qwen3-tts", true, false, None, false, false),
+            !yes("qwen3-tts", false, None, false, false),
             "not an Android LiteRT build"
         );
-        assert!(!yes("kitten-tts-2", true, false, None, false, true), "another engine");
-        assert!(!yes("qwen3-tts", false, false, None, false, true), "a given codec");
-        assert!(!yes("qwen3-tts", true, true, None, false, true), "a given LiteRT file");
-        assert!(!yes("qwen3-tts", true, false, None, true, true), "a CUDA talker");
+        assert!(!yes("kitten-tts-2", false, None, false, true), "another engine");
+        assert!(!yes("qwen3-tts", true, None, false, true), "a given LiteRT file");
+        assert!(!yes("qwen3-tts", false, None, true, true), "a CUDA talker");
         for runtime in ["ggml", "litert-cpu"] {
-            assert!(!yes("qwen3-tts", true, false, Some(runtime), false, true), "{runtime}");
+            assert!(!yes("qwen3-tts", false, Some(runtime), false, true), "{runtime}");
         }
         let p = QWEN3_TTS_CODEC_LITERT;
         assert_eq!((p.role, p.size, p.sha256.len()), ("codec_litert", 232_413_728, 64));

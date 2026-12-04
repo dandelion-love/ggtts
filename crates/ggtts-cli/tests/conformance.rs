@@ -4122,12 +4122,21 @@ fn profile_probes() -> Vec<(&'static str, bool)> {
             let dir = scratch(&format!("profile-{id}"));
             let input = if mode == "--story" { "s.txt" } else { "你好。" };
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_ggtts-render"));
-            cmd.args(["--engine", "fake", mode, input, "--out", "o.flac", "--timing-report", "t.json"])
-                .args(["--log-level", "error"])
-                .current_dir(&dir)
-                .env(ggtts_load::profile::plant::ENV, "desktop:6")
-                .env_remove("GGTTS_LOG_LEVEL")
-                .env_remove("GGTTS_LOG_FORMAT");
+            cmd.args([
+                "--engine",
+                "fake",
+                mode,
+                input,
+                "--out",
+                "o.flac",
+                "--timing-report",
+                "t.json",
+            ])
+            .args(["--log-level", "error"])
+            .current_dir(&dir)
+            .env(ggtts_load::profile::plant::ENV, "desktop:6")
+            .env_remove("GGTTS_LOG_LEVEL")
+            .env_remove("GGTTS_LOG_FORMAT");
             if let Some(p) = profile {
                 cmd.args(["--profile", p]);
             }
@@ -4137,7 +4146,11 @@ fn profile_probes() -> Vec<(&'static str, bool)> {
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or_default();
             let _ = std::fs::remove_dir_all(&dir);
-            assert!(status.status.success(), "{id}: {}", String::from_utf8_lossy(&status.stderr));
+            assert!(
+                status.status.success(),
+                "{id}: {}",
+                String::from_utf8_lossy(&status.stderr)
+            );
             let p = &report["profile"];
             let threads = p["filled"]["load.threads"].as_str().and_then(|n| n.parse().ok());
             vec![(p["name"].as_str().unwrap_or_default().to_string(), threads)]

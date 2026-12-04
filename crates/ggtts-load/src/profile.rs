@@ -247,7 +247,11 @@ pub mod plant {
 
     pub(crate) fn resolved(r: &Resolution) {
         RESOLVED.with(|v| {
-            let threads = r.filled.iter().find(|(k, _)| *k == "load.threads").and_then(|(_, n)| n.parse().ok());
+            let threads = r
+                .filled
+                .iter()
+                .find(|(k, _)| *k == "load.threads")
+                .and_then(|(_, n)| n.parse().ok());
             v.borrow_mut().push((r.profile.to_string(), threads));
         })
     }
@@ -333,12 +337,12 @@ mod tests {
         let cases: [(Facts, i32); 9] = [
             (android(true), 4),
             (android(false), 4),
-            (desktop(Some(8), 16, 24), 8),  // i9-12900K on Linux: 8 P + 8 E
-            (desktop(None, 16, 24), 8),     // the same part where the OS does not say: 16 physical, capped
-            (desktop(Some(6), 14, 20), 6),  // 6 P + 8 E
-            (desktop(None, 6, 12), 6),      // 6 cores, no efficiency cores
+            (desktop(Some(8), 16, 24), 8), // i9-12900K on Linux: 8 P + 8 E
+            (desktop(None, 16, 24), 8),    // the same part where the OS does not say: 16 physical, capped
+            (desktop(Some(6), 14, 20), 6), // 6 P + 8 E
+            (desktop(None, 6, 12), 6),     // 6 cores, no efficiency cores
             (desktop(None, 4, 8), 4),
-            (desktop(None, 16, 2), 2),      // a process allowed two CPUs
+            (desktop(None, 16, 2), 2), // a process allowed two CPUs
             (desktop(None, 32, 64), 8),
         ];
         for (facts, want) in cases {
@@ -366,7 +370,12 @@ mod tests {
                     ..Default::default()
                 };
                 let r = resolve(&mut load, facts);
-                assert_eq!((load.threads, load.device.as_deref()), (Some(3), Some("cpu")), "{}", p.name);
+                assert_eq!(
+                    (load.threads, load.device.as_deref()),
+                    (Some(3), Some("cpu")),
+                    "{}",
+                    p.name
+                );
                 assert!(r.filled.is_empty(), "{}: {:?}", p.name, r.filled);
                 assert_eq!((r.profile, r.auto), (p.name, false));
             }
@@ -378,7 +387,11 @@ mod tests {
                 ..Default::default()
             };
             let filled: Vec<&str> = resolve(&mut load, cuda()).filled.iter().map(|(k, _)| *k).collect();
-            assert!(filled.iter().all(|k| ["load.threads", "load.device"].contains(k)), "{}: {filled:?}", p.name);
+            assert!(
+                filled.iter().all(|k| ["load.threads", "load.device"].contains(k)),
+                "{}: {filled:?}",
+                p.name
+            );
         }
     }
 

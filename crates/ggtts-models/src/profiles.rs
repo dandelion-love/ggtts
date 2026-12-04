@@ -46,7 +46,8 @@ pub const PROFILES: &[Profile] = &[
         files: &[TALKER, CODEC, &QWEN3_TTS_CODEC_LITERT],
         threads: Threads::Fixed(4),
         device: None,
-        measured: "Galaxy Tab S9: 4 threads fastest, 8 twice as slow; LiteRT fp16 GPU decode RTF about 1.0 against ggml's 2.1",
+        measured:
+            "Galaxy Tab S9: 4 threads fastest, 8 twice as slow; LiteRT fp16 GPU decode RTF about 1.0 against ggml's 2.1",
     },
     Profile {
         name: "android-cpu",
@@ -70,7 +71,8 @@ pub const PROFILES: &[Profile] = &[
         files: &[TALKER, CODEC],
         threads: Threads::PerformanceCores { cap: 8 },
         device: None,
-        measured: "i9-12900K (8 P + 8 E cores): line RTF 1.31 at 4 threads, 0.88 at 8, 0.87 at 16; story 0.71, 0.61, 0.61",
+        measured:
+            "i9-12900K (8 P + 8 E cores): line RTF 1.31 at 4 threads, 0.88 at 8, 0.87 at 16; story 0.71, 0.61, 0.61",
     },
 ];
 
@@ -91,14 +93,21 @@ mod tests {
         let names: Vec<&str> = std::iter::once("auto").chain(PROFILES.iter().map(|p| p.name)).collect();
         assert_eq!(names, PROFILE_NAMES);
         assert!(profile("auto").is_none());
-        assert!(PROFILES.iter().all(|p| profile(p.name).is_some_and(|q| q.name == p.name)));
+        assert!(PROFILES
+            .iter()
+            .all(|p| profile(p.name).is_some_and(|q| q.name == p.name)));
     }
 
     #[test]
     fn every_profile_has_the_default_talker_and_codec_and_only_android_gpu_the_litert_export() {
         for p in PROFILES {
             assert!(p.files.contains(&TALKER) && p.files.contains(&CODEC), "{}", p.name);
-            assert_eq!(p.files.contains(&&QWEN3_TTS_CODEC_LITERT), p.name == "android-gpu", "{}", p.name);
+            assert_eq!(
+                p.files.contains(&&QWEN3_TTS_CODEC_LITERT),
+                p.name == "android-gpu",
+                "{}",
+                p.name
+            );
         }
     }
 }

@@ -169,7 +169,7 @@ pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu", "liter
 
 /// The Qwen3-TTS sampler settings, frame cap, language and codec runtime, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 16] = [
+pub const SAMPLER: [&str; 17] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -182,6 +182,7 @@ pub const SAMPLER: [&str; 16] = [
     "load.subtalker_draft_tree",
     "load.subtalker_threads",
     "load.decoder_threads",
+    "load.cpu_threadpool",
     "load.max_frames",
     "load.language",
     "load.codec_runtime",
@@ -423,6 +424,18 @@ pub const TABLE: &[Descriptor] = &[
                 min: 1,
                 max: i32::MAX as i64,
             },
+            "null",
+        )
+    },
+    Descriptor {
+        flags: &["--cpu-threadpool"],
+        variants: Some(crate::variants::CPU_THREADPOOLS),
+        help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). per_compute (unset) is ggml's default, a                disposable pool started for every compute, sixteen a frame; persistent keeps one pool per CPU backend                (talker and code predictor, and ggml's codec decoder) for the engine's lifetime, sized to its threads,                and never grows it. The codes and samples do not depend on it (identity class exact).",
+        ..row(
+            "cpu_threadpool",
+            SL,
+            L,
+            Kind::Choice(crate::variants::CPU_THREADPOOL_NAMES),
             "null",
         )
     },
@@ -915,6 +928,10 @@ pub struct Load {
     /// Qwen3-TTS's codec decoder CPU threads (#595); `threads` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decoder_threads: Option<i32>,
+    /// Qwen3-TTS's CPU threadpool (#593), one of [`crate::variants::CPU_THREADPOOL_NAMES`]; `per_compute` when not
+    /// given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_threadpool: Option<String>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
@@ -961,6 +978,7 @@ impl Load {
         );
         put("subtalker_threads", self.subtalker_threads.map(Value::from));
         put("decoder_threads", self.decoder_threads.map(Value::from));
+        put("cpu_threadpool", self.cpu_threadpool.clone().map(Value::from));
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));
         put("codec_runtime", self.codec_runtime.clone().map(Value::from));
@@ -997,6 +1015,7 @@ impl Default for Load {
             subtalker_draft_tree: None,
             subtalker_threads: None,
             decoder_threads: None,
+            cpu_threadpool: None,
             max_frames: None,
             language: None,
             codec_runtime: None,

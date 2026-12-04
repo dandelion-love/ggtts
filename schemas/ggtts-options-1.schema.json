@@ -83,6 +83,21 @@
           ],
           "x-ggtts-phase": "load"
         },
+        "cpu_threadpool": {
+          "description": "Qwen3-TTS only: the CPU threads a graph runs on (#593). per_compute (unset) is ggml's default, a                disposable pool started for every compute, sixteen a frame; persistent keeps one pool per CPU backend                (talker and code predictor, and ggml's codec decoder) for the engine's lifetime, sized to its threads,                and never grows it. The codes and samples do not depend on it (identity class exact).",
+          "enum": [
+            "per_compute",
+            "persistent"
+          ],
+          "x-ggtts-flags": [
+            "--cpu-threadpool"
+          ],
+          "x-ggtts-identity": {
+            "per_compute": "exact",
+            "persistent": "exact"
+          },
+          "x-ggtts-phase": "load"
+        },
         "decoder_threads": {
           "description": "Qwen3-TTS only: CPU threads for the codec decoder; unset is load.threads. Given, the talker's and the decoder's threads together are capped at the CPUs this process may use, since under the overlapped scheduler they run at once (#595). The decoded samples do not depend on the count.",
           "maximum": 2147483647,

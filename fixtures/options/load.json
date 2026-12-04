@@ -22,6 +22,7 @@
     "subtalker_draft_tree": "tree.json",
     "subtalker_threads": 1,
     "decoder_threads": 4,
+    "cpu_threadpool": "persistent",
     "max_frames": 600,
     "language": "en",
     "codec_runtime": "litert-cpu",

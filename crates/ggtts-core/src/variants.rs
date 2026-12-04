@@ -144,6 +144,30 @@ pub fn stream_units_for(family: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// The published values of `load.cpu_threadpool` (#593): what the CPU threads of a graph compute are. `per_compute`
+/// (the default) is ggml's own behaviour, a disposable pool started and joined for every compute, sixteen a frame.
+/// `persistent` keeps one pool per CPU backend for the engine's lifetime and runs every compute on it. The thread
+/// count and its pool change speed only, never the codes or samples, so both are exact. Qwen3-TTS only: Kitten keeps
+/// ggml's default.
+pub const CPU_THREADPOOLS: &[Variant] = &[
+    Variant {
+        name: "per_compute",
+        identity: Identity::Exact,
+        engines: None,
+    },
+    Variant {
+        name: "persistent",
+        identity: Identity::Exact,
+        engines: Some(&["qwen3-tts"]),
+    },
+];
+
+/// `load.cpu_threadpool`'s values by name, as its table row lists them.
+pub const CPU_THREADPOOL_NAMES: &[&str] = &["per_compute", "persistent"];
+
+/// The threadpool every load runs when none is named.
+pub const DEFAULT_CPU_THREADPOOL: &str = "per_compute";
+
 /// `load.subtalker_speculate`'s values by name, as its table row lists them.
 pub const SPECULATE_NAMES: &[&str] = &["1", "2", "4", "8"];
 
@@ -231,6 +255,14 @@ mod tests {
         let names: Vec<&str> = SCHEDULERS.iter().map(|v| v.name).collect();
         assert_eq!(names, SCHEDULER_NAMES);
         assert_eq!(scheduler(DEFAULT_SCHEDULER).map(|v| v.identity), Some(Identity::Exact));
+    }
+
+    #[test]
+    fn the_threadpool_names_are_its_variants_and_all_exact() {
+        let names: Vec<&str> = CPU_THREADPOOLS.iter().map(|v| v.name).collect();
+        assert_eq!(names, CPU_THREADPOOL_NAMES);
+        assert!(CPU_THREADPOOLS.iter().all(|v| v.identity == Identity::Exact));
+        assert!(CPU_THREADPOOL_NAMES.contains(&DEFAULT_CPU_THREADPOOL));
     }
 
     #[test]

@@ -352,6 +352,12 @@ impl Decoder {
         self
     }
 
+    /// Run the decoder's computes on one persistent CPU threadpool (#593, `load.cpu_threadpool`), or on a disposable
+    /// pool per compute (ggml's default). Exact: the samples do not depend on it.
+    pub fn set_persistent_pool(&mut self, persistent: bool) -> Result<(), EngineError> {
+        self.cpu.set_persistent_pool(persistent)
+    }
+
     /// Loads the codec GGUF (the `tok_dec.*` tensors) with `threads` CPU threads.
     pub fn load(path: &Path, threads: i32) -> Result<Self, EngineError> {
         Self::load_on(path, threads, Device::Cpu)

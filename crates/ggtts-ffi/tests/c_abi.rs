@@ -339,6 +339,38 @@ fn load_on(engine: &str, device: &str) -> (i32, u64) {
     (code, h)
 }
 
+/// #830: a settings struct's `cpu` wins over a saved desktop-cuda profile, as `load.device` in a document does. With
+/// no device the saved profile's cuda reaches the fake engine, which runs on the CPU only and refuses it: that refusal
+/// is how the test sees which device won.
+#[test]
+fn a_struct_device_wins_over_a_saved_profile() {
+    let dir = std::env::temp_dir().join(format!("ggtts-struct-device-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("profile.json"),
+        r#"{"format": "ggtts-profile/1", "profile": "desktop-cuda"}"#,
+    )
+    .unwrap();
+    let (e, cache) = (c("fake"), c(dir.to_str().unwrap()));
+    let load = |device: Option<&CString>| {
+        let st = GgttsSettings {
+            device: device.map_or(ptr::null(), |d| d.as_ptr()),
+            cache_dir: cache.as_ptr(),
+            ..unset()
+        };
+        let mut h = 0u64;
+        let code = unsafe { ggtts_load_with(e.as_ptr(), ptr::null(), ptr::null(), ptr::null(), 0, &st, &mut h) };
+        (code, h)
+    };
+    let (code, h) = load(Some(&c("cpu")));
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+    let (code, _) = load(None);
+    assert_ne!(code, GGTTS_OK, "the saved desktop-cuda reached the engine");
+    assert!(last_error().contains("CPU only"), "{}", last_error());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The device setting: `cpu` (or none) is what `ggtts_load` gives; an unknown device is an argument error; the fake
 /// engine takes the CPU only; and a build without the CUDA backend refuses `cuda` before reading any file. Each
 /// refusal writes no handle.

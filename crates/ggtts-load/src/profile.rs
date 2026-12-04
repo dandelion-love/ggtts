@@ -110,35 +110,44 @@ fn cpu_list(list: &str) -> Option<Vec<usize>> {
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod linux {
-    use std::fs::read_to_string;
-
-    fn read(path: &str) -> Option<String> {
-        read_to_string(path).ok().map(|s| s.trim().to_string())
-    }
-
-    /// Each online CPU's `(core, class)`: its core is its package and `core_id`; its class is 1 when the `cpu_core`
-    /// PMU lists it (hybrid Intel), else its cpufreq maximum.
+    /// The device's `/sys`. Frequency classes only on Arm, where big and little cores differ in their maximum: on
+    /// x86 the maxima differ within one kind of core (Turbo Boost Max 3.0, AMD's preferred cores).
     pub(super) fn classes() -> Option<Vec<(u64, u64)>> {
-        let online = super::cpu_list(&read("/sys/devices/system/cpu/online")?)?;
-        let p_list = read("/sys/devices/cpu_core/cpus").and_then(|l| super::cpu_list(&l));
-        let mut out = Vec::new();
-        for cpu in online {
-            let topo = |f: &str| {
-                read(&format!("/sys/devices/system/cpu/cpu{cpu}/topology/{f}"))?
-                    .parse::<u64>()
-                    .ok()
-            };
-            let core = (topo("physical_package_id").unwrap_or(0) << 32) | topo("core_id")?;
-            let class = match &p_list {
-                Some(p) => u64::from(p.contains(&cpu)),
-                None => read(&format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq"))?
-                    .parse()
-                    .ok()?,
-            };
-            out.push((core, class));
-        }
-        Some(out)
+        super::sysfs_classes(
+            std::path::Path::new("/sys"),
+            cfg!(any(target_arch = "aarch64", target_arch = "arm")),
+        )
     }
+}
+
+/// Each online CPU's `(core, class)` under a sysfs `root`: its core is its package and `core_id`; its class is 1 when
+/// the `cpu_core` PMU lists it (hybrid Intel), else, with `freq_classes`, its cpufreq maximum. `None` when neither
+/// says which cores are which, and the caller counts physical cores.
+#[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(dead_code))]
+fn sysfs_classes(root: &std::path::Path, freq_classes: bool) -> Option<Vec<(u64, u64)>> {
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).ok().map(|s| s.trim().to_string());
+    let online = cpu_list(&read("devices/system/cpu/online")?)?;
+    let p_list = read("devices/cpu_core/cpus").and_then(|l| cpu_list(&l));
+    if p_list.is_none() && !freq_classes {
+        return None;
+    }
+    let mut out = Vec::new();
+    for cpu in online {
+        let topo = |f: &str| {
+            read(&format!("devices/system/cpu/cpu{cpu}/topology/{f}"))?
+                .parse::<u64>()
+                .ok()
+        };
+        let core = (topo("physical_package_id").unwrap_or(0) << 32) | topo("core_id")?;
+        let class = match &p_list {
+            Some(p) => u64::from(p.contains(&cpu)),
+            None => read(&format!("devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq"))?
+                .parse()
+                .ok()?,
+        };
+        out.push((core, class));
+    }
+    Some(out)
 }
 
 #[cfg(windows)]
@@ -171,7 +180,7 @@ mod windows {
             return None;
         }
         // SAFETY: the call wrote `got` bytes into `buf`, which holds at least that many.
-        let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), got as usize) };
+        let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), got.min(len) as usize) };
         super::parse_cpu_sets(bytes)
     }
 }
@@ -1021,6 +1030,66 @@ mod tests {
     }
 
     /// `SYSTEM_CPU_SET_INFORMATION` records as Windows lays them out, read back as `(core, class)`.
+    /// A planted sysfs tree: `cpus` is each online CPU's `(core_id, cpufreq max)`, `p_cores` the `cpu_core` list.
+    fn sysfs(name: &str, cpus: &[(u64, u64)], p_cores: Option<&str>) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("ggtts-sysfs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cpu = root.join("devices/system/cpu");
+        std::fs::create_dir_all(&cpu).unwrap();
+        std::fs::write(cpu.join("online"), format!("0-{}\n", cpus.len() - 1)).unwrap();
+        for (i, (core, freq)) in cpus.iter().enumerate() {
+            let dir = cpu.join(format!("cpu{i}"));
+            std::fs::create_dir_all(dir.join("topology")).unwrap();
+            std::fs::create_dir_all(dir.join("cpufreq")).unwrap();
+            std::fs::write(dir.join("topology/core_id"), format!("{core}\n")).unwrap();
+            std::fs::write(dir.join("topology/physical_package_id"), "0\n").unwrap();
+            std::fs::write(dir.join("cpufreq/cpuinfo_max_freq"), format!("{freq}\n")).unwrap();
+        }
+        if let Some(list) = p_cores {
+            std::fs::create_dir_all(root.join("devices/cpu_core")).unwrap();
+            std::fs::write(root.join("devices/cpu_core/cpus"), format!("{list}\n")).unwrap();
+        }
+        root
+    }
+
+    /// The Linux reader on planted trees: a hybrid Intel part by its `cpu_core` list, an Arm phone by its cpufreq
+    /// classes, and an x86 part whose maxima differ within one kind of core (Turbo Boost Max 3.0) reads no classes,
+    /// so it counts physical cores rather than the two fastest.
+    #[test]
+    fn the_linux_reader_reads_planted_sysfs_trees() {
+        let pcores =
+            |root: &std::path::Path, freq: bool| sysfs_classes(root, freq).and_then(|c| performance_cores_of(&c));
+        // i9-12900K: 8 P cores with two threads each (CPUs 0-15), 8 E cores (16-23).
+        let intel: Vec<(u64, u64)> = (0..16)
+            .map(|i| (i / 2, 4_900_000))
+            .chain((8..16).map(|c| (c, 3_900_000)))
+            .collect();
+        let root = sysfs("intel", &intel, Some("0-15"));
+        assert_eq!((pcores(&root, false), pcores(&root, true)), (Some(8), Some(8)));
+        // A phone: 4 little, 3 big and 1 prime core.
+        let phone = [
+            (0, 1_800_000),
+            (1, 1_800_000),
+            (2, 1_800_000),
+            (3, 1_800_000),
+            (4, 2_400_000),
+            (5, 2_400_000),
+            (6, 2_400_000),
+            (7, 3_000_000),
+        ];
+        let arm = sysfs("arm", &phone, None);
+        assert_eq!((pcores(&arm, true), pcores(&arm, false)), (Some(4), None));
+        // A 10-core x86 part with two favoured cores: one kind of core, so no classes on x86.
+        let favoured: Vec<(u64, u64)> = (0..10)
+            .map(|c| (c, if c < 2 { 5_300_000 } else { 5_100_000 }))
+            .collect();
+        let x86 = sysfs("x86", &favoured, None);
+        assert_eq!(pcores(&x86, false), None);
+        for r in [root, arm, x86] {
+            let _ = std::fs::remove_dir_all(r);
+        }
+    }
+
     #[test]
     fn windows_cpu_sets_parse() {
         fn record(group: u16, lp: u8, core: u8, class: u8) -> Vec<u8> {

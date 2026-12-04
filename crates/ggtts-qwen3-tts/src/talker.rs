@@ -255,6 +255,11 @@ mod planted {
         /// The engine's default-speaker resolution skipped: an unset speaker stays empty and is looked up as it is.
         /// It exists to show that the default-speaker check sees the resolution removed.
         NoDefaultSpeaker,
+        /// In a batch ([`Talker::generate_batch`](super::Talker::generate_batch)), each chunk ends (end of speech) at
+        /// frame `3 + seed % 8` unless it ended sooner. The tiny model caps every row on the same frame; this staggers
+        /// the row ends, by seed so a chunk ends on the same frame alone or beside others, so the batch tests can
+        /// reach a dead row beside live ones.
+        BatchStaggeredEos,
     }
 
     #[cfg(feature = "plant")]
@@ -263,7 +268,7 @@ mod planted {
         /// `steer-add-missing`, `steer-layer-shift`, `steer-next-layer-too`, `step-hook-draw`,
         /// `layer-capture-wrong-prefill-row`, `layer-capture-shift`, `layer-capture-missing-export`,
         /// `layer-capture-omit-eos`, `layer-hook-draw`, `force-eos-after-first-decode`, `no-speakers`,
-        /// `voice-speakers-only` or `no-default-speaker`.
+        /// `voice-speakers-only`, `no-default-speaker` or `batch-staggered-eos`.
         pub fn parse(s: &str) -> Option<Self> {
             Some(match s {
                 "" | "none" => Self::None,
@@ -284,6 +289,7 @@ mod planted {
                 "layer-capture-omit-eos" => Self::LayerCaptureOmitEos,
                 "layer-hook-draw" => Self::LayerHookDraw,
                 "force-eos-after-first-decode" => Self::ForceEosAfterFirstDecode,
+                "batch-staggered-eos" => Self::BatchStaggeredEos,
                 _ => return None,
             })
         }

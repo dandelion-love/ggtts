@@ -368,6 +368,8 @@ jobs:
       - name: The tiny model's own checks (the trace and a quiet hook change no token or sample on 8 texts; the planted drawing hook is red)
         # Three long checks run separately under the same selector; the rest remain auto-included.
         run: cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model -- --ignored --nocapture --skip the_carried_stream_is_within_the_golden_tolerance --skip the_stream_is_the_batch_decode_on_the_tiny_model --skip speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_model
+      - name: Batched chunks on the tiny model (each row equals itself alone on a fresh talker; prompts of different lengths; rows that end on different frames)
+        run: cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test batch -- --ignored --nocapture
       - name: The promotion gate's CPU instrument proof on the tiny model (the stop trace, the hook-boundary logit plant, every event instrument)
         run: |
           set -euo pipefail

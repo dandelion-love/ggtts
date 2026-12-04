@@ -282,7 +282,8 @@ pub trait ChunkGenerator {
     /// them (#353), handing each chunk's frames to `on_frame(i, frame)` as they are drawn and polling `cancel` once
     /// per step. One result per request, in order; a chunk that ends early waits for the batch's longest. Each chunk
     /// keeps its own seed, and its tokens are those it gives in any batch of the same rows, padding included: the
-    /// same distribution as [`generate`](Self::generate), not the same draw. The default refuses.
+    /// same distribution as [`generate`](Self::generate), and the same draw where the engine's kernels agree. The
+    /// default refuses.
     ///
     /// `on_row_end(i, generated)` is called once per request, as soon as its chunk stops, with what the call will
     /// return for it, so a caller can decode it while the batch's longer chunks are still drawn; `on_frame` is not

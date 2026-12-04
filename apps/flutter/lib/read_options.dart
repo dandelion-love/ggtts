@@ -57,7 +57,6 @@ Map<String, Object?> composeLoadDocument(
   String? cacheDir, {
   bool offline = true,
   String? speaker,
-  bool? isAndroid,
 }) {
   playbackPrebufferMs(saved);
   final doc = Map<String, Object?>.from(jsonDecode(jsonEncode(saved)) as Map);

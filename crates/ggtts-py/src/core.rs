@@ -391,7 +391,11 @@ fn load_merged(
         o.load.offline = off;
     }
     let device = match (req.device, o.load.device.as_deref()) {
-        (Some(d), _) => d,
+        (Some(d), _) => {
+            // Written through, so the load knows a device was given and a named profile never overrides it (#830).
+            o.load.device = Some(d.as_str().to_string());
+            d
+        }
         (None, Some(name)) => Device::from_name(name).ok_or_else(|| {
             binding::refusal_err(options::Refusal {
                 key: "load.device".into(),
@@ -475,6 +479,20 @@ mod tests {
             Ok(_) => panic!("{r:?} loaded"),
             Err(e) => e,
         }
+    }
+
+    /// #830: `device="cpu"` as an argument wins over a named desktop-cuda, as `load.device` in the document does. The
+    /// fake engine runs on cpu only, so the profile's cuda reaching it is refused: that refusal is how the test sees it.
+    #[test]
+    fn a_device_argument_wins_over_a_named_profile() {
+        let named = |device: Option<Device>| LoadRequest {
+            options: Some(r#"{"load": {"engine": "fake", "profile": "desktop-cuda"}}"#.into()),
+            device,
+            ..Default::default()
+        };
+        assert!(load(&named(Some(Device::Cpu)), &mut |_| {}).is_ok(), "device=cpu kept");
+        let e = load_err(&named(None));
+        assert!(e.1.contains("CPU only"), "{e:?}");
     }
 
     #[test]

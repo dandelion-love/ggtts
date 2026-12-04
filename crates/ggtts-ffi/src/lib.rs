@@ -449,7 +449,16 @@ fn open_engine(
             device,
             threads,
             models,
-            tuning: settings.tuning,
+            // A settings struct's device is given as surely as an options document's, so a named profile never
+            // overrides it (#830); the document's is already in its tuning.
+            tuning: ggtts_load::Tuning {
+                device: settings
+                    .tuning
+                    .device
+                    .clone()
+                    .or_else(|| settings.device.map(String::from)),
+                ..settings.tuning
+            },
         },
         wording,
         notice,

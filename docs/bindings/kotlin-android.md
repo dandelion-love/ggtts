@@ -62,20 +62,20 @@ examples on this page.
 * **Android:** arm64-v8a only. That is the one ABI the project builds and checks (ggml at its pin, NEON in the
   kernels); 32-bit ARM and x86 are not built. API level 24 is what the build targets.
 * **The CPU only.** ggtts has no GPU backend on Android, so the Kotlin binding has no device setting.
-* **Storage and network**, for Qwen3-TTS's default model: 2.33 GB, downloaded once, only if you allow it (below).
+* **Storage and network**, for Qwen3-TTS's default model: 1.59 GB, downloaded once, only if you allow it (below).
 * **Desktop JVM:** a JDK, `kotlinc`, and the library built on that machine as above. CI runs it on Linux x86-64.
 
 ## A first render
 
 This program loads Qwen3-TTS, renders one line and writes `first_render.wav`. With no arguments, the first run
-downloads the default model (2.33 GB) into its cache directory and checks its sha256; later runs download nothing.
+downloads the default model (1.59 GB) into its cache directory and checks its sha256; later runs download nothing.
 
 <!-- example: examples/kotlin/FirstRender.kt -->
 ```kotlin
 // FirstRender.kt: load an engine, render one line, write it to a WAV file. It runs on a desktop JVM as it is; in an
 // Android app, the same calls run off the UI thread, with cacheDir under context.filesDir.
 //
-//   main(arrayOf())                                        Qwen3-TTS with its default model (downloaded once, 2.33 GB)
+//   main(arrayOf())                                        Qwen3-TTS with its default model (downloaded once, 1.59 GB)
 //   main(arrayOf("qwen3-tts", "talker.gguf", "codec.gguf"))  model files you already have
 //   main(arrayOf("kitten-tts-2", "lm.gguf", "s3gen.gguf", "voice.json"))
 //   main(arrayOf("fake"))                                  the test engine: no files, a tone instead of speech
@@ -96,7 +96,7 @@ fun main(args: Array<String>) {
         codec = args.getOrNull(2),
         voice = args.getOrNull(3),          // kitten-tts-2's prepared reference voice
         cacheDir = cacheDir,
-        allowDownload = true,               // ask the user before this on a phone: it is 2.33 GB
+        allowDownload = true,               // ask the user before this on a phone: it is 1.59 GB
     ).use { tts ->
         val pcm = tts.render("今日天氣好好。")    // seed = Ggtts.DEFAULT_SEED unless you pass one
         writeWav(File("first_render.wav"), pcm.samples, pcm.sampleRate)
@@ -159,7 +159,7 @@ carries it.
 
 With engine `"qwen3-tts"` and a null `model` or `codec`, the binding uses the same default files as `ggtts-render`:
 the v0.0.5 talker and codec of
-[jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 2.33 GB in all,
+[jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 1.59 GB in all,
 each checked against a pinned sha256. A path you give is used as it is, and you may give one and not the other.
 Read the model's card before you use its voice; its licence is the model's, not this repository's.
 

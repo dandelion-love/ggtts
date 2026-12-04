@@ -88,7 +88,7 @@ ggtts-cli/bindgen,ggtts-ffi/ggml`.
   build command, by `scripts/check_pe_imports.py`): beyond Windows' own libraries, it needs `VCRUNTIME140.dll`,
   `VCRUNTIME140_1.dll`, `MSVCP140.dll` and `VCOMP140.dll` (OpenMP), all from that redistributable. MinGW is not
   tested.
-* **Disk and network**, for Qwen3-TTS's default model: 2.33 GB, downloaded once, only if you allow it (below).
+* **Disk and network**, for Qwen3-TTS's default model: 1.59 GB, downloaded once, only if you allow it (below).
 
 ## Build your program
 
@@ -110,13 +110,13 @@ rem or, with LLVM: clang -I %GGTTS%\include first_render.c %GGTTS%\lib\ggtts_ffi
 ## A first render
 
 This program loads Qwen3-TTS, renders one line and writes `first_render.wav`. Run it with no arguments. The first run
-downloads the default model (2.33 GB) into the cache and checks its sha256; later runs download nothing.
+downloads the default model (1.59 GB) into the cache and checks its sha256; later runs download nothing.
 
 <!-- example: examples/c/first_render.c -->
 ```c
 /* first_render.c: load an engine, render one line, write it to a WAV file.
  *
- *   ./first_render                                  Qwen3-TTS with its default model (downloaded once, 2.33 GB)
+ *   ./first_render                                  Qwen3-TTS with its default model (downloaded once, 1.59 GB)
  *   ./first_render qwen3-tts talker.gguf codec.gguf  Qwen3-TTS with model files you already have
  *   ./first_render kitten-tts-2 lm.gguf s3gen.gguf voice.json
  *   ./first_render fake                             the test engine: no files, a tone instead of speech
@@ -250,14 +250,14 @@ carries it.
 
 With engine `"qwen3-tts"` and `model` or `codec` NULL, the library uses the same default files as `ggtts-render`:
 the v0.0.5 talker and codec of
-[jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 2.33 GB in all,
+[jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 1.59 GB in all,
 each checked against a pinned sha256. A path you give is used as it is, and you may give one and not the other.
 Read the model's card before you use its voice; its licence is the model's, not this repository's.
 
 * **Downloading is off unless you turn it on.** With `allow_download = 0`, a default file missing from the cache is
   `GGTTS_ERR_ENGINE`, and the message names the file and its URL. With `allow_download = 1`, the missing files are
   downloaded over HTTPS inside the call. The call blocks until they are verified and reports no progress. Ask your
-  user before a 2.33 GB download.
+  user before a 1.59 GB download.
 * **The cache.** `$XDG_CACHE_HOME/ggtts` (else `~/.cache/ggtts`) on Linux, `~/Library/Caches/ggtts` on macOS, and
   `%LOCALAPPDATA%\ggtts\cache` on Windows. The environment variable `GGTTS_CACHE_DIR`, or the `cache_dir` setting,
   moves it. Each file is at `models/<sha256>/<file name>` under it. The README's

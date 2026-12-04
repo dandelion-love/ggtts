@@ -11,7 +11,7 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-## v1.0.0 (RELEASE_DATE)
+## v1.0.0 (2026-12-04)
 
 The first stable release. It carries everything in v0.1.0 and the changes below. A fresh install now sets itself up for its device: the device profile picks the fastest settings that leave the audio unchanged, and the install fetches only the files that profile renders with.
 
@@ -21,10 +21,10 @@ The first stable release. It carries everything in v0.1.0 and the changes below.
 |---|---|---|---|
 | `desktop-cpu` | a desktop with no CUDA device named | threads: performance cores, at most 8; overlapped scheduler | i9-12900K, Windows app: story RTF 0.61, short lines 0.88 (0.71 and 1.31 at the old 4 threads) |
 | `desktop-cuda` | `load.device` `cuda` in a CUDA build | overlapped scheduler on the GPU | desktop NVIDIA GPU, Windows app: story RTF 0.47, short lines 0.13 |
-| `android-gpu` | an Android build with LiteRT | 4 threads, codec decode on the GPU, 1 code-predictor thread | S9_ROW_PENDING |
-| `android-cpu` | other Android builds | 4 threads, ggml decode, 1 code-predictor thread | S9_ROW_PENDING |
+| `android-gpu` | an Android build with LiteRT | 4 threads, codec decode on the GPU, 1 code-predictor thread | Galaxy Tab S9: story RTF 0.98 from the command line; Flutter app, first story read after a fresh install with nothing named, RTF 1.16 (1.11 in the engine alone) |
+| `android-cpu` | other Android builds | 4 threads, ggml decode, 1 code-predictor thread | Galaxy Tab S9, command line: story RTF 1.61 |
 
-Desktop numbers are the median of 3 rounds, one app launch per arm per round, idle-gated, from the Flutter desktop app's diagnostics build.
+Desktop numbers are the median of 3 rounds, one app launch per arm per round, idle-gated, from the Flutter desktop app's diagnostics build. Android numbers are from the Galaxy Tab S9 (Snapdragon 8 Gen 2), each started cool (thermal gate): the command-line `android-gpu` story is the median of 3 renders and the `android-cpu` story is one render; the app read is one read of a 46.4 s story on an rc build carrying the GPU memory fix (#852).
 
 ### Added
 

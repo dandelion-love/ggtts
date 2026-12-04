@@ -209,7 +209,7 @@ def test_a_released_model_is_named_by_model_and_an_unknown_name_lists_the_known(
         ggtts.load(model="hk-cantonese-1.7b", offline=True)
     assert code_of(e) == ggtts.ERR_ENGINE
     if "qwen3-tts" in ggtts.ENGINES:
-        assert "qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf" in e.value.message
+        assert "qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf" in e.value.message
         assert "offline mode does not download" in e.value.message
     else:
         assert "built without the ggml feature" in e.value.message

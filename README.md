@@ -22,7 +22,7 @@ A rendering tool dedicated to getting the data that improves text-to-speech trai
 ggtts-render --text "我哋聽日一齊去海邊睇日落。" --out x.flac
 ```
 
-The first such run downloads the default model files (2.33 GB in all) into a per-user cache, checks each against its pinned sha256, and renders; later runs download nothing. The default speaker is `hk_voice_343`. The full file table and the download rules are in [docs/options.md](docs/options.md).
+The first such run downloads the default model files (1.59 GB in all) into a per-user cache, checks each against its pinned sha256, and renders; later runs download nothing. The default speaker is `hk_voice_343`. The full file table and the download rules are in [docs/options.md](docs/options.md).
 
 ## Where to go next
 

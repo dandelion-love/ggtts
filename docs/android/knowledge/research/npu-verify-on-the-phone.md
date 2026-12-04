@@ -1,10 +1,10 @@
 ---
 type: Research Finding
 title: The code predictor's k-row verify on the phone NPU
-description: On a Galaxy Z Fold5 (Snapdragon 8 Gen 2) LiteRT runs the code predictor's verify pass whole on Qualcomm's NPU, matching torch only once grouped-query attention is written as a reshape; the NPU's part costs about 4.2 ms at 1 to 8 rows, but a whole speculative pass with its heads on the CPU costs 3.18 ms a code at K=4 against ggml's 2.95 ms one row, so speculation does not pay on the NPU either. One batched head call with int8 heads brings K=4 to 2.93 ms a code, 4.9% under ggml's 3.08 in the same rounds, short of the 5% that would justify a second runtime.
+description: On a Galaxy Z Fold5 (Snapdragon 8 Gen 2) LiteRT runs the code predictor's verify pass whole on Qualcomm's NPU, matching torch only once grouped-query attention is written as a reshape; the NPU's part costs about 4.2 ms at 1 to 8 rows, but a whole speculative pass with its heads on the CPU costs 3.18 ms a code at K=4 against ggml's 2.95 ms one row, so speculation does not pay on the NPU either. One batched head call with int8 heads brings K=4 to 2.93 ms a code, 4.9% under ggml's 3.08 in the same rounds, short of the 5% that would justify a second runtime. On a Tab S9 the same pass reads 2.87 ms a code against ggml's 3.09, 7.2% under.
 tags: [android, qwen3-tts, litert, npu, code-predictor, speculative, speed]
 status: draft
-generated: { by: claude-code/opus-5.5, at: 2026-12-03T21:45:00-07:00 }
+generated: { by: claude-code/opus-5.5, at: 2026-12-03T23:40:00-07:00 }
 sources:
   - { id: story, resource: "https://github.com/dandelion-love/ggtts/issues/756", title: "Measure the code predictor's batched verify cost on the phone NPU (issue 756)" }
   - { id: cpu, resource: "/research/litert-verify-on-the-phone.md", title: "The code predictor's k-row verify on LiteRT, on a phone" }
@@ -139,8 +139,7 @@ thread. Each cell is the median of the rounds' medians, with the rounds in brack
   head calls cost 1.13 ms.
 * **One head call per pass, with int8 heads, was then measured.** It misses the bar by a tenth of a point; see below.
 * **ggml's own drafter heads would not help.** They cost about 0.8 ms for three,[^cpu] twice the CPU heads here.
-* **Tab S9: not measured.** It was not connected while this ran. It has the same Snapdragon 8 Gen 2, but its ggml one
-  row was 3.89 ms on 4 threads in an earlier clean run.[^cpu]
+* **Tab S9: measured later,** for the int8 `hb4` pass only; see the Tab S9 section below.
 
 ### One head call per pass, and int8 heads (#793)
 
@@ -174,6 +173,34 @@ Three rounds of 20 passes each, ggml's one row in every round. Each cell is the 
   agree with fp32 on the argmax of 94.3% of rows on Gaussian hidden states, and on all of the real case's rows
   (`argmax_sum` 230720 both ways).
 * **Batching hurts K=8,** whose 15 heads read 2.2x the bytes of K=4's 7.
+
+### The same pass on a Tab S9
+
+Measured 2026-12-03 on a Samsung Galaxy Tab S9 (SM-X710, Snapdragon 8 Gen 2), plugged in, with the same exports and
+bench as the Fold5's int8 row above.[^story]
+
+* **Parity passes on both accelerators.** Against torch's case, the NPU's worst correlation is 0.999942 (`v8`'s
+  output, max relative difference 1.7e-2) and LiteRT's CPU reads 1.000000 throughout, against the 0.999 bar.
+* **One `hb4` call with int8 heads:** three rounds of 20 passes, ggml's one row (4 threads) in every round.
+
+| round | whole pass (ms) | per code (ms) | ggml one row (ms) | against ggml |
+|---|---|---|---|---|
+| 1 | 5.037 | 2.886 | 2.973 | −2.9% |
+| 2 | 5.007 | 2.869 | 3.098 | −7.4% |
+| 3 | 4.962 | 2.843 | 3.093 | −8.1% |
+| median | **5.007** | **2.869** | **3.093** | **−7.2%** |
+
+* **It clears the 5% stop rule on the S9, and only just.** Round 1 alone did not, and the Fold5's same row came in at
+  −4.9%. Two phones of the same chip straddle the bar, so the margin is about the size of the spread between devices
+  and between sweeps.
+* **The NPU trunk took 4.21 ms, as on the Fold5 (about 4.2);** the int8 heads took 0.48 to 0.55 ms. Every round's
+  `argmax_sum` is 230720, as on the Fold5. A code is the pass over the 1.745 codes a pass accepts.
+* The phone ran at 52.8 to 54.0 °C. Model creation took about 8.4 s and the process peaked at 2.47 GB resident.
+* **What it leaves out** is what the Fold5 row leaves out: sampling, the talker and decoder sharing the CPU, and
+  acceptance under int8 heads.
+* **Not integrated.** The code predictor is about half a frame, so 7% of it is 3 to 4% of generation. That is
+  inside the rounds' spread, the Fold5 does not clear the bar, and it would bring an NPU runtime into the APK.
+  Speculative decoding is closed on every path.[^story]
 
 ## Reproduce
 

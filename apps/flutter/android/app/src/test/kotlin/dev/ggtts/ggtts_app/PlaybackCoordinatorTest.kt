@@ -61,14 +61,15 @@ class PlaybackCoordinatorTest {
         val id = c.reserve()
         assertEquals(0, c.init(id, 24000))
         sink.writeLimit = 2
-        assertEquals(2, c.push(id, FloatArray(4)))
+        // The software queue accepts all four; submitted counts accepted frames.
+        assertEquals(4, c.push(id, FloatArray(4)))
         sink.position = 1
         val earlier = c.adaptiveProgress(id)
-        assertArrayEquals(longArrayOf(1, 1, 2, 0, 1), earlier)
+        assertArrayEquals(longArrayOf(1, 1, 4, 0, 1), earlier)
         sink.presentationOk = false
         sink.revision++
         route()
-        assertArrayEquals(longArrayOf(1, 1, 2, 0, 1), earlier)
+        assertArrayEquals(longArrayOf(1, 1, 4, 0, 1), earlier)
         assertEquals(-1L, c.adaptiveProgress(id)[0])
         assertEquals(0, c.release(id))
     }

@@ -58,6 +58,9 @@ pub struct Cpu {
     /// The CPU threads asked for; each compute runs with no more than the process may use then
     /// ([`g::cap_sched_threads`]).
     pub threads: i32,
+    /// The threads of a graph that may run at the same time as this one ([`g::threads_beside`]); none caps this
+    /// one's threads alone.
+    pub beside: Option<i32>,
 }
 
 impl Cpu {
@@ -66,7 +69,11 @@ impl Cpu {
     /// # Safety
     /// `self.sched` is live for as long as `self` is.
     pub(crate) unsafe fn cap_threads(&self) {
-        g::cap_sched_threads(self.sched, self.threads);
+        let threads = match self.beside {
+            Some(other) => g::threads_beside(self.threads, other, g::allowed_cpus()),
+            None => self.threads,
+        };
+        g::cap_sched_threads(self.sched, threads);
     }
 
     pub fn new(threads: i32, graph_size: usize) -> Result<Self, EngineError> {
@@ -110,6 +117,7 @@ impl Cpu {
                 fallback,
                 sched,
                 threads,
+                beside: None,
             })
         }
     }

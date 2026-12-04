@@ -37,6 +37,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.subtalker_draft_offsets",
     "load.subtalker_draft_tree",
     "load.subtalker_threads",
+    "load.decoder_threads",
     "load.max_frames",
     "load.language",
     "load.codec_runtime",

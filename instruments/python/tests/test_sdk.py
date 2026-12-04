@@ -103,6 +103,46 @@ class Events(unittest.TestCase):
             self.assertEqual(t.header["format"], "ggtts-trace/3")
             self.assertEqual(len(t.draws()), 2)
 
+    def test_draws_pair_by_chunk_when_two_chunks_interleave(self):
+        # The overlapped scheduler begins chunk 1's first draw before chunk 0's draw ends.
+        lines = [
+            {"ev": "trace", "format": "ggtts-trace/3", "t_ms": 0},
+            {"ev": "chunk_begin", "chunk": 0, "draw": 0, "t_ms": 1},
+            {"ev": "step", "chunk": 0, "frame": 0, "t_ms": 2},
+            {"ev": "chunk_begin", "chunk": 1, "draw": 0, "t_ms": 3},
+            {"ev": "step", "chunk": 1, "frame": 0, "t_ms": 4},
+            {"ev": "chunk_end", "chunk": 0, "draw": 0, "t_ms": 5},
+            {"ev": "step", "chunk": 1, "frame": 1, "t_ms": 6},
+            {"ev": "chunk_end", "chunk": 1, "draw": 0, "t_ms": 7},
+            {"ev": "end", "t_ms": 8},
+        ]
+        with Workdir() as w:
+            path = os.path.join(w, "t.jsonl")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("".join(json.dumps(line) + chr(10) for line in lines))
+            draws = read_trace(path).draws()
+        self.assertEqual([(b["chunk"], len(s), e["chunk"]) for b, s, e in draws], [(0, 1, 0), (1, 2, 1)])
+
+    def test_seeds_list_by_chunk_whatever_order_the_draws_began(self):
+        # Overlapped: chunk 1's first draw begins before chunk 0's redraw.
+        lines = [
+            {"ev": "trace", "format": "ggtts-trace/3", "t_ms": 0},
+            {"ev": "chunk_begin", "chunk": 0, "draw": 0, "seed": 10, "t_ms": 1},
+            {"ev": "chunk_begin", "chunk": 1, "draw": 0, "seed": 20, "t_ms": 2},
+            {"ev": "chunk_end", "chunk": 0, "draw": 0, "t_ms": 3},
+            {"ev": "chunk_begin", "chunk": 0, "draw": 1, "seed": 11, "t_ms": 4},
+            {"ev": "chunk_end", "chunk": 0, "draw": 1, "t_ms": 5},
+            {"ev": "chunk_end", "chunk": 1, "draw": 0, "t_ms": 6},
+            {"ev": "end", "t_ms": 7},
+        ]
+        with Workdir() as w:
+            path = os.path.join(w, "t.jsonl")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("".join(json.dumps(line) + chr(10) for line in lines))
+            trace = read_trace(path)
+        seeds = Envelope("x", "0", "run").from_trace(trace, "r").doc["provenance"]["seeds"]
+        self.assertEqual([(s["chunk"], s["seed"]) for s in seeds], [(0, 10), (0, 11), (1, 20)])
+
     def test_what_is_not_a_trace_is_refused(self):
         bad = {
             "no header": ['{"ev":"step","t_ms":0}'],

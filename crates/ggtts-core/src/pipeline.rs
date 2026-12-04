@@ -8,7 +8,7 @@
 //! version, with a changed set of pipeline cases.
 
 use crate::audio::{judge_f32, trim_edges_f32, Judgement, Verdict};
-use crate::engine::{ChunkRequest, Codes, Engine, EngineError, Halves, Pcm, Stop};
+use crate::engine::{ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, Halves, Pcm, Stop};
 use crate::hooks::Hooks;
 use crate::numeric::{log10, mean_f32, pow};
 use crate::profile::Profile;
@@ -465,7 +465,7 @@ pub type Keep<'k, 'o> = dyn FnMut(&mut Observers<'o>, usize, KeptChunk) -> Resul
 /// keep the render pipeline's scheduler contracts (`docs/render-pipeline.md`): hand the chunks to `keep` in plan order,
 /// stop at the first error `keep` or the work returns (a failing sink stops the render before the next chunk is
 /// generated), take every draw's seed from the plan's seed source, never from the order it runs in, and leave the
-/// sampler's draw order inside a chunk alone. [`Sequential`] is the only one, and the default.
+/// sampler's draw order inside a chunk alone. [`Sequential`] is the default; [`Overlapped`] decodes on another thread.
 pub trait Scheduler {
     /// The scheduler's name, for provenance and tests.
     fn name(&self) -> &'static str;
@@ -512,10 +512,196 @@ impl Scheduler for ShiftedDraws {
     }
 }
 
+/// `overlapped` (#595): chunk k's draw is decoded on a worker thread while the calling thread generates chunk k+1's
+/// first draw. Everything else stays on the calling thread, in the order [`Sequential`] runs it: each chunk's draws
+/// are judged in order, a rejected draw is redrawn before the chunk is kept, the observers, hooks and trace see every
+/// draw, and `keep` gets the chunks in plan order. Every draw's seed comes from the plan, so the tokens and samples are
+/// [`Sequential`]'s; only which thread decodes, and when, changes.
+///
+/// Its contracts (`docs/render-pipeline.md`): chunk k's piece is handed out before chunk k+2 generates, and a failing
+/// sink stops the render there; chunk k+1's first draw, already generated, is discarded unheard. A first chunk that
+/// streams by frame is drawn as [`Sequential`] draws it, and the overlap starts at chunk 1. It needs an engine whose
+/// generator and decoder are separate halves with a decoder that may run on another thread
+/// ([`ChunkDecoder::sendable`]), and refuses layer statistics, which close each draw in the order it is generated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Overlapped {
+    /// The planted fault ([`crate::variants::planted::OVERLAP_NEXT_PCM`]): judge and keep chunk k on chunk k+1's first
+    /// draw's samples.
+    next_pcm: bool,
+}
+
+impl Scheduler for Overlapped {
+    fn name(&self) -> &'static str {
+        #[cfg(feature = "plant")]
+        if self.next_pcm {
+            return crate::variants::planted::OVERLAP_NEXT_PCM.name;
+        }
+        "overlapped"
+    }
+
+    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+        overlapped(work, keep, self.next_pcm)
+    }
+}
+
+fn overlap_refusal(why: &str) -> RenderError {
+    RenderError::Refused(crate::options::Refusal::new(
+        "render.scheduler",
+        format!("overlapped {why}; render with sequential"),
+    ))
+}
+
+/// [`Overlapped`]'s loop.
+fn overlapped<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>, next_pcm: bool) -> Result<(), RenderError> {
+    if work.obs.layer_stats.is_some() {
+        return Err(overlap_refusal(
+            "cannot collect layer statistics, which close each draw in the order it is generated",
+        ));
+    }
+    if !work.is_split() {
+        return Err(overlap_refusal(
+            "needs an engine whose generator and decoder run apart, and this one does not split",
+        ));
+    }
+    // Checked before any draw, a frame-streamed first chunk included, so a refusal keeps nothing.
+    if let Halves::Split(split) = &mut work.halves {
+        if split.decoder.sendable().is_none() {
+            return Err(overlap_refusal(
+                "needs a decoder that may run on another thread, and this engine's may not",
+            ));
+        }
+    }
+    let n = work.len();
+    let mut first = 0;
+    if work.opts.frame_streams() {
+        // Heard as it is generated, the first chunk has nothing to overlap with: draw it as sequential does.
+        let kept = work.render_chunk(0)?;
+        keep(work.observers(), 0, kept)?;
+        first = 1;
+    }
+    if first >= n {
+        return Ok(());
+    }
+    let Work {
+        halves,
+        profile,
+        chunks,
+        seeds,
+        judge,
+        opts,
+        obs,
+        stop_on_abort,
+        ..
+    } = work;
+    let (profile, seeds, opts, stop_on_abort) = (&*profile, *seeds, *opts, *stop_on_abort);
+    let Halves::Split(split) = halves else {
+        unreachable!("checked above")
+    };
+    let generator = &mut *split.generator;
+    let Some(decoder) = split.decoder.sendable() else {
+        return Err(overlap_refusal(
+            "needs a decoder that may run on another thread, and this engine's may not",
+        ));
+    };
+    let redraws = opts.redraw;
+    std::thread::scope(|scope| -> Result<(), RenderError> {
+        // One draw's codes in flight at a time; each comes back with its samples and the decode's wall time.
+        let (jobs, inbox) = std::sync::mpsc::channel::<Codes>();
+        let (done, results) = std::sync::mpsc::channel::<(Codes, Result<Pcm, EngineError>, std::time::Duration)>();
+        scope.spawn(move || {
+            for codes in inbox {
+                let start = std::time::Instant::now();
+                let pcm = decoder.decode(&codes);
+                if done.send((codes, pcm, start.elapsed())).is_err() {
+                    break;
+                }
+            }
+        });
+        let lost = || RenderError::Engine(EngineError("the overlapped decoder thread stopped".into()));
+        // Send a draw's codes to the worker, and take them back with its samples.
+        let send = |draw: &mut GeneratedDraw| -> Result<(), RenderError> {
+            let codes = std::mem::replace(
+                &mut draw.generated.codes,
+                Codes {
+                    codebooks: 0,
+                    frames: Vec::new(),
+                },
+            );
+            jobs.send(codes).map_err(|_| lost())
+        };
+        let receive = |draw: &mut GeneratedDraw| -> Result<(Pcm, std::time::Duration), RenderError> {
+            let (codes, pcm, elapsed) = results.recv().map_err(|_| lost())?;
+            draw.generated.codes = codes;
+            Ok((pcm?, elapsed))
+        };
+        let mut gen = |i: usize, k: u32, acc: &mut ChunkDraws, obs: &mut Observers<'o>| {
+            generate_draw(
+                &mut *generator,
+                None,
+                &chunks[i].text,
+                i,
+                k,
+                seeds,
+                opts,
+                obs,
+                stop_on_abort,
+                acc,
+            )
+            .map(|(draw, _)| draw)
+        };
+        let mut acc = ChunkDraws::new(opts);
+        let mut pending = Some(gen(first, 0, &mut acc, obs)?);
+        let mut ahead: Option<(GeneratedDraw, ChunkDraws)> = None;
+        for i in first..n {
+            let text = &chunks[i].text;
+            loop {
+                let mut draw = pending.take().expect("a generated draw for every chunk");
+                send(&mut draw)?;
+                // While the worker decodes chunk i, generate chunk i+1's first draw, once.
+                if ahead.is_none() && i + 1 < n {
+                    let mut next_acc = ChunkDraws::new(opts);
+                    let next = gen(i + 1, 0, &mut next_acc, obs)?;
+                    ahead = Some((next, next_acc));
+                }
+                let (mut pcm, elapsed) = receive(&mut draw)?;
+                draw.decoded(elapsed, obs, &mut acc)?;
+                if next_pcm {
+                    if let Some((next, _)) = ahead.as_mut() {
+                        send(next)?;
+                        pcm = receive(next)?.0;
+                    }
+                }
+                let k = draw.draw;
+                if judge_draw(draw, pcm, &mut acc, profile, text, &mut **judge, redraws, obs)? {
+                    break;
+                }
+                pending = Some(gen(i, k + 1, &mut acc, obs)?);
+            }
+            let kept = finish_chunk(
+                std::mem::replace(&mut acc, ChunkDraws::new(opts)),
+                i,
+                profile,
+                opts,
+                obs,
+                false,
+            )?;
+            keep(obs, i, kept)?;
+            if let Some((next, next_acc)) = ahead.take() {
+                pending = Some(next);
+                acc = next_acc;
+            }
+        }
+        Ok(())
+    })
+}
+
 /// The scheduler a `render.scheduler` value names, published or planted; `None` for a name that is none.
 pub fn scheduler_named(name: &str) -> Option<Box<dyn Scheduler>> {
     match name {
         "sequential" => Some(Box::new(Sequential)),
+        "overlapped" => Some(Box::new(Overlapped::default())),
+        #[cfg(feature = "plant")]
+        n if n == crate::variants::planted::OVERLAP_NEXT_PCM.name => Some(Box::new(Overlapped { next_pcm: true })),
         #[cfg(feature = "plant")]
         n if n == crate::variants::planted::SHIFTED_DRAWS.name => Some(Box::new(ShiftedDraws)),
         _ => None,
@@ -786,220 +972,367 @@ fn draw_chunk(
     stop_on_abort: bool,
     mut frame_out: Option<&mut FrameOut<'_>>,
 ) -> Result<KeptChunk, RenderError> {
-    let cancel = obs.cancel;
     // A chunk streamed by frame is heard as it is generated, before the judge sees it: it is drawn once, kept
     // whatever the verdict, and not trimmed, since the trim reads the whole draw's loudest window (contract C6).
     let framed = frame_out.is_some();
     let redraws = if framed { 0 } else { opts.redraw };
+    let mut acc = ChunkDraws::new(opts);
+    for k in 0..=redraws {
+        let (draw, framed_pcm) = match frame_out.as_deref_mut() {
+            Some(out) => {
+                let (generator, decoder) = halves.both().ok_or_else(|| {
+                    EngineError("streaming by frame needs an engine whose generator and decoder run apart".into())
+                })?;
+                let (draw, pcm) = generate_draw(
+                    generator,
+                    Some((decoder, out)),
+                    text,
+                    index,
+                    k,
+                    seeds,
+                    opts,
+                    obs,
+                    stop_on_abort,
+                    &mut acc,
+                )?;
+                (draw, pcm)
+            }
+            None => generate_draw(
+                halves.generator(),
+                None,
+                text,
+                index,
+                k,
+                seeds,
+                opts,
+                obs,
+                stop_on_abort,
+                &mut acc,
+            )?,
+        };
+        // Streamed by frame, the decode ran inside the generation and its time is in the generate stage.
+        let pcm = match framed_pcm {
+            Some(pcm) => pcm,
+            None => {
+                let start = std::time::Instant::now();
+                let pcm = halves.decoder().decode(&draw.generated.codes)?;
+                draw.decoded(start.elapsed(), obs, &mut acc)?;
+                pcm
+            }
+        };
+        if judge_draw(draw, pcm, &mut acc, profile, text, judge, redraws, obs)? {
+            break;
+        }
+    }
+    finish_chunk(acc, index, profile, opts, obs, framed)
+}
+
+/// What one chunk's draws have made so far, as [`draw_chunk`] and the overlapped scheduler accumulate them.
+struct ChunkDraws {
+    draws: Vec<DrawRecord>,
+    readings: Vec<(u32, serde_json::Value)>,
+    timings: Option<StageTimings>,
+    /// The last judged draw's samples and codes: the kept one once the chunk is done.
+    kept: Option<(Pcm, Codes)>,
+}
+
+impl ChunkDraws {
+    fn new(opts: &RenderOptions) -> Self {
+        Self {
+            draws: Vec::new(),
+            readings: Vec::new(),
+            timings: opts.measure_timings.then(StageTimings::default),
+            kept: None,
+        }
+    }
+}
+
+/// One draw generated and not yet judged: what its decode and its judgement need.
+struct GeneratedDraw {
+    chunk: u32,
+    draw: u32,
+    seed: u64,
+    /// When the draw began, when tracing (its `chunk_end` reports the draw's wall time).
+    t0: Option<std::time::Instant>,
+    generated: crate::engine::Generated,
+}
+
+impl GeneratedDraw {
+    /// Record the draw's decode, which took `elapsed` wherever it ran: its `decode` timing event and stage total, after
+    /// the cancel check the decode is followed by.
+    fn decoded(
+        &self,
+        elapsed: std::time::Duration,
+        obs: &mut Observers<'_>,
+        acc: &mut ChunkDraws,
+    ) -> Result<(), RenderError> {
+        if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err(RenderError::Stopped);
+        }
+        if obs.events.level() > 0 || acc.timings.is_some() {
+            stage_record(
+                elapsed,
+                "decode",
+                self.chunk,
+                self.draw,
+                &mut *obs.events,
+                acc.timings.as_mut().map(|t| &mut t.decode_ns),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Generate draw `k` of chunk `index` on `generator`: its `chunk_begin`, the engine's steps, the `generate` stage and
+/// its component times. With `framed`, the draw's frames are decoded as they are generated and handed to the frame
+/// output, and the decoded draw is returned with it; otherwise the draw is returned undecoded.
+#[allow(clippy::too_many_arguments)]
+fn generate_draw(
+    generator: &mut dyn ChunkGenerator,
+    framed: Option<(&mut dyn ChunkDecoder, &mut FrameOut<'_>)>,
+    text: &str,
+    index: usize,
+    k: u32,
+    seeds: &dyn SeedSource,
+    opts: &RenderOptions,
+    obs: &mut Observers<'_>,
+    stop_on_abort: bool,
+    acc: &mut ChunkDraws,
+) -> Result<(GeneratedDraw, Option<Pcm>), RenderError> {
+    let cancel = obs.cancel;
     let events = &mut *obs.events;
     let tracing = events.level() > 0;
-    let mut timings = opts.measure_timings.then(StageTimings::default);
-    let profile = *profile;
-    let mut draws = Vec::new();
-    let mut readings = Vec::new();
-    let mut kept = None;
-    let shift = draw_shift(opts);
-    for k in 0..=redraws {
-        let seed = seeds.seed(index, text, k + shift);
-        let req = ChunkRequest {
-            text,
-            seed,
-            chunk: index as u32,
+    let seed = seeds.seed(index, text, k + draw_shift(opts));
+    let req = ChunkRequest {
+        text,
+        seed,
+        chunk: index as u32,
+        draw: k,
+        instruction: opts.instruction.as_deref(),
+        steer: opts.steer.as_ref(),
+    };
+    let t0 = tracing.then(std::time::Instant::now);
+    if tracing {
+        events.emit(Event::ChunkBegin {
+            chunk: req.chunk,
             draw: k,
-            instruction: opts.instruction.as_deref(),
-            steer: opts.steer.as_ref(),
-        };
-        let t0 = tracing.then(std::time::Instant::now);
-        if tracing {
-            events.emit(Event::ChunkBegin {
-                chunk: req.chunk,
-                draw: k,
-                text,
-                seed: req.seed,
-                n_text_tokens: None,
-                instruction: req.instruction(),
-            });
-        }
-        // Discard component times from anything the generator ran before this draw, so the draw reports its own.
-        halves.generator().take_component_times();
-        let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
-        let mut framed_pcm: Option<Pcm> = None;
-        let generated = if let Some(out) = frame_out.as_deref_mut() {
-            if let Some(signal) = cancel {
-                if signal.is_cancelled() {
-                    return Err(RenderError::Stopped);
-                }
-                if tracing || !obs.hooks.is_empty() {
-                    return Err(RenderError::CancelUnsupported);
-                }
-            }
-            let (generator, decoder) = halves.both().ok_or_else(|| {
-                EngineError("streaming by frame needs an engine whose generator and decoder run apart".into())
-            })?;
-            let mut stream = decoder.frame_stream()?;
-            let rate = stream.sample_rate();
-            let mut samples: Vec<f32> = Vec::new();
-            let mut failed: Option<RenderError> = None;
-            let mut on_frame = |frame: &[u16]| {
-                if failed.is_some() {
-                    return;
-                }
-                match stream.push(frame) {
-                    Ok(piece) if piece.is_empty() => {}
-                    Ok(piece) => {
-                        samples.extend_from_slice(&piece);
-                        if let Err(e) = out(&piece, rate) {
-                            failed = Some(e);
-                        }
-                    }
-                    Err(e) => failed = Some(e.into()),
-                }
-            };
-            let outcome = generator.generate_framed(&req, events, obs.hooks, cancel, &mut on_frame)?;
-            if let Some(e) = failed {
-                return Err(e);
-            }
-            let generated = match outcome {
-                crate::cancel::CancelOutcome::Completed(generated) => generated,
-                crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
-                crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
-            };
-            let tail = stream.finish()?;
-            if !tail.is_empty() {
-                samples.extend_from_slice(&tail);
-                out(&tail, rate)?;
-            }
-            framed_pcm = Some(Pcm {
-                samples,
-                sample_rate: rate,
-            });
-            generated
-        } else if let Some(signal) = cancel {
+            text,
+            seed: req.seed,
+            n_text_tokens: None,
+            instruction: req.instruction(),
+        });
+    }
+    // Discard component times from anything the generator ran before this draw, so the draw reports its own.
+    generator.take_component_times();
+    let stage_start = (tracing || acc.timings.is_some()).then(std::time::Instant::now);
+    let mut framed_pcm: Option<Pcm> = None;
+    let generated = if let Some((decoder, out)) = framed {
+        if let Some(signal) = cancel {
             if signal.is_cancelled() {
                 return Err(RenderError::Stopped);
             }
             if tracing || !obs.hooks.is_empty() {
                 return Err(RenderError::CancelUnsupported);
             }
-            match halves.generator().generate_cancellable(&req, signal)? {
-                crate::cancel::CancelOutcome::Completed(generated) => generated,
-                crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
-                crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
+        }
+        let mut stream = decoder.frame_stream()?;
+        let rate = stream.sample_rate();
+        let mut samples: Vec<f32> = Vec::new();
+        let mut failed: Option<RenderError> = None;
+        let mut on_frame = |frame: &[u16]| {
+            if failed.is_some() {
+                return;
             }
-        } else {
-            halves.generator().generate_hooked(&req, events, obs.hooks)?
-        };
-        if cancel.is_some_and(|signal| signal.is_cancelled()) {
-            return Err(RenderError::Stopped);
-        }
-        if stop_on_abort && generated.stop == Stop::Abort {
-            return Err(EngineError("aborted draw cannot provide complete stream evidence".into()).into());
-        }
-        stage_end(
-            stage_start,
-            "generate",
-            &req,
-            events,
-            timings.as_mut().map(|t| &mut t.generate_ns),
-        );
-        let components = halves.generator().take_component_times();
-        if let Some(t) = timings.as_mut() {
-            crate::components::ComponentTimings::accumulate(&mut t.components, components);
-        }
-        if tracing {
-            for (stage, ms, calls) in components.map(|c| c.trace_stages()).unwrap_or_default() {
-                events.emit(Event::ComponentTiming {
-                    stage,
-                    chunk: req.chunk,
-                    draw: k,
-                    ms,
-                    calls,
-                });
-            }
-        }
-        // Streamed by frame, the decode ran inside the generation and its time is in the generate stage.
-        let pcm = match framed_pcm {
-            Some(pcm) => pcm,
-            None => {
-                let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
-                let pcm = halves.decoder().decode(&generated.codes)?;
-                if cancel.is_some_and(|signal| signal.is_cancelled()) {
-                    return Err(RenderError::Stopped);
+            match stream.push(frame) {
+                Ok(piece) if piece.is_empty() => {}
+                Ok(piece) => {
+                    samples.extend_from_slice(&piece);
+                    if let Err(e) = out(&piece, rate) {
+                        failed = Some(e);
+                    }
                 }
-                stage_end(
-                    stage_start,
-                    "decode",
-                    &req,
-                    events,
-                    timings.as_mut().map(|t| &mut t.decode_ns),
-                );
-                pcm
+                Err(e) => failed = Some(e.into()),
             }
         };
-        let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
-        let j = judge.judge(&profile, &pcm.samples, pcm.sample_rate, text);
-        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        let outcome = generator.generate_framed(&req, events, obs.hooks, cancel, &mut on_frame)?;
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        let generated = match outcome {
+            crate::cancel::CancelOutcome::Completed(generated) => generated,
+            crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
+            crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
+        };
+        let tail = stream.finish()?;
+        if !tail.is_empty() {
+            samples.extend_from_slice(&tail);
+            out(&tail, rate)?;
+        }
+        framed_pcm = Some(Pcm {
+            samples,
+            sample_rate: rate,
+        });
+        generated
+    } else if let Some(signal) = cancel {
+        if signal.is_cancelled() {
             return Err(RenderError::Stopped);
         }
-        let reading = judge.take_reading();
-        if let Some(e) = judge.fault() {
-            return Err(RenderError::Judge(e));
+        if tracing || !obs.hooks.is_empty() {
+            return Err(RenderError::CancelUnsupported);
         }
-        stage_end(
-            stage_start,
-            "judge",
-            &req,
-            events,
-            timings.as_mut().map(|t| &mut t.judge_ns),
-        );
-        let frames = generated.codes.n_frames();
-        if let Some(t0) = t0 {
-            events.emit(Event::ChunkEnd {
+        match generator.generate_cancellable(&req, signal)? {
+            crate::cancel::CancelOutcome::Completed(generated) => generated,
+            crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
+            crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
+        }
+    } else {
+        generator.generate_hooked(&req, events, obs.hooks)?
+    };
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err(RenderError::Stopped);
+    }
+    if stop_on_abort && generated.stop == Stop::Abort {
+        return Err(EngineError("aborted draw cannot provide complete stream evidence".into()).into());
+    }
+    stage_end(
+        stage_start,
+        "generate",
+        &req,
+        events,
+        acc.timings.as_mut().map(|t| &mut t.generate_ns),
+    );
+    let components = generator.take_component_times();
+    if let Some(t) = acc.timings.as_mut() {
+        crate::components::ComponentTimings::accumulate(&mut t.components, components);
+    }
+    if tracing {
+        for (stage, ms, calls) in components.map(|c| c.trace_stages()).unwrap_or_default() {
+            events.emit(Event::ComponentTiming {
+                stage,
                 chunk: req.chunk,
                 draw: k,
-                frames: frames as u32,
-                stop: generated.stop,
-                spc: Some(j.s_per_char),
-                verdict: j.verdict.map(|v| v.as_str()),
-                ms: t0.elapsed().as_millis() as u64,
+                ms,
+                calls,
             });
-            if let Some(r) = &reading {
-                events.emit(Event::Read {
-                    chunk: req.chunk,
-                    draw: k,
-                    reading: r,
-                });
-            }
-        }
-        if let Some(r) = reading {
-            readings.push((k, r));
-        }
-        draws.push(DrawRecord {
-            draw: k,
-            seed,
-            judgement: j,
-            frames,
-            stop: generated.stop,
-        });
-        let clean = j.verdict.is_none();
-        if let Some(stats) = &obs.layer_stats {
-            if !obs.hooks.failures().is_empty() {
-                return Err(EngineError("layer hook failed".into()).into());
-            }
-            stats
-                .end_draw(req.chunk, k, seed, generated.stop, clean || k == redraws)
-                .map_err(|e| RenderError::Engine(EngineError(e)))?;
-        }
-        if cancel.is_some_and(|signal| signal.is_cancelled()) {
-            return Err(RenderError::Stopped);
-        }
-        kept = Some((pcm, generated.codes));
-        if clean {
-            break;
         }
     }
-    let (pcm, codes) = kept.expect("at least one draw");
+    Ok((
+        GeneratedDraw {
+            chunk: req.chunk,
+            draw: k,
+            seed,
+            t0,
+            generated,
+        },
+        framed_pcm,
+    ))
+}
+
+/// Judge a decoded draw on the calling thread: the `judge` stage, its `chunk_end` and reading, its record and layer
+/// statistics. The draw becomes the chunk's kept one so far. True when the chunk is done: the draw is clean, or it is
+/// the last (`redraws`).
+#[allow(clippy::too_many_arguments)]
+fn judge_draw(
+    draw: GeneratedDraw,
+    pcm: Pcm,
+    acc: &mut ChunkDraws,
+    profile: &Profile,
+    text: &str,
+    judge: &mut dyn Judge,
+    redraws: u32,
+    obs: &mut Observers<'_>,
+) -> Result<bool, RenderError> {
+    let cancel = obs.cancel;
+    let events = &mut *obs.events;
+    let tracing = events.level() > 0;
+    let GeneratedDraw {
+        chunk,
+        draw: k,
+        seed,
+        t0,
+        generated,
+    } = draw;
+    let stage_start = (tracing || acc.timings.is_some()).then(std::time::Instant::now);
+    let j = judge.judge(profile, &pcm.samples, pcm.sample_rate, text);
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err(RenderError::Stopped);
+    }
+    let reading = judge.take_reading();
+    if let Some(e) = judge.fault() {
+        return Err(RenderError::Judge(e));
+    }
+    if let Some(start) = stage_start {
+        stage_record(
+            start.elapsed(),
+            "judge",
+            chunk,
+            k,
+            events,
+            acc.timings.as_mut().map(|t| &mut t.judge_ns),
+        );
+    }
+    let frames = generated.codes.n_frames();
+    if let Some(t0) = t0 {
+        events.emit(Event::ChunkEnd {
+            chunk,
+            draw: k,
+            frames: frames as u32,
+            stop: generated.stop,
+            spc: Some(j.s_per_char),
+            verdict: j.verdict.map(|v| v.as_str()),
+            ms: t0.elapsed().as_millis() as u64,
+        });
+        if let Some(r) = &reading {
+            events.emit(Event::Read {
+                chunk,
+                draw: k,
+                reading: r,
+            });
+        }
+    }
+    if let Some(r) = reading {
+        acc.readings.push((k, r));
+    }
+    acc.draws.push(DrawRecord {
+        draw: k,
+        seed,
+        judgement: j,
+        frames,
+        stop: generated.stop,
+    });
+    let clean = j.verdict.is_none();
+    if let Some(stats) = &obs.layer_stats {
+        if !obs.hooks.failures().is_empty() {
+            return Err(EngineError("layer hook failed".into()).into());
+        }
+        stats
+            .end_draw(chunk, k, seed, generated.stop, clean || k == redraws)
+            .map_err(|e| RenderError::Engine(EngineError(e)))?;
+    }
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err(RenderError::Stopped);
+    }
+    acc.kept = Some((pcm, generated.codes));
+    Ok(clean || k == redraws)
+}
+
+/// The chunk's kept draw, handed to the codes observer and trimmed (unless streamed by frame or `opts.trim` is off).
+fn finish_chunk(
+    acc: ChunkDraws,
+    index: usize,
+    profile: &Profile,
+    opts: &RenderOptions,
+    obs: &mut Observers<'_>,
+    framed: bool,
+) -> Result<KeptChunk, RenderError> {
+    let ChunkDraws {
+        draws,
+        readings,
+        timings,
+        kept,
+    } = acc;
+    let (pcm, codes) = kept.expect("at least one draw");
+    if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);
     }
     if let Some(observe) = obs.codes.as_mut() {
@@ -1008,9 +1341,9 @@ fn draw_chunk(
     let decoded_samples = pcm.samples.len();
     let mut samples = pcm.samples;
     if opts.trim && !framed {
-        let t = trim_edges_f32(&profile, &samples, pcm.sample_rate, opts.edge_s);
-        if tracing {
-            events.emit(Event::Trim {
+        let t = trim_edges_f32(profile, &samples, pcm.sample_rate, opts.edge_s);
+        if obs.events.level() > 0 {
+            obs.events.emit(Event::Trim {
                 chunk: index as u32,
                 lead_s: t.lead_cut_s,
                 tail_s: t.tail_cut_s,
@@ -1040,15 +1373,26 @@ fn stage_end(
     total: Option<&mut u128>,
 ) {
     let Some(start) = start else { return };
-    let elapsed = start.elapsed();
+    stage_record(start.elapsed(), stage, req.chunk, req.draw, events, total);
+}
+
+/// A stage of draw `draw` of chunk `chunk` that took `elapsed`: added to `total` and, when tracing, its `timing` event.
+fn stage_record(
+    elapsed: std::time::Duration,
+    stage: &'static str,
+    chunk: u32,
+    draw: u32,
+    events: &mut dyn Events,
+    total: Option<&mut u128>,
+) {
     if let Some(t) = total {
         *t += elapsed.as_nanos();
     }
     if events.level() > 0 {
         events.emit(Event::Timing {
             stage,
-            chunk: Some(req.chunk),
-            draw: Some(req.draw),
+            chunk: Some(chunk),
+            draw: Some(draw),
             ms: elapsed.as_millis() as u64,
         });
     }

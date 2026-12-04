@@ -479,8 +479,9 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--codec-runtime"],
         help: "Qwen3-TTS only: the runtime the codec decoder runs on. Unset, it is the fastest that loads (#800): \
-               with load.codec_litert given, litert-gpu-fp16, then litert-gpu, then litert-cpu, then ggml; without \
-               it, ggml. A runtime named here is used or refused at load, never swapped for another. ggml is \
+               with load.codec_litert given, litert-gpu-fp16, then litert-gpu, then ggml (litert-cpu only when named, \
+               #818); without it, ggml. On Android builds with LiteRT, the default model's codec brings its LiteRT \
+               export as load.codec_litert when none is given (#818). A runtime named here is used or refused at load, never swapped for another. ggml is \
                ggtts's own decoder; \
                litert-cpu is Google's LiteRT on the CPU (#583) and litert-gpu LiteRT on the GPU at fp32 precision \
                (#758), both from the file load.codec_litert names, in builds that include LiteRT (capabilities list \

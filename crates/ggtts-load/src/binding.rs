@@ -903,7 +903,7 @@ pub fn select_release(
 /// Load an engine. `notice` receives the download notice and progress of a default model file. Every refusal comes
 /// before any text is rendered; a setting the engine does not take, and `cuda` on a build without it, before any file
 /// is read or downloaded.
-pub fn open(req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -> Result<Opened, Fail> {
+pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -> Result<Opened, Fail> {
     let name = req.engine;
     let speaker = req.speaker.filter(|s| !s.is_empty());
     let instruction = req.instruction.filter(|s| !s.is_empty());
@@ -975,7 +975,22 @@ pub fn open(req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -
             }
             check_gguf("model", &files.model)?;
             check_gguf("codec", &files.codec)?;
-            (files.model, files.codec, files.files)
+            let mut all = files.files;
+            if let Some(f) = crate::default_codec_litert(
+                defaults.engine,
+                req.codec.is_none(),
+                req.tuning.codec_litert.is_some(),
+                req.tuning.codec_runtime.as_deref(),
+                req.device == Device::Cuda,
+                models.cache,
+                models.offline,
+                models.fetch,
+                notice,
+            ) {
+                req.tuning.codec_litert = Some(f.path.clone());
+                all.push(f);
+            }
+            (files.model, files.codec, all)
         }
         _ => {
             if let Some(release) = named {

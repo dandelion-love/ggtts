@@ -136,6 +136,94 @@ pub const QWEN3_TTS: Release = Release {
     default_speaker: Some("hk_voice_343"),
 };
 
+/// The Qwen3-TTS 12 Hz codec decoder exported to LiteRT (#818): one file with a window per 64, 96, 128, 160 and 192
+/// frames, fp16 weights, and the GPU fixes (`scripts/litert/codec_export_shared.py --fp16 --frames 64 96 128 160 192`,
+/// from `speech_tokenizer/model.safetensors` sha256 `836b7b35…`, the codec every Qwen3-TTS 12 Hz model carries). On a
+/// Galaxy Tab S9 its GPU decode gives the same samples as the t192-only file, in about half the time, since a chunk
+/// shorter than 192 frames takes a smaller window. Android builds with LiteRT take it as `load.codec_litert` when the
+/// codec is a default one and none is given ([`codec_litert_default`]); nothing else downloads it.
+pub const QWEN3_TTS_CODEC_LITERT: Pinned = Pinned {
+    role: "codec_litert",
+    file_name: "qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
+    url: "https://github.com/dandelion-love/ggtts/releases/download/codec-litert-1/qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
+    size: 232_413_728,
+    sha256: "ad3573703b3985831b7b0153450296af0aebd7038b09bd309370b98e1312b2d4",
+    licence: "Apache-2.0",
+};
+
+/// Whether a load takes [`QWEN3_TTS_CODEC_LITERT`] as its `load.codec_litert` (#818): the engine is Qwen3-TTS, its
+/// codec came from a release's pinned files (a given codec GGUF keeps the decoder it is given), no LiteRT file is
+/// given, `load.codec_runtime` is unset or a GPU one, the talker is not on CUDA, and the build is for Android with
+/// LiteRT (`android_litert`). Every front end asks this one rule.
+pub fn codec_litert_default(
+    engine: &str,
+    codec_from_release: bool,
+    codec_litert_given: bool,
+    codec_runtime: Option<&str>,
+    cuda: bool,
+    android_litert: bool,
+) -> bool {
+    android_litert
+        && engine == "qwen3-tts"
+        && codec_from_release
+        && !codec_litert_given
+        && !cuda
+        && matches!(codec_runtime, None | Some("auto" | "litert-gpu-fp16" | "litert-gpu"))
+}
+
+/// One pinned file a load can go without (#818): its cached path, downloaded first unless `offline`. Not in the cache
+/// and `offline`, or a download that fails, is `None` with a notice through `say`, and the load goes on without it.
+pub fn resolve_optional(
+    pinned: &Pinned,
+    cache: &Cache,
+    offline: bool,
+    fetch: &dyn Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Option<ModelFile> {
+    cache.remove_abandoned_partials(pinned);
+    let cached = match cache.check(pinned, say) {
+        Ok(c) => c,
+        Err(e) => {
+            say(&format!(
+                "{} {}: {e}; going on without it",
+                pinned.role, pinned.file_name
+            ));
+            return None;
+        }
+    };
+    if !cached {
+        if offline {
+            say(&format!(
+                "{} {} is not in the cache and offline mode does not download it; going on without it",
+                pinned.role, pinned.file_name
+            ));
+            return None;
+        }
+        say(&format!(
+            "downloading {} {}, {}, from {} to {}",
+            pinned.role,
+            pinned.file_name,
+            human(pinned.size),
+            pinned.url,
+            cache.path_for(pinned).display()
+        ));
+        if let Err(e) = cache.download(pinned, fetch, say) {
+            say(&format!(
+                "{} {}: {e}; going on without it",
+                pinned.role, pinned.file_name
+            ));
+            return None;
+        }
+    }
+    Some(ModelFile {
+        role: pinned.role.to_string(),
+        path: cache.path_for(pinned),
+        source: Source::Cache,
+        sha256: Some(pinned.sha256.to_string()),
+        url: Some(pinned.url.to_string()),
+    })
+}
+
 /// The same v0.0.5 release with its 8-bit (q8_0) talker, as `hk-cantonese-1.7b` pinned before the 4-bit talker
 /// became the default: 1.9 GB of talker weights instead of 1.2, for anyone who wants the release's own numerics.
 /// The codec is the same file.
@@ -1243,6 +1331,37 @@ pub fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #818: the default codec's LiteRT export is taken only on an Android build with LiteRT, for Qwen3-TTS, when the
+    /// codec came from a release, no LiteRT file is given, the codec runtime is unset or a GPU one, and the talker is
+    /// not on CUDA. Each condition alone turns it off.
+    #[test]
+    fn the_default_codec_brings_its_litert_export_only_where_it_can_decode_on_the_gpu() {
+        let yes = |engine, release, given, runtime, cuda, android| {
+            codec_litert_default(engine, release, given, runtime, cuda, android)
+        };
+        for runtime in [None, Some("auto"), Some("litert-gpu-fp16"), Some("litert-gpu")] {
+            assert!(yes("qwen3-tts", true, false, runtime, false, true), "{runtime:?}");
+        }
+        assert!(
+            !yes("qwen3-tts", true, false, None, false, false),
+            "not an Android LiteRT build"
+        );
+        assert!(!yes("kitten-tts-2", true, false, None, false, true), "another engine");
+        assert!(!yes("qwen3-tts", false, false, None, false, true), "a given codec");
+        assert!(!yes("qwen3-tts", true, true, None, false, true), "a given LiteRT file");
+        assert!(!yes("qwen3-tts", true, false, None, true, true), "a CUDA talker");
+        for runtime in ["ggml", "litert-cpu"] {
+            assert!(!yes("qwen3-tts", true, false, Some(runtime), false, true), "{runtime}");
+        }
+        let p = QWEN3_TTS_CODEC_LITERT;
+        assert_eq!((p.role, p.size, p.sha256.len()), ("codec_litert", 232_413_728, 64));
+        assert!(
+            p.url.starts_with("https://") && p.url.ends_with(p.file_name),
+            "{}",
+            p.url
+        );
+    }
 
     #[test]
     fn every_release_has_a_unique_name_that_is_no_file_name_and_every_default_is_a_release() {

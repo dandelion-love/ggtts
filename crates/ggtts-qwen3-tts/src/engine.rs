@@ -81,8 +81,10 @@ pub struct Voice {
 pub const AUTO_RUNTIME: &str = "auto";
 
 /// The runtimes an unnamed `load.codec_runtime` tries over a LiteRT file, fastest first (#800): the GPU at fp16 (about
-/// 2.2x fp32 on a phone GPU, #759), the GPU at fp32, then LiteRT on the CPU. If none loads, `ggml` decodes.
-pub const AUTO_ORDER: [&str; 3] = ["litert-gpu-fp16", "litert-gpu", "litert-cpu"];
+/// 2.2x fp32 on a phone GPU, #759), then the GPU at fp32. If neither loads, `ggml` decodes. LiteRT on the CPU is not
+/// tried (#818): on a Galaxy Tab S9 it took 11.6 s to decode 19 frames of the fp16 GPU-fix file, far slower than ggml,
+/// and the process then crashed at exit (#823). Named, `litert-cpu` still runs.
+pub const AUTO_ORDER: [&str; 2] = ["litert-gpu-fp16", "litert-gpu"];
 
 /// The code predictor's threads when `load.subtalker_threads` is not given (#585). On Android, 1: the predictor's
 /// step is about 190 small nodes, and a barrier per node across a phone's cores of different speeds costs more than
@@ -955,13 +957,13 @@ mod auto_runtime_tests {
     #[test]
     fn an_unnamed_runtime_is_the_fastest_that_loads() {
         assert_eq!(super::Voice::default().codec_runtime, AUTO_RUNTIME);
-        assert_eq!(
-            auto_tries(true),
-            ["litert-gpu-fp16", "litert-gpu", "litert-cpu", "ggml"]
-        );
+        assert_eq!(auto_tries(true), ["litert-gpu-fp16", "litert-gpu", "ggml"]);
         assert_eq!(auto_tries(false), ["ggml"]);
         assert_eq!(AUTO_ORDER[0], "litert-gpu-fp16");
-        for failing in 0..4 {
+        // #818: LiteRT on the CPU is never tried unnamed, so a device whose GPU does not load falls to ggml.
+        assert!(!auto_tries(true).contains(&"litert-cpu"));
+        assert_eq!(auto_tries(true).last(), Some(&"ggml"));
+        for failing in 0..3 {
             let mut tried = Vec::new();
             let (_, loaded) = first_that_loads(auto_tries(true), |r| {
                 tried.push(r);

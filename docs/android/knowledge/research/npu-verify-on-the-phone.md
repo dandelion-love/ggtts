@@ -198,6 +198,9 @@ bench as the Fold5's int8 row above.[^story]
 * The phone ran at 52.8 to 54.0 °C. Model creation took about 8.4 s and the process peaked at 2.47 GB resident.
 * **What it leaves out** is what the Fold5 row leaves out: sampling, the talker and decoder sharing the CPU, and
   acceptance under int8 heads.
+* **Not integrated.** The code predictor is about half a frame, so 7% of it is 3 to 4% of generation. That is
+  inside the rounds' spread, the Fold5 does not clear the bar, and it would bring an NPU runtime into the APK.
+  Speculative decoding is closed on every path.[^story]
 
 ## Reproduce
 

@@ -1,7 +1,7 @@
 // FirstRender.kt: load an engine, render one line, write it to a WAV file. It runs on a desktop JVM as it is; in an
 // Android app, the same calls run off the UI thread, with cacheDir under context.filesDir.
 //
-//   main(arrayOf())                                        Qwen3-TTS with its default model (downloaded once, 2.33 GB)
+//   main(arrayOf())                                        Qwen3-TTS with its default model (downloaded once, 1.59 GB)
 //   main(arrayOf("qwen3-tts", "talker.gguf", "codec.gguf"))  model files you already have
 //   main(arrayOf("kitten-tts-2", "lm.gguf", "s3gen.gguf", "voice.json"))
 //   main(arrayOf("fake"))                                  the test engine: no files, a tone instead of speech
@@ -22,7 +22,7 @@ fun main(args: Array<String>) {
         codec = args.getOrNull(2),
         voice = args.getOrNull(3),          // kitten-tts-2's prepared reference voice
         cacheDir = cacheDir,
-        allowDownload = true,               // ask the user before this on a phone: it is 2.33 GB
+        allowDownload = true,               // ask the user before this on a phone: it is 1.59 GB
     ).use { tts ->
         val pcm = tts.render("今日天氣好好。")    // seed = Ggtts.DEFAULT_SEED unless you pass one
         writeWav(File("first_render.wav"), pcm.samples, pcm.sampleRate)

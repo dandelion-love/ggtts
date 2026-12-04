@@ -266,4 +266,39 @@ void main() {
       expect((bound['load'] as Map)['model'], '/proc/self/fd/7');
     },
   );
+
+  test('a read takes the prepared offline value unless it steers', () {
+    Map<String, Object?> read(bool offline) => {
+      'load': <String, Object?>{'offline': offline},
+    };
+    for (final (prepared, own, want) in [
+      (false, true, false),
+      (true, true, true),
+      (true, false, true),
+      (null, true, true),
+    ]) {
+      final doc = read(own);
+      matchPreparedOffline(doc, {'render': <String, Object?>{}}, prepared);
+      expect(
+        (doc['load'] as Map)['offline'],
+        want,
+        reason: 'prepared $prepared, read $own',
+      );
+    }
+    // A steering read keeps its own value, so a typed URL never downloads
+    // under an online prepare's permission.
+    for (final prepared in [true, false]) {
+      for (final own in [true, false]) {
+        final doc = read(own);
+        matchPreparedOffline(doc, {
+          'render': {'steer': 'https://example.com/s.gguf'},
+        }, prepared);
+        expect(
+          (doc['load'] as Map)['offline'],
+          own,
+          reason: 'prepared $prepared, read $own, steering',
+        );
+      }
+    }
+  });
 }

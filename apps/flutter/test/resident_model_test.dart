@@ -239,4 +239,35 @@ void main() {
       expect(released, [1, 2]);
     },
   );
+
+  test(
+    'a replaced model reports the keys that changed, never on first load',
+    () async {
+      var loads = 0;
+      final reports = <List<String>>[];
+      final released = <int>[];
+      final resident = ResidentModel<int>(
+        load: (_) => ++loads,
+        release: released.add,
+        onReplace: reports.add,
+      );
+      final first = {
+        'load': {'model': '/proc/self/fd/7', 'speaker': 'a', 'offline': true},
+      };
+      await resident.use(first, (id) => id);
+      await resident.use(first, (id) => id);
+      expect(reports, isEmpty, reason: 'same document: no reload');
+      await resident.use({
+        'load': {'model': '/proc/self/fd/7', 'speaker': 'b', 'threads': 4},
+        'render': {'x': 1},
+      }, (id) => id);
+      expect(reports, [
+        ['load.offline', 'load.speaker', 'load.threads', 'render'],
+      ]);
+      expect(released, [
+        1,
+      ], reason: 'the old model is released before the new load');
+      await resident.close();
+    },
+  );
 }

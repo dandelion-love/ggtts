@@ -79,3 +79,7 @@ required-features = ["ggml"]
 [[example]]
 name = "batch_identity"
 required-features = ["ggml"]
+
+[[example]]
+name = "litert_reload"
+required-features = ["litert"]

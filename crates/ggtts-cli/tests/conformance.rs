@@ -4541,3 +4541,69 @@ fn configure_refuses_an_option_it_does_not_take() {
     assert!(!dir.join("cache").join(ggtts_load::profile::SAVED_FILE).exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #853: with an Android LiteRT build forced and no OpenCL driver injected, an unset or `auto` runtime does not take
+/// the export and the load says why; a named GPU runtime still takes it, with a warning; with OpenCL nothing is said.
+/// Run through the shared step and through a front end (Python's core), which passes the step's notices on.
+#[test]
+fn without_opencl_an_unnamed_runtime_decodes_with_ggml_and_says_why() {
+    use ggtts_qwen3_tts::opencl::{OPENGL_WARNING, SKIPPED_NOTICE};
+    let cache = unique_dir("opencl-missing-cache");
+    let defaults = ggtts_models::defaults_for("qwen3-tts").unwrap();
+    let step = |runtime: Option<&str>| {
+        let mut said = Vec::new();
+        let root = cache.clone();
+        let _ = ggtts_load::plant::taken();
+        let _ = ggtts_load::default_codec_litert(
+            defaults,
+            None,
+            false,
+            runtime,
+            false,
+            &|| Ok(ggtts_models::Cache::new(root.clone())),
+            true,
+            &ggtts_models::Http::default(),
+            &mut |s: &str| said.push(s.to_string()),
+        );
+        (said, ggtts_load::plant::taken())
+    };
+    ggtts_load::plant::force_android_litert(true);
+    ggtts_load::plant::force_opencl_missing(true);
+    for unnamed in [None, Some("auto")] {
+        let (said, taken) = step(unnamed);
+        assert_eq!(said, [SKIPPED_NOTICE], "{unnamed:?}: the notice");
+        assert!(taken.is_empty(), "{unnamed:?}: took the export without OpenCL");
+    }
+    for named in ["litert-gpu-fp16", "litert-gpu"] {
+        let (said, taken) = step(Some(named));
+        assert_eq!(
+            said.first().map(String::as_str),
+            Some(OPENGL_WARNING),
+            "{named}: the warning"
+        );
+        assert_eq!(taken, ["qwen3-tts"], "{named}: a named runtime is used as named");
+    }
+    let (said, taken) = step(Some("ggml"));
+    assert!(said.is_empty() && taken.is_empty(), "ggml named: nothing to say");
+    // A front end passes the notice on: Python's core, offline on an empty cache.
+    let python = || {
+        use ggtts_py::core::{load, LoadRequest};
+        let req = LoadRequest {
+            offline: Some(true),
+            options: Some(serde_json::json!({"load": {"cache_dir": cache}}).to_string()),
+            ..Default::default()
+        };
+        let mut said = Vec::new();
+        let _ = load(&req, &mut |s: &str| said.push(s.to_string()));
+        said
+    };
+    assert!(python().iter().any(|s| s == SKIPPED_NOTICE), "python: the notice");
+    // With OpenCL the step is as before: the export is taken and nothing about OpenCL is said.
+    ggtts_load::plant::force_opencl_missing(false);
+    let (said, taken) = step(None);
+    assert!(!said.iter().any(|s| s == SKIPPED_NOTICE || s == OPENGL_WARNING));
+    assert_eq!(taken, ["qwen3-tts"]);
+    assert!(!python().iter().any(|s| s == SKIPPED_NOTICE));
+    ggtts_load::plant::force_android_litert(false);
+    let _ = std::fs::remove_dir_all(&cache);
+}

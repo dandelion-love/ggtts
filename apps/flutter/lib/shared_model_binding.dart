@@ -145,3 +145,23 @@ void applySharedModelForRead(
     target['speaker'] = shared['speaker'];
   }
 }
+
+/// Make a read's `load.offline` match the prepared model's, so the resident
+/// engine sees the document it was prepared with and is reused, not reloaded.
+/// A model prepared from "Download model" is online and a read composes
+/// offline, and that one key used to reload the engine on the first read (a
+/// LiteRT GPU decoder then compiles again). A read whose render names
+/// `render.steer` keeps its own value: a typed steering URL resolves under the
+/// read's `offline`, so it must never inherit an online prepare's permission to
+/// download.
+void matchPreparedOffline(
+  Map<String, Object?> load,
+  Map<String, Object?> render,
+  bool? preparedOffline,
+) {
+  final target = load['load'];
+  final options = render['render'];
+  if (preparedOffline == null || target is! Map) return;
+  if (options is Map && options['steer'] != null) return;
+  target['offline'] = preparedOffline;
+}

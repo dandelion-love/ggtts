@@ -27,6 +27,7 @@ pub mod instruct;
 pub mod litert;
 #[cfg(feature = "ggml")]
 pub mod native_logging;
+pub mod opencl;
 #[cfg(feature = "ggml")]
 pub mod stream;
 #[cfg(feature = "ggml")]

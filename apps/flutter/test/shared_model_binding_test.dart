@@ -125,6 +125,26 @@ void main() {
     final read = <String, Object?>{'load': <String, Object?>{}};
     applySharedModelForRead(read, bound);
     expect((read['load'] as Map)['codec_litert'], '/proc/self/fd/23');
+    // An offline read takes the bound `offline`, so it loads the same document
+    // as the prepare and the engine is not reloaded; an online read keeps its own.
+    for (final (bound, read, want) in [
+      (false, true, false),
+      (true, true, true),
+      (true, false, false),
+      (false, false, false),
+    ]) {
+      final doc = <String, Object?>{
+        'load': <String, Object?>{'offline': read},
+      };
+      applySharedModelForRead(doc, {
+        'load': {'model': 'release', 'offline': bound},
+      });
+      expect(
+        (doc['load'] as Map)['offline'],
+        want,
+        reason: 'bound $bound, read $read',
+      );
+    }
     final chosen = await bindSharedModelLease(
       model: litert,
       lease: held(),

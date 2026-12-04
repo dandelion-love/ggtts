@@ -144,4 +144,14 @@ void applySharedModelForRead(
   if (speaker == null && shared['speaker'] != null) {
     target['speaker'] = shared['speaker'];
   }
+  // A read that needs no network takes the bound document's `offline`, so the
+  // load it sends matches the one the model was prepared with and the resident
+  // engine is reused rather than reloaded. A prepare from "Download model" is
+  // online and a read is offline; that one key alone used to reload the engine
+  // on the first read, and a reload of a LiteRT GPU decoder briefly holds two
+  // compiled decoders. A read that needs the network (a steering preset) keeps
+  // its own value.
+  if (target['offline'] == true && shared.containsKey('offline')) {
+    target['offline'] = shared['offline'];
+  }
 }

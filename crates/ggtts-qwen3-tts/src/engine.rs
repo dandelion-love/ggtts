@@ -61,6 +61,10 @@ pub struct Voice {
     /// which `auto` picks where it can) never ask for more CPUs together than there are. At the defaults (4 and 4)
     /// the cap bites only below 8 CPUs.
     pub decoder_threads: Option<i32>,
+    /// Run the talker, the code predictor and ggml's codec decoder on persistent CPU threadpools, one per backend,
+    /// rather than on a disposable pool per compute (#593, `load.cpu_threadpool` `persistent`). Exact: the codes and
+    /// samples do not depend on it. Off by default.
+    pub persistent_pool: bool,
     /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu`, `litert-gpu`
     /// and `litert-gpu-fp16` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds
     /// with the `litert` feature. [`AUTO_RUNTIME`], the default, is the fastest that loads (#800): with a LiteRT file,
@@ -110,6 +114,7 @@ impl Default for Voice {
             draft_tree: None,
             cp_threads: DEFAULT_CP_THREADS,
             decoder_threads: None,
+            persistent_pool: false,
             codec_runtime: AUTO_RUNTIME.into(),
             codec_litert: None,
             codec_litert_cache: None,
@@ -191,6 +196,7 @@ impl Qwen3Tts {
         // Speculative codebooks (#628): the same distribution in fewer code-predictor passes.
         let mut talker = talker;
         talker.set_cp_threads(voice.cp_threads);
+        talker.set_persistent_pool(voice.persistent_pool)?;
         if voice.speculate > 1 {
             let offsets = match &voice.draft_offsets {
                 Some(p) => Some(std::rc::Rc::new(talker.load_draft_offsets(p)?)),
@@ -304,7 +310,9 @@ fn codec_decoder(
     let beside = Some(generation);
     let threads = voice.decoder_threads.unwrap_or(threads);
     let ggml = || -> Result<Box<dyn CodecDecoder>, EngineError> {
-        Ok(Box::new(Decoder::load_on(codec, threads, voice.device)?.beside(beside)))
+        let mut decoder = Decoder::load_on(codec, threads, voice.device)?;
+        decoder.set_persistent_pool(voice.persistent_pool)?;
+        Ok(Box::new(decoder.beside(beside)))
     };
     match voice.codec_runtime.as_str() {
         "ggml" => Ok((ggml()?, "ggml")),

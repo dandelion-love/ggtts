@@ -61,19 +61,70 @@ pub struct Cpu {
     /// The threads of a graph that may run at the same time as this one ([`g::threads_beside`]); none caps this
     /// one's threads alone.
     pub beside: Option<i32>,
+    /// The persistent threadpool every compute on the CPU backends runs on (#593, `load.cpu_threadpool`
+    /// `persistent`); none makes ggml start a disposable one per compute. Declared last, so it is freed after the
+    /// backends that use it ([`Drop`] frees those first).
+    pool: Option<g::ThreadPool>,
 }
 
 impl Cpu {
-    /// Before a compute: the CPU backends get the configured threads, capped at the CPUs this process may use now.
+    /// Before a compute: the CPU backends get the configured threads, capped at the CPUs this process may use now,
+    /// and at the persistent pool's threads when there is one. The last cap is ours, not ggml's: ggml caps a compute
+    /// at its pool only when built without OpenMP, and with OpenMP a compute asking for more threads than the pool has
+    /// indexes past the pool's workers (measured: a segfault on desktop Linux, #593).
     ///
     /// # Safety
     /// `self.sched` is live for as long as `self` is.
-    pub(crate) unsafe fn cap_threads(&self) {
+    pub unsafe fn cap_threads(&self) {
         let threads = match self.beside {
             Some(other) => g::threads_beside(self.threads, other, g::allowed_cpus()),
             None => self.threads,
         };
+        let threads = match self.pool_threads() {
+            Some(pool) if threads > 0 => threads.min(pool),
+            _ => threads,
+        };
         g::cap_sched_threads(self.sched, threads);
+    }
+
+    /// Run every later compute on this backend's CPU backends on one persistent threadpool of [`Self::threads`]
+    /// threads (`persistent`), or on a disposable pool per compute, as ggml does by default (`!persistent`). A
+    /// compute asking for fewer threads runs on that many of the pool's; one asking for more runs on the pool's, which
+    /// never grows. A build whose CPU code lacks the threadpool functions is refused, never run without the pool.
+    /// Exact: the thread count and its pool change speed only, never the samples.
+    pub fn set_persistent_pool(&mut self, persistent: bool) -> Result<(), EngineError> {
+        if !persistent {
+            // SAFETY: both handles are live or null; a null pool detaches.
+            unsafe {
+                g::detach_threadpool(self.backend);
+                g::detach_threadpool(self.fallback);
+            }
+            self.pool = None;
+            return Ok(());
+        }
+        // Made once, at the threads of the first call: a later call, even after the threads change, keeps it, so the
+        // pool never grows mid-render (a compute asking for more runs on the pool's).
+        if self.pool.is_some() {
+            return Ok(());
+        }
+        // SAFETY: the pool outlives the backends it is attached to (field order and Drop above).
+        unsafe {
+            let pool = g::ThreadPool::new(self.threads.max(1))
+                .map_err(|e| EngineError(format!("load.cpu_threadpool persistent: {e}")))?;
+            let mut attached = false;
+            for b in [self.backend, self.fallback] {
+                attached |= pool.attach(b);
+            }
+            if attached {
+                self.pool = Some(pool);
+            }
+        }
+        Ok(())
+    }
+
+    /// The persistent pool's threads, if one is attached.
+    pub fn pool_threads(&self) -> Option<i32> {
+        self.pool.as_ref().map(|p| p.threads())
     }
 
     pub fn new(threads: i32, graph_size: usize) -> Result<Self, EngineError> {
@@ -118,6 +169,7 @@ impl Cpu {
                 sched,
                 threads,
                 beside: None,
+                pool: None,
             })
         }
     }

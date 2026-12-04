@@ -153,6 +153,138 @@ pub unsafe fn set_cpu_threads(b: ggml_backend_t, threads: i32) -> bool {
     true
 }
 
+/// A CPU threadpool that outlives the graphs it runs (#593). Without one, ggml makes a disposable pool for every
+/// compute (when built without OpenMP, as on Android): it starts `threads - 1` threads and joins them again, for each
+/// of a frame's sixteen graphs. Attached to a CPU backend ([`ThreadPool::attach`]), every compute on that backend
+/// reuses these threads. Its size is fixed when it is made: a compute asking for more threads runs on the pool's
+/// (ggml caps it), so the pool never grows.
+///
+/// Made and freed through the CPU registry's proc addresses (`ggml_threadpool_new`, `ggml_threadpool_free`,
+/// `ggml_backend_cpu_set_threadpool`), so it is the same call on a static build and on a build whose CPU code is
+/// loaded as a variant (arm64 Android).
+#[cfg(feature = "ggml")]
+pub struct ThreadPool {
+    pool: ggml_threadpool_t,
+    threads: i32,
+    free: ThreadpoolFree,
+    set: ThreadpoolSet,
+}
+
+#[cfg(feature = "ggml")]
+type ThreadpoolNew = unsafe extern "C" fn(*mut ggml_threadpool_params) -> ggml_threadpool_t;
+#[cfg(feature = "ggml")]
+type ThreadpoolFree = unsafe extern "C" fn(ggml_threadpool_t);
+#[cfg(feature = "ggml")]
+type ThreadpoolSet = unsafe extern "C" fn(ggml_backend_t, ggml_threadpool_t);
+
+// SAFETY: the pool is driven only from the thread computing a graph on a backend it is attached to, one compute at a
+// time; ggml's worker threads synchronise with that thread inside the compute.
+#[cfg(feature = "ggml")]
+unsafe impl Send for ThreadPool {}
+
+/// The three CPU registry functions a [`ThreadPool`] needs, or why one is missing.
+#[cfg(feature = "ggml")]
+unsafe fn threadpool_procs() -> Result<(ThreadpoolNew, ThreadpoolFree, ThreadpoolSet), String> {
+    variants::ensure_loaded()?;
+    let dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    if dev.is_null() {
+        return Err("no CPU device".into());
+    }
+    let reg = ggml_backend_dev_backend_reg(dev);
+    let proc = |name: &std::ffi::CStr| {
+        let f = ggml_backend_reg_get_proc_address(reg, name.as_ptr());
+        if f.is_null() {
+            Err(format!("the CPU backend offers no {}", name.to_string_lossy()))
+        } else {
+            Ok(f)
+        }
+    };
+    let new = proc(c"ggml_threadpool_new")?;
+    let free = proc(c"ggml_threadpool_free")?;
+    let set = proc(c"ggml_backend_cpu_set_threadpool")?;
+    Ok((
+        std::mem::transmute::<*mut std::ffi::c_void, ThreadpoolNew>(new),
+        std::mem::transmute::<*mut std::ffi::c_void, ThreadpoolFree>(free),
+        std::mem::transmute::<*mut std::ffi::c_void, ThreadpoolSet>(set),
+    ))
+}
+
+/// Whether this build's CPU code offers the functions a [`ThreadPool`] is made with, and if not, why.
+///
+/// # Safety
+/// Plain registry calls.
+#[cfg(feature = "ggml")]
+pub unsafe fn threadpool_available() -> Result<(), String> {
+    threadpool_procs().map(|_| ())
+}
+
+#[cfg(feature = "ggml")]
+impl ThreadPool {
+    /// A pool of `threads` threads (the computing thread is one of them), polling for work at ggml's default level
+    /// between computes. Refuses a count below one or above ggml's `GGML_MAX_N_THREADS` (512).
+    ///
+    /// # Safety
+    /// Plain registry calls. The pool is freed on drop, which must come after every backend it is attached to is freed.
+    pub unsafe fn new(threads: i32) -> Result<Self, String> {
+        if !(1..=512).contains(&threads) {
+            return Err(format!("a CPU threadpool needs 1 to 512 threads, not {threads}"));
+        }
+        let (new, free, set) = threadpool_procs()?;
+        let mut params = ggml_threadpool_params_default(threads);
+        let pool = new(&mut params);
+        if pool.is_null() {
+            return Err(format!("ggml could not start a pool of {threads} threads"));
+        }
+        Ok(Self {
+            pool,
+            threads,
+            free,
+            set,
+        })
+    }
+
+    /// The threads it was made with; a compute never runs on more.
+    pub fn threads(&self) -> i32 {
+        self.threads
+    }
+
+    /// Run every later compute on CPU backend `b` on this pool. Returns whether it did: false for a null or non-CPU
+    /// backend, which is left alone.
+    ///
+    /// # Safety
+    /// `b` must be null or live, and freed before this pool is.
+    pub unsafe fn attach(&self, b: ggml_backend_t) -> bool {
+        if b.is_null() || !backend_is_cpu(b) {
+            return false;
+        }
+        (self.set)(b, self.pool);
+        true
+    }
+}
+
+/// Run later computes on CPU backend `b` on a disposable pool per compute again, as ggml does by default. A null or
+/// non-CPU backend, or a build without the threadpool functions, is left alone.
+///
+/// # Safety
+/// `b` must be null or live.
+#[cfg(feature = "ggml")]
+pub unsafe fn detach_threadpool(b: ggml_backend_t) {
+    if b.is_null() || !backend_is_cpu(b) {
+        return;
+    }
+    if let Ok((_, _, set)) = threadpool_procs() {
+        set(b, std::ptr::null_mut());
+    }
+}
+
+#[cfg(feature = "ggml")]
+impl Drop for ThreadPool {
+    fn drop(&mut self) {
+        // SAFETY: owned and freed once; the owner frees every backend using it first (see `new`).
+        unsafe { (self.free)(self.pool) }
+    }
+}
+
 /// ggml's CPU repack buffer type (`CPU_REPACK`), or null if the CPU code offers none. Found through the CPU registry's
 /// `ggml_backend_dev_get_extra_bufts`, so it is the same call on a static build and on a variant build. A weight
 /// placed in it is rearranged into interleaved blocks when it is set, and multiplied by ggml's GEMM/GEMV kernels for

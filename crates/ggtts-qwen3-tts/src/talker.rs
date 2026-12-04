@@ -2479,6 +2479,19 @@ impl TalkerModel {
         self.cp_threads = threads.filter(|n| *n > 0);
     }
 
+    /// Run the talker step, the code predictor and the batched step on one persistent CPU threadpool of the load's
+    /// threads (#593, `load.cpu_threadpool` `persistent`), or on a disposable pool per compute, ggml's default. The
+    /// code predictor's fewer threads ([`set_cp_threads`](Self::set_cp_threads)) run on that many of the pool's.
+    /// Exact: the codes do not depend on it.
+    pub fn set_persistent_pool(&mut self, persistent: bool) -> Result<(), EngineError> {
+        self.cpu.set_persistent_pool(persistent)
+    }
+
+    /// The persistent pool's threads, if one is attached ([`set_persistent_pool`](Self::set_persistent_pool)).
+    pub fn pool_threads(&self) -> Option<i32> {
+        self.cpu.pool_threads()
+    }
+
     /// `predict_codes_autoregressive`: codebooks 1 to 15 for one frame, drawing from the shared stream, on
     /// [`set_cp_threads`](Self::set_cp_threads)'s threads when given.
     fn predict_codes(

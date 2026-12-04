@@ -306,6 +306,9 @@ pub struct Tuning {
     pub subtalker_threads: Option<i32>,
     /// CPU threads for the codec decoder; unset is the load's threads.
     pub decoder_threads: Option<i32>,
+    /// Run every CPU compute on a persistent threadpool (`load.cpu_threadpool` `persistent`); unset is a disposable
+    /// pool per compute.
+    pub persistent_pool: bool,
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
@@ -335,6 +338,7 @@ impl Tuning {
             subtalker_draft_tree: load.subtalker_draft_tree.clone(),
             subtalker_threads: load.subtalker_threads,
             decoder_threads: load.decoder_threads,
+            persistent_pool: load.cpu_threadpool.as_deref() == Some("persistent"),
             max_frames: load.max_frames,
             language: load
                 .language
@@ -376,6 +380,7 @@ impl Tuning {
         if let Some(n) = self.decoder_threads {
             voice.decoder_threads = Some(n);
         }
+        voice.persistent_pool = self.persistent_pool;
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
         }
@@ -468,6 +473,15 @@ mod tuning_tests {
             let e = Options::from_json(&doc).unwrap_err().to_string();
             assert!(e.contains("load.decoder_threads"), "{n}: {e}");
         }
+    }
+
+    /// #593 AC3: `load.cpu_threadpool` `persistent` reaches the voice; unset or `per_compute` leaves ggml's pool per
+    /// compute.
+    #[test]
+    fn a_persistent_threadpool_reaches_the_voice_only_when_asked() {
+        assert!(!voice(&[]).persistent_pool);
+        assert!(!voice(&["--cpu-threadpool", "per_compute"]).persistent_pool);
+        assert!(voice(&["--cpu-threadpool", "persistent"]).persistent_pool);
     }
 
     /// #351 AC1: with none given, the voice is the engine's default, the one every render used before.

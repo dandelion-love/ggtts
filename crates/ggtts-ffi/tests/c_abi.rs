@@ -339,11 +339,11 @@ fn load_on(engine: &str, device: &str) -> (i32, u64) {
     (code, h)
 }
 
-/// #830: a settings struct's `cpu` wins over a saved desktop-cuda profile, as `load.device` in a document does. With
-/// no device the saved profile's cuda reaches the fake engine, which runs on the CPU only and refuses it: that refusal
-/// is how the test sees which device won.
+/// #830: a desktop-cuda profile saved in the cache (by a CUDA build sharing it) never stops this build loading. A
+/// struct's `cpu` loads; so does a struct with no device, since a build without CUDA ignores the saved profile. The
+/// fake engine runs on the CPU only, so a saved cuda reaching it would be refused.
 #[test]
-fn a_struct_device_wins_over_a_saved_profile() {
+fn a_saved_cuda_profile_never_stops_a_struct_load() {
     let dir = std::env::temp_dir().join(format!("ggtts-struct-device-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -365,9 +365,18 @@ fn a_struct_device_wins_over_a_saved_profile() {
     let (code, h) = load(Some(&c("cpu")));
     assert_eq!(code, GGTTS_OK, "{}", last_error());
     assert_eq!(ggtts_free(h), GGTTS_OK);
-    let (code, _) = load(None);
-    assert_ne!(code, GGTTS_OK, "the saved desktop-cuda reached the engine");
-    assert!(last_error().contains("CPU only"), "{}", last_error());
+    let (code, h) = load(None);
+    if cfg!(feature = "cuda") {
+        assert_ne!(code, GGTTS_OK, "a CUDA build uses the saved desktop-cuda");
+    } else {
+        assert_eq!(
+            code,
+            GGTTS_OK,
+            "the saved desktop-cuda reached a build without CUDA: {}",
+            last_error()
+        );
+        assert_eq!(ggtts_free(h), GGTTS_OK);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

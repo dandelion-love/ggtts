@@ -4384,16 +4384,14 @@ class _ReadPageState extends State<ReadPage> {
                     },
                   ),
                   if (_deviceProfile != null || _caps != null)
-                    Row(
+                    Wrap(
                       key: const Key('device_profile'),
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Expanded(
-                          child: Text(
-                            _deviceProfile == null
-                                ? 'Device profile: not set up'
-                                : 'Device profile: ${_deviceProfile!.summary}',
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                        Text(
+                          _deviceProfile == null
+                              ? 'Device profile: not set up'
+                              : 'Device profile: ${_deviceProfile!.summary}',
                         ),
                         TextButton(
                           key: const Key('optimize_for_device'),

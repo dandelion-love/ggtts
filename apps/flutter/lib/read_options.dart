@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 /// Playback is owned by the output sink, not the render binding. Validate the
 /// shared document value before removing it from documents sent to the engine.

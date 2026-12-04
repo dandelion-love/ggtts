@@ -926,20 +926,27 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
     let speaker = req.speaker.filter(|s| !s.is_empty());
     let instruction = req.instruction.filter(|s| !s.is_empty());
     // The device profile (#830), in the step every front end runs: it fills the threads when none are given, and the
-    // device when the binding was given its default (cpu). A binding has no unset device: cpu is its default, so a
-    // profile that names a device (desktop-cuda, named) takes it.
+    // device when none was given. The request's device is cpu by default, so whether one was given comes from the
+    // load's options (`Tuning::device`): an explicit cpu wins over a named desktop-cuda; a request that gave no
+    // options document counts a cuda device as given and cpu as the default.
+    let given_device = req
+        .tuning
+        .device
+        .clone()
+        .or_else(|| (req.device == Device::Cuda).then(|| "cuda".to_string()));
     let mut profiled = ggtts_core::options::Load {
         profile: req.tuning.profile.clone(),
         threads: (req.threads > 0).then_some(req.threads),
-        device: (req.device == Device::Cuda).then(|| "cuda".to_string()),
+        device: given_device,
         cache_dir: req.tuning.cache_dir.clone(),
         ..Default::default()
     };
     crate::profile::apply_for(name, &mut profiled).map_err(|e| key_err("load.profile", e))?;
     let threads = profiled.threads.filter(|n| *n > 0).unwrap_or(DEFAULT_THREADS);
-    if profiled.device.as_deref() == Some("cuda") {
-        req.device = Device::Cuda;
-    }
+    req.device = match profiled.device.as_deref() {
+        Some("cuda") => Device::Cuda,
+        _ => Device::Cpu,
+    };
     if name != "qwen3-tts" {
         refuse_settings(name, speaker, instruction)?;
     }
@@ -1406,6 +1413,48 @@ mod tests {
         )
         .unwrap_or_else(|e| panic!("{e:?}"));
         slot(opened.held)
+    }
+
+    fn open_fake(tuning: crate::Tuning, device: Device) -> Result<Opened, Fail> {
+        open(
+            Request {
+                engine: "fake",
+                model: None,
+                codec: None,
+                voice: None,
+                speaker: None,
+                instruction: None,
+                device,
+                threads: 0,
+                models: None,
+                tuning,
+            },
+            &wording(),
+            &mut |_| {},
+        )
+    }
+
+    /// #830: an explicit cpu device wins over a named desktop-cuda; with no device given, the named profile's cuda is
+    /// used. The fake engine runs on cpu only, so cuda reaching it is refused: that refusal is how the test sees it.
+    #[test]
+    fn an_explicit_cpu_device_wins_over_a_named_cuda_profile() {
+        let named = |device: Option<&str>| crate::Tuning {
+            profile: Some("desktop-cuda".into()),
+            device: device.map(str::to_string),
+            ..Default::default()
+        };
+        assert!(open_fake(named(Some("cpu")), Device::Cpu).is_ok(), "explicit cpu kept");
+        let e = open_fake(named(None), Device::Cpu)
+            .err()
+            .expect("the profile's cuda reaches the engine");
+        assert!(e.1.contains("CPU only"), "{e:?}");
+        // An explicit cuda is not undone by a cpu profile either.
+        let cuda = crate::Tuning {
+            profile: Some("desktop-cpu".into()),
+            device: Some("cuda".into()),
+            ..Default::default()
+        };
+        assert!(open_fake(cuda, Device::Cuda).is_err(), "explicit cuda kept");
     }
 
     /// A second call while the engine renders is busy; a panic marks it dead and runs `on_panic` once.

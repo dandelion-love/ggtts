@@ -4189,7 +4189,6 @@ fn profile_probes() -> Vec<(&'static str, bool)> {
         let _freed = Freed(h);
     };
     out.push(("c-abi", profile_resolved(&c_abi)));
-    out.push(("android", profile_resolved(&c_abi)));
     // Python, through its core.
     out.push((
         "python",
@@ -4207,23 +4206,22 @@ fn profile_probes() -> Vec<(&'static str, bool)> {
             load(&req, &mut |_| {}).map_err(|(_, m)| m).unwrap();
         }),
     ));
-    // Kotlin, through the core under its JNI layer.
-    out.push((
-        "kotlin",
-        profile_resolved(&|profile| {
-            use ggtts_ffi::kotlin;
-            let doc = match profile {
-                Some(p) => serde_json::json!({"load": {"profile": p}}),
-                None => serde_json::json!({"load": {}}),
-            };
-            let args = kotlin::LoadArgs {
-                engine: Some("fake".into()),
-                ..Default::default()
-            };
-            let h = kotlin::load(&doc.to_string(), &args).map_err(|(_, m)| m).unwrap();
-            let _freed = Freed(h);
-        }),
-    ));
+    // Kotlin, through the core under its JNI layer; the Android app loads through the same binding.
+    let kotlin = |profile: Option<&str>| {
+        use ggtts_ffi::kotlin;
+        let doc = match profile {
+            Some(p) => serde_json::json!({"load": {"profile": p}}),
+            None => serde_json::json!({"load": {}}),
+        };
+        let args = kotlin::LoadArgs {
+            engine: Some("fake".into()),
+            ..Default::default()
+        };
+        let h = kotlin::load(&doc.to_string(), &args).map_err(|(_, m)| m).unwrap();
+        let _freed = Freed(h);
+    };
+    out.push(("kotlin", profile_resolved(&kotlin)));
+    out.push(("android", profile_resolved(&kotlin)));
     out
 }
 

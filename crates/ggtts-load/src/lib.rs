@@ -452,6 +452,9 @@ pub struct Tuning {
     /// The device profile (`load.profile`, #830); unset is `auto`. A binding's load resolves it in
     /// [`binding::open`], with [`profile::apply_for`] as every front end does.
     pub profile: Option<String>,
+    /// `load.device` as the load gave it (`None`: not given). A binding's request always has a device, cpu by
+    /// default; this tells an explicit `cpu` from that default, so a named profile never overrides it (#830).
+    pub device: Option<String>,
     /// `load.cache_dir`, where the load reads the profile [`profile::configure`] saved (#830).
     pub cache_dir: Option<std::path::PathBuf>,
 }
@@ -483,6 +486,7 @@ impl Tuning {
             codec_litert: load.codec_litert.clone(),
             codec_litert_cache: cache_root(load.cache_dir.as_deref()).ok().map(|r| r.join("litert")),
             profile: load.profile.clone(),
+            device: load.device.clone(),
             cache_dir: load.cache_dir.clone(),
         }
     }

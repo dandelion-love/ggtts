@@ -31,6 +31,175 @@ pub struct Config {
 }
 
 #[cfg(test)]
+mod boundary_wait_accounting_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn config() -> Config {
+        Config {
+            rate_hz: 100,
+            capacity_frames: 100,
+            min_frames: 10,
+            initial_frames: 20,
+            horizon_frames: 30,
+            hysteresis_frames: 1,
+            max_wait: Duration::from_millis(100),
+            downstream_stall_after: Duration::from_secs(30),
+            rate_window_min: Duration::from_secs(1),
+            rate_no_progress_after: Duration::from_secs(10),
+        }
+    }
+    fn fenced() -> AdaptiveBuffer {
+        let mut b = AdaptiveBuffer::new(config()).unwrap();
+        b.push(&[1., 2.]).unwrap();
+        b.sentence_end().unwrap();
+        b.push(&[3.]).unwrap();
+        assert_eq!(b.state(), State::Ready(ReleaseReason::Sentence));
+        assert_eq!(b.take(2), [1., 2.]);
+        b
+    }
+    #[test]
+    fn partial_ack_does_not_start_clock_final_ack_credits_only_later_time() {
+        let mut b = fenced();
+        let t = Instant::now();
+        b.acknowledge_through_at(1, t + Duration::from_millis(30)).unwrap();
+        b.advance_wait_since(t, t + Duration::from_millis(100));
+        assert_eq!(b.waiting, Duration::ZERO);
+        assert_eq!(b.state(), State::Waiting);
+        b.acknowledge_through_at(2, t + Duration::from_millis(200)).unwrap();
+        b.advance_wait_since(t, t + Duration::from_millis(250));
+        assert_eq!(b.waiting, Duration::from_millis(50));
+        assert_eq!(b.state(), State::Waiting);
+        b.advance_wait_since(t + Duration::from_millis(250), t + Duration::from_millis(300));
+        assert_eq!(b.state(), State::Ready(ReleaseReason::Deadline));
+    }
+    #[test]
+    fn ordinary_wait_counts_and_noop_ack_does_not_reset_it() {
+        let mut b = AdaptiveBuffer::new(config()).unwrap();
+        b.push(&[1.]).unwrap();
+        let t = Instant::now();
+        b.acknowledge_through_at(0, t + Duration::from_millis(40)).unwrap();
+        b.advance_wait_since(t, t + Duration::from_millis(80));
+        assert_eq!(b.waiting, Duration::from_millis(80));
+        assert_eq!(b.state(), State::Waiting);
+        b.advance_wait_since(t + Duration::from_millis(80), t + Duration::from_millis(100));
+        assert_eq!(b.state(), State::Ready(ReleaseReason::Deadline));
+    }
+    #[test]
+    fn pause_epoch_discards_ambiguous_interval_and_stop_wins() {
+        let mut b = fenced();
+        let t = Instant::now();
+        let epoch = b.pause_epoch;
+        b.set_paused(true);
+        b.acknowledge_through_at(2, t + Duration::from_millis(20)).unwrap();
+        b.set_paused(false);
+        if b.pause_epoch == epoch {
+            b.advance_wait_since(t, t + Duration::from_millis(200));
+        }
+        assert_eq!(b.waiting, Duration::ZERO);
+        assert_eq!(b.state(), State::Waiting);
+        b.stop();
+        b.advance_wait_since(t, t + Duration::from_secs(1));
+        assert_eq!(b.state(), State::Stopped);
+    }
+    #[test]
+    fn late_unfenced_marker_discards_pre_marker_wait() {
+        let mut b = AdaptiveBuffer::new(config()).unwrap();
+        let t = Instant::now();
+        b.push(&[1.]).unwrap();
+        b.advance_wait(Duration::from_millis(100));
+        assert_eq!(b.state(), State::Ready(ReleaseReason::Deadline));
+        assert_eq!(b.take(1), [1.]);
+        b.acknowledge_through_at(1, t).unwrap();
+        b.advance_wait_since(t, t + Duration::from_millis(70));
+        assert_eq!(b.waiting, Duration::from_millis(70));
+        b.sentence_end_at(t + Duration::from_millis(80)).unwrap();
+        b.advance_wait_since(t, t + Duration::from_millis(100));
+        assert_eq!(b.waiting, Duration::from_millis(20));
+        b.sentence_end_at(t + Duration::from_millis(110)).unwrap();
+        b.advance_wait_since(t, t + Duration::from_millis(125));
+        assert_eq!(b.waiting, Duration::from_millis(15));
+    }
+    #[test]
+    fn late_fenced_marker_waits_for_final_not_noop_ack() {
+        let mut b = AdaptiveBuffer::new(config()).unwrap();
+        let t = Instant::now();
+        b.push(&[1., 2.]).unwrap();
+        b.advance_wait(Duration::from_millis(100));
+        assert_eq!(b.state(), State::Ready(ReleaseReason::Deadline));
+        assert_eq!(b.take(2), [1., 2.]);
+        b.sentence_end_at(t + Duration::from_millis(10)).unwrap();
+        b.push(&[3.]).unwrap();
+        b.acknowledge_through_at(0, t + Duration::from_millis(20)).unwrap();
+        b.acknowledge_through_at(1, t + Duration::from_millis(40)).unwrap();
+        b.advance_wait_since(t, t + Duration::from_millis(150));
+        assert_eq!(b.waiting, Duration::ZERO);
+        assert_eq!(b.state(), State::Waiting);
+        b.acknowledge_through_at(2, t + Duration::from_millis(200)).unwrap();
+        b.advance_wait_since(t, t + Duration::from_millis(225));
+        assert_eq!(b.waiting, Duration::from_millis(25));
+    }
+    fn actual_wait_loop(legacy_control: bool) {
+        use std::sync::{mpsc, Arc};
+        use std::thread;
+        let b = Arc::new(SharedAdaptiveBuffer::new(config()).unwrap());
+        b.push_all(&[1., 2.]).unwrap();
+        b.sentence_end().unwrap();
+        b.push_all(&[3.]).unwrap();
+        assert_eq!(b.take_blocking_status(2).unwrap(), TakeResult::Frames(vec![1., 2.]));
+        let start = Instant::now();
+        let clock = Arc::new(Mutex::new(start));
+        let (waiting_tx, waiting_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = Arc::clone(&b);
+        let worker_clock = Arc::clone(&clock);
+        let thread = thread::spawn(move || {
+            let value =
+                worker.take_inner_with_clock(1, || *worker_clock.lock().unwrap(), Some(&waiting_tx), legacy_control);
+            done_tx.send(value).unwrap();
+        });
+        assert_eq!(waiting_rx.recv_timeout(Duration::from_secs(2)).unwrap(), start);
+        {
+            let mut inner = b.inner.lock().unwrap();
+            *clock.lock().unwrap() = start + Duration::from_millis(220);
+            inner
+                .acknowledge_through_at(2, start + Duration::from_millis(220))
+                .unwrap();
+            b.changed.notify_all();
+        }
+        if !legacy_control {
+            // The consumer must enter a fresh wait after the final ACK.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let observed = waiting_rx.recv_timeout(remaining).unwrap();
+                if observed == start + Duration::from_millis(220) {
+                    break;
+                }
+                assert_eq!(observed, start);
+            }
+            assert!(done_rx.try_recv().is_err());
+            let _inner = b.inner.lock().unwrap();
+            *clock.lock().unwrap() = start + Duration::from_millis(321);
+            b.changed.notify_all();
+        }
+        assert_eq!(
+            done_rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap(),
+            TakeResult::Frames(vec![3.])
+        );
+        thread.join().unwrap();
+    }
+    #[test]
+    fn actual_condvar_wait_excludes_pre_ack_interval() {
+        actual_wait_loop(false);
+    }
+    #[test]
+    fn negative_control_reproduces_pre_ack_credit() {
+        actual_wait_loop(true);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     fn config() -> Config {
@@ -609,6 +778,8 @@ pub struct AdaptiveBuffer {
     acknowledged: u64,
     in_flight: usize,
     waiting_boundary: bool,
+    // Latest boundary reset or final ACK: earlier wait time is ineligible.
+    wait_clock_floor: Option<std::time::Instant>,
     eof: bool,
     stopped: bool,
     paused: bool,
@@ -655,6 +826,7 @@ impl AdaptiveBuffer {
             acknowledged: 0,
             in_flight: 0,
             waiting_boundary: false,
+            wait_clock_floor: None,
             eof: false,
             stopped: false,
             paused: false,
@@ -772,6 +944,10 @@ impl AdaptiveBuffer {
     /// Mark a backend-confirmed sentence end after all its PCM was accepted.
     /// Other chunk, paragraph or hard-cut boundaries must not call this method.
     pub fn sentence_end(&mut self) -> Result<(), &'static str> {
+        self.sentence_end_at(std::time::Instant::now())
+    }
+
+    fn sentence_end_at(&mut self, now: std::time::Instant) -> Result<(), &'static str> {
         if self.stopped || self.eof || self.failure.is_some() {
             return Err("buffer closed");
         }
@@ -781,6 +957,9 @@ impl AdaptiveBuffer {
             self.playing = false;
             self.waiting_boundary = self.in_flight > 0;
             self.waiting = Duration::ZERO;
+            if !self.waiting_boundary {
+                self.wait_clock_floor = Some(now);
+            }
             return Ok(());
         }
         if self.sentence_ends.back().is_some_and(|&v| v == self.written) {
@@ -842,14 +1021,19 @@ impl AdaptiveBuffer {
     /// Acknowledge previously submitted frames only when the downstream output
     /// has confirmed its own progress. This is not evidence of audibility.
     pub fn acknowledge_through(&mut self, offset: u64) -> Result<(), &'static str> {
+        self.acknowledge_through_at(offset, std::time::Instant::now())
+    }
+
+    fn acknowledge_through_at(&mut self, offset: u64, now: std::time::Instant) -> Result<(), &'static str> {
         if offset < self.acknowledged || offset > self.consumed {
             return Err("downstream progress regressed or exceeds submitted frames");
         }
         let frames = (offset - self.acknowledged) as usize;
         self.in_flight -= frames;
         self.acknowledged = offset;
-        if self.in_flight == 0 {
+        if self.in_flight == 0 && self.waiting_boundary {
             self.waiting_boundary = false;
+            self.wait_clock_floor = Some(now);
         }
         Ok(())
     }
@@ -860,6 +1044,13 @@ impl AdaptiveBuffer {
         if !self.paused && !self.playing && !self.stopped && !self.waiting_boundary {
             self.waiting = self.waiting.saturating_add(elapsed);
         }
+    }
+
+    // Exclude time before the latest late-marker reset or final boundary ACK.
+    // A newer boundary reset discards any earlier ambiguous wait interval.
+    fn advance_wait_since(&mut self, start: std::time::Instant, end: std::time::Instant) {
+        let eligible = self.wait_clock_floor.map_or(start, |at| start.max(at));
+        self.advance_wait(end.saturating_duration_since(eligible));
     }
     pub fn state(&mut self) -> State {
         if self.stopped {
@@ -1128,6 +1319,23 @@ impl SharedAdaptiveBuffer {
     }
 
     fn take_inner(&self, limit: usize) -> Result<TakeResult, &'static str> {
+        self.take_inner_with_clock(
+            limit,
+            std::time::Instant::now,
+            #[cfg(test)]
+            None,
+            #[cfg(test)]
+            false,
+        )
+    }
+
+    fn take_inner_with_clock<F: Fn() -> std::time::Instant>(
+        &self,
+        limit: usize,
+        now: F,
+        #[cfg(test)] wait_started: Option<&std::sync::mpsc::Sender<std::time::Instant>>,
+        #[cfg(test)] legacy_control: bool,
+    ) -> Result<TakeResult, &'static str> {
         if limit == 0 {
             return Err("zero take limit");
         }
@@ -1151,8 +1359,12 @@ impl SharedAdaptiveBuffer {
                 }
                 State::Paused => b = self.changed.wait(b).map_err(|_| "buffer lock poisoned")?,
                 State::Waiting => {
-                    let start = std::time::Instant::now();
+                    let start = now();
                     let pause_epoch = b.pause_epoch;
+                    #[cfg(test)]
+                    if let Some(notify) = wait_started {
+                        let _ = notify.send(start);
+                    }
                     let (next, _) = self
                         .changed
                         .wait_timeout(b, Duration::from_millis(25))
@@ -1161,7 +1373,14 @@ impl SharedAdaptiveBuffer {
                     // A pause/resume may both occur while this thread is
                     // unscheduled. Discard that ambiguous interval entirely.
                     if b.pause_epoch == pause_epoch {
-                        b.advance_wait(start.elapsed());
+                        #[cfg(test)]
+                        if legacy_control {
+                            b.advance_wait(now().saturating_duration_since(start));
+                        } else {
+                            b.advance_wait_since(start, now());
+                        }
+                        #[cfg(not(test))]
+                        b.advance_wait_since(start, now());
                     }
                 }
             }

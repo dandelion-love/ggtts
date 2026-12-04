@@ -195,9 +195,9 @@ fn rows_with_prompts_of_different_lengths_keep_their_own_positions() {
     exact_in_every_row(&|| Talker::load(&path, 4).unwrap(), &all);
 }
 
-/// Rows that end on different frames (a planted end of speech at frame `3 + seed % 8`, as alone as in the batch):
-/// the live rows after a row goes dead are unchanged, and each end is reported when its row stops, before the batch
-/// returns.
+/// Rows that end on different frames, out of index order (a planted end of speech at frame `3 + seed % 8`, alone as
+/// in the batch): the live rows after a row goes dead are unchanged, and each end is reported when its row stops,
+/// while the longest row is still being drawn.
 #[cfg(feature = "plant")]
 #[test]
 #[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
@@ -205,21 +205,29 @@ fn rows_that_end_on_different_frames_leave_the_others_unchanged() {
     use ggtts_qwen3_tts::talker::Plant;
     let path = tiny();
     let texts = texts();
-    let all = chunks(&texts);
+    // Seeds permuted so the rows end out of index order (frame 3 + seed % 8, and SEED % 8 is 1): chunk 0 ends on
+    // frame 7, chunk 1 on 4, chunk 2 on 6, chunk 3 on 5. Ends fired late, in index order, could not pass the order
+    // check below.
+    let all: Vec<BatchChunk<'_>> = chunks(&texts)
+        .into_iter()
+        .zip([3u64, 0, 2, 1])
+        .map(|(c, k)| BatchChunk { seed: SEED + k, ..c })
+        .collect();
     let load = || Talker::load_planted(&path, 4, Default::default(), Plant::BatchStaggeredEos).unwrap();
     let full = exact_in_every_row(&load, &all);
     let ncb = load().config.n_codebooks as usize;
     let lens: Vec<usize> = full.iter().map(|g| g.codes.len() / ncb).collect();
-    let mut distinct = lens.clone();
-    distinct.sort();
-    distinct.dedup();
-    assert!(
-        distinct.len() > 1,
-        "the planted ends did not stagger the rows: {lens:?}"
+    assert_eq!(
+        lens,
+        [7, 4, 6, 5],
+        "the planted ends did not land where the seeds put them"
     );
-    // The order the ends arrive in follows the frames they end on.
+    // Each end arrives as its row stops: in the order of the frames they end on, and while the longest row is still
+    // being drawn (its streamed frames short of its final count).
+    let longest = (0..lens.len()).max_by_key(|&i| lens[i]).unwrap();
     let mut t = load();
     let speaker = t.default_speaker().unwrap();
+    let streamed = std::cell::RefCell::new(vec![0usize; all.len()]);
     let mut order = Vec::new();
     t.generate_batch(
         &all,
@@ -228,15 +236,25 @@ fn rows_that_end_on_different_frames_leave_the_others_unchanged() {
         FRAMES,
         Sampling::default(),
         BATCH_ROWS,
-        &mut |_, _| {},
-        &mut |i, g| order.push((g.codes.len() / ncb, i)),
+        &mut |i, _| streamed.borrow_mut()[i] += 1,
+        &mut |i, g| {
+            let longest_so_far = streamed.borrow()[longest];
+            order.push((g.codes.len() / ncb, i, longest_so_far));
+        },
         None,
     )
     .unwrap();
-    let mut sorted = order.clone();
-    sorted.sort();
-    assert_eq!(order, sorted, "row ends were not reported as their rows stopped");
-    println!("row ends (frames, chunk): {order:?}");
+    println!("row ends (frames, chunk, longest row's frames by then): {order:?}");
+    let got: Vec<usize> = order.iter().map(|&(_, i, _)| i).collect();
+    assert_eq!(got, [1, 3, 2, 0], "row ends were not reported as their rows stopped");
+    for &(frames, i, by_then) in &order {
+        if i != longest {
+            assert!(
+                by_then < lens[longest],
+                "chunk {i} (ended at frame {frames}) was reported after the longest row finished"
+            );
+        }
+    }
 }
 
 #[test]

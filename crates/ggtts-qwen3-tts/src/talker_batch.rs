@@ -320,6 +320,7 @@ impl TalkerModel {
             }
         };
         // Prefill: rows 0..n are the hidden states at position 0, rows n..2n codebook 0's embeddings at position 1.
+        let prefill_watch = crate::timers::Stopwatch::start();
         let rope: Vec<i32> = (0..2 * n).map(|i| (i / n) as i32).collect();
         let slot: Vec<i32> = (0..2 * n as i32).collect();
         let visible: Vec<Vec<i64>> = (0..2 * n)
@@ -370,6 +371,8 @@ impl TalkerModel {
                 },
             )?
         };
+        // The pass's prefill time, as predict_codes reports one row's (#814).
+        self.cp_prefill_ns = Some(prefill_watch.ns());
         draw(&mut logits, &mut out, rngs, 0);
         for step in 1..(c.n_codebooks - 1) as usize {
             let p = step as i64 + 1;
@@ -606,6 +609,7 @@ impl Talker {
                 }
             }
             let live = lanes.iter().filter(|l| l.stop.is_none()).count() as u64;
+            self.model.cp_prefill_ns = None;
             let watch = crate::timers::Stopwatch::start();
             let rest = {
                 let mut rngs: Vec<Option<&mut Philox>> = (0..rows).map(|_| None).collect();
@@ -616,6 +620,12 @@ impl Talker {
             };
             self.times.code_predictor_ns += watch.ns();
             self.times.code_predictor_calls += live;
+            // One prefill serves every live row, so it reports for each of them: the prefill total stays the pass's
+            // time and is reported only when every call has one (take_component_times).
+            if let Some(ns) = self.model.cp_prefill_ns.take() {
+                self.cp_prefill_ns += ns;
+                self.cp_prefill_reports += live;
+            }
             if stopped() {
                 return Ok(CancelOutcome::Stopped);
             }

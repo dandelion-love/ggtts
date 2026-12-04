@@ -190,6 +190,13 @@ key `render.scheduler`. `sequential` (exact) runs each chunk's generation and de
 while chunk k+1 generates, with the same tokens and samples; named, an engine that does not split refuses it. `auto`
 (exact, every engine, [#800](https://github.com/dandelion-love/ggtts/issues/800)) runs `overlapped` where it runs and
 `sequential` where a named `overlapped` would refuse: an engine that does not split, layer statistics, or `frame_all`.
+`batched` (distribution, qwen3-tts only, [#814](https://github.com/dandelion-love/ggtts/issues/814)) draws the first
+chunk alone, then the following chunks in batches of the engine's `batch_rows` through one batched pass
+([#353](https://github.com/dandelion-love/ggtts/issues/353)) while the earlier ones decode on a worker thread, and
+keeps them in order. Each chunk keeps its own seed, but a batched row is summed in another order, so its tokens are
+the same distribution as `sequential`'s, not the same draw, and `auto` never picks it. A rejected chunk is redrawn
+alone. Named, it refuses a trace, hooks, steering, layer statistics, `frame_all`, an engine that does not split or
+does not batch, and a decoder that may not move threads.
 The record names the scheduler that ran, never `auto`. Each front end:
 
 * `ggtts-render` (`--story` and `--text`): carried, by flag or document;

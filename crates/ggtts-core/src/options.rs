@@ -601,7 +601,9 @@ pub const TABLE: &[Descriptor] = &[
         help: "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k \
                before chunk k+1; overlapped (qwen3-tts) decodes chunk k on its own thread while chunk k+1 generates, \
                with the same audio; auto, the default (#800), runs overlapped where it runs and sequential where it \
-               would refuse (an engine that does not split, layer statistics, every chunk streamed by frame). A \
+               would refuse (an engine that does not split, layer statistics, every chunk streamed by frame); \
+               batched (qwen3-tts, #814) draws chunk 1 alone and the rest in batches through one pass while the \
+               earlier ones decode, with the same distribution but not the same tokens, so auto never picks it. A \
                variant: the record names the one that ran, with its identity class.",
         ..row("scheduler", SR, R, Kind::Choice(SCHEDULER_NAMES), "\"auto\"")
     },
@@ -1887,9 +1889,19 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
     Value::Object(m)
 }
 
-/// The fields of a [`record`] that every `ggtts-render` report (timing, duration, each instrument's inputs) and its
-/// trace header carry beside the model files: what the render was asked to do differently.
-pub const REPORTED: [&str; 4] = ["instruction", "steer", "kitten_full_head", "sampling"];
+/// The fields of a [`record`] that `ggtts-render`'s timing and duration reports and its trace header carry beside the
+/// model files: what the render was asked to do differently. An instrument's inputs take only `instruction` and
+/// `steer` of them.
+pub const REPORTED: [&str; 5] = ["instruction", "steer", "kitten_full_head", "sampling", "batches"];
+
+/// Adds what the render did to `record`, once it has run: `batches`, the chunks each batched pass drew together
+/// (`render.scheduler` `batched`, #814), when there was one. The timing and duration reports then carry it with the
+/// other [`REPORTED`] fields. A batched render has no trace (it refuses one), and instruments are not given it.
+pub fn record_ran(record: &mut Value, batches: &[Vec<usize>]) {
+    if let (Some(m), false) = (record.as_object_mut(), batches.is_empty()) {
+        m.insert("batches".into(), json!(batches));
+    }
+}
 
 /// The [`REPORTED`] fields of `record`, those it has. A report writes these, so it cannot disagree with the record.
 pub fn reported(record: &Value) -> Map<String, Value> {

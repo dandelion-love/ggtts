@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use ggtts_qwen3_tts::codec::{CodecDecoder, Config};
 use ggtts_qwen3_tts::fixtures::read_codes_json;
+#[cfg(unix)]
 use ggtts_qwen3_tts::litert::{Accel, LiteRtDecoder};
 
 #[cfg(not(unix))]

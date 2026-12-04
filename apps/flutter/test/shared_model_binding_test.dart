@@ -287,12 +287,18 @@ void main() {
     }
     // A steering read keeps its own value, so a typed URL never downloads
     // under an online prepare's permission.
-    for (final own in [true, false]) {
-      final doc = read(own);
-      matchPreparedOffline(doc, {
-        'render': {'steer': 'https://example.com/s.gguf'},
-      }, false);
-      expect((doc['load'] as Map)['offline'], own);
+    for (final prepared in [true, false]) {
+      for (final own in [true, false]) {
+        final doc = read(own);
+        matchPreparedOffline(doc, {
+          'render': {'steer': 'https://example.com/s.gguf'},
+        }, prepared);
+        expect(
+          (doc['load'] as Map)['offline'],
+          own,
+          reason: 'prepared $prepared, read $own, steering',
+        );
+      }
     }
   });
 }

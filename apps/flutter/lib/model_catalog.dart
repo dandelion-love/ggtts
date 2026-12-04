@@ -23,7 +23,8 @@ class PublishedModelFile {
   final int sizeBytes;
 
   /// An install without this file still loads: the codec's LiteRT export,
-  /// without which the codec decodes on ggml. A new install fetches it too.
+  /// without which the codec decodes on ggml. An install fetches it when the
+  /// device profile renders with it (`SharedInstallPlan`).
   final bool optional;
 
   /// The `load.codec_runtime` values that use this file, from the engine's

@@ -29,6 +29,7 @@ import 'queue_shutdown.dart';
 import 'diagnostics_server.dart';
 import 'diagnostic_shared_storage.dart';
 import 'diagnostic_steering.dart';
+import 'device_profile.dart';
 import 'download_progress.dart';
 import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
@@ -1137,6 +1138,8 @@ class ReadPage extends StatefulWidget {
     this.sharedFolderPicker,
     this.sharedInventoryStore,
     this.loadCatalogOverride,
+    this.configureOverride,
+    this.deviceProfileFile,
     this.prefetchSteeringOverride,
     this.adaptiveTrialOverride,
     this.adaptiveConfig,
@@ -1176,6 +1179,17 @@ class ReadPage extends StatefulWidget {
   final Future<SharedModelInventoryStore> Function()? sharedInventoryStore;
   @visibleForTesting
   final Future<List<PublishedModel>> Function()? loadCatalogOverride;
+
+  /// Stands in for ggtts_configure (#830): the options document in, the
+  /// report (`ggtts-profile/1`) out.
+  @visibleForTesting
+  final Future<Map<String, Object?>> Function(Map<String, Object?>)?
+  configureOverride;
+
+  /// Where the app keeps the last configure report; `device-profile.json` in
+  /// the app's support folder unless a test names another.
+  @visibleForTesting
+  final Future<File> Function()? deviceProfileFile;
   @visibleForTesting
   final Future<bool> Function(String, String?)? prefetchSteeringOverride;
   final bool? adaptiveTrialOverride;
@@ -1266,6 +1280,19 @@ class _ReadPageState extends State<ReadPage> {
 
   /// Set by the offer's button: the next prepare also fetches optional files.
   bool _fetchDecoder = false;
+
+  /// The device profile this install renders with (#830), from ggtts's
+  /// configure step: which optional files an install fetches.
+  DeviceProfile? _deviceProfile;
+
+  /// Set by "Optimize for this device": the next prepare configures again.
+  bool _reconfigure = false;
+
+  /// Why the last configure failed, shown beside the device profile.
+  String? _configureError;
+
+  /// What the last "Optimize for this device" did.
+  String? _optimizeNote;
   bool _codecRuntimeRefused = false;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
@@ -1392,6 +1419,7 @@ class _ReadPageState extends State<ReadPage> {
     _sharedInbox?.onAvailable(_pollSharedText);
     _pollSharedText();
     _refreshPending();
+    unawaited(_readKeptProfile());
     if (widget.loadCatalogOverride != null ||
         (widget.prepare == null && widget.prepareWithProgress == null)) {
       unawaited(
@@ -1845,6 +1873,13 @@ class _ReadPageState extends State<ReadPage> {
     if (model.files == null || model.files!.isEmpty) {
       throw const PublishedModelFilesUnavailable();
     }
+    // The library fetches nothing here (offline): the app installs the
+    // profile's files into the shared folder itself.
+    final reconfigure = _reconfigure;
+    _reconfigure = false;
+    final profile = model.engine == 'qwen3-tts'
+        ? await _configureDevice(load, offline: true, again: reconfigure)
+        : null;
     final store = await _sharedInventoryStore();
     var inventory = await store.load();
     var tree = inventory.preferredTree;
@@ -1856,57 +1891,63 @@ class _ReadPageState extends State<ReadPage> {
       await store.save(inventory);
     }
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
-    if (inventory.documentsFor(tree, model) == null ||
-        (fetchOptional && inventory.missingFilesFor(tree, model).isNotEmpty)) {
-      if (offline) throw const _SharedModelMissing(hasFolder: true);
-      final cancellation = _modelTransferCancellation =
-          ModelTransferCancellation();
-      final progressClock = Stopwatch()..start();
-      final progressThrottle = DownloadProgressThrottle();
-      inventory = await installSharedModel(
-        store: store,
-        inventory: inventory,
-        tree: tree,
-        model: model,
-        cancellation: cancellation,
-        source: load['cache_dir'] is String
-            ? preferCachedModelSource(Directory(load['cache_dir'] as String))
-            : httpsModelSource,
-        onProgress: (file, received, total) {
-          if (mounted &&
-              !_prepareStopped &&
-              progressThrottle.shouldShow(
-                file.role,
-                received,
-                total,
-                progressClock.elapsed,
-              )) {
-            setState(() {
-              _downloadProgress = DownloadProgress(
-                received / 1000000,
-                total / 1000000,
-                (received * 100 ~/ total).clamp(0, 100),
-                0,
-              );
-              _status = 'Preparing model files…';
-            });
-          }
-        },
-      );
-    }
+    final installTree = tree;
+    final done = await installForProfile(
+      inventory: inventory,
+      tree: tree,
+      model: model,
+      plan: SharedInstallPlan(profile, load),
+      fetchOptional: fetchOptional,
+      reconfigure: reconfigure,
+      offline: offline,
+      install: (wants) {
+        final cancellation = _modelTransferCancellation =
+            ModelTransferCancellation();
+        final progressClock = Stopwatch()..start();
+        final progressThrottle = DownloadProgressThrottle();
+        return installSharedModel(
+          store: store,
+          inventory: inventory,
+          tree: installTree,
+          model: model,
+          cancellation: cancellation,
+          wants: wants,
+          source: load['cache_dir'] is String
+              ? preferCachedModelSource(Directory(load['cache_dir'] as String))
+              : httpsModelSource,
+          onProgress: (file, received, total) {
+            if (mounted &&
+                !_prepareStopped &&
+                progressThrottle.shouldShow(
+                  file.role,
+                  received,
+                  total,
+                  progressClock.elapsed,
+                )) {
+              setState(() {
+                _downloadProgress = DownloadProgress(
+                  received / 1000000,
+                  total / 1000000,
+                  (received * 100 ~/ total).clamp(0, 100),
+                  0,
+                );
+                _status = 'Preparing model files…';
+              });
+            }
+          },
+        );
+      },
+    );
+    if (done.needsDownload) throw const _SharedModelMissing(hasFolder: true);
+    inventory = done.inventory;
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final files = inventory.documentsFor(tree, model, load: load);
     if (files == null) throw const _SharedModelMissing(hasFolder: true);
-    final optionalMissing = load['codec_litert'] != null
-        ? 0
-        : inventory
-              .missingFilesFor(tree, model)
-              .where((f) => f.optional && f.usedBy(load))
-              .fold<int>(0, (sum, f) => sum + f.sizeBytes);
     if (mounted) {
-      setState(
-        () => _decoderOffer = optionalMissing == 0 ? null : optionalMissing,
-      );
+      setState(() {
+        _decoderOffer = done.offerBytes == 0 ? null : done.offerBytes;
+        if (reconfigure) _optimizeNote = optimizeNote(profile, done.written);
+      });
     }
     final AndroidSharedModelLease lease;
     try {
@@ -1937,6 +1978,99 @@ class _ReadPageState extends State<ReadPage> {
     adopt: _resident.adoptModelLease,
     cancelled: () => _prepareStopped || !mounted,
   );
+
+  /// The device profile from ggtts's configure step (#830): the one kept from
+  /// the last configure, unless `again`, else a new one picked from the device
+  /// and saved in the cache, so every later load uses it. Null when the
+  /// library cannot configure (an older library, no native library): the
+  /// install then keeps every file, as before profiles.
+  Future<DeviceProfile?> _configureDevice(
+    Map load, {
+    required bool offline,
+    bool again = false,
+  }) async {
+    if (!again && _deviceProfile != null) return _deviceProfile;
+    if (!again) {
+      final profile = await _readKeptProfile();
+      if (profile != null) return profile;
+    }
+    File? kept;
+    try {
+      kept = await _keptProfileFile();
+    } catch (_) {
+      // No support folder: the profile lasts this session.
+    }
+    final request = <String, Object?>{
+      'offline': offline,
+      if (load['cache_dir'] is String) 'cache_dir': load['cache_dir'],
+      if (load['device'] is String) 'device': load['device'],
+    };
+    try {
+      final report = await (widget.configureOverride ?? configureNative)({
+        'load': request,
+      });
+      final profile = DeviceProfile.fromReport(report);
+      if (profile == null) {
+        _setConfigureError('the library returned no profile');
+        return null;
+      }
+      try {
+        await kept?.writeAsString(jsonEncode(report));
+      } catch (_) {
+        // Kept for this session only; the library saved its own copy.
+      }
+      _setConfigureError(null);
+      return _setDeviceProfile(profile);
+    } catch (error) {
+      _setConfigureError('$error');
+      return null;
+    }
+  }
+
+  void _setConfigureError(String? error) {
+    if (mounted) {
+      setState(() => _configureError = error);
+    } else {
+      _configureError = error;
+    }
+  }
+
+  Future<File> _keptProfileFile() async => widget.deviceProfileFile != null
+      ? widget.deviceProfileFile!()
+      : File('${(await readAppSupportDirectory()).path}/device-profile.json');
+
+  /// The profile kept from the last configure, so the app shows it from the
+  /// start rather than "not set up" until the next configure.
+  Future<DeviceProfile?> _readKeptProfile() async {
+    try {
+      final profile = DeviceProfile.fromReport(
+        jsonDecode(await (await _keptProfileFile()).readAsString()),
+      );
+      if (profile != null && _deviceProfile == null) {
+        return _setDeviceProfile(profile);
+      }
+      return profile;
+    } catch (_) {
+      return null; // None kept yet.
+    }
+  }
+
+  DeviceProfile _setDeviceProfile(DeviceProfile profile) {
+    if (mounted) setState(() => _deviceProfile = profile);
+    return _deviceProfile = profile;
+  }
+
+  /// "Optimize for this device": pick the profile from the device again, fetch
+  /// the files it renders with that the install lacks, and load with it.
+  Future<void> _optimizeForDevice() {
+    setState(() {
+      _reconfigure = true;
+      _fetchDecoder = true;
+      _decoderOffer = null;
+      _optimizeNote = null;
+    });
+    return _prepare(offline: false);
+  }
 
   /// The offer's button: fetch the optional files and load again with them.
   Future<void> _downloadDecoder() {
@@ -2028,6 +2162,30 @@ class _ReadPageState extends State<ReadPage> {
       if (_prepareStopped || !mounted) {
         if (mounted) setState(() => _status = 'Model preparation stopped.');
         return;
+      }
+      final androidShared =
+          widget.sharedDocumentOverride != null ||
+          (Platform.isAndroid &&
+              widget.prepare == null &&
+              widget.prepareWithProgress == null);
+      if (_reconfigure && !androidShared) {
+        // Off Android the library's cache is the install: configure fetches
+        // the profile's files into it.
+        _reconfigure = false;
+        if (mounted) setState(() => _status = 'Setting up for this device…');
+        final profile = await _configureDevice(
+          load,
+          offline: offline,
+          again: true,
+        );
+        if (mounted) {
+          setState(
+            () => _optimizeNote = optimizeNote(
+              profile,
+              profile?.fetched ?? const [],
+            ),
+          );
+        }
       }
       if (widget.sharedDocumentOverride != null ||
           (Platform.isAndroid &&
@@ -3871,7 +4029,7 @@ class _ReadPageState extends State<ReadPage> {
             _preparing
                 ? 'Preparing model…'
                 : _missingCachedModel && _selectedPublishedModel != null
-                ? 'Up to ${(_publishedInstallBytes(_selectedPublishedModel!) / 1000000000).toStringAsFixed(2)} GB'
+                ? 'Up to ${((_deviceProfile?.installBytes(_selectedPublishedModel!) ?? _publishedInstallBytes(_selectedPublishedModel!)) / 1000000000).toStringAsFixed(2)} GB'
                 : _caps == null
                 ? 'Model not ready'
                 : _status == 'Model ready.'
@@ -4280,6 +4438,30 @@ class _ReadPageState extends State<ReadPage> {
                       );
                     },
                   ),
+                  if (_deviceProfile != null || _caps != null)
+                    Wrap(
+                      key: const Key('device_profile'),
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          _deviceProfile == null
+                              ? 'Device profile: not set up'
+                              : 'Device profile: ${_deviceProfile!.summary}',
+                        ),
+                        if (_configureError != null)
+                          Text(
+                            ' (configure failed: $_configureError)',
+                            key: const Key('configure_error'),
+                          ),
+                        TextButton(
+                          key: const Key('optimize_for_device'),
+                          onPressed: _busy ? null : _optimizeForDevice,
+                          child: const Text('Optimize for this device'),
+                        ),
+                      ],
+                    ),
+                  if (_optimizeNote != null)
+                    Text(_optimizeNote!, key: const Key('optimize_note')),
                   if (_decoderOffer != null && !_preparing)
                     Row(
                       key: const Key('faster_decoder_offer'),

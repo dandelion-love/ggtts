@@ -112,6 +112,14 @@ It is one function, `ggtts_load::profile::configure`, and every front end calls 
 | C ABI | `ggtts_configure(options_json, &report)` (version 13) |
 | Python | `ggtts.configure({"load": {...}})` |
 | Kotlin | `Ggtts.configure(optionsJson)` |
+| The app | **Optimize for this device**, beside the model status; a first install runs it too (`Ggtts.configure` over the C ABI) |
+
+The app installs by profile. A first install runs configure (offline, since the app fetches the files into the
+model folder itself) and fetches exactly the files of the profile it picked: on an Android build with LiteRT
+(`android-gpu`) the talker, the codec and the codec's LiteRT export, elsewhere the talker and the codec. An install
+that lacks an optional file its profile names still loads, and shows the one-line offer to fetch it. **Optimize for
+this device** picks again from the device, fetches what the new profile names, and loads with it; the app shows the
+profile and how it was picked (`Device profile: android-gpu (auto)`).
 
 Each returns the saved record: the profile, how it was picked, the settings it fills, the platform facts, and each file
 with whether it is present, its size and whether this run fetched it. On a desktop:

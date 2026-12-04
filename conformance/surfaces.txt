@@ -70,6 +70,7 @@ kotlin free: handle
 dart Ggtts: lib
 dart prefetchSteer: url, cacheDir, offline
 dart modelCatalog:
+dart configure: options
 dart abiVersion:
 dart load: options
 dart loadWithProgress: options, notice, cancellationToken

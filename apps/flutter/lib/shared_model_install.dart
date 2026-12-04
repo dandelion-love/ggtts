@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'android_shared_model_storage.dart';
+import 'device_profile.dart';
 import 'model_catalog.dart';
 import 'shared_model_inventory.dart';
 import 'verified_model_transfer.dart';
@@ -18,7 +19,9 @@ typedef ModelDestination = Future<ModelWriteTransaction> Function(
 );
 
 /// Download each missing, pinned file into the user's shared folder. Each
-/// published document is recorded before moving on to the next file.
+/// published document is recorded before moving on to the next file. With
+/// `wants`, a file it refuses is not fetched: the device profile's choice of
+/// optional files (#830).
 Future<SharedModelInventory> installSharedModel({
   required SharedModelInventoryStore store,
   required SharedModelInventory inventory,
@@ -28,9 +31,11 @@ Future<SharedModelInventory> installSharedModel({
   ModelSource source = httpsModelSource,
   ModelDestination destination = _androidDestination,
   void Function(PublishedModelFile file, int received, int total)? onProgress,
+  bool Function(PublishedModelFile file)? wants,
 }) async {
   if (cancellation.isCancelled) throw const ModelTransferCancelled();
   for (final file in inventory.missingFilesFor(tree, model)) {
+    if (wants != null && !wants(file)) continue;
     if (cancellation.isCancelled) throw const ModelTransferCancelled();
     final transaction = await destination(tree, file);
     final uri = await transferVerifiedModel(
@@ -152,4 +157,72 @@ Stream<List<int>> httpsModelSource(
   } finally {
     client.close(force: true);
   }
+}
+
+/// What [installForProfile] did: the inventory after it, the roles it wrote
+/// into the folder, and the bytes the faster-decoder offer should show.
+class ProfileInstall {
+  const ProfileInstall({
+    required this.inventory,
+    required this.written,
+    required this.offerBytes,
+    this.needsDownload = false,
+  });
+  final SharedModelInventory inventory;
+  final List<String> written;
+  final int offerBytes;
+
+  /// Offline, and the install lacks a file it needs: nothing was fetched.
+  final bool needsDownload;
+}
+
+/// The shared-folder install's decisions for one load (#830), apart from the
+/// page so they can be tested: whether to fetch, which files (`plan`), and the
+/// offer. `fetchOptional` is the offer's button or Optimize; `reconfigure` is
+/// Optimize, whose failed configure must not fetch the optional export.
+/// `install` runs the fetch with the filter, normally [installSharedModel].
+Future<ProfileInstall> installForProfile({
+  required SharedModelInventory inventory,
+  required Uri tree,
+  required PublishedModel model,
+  required SharedInstallPlan plan,
+  required bool fetchOptional,
+  required bool reconfigure,
+  required bool offline,
+  required Future<SharedModelInventory> Function(
+    bool Function(PublishedModelFile file) wants,
+  )
+  install,
+}) async {
+  final asked = fetchOptional && !reconfigure;
+  bool wants(PublishedModelFile file) => plan.fetches(file, asked: asked);
+  final before = {
+    for (final f in inventory.missingFilesFor(tree, model)) f.role,
+  };
+  final fetch =
+      inventory.documentsFor(tree, model) == null ||
+      (fetchOptional && inventory.missingFilesFor(tree, model).any(wants));
+  if (fetch) {
+    if (offline) {
+      return ProfileInstall(
+        inventory: inventory,
+        written: const [],
+        offerBytes: 0,
+        needsDownload: true,
+      );
+    }
+    inventory = await install(wants);
+  }
+  final missing = inventory.missingFilesFor(tree, model).toList();
+  final after = {for (final f in missing) f.role};
+  return ProfileInstall(
+    inventory: inventory,
+    written: [
+      for (final role in before)
+        if (!after.contains(role)) role,
+    ],
+    offerBytes: missing
+        .where(plan.offers)
+        .fold<int>(0, (sum, f) => sum + f.sizeBytes),
+  );
 }

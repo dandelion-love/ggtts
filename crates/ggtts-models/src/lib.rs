@@ -136,16 +136,17 @@ pub const QWEN3_TTS: Release = Release {
     default_speaker: Some("hk_voice_343"),
 };
 
-/// The Qwen3-TTS 12 Hz codec decoder exported to LiteRT (#818): one file with a window per 64, 96, 128, 160 and 192
-/// frames, fp16 weights, and the GPU fixes (`scripts/litert/codec_export_shared.py --fp16 --frames 64 96 128 160 192`,
+/// The Qwen3-TTS 12 Hz codec decoder exported to LiteRT (#818): one file with a decode size of 64, 96, 128, 160 and
+/// 192 frames, fp16 weights, and the GPU fixes (`scripts/litert/codec_export_shared.py --fp16 --frames 64 96 128 160 192`,
 /// from `speech_tokenizer/model.safetensors` sha256 `836b7b35…`, the codec every Qwen3-TTS 12 Hz model carries). On a
 /// Galaxy Tab S9 its GPU decode gives the same samples as the t192-only file, in about half the time, since a chunk
-/// shorter than 192 frames takes a smaller window. Android builds with LiteRT take it as `load.codec_litert` when the
+/// is right-padded only to the smallest decode size that holds it. The decoder is causal, so the padding never
+/// reaches the kept samples, and nothing is truncated. Android builds with LiteRT take it as `load.codec_litert` when the
 /// codec is a default one and none is given ([`codec_litert_default`]); nothing else downloads it.
 pub const QWEN3_TTS_CODEC_LITERT: Pinned = Pinned {
     role: "codec_litert",
     file_name: "qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
-    url: "https://github.com/dandelion-love/ggtts/releases/download/codec-litert-1/qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
+    url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/576b5156ab3cf88d2e08c57838c2f5d418ab43b9/qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
     size: 232_413_728,
     sha256: "ad3573703b3985831b7b0153450296af0aebd7038b09bd309370b98e1312b2d4",
     licence: "Apache-2.0",
@@ -169,6 +170,14 @@ pub fn codec_litert_default(
         && !codec_litert_given
         && !cuda
         && matches!(codec_runtime, None | Some("auto" | "litert-gpu-fp16" | "litert-gpu"))
+}
+
+/// Whether the file at `path` is `pinned`'s: its size, then its sha256 (#818). For a codec given as a path (the
+/// Android app binds its release files as descriptors), which is the release's codec when its bytes are. A file that
+/// cannot be read is not.
+pub fn is_pinned(path: &Path, pinned: &Pinned) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() == pinned.size)
+        && hash_file(path).is_ok_and(|(size, hash)| size == pinned.size && hash == pinned.sha256)
 }
 
 /// One pinned file a load can go without (#818): its cached path, downloaded first unless `offline`. Not in the cache

@@ -530,6 +530,22 @@ fn resolve_models_with(
             .filter_map(|(role, path)| path.map(|p| ggtts_models::ModelFile::given(role, p)))
             .collect());
     };
+    // The default codec's LiteRT export, on Android builds with LiteRT (#818), before the default files, so a
+    // codec given as a path that is the release's takes it too.
+    let litert = ggtts_load::default_codec_litert(
+        defaults,
+        a.codec.as_deref(),
+        a.codec_litert.is_some(),
+        a.codec_runtime.as_deref(),
+        a.device.as_deref() == Some("cuda"),
+        cache,
+        a.offline,
+        fetch,
+        &mut |m| model_notice(log, notice, m),
+    );
+    if let Some(f) = &litert {
+        a.codec_litert = Some(f.path.clone());
+    }
     let n = defaults.files.len();
     if given[..n].iter().all(Option::is_some) {
         return Ok(defaults
@@ -537,6 +553,7 @@ fn resolve_models_with(
             .iter()
             .zip(given)
             .filter_map(|(p, path)| path.map(|path| ggtts_models::ModelFile::given(p.role, path)))
+            .chain(litert)
             .collect());
     }
     // Nothing is fetched for a build that cannot render it.
@@ -551,24 +568,9 @@ fn resolve_models_with(
     }
     let mut paths = files.iter().map(|f| Some(f.path.clone()));
     a.model = paths.next().flatten();
-    let codec_from_release = a.codec.is_none();
     a.codec = paths.next().flatten().or(a.codec.take());
     a.voice = paths.next().flatten().or(a.voice.take());
-    // The default codec's LiteRT export, on Android builds with LiteRT (#818).
-    if let Some(f) = ggtts_load::default_codec_litert(
-        defaults.engine,
-        codec_from_release,
-        a.codec_litert.is_some(),
-        a.codec_runtime.as_deref(),
-        a.device.as_deref() == Some("cuda"),
-        cache,
-        a.offline,
-        fetch,
-        &mut |m| model_notice(log, notice, m),
-    ) {
-        a.codec_litert = Some(f.path.clone());
-        files.push(f);
-    }
+    files.extend(litert);
     Ok(files)
 }
 

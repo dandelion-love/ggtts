@@ -846,6 +846,205 @@ fn every_front_end_carries_or_refuses_a_named_model() {
     ));
 }
 
+// ── the default codec's LiteRT export ──────────────────────────────────────────────────────────────────────────────
+
+/// On an Android build with LiteRT, a load whose codec is the release's takes the codec's LiteRT export as
+/// `load.codec_litert` (#818), through one step (`ggtts_load::default_codec_litert`). Each front end takes the step
+/// or refuses it with a reason, never a gap. The probes force the Android flag on (the loader's `plant`), so a
+/// desktop build shows it, and off, so a desktop build never takes it.
+const LITERT_DEFAULT_CELLS: &[(&str, Cell)] = &[
+    ("render-story", Carried),
+    ("render-text", Carried),
+    ("book", Carried),
+    ("c-abi", Carried),
+    ("python", Carried),
+    ("kotlin", Carried),
+    ("android", Carried),
+    (
+        "kitten",
+        Refused("the LiteRT export is the Qwen3-TTS codec's, and this front end is the Kitten parity tool"),
+    ),
+];
+
+/// The Flutter app binds its release files as descriptors after checking each one's pin against the release, so its
+/// codec is a path the step counts as the release's by its bytes. This is the source line that checks the pin
+/// (`apps/flutter/lib/shared_model_binding.dart`).
+const FLUTTER_RELEASE_CODEC: &str = "pin.sha256 != entry.value.sha256";
+
+/// What ggtts-render printed when the step took the default offline on an empty cache: its notice names the file.
+fn litert_notice(stderr: &str) -> bool {
+    stderr.contains(ggtts_models::QWEN3_TTS_CODEC_LITERT.file_name)
+}
+
+/// Run `load` with the Android flag forced on, then off: seen when it took the step forced and not unforced.
+fn litert_taken(load: &dyn Fn()) -> bool {
+    let _ = ggtts_load::plant::taken();
+    ggtts_load::plant::force_android_litert(true);
+    load();
+    let forced = ggtts_load::plant::taken();
+    ggtts_load::plant::force_android_litert(false);
+    load();
+    let unforced = ggtts_load::plant::taken();
+    forced == ["qwen3-tts"] && unforced.is_empty()
+}
+
+/// The probes: each front end loading the default Qwen3-TTS model offline on an empty cache, the flag forced on and
+/// off. A load fails (no model files), after the step.
+fn litert_default_probes() -> Vec<(&'static str, bool)> {
+    let cache = unique_dir("litert-default-cache");
+    let cache_s = cache.to_string_lossy().into_owned();
+    let mut out = Vec::new();
+    // ggtts-render, in both modes: a child process, forced by its environment; the notice is on stderr.
+    for (id, mode) in [("render-story", "--story"), ("render-text", "--text")] {
+        let run = |forced: bool| {
+            let dir = scratch(&format!("litert-{id}"));
+            let input = if mode == "--story" { "s.txt" } else { "你好。" };
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_ggtts-render"));
+            cmd.args(["--offline", mode, input, "--out", "o.flac", "--log-level", "error"])
+                .current_dir(&dir)
+                .env("GGTTS_CACHE_DIR", &cache)
+                .env_remove("GGTTS_LOG_LEVEL")
+                .env_remove("GGTTS_LOG_FORMAT");
+            if forced {
+                cmd.env(ggtts_load::plant::ENV, "1");
+            } else {
+                cmd.env_remove(ggtts_load::plant::ENV);
+            }
+            let out = cmd.output().unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(
+                !out.status.success(),
+                "{id}: an offline render on an empty cache succeeded"
+            );
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        out.push((id, litert_notice(&run(true)) && !litert_notice(&run(false))));
+    }
+    // ggtts-book: its parsed options through the loader it renders with (`ggtts_load::resolve`).
+    out.push((
+        "book",
+        litert_taken(&|| {
+            let args: Vec<String> = ["b.epub", "--offline"].map(String::from).to_vec();
+            let (_, mut o) = ggtts_book::options::parse("render", &args, &|_| None).unwrap();
+            let root = cache.clone();
+            let _ = ggtts_load::resolve(
+                &mut o.load,
+                &|| Ok(ggtts_models::Cache::new(root.clone())),
+                &ggtts_models::Http::default(),
+                &mut |_| {},
+            );
+        }),
+    ));
+    // The C ABI's load document.
+    let c_abi = |load: serde_json::Value| {
+        use ggtts_ffi::ggtts_load_opts;
+        let doc = CString::new(serde_json::json!({ "load": load }).to_string()).unwrap();
+        let mut h = 0u64;
+        let code = unsafe { ggtts_load_opts(doc.as_ptr(), &mut h) };
+        assert_ne!(code, 0, "c-abi: an offline load on an empty cache succeeded");
+    };
+    out.push((
+        "c-abi",
+        litert_taken(&|| c_abi(serde_json::json!({"offline": true, "cache_dir": cache_s}))),
+    ));
+    // Python, through its core.
+    out.push((
+        "python",
+        litert_taken(&|| {
+            use ggtts_py::core::{load, LoadRequest};
+            let req = LoadRequest {
+                offline: Some(true),
+                options: Some(serde_json::json!({"load": {"cache_dir": cache_s}}).to_string()),
+                ..Default::default()
+            };
+            assert!(
+                load(&req, &mut |_| {}).is_err(),
+                "python: an offline load on an empty cache succeeded"
+            );
+        }),
+    ));
+    // Kotlin, through the core under its JNI layer.
+    out.push((
+        "kotlin",
+        litert_taken(&|| {
+            use ggtts_ffi::kotlin;
+            let args = kotlin::LoadArgs {
+                cache_dir: Some(cache_s.clone()),
+                allow_download: Some(false),
+                ..Default::default()
+            };
+            if let Ok(h) = kotlin::load("{}", &args) {
+                ggtts_ffi::ggtts_free(h);
+                panic!("kotlin: an offline load on an empty cache succeeded");
+            }
+        }),
+    ));
+    // The Android app: its release files given as paths through the C ABI (descriptors on a device), the codec
+    // counted as the release's by its bytes (here planted, as no real codec is at hand). A codec that is not the
+    // release's never takes the step.
+    {
+        let dir = scratch("litert-android");
+        let (model, codec) = (dir.join("talker.gguf"), dir.join("codec.gguf"));
+        std::fs::write(&model, b"not a model").unwrap();
+        std::fs::write(&codec, b"not a codec").unwrap();
+        let load = || {
+            c_abi(serde_json::json!({
+                "engine": "qwen3-tts", "model": model, "codec": codec, "offline": true, "cache_dir": cache_s,
+            }))
+        };
+        ggtts_load::plant::count_as_release_codec(Some(codec.clone()));
+        let release = litert_taken(&load);
+        ggtts_load::plant::count_as_release_codec(None);
+        ggtts_load::plant::force_android_litert(true);
+        load();
+        let other = ggtts_load::plant::taken();
+        ggtts_load::plant::force_android_litert(false);
+        let _ = std::fs::remove_dir_all(&dir);
+        out.push(("android", release && other.is_empty()));
+    }
+    let _ = std::fs::remove_dir_all(&cache);
+    out
+}
+
+/// #818: every front end takes the default codec's LiteRT export or refuses it with a reason, every carried cell is
+/// probed and seen, and none takes it on a desktop build. A front end added to [`FRONT_ENDS`] without a row fails.
+#[test]
+fn every_front_end_takes_or_refuses_the_default_codec_litert_export() {
+    let ids: BTreeSet<&str> = FRONT_ENDS.iter().map(|f| f.id).collect();
+    let rows: BTreeSet<&str> = LITERT_DEFAULT_CELLS.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        ids, rows,
+        "every front end has one LiteRT-default row, and only they do"
+    );
+    assert!(
+        !ggtts_load::android_litert(),
+        "a desktop build is not an Android LiteRT build"
+    );
+    let probes = litert_default_probes();
+    for (id, cell) in LITERT_DEFAULT_CELLS {
+        match cell {
+            Carried => {
+                let seen = probes.iter().find(|(f, _)| f == id);
+                assert!(
+                    matches!(seen, Some((_, true))),
+                    "{id}: the LiteRT default is Carried and the probe saw {seen:?}"
+                );
+            }
+            Refused(why) => assert!(!why.is_empty(), "{id}: the LiteRT default is refused with no reason"),
+            Gap(i) => panic!("{id}: the LiteRT default is a gap (#{i}): it is carried or refused"),
+        }
+    }
+    assert!(
+        read("apps/flutter/lib/shared_model_binding.dart").contains(FLUTTER_RELEASE_CODEC),
+        "the Flutter app no longer checks its codec's pin against the release before binding it"
+    );
+    report(&format!(
+        "LiteRT default: {} front ends, {} probed, and the Flutter pin check",
+        LITERT_DEFAULT_CELLS.len(),
+        probes.len()
+    ));
+}
+
 /// Each front end's cell per option key, or every defect of the table against `table`: an option with no cell, a key
 /// given twice, a key the options table does not have, a refusal with no reason.
 fn cells(table: &[Descriptor], front_ends: &[FrontEnd]) -> Result<BTreeMap<(String, String), Cell>, Vec<String>> {

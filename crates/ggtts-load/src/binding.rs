@@ -959,6 +959,25 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
         p.clone()
             .ok_or_else(|| arg_err(format!("the {name} engine needs a {what}")))
     };
+    // The default codec's LiteRT export (#818), before the default files, so a codec given as a path that is the
+    // release's (the Android app's descriptors) takes it too.
+    let mut litert = None;
+    if let (Some(models), Some(defaults)) = (&req.models, named.or_else(|| ggtts_models::defaults_for(name))) {
+        litert = crate::default_codec_litert(
+            defaults,
+            req.codec.as_deref(),
+            req.tuning.codec_litert.is_some(),
+            req.tuning.codec_runtime.as_deref(),
+            req.device == Device::Cuda,
+            models.cache,
+            models.offline,
+            models.fetch,
+            notice,
+        );
+        if let Some(f) = &litert {
+            req.tuning.codec_litert = Some(f.path.clone());
+        }
+    }
     let (model, codec, mut files) = match (&req.models, named.or_else(|| ggtts_models::defaults_for(name))) {
         (Some(models), Some(defaults)) if given_model.is_none() || req.codec.is_none() => {
             let files = resolve_defaults(
@@ -975,22 +994,7 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
             }
             check_gguf("model", &files.model)?;
             check_gguf("codec", &files.codec)?;
-            let mut all = files.files;
-            if let Some(f) = crate::default_codec_litert(
-                defaults.engine,
-                req.codec.is_none(),
-                req.tuning.codec_litert.is_some(),
-                req.tuning.codec_runtime.as_deref(),
-                req.device == Device::Cuda,
-                models.cache,
-                models.offline,
-                models.fetch,
-                notice,
-            ) {
-                req.tuning.codec_litert = Some(f.path.clone());
-                all.push(f);
-            }
-            (files.model, files.codec, all)
+            (files.model, files.codec, files.files)
         }
         _ => {
             if let Some(release) = named {
@@ -1027,6 +1031,7 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
     if let Some(v) = &req.voice {
         files.push(ModelFile::given("voice", v.clone()));
     }
+    files.extend(litert);
     let held = load_real(
         name,
         &model,

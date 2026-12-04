@@ -17,10 +17,10 @@
 
 pub mod binding;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ggtts_core::engine::Engine;
-use ggtts_models::{Cache, Fetch, ModelFile};
+use ggtts_models::{Cache, Defaults, Fetch, ModelFile};
 
 /// The model engines this crate can load, by name. `fake` loads too, and needs no files.
 pub const ENGINES: &[&str] = &["qwen3-tts", "kitten-tts-2"];
@@ -85,6 +85,22 @@ pub fn resolve(
             .filter_map(|(role, path)| path.map(|p| ModelFile::given(role, p)))
             .collect());
     };
+    // The default codec's LiteRT export (#818), before the default files, so a codec given as a path that is the
+    // release's takes it too.
+    let litert = default_codec_litert(
+        defaults,
+        req.codec.as_deref(),
+        req.codec_litert.is_some(),
+        req.codec_runtime.as_deref(),
+        req.device.as_deref() == Some("cuda"),
+        cache,
+        req.offline,
+        fetch,
+        say,
+    );
+    if let Some(f) = &litert {
+        req.codec_litert = Some(f.path.clone());
+    }
     let n = defaults.files.len();
     if given[..n].iter().all(Option::is_some) {
         return Ok(defaults
@@ -92,6 +108,7 @@ pub fn resolve(
             .iter()
             .zip(given)
             .filter_map(|(p, path)| path.map(|path| ModelFile::given(p.role, path)))
+            .chain(litert)
             .collect());
     }
     // Nothing is fetched for a build that cannot render it.
@@ -104,37 +121,81 @@ pub fn resolve(
     }
     let mut paths = files.iter().map(|f| Some(f.path.clone()));
     req.model = paths.next().flatten();
-    let codec_from_release = req.codec.is_none();
     req.codec = paths.next().flatten().or(req.codec.take());
     req.voice = paths.next().flatten().or(req.voice.take());
-    if let Some(f) = default_codec_litert(
-        defaults.engine,
-        codec_from_release,
-        req.codec_litert.is_some(),
-        req.codec_runtime.as_deref(),
-        req.device.as_deref() == Some("cuda"),
-        cache,
-        req.offline,
-        fetch,
-        say,
-    ) {
-        req.codec_litert = Some(f.path.clone());
-        files.push(f);
-    }
+    files.extend(litert);
     Ok(files)
 }
 
 /// Whether this build is for Android with LiteRT, where the default codec brings its LiteRT export (#818).
 pub const ANDROID_LITERT: bool = cfg!(all(feature = "litert", target_os = "android"));
 
+/// Whether this load is on Android with LiteRT, as the step asks it: [`ANDROID_LITERT`], or, in a build with `plant`
+/// (tests only), forced on by its `plant` module, so the conformance test can see each front end take the step on a
+/// desktop build.
+pub fn android_litert() -> bool {
+    #[cfg(feature = "plant")]
+    if plant::forced() {
+        return true;
+    }
+    ANDROID_LITERT
+}
+
+/// Test-only (#818): force [`android_litert`] on, for the calling thread or, through [`plant::ENV`] set to `1`, for a
+/// process (a `ggtts-render` child), and record each load the step takes the LiteRT default for.
+#[cfg(feature = "plant")]
+#[doc(hidden)]
+pub mod plant {
+    use std::cell::{Cell, RefCell};
+    use std::path::{Path, PathBuf};
+
+    /// Set to `1` in a process's environment, forces [`super::android_litert`] on for that process.
+    pub const ENV: &str = "GGTTS_PLANT_ANDROID_LITERT";
+
+    thread_local! {
+        static FORCE: Cell<bool> = const { Cell::new(false) };
+        static TAKEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static RELEASE_CODEC: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// Count the codec file at `path` as the release's for loads on this thread (`None` stops), as a descriptor whose
+    /// bytes are the release codec's would be, without a real codec to hash.
+    pub fn count_as_release_codec(path: Option<PathBuf>) {
+        RELEASE_CODEC.with(|c| *c.borrow_mut() = path);
+    }
+
+    pub(crate) fn is_release_codec(path: &Path) -> bool {
+        RELEASE_CODEC.with(|c| c.borrow().as_deref() == Some(path))
+    }
+
+    /// Force [`super::android_litert`] on (or back off) for loads on this thread.
+    pub fn force_android_litert(on: bool) {
+        FORCE.with(|f| f.set(on));
+    }
+
+    pub(crate) fn forced() -> bool {
+        FORCE.with(Cell::get) || std::env::var(ENV).as_deref() == Ok("1")
+    }
+
+    pub(crate) fn took(engine: &str) {
+        TAKEN.with(|t| t.borrow_mut().push(engine.to_string()));
+    }
+
+    /// The engines whose loads on this thread took the LiteRT default since the last call.
+    pub fn taken() -> Vec<String> {
+        TAKEN.with(|t| std::mem::take(&mut *t.borrow_mut()))
+    }
+}
+
 /// The default codec's LiteRT export for a load, when [`ggtts_models::codec_litert_default`] says it takes one (#818),
 /// from the cache or downloaded unless `offline`; `None` otherwise, or when it cannot be had (with a notice through
-/// `say`), and the decoder is then ggml's. The one step every front end (`ggtts-render`, the bindings, `ggtts-book`)
-/// calls after resolving the default files.
+/// `say`), and the decoder is then ggml's. `codec` is the codec given as a path, if any: it counts as the release's
+/// when its size and sha256 are the release codec's ([`ggtts_models::is_pinned`]), as the Android app's descriptors
+/// are. The one step every front end (`ggtts-render`, the bindings, `ggtts-book`) calls, before the default files.
 #[allow(clippy::too_many_arguments)]
 pub fn default_codec_litert(
-    engine: &str,
-    codec_from_release: bool,
+    defaults: &Defaults,
+    codec: Option<&Path>,
     codec_litert_given: bool,
     codec_runtime: Option<&str>,
     cuda: bool,
@@ -143,16 +204,29 @@ pub fn default_codec_litert(
     fetch: &dyn Fetch,
     say: &mut dyn FnMut(&str),
 ) -> Option<ModelFile> {
+    // The cheap conditions first, so a desktop load never hashes its codec.
     if !ggtts_models::codec_litert_default(
-        engine,
-        codec_from_release,
+        defaults.engine,
+        true,
         codec_litert_given,
         codec_runtime,
         cuda,
-        ANDROID_LITERT,
+        android_litert(),
     ) {
         return None;
     }
+    if let Some(path) = codec {
+        #[cfg(feature = "plant")]
+        let planted = plant::is_release_codec(path);
+        #[cfg(not(feature = "plant"))]
+        let planted = false;
+        let release = defaults.files.iter().find(|f| f.role == "codec");
+        if !planted && !release.is_some_and(|pin| ggtts_models::is_pinned(path, pin)) {
+            return None;
+        }
+    }
+    #[cfg(feature = "plant")]
+    plant::took(defaults.engine);
     let cache = match cache() {
         Ok(c) => c,
         Err(e) => {

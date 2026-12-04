@@ -42,3 +42,5 @@ default = []
 # submodule; `render` then refuses a model engine with a named reason.
 ggml = ["ggtts-load/ggml"]
 cuda = ["ggml", "ggtts-load/cuda"]
+# The Qwen3-TTS codec decoder on LiteRT as well, and on Android the default codec's LiteRT export (#818).
+litert = ["ggml", "ggtts-load/litert"]

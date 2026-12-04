@@ -7,7 +7,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ggtts_models::{resolve, resolve_optional, sha256_file, Cache, Defaults, Http, Pinned, Source};
+use ggtts_models::{is_pinned, resolve, resolve_optional, sha256_file, Cache, Defaults, Http, Pinned, Source};
 use sha2::{Digest, Sha256};
 
 const MODEL: &[u8] = b"a small fake model, standing in for a GGUF talker of two gigabytes";
@@ -595,5 +595,25 @@ fn an_optional_file_is_fetched_when_it_can_be_and_skipped_with_a_notice_when_not
             files_under(&root)
         );
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// #818: a file given as a path is the pinned one only when both its size and its sha256 are; a missing file is not.
+#[test]
+fn a_given_file_is_the_pinned_one_only_by_its_bytes() {
+    let root = scratch("is-pinned");
+    std::fs::create_dir_all(&root).unwrap();
+    let pin = pinned("codec", "codec.gguf", "https://example.invalid/codec", CODEC);
+    let path = root.join("given.gguf");
+    std::fs::write(&path, CODEC).unwrap();
+    assert!(is_pinned(&path, &pin), "the same bytes");
+    let mut other = CODEC.to_vec();
+    let last = other.len() - 1;
+    other[last] ^= 1;
+    std::fs::write(&path, &other).unwrap();
+    assert!(!is_pinned(&path, &pin), "the same size, another sha256");
+    std::fs::write(&path, &CODEC[1..]).unwrap();
+    assert!(!is_pinned(&path, &pin), "another size");
+    assert!(!is_pinned(&root.join("missing.gguf"), &pin), "no file");
     let _ = std::fs::remove_dir_all(&root);
 }

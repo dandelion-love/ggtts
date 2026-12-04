@@ -226,6 +226,27 @@ pub fn repacks_q8_0<S: AsRef<str>>(rows: i64, features: &[S]) -> bool {
     rows > 0 && rows % 4 == 0 && has("NEON") && (has("MATMUL_INT8") || has("DOTPROD"))
 }
 
+/// Whether ggml at [`GGML_COMMIT`] repacks a q4_0 weight of `rows` rows (`ne[1]`) on an ARM CPU with `features`:
+/// with NEON and int8 matrix multiply (`q4_0_4x8`) or dot product (`q4_0_4x4`), when the rows are a multiple of 4
+/// (`ggml_repack_get_optimal_repack_type`). An SVE CPU with 256-bit vectors takes `q4_0_8x8` when the rows are a
+/// multiple of 8, and otherwise falls through to the 4-row layouts, so the rule here holds there too. ggml also
+/// repacks q4_0 on x86 with AVX2 (`q4_0_8x8`); this says no there, so x86 keeps its plain path until that is measured.
+pub fn repacks_q4_0<S: AsRef<str>>(rows: i64, features: &[S]) -> bool {
+    let has = |f: &str| features.iter().any(|x| x.as_ref() == f);
+    rows > 0 && rows % 4 == 0 && has("NEON") && (has("MATMUL_INT8") || has("DOTPROD"))
+}
+
+/// Whether ggml repacks a weight of ggml type `type_` and `rows` rows on a CPU with `features`: q8_0
+/// ([`repacks_q8_0`]) and q4_0 ([`repacks_q4_0`]). Every other type stays on the plain path.
+#[cfg(feature = "ggml")]
+pub fn repacks<S: AsRef<str>>(type_: ggml_type, rows: i64, features: &[S]) -> bool {
+    match type_ {
+        GGML_TYPE_Q8_0 => repacks_q8_0(rows, features),
+        GGML_TYPE_Q4_0 => repacks_q4_0(rows, features),
+        _ => false,
+    }
+}
+
 /// The ggml CPU code this process runs: `built in` on a build without CPU variants, the chosen variant's name (such
 /// as `android_armv8.6_1`) once one is loaded, or `not loaded yet`.
 #[cfg(feature = "ggml")]
@@ -709,6 +730,46 @@ mod variant_choice {
             "no x86 q8_0 repack at this pin"
         );
         assert!(!repacks_q8_0::<&str>(2048, &[]));
+    }
+
+    #[test]
+    fn q4_0_repacks_on_arm_with_dot_product_or_i8mm_and_rows_in_fours() {
+        use super::repacks_q4_0;
+        let fold5 = ["NEON", "ARM_FMA", "FP16_VA", "MATMUL_INT8", "DOTPROD"];
+        assert!(repacks_q4_0(2048, &fold5), "i8mm: q4_0_4x8");
+        assert!(repacks_q4_0(3072, &["NEON", "DOTPROD"]), "dot product only: q4_0_4x4");
+        assert!(repacks_q4_0(4, &["NEON", "MATMUL_INT8"]));
+        assert!(!repacks_q4_0(2050, &fold5), "rows not a multiple of 4");
+        assert!(!repacks_q4_0(0, &fold5));
+        assert!(
+            !repacks_q4_0(2048, &["NEON"]),
+            "a baseline ARM CPU has no q4_0 repack kernel"
+        );
+        assert!(
+            !repacks_q4_0(2048, &["AVX2", "FMA", "F16C"]),
+            "x86 AVX2 has a q4_0 repack, deliberately not offered here"
+        );
+        assert!(!repacks_q4_0::<&str>(2048, &[]));
+    }
+
+    #[test]
+    #[cfg(feature = "ggml")]
+    fn repacks_takes_q8_0_and_q4_0_only() {
+        use super::{repacks, GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_Q8_0};
+        let fold5 = ["NEON", "ARM_FMA", "FP16_VA", "MATMUL_INT8", "DOTPROD"];
+        assert!(repacks(GGML_TYPE_Q8_0, 2048, &fold5));
+        assert!(repacks(GGML_TYPE_Q4_0, 2048, &fold5));
+        for t in [GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_Q4_K] {
+            assert!(
+                !repacks(t, 2048, &fold5),
+                "type {t} is never placed in the repack buffer"
+            );
+        }
+        assert!(
+            !repacks(GGML_TYPE_Q4_0, 2050, &fold5),
+            "a refused q4_0 weight stays on the plain path"
+        );
+        assert!(!repacks(GGML_TYPE_Q4_0, 2048, &["NEON"]));
     }
 
     #[test]

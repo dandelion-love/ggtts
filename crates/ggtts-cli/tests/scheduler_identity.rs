@@ -142,42 +142,47 @@ fn grouped(trace: &[Map<String, Value>]) -> BTreeMap<(i64, i64), Vec<Value>> {
     out
 }
 
+/// `body` with the events file's sha256 in a report's provenance replaced by `<events>`. The trace is fed to the
+/// instruments in the order each scheduler wrote it, so its bytes, and their hash, differ between the schedulers;
+/// what the instruments read from it (every metric, every other input's hash) must not.
+fn mask_events_hash(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(at) = rest.find("events.jsonl\"") {
+        let (head, tail) = rest.split_at(at);
+        out.push_str(head);
+        let object_end = tail.find('}').unwrap_or(tail.len());
+        let hex = tail[..object_end]
+            .find("\"sha256\"")
+            .and_then(|k| tail[k + 8..object_end].find('"').map(|q| k + 8 + q + 1))
+            .filter(|&h| tail.len() >= h + 64 && tail[h..h + 64].bytes().all(|b| b.is_ascii_hexdigit()));
+        match hex {
+            Some(h) => {
+                out.push_str(&tail[..h]);
+                out.push_str("<events>");
+                rest = &tail[h + 64..];
+            }
+            None => {
+                out.push_str(&tail[..13]);
+                rest = &tail[13..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Each event instrument's report for one render, by instrument, with run-specific paths removed.
 fn instrument_readings(r: &Rendered, root: &Path) -> BTreeMap<String, String> {
     std::fs::create_dir_all(root).unwrap();
     let events = root.join("events.jsonl");
-    // The reports hash their inputs, so the trace is written in a form the scheduler is not meant to change: wall-time
-    // values zeroed, and events stably ordered by (chunk, draw), the header first and the events with no chunk (the
-    // join and the end) last. The overlapped scheduler interleaves the next chunk's generation events with this one's
-    // decode by design; within each (chunk, draw) group the order is the scheduler's own, and the grouped trace
-    // comparison has already required it equal.
-    // An event without a draw (a step) belongs to the draw its chunk last began, which is where both schedulers write
-    // it; an event without a chunk (the join, the end) goes last, and the header first.
-    let mut drawing: BTreeMap<i64, i64> = BTreeMap::new();
-    let mut keyed: Vec<((i64, i64), &Map<String, Value>)> = Vec::new();
-    for m in &r.trace {
-        let ev = m.get("ev").and_then(Value::as_str);
-        let key = if matches!(ev, Some("trace" | "header")) {
-            (i64::MIN, i64::MIN)
-        } else {
-            match (
-                m.get("chunk").and_then(Value::as_i64),
-                m.get("draw").and_then(Value::as_i64),
-            ) {
-                (Some(c), Some(d)) => {
-                    drawing.insert(c, d);
-                    (c, d)
-                }
-                (Some(c), None) => (c, drawing.get(&c).copied().unwrap_or(-1)),
-                (None, _) => (i64::MAX, i64::MAX),
-            }
-        };
-        keyed.push((key, m));
-    }
-    keyed.sort_by_key(|(k, _)| *k);
-    let ordered: Vec<&Map<String, Value>> = keyed.into_iter().map(|(_, m)| m).collect();
-    let lines: Vec<String> = ordered
-        .into_iter()
+    // The instruments read the trace in the order the scheduler wrote it: under overlap the next chunk's generation
+    // events arrive between this chunk's begin and end, and an instrument that pairs events by position rather than
+    // by (chunk, draw) reads a different answer here. Only wall-time values are zeroed, because the reports hash
+    // their inputs and the scheduler is meant to change those.
+    let lines: Vec<String> = r
+        .trace
+        .iter()
         .map(|l| {
             let mut m = l.clone();
             for k in TIMING_KEYS {
@@ -230,7 +235,7 @@ fn instrument_readings(r: &Rendered, root: &Path) -> BTreeMap<String, String> {
             text.push_str(&format!(
                 "== {}\n{}\n",
                 f.strip_prefix(&dir).unwrap().display(),
-                mask_times(&body)
+                mask_times(&mask_events_hash(&body))
             ));
         }
         out.insert(item.name.to_string(), text);
@@ -261,24 +266,25 @@ fn mask_times(body: &str) -> String {
 
 /// A run log's line with the instrument's own wall time masked: `... ok (exited with code 0, 599 ms)` ends
 /// `... ok (exited with code 0, <ms>)`, since how long the instrument took is not what it read. A report's
-/// `overhead:` line is the instrument phase timing itself, so every `N ms` in it is masked the same way; any
-/// other line keeps its numbers, since those are readings of the audio.
+/// `overhead:` line states only what the instruments cost (their phase time, the RTF they add), so every number in
+/// it is masked; any other line keeps its numbers, since those are readings of the audio.
 fn mask_run_ms(line: &str) -> String {
     if line.trim_start().starts_with("overhead:") {
-        let words: Vec<&str> = line.split(' ').collect();
-        let mut out: Vec<&str> = Vec::with_capacity(words.len());
-        for (i, w) in words.iter().enumerate() {
-            let digits = w.trim_start_matches(['+', '-']);
-            let next_is_ms = words
-                .get(i + 1)
-                .is_some_and(|n| n.trim_end_matches([')', ',', ';', ':']) == "ms");
-            if next_is_ms && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-                out.push("<n>");
+        let mut out = String::with_capacity(line.len());
+        let mut in_number = false;
+        for c in line.chars() {
+            let digit = c.is_ascii_digit() || (in_number && c == '.');
+            if digit {
+                if !in_number {
+                    out.push_str("<n>");
+                    in_number = true;
+                }
             } else {
-                out.push(w);
+                in_number = false;
+                out.push(c);
             }
         }
-        return out.join(" ");
+        return out;
     }
     if let Some(body) = line.strip_suffix(" ms)") {
         if let Some((head, n)) = body.rsplit_once(", ") {
@@ -291,11 +297,40 @@ fn mask_run_ms(line: &str) -> String {
 }
 
 #[test]
+fn the_events_hash_is_masked_and_every_other_hash_is_kept() {
+    let a = format!(
+        r#"{{"path":"events.jsonl","sha256":"{}"}},{{"path":"<root>/audio.flac","sha256":"{}"}}"#,
+        "a".repeat(64),
+        "b".repeat(64)
+    );
+    let masked = mask_events_hash(&a);
+    assert_eq!(
+        masked,
+        format!(
+            r#"{{"path":"events.jsonl","sha256":"<events>"}},{{"path":"<root>/audio.flac","sha256":"{}"}}"#,
+            "b".repeat(64)
+        )
+    );
+    let pretty = format!(
+        "{{\n  \"path\": \"<root>/events.jsonl\",\n  \"sha256\": \"{}\"\n}}",
+        "c".repeat(64)
+    );
+    assert!(mask_events_hash(&pretty).contains("\"sha256\": \"<events>\""));
+    // Two traces that differ only in order give reports that mask to the same text.
+    let other = a.replace(&"a".repeat(64), &"d".repeat(64));
+    assert_eq!(mask_events_hash(&other), masked);
+}
+
+#[test]
 fn masking_hides_the_instruments_own_time_and_keeps_what_they_read() {
     let a = "overhead: time to first audio +0 ms (instruments start after the audio is written); instrument phase 201 ms = instruments 198 ms + runner 3 ms (budget 150 ms: within)";
     let b = "overhead: time to first audio +0 ms (instruments start after the audio is written); instrument phase 267 ms = instruments 264 ms + runner 3 ms (budget 150 ms: within)";
     assert_eq!(mask_run_ms(a), mask_run_ms(b));
     assert!(mask_run_ms(a).contains("instrument phase <n> ms"));
+    let c = "overhead: RTF added 0.0626 over 4.31 s of audio, runner's own share 0.0002 (budget 0.01 on 30 s or more: not judged, under 30 s)";
+    let d = "overhead: RTF added 0.0791 over 4.31 s of audio, runner's own share 0.0002 (budget 0.01 on 30 s or more: not judged, under 30 s)";
+    assert_eq!(mask_run_ms(c), mask_run_ms(d));
+    assert!(mask_run_ms(c).starts_with("overhead: RTF added <n> over <n> s"));
     assert_eq!(
         mask_run_ms("render-totals ... ok (exited with code 0, 599 ms)"),
         "render-totals ... ok (exited with code 0, <ms>)"

@@ -189,13 +189,17 @@ class Envelope:
         }
 
     def from_trace(self, trace, render):
-        """Fill the provenance a trace knows: versions, engine, model, and every draw's seed under `render`."""
+        """Fill the provenance a trace knows: versions, engine, model, and every draw's seed under `render`.
+
+        Seeds are listed by chunk, each chunk's draws in the order they began. A scheduler that overlaps chunks
+        writes a later chunk's first draw before an earlier chunk's redraws, and the report must not depend on that.
+        """
         h, p = trace.header, self.doc["provenance"]
         p["ggtts"] = h.get("ggtts") or None
         p["engine"] = h.get("engine") or None
         p["backend"] = h.get("backend") or None
         p["model_sha256"] = h.get("model_sha256")
-        for e in trace.of("chunk_begin"):
+        for e in sorted(trace.of("chunk_begin"), key=lambda e: e["chunk"]):
             p["seeds"].append({"render": render, "chunk": e["chunk"], "seed": e["seed"]})
         return self
 

@@ -54,29 +54,189 @@ impl Facts {
     }
 }
 
-/// On Linux a hybrid Intel part has a `cpu_core` PMU listing its performance cores' CPUs (`0-15` on an i9-12900K,
-/// two per core with hyper-threading). Counted as cores: the CPUs it lists, halved when the part has twice as many
-/// logical CPUs as physical cores. Elsewhere, and on a part without one, `None`.
+/// The performance cores, read from the OS, or `None` where it does not say which cores are which (a part with one
+/// kind of core, or a platform with no source): then the caller counts physical cores. A performance core is any core
+/// outside the slowest class, so a part with two kinds (Intel's P and E cores) counts its P cores, and one with three
+/// (an Arm phone's little, big and prime) counts big and prime. Each core counts once, whatever its threads: E-cores
+/// have no SMT, so halving a logical count (what this read before) is wrong on every hybrid Intel part.
+///
+/// * Windows: `GetSystemCpuSetInformation`, each CPU set's `EfficiencyClass` and core.
+/// * Linux: the `cpu_core` PMU's CPU list on a hybrid Intel part, else each CPU's cpufreq maximum as its class; a CPU's
+///   core is its package and `core_id`.
+/// * macOS: `hw.perflevel0.physicalcpu`, when there is more than one performance level.
 fn performance_cores() -> Option<usize> {
-    if !cfg!(any(target_os = "linux", target_os = "android")) {
-        return None;
-    }
-    let list = std::fs::read_to_string("/sys/devices/cpu_core/cpus").ok()?;
-    let cpus = count_cpu_list(list.trim())?;
-    let smt = num_cpus::get() >= 2 * num_cpus::get_physical();
-    Some(if smt { cpus.div_ceil(2) } else { cpus })
+    #[cfg(windows)]
+    return windows::classes().and_then(|c| performance_cores_of(&c));
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return linux::classes().and_then(|c| performance_cores_of(&c));
+    #[cfg(target_os = "macos")]
+    return macos::performance_cores();
+    #[allow(unreachable_code)]
+    None
 }
 
-/// The CPUs in a kernel CPU list (`0-15,20,22-23`).
-fn count_cpu_list(list: &str) -> Option<usize> {
-    let mut n = 0;
-    for part in list.split(',').filter(|p| !p.is_empty()) {
-        n += match part.split_once('-') {
-            Some((a, b)) => b.parse::<usize>().ok()?.checked_sub(a.parse::<usize>().ok()?)? + 1,
-            None => part.parse::<usize>().map(|_| 1).ok()?,
-        };
+/// The performance cores among `cpus`, each `(core, class)` for one logical CPU: the distinct cores whose class is not
+/// the lowest. `None` when there is only one class.
+fn performance_cores_of(cpus: &[(u64, u64)]) -> Option<usize> {
+    let lowest = cpus.iter().map(|(_, c)| *c).min()?;
+    if cpus.iter().all(|(_, c)| *c == lowest) {
+        return None;
     }
-    (n > 0).then_some(n)
+    let mut cores: Vec<u64> = cpus.iter().filter(|(_, c)| *c != lowest).map(|(k, _)| *k).collect();
+    cores.sort_unstable();
+    cores.dedup();
+    Some(cores.len())
+}
+
+/// The CPUs in a kernel CPU list (`0-15,20,22-23`); `None` when it does not parse or is empty.
+#[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(dead_code))]
+fn cpu_list(list: &str) -> Option<Vec<usize>> {
+    let mut out = Vec::new();
+    for part in list.split(',').filter(|p| !p.is_empty()) {
+        match part.split_once('-') {
+            Some((a, b)) => {
+                let (a, b) = (a.parse::<usize>().ok()?, b.parse::<usize>().ok()?);
+                if b < a {
+                    return None;
+                }
+                out.extend(a..=b);
+            }
+            None => out.push(part.parse().ok()?),
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod linux {
+    use std::fs::read_to_string;
+
+    fn read(path: &str) -> Option<String> {
+        read_to_string(path).ok().map(|s| s.trim().to_string())
+    }
+
+    /// Each online CPU's `(core, class)`: its core is its package and `core_id`; its class is 1 when the `cpu_core`
+    /// PMU lists it (hybrid Intel), else its cpufreq maximum.
+    pub(super) fn classes() -> Option<Vec<(u64, u64)>> {
+        let online = super::cpu_list(&read("/sys/devices/system/cpu/online")?)?;
+        let p_list = read("/sys/devices/cpu_core/cpus").and_then(|l| super::cpu_list(&l));
+        let mut out = Vec::new();
+        for cpu in online {
+            let topo = |f: &str| {
+                read(&format!("/sys/devices/system/cpu/cpu{cpu}/topology/{f}"))?
+                    .parse::<u64>()
+                    .ok()
+            };
+            let core = (topo("physical_package_id").unwrap_or(0) << 32) | topo("core_id")?;
+            let class = match &p_list {
+                Some(p) => u64::from(p.contains(&cpu)),
+                None => read(&format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq"))?
+                    .parse()
+                    .ok()?,
+            };
+            out.push((core, class));
+        }
+        Some(out)
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetSystemCpuSetInformation(
+            information: *mut u8,
+            buffer_length: u32,
+            returned_length: *mut u32,
+            process: *mut std::ffi::c_void,
+            flags: u32,
+        ) -> i32;
+    }
+
+    /// Each CPU set's `(core, class)` from `GetSystemCpuSetInformation`.
+    pub(super) fn classes() -> Option<Vec<(u64, u64)>> {
+        let mut len = 0u32;
+        // SAFETY: a null buffer of length 0 asks for the length only.
+        unsafe { GetSystemCpuSetInformation(std::ptr::null_mut(), 0, &mut len, std::ptr::null_mut(), 0) };
+        if len == 0 {
+            return None;
+        }
+        // u64s, so the records (which hold a u64) are aligned.
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        let mut got = 0u32;
+        // SAFETY: `buf` holds at least `len` bytes, and `got` is writable.
+        let ok = unsafe { GetSystemCpuSetInformation(buf.as_mut_ptr().cast(), len, &mut got, std::ptr::null_mut(), 0) };
+        if ok == 0 {
+            return None;
+        }
+        // SAFETY: the call wrote `got` bytes into `buf`, which holds at least that many.
+        let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), got as usize) };
+        super::parse_cpu_sets(bytes)
+    }
+}
+
+/// `SYSTEM_CPU_SET_INFORMATION` records, each `(core, class)`: `Size` (u32) at 0, `Type` (u32, 0 is a CPU set) at 4,
+/// then `Id` (u32) at 8, `Group` (u16) at 12, `LogicalProcessorIndex` at 14, `CoreIndex` at 15 and `EfficiencyClass`
+/// at 18 (u8 each). A core is its group and core index.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_cpu_sets(bytes: &[u8]) -> Option<Vec<(u64, u64)>> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at + 8 <= bytes.len() {
+        let size = u32::from_le_bytes(bytes[at..at + 4].try_into().ok()?) as usize;
+        let kind = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().ok()?);
+        if size < 19 || at + size > bytes.len() {
+            return None;
+        }
+        if kind == 0 {
+            let group = u16::from_le_bytes(bytes[at + 12..at + 14].try_into().ok()?) as u64;
+            let core = bytes[at + 15] as u64;
+            out.push(((group << 8) | core, bytes[at + 18] as u64));
+        }
+        at += size;
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::ffi::{c_char, c_int, c_void};
+
+    extern "C" {
+        fn sysctlbyname(
+            name: *const c_char,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *mut c_void,
+            newlen: usize,
+        ) -> c_int;
+    }
+
+    fn read(name: &std::ffi::CStr) -> Option<u32> {
+        let mut v = 0u32;
+        let mut len = std::mem::size_of::<u32>();
+        // SAFETY: `v` and `len` are writable and `len` is `v`'s size.
+        let r = unsafe {
+            sysctlbyname(
+                name.as_ptr(),
+                (&mut v as *mut u32).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (r == 0).then_some(v)
+    }
+
+    /// `hw.perflevel0.physicalcpu` on a part with more than one performance level (Apple silicon).
+    pub(super) fn performance_cores() -> Option<usize> {
+        if read(c"hw.nperflevels")? < 2 {
+            return None;
+        }
+        read(c"hw.perflevel0.physicalcpu")
+            .map(|n| n as usize)
+            .filter(|n| *n > 0)
+    }
 }
 
 /// The profile `auto` picks: an Android build takes `android-gpu` with LiteRT and `android-cpu` without it; a CUDA
@@ -139,6 +299,16 @@ impl Resolution {
 pub fn apply(load: &mut Load) -> Result<Resolution, String> {
     apply_with(load, Facts::read())
 }
+
+/// The options a profile may fill when `auto` picks it (#830 AC6): only those whose output is byte-identical, or
+/// known not to change quality. `load.device` is not one: CUDA's output is not the CPU's, so a profile with a device
+/// is picked by `auto` only when that device was already given, and fills nothing there.
+pub const SPEED_ONLY: &[&str] = &[
+    "load.threads",
+    "load.decoder_threads",
+    "render.scheduler",
+    "load.codec_runtime",
+];
 
 /// The refusal of a profile named for an engine the profiles are not measured on.
 pub const NOT_QWEN: &str = "load.profile: the device profiles are measured on Qwen3-TTS; this engine keeps its own \
@@ -435,13 +605,129 @@ mod tests {
         assert_eq!(j["facts"]["physical_cores"], 16);
     }
 
+    /// #830 AC6: on every platform and every given device, what `auto` (and a saved `auto` choice) fills is speed
+    /// only. A profile that set `load.device` for a platform `auto` picks it on fails here.
     #[test]
-    fn cpu_lists_count() {
-        assert_eq!(count_cpu_list("0-15"), Some(16));
-        assert_eq!(count_cpu_list("0-3,8,10-11"), Some(7));
-        assert_eq!(count_cpu_list(""), None);
-        assert_eq!(count_cpu_list("x"), None);
-        assert_eq!(count_cpu_list("5-2"), None);
+    fn auto_fills_speed_only_settings() {
+        let platforms = [
+            android(true),
+            android(false),
+            cuda(),
+            desktop(Some(8), 16, 24),
+            desktop(None, 4, 8),
+        ];
+        for facts in platforms {
+            for device in [None, Some("cpu"), Some("cuda")] {
+                let mut load = Load {
+                    device: device.map(str::to_string),
+                    ..Default::default()
+                };
+                let r = resolve(&mut load, facts.clone());
+                for (k, v) in &r.filled {
+                    assert!(
+                        SPEED_ONLY.contains(k),
+                        "{} on {facts:?} {device:?} fills {k}={v}",
+                        r.profile
+                    );
+                }
+                assert_eq!(
+                    load.device.as_deref(),
+                    device,
+                    "{}: auto never changes the device",
+                    r.profile
+                );
+            }
+        }
+        // And only a profile auto picks on a given device names one.
+        for p in profiles::PROFILES {
+            assert!(
+                p.device.is_none() || p.name == "desktop-cuda",
+                "{} names a device",
+                p.name
+            );
+        }
+    }
+
+    #[test]
+    fn cpu_lists_parse() {
+        assert_eq!(cpu_list("0-3,8,10-11"), Some(vec![0, 1, 2, 3, 8, 10, 11]));
+        assert_eq!(cpu_list("0-15").map(|v| v.len()), Some(16));
+        assert_eq!(cpu_list(""), None);
+        assert_eq!(cpu_list("x"), None);
+        assert_eq!(cpu_list("5-2"), None);
+    }
+
+    /// Logical CPUs `(core, class)` for a part with `p` SMT performance cores (two threads each) and `e` single-thread
+    /// efficiency cores, as Linux and Windows both describe it.
+    fn hybrid(p: u64, e: u64) -> Vec<(u64, u64)> {
+        let mut v = Vec::new();
+        for core in 0..p {
+            v.push((core, 1));
+            v.push((core, 1));
+        }
+        for core in p..p + e {
+            v.push((core, 0));
+        }
+        v
+    }
+
+    /// The count itself, on each hybrid part the review named: E-cores have no SMT, so halving a logical count over
+    /// or under-counts; distinct cores outside the slowest class are right on all of them.
+    #[test]
+    fn performance_cores_are_the_cores_outside_the_slowest_class() {
+        assert_eq!(performance_cores_of(&hybrid(8, 8)), Some(8)); // i9-12900K: 24 logical, 16 physical
+        assert_eq!(performance_cores_of(&hybrid(6, 4)), Some(6)); // 6P + 4E: 16 logical, 10 physical
+        assert_eq!(performance_cores_of(&hybrid(6, 8)), Some(6)); // 6P + 8E: 20 logical, 14 physical
+        assert_eq!(performance_cores_of(&hybrid(2, 8)), Some(2)); // a laptop part: 2P + 8E
+                                                                  // One kind of core: the platform does not say, so the caller counts physical cores.
+        assert_eq!(performance_cores_of(&hybrid(8, 0)), None);
+        assert_eq!(performance_cores_of(&[]), None);
+        // An Arm phone by cpufreq maximum: 4 little, 3 big, 1 prime; big and prime are the performance cores.
+        let phone: Vec<(u64, u64)> = (0..8)
+            .map(|c| {
+                (
+                    c,
+                    if c < 4 {
+                        1_800_000
+                    } else if c < 7 {
+                        2_800_000
+                    } else {
+                        3_200_000
+                    },
+                )
+            })
+            .collect();
+        assert_eq!(performance_cores_of(&phone), Some(4));
+    }
+
+    /// `SYSTEM_CPU_SET_INFORMATION` records as Windows lays them out, read back as `(core, class)`.
+    #[test]
+    fn windows_cpu_sets_parse() {
+        fn record(group: u16, lp: u8, core: u8, class: u8) -> Vec<u8> {
+            let mut r = vec![0u8; 32];
+            r[0..4].copy_from_slice(&32u32.to_le_bytes());
+            r[4..8].copy_from_slice(&0u32.to_le_bytes());
+            r[8..12].copy_from_slice(&(256 + lp as u32).to_le_bytes());
+            r[12..14].copy_from_slice(&group.to_le_bytes());
+            r[14] = lp;
+            r[15] = core;
+            r[18] = class;
+            r
+        }
+        // A 12900K's layout: P-core threads 0-15 on cores 0, 2, 4, ... (two per core, CoreIndex the first thread's),
+        // E-cores 16-23 one thread each.
+        let mut bytes = Vec::new();
+        for lp in 0..16u8 {
+            bytes.extend(record(0, lp, lp & !1, 1));
+        }
+        for lp in 16..24u8 {
+            bytes.extend(record(0, lp, lp, 0));
+        }
+        let sets = parse_cpu_sets(&bytes).unwrap();
+        assert_eq!(sets.len(), 24);
+        assert_eq!(performance_cores_of(&sets), Some(8));
+        // A record whose size runs past the buffer is refused, not read.
+        assert_eq!(parse_cpu_sets(&bytes[..40]), None);
     }
 
     /// This machine's facts read without failing, and give a positive count.

@@ -22,7 +22,8 @@
 //! prompt as the reference runtime places it. A Qwen3-TTS custom_voice checkpoint of 1.7B or a voice_design
 //! checkpoint takes one; any other checkpoint, and any other engine, refuses it before rendering. An empty
 //! instruction is no instruction: the output is the same as without the flag.
-//! `--threads` (default 4) is the CPU threads asked for. Before each graph the count is capped at the CPUs this process
+//! `--threads` is the CPU threads asked for; unset, the device profile's (`--profile`, `auto` by default: 4 on
+//! Android and CUDA, a desktop CPU's performance cores up to 8). Before each graph the count is capped at the CPUs this process
 //! may use now, re-read at most every 100 ms, and the first time the cap lowers it ggtts says so once on stderr.
 //! On Windows the cap sees only the processor count, not affinity or job objects.
 //! `--steer FILE` adds vectors to the Qwen3-TTS talker's hidden state at the output of chosen layers

@@ -276,9 +276,9 @@ void main() {
     expect(load['offline'], false);
     expect(load['speaker'], 'voice');
   });
-  test('Android defaults to four threads and preserves explicit values', () {
+  test('threads are left to the device profile and explicit values are kept', () {
     final defaultDoc = composeLoadDocument({}, '/cache', isAndroid: true);
-    expect((defaultDoc['load'] as Map)['threads'], 4);
+    expect((defaultDoc['load'] as Map).containsKey('threads'), isFalse);
     final saved = <String, Object?>{
       'load': <String, Object?>{'threads': 7},
     };

@@ -50,11 +50,38 @@ impl Variant {
 }
 
 /// The published values of `render.scheduler`: what the options table and its schema list.
-pub const SCHEDULERS: &[Variant] = &[Variant {
-    name: "sequential",
-    identity: Identity::Exact,
-    engines: None,
-}];
+///
+/// `overlapped` (#595) decodes chunk k on a worker thread while chunk k+1's first draw generates, with the judge,
+/// observers, hooks and keep on the calling thread: the same tokens and samples as `sequential`. It runs on an engine
+/// whose generator and decoder are separate halves, so only qwen3-tts.
+///
+/// `auto` (#800), the default, runs `overlapped` where it runs and `sequential` elsewhere, so on every engine: the
+/// same tokens and samples either way.
+///
+/// `batched` (#814) draws the first chunk alone and the rest in batches through the engine's batched pass (#353), each
+/// decoded on a worker thread: the same distribution as `sequential`, not the same tokens, so `auto` never picks it.
+pub const SCHEDULERS: &[Variant] = &[
+    Variant {
+        name: "auto",
+        identity: Identity::Exact,
+        engines: None,
+    },
+    Variant {
+        name: "sequential",
+        identity: Identity::Exact,
+        engines: None,
+    },
+    Variant {
+        name: "overlapped",
+        identity: Identity::Exact,
+        engines: Some(&["qwen3-tts"]),
+    },
+    Variant {
+        name: "batched",
+        identity: Identity::Distribution,
+        engines: Some(&["qwen3-tts"]),
+    },
+];
 
 /// The published values of `load.subtalker_speculate` (#628): how many codes a speculative code-predictor pass covers,
 /// `1` being off (the default predictor, bit for bit) and the rest drawn from the same distribution with other codes.
@@ -125,15 +152,51 @@ pub fn stream_units_for(family: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// The published values of `load.cpu_threadpool` (#593): what the CPU threads of a graph compute are. `per_compute`
+/// (the default) is ggml's own behaviour, a disposable pool started and joined for every compute, sixteen a frame.
+/// `persistent` keeps one pool per CPU backend for the engine's lifetime and runs every compute on it. The thread
+/// count and its pool change speed only, never the codes or samples, so both are exact. Qwen3-TTS only: Kitten keeps
+/// ggml's default.
+pub const CPU_THREADPOOLS: &[Variant] = &[
+    Variant {
+        name: "per_compute",
+        identity: Identity::Exact,
+        engines: None,
+    },
+    Variant {
+        name: "persistent",
+        identity: Identity::Exact,
+        engines: Some(&["qwen3-tts"]),
+    },
+];
+
+/// `load.cpu_threadpool`'s values by name, as its table row lists them.
+pub const CPU_THREADPOOL_NAMES: &[&str] = &["per_compute", "persistent"];
+
+/// The threadpool every load runs when none is named.
+pub const DEFAULT_CPU_THREADPOOL: &str = "per_compute";
+
 /// `load.subtalker_speculate`'s values by name, as its table row lists them.
 pub const SPECULATE_NAMES: &[&str] = &["1", "2", "4", "8"];
 
 /// `render.scheduler`'s published values by name, as its table row's [`Kind::Choice`](crate::options::Kind::Choice)
 /// lists them. A test holds the two lists together.
-pub const SCHEDULER_NAMES: &[&str] = &["sequential"];
+pub const SCHEDULER_NAMES: &[&str] = &["auto", "sequential", "overlapped", "batched"];
 
 /// The scheduler every render runs when none is named.
-pub const DEFAULT_SCHEDULER: &str = "sequential";
+pub const DEFAULT_SCHEDULER: &str = "auto";
+
+/// The scheduler `auto` runs (#800): `overlapped` on an engine family that runs it, unless layer statistics are
+/// collected or every chunk streams by frame, where it would refuse; `sequential` otherwise. Records name this, the
+/// scheduler that ran, rather than `auto`.
+pub fn auto_scheduler(family: &str, layer_stats: bool, all_frame_streams: bool) -> &'static str {
+    let overlaps = scheduler("overlapped").is_some_and(|v| v.runs_on(family)) && !layer_stats && !all_frame_streams;
+    if overlaps {
+        "overlapped"
+    } else {
+        "sequential"
+    }
+}
 
 /// The test-only planted values of `render.scheduler`, compiled only under the `plant` feature: never in the table or
 /// the schema.
@@ -150,7 +213,15 @@ pub mod planted {
         engines: Some(&["qwen3-tts"]),
     };
 
-    pub const SCHEDULERS: &[Variant] = &[SHIFTED_DRAWS];
+    /// `overlapped` with chunk k judged and kept on chunk k+1's first draw's samples, where there is a chunk k+1: the
+    /// fault an overlap that mixes up its in-flight chunks would make. The exactness check must see it.
+    pub const OVERLAP_NEXT_PCM: Variant = Variant {
+        name: "plant-overlap-next-pcm",
+        identity: Identity::Exact,
+        engines: Some(&["qwen3-tts"]),
+    };
+
+    pub const SCHEDULERS: &[Variant] = &[SHIFTED_DRAWS, OVERLAP_NEXT_PCM];
 }
 
 /// Every value of `render.scheduler` this build can select: the published ones, then any planted.
@@ -192,6 +263,14 @@ mod tests {
         let names: Vec<&str> = SCHEDULERS.iter().map(|v| v.name).collect();
         assert_eq!(names, SCHEDULER_NAMES);
         assert_eq!(scheduler(DEFAULT_SCHEDULER).map(|v| v.identity), Some(Identity::Exact));
+    }
+
+    #[test]
+    fn the_threadpool_names_are_its_variants_and_all_exact() {
+        let names: Vec<&str> = CPU_THREADPOOLS.iter().map(|v| v.name).collect();
+        assert_eq!(names, CPU_THREADPOOL_NAMES);
+        assert!(CPU_THREADPOOLS.iter().all(|v| v.identity == Identity::Exact));
+        assert!(CPU_THREADPOOL_NAMES.contains(&DEFAULT_CPU_THREADPOOL));
     }
 
     #[test]

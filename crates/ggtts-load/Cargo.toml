@@ -14,6 +14,9 @@ ggtts-models.workspace = true
 ggtts-fake.workspace = true
 ggtts-qwen3-tts.workspace = true
 ggtts-kitten = { path = "../ggtts-kitten" }
+serde_json.workspace = true
+# The physical core count, for `load.profile`'s desktop thread rule (#830).
+num_cpus = "1.16"
 
 [features]
 default = []

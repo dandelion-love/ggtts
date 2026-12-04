@@ -33,6 +33,22 @@ def code_of(excinfo):
 # -- loading and rendering ---------------------------------------------------------------------------------------
 
 
+def test_configure_saves_the_profile_offline(tmp_path):
+    report = ggtts.configure({"load": {"engine": "fake", "profile": "android-cpu", "offline": True,
+                                       "cache_dir": str(tmp_path)}})
+    assert report["format"] == "ggtts-profile/1"
+    assert (report["profile"], report["picked_by"]) == ("android-cpu", "named")
+    assert all(not f["fetched"] for f in report["files"])
+    assert os.path.exists(report["saved"])
+
+
+def test_configure_refuses_an_option_it_does_not_take(tmp_path):
+    with pytest.raises(ggtts.OptionError) as e:
+        ggtts.configure({"load": {"engine": "fake", "threads": 2, "cache_dir": str(tmp_path)}})
+    assert e.value.key == "load.threads"
+    assert not (tmp_path / "profile.json").exists()
+
+
 def test_a_fake_load_and_render():
     with fake() as tts:
         assert (tts.engine, tts.device, tts.speaker, tts.instruction) == ("fake", "cpu", None, None)
@@ -209,7 +225,7 @@ def test_a_released_model_is_named_by_model_and_an_unknown_name_lists_the_known(
         ggtts.load(model="hk-cantonese-1.7b", offline=True)
     assert code_of(e) == ggtts.ERR_ENGINE
     if "qwen3-tts" in ggtts.ENGINES:
-        assert "qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf" in e.value.message
+        assert "qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf" in e.value.message
         assert "offline mode does not download" in e.value.message
     else:
         assert "built without the ggml feature" in e.value.message

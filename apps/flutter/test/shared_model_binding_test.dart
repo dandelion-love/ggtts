@@ -76,6 +76,110 @@ void main() {
     },
   );
 
+  test('binds the release LiteRT export as load.codec_litert', () async {
+    final litert = PublishedModel(
+      id: 'release',
+      title: 'Release',
+      description: '',
+      engine: 'qwen3-tts',
+      sizeBytes: 30,
+      voices: 1,
+      isDefault: false,
+      defaultSpeaker: 'voice_a',
+      files: [
+        file('talker', 'a'),
+        file('codec', 'b'),
+        PublishedModelFile(
+          role: 'codec_litert',
+          filename: 'codec.tflite',
+          url: Uri.https('example.test', '/codec_litert'),
+          sizeBytes: 10,
+          sha256: 'c' * 64,
+          licence: 'test',
+          optional: true,
+          codecRuntimes: const ['auto', 'litert-gpu-fp16', 'litert-gpu'],
+        ),
+      ],
+    );
+    _Lease held() => _Lease(
+      {
+        'model': '/proc/self/fd/21',
+        'codec': '/proc/self/fd/22',
+        'codec_litert': '/proc/self/fd/23',
+      },
+      {
+        'model': SharedModelPin(10, 'a' * 64),
+        'codec': SharedModelPin(10, 'b' * 64),
+        'codec_litert': SharedModelPin(10, 'c' * 64),
+      },
+    );
+    final bound = await bindSharedModelLease(
+      model: litert,
+      lease: held(),
+      document: {
+        'load': {'model': 'release'},
+      },
+      adopt: (_) {},
+    );
+    expect((bound['load'] as Map)['codec_litert'], '/proc/self/fd/23');
+    final read = <String, Object?>{'load': <String, Object?>{}};
+    applySharedModelForRead(read, bound);
+    expect((read['load'] as Map)['codec_litert'], '/proc/self/fd/23');
+    final chosen = await bindSharedModelLease(
+      model: litert,
+      lease: held(),
+      document: {
+        'load': {'model': 'release', 'codec_litert': '/chosen.tflite'},
+      },
+      adopt: (_) {},
+    );
+    expect((chosen['load'] as Map)['codec_litert'], '/chosen.tflite');
+    // Installed without the optional export: it still binds, on ggml.
+    final without = await bindSharedModelLease(
+      model: litert,
+      lease: lease(),
+      document: {
+        'load': {'model': 'release'},
+      },
+      adopt: (_) {},
+    );
+    expect((without['load'] as Map).containsKey('codec_litert'), isFalse);
+    expect((without['load'] as Map)['codec'], '/proc/self/fd/22');
+    // A load naming a runtime the export is not for never gets it: the
+    // engine refuses codec_litert beside codec_runtime ggml.
+    for (final runtime in ['ggml', 'litert-cpu']) {
+      final named = await bindSharedModelLease(
+        model: litert,
+        lease: held(),
+        document: {
+          'load': {'model': 'release', 'codec_runtime': runtime},
+        },
+        adopt: (_) {},
+      );
+      expect(
+        (named['load'] as Map).containsKey('codec_litert'),
+        isFalse,
+        reason: runtime,
+      );
+      expect((named['load'] as Map)['codec_runtime'], runtime);
+    }
+    for (final runtime in ['auto', 'litert-gpu-fp16', 'litert-gpu']) {
+      final named = await bindSharedModelLease(
+        model: litert,
+        lease: held(),
+        document: {
+          'load': {'model': 'release', 'codec_runtime': runtime},
+        },
+        adopt: (_) {},
+      );
+      expect(
+        (named['load'] as Map)['codec_litert'],
+        '/proc/self/fd/23',
+        reason: runtime,
+      );
+    }
+  });
+
   test('mismatched pins, stale selection, and missing default voice release the lease', () async {
     for (final problem in ['pin', 'selection', 'speaker']) {
       final held = lease();
@@ -162,4 +266,39 @@ void main() {
       expect((bound['load'] as Map)['model'], '/proc/self/fd/7');
     },
   );
+
+  test('a read takes the prepared offline value unless it steers', () {
+    Map<String, Object?> read(bool offline) => {
+      'load': <String, Object?>{'offline': offline},
+    };
+    for (final (prepared, own, want) in [
+      (false, true, false),
+      (true, true, true),
+      (true, false, true),
+      (null, true, true),
+    ]) {
+      final doc = read(own);
+      matchPreparedOffline(doc, {'render': <String, Object?>{}}, prepared);
+      expect(
+        (doc['load'] as Map)['offline'],
+        want,
+        reason: 'prepared $prepared, read $own',
+      );
+    }
+    // A steering read keeps its own value, so a typed URL never downloads
+    // under an online prepare's permission.
+    for (final prepared in [true, false]) {
+      for (final own in [true, false]) {
+        final doc = read(own);
+        matchPreparedOffline(doc, {
+          'render': {'steer': 'https://example.com/s.gguf'},
+        }, prepared);
+        expect(
+          (doc['load'] as Map)['offline'],
+          own,
+          reason: 'prepared $prepared, read $own, steering',
+        );
+      }
+    }
+  });
 }

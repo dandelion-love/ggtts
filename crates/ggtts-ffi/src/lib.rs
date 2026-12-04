@@ -72,7 +72,8 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 10 adds an engine-owned catalog of verified model releases.
 /// Version 11 adds independent steering URL prefetch.
 /// Version 12 combines the evidence, boundary-stream, catalog, steering and adaptive-clock APIs.
-pub const GGTTS_ABI_VERSION: u32 = 12;
+/// Version 13 adds [`ggtts_configure`]: a person sets the install up for the device once (#830).
+pub const GGTTS_ABI_VERSION: u32 = 13;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -1293,41 +1294,60 @@ pub fn options_schema_text() -> String {
 }
 
 /// Verified releases understood by this library. Static UTF-8 JSON, never freed.
-/// This lists installable releases, not arbitrary repositories or local files.
+/// This lists installable releases, not arbitrary repositories or local files. A release's `files` are the ones
+/// installing it fetches on this build ([`ggtts_models::install_files`]): on Android with LiteRT, a Qwen3-TTS release
+/// also lists the codec's LiteRT export (role `codec_litert`, #818), which a load takes as `load.codec_litert`. It is
+/// marked `"optional": true` and left out of `size_bytes`: an install without it loads, decoding on ggml.
 #[no_mangle]
 pub extern "C" fn ggtts_model_catalog() -> *const c_char {
     static CATALOG: OnceLock<CString> = OnceLock::new();
     CATALOG
-        .get_or_init(|| {
-            let releases: Vec<_> = ggtts_models::RELEASES
-                .iter()
-                .map(|r| {
-                    serde_json::json!({
-                        "id": r.name,
-                        "title": r.title,
-                        "description": r.description,
-                        "engine": r.engine,
-                        "size_bytes": r.size(),
-                        "voices": r.speakers.len(),
-                        "default_speaker": r.default_speaker,
-                        "default": ggtts_models::is_default(r),
-                        "requires_voice": r.requires_voice,
-                        "licences": r.licences(),
-                        "files": r.files.iter().map(|f| serde_json::json!({
-                            "role": f.role,
-                            "filename": f.file_name,
-                            "url": f.url,
-                            "size_bytes": f.size,
-                            "sha256": f.sha256,
-                            "licence": f.licence,
-                        })).collect::<Vec<_>>(),
-                    })
-                })
-                .collect();
-            CString::new(serde_json::json!({"format": "ggtts-model-catalog/1", "models": releases}).to_string())
-                .expect("JSON contains no NUL")
-        })
+        .get_or_init(|| CString::new(model_catalog_text(ggtts_load::ANDROID_LITERT)).expect("JSON contains no NUL"))
         .as_ptr()
+}
+
+/// The text [`ggtts_model_catalog`] returns, for a build that is (`android_litert`) or is not for Android with LiteRT.
+pub fn model_catalog_text(android_litert: bool) -> String {
+    let releases: Vec<_> = ggtts_models::RELEASES
+        .iter()
+        .map(|r| {
+            let files = ggtts_models::install_files(r, android_litert);
+            serde_json::json!({
+                "id": r.name,
+                "title": r.title,
+                "description": r.description,
+                "engine": r.engine,
+                "size_bytes": files
+                    .iter()
+                    .filter(|f| !ggtts_models::is_optional_install(f))
+                    .map(|f| f.size)
+                    .sum::<u64>(),
+                "voices": r.speakers.len(),
+                "default_speaker": r.default_speaker,
+                "default": ggtts_models::is_default(r),
+                "requires_voice": r.requires_voice,
+                "licences": r.licences(),
+                "files": files.iter().map(|f| {
+                    let mut file = serde_json::json!({
+                        "role": f.role,
+                        "filename": f.file_name,
+                        "url": f.url,
+                        "size_bytes": f.size,
+                        "sha256": f.sha256,
+                        "licence": f.licence,
+                        "optional": ggtts_models::is_optional_install(f),
+                    });
+                    // The decoder runtimes that use the export (with load.codec_runtime unset): a front end leases,
+                    // binds and offers it only under one of them, by the engine's rule.
+                    if ggtts_models::is_optional_install(f) {
+                        file["codec_runtimes"] = serde_json::json!(ggtts_models::CODEC_LITERT_RUNTIMES);
+                    }
+                    file
+                }).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::json!({"format": "ggtts-model-catalog/1", "models": releases}).to_string()
 }
 
 /// The capability statement of the engine `handle` names (C-ABI version 5): what it supports, and the speakers its
@@ -1524,7 +1544,39 @@ pub unsafe extern "C" fn ggtts_prefetch_steer(
     })
 }
 
-/// Free a string returned by [`ggtts_capabilities`], [`ggtts_book_inspect`] or [`ggtts_prefetch_steer`]. NULL is no string.
+/// [`ggtts_configure`] and the Kotlin binding's `Native.configure`: [`binding::configure_document`], the entry every
+/// binding shares.
+pub fn configure_document(json: &str, fetch: &dyn ggtts_models::Fetch) -> Result<String, Fail> {
+    binding::configure_document(json, fetch)
+}
+
+/// Set this install up for this device, once, at a person's request (C-ABI version 13, #830): pick the device
+/// profile (`load.profile`, `auto` when unset, from the platform), download the files it renders with that the cache
+/// lacks (never with `load.offline`), and save the choice in the cache root (`load.cache_dir`, else the per-user
+/// cache), so every later load with `load.profile` unset uses it. `options_json` is an options document giving only
+/// `load.engine`, `load.profile`, `load.device`, `load.offline` and `load.cache_dir`; another option is
+/// [`GGTTS_ERR_ARG`]. `*report` gets the saved record as JSON (format `ggtts-profile/1`, with `saved`, its path), to
+/// free with [`ggtts_string_free`], and NULL on any error.
+///
+/// # Safety
+/// `options_json` is NULL or NUL-terminated; `report` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_configure(options_json: *const c_char, report: *mut *mut c_char) -> i32 {
+    guard(|| {
+        if report.is_null() {
+            return Err((GGTTS_ERR_ARG, "report is NULL".into()));
+        }
+        unsafe { *report = std::ptr::null_mut() };
+        let json = unsafe { arg(options_json, "options_json") }?;
+        let text = configure_document(json, &ggtts_models::Http::default())?;
+        let out = CString::new(text).map_err(|_| (GGTTS_ERR_ENGINE, "report contains NUL".into()))?;
+        unsafe { *report = out.into_raw() };
+        Ok(())
+    })
+}
+
+/// Free a string returned by [`ggtts_capabilities`], [`ggtts_book_inspect`], [`ggtts_prefetch_steer`] or
+/// [`ggtts_configure`]. NULL is no string.
 ///
 /// # Safety
 /// `s` is NULL or exactly one returned string, freed once.

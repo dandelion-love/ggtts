@@ -8,7 +8,9 @@
 //! version, with a changed set of pipeline cases.
 
 use crate::audio::{judge_f32, trim_edges_f32, Judgement, Verdict};
-use crate::engine::{ChunkRequest, Codes, Engine, EngineError, Halves, Pcm, Stop};
+use crate::engine::{
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, Generated, Halves, Pcm, Stop,
+};
 use crate::hooks::Hooks;
 use crate::numeric::{log10, mean_f32, pow};
 use crate::profile::Profile;
@@ -164,6 +166,9 @@ pub struct Read {
     pub timings: Option<StageTimings>,
     /// What the stream's level step did, when the read was streamed ([`Output::Stream`]).
     pub stream: Option<StreamReport>,
+    /// The chunks each batched pass drew together, in the order drawn; empty unless `render.scheduler` `batched`
+    /// ran (#814). A chunk drawn alone (the first, a lone last one, a redraw) is in no batch.
+    pub batches: Vec<Vec<usize>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -465,7 +470,7 @@ pub type Keep<'k, 'o> = dyn FnMut(&mut Observers<'o>, usize, KeptChunk) -> Resul
 /// keep the render pipeline's scheduler contracts (`docs/render-pipeline.md`): hand the chunks to `keep` in plan order,
 /// stop at the first error `keep` or the work returns (a failing sink stops the render before the next chunk is
 /// generated), take every draw's seed from the plan's seed source, never from the order it runs in, and leave the
-/// sampler's draw order inside a chunk alone. [`Sequential`] is the only one, and the default.
+/// sampler's draw order inside a chunk alone. [`Sequential`] is the default; [`Overlapped`] decodes on another thread.
 pub trait Scheduler {
     /// The scheduler's name, for provenance and tests.
     fn name(&self) -> &'static str;
@@ -484,6 +489,39 @@ impl Scheduler for Sequential {
 
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
         in_order(work, keep)
+    }
+}
+
+/// The default scheduler (#800): [`Overlapped`] where it runs, [`Sequential`] where it does not. Both give the same
+/// tokens and samples, so the choice changes only wall time. It overlaps when the engine splits into halves with a
+/// decoder that may run on another thread, no layer statistics are collected, and the render does not stream every
+/// chunk by frame; otherwise it runs sequentially, where a named `overlapped` would refuse.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Auto;
+
+impl Auto {
+    /// Whether `work` runs overlapped under this scheduler.
+    pub fn overlaps(work: &mut Work<'_, '_>) -> bool {
+        work.obs.layer_stats.is_none()
+            && !work.opts.all_frame_streams()
+            && match &mut work.halves {
+                Halves::Split(split) => split.decoder.sendable().is_some(),
+                Halves::Joined(_) => false,
+            }
+    }
+}
+
+impl Scheduler for Auto {
+    fn name(&self) -> &'static str {
+        "auto"
+    }
+
+    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+        if Self::overlaps(work) {
+            overlapped(work, keep, false)
+        } else {
+            in_order(work, keep)
+        }
     }
 }
 
@@ -512,10 +550,647 @@ impl Scheduler for ShiftedDraws {
     }
 }
 
+/// `overlapped` (#595): chunk k's draw is decoded on a worker thread while the calling thread generates chunk k+1's
+/// first draw. Everything else stays on the calling thread, in the order [`Sequential`] runs it: each chunk's draws
+/// are judged in order, a rejected draw is redrawn before the chunk is kept, the observers, hooks and trace see every
+/// draw, and `keep` gets the chunks in plan order. Every draw's seed comes from the plan, so the tokens and samples are
+/// [`Sequential`]'s; only which thread decodes, and when, changes.
+///
+/// Its contracts (`docs/render-pipeline.md`): chunk k's piece is handed out before chunk k+2 generates, and a failing
+/// sink stops the render there; chunk k+1's first draw, already generated, is discarded unheard. A first chunk that
+/// streams by frame is drawn as [`Sequential`] draws it, and the overlap starts at chunk 1. It needs an engine whose
+/// generator and decoder are separate halves with a decoder that may run on another thread
+/// ([`ChunkDecoder::sendable`]), and refuses layer statistics, which close each draw in the order it is generated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Overlapped {
+    /// The planted fault ([`crate::variants::planted::OVERLAP_NEXT_PCM`]): judge and keep chunk k on chunk k+1's first
+    /// draw's samples.
+    next_pcm: bool,
+}
+
+impl Scheduler for Overlapped {
+    fn name(&self) -> &'static str {
+        #[cfg(feature = "plant")]
+        if self.next_pcm {
+            return crate::variants::planted::OVERLAP_NEXT_PCM.name;
+        }
+        "overlapped"
+    }
+
+    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+        overlapped(work, keep, self.next_pcm)
+    }
+}
+
+fn overlap_refusal(why: &str) -> RenderError {
+    RenderError::Refused(crate::options::Refusal::new(
+        "render.scheduler",
+        format!("overlapped {why}; render with sequential"),
+    ))
+}
+
+/// [`Overlapped`]'s loop.
+fn overlapped<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>, next_pcm: bool) -> Result<(), RenderError> {
+    if work.obs.layer_stats.is_some() {
+        return Err(overlap_refusal(
+            "cannot collect layer statistics, which close each draw in the order it is generated",
+        ));
+    }
+    if !work.is_split() {
+        return Err(overlap_refusal(
+            "needs an engine whose generator and decoder run apart, and this one does not split",
+        ));
+    }
+    // Checked before any draw, a frame-streamed first chunk included, so a refusal keeps nothing.
+    if let Halves::Split(split) = &mut work.halves {
+        if split.decoder.sendable().is_none() {
+            return Err(overlap_refusal(
+                "needs a decoder that may run on another thread, and this engine's may not",
+            ));
+        }
+    }
+    let n = work.len();
+    let mut first = 0;
+    if work.opts.frame_streams() {
+        // Heard as it is generated, the first chunk has nothing to overlap with: draw it as sequential does.
+        let kept = work.render_chunk(0)?;
+        keep(work.observers(), 0, kept)?;
+        first = 1;
+    }
+    if first >= n {
+        return Ok(());
+    }
+    let Work {
+        halves,
+        profile,
+        chunks,
+        seeds,
+        judge,
+        opts,
+        obs,
+        stop_on_abort,
+        ..
+    } = work;
+    let (profile, seeds, opts, stop_on_abort) = (&*profile, *seeds, *opts, *stop_on_abort);
+    let Halves::Split(split) = halves else {
+        unreachable!("checked above")
+    };
+    let generator = &mut *split.generator;
+    let Some(decoder) = split.decoder.sendable() else {
+        return Err(overlap_refusal(
+            "needs a decoder that may run on another thread, and this engine's may not",
+        ));
+    };
+    let redraws = opts.redraw;
+    std::thread::scope(|scope| -> Result<(), RenderError> {
+        // One draw's codes in flight at a time; each comes back with its samples and the decode's wall time.
+        let (jobs, inbox) = std::sync::mpsc::channel::<Codes>();
+        let (done, results) = std::sync::mpsc::channel::<(Codes, Result<Pcm, EngineError>, std::time::Duration)>();
+        scope.spawn(move || {
+            for codes in inbox {
+                let start = std::time::Instant::now();
+                let pcm = decoder.decode(&codes);
+                if done.send((codes, pcm, start.elapsed())).is_err() {
+                    break;
+                }
+            }
+        });
+        let lost = || RenderError::Engine(EngineError("the overlapped decoder thread stopped".into()));
+        // Send a draw's codes to the worker, and take them back with its samples.
+        let send = |draw: &mut GeneratedDraw| -> Result<(), RenderError> {
+            let codes = std::mem::replace(
+                &mut draw.generated.codes,
+                Codes {
+                    codebooks: 0,
+                    frames: Vec::new(),
+                },
+            );
+            jobs.send(codes).map_err(|_| lost())
+        };
+        let receive = |draw: &mut GeneratedDraw| -> Result<(Pcm, std::time::Duration), RenderError> {
+            let (codes, pcm, elapsed) = results.recv().map_err(|_| lost())?;
+            draw.generated.codes = codes;
+            Ok((pcm?, elapsed))
+        };
+        let mut gen = |i: usize, k: u32, acc: &mut ChunkDraws, obs: &mut Observers<'o>| {
+            generate_draw(
+                &mut *generator,
+                None,
+                &chunks[i].text,
+                i,
+                k,
+                seeds,
+                opts,
+                obs,
+                stop_on_abort,
+                acc,
+            )
+            .map(|(draw, _)| draw)
+        };
+        let mut acc = ChunkDraws::new(opts);
+        let mut pending = Some(gen(first, 0, &mut acc, obs)?);
+        let mut ahead: Option<(GeneratedDraw, ChunkDraws)> = None;
+        for i in first..n {
+            let text = &chunks[i].text;
+            loop {
+                let mut draw = pending.take().expect("a generated draw for every chunk");
+                send(&mut draw)?;
+                // While the worker decodes chunk i, generate chunk i+1's first draw, once.
+                if ahead.is_none() && i + 1 < n {
+                    let mut next_acc = ChunkDraws::new(opts);
+                    let next = gen(i + 1, 0, &mut next_acc, obs)?;
+                    ahead = Some((next, next_acc));
+                }
+                let (mut pcm, elapsed) = receive(&mut draw)?;
+                draw.decoded(elapsed, obs, &mut acc)?;
+                if next_pcm {
+                    if let Some((next, _)) = ahead.as_mut() {
+                        send(next)?;
+                        pcm = receive(next)?.0;
+                    }
+                }
+                let k = draw.draw;
+                if judge_draw(draw, pcm, &mut acc, profile, text, &mut **judge, redraws, obs)? {
+                    break;
+                }
+                pending = Some(gen(i, k + 1, &mut acc, obs)?);
+            }
+            let kept = finish_chunk(
+                std::mem::replace(&mut acc, ChunkDraws::new(opts)),
+                i,
+                profile,
+                opts,
+                obs,
+                false,
+            )?;
+            keep(obs, i, kept)?;
+            if let Some((next, next_acc)) = ahead.take() {
+                pending = Some(next);
+                acc = next_acc;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// `render.scheduler` `batched` (#814): the plan's first chunk drawn alone, so first audio waits for one chunk, then
+/// the rest in batches of up to the engine's [`ChunkGenerator::batch_rows`] through
+/// [`ChunkGenerator::generate_batch`] (#353), with every chunk decoded on a worker thread as soon as it is drawn.
+///
+/// Chunks are judged and kept in chunk order, on the calling thread, as their decodes come back: during the next
+/// batch's generation (between its steps) as well as after it, so a kept chunk is heard while the next batch draws.
+/// A chunk the judge rejects is redrawn alone, with its next draw's seed, as [`Sequential`] redraws it; the chunks
+/// after it wait for it. A lone chunk at the end of the plan is drawn alone, never padded into a batch.
+///
+/// A batched draw has the distribution of a one-row draw at the same seed, not its exact tokens: a row of a batched
+/// matrix product is summed in another order. So `batched` is never what `auto` picks.
+///
+/// It refuses, before anything is drawn: an engine that does not batch or does not split, a decoder that may not run
+/// on another thread, a trace, hooks, steering or layer statistics (a batch emits no per-chunk events yet, #813), and
+/// every chunk streamed by frame. A first chunk streamed by frame is drawn as [`Sequential`] draws it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Batched;
+
+impl Scheduler for Batched {
+    fn name(&self) -> &'static str {
+        "batched"
+    }
+
+    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+        batched(work, keep)
+    }
+}
+
+fn batch_refusal(why: &str) -> RenderError {
+    RenderError::Refused(crate::options::Refusal::new(
+        "render.scheduler",
+        format!("batched {why}; render with overlapped or sequential"),
+    ))
+}
+
+/// Why `work` cannot run [`Batched`], or `None` when it can.
+fn batch_refused(work: &mut Work<'_, '_>) -> Option<RenderError> {
+    if work.obs.layer_stats.is_some() {
+        return Some(batch_refusal("cannot collect layer statistics"));
+    }
+    if work.obs.events.level() > 0 {
+        return Some(batch_refusal(
+            "cannot trace yet: a batch emits no per-chunk events (#813)",
+        ));
+    }
+    if !work.obs.hooks.is_empty() {
+        return Some(batch_refusal("cannot run hooks on a batched pass"));
+    }
+    if work.opts.steer.is_some() {
+        return Some(batch_refusal("cannot steer a batched pass"));
+    }
+    if work.opts.all_frame_streams() {
+        return Some(batch_refusal("cannot stream every chunk by frame"));
+    }
+    let Halves::Split(split) = &mut work.halves else {
+        return Some(batch_refusal(
+            "needs an engine whose generator and decoder run apart, and this one does not split",
+        ));
+    };
+    if split.generator.batch_rows() < 2 {
+        return Some(batch_refusal(&format!(
+            "needs an engine that draws several chunks in one pass, and the {} engine draws one",
+            split.generator.family()
+        )));
+    }
+    if split.decoder.sendable().is_none() {
+        return Some(batch_refusal(
+            "needs a decoder that may run on another thread, and this engine's may not",
+        ));
+    }
+    None
+}
+
+/// What [`settle`] stopped at.
+enum Settled {
+    /// Every waiting chunk is kept.
+    Empty,
+    /// The front chunk's decode is not back yet.
+    Pending,
+    /// The front chunk was rejected and has draws left: redraw it with draw `.1`, then keep settling.
+    Redraw(usize, u32, Box<ChunkDraws>),
+}
+
+/// A chunk drawn and sent to the decoder, waiting to be judged and kept.
+struct Waiting {
+    index: usize,
+    draw: GeneratedDraw,
+    acc: ChunkDraws,
+}
+
+/// One draw's decode as the worker hands it back: its codes, its samples and the decode's wall time.
+type DecodeResult = (Codes, Result<Pcm, EngineError>, std::time::Duration);
+
+/// A decode tagged with the (chunk, draw) it belongs to.
+type TaggedDecode = ((u32, u32), Codes, Result<Pcm, EngineError>, std::time::Duration);
+
+/// Decodes back from the worker, by (chunk, draw), until the chunk they belong to is judged.
+type Decoded = std::collections::HashMap<(u32, u32), DecodeResult>;
+
+/// The decode of draw `draw` of `chunk`: from `got` if it is already back, else from `results`, waiting for it when
+/// `block`. `None` when not back and not blocking.
+fn decode_of(
+    chunk: u32,
+    draw: u32,
+    got: &mut Decoded,
+    results: &std::sync::mpsc::Receiver<TaggedDecode>,
+    block: bool,
+) -> Result<Option<DecodeResult>, RenderError> {
+    loop {
+        if let Some(r) = got.remove(&(chunk, draw)) {
+            return Ok(Some(r));
+        }
+        let next = if block {
+            results.recv().map_err(|_| batch_lost())?
+        } else {
+            match results.try_recv() {
+                Ok(r) => r,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(None),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return Err(batch_lost()),
+            }
+        };
+        let (key, codes, pcm, elapsed) = next;
+        got.insert(key, (codes, pcm, elapsed));
+    }
+}
+
+fn batch_lost() -> RenderError {
+    RenderError::Engine(EngineError("the batched decoder thread stopped".into()))
+}
+
+/// Judge and keep the waiting chunks in order while their decodes are back (waiting for each when `block`), until one
+/// is rejected with draws left or one is not back.
+#[allow(clippy::too_many_arguments)]
+fn settle<'o>(
+    waiting: &mut std::collections::VecDeque<Waiting>,
+    got: &mut Decoded,
+    results: &std::sync::mpsc::Receiver<TaggedDecode>,
+    block: bool,
+    chunks: &[PlannedChunk],
+    profile: &Profile,
+    opts: &RenderOptions,
+    judge: &mut dyn Judge,
+    obs: &mut Observers<'o>,
+    keep: &mut Keep<'_, 'o>,
+) -> Result<Settled, RenderError> {
+    loop {
+        let Some(front) = waiting.front() else {
+            return Ok(Settled::Empty);
+        };
+        let Some((codes, pcm, elapsed)) = decode_of(front.draw.chunk, front.draw.draw, got, results, block)? else {
+            return Ok(Settled::Pending);
+        };
+        let Waiting {
+            index,
+            mut draw,
+            mut acc,
+        } = waiting.pop_front().expect("the front was there");
+        draw.generated.codes = codes;
+        draw.decoded(elapsed, obs, &mut acc)?;
+        let k = draw.draw;
+        if judge_draw(
+            draw,
+            pcm?,
+            &mut acc,
+            profile,
+            &chunks[index].text,
+            judge,
+            opts.redraw,
+            obs,
+        )? {
+            let kept = finish_chunk(acc, index, profile, opts, obs, false)?;
+            keep(obs, index, kept)?;
+        } else {
+            return Ok(Settled::Redraw(index, k + 1, Box::new(acc)));
+        }
+    }
+}
+
+/// [`Batched`]'s loop.
+fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+    if let Some(refusal) = batch_refused(work) {
+        return Err(refusal);
+    }
+    let n = work.len();
+    let mut first = 0;
+    if work.opts.frame_streams() {
+        // Heard as it is generated, the first chunk has nothing to batch with: draw it as sequential does.
+        let kept = work.render_chunk(0)?;
+        keep(work.observers(), 0, kept)?;
+        first = 1;
+    }
+    if first >= n {
+        return Ok(());
+    }
+    let Work {
+        halves,
+        profile,
+        chunks,
+        seeds,
+        judge,
+        opts,
+        obs,
+        stop_on_abort,
+        batches,
+        ..
+    } = work;
+    let (profile, chunks, seeds, opts, stop_on_abort) = (&*profile, *chunks, *seeds, *opts, *stop_on_abort);
+    let Halves::Split(split) = halves else {
+        unreachable!("checked by batch_refused")
+    };
+    let generator = &mut *split.generator;
+    let rows = generator.batch_rows();
+    let Some(decoder) = split.decoder.sendable() else {
+        unreachable!("checked by batch_refused")
+    };
+    let judge = &mut **judge;
+    let cancel = obs.cancel;
+    std::thread::scope(|scope| -> Result<(), RenderError> {
+        // Every drawn chunk's codes go to the worker at once, tagged with (chunk, draw); each comes back with its
+        // samples and the decode's wall time, in the order sent.
+        let (jobs, inbox) = std::sync::mpsc::channel::<((u32, u32), Codes)>();
+        let (done, results) = std::sync::mpsc::channel::<TaggedDecode>();
+        scope.spawn(move || {
+            for (key, codes) in inbox {
+                let start = std::time::Instant::now();
+                let pcm = decoder.decode(&codes);
+                if done.send((key, codes, pcm, start.elapsed())).is_err() {
+                    break;
+                }
+            }
+        });
+        let send = |draw: &mut GeneratedDraw| -> Result<(), RenderError> {
+            let codes = std::mem::replace(
+                &mut draw.generated.codes,
+                Codes {
+                    codebooks: 0,
+                    frames: Vec::new(),
+                },
+            );
+            jobs.send(((draw.chunk, draw.draw), codes)).map_err(|_| batch_lost())
+        };
+        let mut waiting: std::collections::VecDeque<Waiting> = std::collections::VecDeque::new();
+        let mut got: Decoded = Decoded::new();
+        // A chunk drawn alone: its first draw, or a redraw `k` with the draws recorded so far.
+        let alone = |generator: &mut dyn ChunkGenerator,
+                     i: usize,
+                     k: u32,
+                     mut acc: ChunkDraws,
+                     obs: &mut Observers<'o>|
+         -> Result<Waiting, RenderError> {
+            let (mut draw, _) = generate_draw(
+                generator,
+                None,
+                &chunks[i].text,
+                i,
+                k,
+                seeds,
+                opts,
+                obs,
+                stop_on_abort,
+                &mut acc,
+            )?;
+            send(&mut draw)?;
+            Ok(Waiting { index: i, draw, acc })
+        };
+        let first_draw = alone(&mut *generator, first, 0, ChunkDraws::new(opts), obs)?;
+        waiting.push_back(first_draw);
+        let mut next = first + 1;
+        loop {
+            // Draw the next batch while the waiting chunks decode, settling them between its steps.
+            let mut stalled: Option<(usize, u32, ChunkDraws)> = None;
+            if next < n {
+                let take = rows.min(n - next);
+                if take == 1 {
+                    let w = alone(&mut *generator, next, 0, ChunkDraws::new(opts), obs)?;
+                    waiting.push_back(w);
+                } else {
+                    // Each row goes to the decoder as soon as it stops, while the batch's longer rows are drawn.
+                    let mut sent_early = vec![false; take];
+                    let drawn = {
+                        let mut on_row_end = |r: usize, generated: &Generated| {
+                            if r < take
+                                && !sent_early[r]
+                                && jobs.send((((next + r) as u32, 0), generated.codes.clone())).is_ok()
+                            {
+                                sent_early[r] = true;
+                            }
+                        };
+                        let mut failed: Option<RenderError> = None;
+                        let mut on_step = |_: usize, _: &[u16]| {
+                            if failed.is_some() || stalled.is_some() {
+                                return;
+                            }
+                            match settle(
+                                &mut waiting,
+                                &mut got,
+                                &results,
+                                false,
+                                chunks,
+                                profile,
+                                opts,
+                                &mut *judge,
+                                obs,
+                                &mut *keep,
+                            ) {
+                                Ok(Settled::Redraw(i, k, acc)) => stalled = Some((i, k, *acc)),
+                                Ok(_) => {}
+                                Err(e) => failed = Some(e),
+                            }
+                        };
+                        let drawn = batch_draws(
+                            &mut *generator,
+                            next..next + take,
+                            chunks,
+                            seeds,
+                            opts,
+                            cancel,
+                            &mut on_step,
+                            &mut on_row_end,
+                        );
+                        if let Some(e) = failed {
+                            return Err(e);
+                        }
+                        drawn?
+                    };
+                    if stop_on_abort && drawn.iter().any(|(d, _)| d.generated.stop == Stop::Abort) {
+                        return Err(EngineError("aborted draw cannot provide complete stream evidence".into()).into());
+                    }
+                    for (r, (mut draw, acc)) in drawn.into_iter().enumerate() {
+                        if sent_early[r] {
+                            draw.generated.codes = Codes {
+                                codebooks: 0,
+                                frames: Vec::new(),
+                            };
+                        } else {
+                            send(&mut draw)?;
+                        }
+                        waiting.push_back(Waiting {
+                            index: next + r,
+                            draw,
+                            acc,
+                        });
+                    }
+                    batches.push((next..next + take).collect());
+                }
+                next += take;
+            }
+            if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Err(RenderError::Stopped);
+            }
+            // A chunk rejected between steps is redrawn now, ahead of everything waiting behind it.
+            if let Some((i, k, acc)) = stalled.take() {
+                let w = alone(&mut *generator, i, k, acc, obs)?;
+                waiting.push_front(w);
+            }
+            // With the plan drawn, wait for every decode; otherwise keep what is back and draw the next batch.
+            let block = next >= n;
+            while let Settled::Redraw(i, k, acc) = settle(
+                &mut waiting,
+                &mut got,
+                &results,
+                block,
+                chunks,
+                profile,
+                opts,
+                &mut *judge,
+                obs,
+                &mut *keep,
+            )? {
+                let w = alone(&mut *generator, i, k, *acc, obs)?;
+                waiting.push_front(w);
+            }
+            if next >= n && waiting.is_empty() {
+                return Ok(());
+            }
+        }
+    })
+}
+
+/// The first draws of the chunks `range`, drawn in one batched pass ([`ChunkGenerator::generate_batch`]) with
+/// `on_step` called after each of its steps and `on_row_end` as each row stops. The pass's wall time is shared evenly
+/// between the chunks' `generate` stages and its component times go to the first chunk's, the others' zero, so the
+/// totals are the pass's.
+#[allow(clippy::too_many_arguments)]
+fn batch_draws(
+    generator: &mut dyn ChunkGenerator,
+    range: std::ops::Range<usize>,
+    chunks: &[PlannedChunk],
+    seeds: &dyn SeedSource,
+    opts: &RenderOptions,
+    cancel: Option<&crate::cancel::CancelSignal>,
+    on_step: &mut dyn FnMut(usize, &[u16]),
+    on_row_end: &mut dyn FnMut(usize, &Generated),
+) -> Result<Vec<(GeneratedDraw, ChunkDraws)>, RenderError> {
+    let reqs: Vec<ChunkRequest<'_>> = range
+        .clone()
+        .map(|i| ChunkRequest {
+            text: &chunks[i].text,
+            seed: seeds.seed(i, &chunks[i].text, draw_shift(opts)),
+            chunk: i as u32,
+            draw: 0,
+            instruction: opts.instruction.as_deref(),
+            steer: None,
+        })
+        .collect();
+    generator.take_component_times();
+    let start = std::time::Instant::now();
+    let generated = match generator.generate_batch(&reqs, cancel, on_step, on_row_end)? {
+        crate::cancel::CancelOutcome::Completed(g) => g,
+        crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
+        crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
+    };
+    let elapsed = start.elapsed();
+    if generated.len() != reqs.len() {
+        return Err(EngineError(format!(
+            "a batch of {} chunks returned {} results",
+            reqs.len(),
+            generated.len()
+        ))
+        .into());
+    }
+    let components = generator.take_component_times();
+    let share = elapsed.as_nanos() / reqs.len() as u128;
+    let mut out = Vec::with_capacity(reqs.len());
+    for (j, (req, generated)) in reqs.iter().zip(generated).enumerate() {
+        let mut acc = ChunkDraws::new(opts);
+        if let Some(t) = acc.timings.as_mut() {
+            t.generate_ns += share;
+            let share = if j == 0 {
+                components
+            } else {
+                components.map(|c| c.zeroed())
+            };
+            crate::components::ComponentTimings::accumulate(&mut t.components, share);
+        }
+        out.push((
+            GeneratedDraw {
+                chunk: req.chunk,
+                draw: 0,
+                seed: req.seed,
+                t0: None,
+                generated,
+            },
+            acc,
+        ));
+    }
+    Ok(out)
+}
+
 /// The scheduler a `render.scheduler` value names, published or planted; `None` for a name that is none.
 pub fn scheduler_named(name: &str) -> Option<Box<dyn Scheduler>> {
     match name {
+        "auto" => Some(Box::new(Auto)),
         "sequential" => Some(Box::new(Sequential)),
+        "overlapped" => Some(Box::new(Overlapped::default())),
+        "batched" => Some(Box::new(Batched)),
+        #[cfg(feature = "plant")]
+        n if n == crate::variants::planted::OVERLAP_NEXT_PCM.name => Some(Box::new(Overlapped { next_pcm: true })),
         #[cfg(feature = "plant")]
         n if n == crate::variants::planted::SHIFTED_DRAWS.name => Some(Box::new(ShiftedDraws)),
         _ => None,
@@ -551,6 +1226,8 @@ pub struct Work<'w, 'o> {
     frame_out: Option<&'w mut FrameOut<'w>>,
     frame_next: &'w std::cell::Cell<usize>,
     frame_active: &'w std::cell::Cell<bool>,
+    /// The chunks each batched pass drew together, for [`Read::batches`].
+    batches: Vec<Vec<usize>>,
 }
 
 /// Where a frame-streamed draw's samples go as they are decoded, with their rate ([`RenderOptions::frame_streams`]).
@@ -786,220 +1463,367 @@ fn draw_chunk(
     stop_on_abort: bool,
     mut frame_out: Option<&mut FrameOut<'_>>,
 ) -> Result<KeptChunk, RenderError> {
-    let cancel = obs.cancel;
     // A chunk streamed by frame is heard as it is generated, before the judge sees it: it is drawn once, kept
     // whatever the verdict, and not trimmed, since the trim reads the whole draw's loudest window (contract C6).
     let framed = frame_out.is_some();
     let redraws = if framed { 0 } else { opts.redraw };
+    let mut acc = ChunkDraws::new(opts);
+    for k in 0..=redraws {
+        let (draw, framed_pcm) = match frame_out.as_deref_mut() {
+            Some(out) => {
+                let (generator, decoder) = halves.both().ok_or_else(|| {
+                    EngineError("streaming by frame needs an engine whose generator and decoder run apart".into())
+                })?;
+                let (draw, pcm) = generate_draw(
+                    generator,
+                    Some((decoder, out)),
+                    text,
+                    index,
+                    k,
+                    seeds,
+                    opts,
+                    obs,
+                    stop_on_abort,
+                    &mut acc,
+                )?;
+                (draw, pcm)
+            }
+            None => generate_draw(
+                halves.generator(),
+                None,
+                text,
+                index,
+                k,
+                seeds,
+                opts,
+                obs,
+                stop_on_abort,
+                &mut acc,
+            )?,
+        };
+        // Streamed by frame, the decode ran inside the generation and its time is in the generate stage.
+        let pcm = match framed_pcm {
+            Some(pcm) => pcm,
+            None => {
+                let start = std::time::Instant::now();
+                let pcm = halves.decoder().decode(&draw.generated.codes)?;
+                draw.decoded(start.elapsed(), obs, &mut acc)?;
+                pcm
+            }
+        };
+        if judge_draw(draw, pcm, &mut acc, profile, text, judge, redraws, obs)? {
+            break;
+        }
+    }
+    finish_chunk(acc, index, profile, opts, obs, framed)
+}
+
+/// What one chunk's draws have made so far, as [`draw_chunk`] and the overlapped scheduler accumulate them.
+struct ChunkDraws {
+    draws: Vec<DrawRecord>,
+    readings: Vec<(u32, serde_json::Value)>,
+    timings: Option<StageTimings>,
+    /// The last judged draw's samples and codes: the kept one once the chunk is done.
+    kept: Option<(Pcm, Codes)>,
+}
+
+impl ChunkDraws {
+    fn new(opts: &RenderOptions) -> Self {
+        Self {
+            draws: Vec::new(),
+            readings: Vec::new(),
+            timings: opts.measure_timings.then(StageTimings::default),
+            kept: None,
+        }
+    }
+}
+
+/// One draw generated and not yet judged: what its decode and its judgement need.
+struct GeneratedDraw {
+    chunk: u32,
+    draw: u32,
+    seed: u64,
+    /// When the draw began, when tracing (its `chunk_end` reports the draw's wall time).
+    t0: Option<std::time::Instant>,
+    generated: crate::engine::Generated,
+}
+
+impl GeneratedDraw {
+    /// Record the draw's decode, which took `elapsed` wherever it ran: its `decode` timing event and stage total, after
+    /// the cancel check the decode is followed by.
+    fn decoded(
+        &self,
+        elapsed: std::time::Duration,
+        obs: &mut Observers<'_>,
+        acc: &mut ChunkDraws,
+    ) -> Result<(), RenderError> {
+        if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err(RenderError::Stopped);
+        }
+        if obs.events.level() > 0 || acc.timings.is_some() {
+            stage_record(
+                elapsed,
+                "decode",
+                self.chunk,
+                self.draw,
+                &mut *obs.events,
+                acc.timings.as_mut().map(|t| &mut t.decode_ns),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Generate draw `k` of chunk `index` on `generator`: its `chunk_begin`, the engine's steps, the `generate` stage and
+/// its component times. With `framed`, the draw's frames are decoded as they are generated and handed to the frame
+/// output, and the decoded draw is returned with it; otherwise the draw is returned undecoded.
+#[allow(clippy::too_many_arguments)]
+fn generate_draw(
+    generator: &mut dyn ChunkGenerator,
+    framed: Option<(&mut dyn ChunkDecoder, &mut FrameOut<'_>)>,
+    text: &str,
+    index: usize,
+    k: u32,
+    seeds: &dyn SeedSource,
+    opts: &RenderOptions,
+    obs: &mut Observers<'_>,
+    stop_on_abort: bool,
+    acc: &mut ChunkDraws,
+) -> Result<(GeneratedDraw, Option<Pcm>), RenderError> {
+    let cancel = obs.cancel;
     let events = &mut *obs.events;
     let tracing = events.level() > 0;
-    let mut timings = opts.measure_timings.then(StageTimings::default);
-    let profile = *profile;
-    let mut draws = Vec::new();
-    let mut readings = Vec::new();
-    let mut kept = None;
-    let shift = draw_shift(opts);
-    for k in 0..=redraws {
-        let seed = seeds.seed(index, text, k + shift);
-        let req = ChunkRequest {
-            text,
-            seed,
-            chunk: index as u32,
+    let seed = seeds.seed(index, text, k + draw_shift(opts));
+    let req = ChunkRequest {
+        text,
+        seed,
+        chunk: index as u32,
+        draw: k,
+        instruction: opts.instruction.as_deref(),
+        steer: opts.steer.as_ref(),
+    };
+    let t0 = tracing.then(std::time::Instant::now);
+    if tracing {
+        events.emit(Event::ChunkBegin {
+            chunk: req.chunk,
             draw: k,
-            instruction: opts.instruction.as_deref(),
-            steer: opts.steer.as_ref(),
-        };
-        let t0 = tracing.then(std::time::Instant::now);
-        if tracing {
-            events.emit(Event::ChunkBegin {
-                chunk: req.chunk,
-                draw: k,
-                text,
-                seed: req.seed,
-                n_text_tokens: None,
-                instruction: req.instruction(),
-            });
-        }
-        // Discard component times from anything the generator ran before this draw, so the draw reports its own.
-        halves.generator().take_component_times();
-        let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
-        let mut framed_pcm: Option<Pcm> = None;
-        let generated = if let Some(out) = frame_out.as_deref_mut() {
-            if let Some(signal) = cancel {
-                if signal.is_cancelled() {
-                    return Err(RenderError::Stopped);
-                }
-                if tracing || !obs.hooks.is_empty() {
-                    return Err(RenderError::CancelUnsupported);
-                }
-            }
-            let (generator, decoder) = halves.both().ok_or_else(|| {
-                EngineError("streaming by frame needs an engine whose generator and decoder run apart".into())
-            })?;
-            let mut stream = decoder.frame_stream()?;
-            let rate = stream.sample_rate();
-            let mut samples: Vec<f32> = Vec::new();
-            let mut failed: Option<RenderError> = None;
-            let mut on_frame = |frame: &[u16]| {
-                if failed.is_some() {
-                    return;
-                }
-                match stream.push(frame) {
-                    Ok(piece) if piece.is_empty() => {}
-                    Ok(piece) => {
-                        samples.extend_from_slice(&piece);
-                        if let Err(e) = out(&piece, rate) {
-                            failed = Some(e);
-                        }
-                    }
-                    Err(e) => failed = Some(e.into()),
-                }
-            };
-            let outcome = generator.generate_framed(&req, events, obs.hooks, cancel, &mut on_frame)?;
-            if let Some(e) = failed {
-                return Err(e);
-            }
-            let generated = match outcome {
-                crate::cancel::CancelOutcome::Completed(generated) => generated,
-                crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
-                crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
-            };
-            let tail = stream.finish()?;
-            if !tail.is_empty() {
-                samples.extend_from_slice(&tail);
-                out(&tail, rate)?;
-            }
-            framed_pcm = Some(Pcm {
-                samples,
-                sample_rate: rate,
-            });
-            generated
-        } else if let Some(signal) = cancel {
+            text,
+            seed: req.seed,
+            n_text_tokens: None,
+            instruction: req.instruction(),
+        });
+    }
+    // Discard component times from anything the generator ran before this draw, so the draw reports its own.
+    generator.take_component_times();
+    let stage_start = (tracing || acc.timings.is_some()).then(std::time::Instant::now);
+    let mut framed_pcm: Option<Pcm> = None;
+    let generated = if let Some((decoder, out)) = framed {
+        if let Some(signal) = cancel {
             if signal.is_cancelled() {
                 return Err(RenderError::Stopped);
             }
             if tracing || !obs.hooks.is_empty() {
                 return Err(RenderError::CancelUnsupported);
             }
-            match halves.generator().generate_cancellable(&req, signal)? {
-                crate::cancel::CancelOutcome::Completed(generated) => generated,
-                crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
-                crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
+        }
+        let mut stream = decoder.frame_stream()?;
+        let rate = stream.sample_rate();
+        let mut samples: Vec<f32> = Vec::new();
+        let mut failed: Option<RenderError> = None;
+        let mut on_frame = |frame: &[u16]| {
+            if failed.is_some() {
+                return;
             }
-        } else {
-            halves.generator().generate_hooked(&req, events, obs.hooks)?
-        };
-        if cancel.is_some_and(|signal| signal.is_cancelled()) {
-            return Err(RenderError::Stopped);
-        }
-        if stop_on_abort && generated.stop == Stop::Abort {
-            return Err(EngineError("aborted draw cannot provide complete stream evidence".into()).into());
-        }
-        stage_end(
-            stage_start,
-            "generate",
-            &req,
-            events,
-            timings.as_mut().map(|t| &mut t.generate_ns),
-        );
-        let components = halves.generator().take_component_times();
-        if let Some(t) = timings.as_mut() {
-            crate::components::ComponentTimings::accumulate(&mut t.components, components);
-        }
-        if tracing {
-            for (stage, ms, calls) in components.map(|c| c.trace_stages()).unwrap_or_default() {
-                events.emit(Event::ComponentTiming {
-                    stage,
-                    chunk: req.chunk,
-                    draw: k,
-                    ms,
-                    calls,
-                });
-            }
-        }
-        // Streamed by frame, the decode ran inside the generation and its time is in the generate stage.
-        let pcm = match framed_pcm {
-            Some(pcm) => pcm,
-            None => {
-                let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
-                let pcm = halves.decoder().decode(&generated.codes)?;
-                if cancel.is_some_and(|signal| signal.is_cancelled()) {
-                    return Err(RenderError::Stopped);
+            match stream.push(frame) {
+                Ok(piece) if piece.is_empty() => {}
+                Ok(piece) => {
+                    samples.extend_from_slice(&piece);
+                    if let Err(e) = out(&piece, rate) {
+                        failed = Some(e);
+                    }
                 }
-                stage_end(
-                    stage_start,
-                    "decode",
-                    &req,
-                    events,
-                    timings.as_mut().map(|t| &mut t.decode_ns),
-                );
-                pcm
+                Err(e) => failed = Some(e.into()),
             }
         };
-        let stage_start = (tracing || timings.is_some()).then(std::time::Instant::now);
-        let j = judge.judge(&profile, &pcm.samples, pcm.sample_rate, text);
-        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        let outcome = generator.generate_framed(&req, events, obs.hooks, cancel, &mut on_frame)?;
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        let generated = match outcome {
+            crate::cancel::CancelOutcome::Completed(generated) => generated,
+            crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
+            crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
+        };
+        let tail = stream.finish()?;
+        if !tail.is_empty() {
+            samples.extend_from_slice(&tail);
+            out(&tail, rate)?;
+        }
+        framed_pcm = Some(Pcm {
+            samples,
+            sample_rate: rate,
+        });
+        generated
+    } else if let Some(signal) = cancel {
+        if signal.is_cancelled() {
             return Err(RenderError::Stopped);
         }
-        let reading = judge.take_reading();
-        if let Some(e) = judge.fault() {
-            return Err(RenderError::Judge(e));
+        if tracing || !obs.hooks.is_empty() {
+            return Err(RenderError::CancelUnsupported);
         }
-        stage_end(
-            stage_start,
-            "judge",
-            &req,
-            events,
-            timings.as_mut().map(|t| &mut t.judge_ns),
-        );
-        let frames = generated.codes.n_frames();
-        if let Some(t0) = t0 {
-            events.emit(Event::ChunkEnd {
+        match generator.generate_cancellable(&req, signal)? {
+            crate::cancel::CancelOutcome::Completed(generated) => generated,
+            crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
+            crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
+        }
+    } else {
+        generator.generate_hooked(&req, events, obs.hooks)?
+    };
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err(RenderError::Stopped);
+    }
+    if stop_on_abort && generated.stop == Stop::Abort {
+        return Err(EngineError("aborted draw cannot provide complete stream evidence".into()).into());
+    }
+    stage_end(
+        stage_start,
+        "generate",
+        &req,
+        events,
+        acc.timings.as_mut().map(|t| &mut t.generate_ns),
+    );
+    let components = generator.take_component_times();
+    if let Some(t) = acc.timings.as_mut() {
+        crate::components::ComponentTimings::accumulate(&mut t.components, components);
+    }
+    if tracing {
+        for (stage, ms, calls) in components.map(|c| c.trace_stages()).unwrap_or_default() {
+            events.emit(Event::ComponentTiming {
+                stage,
                 chunk: req.chunk,
                 draw: k,
-                frames: frames as u32,
-                stop: generated.stop,
-                spc: Some(j.s_per_char),
-                verdict: j.verdict.map(|v| v.as_str()),
-                ms: t0.elapsed().as_millis() as u64,
+                ms,
+                calls,
             });
-            if let Some(r) = &reading {
-                events.emit(Event::Read {
-                    chunk: req.chunk,
-                    draw: k,
-                    reading: r,
-                });
-            }
-        }
-        if let Some(r) = reading {
-            readings.push((k, r));
-        }
-        draws.push(DrawRecord {
-            draw: k,
-            seed,
-            judgement: j,
-            frames,
-            stop: generated.stop,
-        });
-        let clean = j.verdict.is_none();
-        if let Some(stats) = &obs.layer_stats {
-            if !obs.hooks.failures().is_empty() {
-                return Err(EngineError("layer hook failed".into()).into());
-            }
-            stats
-                .end_draw(req.chunk, k, seed, generated.stop, clean || k == redraws)
-                .map_err(|e| RenderError::Engine(EngineError(e)))?;
-        }
-        if cancel.is_some_and(|signal| signal.is_cancelled()) {
-            return Err(RenderError::Stopped);
-        }
-        kept = Some((pcm, generated.codes));
-        if clean {
-            break;
         }
     }
-    let (pcm, codes) = kept.expect("at least one draw");
+    Ok((
+        GeneratedDraw {
+            chunk: req.chunk,
+            draw: k,
+            seed,
+            t0,
+            generated,
+        },
+        framed_pcm,
+    ))
+}
+
+/// Judge a decoded draw on the calling thread: the `judge` stage, its `chunk_end` and reading, its record and layer
+/// statistics. The draw becomes the chunk's kept one so far. True when the chunk is done: the draw is clean, or it is
+/// the last (`redraws`).
+#[allow(clippy::too_many_arguments)]
+fn judge_draw(
+    draw: GeneratedDraw,
+    pcm: Pcm,
+    acc: &mut ChunkDraws,
+    profile: &Profile,
+    text: &str,
+    judge: &mut dyn Judge,
+    redraws: u32,
+    obs: &mut Observers<'_>,
+) -> Result<bool, RenderError> {
+    let cancel = obs.cancel;
+    let events = &mut *obs.events;
+    let tracing = events.level() > 0;
+    let GeneratedDraw {
+        chunk,
+        draw: k,
+        seed,
+        t0,
+        generated,
+    } = draw;
+    let stage_start = (tracing || acc.timings.is_some()).then(std::time::Instant::now);
+    let j = judge.judge(profile, &pcm.samples, pcm.sample_rate, text);
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err(RenderError::Stopped);
+    }
+    let reading = judge.take_reading();
+    if let Some(e) = judge.fault() {
+        return Err(RenderError::Judge(e));
+    }
+    if let Some(start) = stage_start {
+        stage_record(
+            start.elapsed(),
+            "judge",
+            chunk,
+            k,
+            events,
+            acc.timings.as_mut().map(|t| &mut t.judge_ns),
+        );
+    }
+    let frames = generated.codes.n_frames();
+    if let Some(t0) = t0 {
+        events.emit(Event::ChunkEnd {
+            chunk,
+            draw: k,
+            frames: frames as u32,
+            stop: generated.stop,
+            spc: Some(j.s_per_char),
+            verdict: j.verdict.map(|v| v.as_str()),
+            ms: t0.elapsed().as_millis() as u64,
+        });
+        if let Some(r) = &reading {
+            events.emit(Event::Read {
+                chunk,
+                draw: k,
+                reading: r,
+            });
+        }
+    }
+    if let Some(r) = reading {
+        acc.readings.push((k, r));
+    }
+    acc.draws.push(DrawRecord {
+        draw: k,
+        seed,
+        judgement: j,
+        frames,
+        stop: generated.stop,
+    });
+    let clean = j.verdict.is_none();
+    if let Some(stats) = &obs.layer_stats {
+        if !obs.hooks.failures().is_empty() {
+            return Err(EngineError("layer hook failed".into()).into());
+        }
+        stats
+            .end_draw(chunk, k, seed, generated.stop, clean || k == redraws)
+            .map_err(|e| RenderError::Engine(EngineError(e)))?;
+    }
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err(RenderError::Stopped);
+    }
+    acc.kept = Some((pcm, generated.codes));
+    Ok(clean || k == redraws)
+}
+
+/// The chunk's kept draw, handed to the codes observer and trimmed (unless streamed by frame or `opts.trim` is off).
+fn finish_chunk(
+    acc: ChunkDraws,
+    index: usize,
+    profile: &Profile,
+    opts: &RenderOptions,
+    obs: &mut Observers<'_>,
+    framed: bool,
+) -> Result<KeptChunk, RenderError> {
+    let ChunkDraws {
+        draws,
+        readings,
+        timings,
+        kept,
+    } = acc;
+    let (pcm, codes) = kept.expect("at least one draw");
+    if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);
     }
     if let Some(observe) = obs.codes.as_mut() {
@@ -1008,9 +1832,9 @@ fn draw_chunk(
     let decoded_samples = pcm.samples.len();
     let mut samples = pcm.samples;
     if opts.trim && !framed {
-        let t = trim_edges_f32(&profile, &samples, pcm.sample_rate, opts.edge_s);
-        if tracing {
-            events.emit(Event::Trim {
+        let t = trim_edges_f32(profile, &samples, pcm.sample_rate, opts.edge_s);
+        if obs.events.level() > 0 {
+            obs.events.emit(Event::Trim {
                 chunk: index as u32,
                 lead_s: t.lead_cut_s,
                 tail_s: t.tail_cut_s,
@@ -1040,15 +1864,26 @@ fn stage_end(
     total: Option<&mut u128>,
 ) {
     let Some(start) = start else { return };
-    let elapsed = start.elapsed();
+    stage_record(start.elapsed(), stage, req.chunk, req.draw, events, total);
+}
+
+/// A stage of draw `draw` of chunk `chunk` that took `elapsed`: added to `total` and, when tracing, its `timing` event.
+fn stage_record(
+    elapsed: std::time::Duration,
+    stage: &'static str,
+    chunk: u32,
+    draw: u32,
+    events: &mut dyn Events,
+    total: Option<&mut u128>,
+) {
     if let Some(t) = total {
         *t += elapsed.as_nanos();
     }
     if events.level() > 0 {
         events.emit(Event::Timing {
             stage,
-            chunk: Some(req.chunk),
-            draw: Some(req.draw),
+            chunk: Some(chunk),
+            draw: Some(draw),
             ms: elapsed.as_millis() as u64,
         });
     }
@@ -1062,7 +1897,7 @@ fn stage_end(
 /// next chunk is generated ([`StreamMode::Raw`]) or as soon as the hold allows ([`StreamMode::Levelled`]); a sink
 /// that returns an error stops the render there, as [`RenderError::Sink`].
 ///
-/// The chunks run through the scheduler `opts.scheduler` names ([`scheduler_named`]; [`Sequential`] by default),
+/// The chunks run through the scheduler `opts.scheduler` names ([`scheduler_named`]; [`Auto`] by default),
 /// refused before anything is drawn when there is none by that name or the engine does not run it.
 /// [`render_plan_with`] takes a scheduler value instead.
 pub fn render_plan(
@@ -1109,7 +1944,8 @@ pub fn render_plan_with(
         .capabilities()
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
-    if opts.all_frame_streams() && scheduler.name() != "sequential" {
+    // `auto` runs every-chunk frame streaming in order, as sequential does (#800).
+    if opts.all_frame_streams() && !matches!(scheduler.name(), "sequential" | "auto") {
         return Err(RenderError::Refused(crate::options::Refusal::new(
             "render.scheduler",
             "frame_all requires ordered sequential scheduling",
@@ -1203,6 +2039,7 @@ pub fn render_plan_with(
         frame_out,
         frame_next: &frame_next,
         frame_active: &frame_active,
+        batches: Vec::new(),
     };
     // Join as each chunk is kept, in plan order, whatever order the scheduler draws in.
     let mut keep = |obs: &mut Observers<'_>, i: usize, kept: KeptChunk| -> Result<(), RenderError> {
@@ -1333,6 +2170,7 @@ pub fn render_plan_with(
         Ok(())
     };
     scheduler.run(&mut work, &mut keep)?;
+    let batches = std::mem::take(&mut work.batches);
     if opts.all_frame_streams() && (frame_active.get() || frame_next.get() != n) {
         return Err(RenderError::Engine(EngineError(
             "frame_all scheduler did not complete every chunk".into(),
@@ -1371,6 +2209,7 @@ pub fn render_plan_with(
         frames_generated: total_frames,
         timings,
         stream,
+        batches,
     })
 }
 

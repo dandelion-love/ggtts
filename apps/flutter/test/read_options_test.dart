@@ -2,18 +2,42 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/read_options.dart';
 
 void main() {
-  test('desktop default leaves cache selection to the engine', () {
-    final defaults = composeLoadDocument({}, null, isAndroid: false);
-    expect((defaults['load'] as Map).containsKey('cache_dir'), isFalse);
-    final saved = composeLoadDocument(
-      {
-        'load': {'cache_dir': '/chosen'},
-      },
-      null,
-      isAndroid: false,
+  test('playback policy is validated and routed only to the sink', () {
+    final saved = <String, Object?>{
+      'output': {'playback_prebuffer_ms': 1200, 'stream': 'raw'},
+    };
+    expect(playbackPrebufferMs(saved), 1200);
+    expect(composeLoadDocument(saved, '/cache').containsKey('output'), isFalse);
+    expect(renderOptions(saved: saved)['output'], {'stream': 'raw'});
+    expect((saved['output'] as Map)['playback_prebuffer_ms'], 1200);
+    expect(playbackPrebufferMs({}), 0);
+    expect(effectivePlaybackPrebufferMs({}, trialMs: 1000), 1000);
+    expect(
+      effectivePlaybackPrebufferMs({
+        'output': {'playback_prebuffer_ms': 0},
+      }, trialMs: 1000),
+      0,
     );
+    expect(
+      () => effectivePlaybackPrebufferMs({}, trialMs: 20001),
+      throwsFormatException,
+    );
+    for (final invalid in [null, -1, 20001, 1.5, '1000']) {
+      final doc = <String, Object?>{
+        'output': {'playback_prebuffer_ms': invalid},
+      };
+      expect(() => composeLoadDocument(doc, '/cache'), throwsFormatException);
+      expect(() => renderOptions(saved: doc), throwsFormatException);
+    }
+  });
+  test('desktop default leaves cache selection to the engine', () {
+    final defaults = composeLoadDocument({}, null);
+    expect((defaults['load'] as Map).containsKey('cache_dir'), isFalse);
+    final saved = composeLoadDocument({
+      'load': {'cache_dir': '/chosen'},
+    }, null);
     expect((saved['load'] as Map)['cache_dir'], '/chosen');
-    final isolated = composeLoadDocument({}, '/isolated', isAndroid: false);
+    final isolated = composeLoadDocument({}, '/isolated');
     expect((isolated['load'] as Map)['cache_dir'], '/isolated');
   });
   test(
@@ -248,18 +272,19 @@ void main() {
     expect(load['offline'], false);
     expect(load['speaker'], 'voice');
   });
-  test('Android defaults to four threads and preserves explicit values', () {
-    final defaultDoc = composeLoadDocument({}, '/cache', isAndroid: true);
-    expect((defaultDoc['load'] as Map)['threads'], 4);
-    final saved = <String, Object?>{
-      'load': <String, Object?>{'threads': 7},
-    };
-    final explicit = composeLoadDocument(saved, '/cache', isAndroid: true);
-    expect((explicit['load'] as Map)['threads'], 7);
-    expect((saved['load'] as Map)['threads'], 7);
-    final other = composeLoadDocument({}, '/cache', isAndroid: false);
-    expect((other['load'] as Map).containsKey('threads'), isFalse);
-  });
+  test(
+    'threads are left to the device profile and explicit values are kept',
+    () {
+      final defaultDoc = composeLoadDocument({}, '/cache');
+      expect((defaultDoc['load'] as Map).containsKey('threads'), isFalse);
+      final saved = <String, Object?>{
+        'load': <String, Object?>{'threads': 7},
+      };
+      final explicit = composeLoadDocument(saved, '/cache');
+      expect((explicit['load'] as Map)['threads'], 7);
+      expect((saved['load'] as Map)['threads'], 7);
+    },
+  );
 
   test('render sends a shared streaming document and omits blank steering', () {
     expect(renderOptions()['output'], {'stream': 'raw'});

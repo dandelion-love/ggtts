@@ -30,6 +30,19 @@ fn both<T: std::ops::Add<Output = T>>(a: Option<T>, b: Option<T>) -> Option<T> {
 }
 
 impl ComponentTimings {
+    /// The same fields measured, each zero: the times of a draw whose pass another draw's times already hold (a
+    /// batched row after the first, #814), so a sum over the pass's draws stays measured.
+    pub fn zeroed(&self) -> Self {
+        Self {
+            talker_prefill_ns: self.talker_prefill_ns.map(|_| 0),
+            talker_step_ns: self.talker_step_ns.map(|_| 0),
+            talker_steps: self.talker_steps.map(|_| 0),
+            code_predictor_ns: self.code_predictor_ns.map(|_| 0),
+            code_predictor_calls: self.code_predictor_calls.map(|_| 0),
+            code_predictor_prefill_ns: self.code_predictor_prefill_ns.map(|_| 0),
+        }
+    }
+
     /// The sum of two draws' times, field by field. A field either draw lacks is `None` in the sum.
     pub fn plus(&self, o: &Self) -> Self {
         Self {

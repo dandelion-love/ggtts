@@ -21,7 +21,7 @@ one on every change that could break it, so the examples match the code.
 * **Model files** are GGUF files: a model (Qwen3-TTS's talker, Kitten-TTS 2's LM) and an audio decoder, called the
   codec. Kitten-TTS 2 also needs a prepared reference voice. Releases do not include model files.
 * **The default model.** Qwen3-TTS has one: given no model, every binding uses the same files `ggtts-render` uses (a
-  Hong Kong Cantonese model, 2.33 GB), from the same per-user cache, checked against the same sha256. Kitten-TTS 2
+  Hong Kong Cantonese model, 1.59 GB), from the same per-user cache, checked against the same sha256. Kitten-TTS 2
   has none: you pass its files.
 * **A named model.** The model argument (`load.model` in an options document) also takes a released model's name,
   such as `hk-cantonese-1.7b`: the binding downloads, verifies and loads its files as it does the default's, unless

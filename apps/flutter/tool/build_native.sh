@@ -6,8 +6,9 @@
 #
 # android needs the NDK (ANDROID_NDK_HOME, 27.2.12479018 as scripts/android_build.sh) and cargo-ndk. The JNI entry
 # points are not built: the Flutter app calls the C ABI through dart:ffi, never through Kotlin. android also builds
-# `litert` (the codec decoder on LiteRT, load.codec_runtime litert-cpu) and ships LiteRT's runtime libLiteRt.so beside
-# the library, pinned by scripts/litert_runtime.sh, with its licence notices as Java resources under the APK's
+# `litert` (the codec decoder on LiteRT, load.codec_runtime litert-cpu and litert-gpu) and ships LiteRT's runtime
+# libLiteRt.so and its GPU accelerator libLiteRtClGlAccelerator.so beside the library, pinned by
+# scripts/litert_runtime.sh, with their licence notices as Java resources under the APK's
 # META-INF/ggtts/licenses/ (android/app/src/main/resources/, generated, like jniLibs/).
 set -euo pipefail
 
@@ -57,7 +58,7 @@ android() {
         if [ -d "$tdir/$target/release/ggml" ]; then cp "$tdir/$target/release/ggml"/libggml*.so "$out/"; fi
         cp "$tdir/$target/release/libggtts_ffi.so" "$out/"
         cp "$sysroot/usr/lib/$target/libc++_shared.so" "$out/"
-        cp "$litert/$abi/libLiteRt.so" "$out/"
+        cp "$litert/$abi/libLiteRt.so" "$litert/$abi/libLiteRtClGlAccelerator.so" "$out/"
         say "android: $out"
     done
     local notices="$app/android/app/src/main/resources/META-INF/ggtts/licenses"

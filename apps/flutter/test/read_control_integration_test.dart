@@ -27,6 +27,28 @@ class MemoryReaderSettings extends SettingsStore {
 }
 
 void main() {
+  // The engine is prepared online (the cache lacked a file, so the person chose
+  // to download). A plain read must send that same offline value, or the
+  // resident engine sees a changed document and reloads (a LiteRT GPU decoder
+  // then compiles again).
+  testWidgets('after an online prepare a plain read sends offline=false', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, downloadFirst: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (event) => event['kind'] == 'render_request',
+      );
+      expect(((request['load'] as Map)['load'] as Map)['offline'], false);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+
   for (final supported in [true, false]) {
     testWidgets(
       'preset prefetch $supported preserves the correct load policy',
@@ -455,6 +477,58 @@ void main() {
         );
         harness.worker!.send('stopped');
         await harness.waitText('Read stopped.');
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+  testWidgets('trial override matches saved-read metadata and sink request', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (e) => e['kind'] == 'render_request',
+      );
+      expect(request['playbackPrebufferMs'], 1000);
+      expect((request['options'] as Map)['playback_prebuffer_ms'], 1000);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  }, skip: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS') != 1000);
+  testWidgets('buffered output uses neutral reading status', (tester) async {
+    final harness = await Harness.start(tester, playbackPrebufferMs: 1200);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('bufferedAudio');
+      await harness.waitText('Reading...');
+      expect(find.text('Generating buffered audio…'), findsNothing);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets(
+    'saved playback policy reaches the sink request, not the engine document',
+    (tester) async {
+      final harness = await Harness.start(tester, playbackPrebufferMs: 1200);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        final request = harness.events.whereType<Map>().firstWhere(
+          (e) => e['kind'] == 'render_request',
+        );
+        expect(request['playbackPrebufferMs'], 1200);
+        expect((request['options'] as Map)['playback_prebuffer_ms'], 1200);
+        expect((request['render'] as Map)['output'], {'stream': 'raw'});
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
       } finally {
         await harness.close();
       }
@@ -985,6 +1059,7 @@ class Harness {
     bool frameCapable = false,
     bool unsupportedSavedFrame = false,
     bool legacySchema = false,
+    int? playbackPrebufferMs,
     bool book = false,
     bool follow = false,
     bool followGeneration = false,
@@ -993,6 +1068,7 @@ class Harness {
     bool enlargedText = false,
     bool steering = false,
     Future<bool> Function(String, String?)? prefetchSteering,
+    bool downloadFirst = false,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -1034,7 +1110,11 @@ class Harness {
         ? makePendingRender(eventPort)
         : makeFakeRender(eventPort);
     final choiceStore = MemoryReaderSettings(
-      frameCapable
+      playbackPrebufferMs != null
+          ? {
+              'output': {'playback_prebuffer_ms': playbackPrebufferMs},
+            }
+          : frameCapable
           ? {
               'render': {'seed': 42},
               'output': {'stream': 'levelled', 'stream_level_seconds': 2},
@@ -1055,33 +1135,41 @@ class Harness {
               )
             : null,
         home: ReadPage(
-          prepare: (_) async => {
-            'stream_evidence': follow || followGeneration || followHandoff,
-            'schema':
-                !legacySchema &&
-                    (frameCapable || unsupportedSavedFrame || steering)
-                ? <String, Object?>{
-                    'properties': {
-                      'render': {
-                        'properties': {
-                          if (frameCapable || unsupportedSavedFrame)
-                            'stream_unit': {},
-                          if (steering) ...{
-                            'steer': {},
-                            'steer_scale': {},
-                            'steer_layers': {},
+          prepare: (doc) async =>
+              downloadFirst && (doc['load'] as Map)['offline'] == true
+              ? throw StateError(
+                  'ggtts error -3: talker test.gguf is not in the cache (/cache/test.gguf) and offline mode does not download it from https://example.test/test.gguf',
+                )
+              : {
+                  'stream_evidence':
+                      follow || followGeneration || followHandoff,
+                  'schema':
+                      !legacySchema &&
+                          (frameCapable || unsupportedSavedFrame || steering)
+                      ? <String, Object?>{
+                          'properties': {
+                            'render': {
+                              'properties': {
+                                if (frameCapable || unsupportedSavedFrame)
+                                  'stream_unit': {},
+                                if (steering) ...{
+                                  'steer': {},
+                                  'steer_scale': {},
+                                  'steer_layers': {},
+                                },
+                              },
+                            },
                           },
-                        },
-                      },
-                    },
-                  }
-                : <String, Object?>{},
-            'capabilities': <String, Object?>{
-              'cancellable': cancellable,
-              if (steering) 'steering': true,
-              'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
-            },
-          },
+                        }
+                      : <String, Object?>{},
+                  'capabilities': <String, Object?>{
+                    'cancellable': cancellable,
+                    if (steering) 'steering': true,
+                    'stream_units': frameCapable
+                        ? ['chunk', 'frame']
+                        : ['chunk'],
+                  },
+                },
           loadSettings: choiceStore.load,
           openSettingsStore: () async => choiceStore,
           readDirectory: () async {
@@ -1128,6 +1216,10 @@ class Harness {
         ),
       ),
     );
+    if (downloadFirst) {
+      await harness.waitText('Download missing model files');
+      await tester.tap(find.text('Download missing model files'));
+    }
     await harness.waitText('Model ready.');
     return harness;
   }
@@ -1261,9 +1353,11 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
       'kind': 'render_request',
       'load': request['load'],
       'render': request['render'],
+      'options': request['options'],
       'text': request['text'],
       'cancellable': request['cancellable'],
       'followEvidence': request['followEvidence'],
+      'playbackPrebufferMs': request['playbackPrebufferMs'],
     });
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
@@ -1379,6 +1473,8 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
           parent.send({'audioHandedOff': true});
         case 'audio':
           parent.send({'audioReady': true});
+        case 'bufferedAudio':
+          parent.send({'audioReady': true, 'buffered': true});
         case 'stopped':
           parent.send({'stopped': true});
           commands.close();

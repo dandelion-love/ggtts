@@ -63,22 +63,34 @@ class SharedModelInventory {
 
   /// Returns null for incomplete or outdated installations. Pins are compared
   /// with the current engine catalog; a stored URI alone never proves readiness.
-  List<SharedModelDocument>? documentsFor(Uri tree, PublishedModel model) {
+  ///
+  /// With `load`, an optional file that load does not use
+  /// ([PublishedModelFile.usedBy]) is left out, so it is never leased.
+  List<SharedModelDocument>? documentsFor(
+    Uri tree,
+    PublishedModel model, {
+    Map? load,
+  }) {
     final files = model.files;
     final install = _installs[_key(tree, model.id)];
     if (files == null || files.isEmpty || install == null) return null;
     final result = <SharedModelDocument>[];
     final roles = <String>{};
     for (final file in files) {
+      if (file.optional && load != null && !file.usedBy(load)) continue;
       final entry = install.files[file.role];
       if (entry == null ||
           entry.size != file.sizeBytes ||
           entry.sha256 != file.sha256) {
+        // An install without an optional file (the codec's LiteRT export)
+        // still loads, decoding on ggml.
+        if (file.optional) continue;
         return null;
       }
       final role = switch (file.role) {
         'talker' || 'model' => 'model',
         'codec' => 'codec',
+        'codec_litert' => 'codec_litert',
         _ => throw StateError('Unsupported published model file role.'),
       };
       if (!roles.add(role)) {

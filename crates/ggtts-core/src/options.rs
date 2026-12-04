@@ -164,12 +164,16 @@ const NONE: &[&str] = &[];
 /// The languages `load.language` takes: the reference CLI's `-l` short names (`src/main.cpp:679-689`).
 pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt"];
 
+/// `load.profile`'s values (#830): `auto` picks one from the platform; each other names a device profile, whose files
+/// and settings `ggtts_models::profiles` holds and `ggtts_load::profile` applies.
+pub const PROFILES: &[&str] = &["auto", "android-gpu", "android-cpu", "desktop-cuda", "desktop-cpu"];
+
 /// The runtimes `load.codec_runtime` names; an engine runs those [`Capabilities::codec_runtimes`] lists.
-pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu"];
+pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"];
 
 /// The Qwen3-TTS sampler settings, frame cap, language and codec runtime, by schema key: what an engine without
 /// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 15] = [
+pub const SAMPLER: [&str; 17] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -181,6 +185,8 @@ pub const SAMPLER: [&str; 15] = [
     "load.subtalker_draft_offsets",
     "load.subtalker_draft_tree",
     "load.subtalker_threads",
+    "load.decoder_threads",
+    "load.cpu_threadpool",
     "load.max_frames",
     "load.language",
     "load.codec_runtime",
@@ -285,7 +291,8 @@ pub const TABLE: &[Descriptor] = &[
         python: &["threads"],
         c: &["threads"],
         kotlin: &["threads"],
-        help: "CPU threads asked for, capped at the CPUs this process may use; unset is 4.",
+        help: "CPU threads asked for, capped at the CPUs this process may use; unset is load.profile's: 4 on Android \
+               and with CUDA, and on a desktop CPU its performance cores, at most 8.",
         ..row(
             "threads",
             SL,
@@ -296,6 +303,15 @@ pub const TABLE: &[Descriptor] = &[
             },
             "null",
         )
+    },
+    Descriptor {
+        flags: &["--profile"],
+        help: "The device profile (#830): the files and speed-only settings that are fastest on a kind of device. \
+               auto (unset) picks android-gpu on an Android build with LiteRT, android-cpu on other Android builds, \
+               desktop-cuda when load.device is cuda in a CUDA build, and desktop-cpu otherwise; a named profile is \
+               used as named. An option given explicitly always wins over the profile's value for it. The timing \
+               report records the profile and the platform facts it was picked from.",
+        ..row("profile", SL, L, Kind::Choice(PROFILES), "null")
     },
     Descriptor {
         flags: &["--offline"],
@@ -394,7 +410,7 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--subtalker-threads"],
-        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is load.threads. Its \
+        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is 1 on Android and load.threads elsewhere. Its \
                step is about 190 small nodes, so on a phone one thread can beat four, where each node's barrier \
                across cores of different speeds costs more than the work (#585). Applies to the default predictor; \
                the talker step and the decoder keep load.threads.",
@@ -406,6 +422,36 @@ pub const TABLE: &[Descriptor] = &[
                 min: 1,
                 max: i32::MAX as i64,
             },
+            "null",
+        )
+    },
+    Descriptor {
+        flags: &["--decoder-threads"],
+        help: "Qwen3-TTS only: CPU threads for the codec decoder; unset is load.threads. Given, the talker's and the \
+               decoder's threads together are capped at the CPUs this process may use, since under the overlapped \
+               scheduler they run at once (#595). The decoded samples do not depend on the count.",
+        ..row(
+            "decoder_threads",
+            SL,
+            L,
+            Kind::Int {
+                min: 1,
+                max: i32::MAX as i64,
+            },
+            "null",
+        )
+    },
+    Descriptor {
+        flags: &["--cpu-threadpool"],
+        variants: Some(crate::variants::CPU_THREADPOOLS),
+        help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). per_compute (unset) is ggml's default, a disposable pool started for every compute, sixteen a frame; \
+               persistent keeps one pool per CPU backend (talker and code predictor, and ggml's codec decoder) \
+               for the engine's lifetime, sized to its threads, and never grows it. The codes and samples do not depend on it (identity class exact).",
+        ..row(
+            "cpu_threadpool",
+            SL,
+            L,
+            Kind::Choice(crate::variants::CPU_THREADPOOL_NAMES),
             "null",
         )
     },
@@ -446,17 +492,29 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--codec-runtime"],
-        help: "Qwen3-TTS only: the runtime the codec decoder runs on. ggml (unset) is ggtts's own decoder; \
-               litert-cpu is Google's LiteRT on the CPU (#583), from the file load.codec_litert names, in builds \
-               that include LiteRT (capabilities list it). litert-gpu is refused: LiteRT's GPU decode of this codec \
-               is wrong on the phones measured (#747).",
+        help: "Qwen3-TTS only: the runtime the codec decoder runs on. Unset, it is the fastest that loads (#800): \
+               with load.codec_litert given, litert-gpu-fp16, then litert-gpu, then ggml (litert-cpu only when named, \
+               #818); without it, ggml. On Android builds with LiteRT, the default model's codec brings its LiteRT \
+               export as load.codec_litert when none is given (#818). A runtime named here is used or refused at load, never swapped for another. ggml is \
+               ggtts's own decoder; \
+               litert-cpu is Google's LiteRT on the CPU (#583) and litert-gpu LiteRT on the GPU at fp32 precision \
+               (#758), both from the file load.codec_litert names, in builds that include LiteRT (capabilities list \
+               them). litert-gpu needs LiteRT's GPU accelerator library beside its runtime and a decoder file \
+               exported with the GPU fixes (#747); it is refused at load without either, never run on the CPU alone. \
+               The CPU runs only the ops the GPU delegate cannot (the codebook lookup and weight dequantize). \
+               litert-gpu-fp16 is the same GPU decode at fp16 precision (#759), the first an unset runtime tries: about \
+               2.2x faster than fp32 with about half the GPU memory, measurably different from fp32 on the spectrum, \
+               and heard as no different in a blind A/B listen (6 of 6 pairs; one voice, one phone GPU).",
         ..row("codec_runtime", SL, L, Kind::Choice(CODEC_RUNTIMES), "null")
     },
     Descriptor {
         flags: &["--codec-litert"],
         help: "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one \
-               .tflite file with a signature t<N> per window of N frames; each chunk is decoded whole by the \
-               smallest window that holds it. Needs load.codec_runtime litert-cpu; load.codec still names the codec \
+               .tflite file with a signature t<N> per decode size of N frames; each chunk is right-padded to the \
+               smallest size that holds it (the decoder is causal, so the padding never reaches the kept samples) and \
+               a longer chunk is refused. Unset, Android builds with LiteRT take the default model's export when \
+               the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, \
+               or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec \
                GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under \
                load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
         ..row("codec_litert", SL, L, Kind::Path, "null")
@@ -573,8 +631,13 @@ pub const TABLE: &[Descriptor] = &[
         flags: &["--scheduler"],
         variants: Some(SCHEDULERS),
         help: "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k \
-               before chunk k+1. A variant: the record names the one that ran, with its identity class.",
-        ..row("scheduler", SR, R, Kind::Choice(SCHEDULER_NAMES), "\"sequential\"")
+               before chunk k+1; overlapped (qwen3-tts) decodes chunk k on its own thread while chunk k+1 generates, \
+               with the same audio; auto, the default (#800), runs overlapped where it runs and sequential where it \
+               would refuse (an engine that does not split, layer statistics, every chunk streamed by frame); \
+               batched (qwen3-tts, #814) draws chunk 1 alone and the rest in batches through one pass while the \
+               earlier ones decode, with the same distribution but not the same tokens, so auto never picks it. A \
+               variant: the record names the one that ran, with its identity class.",
+        ..row("scheduler", SR, R, Kind::Choice(SCHEDULER_NAMES), "\"auto\"")
     },
     Descriptor {
         flags: &["--stream-unit"],
@@ -738,6 +801,10 @@ pub const TABLE: &[Descriptor] = &[
         help: "Adaptive playback gate maximum wait in milliseconds; 0 or unset disables it. Unsupported sinks refuse it.",
         ..row("adaptive_buffer_ms", SU, R, Kind::Int { min: 0, max: 20000 }, "null")
     },
+    Descriptor {
+        help: "Playback sink prebuffer target in milliseconds; 0 or unset disables buffering. Sinks without this policy refuse it.",
+        ..row("playback_prebuffer_ms", SU, R, Kind::Int { min: 0, max: 20000 }, "null")
+    },
     // ── book ──
     Descriptor {
         flags: &["--seed-root"],
@@ -833,9 +900,13 @@ pub struct Load {
     /// `cpu` (the default) or `cuda`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
-    /// CPU threads; 4 when not given.
+    /// CPU threads; the profile's when not given (`ggtts_load::profile`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<i32>,
+    /// The device profile, one of [`PROFILES`]; `auto` when not given. Resolution replaces `auto` with the profile it
+    /// picked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// Never download a default file.
     #[serde(skip_serializing_if = "is_false")]
     pub offline: bool,
@@ -879,6 +950,13 @@ pub struct Load {
     /// Qwen3-TTS's code-predictor CPU threads (#585); `threads` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtalker_threads: Option<i32>,
+    /// Qwen3-TTS's codec decoder CPU threads (#595); `threads` when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoder_threads: Option<i32>,
+    /// Qwen3-TTS's CPU threadpool (#593), one of [`crate::variants::CPU_THREADPOOL_NAMES`]; `per_compute` when not
+    /// given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_threadpool: Option<String>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
@@ -888,7 +966,7 @@ pub struct Load {
     /// Qwen3-TTS's codec decoder runtime ([`CODEC_RUNTIMES`]); ggml when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec_runtime: Option<String>,
-    /// Qwen3-TTS's codec decoder as a LiteRT file, for `codec_runtime` litert-cpu.
+    /// Qwen3-TTS's codec decoder as a LiteRT file, for a LiteRT `codec_runtime`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec_litert: Option<PathBuf>,
 }
@@ -924,6 +1002,8 @@ impl Load {
                 .map(|p| Value::from(p.display().to_string())),
         );
         put("subtalker_threads", self.subtalker_threads.map(Value::from));
+        put("decoder_threads", self.decoder_threads.map(Value::from));
+        put("cpu_threadpool", self.cpu_threadpool.clone().map(Value::from));
         put("max_frames", self.max_frames.map(Value::from));
         put("language", self.language.clone().map(Value::from));
         put("codec_runtime", self.codec_runtime.clone().map(Value::from));
@@ -945,6 +1025,7 @@ impl Default for Load {
             speaker: None,
             device: None,
             threads: None,
+            profile: None,
             offline: false,
             cache_dir: None,
             kitten_full_head: false,
@@ -959,6 +1040,8 @@ impl Default for Load {
             subtalker_draft_offsets: None,
             subtalker_draft_tree: None,
             subtalker_threads: None,
+            decoder_threads: None,
+            cpu_threadpool: None,
             max_frames: None,
             language: None,
             codec_runtime: None,
@@ -1105,6 +1188,8 @@ pub struct Output {
     pub stream_level_seconds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adaptive_buffer_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playback_prebuffer_ms: Option<u32>,
 }
 
 /// The book section: what only a book render takes.
@@ -1674,26 +1759,20 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
             format!("{p} refused: it must be above 0, since the sampler divides by it"),
         ));
     }
-    // LiteRT's GPU decode of this codec is wrong on the phones measured (#747): refused until it is shown right.
-    let runtime = l.codec_runtime.as_deref().unwrap_or("ggml");
-    if runtime == "litert-gpu" {
+    // Unset, the engine picks the fastest runtime that loads (#800), so only a named one is checked against the file.
+    let runtime = l.codec_runtime.as_deref().unwrap_or("auto");
+    if runtime.starts_with("litert-") && l.codec_litert.is_none() {
         return Some(Refusal::new(
             "load.codec_runtime",
-            "litert-gpu refused: LiteRT's GPU decode of this codec gives wrong audio on the phones measured (#747); \
-             use litert-cpu",
-        ));
-    }
-    if runtime == "litert-cpu" && l.codec_litert.is_none() {
-        return Some(Refusal::new(
-            "load.codec_runtime",
-            "litert-cpu needs load.codec_litert, the codec decoder exported to LiteRT",
+            format!("{runtime} needs load.codec_litert, the codec decoder exported to LiteRT"),
         ));
     }
     if runtime == "ggml" && l.codec_litert.is_some() {
         return Some(Refusal::new(
             "load.codec_litert",
-            "refused without load.codec_runtime litert-cpu: the file is what the LiteRT decoder runs, and the codec \
-             decodes on ggml",
+            "refused with load.codec_runtime ggml: the file is what a LiteRT decoder runs, and ggml decodes \
+             without it. Leave load.codec_runtime unset for the fastest LiteRT runtime that loads, or name one \
+             (litert-cpu, litert-gpu or litert-gpu-fp16)",
         ));
     }
     // A draft tree replaces the speculative predictor's chain (#724): without speculation it would do nothing.
@@ -1827,7 +1906,15 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
         0
     };
     m.insert("trace_level".into(), level.into());
-    let scheduler = &options.render.scheduler;
+    // `auto` is recorded as the scheduler it runs on this engine (#800).
+    let scheduler = match options.render.scheduler.as_str() {
+        "auto" => crate::variants::auto_scheduler(
+            &info.family,
+            options.observe.layer_stats.is_some(),
+            options.render.stream_unit == "frame_all",
+        ),
+        named => named,
+    };
     let identity = crate::variants::scheduler(scheduler).map(|v| v.identity.name());
     m.insert("scheduler".into(), json!({"name": scheduler, "identity": identity}));
     let unit = &options.render.stream_unit;
@@ -1845,9 +1932,19 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
     Value::Object(m)
 }
 
-/// The fields of a [`record`] that every `ggtts-render` report (timing, duration, each instrument's inputs) and its
-/// trace header carry beside the model files: what the render was asked to do differently.
-pub const REPORTED: [&str; 4] = ["instruction", "steer", "kitten_full_head", "sampling"];
+/// The fields of a [`record`] that `ggtts-render`'s timing and duration reports and its trace header carry beside the
+/// model files: what the render was asked to do differently. An instrument's inputs take only `instruction` and
+/// `steer` of them.
+pub const REPORTED: [&str; 5] = ["instruction", "steer", "kitten_full_head", "sampling", "batches"];
+
+/// Adds what the render did to `record`, once it has run: `batches`, the chunks each batched pass drew together
+/// (`render.scheduler` `batched`, #814), when there was one. The timing and duration reports then carry it with the
+/// other [`REPORTED`] fields. A batched render has no trace (it refuses one), and instruments are not given it.
+pub fn record_ran(record: &mut Value, batches: &[Vec<usize>]) {
+    if let (Some(m), false) = (record.as_object_mut(), batches.is_empty()) {
+        m.insert("batches".into(), json!(batches));
+    }
+}
 
 /// The [`REPORTED`] fields of `record`, those it has. A report writes these, so it cannot disagree with the record.
 pub fn reported(record: &Value) -> Map<String, Value> {

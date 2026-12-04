@@ -22,8 +22,14 @@ Future<Map<String, Object?>> bindSharedModelLease({
         'talker' => 'model',
         'model' => 'model',
         'codec' => 'codec',
+        // The codec's LiteRT export: the engine's catalog lists it on an
+        // Android LiteRT build (#818).
+        'codec_litert' => 'codec_litert',
         _ => throw StateError('Unsupported published model file role.'),
       };
+      // An optional file the install lacks is not bound: the codec then
+      // decodes on ggml.
+      if (file.optional && !lease.paths.containsKey(role)) continue;
       if (expected.containsKey(role))
         throw StateError('Ambiguous published model files.');
       expected[role] = file;
@@ -69,7 +75,18 @@ Future<Map<String, Object?>> bindSharedModelLease({
     }
     load['engine'] = model.engine;
     for (final entry in lease.paths.entries) {
-      load[entry.key] = entry.value;
+      // A LiteRT file the person chose in Settings stays theirs, and a load
+      // that names a runtime the export is not for (ggml, litert-cpu) never
+      // gets it: the engine would refuse it.
+      if (entry.key == 'codec_litert') {
+        final pin = model.files?.where((f) => f.role == 'codec_litert');
+        if (pin != null && pin.isNotEmpty && !pin.first.usedBy(load)) {
+          continue;
+        }
+        load.putIfAbsent(entry.key, () => entry.value);
+      } else {
+        load[entry.key] = entry.value;
+      }
     }
     if (model.requiresVoice &&
         (load['voice'] is! String || (load['voice'] as String).isEmpty)) {
@@ -121,10 +138,30 @@ void applySharedModelForRead(
   if (shared is! Map || target is! Map) {
     throw StateError('Shared model load document is unavailable.');
   }
-  for (final key in ['model', 'codec', 'voice', 'engine']) {
+  for (final key in ['model', 'codec', 'codec_litert', 'voice', 'engine']) {
     if (shared.containsKey(key)) target[key] = shared[key];
   }
   if (speaker == null && shared['speaker'] != null) {
     target['speaker'] = shared['speaker'];
   }
+}
+
+/// Make a read's `load.offline` match the prepared model's, so the resident
+/// engine sees the document it was prepared with and is reused, not reloaded.
+/// A model prepared from "Download model" is online and a read composes
+/// offline, and that one key used to reload the engine on the first read (a
+/// LiteRT GPU decoder then compiles again). A read whose render names
+/// `render.steer` keeps its own value: a typed steering URL resolves under the
+/// read's `offline`, so it must never inherit an online prepare's permission to
+/// download.
+void matchPreparedOffline(
+  Map<String, Object?> load,
+  Map<String, Object?> render,
+  bool? preparedOffline,
+) {
+  final target = load['load'];
+  final options = render['render'];
+  if (preparedOffline == null || target is! Map) return;
+  if (options is Map && options['steer'] != null) return;
+  target['offline'] = preparedOffline;
 }

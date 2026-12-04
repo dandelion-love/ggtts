@@ -28,6 +28,8 @@
 //! * **A download that stops sending** fails after [`READ_IDLE`] without a byte, naming the file and how much arrived.
 //!   Progress is reported every [`PROGRESS_EVERY`].
 
+pub mod profiles;
+
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -100,17 +102,174 @@ impl Release {
 /// An engine's default files are a release: the one [`defaults_for`] gives.
 pub type Defaults = Release;
 
-/// Qwen3-TTS, `hk-cantonese-1.7b`: the talker and the 12 Hz codec of `jmtl/hk-cantonese-cc0-qwen3-tts-GGUF` v0.0.5
-/// (commit `e6a823291c0189031086865033d0f5e4ad02a8ac`), on `Qwen3-TTS-12Hz-1.7B-Base`. Both files are Apache-2.0 by
-/// the repository's card. The default speaker is `hk_voice_343`, the voice the card's own example renders. It is the
-/// qwen3-tts engine's default.
+/// Qwen3-TTS, `hk-cantonese-1.7b`: the 4-bit talker and the 12 Hz codec of `jmtl/hk-cantonese-cc0-qwen3-tts-GGUF`
+/// v0.0.5 (commit `3fc8293176c9208354759510817cfccc161dabbb`), on `Qwen3-TTS-12Hz-1.7B-Base`. The talker is the
+/// release's q8_0 talker with its transformer blocks' linear weights requantized to Q4_0 and everything else as
+/// released (`crates/ggtts-qwen3-tts/scripts/cp_requant.py`, #602): 1.45x faster generation on a desktop CPU and
+/// judged not worse than q8_0 in a blind listen. Both files are Apache-2.0 by the repository's card. The default
+/// speaker is `hk_voice_343`, the voice the card's own example renders. It is the qwen3-tts engine's default; the
+/// 8-bit talker is [`QWEN3_TTS_Q8`].
 pub const QWEN3_TTS: Release = Release {
     name: "hk-cantonese-1.7b",
     title: "Hong Kong Cantonese · Qwen3-TTS 1.7B",
     description: "Recommended",
     requires_voice: false,
     engine: "qwen3-tts",
-    release: "jmtl/hk-cantonese-cc0-qwen3-tts-GGUF v0.0.5",
+    release: "jmtl/hk-cantonese-cc0-qwen3-tts-GGUF v0.0.5 (4-bit talker)",
+    files: &[
+        Pinned {
+            role: "talker",
+            file_name: "qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf",
+            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/3fc8293176c9208354759510817cfccc161dabbb/qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf",
+            size: 1_298_869_472,
+            sha256: "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f",
+            licence: "Apache-2.0",
+        },
+        Pinned {
+            role: "codec",
+            file_name: "qwen-tokenizer-12hz-q8_0.gguf",
+            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/3fc8293176c9208354759510817cfccc161dabbb/qwen-tokenizer-12hz-q8_0.gguf",
+            size: 291_150_624,
+            sha256: "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
+            licence: "Apache-2.0",
+        },
+    ],
+    speakers: &["hk_voice_343", "hk_voice_777"],
+    default_speaker: Some("hk_voice_343"),
+};
+
+/// The Qwen3-TTS 12 Hz codec decoder exported to LiteRT (#818): one file with a decode size of 64, 96, 128, 160 and
+/// 192 frames, fp16 weights, and the GPU fixes (`scripts/litert/codec_export_shared.py --fp16 --frames 64 96 128 160 192`,
+/// from `speech_tokenizer/model.safetensors` sha256 `836b7b35…`, the codec every Qwen3-TTS 12 Hz model carries). On a
+/// Galaxy Tab S9 its GPU decode gives the same samples as the t192-only file, in about half the time, since a chunk
+/// is right-padded only to the smallest decode size that holds it. The decoder is causal, so the padding never
+/// reaches the kept samples, and nothing is truncated. Android builds with LiteRT take it as `load.codec_litert` when the
+/// codec is a default one and none is given ([`codec_litert_default`]); nothing else downloads it.
+pub const QWEN3_TTS_CODEC_LITERT: Pinned = Pinned {
+    role: "codec_litert",
+    file_name: "qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
+    url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/576b5156ab3cf88d2e08c57838c2f5d418ab43b9/qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
+    size: 232_413_728,
+    sha256: "ad3573703b3985831b7b0153450296af0aebd7038b09bd309370b98e1312b2d4",
+    licence: "Apache-2.0",
+};
+
+/// Whether a load may take [`QWEN3_TTS_CODEC_LITERT`] as its `load.codec_litert` (#818), on the conditions that need
+/// no file read: the engine is Qwen3-TTS, no LiteRT file is given, `load.codec_runtime` is unset or a GPU one, the
+/// talker is not on CUDA, and the build is for Android with LiteRT (`android_litert`). The codec must also be the
+/// release's: resolved from the cache, or given as a path whose bytes are the pinned codec's ([`is_pinned`]), which
+/// `ggtts_load::default_codec_litert` checks only after this rule passes, so a desktop load never hashes its codec.
+/// The `load.codec_runtime` values under which a load takes the codec's LiteRT export by default
+/// ([`codec_litert_default`]); unset is one too. Published with the export in the C ABI's catalog
+/// (`files[].codec_runtimes`), so a front end that installs and binds the export follows this rule, not a copy of it.
+pub const CODEC_LITERT_RUNTIMES: &[&str] = &["auto", "litert-gpu-fp16", "litert-gpu"];
+
+pub fn codec_litert_default(
+    engine: &str,
+    codec_litert_given: bool,
+    codec_runtime: Option<&str>,
+    cuda: bool,
+    android_litert: bool,
+) -> bool {
+    android_litert
+        && engine == "qwen3-tts"
+        && !codec_litert_given
+        && !cuda
+        && codec_runtime.is_none_or(|r| CODEC_LITERT_RUNTIMES.contains(&r))
+}
+
+/// The files installing `release` fetches (#818): its own, then [`QWEN3_TTS_CODEC_LITERT`] where a load of it would
+/// take that export by [`codec_litert_default`] on this build (`android_litert`) and the release has a codec. A front
+/// end that installs a release's files itself and loads them offline (the Android app, through the C ABI's
+/// [`ggtts_model_catalog`](../ggtts_ffi/fn.ggtts_model_catalog.html)) then has the export at hand, from this one pin.
+/// The export is optional ([`is_optional_install`]): a release installed without it loads with the ggml decoder.
+pub fn install_files(release: &'static Release, android_litert: bool) -> Vec<&'static Pinned> {
+    let mut files: Vec<&'static Pinned> = release.files.iter().collect();
+    if codec_litert_default(release.engine, false, None, false, android_litert)
+        && release.files.iter().any(|f| f.role == "codec")
+    {
+        files.push(&QWEN3_TTS_CODEC_LITERT);
+    }
+    files
+}
+
+/// Whether `file`, one of [`install_files`], may be missing from an install that still loads (#818): the codec's LiteRT
+/// export, without which the codec decodes on ggml.
+pub fn is_optional_install(file: &Pinned) -> bool {
+    file.sha256 == QWEN3_TTS_CODEC_LITERT.sha256 && file.url == QWEN3_TTS_CODEC_LITERT.url
+}
+
+/// Whether the file at `path` is `pinned`'s: its size, then its sha256 (#818). For a codec given as a path (the
+/// Android app binds its release files as descriptors), which is the release's codec when its bytes are. A file that
+/// cannot be read is not.
+pub fn is_pinned(path: &Path, pinned: &Pinned) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() == pinned.size)
+        && hash_file(path).is_ok_and(|(size, hash)| size == pinned.size && hash == pinned.sha256)
+}
+
+/// One pinned file a load can go without (#818): its cached path, downloaded first unless `offline`. Not in the cache
+/// and `offline`, or a download that fails, is `None` with a notice through `say`, and the load goes on without it.
+pub fn resolve_optional(
+    pinned: &Pinned,
+    cache: &Cache,
+    offline: bool,
+    fetch: &dyn Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Option<ModelFile> {
+    cache.remove_abandoned_partials(pinned);
+    let cached = match cache.check(pinned, say) {
+        Ok(c) => c,
+        Err(e) => {
+            say(&format!(
+                "{} {}: {e}; going on without it",
+                pinned.role, pinned.file_name
+            ));
+            return None;
+        }
+    };
+    if !cached {
+        if offline {
+            say(&format!(
+                "{} {} is not in the cache and offline mode does not download it; going on without it",
+                pinned.role, pinned.file_name
+            ));
+            return None;
+        }
+        say(&format!(
+            "downloading {} {}, {}, from {} to {}",
+            pinned.role,
+            pinned.file_name,
+            human(pinned.size),
+            pinned.url,
+            cache.path_for(pinned).display()
+        ));
+        if let Err(e) = cache.download(pinned, fetch, say) {
+            say(&format!(
+                "{} {}: {e}; going on without it",
+                pinned.role, pinned.file_name
+            ));
+            return None;
+        }
+    }
+    Some(ModelFile {
+        role: pinned.role.to_string(),
+        path: cache.path_for(pinned),
+        source: Source::Cache,
+        sha256: Some(pinned.sha256.to_string()),
+        url: Some(pinned.url.to_string()),
+    })
+}
+
+/// The same v0.0.5 release with its 8-bit (q8_0) talker, as `hk-cantonese-1.7b` pinned before the 4-bit talker
+/// became the default: 1.9 GB of talker weights instead of 1.2, for anyone who wants the release's own numerics.
+/// The codec is the same file.
+pub const QWEN3_TTS_Q8: Release = Release {
+    name: "hk-cantonese-1.7b-q8",
+    title: "Hong Kong Cantonese · Qwen3-TTS 1.7B (8-bit)",
+    description: "The 8-bit talker · larger, slower",
+    requires_voice: false,
+    engine: "qwen3-tts",
+    release: "jmtl/hk-cantonese-cc0-qwen3-tts-GGUF v0.0.5 (8-bit talker)",
     files: &[
         Pinned {
             role: "talker",
@@ -196,7 +355,7 @@ pub const KITTEN_CANTONESE: Release = Release {
     default_speaker: None,
 };
 
-pub const RELEASES: &[&Release] = &[&QWEN3_TTS, &QWEN3_TTS_06, &KITTEN_CANTONESE];
+pub const RELEASES: &[&Release] = &[&QWEN3_TTS, &QWEN3_TTS_Q8, &QWEN3_TTS_06, &KITTEN_CANTONESE];
 
 /// Every engine that has default files: the release a render of that engine uses when it names no model. An engine
 /// left out renders only from given paths or a named release.
@@ -1209,6 +1368,72 @@ pub fn resolve(
 mod tests {
     use super::*;
 
+    /// #818: installing a Qwen3-TTS release with a codec fetches the codec's LiteRT export too, on an Android LiteRT
+    /// build only, so the Android app's offline load has it.
+    #[test]
+    fn installing_a_release_fetches_the_litert_export_only_on_an_android_litert_build() {
+        let roles =
+            |r: &'static Release, android: bool| install_files(r, android).iter().map(|p| p.role).collect::<Vec<_>>();
+        assert_eq!(
+            roles(&QWEN3_TTS, false),
+            ["talker", "codec"],
+            "a desktop build fetches the release as published"
+        );
+        assert_eq!(roles(&QWEN3_TTS, true), ["talker", "codec", "codec_litert"]);
+        assert_eq!(
+            install_files(&QWEN3_TTS, true).last().unwrap().sha256,
+            QWEN3_TTS_CODEC_LITERT.sha256
+        );
+        let optional: Vec<_> = install_files(&QWEN3_TTS, true)
+            .into_iter()
+            .filter(|f| is_optional_install(f))
+            .collect();
+        assert_eq!(optional.len(), 1, "only the export is optional");
+        assert!(
+            QWEN3_TTS.files.iter().all(|f| !is_optional_install(f)),
+            "the release's own files are required"
+        );
+        for r in RELEASES {
+            let with = install_files(r, true);
+            let takes = r.engine == "qwen3-tts" && r.files.iter().any(|f| f.role == "codec");
+            assert_eq!(with.len(), r.files.len() + usize::from(takes), "{}", r.name);
+            assert_eq!(install_files(r, false).len(), r.files.len(), "{}", r.name);
+        }
+        assert_eq!(
+            roles(&KITTEN_CANTONESE, true),
+            roles(&KITTEN_CANTONESE, false),
+            "not a Qwen3-TTS release"
+        );
+    }
+
+    /// #818: the default codec's LiteRT export is taken only on an Android build with LiteRT, for Qwen3-TTS, when no
+    /// LiteRT file is given, the codec runtime is unset or a GPU one, and the talker is not on CUDA. Each condition
+    /// alone turns it off. (Whether the codec is the release's is `is_pinned`'s, tested in `tests/cache.rs`.)
+    #[test]
+    fn the_default_codec_brings_its_litert_export_only_where_it_can_decode_on_the_gpu() {
+        let yes = codec_litert_default;
+        for runtime in [None, Some("auto"), Some("litert-gpu-fp16"), Some("litert-gpu")] {
+            assert!(yes("qwen3-tts", false, runtime, false, true), "{runtime:?}");
+        }
+        assert!(
+            !yes("qwen3-tts", false, None, false, false),
+            "not an Android LiteRT build"
+        );
+        assert!(!yes("kitten-tts-2", false, None, false, true), "another engine");
+        assert!(!yes("qwen3-tts", true, None, false, true), "a given LiteRT file");
+        assert!(!yes("qwen3-tts", false, None, true, true), "a CUDA talker");
+        for runtime in ["ggml", "litert-cpu"] {
+            assert!(!yes("qwen3-tts", false, Some(runtime), false, true), "{runtime}");
+        }
+        let p = QWEN3_TTS_CODEC_LITERT;
+        assert_eq!((p.role, p.size, p.sha256.len()), ("codec_litert", 232_413_728, 64));
+        assert!(
+            p.url.starts_with("https://") && p.url.ends_with(p.file_name),
+            "{}",
+            p.url
+        );
+    }
+
     #[test]
     fn every_release_has_a_unique_name_that_is_no_file_name_and_every_default_is_a_release() {
         let mut names: Vec<&str> = RELEASES.iter().map(|r| r.name).collect();
@@ -1233,6 +1458,37 @@ mod tests {
             assert!(is_default(d));
         }
         assert_eq!(defaults_for("qwen3-tts").map(|d| d.name), Some("hk-cantonese-1.7b"));
+    }
+
+    #[test]
+    fn the_default_talker_is_the_4_bit_one_and_the_8_bit_one_stays_selectable_by_name() {
+        let talker = |r: &Release| *r.files.iter().find(|p| p.role == "talker").unwrap();
+        let codec = |r: &Release| *r.files.iter().find(|p| p.role == "codec").unwrap();
+        let default = defaults_for("qwen3-tts").unwrap();
+        let q4 = talker(default);
+        assert_eq!(q4.file_name, "qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf");
+        assert_eq!(
+            q4.sha256,
+            "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f"
+        );
+        assert_eq!(q4.size, 1_298_869_472);
+        assert!(
+            q4.url.contains("/resolve/3fc8293176c9208354759510817cfccc161dabbb/"),
+            "{}",
+            q4.url
+        );
+        assert!(q4.url.ends_with(q4.file_name), "{}", q4.url);
+        let q8 = named("hk-cantonese-1.7b-q8").expect("the 8-bit talker is a named release");
+        assert!(!is_default(q8));
+        assert_eq!(
+            talker(q8).sha256,
+            "4eb27e5a3434d15ca818814b8e4f0f1941716654afb8543866732b62f9227041"
+        );
+        assert!(talker(q8).url.ends_with(talker(q8).file_name), "{}", talker(q8).url);
+        // One codec for both: the same bytes, so a cached codec serves either.
+        assert_eq!(codec(default).sha256, codec(q8).sha256);
+        assert_eq!(q8.speakers, default.speakers);
+        assert_eq!(q8.default_speaker, default.default_speaker);
     }
 
     #[test]
@@ -1284,7 +1540,7 @@ mod tests {
             [
                 "hk-cantonese-1.7b",
                 "qwen3-tts",
-                "2.33 GB (2333984768 bytes)",
+                "1.59 GB (1590020096 bytes)",
                 "Apache-2.0",
                 "not cached",
                 "default"

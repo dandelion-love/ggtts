@@ -51,6 +51,126 @@ class RejectingChoiceStore extends SettingsStore {
 }
 
 void main() {
+  testWidgets('adaptive telemetry respects read identity and terminal state', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, adaptiveTrial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('telemetry-green');
+      for (
+        var i = 0;
+        i < 100 &&
+            find
+                .textContaining('Generation: 0.42× real time')
+                .evaluate()
+                .isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(find.textContaining('100% of target'), findsOneWidget);
+      harness.worker!.send('telemetry-old');
+      await harness.tick();
+      expect(find.textContaining('100% of target'), findsOneWidget);
+      harness.worker!.send('adaptive-safe-stopped');
+      await harness.waitText('Read stopped.');
+      expect(
+        find.textContaining('buffer (last observed): 100% of target'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Generation: 0.42× real time'),
+        findsOneWidget,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets(
+    'adaptive telemetry expires after handoff and ignores delayed samples',
+    (tester) async {
+      final harness = await Harness.start(tester, adaptiveTrial: true);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('telemetry-green');
+        for (
+          var i = 0;
+          i < 100 &&
+              find
+                  .textContaining('Generation: 0.42× real time')
+                  .evaluate()
+                  .isEmpty;
+          i++
+        ) {
+          await harness.tick();
+        }
+        expect(find.textContaining('100% of target'), findsOneWidget);
+        harness.worker!.send('telemetry-delayed');
+        await harness.waitFor('delayed-telemetry-sent');
+        await harness.tick();
+        expect(find.textContaining('100% of target'), findsOneWidget);
+        harness.worker!.send('audio');
+        harness.worker!.send('direct-handoff');
+        await harness.tick();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1200)),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.textContaining('buffer: unavailable'), findsOneWidget);
+        expect(find.textContaining('Generation: unavailable'), findsOneWidget);
+        harness.worker!.send('adaptive-safe-stopped');
+        await harness.waitText('Read stopped.');
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  testWidgets('adaptive telemetry stays last observed after a read error', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, adaptiveTrial: true);
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('telemetry-green');
+      for (
+        var i = 0;
+        i < 100 &&
+            find
+                .textContaining('Generation: 0.42× real time')
+                .evaluate()
+                .isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(
+        find.textContaining('Generation: 0.42× real time'),
+        findsOneWidget,
+      );
+      harness.worker!.send('adaptive-safe-failure');
+      for (
+        var i = 0;
+        i < 100 && find.byKey(const Key('error')).evaluate().isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(find.byKey(const Key('error')), findsOneWidget);
+      expect(
+        find.textContaining('buffer (last observed): 100% of target'),
+        findsOneWidget,
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets(
     'adaptive direct handoff is fenced and precedes delayed renderer relay',
     (tester) async {
@@ -781,6 +901,40 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
           parent.send({
             'adaptiveFailure': 'planted adaptive monitor failure',
             'adaptiveReadId': request['adaptiveReadId'],
+          });
+        case 'telemetry-green':
+          parent.send({
+            'adaptiveReadId': request['adaptiveReadId'],
+            'adaptiveMetrics': {
+              'observedAtUs': developer.Timeline.now,
+              'rate': 420000,
+              'stale': false,
+              'pending': 100,
+              'target': 100,
+            },
+          });
+        case 'telemetry-delayed':
+          parent.send({
+            'adaptiveReadId': request['adaptiveReadId'],
+            'adaptiveMetrics': {
+              'observedAtUs': developer.Timeline.now - 2000000,
+              'rate': 990000,
+              'stale': false,
+              'pending': 0,
+              'target': 100,
+            },
+          });
+          eventPort.send('delayed-telemetry-sent');
+        case 'telemetry-old':
+          parent.send({
+            'adaptiveReadId': -1,
+            'adaptiveMetrics': {
+              'observedAtUs': developer.Timeline.now,
+              'rate': 990000,
+              'stale': false,
+              'pending': 0,
+              'target': 100,
+            },
           });
         case 'adaptive-safe-stopped':
           parent.send({'adaptiveSafe': true});

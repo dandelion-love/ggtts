@@ -114,6 +114,19 @@ fn engine_err(msg: impl Into<String>) -> Fail {
     (ERR_ENGINE, msg.into())
 }
 
+/// A Qwen3-TTS load failure, as [`engine_err`], except that a codec runtime that cannot run here (the LiteRT decoder's
+/// errors, `load.codec_runtime litert-gpu: ...`: no GPU accelerator, a library or decoder file missing or unusable) is
+/// a refusal of `load.codec_runtime` ([`key_err`]), so a front end can offer the ggml decoder instead (#758). Its
+/// message reads `load.codec_runtime: litert-gpu: ...`.
+#[cfg_attr(not(feature = "ggml"), allow(dead_code))]
+fn codec_runtime_err(msg: String) -> Fail {
+    const KEY: &str = "load.codec_runtime";
+    match msg.strip_prefix(KEY).and_then(|rest| rest.strip_prefix(' ')) {
+        Some(rest) if rest.starts_with("litert-") => key_err(KEY, format!("{KEY}: {rest}")),
+        _ => engine_err(msg),
+    }
+}
+
 /// The message of a caught panic.
 pub fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
     let msg = p
@@ -356,7 +369,9 @@ pub fn document_refusal(key: &str, at_load: bool) -> Option<&'static str> {
         }
         ("observe", _) => "instruments are out-of-process programs the CLI runs on a finished file",
         ("output", "out" | "stream_format") => "a binding hands the PCM to its caller and writes no file",
-        ("output", "adaptive_buffer_ms") => "a playback sink owns buffering; this surface does not play audio",
+        ("output", "adaptive_buffer_ms" | "playback_prebuffer_ms") => {
+            "a playback sink owns buffering; this surface does not play audio"
+        }
         ("output", "stream" | "stream_raw" | "stream_level_seconds") if at_load => {
             "a stream is per render: give it in the render document"
         }
@@ -500,6 +515,24 @@ pub fn render_defaults(o: &Options) -> Options {
         .map(|(k, s)| (k.clone(), *s))
         .collect();
     kept
+}
+
+/// Set the install up for the device from an options document (#830): the request it makes
+/// ([`crate::profile::Configure::from_options`]) through [`crate::profile::configure`], the one step every front end
+/// runs, with `fetch`. The report, as JSON text. An option configure does not take, and a profile that is not one,
+/// are [`ERR_ARG`] with their key; a download or a cache that fails is [`ERR_ENGINE`].
+pub fn configure_document(json: &str, fetch: &dyn Fetch) -> Result<String, Fail> {
+    let o = Options::from_json(json).map_err(refusal_err)?;
+    let req = crate::profile::Configure::from_options(&o).map_err(|(k, m)| key_err(&k, m))?;
+    crate::profile::configure(&req, fetch, &mut |_| {})
+        .map(|r| r.to_string())
+        .map_err(|e| {
+            if e.starts_with("load.profile") {
+                key_err("load.profile", e)
+            } else {
+                (ERR_ENGINE, e)
+            }
+        })
 }
 
 /// What a held engine's renders resolve a steering URL with ([`crate::resolve_steer`]): its load's `load.offline`
@@ -885,14 +918,47 @@ pub fn select_release(
     ggtts_models::select(engine, model).map_err(|m| key_err("load.model", format!("load.model: {m}")))
 }
 
+/// The notice a load gives when it could not use the saved profile: why, and the profile `auto` picked instead.
+pub fn saved_ignored_notice(picked: &str, why: &str) -> String {
+    format!("profile: the saved profile was not used ({why}); auto picked {picked}")
+}
+
 /// Load an engine. `notice` receives the download notice and progress of a default model file. Every refusal comes
 /// before any text is rendered; a setting the engine does not take, and `cuda` on a build without it, before any file
 /// is read or downloaded.
-pub fn open(req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -> Result<Opened, Fail> {
+pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -> Result<Opened, Fail> {
     let name = req.engine;
     let speaker = req.speaker.filter(|s| !s.is_empty());
     let instruction = req.instruction.filter(|s| !s.is_empty());
-    let threads = if req.threads <= 0 { DEFAULT_THREADS } else { req.threads };
+    // The device profile (#830), in the step every front end runs: it fills the threads when none are given, and the
+    // device when none was given. The request's device is cpu by default, so whether one was given comes from the
+    // load's options (`Tuning::device`): an explicit cpu wins over a named desktop-cuda; a request that gave no
+    // options document counts a cuda device as given and cpu as the default.
+    let given_device = req
+        .tuning
+        .device
+        .clone()
+        .or_else(|| (req.device == Device::Cuda).then(|| "cuda".to_string()));
+    let mut profiled = ggtts_core::options::Load {
+        profile: req.tuning.profile.clone(),
+        threads: (req.threads > 0).then_some(req.threads),
+        device: given_device,
+        cache_dir: req.tuning.cache_dir.clone(),
+        ..Default::default()
+    };
+    let resolved = crate::profile::apply_for(name, &mut profiled).map_err(|e| key_err("load.profile", e))?;
+    // A saved profile the load could not use is said through the notice every front end hands its caller (#830),
+    // never only in a timing report.
+    if let Some(r) = &resolved {
+        if let Some(why) = &r.saved_ignored {
+            notice(&saved_ignored_notice(r.profile, why));
+        }
+    }
+    let threads = profiled.threads.filter(|n| *n > 0).unwrap_or(DEFAULT_THREADS);
+    req.device = match profiled.device.as_deref() {
+        Some("cuda") => Device::Cuda,
+        _ => Device::Cpu,
+    };
     if name != "qwen3-tts" {
         refuse_settings(name, speaker, instruction)?;
     }
@@ -944,6 +1010,25 @@ pub fn open(req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -
         p.clone()
             .ok_or_else(|| arg_err(format!("the {name} engine needs a {what}")))
     };
+    // The default codec's LiteRT export (#818), before the default files, so a codec given as a path that is the
+    // release's (the Android app's descriptors) takes it too.
+    let mut litert = None;
+    if let (Some(models), Some(defaults)) = (&req.models, named.or_else(|| ggtts_models::defaults_for(name))) {
+        litert = crate::default_codec_litert(
+            defaults,
+            req.codec.as_deref(),
+            req.tuning.codec_litert.is_some(),
+            req.tuning.codec_runtime.as_deref(),
+            req.device == Device::Cuda,
+            models.cache,
+            models.offline,
+            models.fetch,
+            notice,
+        );
+        if let Some(f) = &litert {
+            req.tuning.codec_litert = Some(f.path.clone());
+        }
+    }
     let (model, codec, mut files) = match (&req.models, named.or_else(|| ggtts_models::defaults_for(name))) {
         (Some(models), Some(defaults)) if given_model.is_none() || req.codec.is_none() => {
             let files = resolve_defaults(
@@ -997,6 +1082,7 @@ pub fn open(req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str)) -
     if let Some(v) = &req.voice {
         files.push(ModelFile::given("voice", v.clone()));
     }
+    files.extend(litert);
     let held = load_real(
         name,
         &model,
@@ -1144,7 +1230,7 @@ fn load_real(
                 // one thread at a time.
                 .map(|e| unsafe { Held::assume_send(Box::new(e), instruction) })
                 // The library's unknown-speaker message names the CLI flag, which a binding caller does not have.
-                .map_err(|e| engine_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
+                .map_err(|e| codec_runtime_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
         }
         _ => {
             let voice = voice.ok_or_else(|| arg_err("the kitten-tts-2 engine needs a voice"))?;
@@ -1252,6 +1338,32 @@ mod planted {
 #[cfg(test)]
 mod tests {
 
+    /// #758: a LiteRT decoder that cannot load (here, no GPU accelerator) is a refusal of `load.codec_runtime`, with
+    /// its key, so the app's decoder picker can offer ggml; any other load failure stays an engine error with no key.
+    #[test]
+    fn a_litert_load_failure_refuses_the_codec_runtime_by_its_key() {
+        for runtime in ["litert-gpu", "litert-gpu-fp16", "litert-cpu"] {
+            let engine_message = format!("load.codec_runtime {runtime}: LiteRT registered no GPU accelerator");
+            let Err(((code, msg), key)) = super::guard_keyed(|| -> Result<(), super::Fail> {
+                Err(super::codec_runtime_err(engine_message.clone()))
+            }) else {
+                panic!("refused")
+            };
+            assert_eq!(code, super::ERR_ARG, "{msg}");
+            assert_eq!(key.as_deref(), Some("load.codec_runtime"), "{msg}");
+            assert_eq!(
+                msg,
+                format!("load.codec_runtime: {runtime}: LiteRT registered no GPU accelerator")
+            );
+        }
+        let Err(((code, msg), key)) = super::guard_keyed(|| -> Result<(), super::Fail> {
+            Err(super::codec_runtime_err("no speaker \"x\"".into()))
+        }) else {
+            panic!("refused")
+        };
+        assert_eq!((code, key), (super::ERR_ENGINE, None), "{msg}");
+    }
+
     /// Every key EXACT_SEED_EXCLUDES lists is reset, value and mark, when a render document gives render.seed: a key
     /// added to the list without its reset in layer_render fails here, at test time, not in a user's render.
     #[test]
@@ -1313,6 +1425,84 @@ mod tests {
         )
         .unwrap_or_else(|e| panic!("{e:?}"));
         slot(opened.held)
+    }
+
+    fn open_fake(tuning: crate::Tuning, device: Device) -> Result<Opened, Fail> {
+        open(
+            Request {
+                engine: "fake",
+                model: None,
+                codec: None,
+                voice: None,
+                speaker: None,
+                instruction: None,
+                device,
+                threads: 0,
+                models: None,
+                tuning,
+            },
+            &wording(),
+            &mut |_| {},
+        )
+    }
+
+    /// #830 review F2: a saved profile the load cannot use is said through the load's notice, which every front end
+    /// hands its caller, not only in a timing report.
+    #[test]
+    fn an_unusable_saved_profile_is_a_notice() {
+        let dir = std::env::temp_dir().join(format!("ggtts-saved-notice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(crate::profile::SAVED_FILE), "not json").unwrap();
+        let mut said = Vec::new();
+        let opened = open(
+            Request {
+                engine: "fake",
+                model: None,
+                codec: None,
+                voice: None,
+                speaker: None,
+                instruction: None,
+                device: Device::Cpu,
+                threads: 0,
+                models: None,
+                tuning: crate::Tuning {
+                    cache_dir: Some(dir.clone()),
+                    ..Default::default()
+                },
+            },
+            &wording(),
+            &mut |m| said.push(m.to_string()),
+        );
+        assert!(opened.is_ok());
+        assert!(
+            said.iter()
+                .any(|m| m.starts_with("profile: the saved profile was not used") && m.contains("not JSON")),
+            "{said:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #830: an explicit cpu device wins over a named desktop-cuda; with no device given, the named profile's cuda is
+    /// used. The fake engine runs on cpu only, so cuda reaching it is refused: that refusal is how the test sees it.
+    #[test]
+    fn an_explicit_cpu_device_wins_over_a_named_cuda_profile() {
+        let named = |device: Option<&str>| crate::Tuning {
+            profile: Some("desktop-cuda".into()),
+            device: device.map(str::to_string),
+            ..Default::default()
+        };
+        assert!(open_fake(named(Some("cpu")), Device::Cpu).is_ok(), "explicit cpu kept");
+        let e = open_fake(named(None), Device::Cpu)
+            .err()
+            .expect("the profile's cuda reaches the engine");
+        assert!(e.1.contains("CPU only"), "{e:?}");
+        // An explicit cuda is not undone by a cpu profile either.
+        let cuda = crate::Tuning {
+            profile: Some("desktop-cpu".into()),
+            device: Some("cuda".into()),
+            ..Default::default()
+        };
+        assert!(open_fake(cuda, Device::Cuda).is_err(), "explicit cuda kept");
     }
 
     /// A second call while the engine renders is busy; a panic marks it dead and runs `on_panic` once.

@@ -1,5 +1,18 @@
 import 'dart:convert';
-import 'dart:io';
+
+/// Playback is owned by the output sink, not the render binding. Validate the
+/// shared document value before removing it from documents sent to the engine.
+int playbackPrebufferMs(Map<String, Object?> saved) {
+  final output = saved['output'];
+  if (output is! Map || !output.containsKey('playback_prebuffer_ms')) return 0;
+  final value = output['playback_prebuffer_ms'];
+  if (value is! int || value < 0 || value > 20000) {
+    throw const FormatException(
+      'output.playback_prebuffer_ms must be an integer from 0 to 20000.',
+    );
+  }
+  return value;
+}
 
 /// The reader owns the adaptive software policy; model calls must never see it.
 /// A positive value is an upper bound on a software gate wait, not startup latency.
@@ -21,20 +34,35 @@ int? adaptiveBufferWait(Map<String, Object?> saved) {
   return value;
 }
 
+/// A saved value, including explicit zero, wins over a diagnostic override.
+int effectivePlaybackPrebufferMs(
+  Map<String, Object?> saved, {
+  int trialMs = 0,
+}) {
+  final value = playbackPrebufferMs(saved);
+  final output = saved['output'];
+  if (output is Map && output.containsKey('playback_prebuffer_ms'))
+    return value;
+  if (trialMs < 0 || trialMs > 20000) {
+    throw const FormatException(
+      'Trial playback prebuffer must be from 0 to 20000.',
+    );
+  }
+  return trialMs;
+}
+
 /// Combine saved options with the explicit action's cache, offline and voice choices.
 Map<String, Object?> composeLoadDocument(
   Map<String, Object?> saved,
   String? cacheDir, {
   bool offline = true,
   String? speaker,
-  bool? isAndroid,
 }) {
+  playbackPrebufferMs(saved);
   final doc = Map<String, Object?>.from(jsonDecode(jsonEncode(saved)) as Map);
   final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
   if (cacheDir != null) load.putIfAbsent('cache_dir', () => cacheDir);
-  if (isAndroid ?? Platform.isAndroid) {
-    load.putIfAbsent('threads', () => 4);
-  }
+  // Threads are the device profile's (load.profile, resolved in the library) unless the person set them.
   load['offline'] = offline;
   if (speaker != null && speaker.isNotEmpty) load['speaker'] = speaker;
   doc['load'] = load;
@@ -69,6 +97,7 @@ Map<String, Object?> composeLoadDocument(
       'stream',
       'stream_raw',
       'stream_level_seconds',
+      'playback_prebuffer_ms',
       'adaptive_buffer_ms',
     ]) {
       loadOutput.remove(key);
@@ -97,11 +126,13 @@ Map<String, Object?> renderOptions({
   String? streamUnit,
   bool supportsStreamUnit = true,
 }) {
+  playbackPrebufferMs(saved);
   final snapshot = Map<String, Object?>.from(
     jsonDecode(jsonEncode(saved)) as Map,
   );
   final render = Map<String, Object?>.from((snapshot['render'] as Map?) ?? {});
   final output = Map<String, Object?>.from((snapshot['output'] as Map?) ?? {});
+  output.remove('playback_prebuffer_ms');
   output.remove('adaptive_buffer_ms');
   if (steering != null && steering.trim().isNotEmpty) {
     render['steer'] = steering.trim();

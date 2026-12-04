@@ -14,10 +14,12 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
+import 'adaptive_buffer_status.dart';
 import 'adaptive_trial.dart';
 import 'adaptive_trial_logic.dart';
 import 'adaptive_trial_output.dart';
 import 'playback_session.dart';
+import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'queue_controller.dart';
@@ -27,6 +29,7 @@ import 'queue_shutdown.dart';
 import 'diagnostics_server.dart';
 import 'diagnostic_shared_storage.dart';
 import 'diagnostic_steering.dart';
+import 'device_profile.dart';
 import 'download_progress.dart';
 import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
@@ -303,6 +306,13 @@ Future<void> renderWithSession(
   int? sampleRate;
   PcmQueue? queue;
   PendingRead? pending;
+  // Sink-owned policy, validated before dispatch. The trial override remains
+  // available for isolated measurements and never overrides a saved choice.
+  final trialPrebufferMs =
+      request['playbackPrebufferMs'] as int? ??
+      request['trialPrebufferMs'] as int? ??
+      0;
+  final trialBufferDiagnostics = request['trialBufferDiagnostics'] == true;
   AdaptiveTrialOutput? adaptiveOutput;
   AdaptiveTrialProducer? adaptiveProducer;
   var unsafeAdaptiveCleanup = false;
@@ -359,6 +369,16 @@ Future<void> renderWithSession(
       }
       audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
       audioAttached = true;
+      if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
+        if (audio is! BufferedReadPlayback ||
+            !(audio as BufferedReadPlayback).supportsBufferedStart ||
+            (trialBufferDiagnostics &&
+                !(audio as BufferedReadPlayback).supportsBufferDiagnostics)) {
+          throw UnsupportedError(
+            'Buffered output is unavailable for this audio backend.',
+          );
+        }
+      }
       if (request['adaptiveTrial'] == true) {
         final adaptiveWait = request['adaptiveWaitMs'];
         final clock = request['adaptiveClock'];
@@ -404,14 +424,43 @@ Future<void> renderWithSession(
           Map<String, Object?>.from(request['render'] as Map),
           (piece) {
             adaptiveProducer?.beginPiece(piece);
+            final deferEmpty =
+                request['adaptiveTrial'] == true &&
+                adaptiveProducer == null &&
+                piece.samples.isEmpty;
             spectrumPiece = piece;
             try {
               timings.piece(
                 samples: piece.samples.length,
                 rate: piece.rate,
                 setup: () {
+                  if (deferEmpty) return;
                   if (!audioReady) {
-                    if (audio.init(sampleRate: piece.rate) != 0) {
+                    final int initResult;
+                    if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
+                      if (trialPrebufferMs > playbackBufferMs(piece.rate)) {
+                        throw StateError(
+                          'Playback prebuffer exceeds this output buffer capacity.',
+                        );
+                      }
+                      if (audio is! BufferedReadPlayback ||
+                          !(audio as BufferedReadPlayback)
+                              .supportsBufferedStart ||
+                          (trialBufferDiagnostics &&
+                              !(audio as BufferedReadPlayback)
+                                  .supportsBufferDiagnostics)) {
+                        throw UnsupportedError(
+                          'Buffered output is unavailable for this audio backend.',
+                        );
+                      }
+                      initResult = (audio as BufferedReadPlayback).initBuffered(
+                        sampleRate: piece.rate,
+                        prebufferMs: trialPrebufferMs,
+                      );
+                    } else {
+                      initResult = audio.init(sampleRate: piece.rate);
+                    }
+                    if (initResult != 0) {
                       if (audio.state() == 3) throw ReadStopped();
                       throw StateError('Could not initialize audio playback.');
                     }
@@ -419,11 +468,18 @@ Future<void> renderWithSession(
                     sampleRate = piece.rate;
                     queue = PcmQueue(
                       audio.push,
+                      maxChunkSamples:
+                          (piece.rate * playbackBufferMs(piece.rate) ~/ 1000)
+                              .clamp(1, 2048),
                       onFirstHandoff: () {
                         port.send({'audioHandedOff': true, 'rate': piece.rate});
                       },
                     );
-                    port.send({'audioReady': true, 'rate': piece.rate});
+                    port.send({
+                      'audioReady': true,
+                      'rate': piece.rate,
+                      if (trialPrebufferMs > 0) 'buffered': true,
+                    });
                   }
                   if (sampleRate != piece.rate) {
                     throw StateError(
@@ -431,8 +487,11 @@ Future<void> renderWithSession(
                     );
                   }
                 },
-                save: () => pending!.append(piece),
+                save: () {
+                  if (!deferEmpty) pending!.append(piece);
+                },
                 handoff: () {
+                  if (deferEmpty) return;
                   if (adaptiveProducer != null) {
                     adaptiveProducer!.pushPiece(piece);
                   } else {
@@ -495,7 +554,8 @@ Future<void> renderWithSession(
           onBoundaryEventEntry: request['adaptiveTrial'] == true
               ? (frames, rate) {
                   final clock = request['adaptiveClock'] as int;
-                  final first = rate != null && adaptiveProducer == null;
+                  final first =
+                      rate != null && frames > 0 && adaptiveProducer == null;
                   final frozen =
                       first && adaptiveOutput!.api.hasFirstClockRecord;
                   if (frozen) {
@@ -611,6 +671,13 @@ Future<void> renderWithSession(
           },
         });
       }
+      if (audioReady && (trialPrebufferMs > 0 || trialBufferDiagnostics)) {
+        final ended = (audio as BufferedReadPlayback).endInput();
+        if (ended != 0) {
+          if (audio.state() == 3) throw ReadStopped();
+          throw StateError('Could not finish buffered audio input.');
+        }
+      }
       port.send({'generationEnded': true});
       if (adaptiveOutput != null) await adaptiveOutput!.finish();
       if (audioReady) {
@@ -666,6 +733,20 @@ Future<void> renderWithSession(
               throw StateError('Queue monitor did not stop. Restart the app.');
           } finally {
             answer.close();
+          }
+        }
+        if (audioAttached &&
+            trialBufferDiagnostics &&
+            audio is BufferedReadPlayback) {
+          try {
+            port.send({
+              'finalBufferCounters': (audio as BufferedReadPlayback)
+                  .bufferDiagnostics(),
+              'bufferRate': sampleRate,
+            });
+          } catch (_) {
+            // Observation must never prevent audio release.
+            port.send({'finalBufferCounters': null});
           }
         }
         if (audioAttached && audio.release() != 0) {
@@ -1057,6 +1138,8 @@ class ReadPage extends StatefulWidget {
     this.sharedFolderPicker,
     this.sharedInventoryStore,
     this.loadCatalogOverride,
+    this.configureOverride,
+    this.deviceProfileFile,
     this.prefetchSteeringOverride,
     this.adaptiveTrialOverride,
     this.adaptiveConfig,
@@ -1096,6 +1179,17 @@ class ReadPage extends StatefulWidget {
   final Future<SharedModelInventoryStore> Function()? sharedInventoryStore;
   @visibleForTesting
   final Future<List<PublishedModel>> Function()? loadCatalogOverride;
+
+  /// Stands in for ggtts_configure (#830): the options document in, the
+  /// report (`ggtts-profile/1`) out.
+  @visibleForTesting
+  final Future<Map<String, Object?>> Function(Map<String, Object?>)?
+  configureOverride;
+
+  /// Where the app keeps the last configure report; `device-profile.json` in
+  /// the app's support folder unless a test names another.
+  @visibleForTesting
+  final Future<File> Function()? deviceProfileFile;
   @visibleForTesting
   final Future<bool> Function(String, String?)? prefetchSteeringOverride;
   final bool? adaptiveTrialOverride;
@@ -1150,7 +1244,7 @@ class _ReadPageState extends State<ReadPage> {
   int? _adaptiveTrialId, _adaptiveClockId;
   int? _adaptiveRateMillionths;
   bool _adaptiveRateStale = false;
-  int? _adaptivePending;
+  int? _adaptivePending, _adaptiveTarget, _adaptiveMetricsAtUs;
   String? _adaptiveFailure;
   bool _adaptiveMonitorClosing = false;
   final _text = TextEditingController(text: '今日天氣幾好，我哋出去行下啦。');
@@ -1179,6 +1273,26 @@ class _ReadPageState extends State<ReadPage> {
   // with; and whether the last preparation was refused for the decoder runtime.
   List<String> _codecRuntimes = const [];
   String? _activeCodecRuntime;
+
+  /// Bytes of optional release files (the codec's LiteRT export) the shared
+  /// install lacks; non-null shows the one-line offer to download them.
+  int? _decoderOffer;
+
+  /// Set by the offer's button: the next prepare also fetches optional files.
+  bool _fetchDecoder = false;
+
+  /// The device profile this install renders with (#830), from ggtts's
+  /// configure step: which optional files an install fetches.
+  DeviceProfile? _deviceProfile;
+
+  /// Set by "Optimize for this device": the next prepare configures again.
+  bool _reconfigure = false;
+
+  /// Why the last configure failed, shown beside the device profile.
+  String? _configureError;
+
+  /// What the last "Optimize for this device" did.
+  String? _optimizeNote;
   bool _codecRuntimeRefused = false;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
@@ -1232,8 +1346,17 @@ class _ReadPageState extends State<ReadPage> {
   AudioPlayer? _diagnosticPlayer;
   SavedRead? _diagnosticSaved;
   final List<String> _diagnosticTimings = [];
+  BufferDiagnostics? _bufferSnapshot;
+  bool _bufferSnapshotUnavailable = false;
+  int? _bufferRate;
+  int _bufferSnapshotSequence = 0;
   Map<String, Object?>? _diagnosticEvidence;
   final List<DeliveryTiming> _deliveryTimings = [];
+
+  /// The current read reached its end (#850): set only where the queue is
+  /// marked completed, cleared when a read starts. Anything else (running,
+  /// stopped, failed) makes the timing panel's RTF line partial.
+  bool _readCompleted = false;
   bool _showEngineDetails = false;
   ImportedBook? _importedBook;
   int _chapter = 0;
@@ -1301,6 +1424,7 @@ class _ReadPageState extends State<ReadPage> {
     _sharedInbox?.onAvailable(_pollSharedText);
     _pollSharedText();
     _refreshPending();
+    unawaited(_readKeptProfile());
     if (widget.loadCatalogOverride != null ||
         (widget.prepare == null && widget.prepareWithProgress == null)) {
       unawaited(
@@ -1732,6 +1856,8 @@ class _ReadPageState extends State<ReadPage> {
     final load = document['load'] as Map;
     final selected = load['model'];
     final engine = load['engine'];
+    final fetchOptional = _fetchDecoder;
+    _fetchDecoder = false;
     if (load['codec'] != null ||
         (selected is String &&
             selected.isNotEmpty &&
@@ -1752,6 +1878,13 @@ class _ReadPageState extends State<ReadPage> {
     if (model.files == null || model.files!.isEmpty) {
       throw const PublishedModelFilesUnavailable();
     }
+    // The library fetches nothing here (offline): the app installs the
+    // profile's files into the shared folder itself.
+    final reconfigure = _reconfigure;
+    _reconfigure = false;
+    final profile = model.engine == 'qwen3-tts'
+        ? await _configureDevice(load, offline: true, again: reconfigure)
+        : null;
     final store = await _sharedInventoryStore();
     var inventory = await store.load();
     var tree = inventory.preferredTree;
@@ -1763,46 +1896,64 @@ class _ReadPageState extends State<ReadPage> {
       await store.save(inventory);
     }
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
-    if (inventory.documentsFor(tree, model) == null) {
-      if (offline) throw const _SharedModelMissing(hasFolder: true);
-      final cancellation = _modelTransferCancellation =
-          ModelTransferCancellation();
-      final progressClock = Stopwatch()..start();
-      final progressThrottle = DownloadProgressThrottle();
-      inventory = await installSharedModel(
-        store: store,
-        inventory: inventory,
-        tree: tree,
-        model: model,
-        cancellation: cancellation,
-        source: load['cache_dir'] is String
-            ? preferCachedModelSource(Directory(load['cache_dir'] as String))
-            : httpsModelSource,
-        onProgress: (file, received, total) {
-          if (mounted &&
-              !_prepareStopped &&
-              progressThrottle.shouldShow(
-                file.role,
-                received,
-                total,
-                progressClock.elapsed,
-              )) {
-            setState(() {
-              _downloadProgress = DownloadProgress(
-                received / 1000000,
-                total / 1000000,
-                (received * 100 ~/ total).clamp(0, 100),
-                0,
-              );
-              _status = 'Preparing model files…';
-            });
-          }
-        },
-      );
-    }
+    final installTree = tree;
+    final done = await installForProfile(
+      inventory: inventory,
+      tree: tree,
+      model: model,
+      plan: SharedInstallPlan(profile, load),
+      fetchOptional: fetchOptional,
+      reconfigure: reconfigure,
+      offline: offline,
+      install: (wants) {
+        final cancellation = _modelTransferCancellation =
+            ModelTransferCancellation();
+        final progressClock = Stopwatch()..start();
+        final progressThrottle = DownloadProgressThrottle();
+        return installSharedModel(
+          store: store,
+          inventory: inventory,
+          tree: installTree,
+          model: model,
+          cancellation: cancellation,
+          wants: wants,
+          source: load['cache_dir'] is String
+              ? preferCachedModelSource(Directory(load['cache_dir'] as String))
+              : httpsModelSource,
+          onProgress: (file, received, total) {
+            if (mounted &&
+                !_prepareStopped &&
+                progressThrottle.shouldShow(
+                  file.role,
+                  received,
+                  total,
+                  progressClock.elapsed,
+                )) {
+              setState(() {
+                _downloadProgress = DownloadProgress(
+                  received / 1000000,
+                  total / 1000000,
+                  (received * 100 ~/ total).clamp(0, 100),
+                  0,
+                );
+                _status = 'Preparing model files…';
+              });
+            }
+          },
+        );
+      },
+    );
+    if (done.needsDownload) throw const _SharedModelMissing(hasFolder: true);
+    inventory = done.inventory;
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
-    final files = inventory.documentsFor(tree, model);
+    final files = inventory.documentsFor(tree, model, load: load);
     if (files == null) throw const _SharedModelMissing(hasFolder: true);
+    if (mounted) {
+      setState(() {
+        _decoderOffer = done.offerBytes == 0 ? null : done.offerBytes;
+        if (reconfigure) _optimizeNote = optimizeNote(profile, done.written);
+      });
+    }
     final AndroidSharedModelLease lease;
     try {
       lease = await AndroidSharedModelLease.open(tree: tree, files: files);
@@ -1832,6 +1983,108 @@ class _ReadPageState extends State<ReadPage> {
     adopt: _resident.adoptModelLease,
     cancelled: () => _prepareStopped || !mounted,
   );
+
+  /// The device profile from ggtts's configure step (#830): the one kept from
+  /// the last configure, unless `again`, else a new one picked from the device
+  /// and saved in the cache, so every later load uses it. Null when the
+  /// library cannot configure (an older library, no native library): the
+  /// install then keeps every file, as before profiles.
+  Future<DeviceProfile?> _configureDevice(
+    Map load, {
+    required bool offline,
+    bool again = false,
+  }) async {
+    if (!again && _deviceProfile != null) return _deviceProfile;
+    if (!again) {
+      final profile = await _readKeptProfile();
+      if (profile != null) return profile;
+    }
+    File? kept;
+    try {
+      kept = await _keptProfileFile();
+    } catch (_) {
+      // No support folder: the profile lasts this session.
+    }
+    final request = <String, Object?>{
+      'offline': offline,
+      if (load['cache_dir'] is String) 'cache_dir': load['cache_dir'],
+      if (load['device'] is String) 'device': load['device'],
+    };
+    try {
+      final report = await (widget.configureOverride ?? configureNative)({
+        'load': request,
+      });
+      final profile = DeviceProfile.fromReport(report);
+      if (profile == null) {
+        _setConfigureError('the library returned no profile');
+        return null;
+      }
+      try {
+        await kept?.writeAsString(jsonEncode(report));
+      } catch (_) {
+        // Kept for this session only; the library saved its own copy.
+      }
+      _setConfigureError(null);
+      return _setDeviceProfile(profile);
+    } catch (error) {
+      _setConfigureError('$error');
+      return null;
+    }
+  }
+
+  void _setConfigureError(String? error) {
+    if (mounted) {
+      setState(() => _configureError = error);
+    } else {
+      _configureError = error;
+    }
+  }
+
+  Future<File> _keptProfileFile() async => widget.deviceProfileFile != null
+      ? widget.deviceProfileFile!()
+      : File('${(await readAppSupportDirectory()).path}/device-profile.json');
+
+  /// The profile kept from the last configure, so the app shows it from the
+  /// start rather than "not set up" until the next configure.
+  Future<DeviceProfile?> _readKeptProfile() async {
+    try {
+      final profile = DeviceProfile.fromReport(
+        jsonDecode(await (await _keptProfileFile()).readAsString()),
+      );
+      if (profile != null && _deviceProfile == null) {
+        return _setDeviceProfile(profile);
+      }
+      return profile;
+    } catch (_) {
+      return null; // None kept yet.
+    }
+  }
+
+  DeviceProfile _setDeviceProfile(DeviceProfile profile) {
+    if (mounted) setState(() => _deviceProfile = profile);
+    return _deviceProfile = profile;
+  }
+
+  /// "Optimize for this device": pick the profile from the device again, fetch
+  /// the files it renders with that the install lacks, and load with it.
+  Future<void> _optimizeForDevice() {
+    setState(() {
+      _reconfigure = true;
+      _fetchDecoder = true;
+      _decoderOffer = null;
+      _optimizeNote = null;
+    });
+    return _prepare(offline: false);
+  }
+
+  /// The offer's button: fetch the optional files and load again with them.
+  Future<void> _downloadDecoder() {
+    setState(() {
+      _fetchDecoder = true;
+      _decoderOffer = null;
+    });
+    return _prepare(offline: false);
+  }
 
   Future<void> _prepare({bool offline = true}) async {
     _epubGeneration++;
@@ -1915,6 +2168,30 @@ class _ReadPageState extends State<ReadPage> {
         if (mounted) setState(() => _status = 'Model preparation stopped.');
         return;
       }
+      final androidShared =
+          widget.sharedDocumentOverride != null ||
+          (Platform.isAndroid &&
+              widget.prepare == null &&
+              widget.prepareWithProgress == null);
+      if (_reconfigure && !androidShared) {
+        // Off Android the library's cache is the install: configure fetches
+        // the profile's files into it.
+        _reconfigure = false;
+        if (mounted) setState(() => _status = 'Setting up for this device…');
+        final profile = await _configureDevice(
+          load,
+          offline: offline,
+          again: true,
+        );
+        if (mounted) {
+          setState(
+            () => _optimizeNote = optimizeNote(
+              profile,
+              profile?.fetched ?? const [],
+            ),
+          );
+        }
+      }
       if (widget.sharedDocumentOverride != null ||
           (Platform.isAndroid &&
               widget.prepare == null &&
@@ -1967,7 +2244,7 @@ class _ReadPageState extends State<ReadPage> {
         _caps = caps;
         _schema = schema;
         _codecRuntimes = codecRuntimesOf(caps);
-        _activeCodecRuntime = runtime is String ? runtime : 'ggml';
+        _activeCodecRuntime = activeCodecRuntimeOf(caps, runtime);
         _preparedOffline =
             ((document['load'] as Map)['offline'] as bool?) ?? false;
         _supportsEvidence = result['stream_evidence'] == true;
@@ -2524,12 +2801,19 @@ class _ReadPageState extends State<ReadPage> {
         });
       return;
     }
+    _bufferSnapshot = null;
+    _bufferSnapshotUnavailable = false;
+    _bufferRate = null;
+    _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
+    _readCompleted = false;
     _adaptiveTrialId = null;
     _adaptiveClockId = null;
     _adaptiveRateMillionths = null;
     _adaptiveRateStale = false;
     _adaptivePending = null;
+    _adaptiveTarget = null;
+    _adaptiveMetricsAtUs = null;
     _adaptiveFailure = null;
     _adaptiveMonitorClosing = false;
     final queueReadId = ++_queueReadId;
@@ -2639,9 +2923,15 @@ class _ReadPageState extends State<ReadPage> {
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
+      matchPreparedOffline(load, render, _preparedOffline);
+      final prebufferMs = effectivePlaybackPrebufferMs(
+        _settings,
+        trialMs: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS'),
+      );
       final options = <String, Object?>{
         'load_document': load,
         'render_document': render,
+        'playback_prebuffer_ms': prebufferMs,
         if (adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
       };
@@ -2749,6 +3039,9 @@ class _ReadPageState extends State<ReadPage> {
           'cancellable': _cancellable,
           if (_adaptiveTrial) 'adaptiveClock': initial['adaptiveClock'],
           'queueMonitorManaged': true,
+          'playbackPrebufferMs': prebufferMs,
+          if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS'))
+            'trialBufferDiagnostics': true,
           if (observeEvidence) 'observeEvidence': true,
           if (followAudio || followHandoff || followGeneration)
             'followEvidence': true,
@@ -2899,10 +3192,22 @@ class _ReadPageState extends State<ReadPage> {
               !_gate.terminal &&
               !_gate.stopRequested) {
             final value = message['adaptiveMetrics'] as Map;
+            final observedAt = value['observedAtUs'];
+            final now = Timeline.now;
+            if (observedAt is! int ||
+                observedAt <= 0 ||
+                observedAt > now ||
+                now - observedAt > 1000000 ||
+                (_adaptiveMetricsAtUs != null &&
+                    observedAt < _adaptiveMetricsAtUs!)) {
+              continue;
+            }
             setState(() {
               _adaptiveRateMillionths = value['rate'] as int?;
               _adaptiveRateStale = value['stale'] == true;
               _adaptivePending = value['pending'] as int?;
+              _adaptiveTarget = value['target'] as int?;
+              _adaptiveMetricsAtUs = observedAt;
             });
             continue;
           }
@@ -2914,6 +3219,29 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['readId'] != null) {
+            final value = BufferDiagnostics.tryParse(message['bufferCounters']);
+            final sequence = message['sequence'];
+            if (mounted &&
+                _queueReadId == queueReadId &&
+                message['readId'] == queueReadId &&
+                sequence is int &&
+                sequence > _bufferSnapshotSequence &&
+                value != null &&
+                !_gate.terminal &&
+                !_gate.stopRequested) {
+              _bufferSnapshotSequence = sequence;
+              if (_bufferSnapshot != value) {
+                final rate = message['rate'];
+                setState(() {
+                  _bufferSnapshot = value;
+                  _bufferSnapshotUnavailable = false;
+                  if (rate is int && rate > 0) _bufferRate = rate;
+                });
+                debugPrint(
+                  'ggtts-buffer seq=$sequence rate=$_bufferRate entries=${value.entries} releases=${value.releases} gatedFrames=${value.gatedFrames} missingFrames=${value.missingFrames} flags=${value.flags}',
+                );
+              }
+            }
             _queue.receive(message);
             if (followHandoff &&
                 follower != null &&
@@ -3059,6 +3387,27 @@ class _ReadPageState extends State<ReadPage> {
             _updateFollowing(book, follower);
             continue;
           }
+          if (message.containsKey('finalBufferCounters')) {
+            final value = BufferDiagnostics.tryParse(
+              message['finalBufferCounters'],
+            );
+            if (mounted && _queueReadId == queueReadId) {
+              final rate = message['bufferRate'];
+              setState(() {
+                _bufferSnapshot = value;
+                _bufferSnapshotUnavailable = value == null;
+                if (rate is int && rate > 0) _bufferRate = rate;
+              });
+              if (value == null) {
+                debugPrint('ggtts-buffer final unavailable');
+              } else {
+                debugPrint(
+                  'ggtts-buffer final rate=$_bufferRate entries=${value.entries} releases=${value.releases} gatedFrames=${value.gatedFrames} missingFrames=${value.missingFrames} flags=${value.flags}',
+                );
+              }
+            }
+            continue;
+          }
           if (message['generationEnded'] == true) {
             if (!_gate.stopRequested) _queue.draining();
             continue;
@@ -3079,7 +3428,7 @@ class _ReadPageState extends State<ReadPage> {
               mounted &&
               !_gate.terminal &&
               !_gate.stopRequested &&
-              _deliveryTimings.length < 128) {
+              _deliveryTimings.length < maxDeliveries) {
             setState(
               () => _deliveryTimings.add(
                 DeliveryTiming(
@@ -3117,7 +3466,9 @@ class _ReadPageState extends State<ReadPage> {
             if (mounted) {
               setState(() {
                 _audioReady = true;
-                if (!_gate.stopRequested) _status = 'Reading...';
+                if (!_gate.stopRequested) {
+                  _status = 'Reading...';
+                }
               });
             }
             continue;
@@ -3140,6 +3491,10 @@ class _ReadPageState extends State<ReadPage> {
                   'audio': initial['audio'],
                   'rate': message['rate'],
                   'readId': queueReadId,
+                  if (const bool.fromEnvironment(
+                    'GGTTS_TRIAL_BUFFER_DIAGNOSTICS',
+                  ))
+                    'bufferDiagnostics': true,
                 }, onExit: monitorExit.sendPort);
                 queueMonitor = monitor;
                 if (_gate.stopRequested || !mounted) {
@@ -3219,6 +3574,7 @@ class _ReadPageState extends State<ReadPage> {
         }
         if (completedStatus != null && !_gate.stopRequested && !workerStopped) {
           _queue.completed();
+          _readCompleted = true;
           if (observeEvidence) _diagnosticEvidence = evidenceSummary;
         }
       }
@@ -3681,7 +4037,7 @@ class _ReadPageState extends State<ReadPage> {
             _preparing
                 ? 'Preparing model…'
                 : _missingCachedModel && _selectedPublishedModel != null
-                ? 'Up to ${(_selectedPublishedModel!.sizeBytes / 1000000000).toStringAsFixed(2)} GB'
+                ? 'Up to ${((_deviceProfile?.installBytes(_selectedPublishedModel!) ?? _publishedInstallBytes(_selectedPublishedModel!)) / 1000000000).toStringAsFixed(2)} GB'
                 : _caps == null
                 ? 'Model not ready'
                 : _status == 'Model ready.'
@@ -3887,6 +4243,14 @@ class _ReadPageState extends State<ReadPage> {
                               ],
                               if (_queue.visible)
                                 SoftwareQueueStatus(value: _queue.display),
+                              if (_bufferSnapshot != null)
+                                Text(
+                                  '${_bufferSnapshot!.label}${_bufferRate == null ? '' : ' Sample rate: $_bufferRate Hz.'}',
+                                ),
+                              if (_bufferSnapshotUnavailable)
+                                const Text(
+                                  'Final software callback counters unavailable.',
+                                ),
                               if (_busy &&
                                   _follower != null &&
                                   (!_follower!.valid || _follower!.suspended))
@@ -3916,6 +4280,25 @@ class _ReadPageState extends State<ReadPage> {
                                   ),
                                 ),
                             ],
+                            if (_adaptiveTrial &&
+                                (_queue.visible ||
+                                    _adaptiveMetricsAtUs != null))
+                              AdaptiveBufferStatus(
+                                pending: _adaptivePending,
+                                target: _adaptiveTarget,
+                                rateMillionths: _adaptiveRateMillionths,
+                                rateStale: _adaptiveRateStale,
+                                fresh:
+                                    _adaptiveMetricsAtUs != null &&
+                                    Timeline.now >= _adaptiveMetricsAtUs! &&
+                                    Timeline.now - _adaptiveMetricsAtUs! <=
+                                        1000000,
+                                paused: _paused,
+                                lastObserved:
+                                    _gate.terminal ||
+                                    _gate.stopRequested ||
+                                    !_busy,
+                              ),
                           ],
                         ),
                       ),
@@ -3943,7 +4326,10 @@ class _ReadPageState extends State<ReadPage> {
                                 key: const Key('read_timing'),
                               ),
                             ),
-                          PlaybackTimeline(deliveries: _deliveryTimings),
+                          PlaybackTimeline(
+                            deliveries: _deliveryTimings,
+                            partial: !_readCompleted,
+                          ),
                         ],
                       ],
                       if (_error != null)
@@ -4063,6 +4449,47 @@ class _ReadPageState extends State<ReadPage> {
                       );
                     },
                   ),
+                  if (_deviceProfile != null || _caps != null)
+                    Wrap(
+                      key: const Key('device_profile'),
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          _deviceProfile == null
+                              ? 'Device profile: not set up'
+                              : 'Device profile: ${_deviceProfile!.summary}',
+                        ),
+                        if (_configureError != null)
+                          Text(
+                            ' (configure failed: $_configureError)',
+                            key: const Key('configure_error'),
+                          ),
+                        TextButton(
+                          key: const Key('optimize_for_device'),
+                          onPressed: _busy ? null : _optimizeForDevice,
+                          child: const Text('Optimize for this device'),
+                        ),
+                      ],
+                    ),
+                  if (_optimizeNote != null)
+                    Text(_optimizeNote!, key: const Key('optimize_note')),
+                  if (_decoderOffer != null && !_preparing)
+                    Row(
+                      key: const Key('faster_decoder_offer'),
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'A faster decoder is available '
+                            '(${(_decoderOffer! / 1000000).round()} MB).',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _busy ? null : _downloadDecoder,
+                          child: const Text('Download'),
+                        ),
+                      ],
+                    ),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -4529,12 +4956,35 @@ class LicencePage extends StatelessWidget {
   );
 }
 
+/// What installing `model` downloads: its required files and, on a build
+/// whose catalog lists them, its optional ones (the codec's LiteRT export),
+/// which a new install fetches too.
+int _publishedInstallBytes(PublishedModel model) =>
+    model.sizeBytes +
+    (model.files ?? const <PublishedModelFile>[])
+        .where((f) => f.optional)
+        .fold<int>(0, (sum, f) => sum + f.sizeBytes);
+
 /// A loaded engine's `capabilities.codec_runtimes`: the decoder runtimes it
 /// runs. An engine that states none runs its own, ggml.
 List<String> codecRuntimesOf(Map<String, Object?> caps) {
   final listed = caps['codec_runtimes'];
   if (listed is! List) return const ['ggml'];
   return listed.whereType<String>().toList();
+}
+
+/// The decoder runtime the loaded engine runs: the part of the statement's
+/// `backend` after `+` (`ggml-cpu+litert-gpu-fp16`), `ggml` for a backend
+/// without one, and the requested runtime (or `ggml`) when the statement names
+/// no backend. An unset `load.codec_runtime` is the fastest that loaded (#800),
+/// so only the engine can say which.
+String activeCodecRuntimeOf(Map<String, Object?> caps, Object? requested) {
+  final backend = caps['backend'];
+  if (backend is String) {
+    final plus = backend.indexOf('+');
+    return plus < 0 ? 'ggml' : backend.substring(plus + 1);
+  }
+  return requested is String ? requested : 'ggml';
 }
 
 /// Whether a failed preparation was the engine refusing the decoder runtime

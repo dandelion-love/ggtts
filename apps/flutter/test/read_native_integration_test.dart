@@ -38,6 +38,15 @@ void main() {
     expect(queued(0), -1);
     final session = AudioSession.reserve()!;
     try {
+      expect(session.supportsBufferedStart, false);
+      expect(
+        () => session.initBuffered(
+          sampleRate: 24000,
+          bufferMs: 5000,
+          prebufferMs: 1000,
+        ),
+        throwsUnsupportedError,
+      );
       expect(session.supportsHandoff, isFalse); // Fixture predates the export.
       expect(session.handedOffFrames(), -1);
       expect(queued(session.id), -1); // Reserved, not initialized.

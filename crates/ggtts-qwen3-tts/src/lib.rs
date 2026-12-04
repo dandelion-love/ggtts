@@ -16,6 +16,8 @@ pub mod codec;
 #[cfg(feature = "ggml")]
 pub mod cpu;
 #[cfg(feature = "ggml")]
+pub mod decoder_thread;
+#[cfg(feature = "ggml")]
 pub mod engine;
 pub mod fixtures;
 #[cfg(feature = "ggml")]
@@ -25,6 +27,7 @@ pub mod instruct;
 pub mod litert;
 #[cfg(feature = "ggml")]
 pub mod native_logging;
+pub mod opencl;
 #[cfg(feature = "ggml")]
 pub mod stream;
 #[cfg(feature = "ggml")]

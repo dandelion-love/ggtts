@@ -55,6 +55,83 @@ request it cannot honor, and bindings that do not play audio refuse this option.
 Finite buffering trades startup and refill wait against gaps; it does not prove
 audible continuity or overcome a sustained slower-than-playback generator.
 
+### Playback buffering
+
+`output.playback_prebuffer_ms` is an optional integer from 0 to 20000. Unset or 0 leaves playback unbuffered;
+there is no calibrated default. A supporting playback sink waits for the chosen amount in its bounded software
+queue before output and may wait again when the queue falls to one quarter of the target. That low-water rule is a
+policy choice, not a measured guarantee. The sink releases a shorter final tail when input ends.
+The Flutter reader validates this option and passes it to its audio sink, not the model's render document. An
+unsupported sink refuses the request; the model bindings, which deliver PCM to a caller rather than playing it,
+also refuse it. A target above a device sink's queue capacity is refused. Buffering increases startup or rebuffer
+waiting and cannot guarantee continuous or audible playback.
+
+### Device profiles
+
+`load.profile` ([#830](https://github.com/dandelion-love/ggtts/issues/830)) names the speed-only settings that are
+fastest on a kind of device. The profiles are data in one place, `ggtts_models::profiles`; one step,
+`ggtts_load::profile`, picks one and applies it for every front end before anything is planned or loaded.
+
+| Profile | `auto` picks it on | Files | Unset `load.threads` | Unset `load.device` |
+|---|---|---|---|---|
+| `android-gpu` | an Android build with LiteRT | talker, codec, the codec's LiteRT export | 4 | cpu |
+| `android-cpu` | an Android build without LiteRT | talker, codec | 4 | cpu |
+| `desktop-cuda` | a CUDA build with `load.device` `cuda` | talker, codec | 4 | `cuda` |
+| `desktop-cpu` | anything else | talker, codec | the performance cores, at most 8 and at most the CPUs allowed | cpu |
+
+Unset is `auto`. An option given explicitly always wins: a profile fills only what is unset. `auto` never moves a
+load onto CUDA by itself, since CUDA's output is not the CPU's. A desktop reads its performance cores from the OS:
+on Windows each core's efficiency class (`GetSystemCpuSetInformation`), on Linux the `cpu_core` list of a hybrid
+Intel part (and on Arm each core's cpufreq maximum), on macOS `hw.perflevel0.physicalcpu`. A performance core is
+any core outside the slowest class, counted once whatever its threads. A part with one kind of core counts its
+physical cores (`num_cpus`), and so does a hybrid part none of these names, such as an AMD Zen 5 part with Zen 5c cores on Linux. Either way the count is capped at 8. Every setting a profile has
+leaves the output byte-identical: the codes and samples do not depend on the thread count. On an i9-12900K (8
+performance and 8 efficiency cores) a line read at RTF 1.31 with 4 threads and 0.88 with 8, and 16 was no faster
+than 8 ([#602](https://github.com/dandelion-love/ggtts/issues/602)). `ggtts-render`'s timing report carries the
+profile, whether `auto` picked it, what it filled, and the facts it was picked from. Profiles are measured on
+Qwen3-TTS only: Kitten keeps its own defaults, and a profile named for it is refused.
+
+#### Setting up an install: configure
+
+A person sets their own install up for their device once, with **configure**. It picks the profile (`auto` from the
+platform, or the one named), downloads the files that profile renders with that the cache lacks (never offline), and
+saves the choice as `profile.json` in the cache root. Every later load with `load.profile` unset then uses the saved
+profile, and the timing report says `picked_by: configured`. `load.profile` `auto` picks from the platform again, and an
+option given explicitly still wins. A saved file that cannot be used (unreadable, another format, a profile this build
+does not have, or one it cannot run, such as `desktop-cuda` saved by a CUDA build that shares the cache) never fails a
+load: `auto` picks, the load's notice says why (each front end hands it on as it does a download notice), and so does
+the timing report's `saved_ignored`. Configure refuses to save a profile this build cannot run, and a `--device cuda`
+that a build without CUDA cannot use is said on its first line, never saved. Run it again to change the choice.
+
+It is one function, `ggtts_load::profile::configure`, and every front end calls it with the same request: `load.engine`,
+`load.profile`, `load.device`, `load.offline` and `load.cache_dir`. Any other option is refused by name.
+
+| Front end | Call |
+|---|---|
+| `ggtts-render` | `ggtts-render --configure [--profile P] [--device cpu\|cuda] [--offline]` (`GGTTS_CACHE_DIR` sets the cache) |
+| C ABI | `ggtts_configure(options_json, &report)` (version 13) |
+| Python | `ggtts.configure({"load": {...}})` |
+| Kotlin | `Ggtts.configure(optionsJson)` |
+| The app | **Optimize for this device**, beside the model status; a first install runs it too (`Ggtts.configure` over the C ABI) |
+
+The app installs by profile. A first install runs configure (offline, since the app fetches the files into the
+model folder itself) and fetches exactly the files of the profile it picked: on an Android build with LiteRT
+(`android-gpu`) the talker, the codec and the codec's LiteRT export, elsewhere the talker and the codec. An install
+that lacks an optional file its profile names still loads, and shows the one-line offer to fetch it. **Optimize for
+this device** picks again from the device, fetches what the new profile names, and loads with it; the app shows the
+profile and how it was picked (`Device profile: android-gpu (auto)`).
+
+Each returns the saved record: the profile, how it was picked, the settings it fills, the platform facts, and each file
+with whether it is present, its size and whether this run fetched it. On a desktop:
+
+```
+$ ggtts-render --configure
+profile desktop-cpu (auto): threads 8
+  talker   qwen3-tts-...-q4_0.gguf, 1.30 GB (1298869472 bytes): present
+  codec    qwen3-tts-...-codec.gguf, 291.15 MB (291150624 bytes): present
+saved C:\Users\me\AppData\Local\ggtts\cache\profile.json
+```
+
 ## Phases
 
 A **load** option is fixed when the engine is opened; a **render** option is chosen per render. A render document
@@ -81,11 +158,13 @@ unset is the value every render had before these options existed, so a render th
 | `load.subtalker_speculate` | `--subtalker-speculate` | off (`1`) | speculative codebooks ([#628](https://github.com/dandelion-love/ggtts/issues/628)): `2`, `4` or `8` codes per code-predictor pass, drafted by the later depths' heads and accepted by rejection sampling. A variant option, identity class `distribution`: the same seed gives different codes from the same distribution. Refused beside a greedy sub-talker. |
 | `load.subtalker_draft_offsets` | `--subtalker-draft-offsets` | none | trained offsets for the speculative codebooks' drafter ([#685](https://github.com/dandelion-love/ggtts/issues/685)): a safetensors file of `draft.{j}.{d}.down` and `draft.{j}.{d}.up` tensors made for the talker. Each draft's hidden row is moved by its offset before the later depth's head, so more drafts are accepted; the verifier is unchanged, so the codes keep their distribution. Refused without `load.subtalker_speculate` above 1, and at load when a tensor does not fit the talker. |
 | `load.subtalker_draft_tree` | `--subtalker-draft-tree` | none | a tree of drafted codebooks to verify per code-predictor pass, a JSON file (`draft_tree measure` writes one per node budget), checked in one pass whose mask lets a node see only its ancestors. `{"nodes": [[0], [1], [0, 0], ...]}` ([#724](https://github.com/dandelion-love/ggtts/issues/724)) lists candidate-rank paths and draws every code with the default predictor's own uniform, so the codes are the default's (identity class exact). `{"branching": [4, 1, 1]}` ([#728](https://github.com/dandelion-love/ggtts/issues/728)) samples that many drafts per node at each depth and accepts by multi-round speculative sampling against the residual (identity class distribution, as the chain). Needs `load.subtalker_speculate` above 1, and replaces its chain. |
-| `load.subtalker_threads` | `--subtalker-threads` | `load.threads` | CPU threads for the default code predictor, at most `load.threads`. Its step is about 190 small nodes, so on a phone one thread can beat four ([#585](https://github.com/dandelion-love/ggtts/issues/585)). The talker step and the decoder keep `load.threads`. |
+| `load.subtalker_threads` | `--subtalker-threads` | 1 on Android, `load.threads` elsewhere | CPU threads for the default code predictor, at most `load.threads`. Its step is about 190 small nodes, so on a phone one thread can beat four ([#585](https://github.com/dandelion-love/ggtts/issues/585)). The talker step and the decoder keep `load.threads`. |
+| `load.decoder_threads` | `--decoder-threads` | `load.threads` | CPU threads for the codec decoder ([#595](https://github.com/dandelion-love/ggtts/issues/595)). Given or not, the decoder's threads are capped so that they and generation's (the larger of `load.threads` and `load.subtalker_threads`) fit the CPUs the process may use, since under `render.scheduler` `overlapped` they run at once; at the defaults (4 and 4) the cap bites only below 8 CPUs. The decoded samples do not depend on the count. Zero or a negative count is refused. |
+| `load.cpu_threadpool` | `--cpu-threadpool` | `per_compute` | the CPU threads a graph runs on ([#593](https://github.com/dandelion-love/ggtts/issues/593)). `per_compute` is ggml's default: a disposable pool started and joined for every compute, sixteen a frame. `persistent` keeps one pool per CPU backend (the talker and code predictor, and ggml's codec decoder) for the engine's lifetime, sized to its threads; a compute asking for fewer runs on that many, and the pool never grows. A variant option, identity class `exact`: the codes and samples do not depend on it. Qwen3-TTS only. |
 | `load.max_frames` | `--max-frames` | 1200 | the frame cap of one chunk, at 12.5 frames a second |
 | `load.language` | `--language` | `zh` | the reference CLI's `-l` names: `auto`, `en`, `ru`, `zh`, `ja`, `ko`, `de`, `fr`, `es`, `it`, `pt` |
-| `load.codec_runtime` | `--codec-runtime` | `ggml` | the runtime the codec decoder runs on ([#583](https://github.com/dandelion-love/ggtts/issues/583)): `ggml`, ggtts's own; `litert-cpu`, Google's LiteRT on the CPU, in builds with the `litert` feature (capabilities list it), from the file `load.codec_litert` names, each chunk decoded whole by the smallest window that holds it and a longer chunk refused. Never exact (fp16 weights; parity `unmeasured`). `litert-gpu` is refused: its decode of this codec is wrong on the phones measured ([#747](https://github.com/dandelion-love/ggtts/issues/747)). A missing library or file is an error naming the option, never a fallback to ggml. |
-| `load.codec_litert` | `--codec-litert` | none | the codec decoder exported to LiteRT (`scripts/litert/codec_export_shared.py`): one `.tflite` file with a signature `t<N>` per window of N frames. Needs `load.codec_runtime` `litert-cpu`; `load.codec` still names the codec GGUF, whose configuration it reports. XNNPACK's packed weights are kept in `litert/` under the cache root (`load.cache_dir`, else the per-user cache): written on the first load, mapped on later ones. On a Galaxy Z Fold5 that took a render's peak memory from about 4.6 GB to 3.8 GB (ggml's decoder: 3.3 GB); with no cache root the weights are packed in memory on every load. |
+| `load.codec_runtime` | `--codec-runtime` | the fastest that loads | the runtime the codec decoder runs on ([#583](https://github.com/dandelion-love/ggtts/issues/583)). Unset ([#800](https://github.com/dandelion-love/ggtts/issues/800)), it is the fastest that loads: with `load.codec_litert` given and a CPU talker, `litert-gpu-fp16`, then `litert-gpu`, then `ggml`, each tried when the one before fails to load (`litert-cpu` only when named, [#818](https://github.com/dandelion-love/ggtts/issues/818)); without a LiteRT file, `ggml`. On Android builds with LiteRT the default model's codec brings its LiteRT export as `load.codec_litert` when none is given, so an unset runtime decodes there on the GPU. That holds only where the process can load an OpenCL driver (`libOpenCL.so`, `libOpenCL-pixel.so` or `libOpenCL-car.so`; an app must declare it with `<uses-native-library>`). Without one, LiteRT's GPU would run on OpenGL, which is unchecked against ggml and whose memory grew over a long read until the app was killed. So an unset or `auto` runtime decodes with `ggml`, with a load notice saying why, and a named GPU runtime is used with a warning ([#853](https://github.com/dandelion-love/ggtts/issues/853)). The check only asks whether a driver library opens: a stub `libOpenCL.so`, or a driver whose context creation fails, still lets LiteRT fall back to OpenGL, and this rule does not catch that. The engine's `backend` (in the capabilities statement and every record) names the one that loaded, for example `ggml-cpu+litert-gpu-fp16`. A runtime named here is used or refused, never swapped. The values: `ggml`, ggtts's own; `litert-cpu`, Google's LiteRT on the CPU, in builds with the `litert` feature (capabilities list it), from the file `load.codec_litert` names, each chunk right-padded to the smallest decode size that holds it (the decoder is causal, so the padding never reaches the kept samples) and a longer chunk refused. Never exact (fp16 weights; parity `unmeasured`). `litert-gpu`, LiteRT on the GPU at fp32 precision ([#758](https://github.com/dandelion-love/ggtts/issues/758)), from the same file, which must be exported with the GPU fixes (`codec_export_shared.py` marks it with a `gpufix1` signature; without it LiteRT 2.4.1's GPU decodes wrong with no error, [#747](https://github.com/dandelion-love/ggtts/issues/747)); it needs LiteRT's GPU accelerator `libLiteRtClGlAccelerator.so` beside `libLiteRt.so`, and is refused at load when no GPU accelerator registers, never run on the CPU alone; the CPU runs only the ops the GPU delegate cannot (the codebook lookup and the weights' dequantize, about 170 of each decode size's 1,160). `litert-gpu-fp16`, the same GPU decode at fp16 precision ([#759](https://github.com/dandelion-love/ggtts/issues/759)): the first an unset runtime tries, never what `litert-gpu` runs, with the same file, library and refusals as `litert-gpu`. On a Galaxy Z Fold5 it took about 119 ms per second of audio against fp32's 262, with about half the GPU memory. Its output is measurably different from fp32's (log-mel L1 about 10x the distance between two equivalent decoders, with no rise in ASR errors; `docs/android/knowledge/research/litert-gpu-fp16-decode.md`), and a blind A/B listen heard no difference on 6 of 6 pairs (6 pairs, one voice, one phone GPU, Adreno 740), so another GPU's fp16 path is unmeasured. Named, a missing library or file is an error naming the option, never a fallback to ggml. |
+| `load.codec_litert` | `--codec-litert` | none; on Android builds with LiteRT, the default model's export when the codec is the release's | the codec decoder exported to LiteRT (`scripts/litert/codec_export_shared.py`): one `.tflite` file with a signature `t<N>` per decode size of N frames. Unset on an Android build with LiteRT, a load whose codec is the release's (resolved from the cache, or given as a file whose size and sha256 are the pinned codec's) takes `qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite` (decode sizes 64 to 192 frames, fp16, the GPU fixes) from the model cache, downloading and verifying it like the model files; when it cannot be had the load says so and decodes with `ggml` ([#818](https://github.com/dandelion-love/ggtts/issues/818)). Decodes on the fastest LiteRT runtime that loads when `load.codec_runtime` is unset, or on the LiteRT runtime it names (`litert-cpu`, `litert-gpu` or `litert-gpu-fp16`), and is refused beside `ggml` named; `load.codec` still names the codec GGUF, whose configuration it reports. XNNPACK's packed weights are kept in `litert/` under the cache root (`load.cache_dir`, else the per-user cache): written on the first load, mapped on later ones (on the CPU; the GPU keeps no cache). On a Galaxy Z Fold5 that took a render's peak memory from about 4.6 GB to 3.8 GB (ggml's decoder: 3.3 GB); with no cache root the weights are packed in memory on every load. On `litert-gpu` each decode size takes about 1 GB of GPU memory at fp32, so an fp32 file for the GPU is best exported with one size (`--frames 192`: 1.35 GB on a Fold5, against 3.1 GB for three); the default fp16 file holds five. |
 
 They are load options because the engine reads them when it opens: to compare settings, load once per setting. The
 reference CLI has no sub-talker settings (its code predictor samples with the talker's temperature, top-k and top-p,
@@ -172,11 +251,23 @@ identity class it claims against the default, in the words `EngineInfo.parity` u
 The schema writes them as `x-ggtts-identity` on the property, an annotation added within `ggtts-options-1`: it changes
 no document's validity, so no version bump. An option that is not a variant has no `variants` and no annotation.
 
-The first is `render.scheduler`: type enum, default `sequential` (exact), phase render, flag `--scheduler`, document
-key `render.scheduler`. Each front end:
+The first is `render.scheduler`: type enum, default `auto` (exact), phase render, flag `--scheduler`, document
+key `render.scheduler`. `sequential` (exact) runs each chunk's generation and decode before the next. `overlapped`
+(exact, qwen3-tts only, [#595](https://github.com/dandelion-love/ggtts/issues/595)) decodes chunk k on its own thread
+while chunk k+1 generates, with the same tokens and samples; named, an engine that does not split refuses it. `auto`
+(exact, every engine, [#800](https://github.com/dandelion-love/ggtts/issues/800)) runs `overlapped` where it runs and
+`sequential` where a named `overlapped` would refuse: an engine that does not split, layer statistics, or `frame_all`.
+`batched` (distribution, qwen3-tts only, [#814](https://github.com/dandelion-love/ggtts/issues/814)) draws the first
+chunk alone, then the following chunks in batches of the engine's `batch_rows` through one batched pass
+([#353](https://github.com/dandelion-love/ggtts/issues/353)) while the earlier ones decode on a worker thread, and
+keeps them in order. Each chunk keeps its own seed, but a batched row is summed in another order, so its tokens are
+the same distribution as `sequential`'s, not the same draw, and `auto` never picks it. A rejected chunk is redrawn
+alone. Named, it refuses a trace, hooks, steering, layer statistics, `frame_all`, an engine that does not split or
+does not batch, and a decoder that may not move threads.
+The record names the scheduler that ran, never `auto`. Each front end:
 
 * `ggtts-render` (`--story` and `--text`): carried, by flag or document;
-* `ggtts-book`: carried, and recorded in each chapter's render identity when it is not the default;
+* `ggtts-book`: carried, and recorded in each chapter's render identity when it is not exact;
 * the C ABI: carried through the render document (`ggtts_render_opts`);
 * Python: carried through the render document (`options=`);
 * Kotlin: carried through the render document (`render(..., options =)`);

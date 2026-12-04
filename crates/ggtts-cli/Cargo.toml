@@ -33,6 +33,9 @@ claxon.workspace = true
 # The planted render variant (test-only, never in the options table): the conformance test selects it as data to see
 # `render.scheduler` reach each front end's capability check, and to show an engine that cannot run it refuses it.
 ggtts-core = { workspace = true, features = ["plant"] }
+# The loader's planted Android flag (test-only): the conformance test forces it on to see each front end take the
+# default codec's LiteRT export (#818), in-process per thread and in a ggtts-render child by its environment.
+ggtts-load = { workspace = true, features = ["plant"] }
 # The conformance test (`tests/conformance.rs`) drives these front ends too: the book's options parser and the C ABI.
 ggtts-book = { path = "../ggtts-book" }
 # The C ABI, to show it refuses an option in ggtts-render's words, and for the conformance test's C ABI probes.

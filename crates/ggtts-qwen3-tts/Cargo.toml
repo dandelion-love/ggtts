@@ -67,3 +67,19 @@ required-features = ["ggml"]
 [[example]]
 name = "cp_verify_bench"
 required-features = ["ggml"]
+
+[[example]]
+name = "rows_bench"
+required-features = ["ggml"]
+
+[[example]]
+name = "batch_bench"
+required-features = ["ggml"]
+
+[[example]]
+name = "batch_identity"
+required-features = ["ggml"]
+
+[[example]]
+name = "litert_reload"
+required-features = ["litert"]

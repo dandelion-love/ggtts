@@ -78,6 +78,16 @@ void Function(Map<String, Object?>) _fakeRender(SendPort events) =>
             parent.send({'audioReady': true});
           case 'handoff':
             parent.send({'audioHandedOff': true});
+          case 'piece':
+            parent.send({
+              'pieceMetrics': [3000, 6000],
+            });
+          case 'fail':
+            parent.send({'error': 'fixture failure'});
+            commands.close();
+          case 'stopped':
+            parent.send({'stopped': true});
+            commands.close();
           case 'done':
             parent.send({
               'done': true,
@@ -325,4 +335,71 @@ void main() {
       root.deleteSync(recursive: true);
     }
   });
+
+  for (final finish in ['done', 'stopped', 'fail']) {
+    testWidgets('the RTF line is partial unless the read completed: $finish', (
+      tester,
+    ) async {
+      final root = Directory.systemTemp.createTempSync('ggtts-flow-rtf-');
+      final inbox = ReceivePort();
+      SendPort? worker;
+      inbox.listen((dynamic e) {
+        if (e is Map && e['kind'] == 'worker') worker = e['port'] as SendPort;
+      });
+      Future<void> tick() async {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+
+      String? line() {
+        final found = find.byKey(const Key('real_time_summary')).evaluate();
+        return found.isEmpty ? null : (found.single.widget as Text).data;
+      }
+
+      try {
+        await tester.pumpWidget(
+          _page(
+            control: _fakeControl(),
+            render: _fakeRender(inbox.sendPort),
+            reads: () async => root,
+          ),
+        );
+        await _prepare(tester);
+        await _tap(tester, 'Speak');
+        for (var i = 0; i < 150 && worker == null; i++) {
+          await tick();
+        }
+        await _tap(tester, 'Details');
+        worker!.send('loaded');
+        worker!.send('audio');
+        worker!.send('handoff');
+        worker!.send('piece');
+        for (var i = 0; i < 150 && line() == null; i++) {
+          await tick();
+        }
+        // Running: partial.
+        expect(line(), endsWith(' · so far'));
+        worker!.send(finish);
+        for (var i = 0; i < 100; i++) {
+          await tick();
+        }
+        const want = 'RTF 0.50: generation time 3.0 s for 6.0 s of audio';
+        expect(line(), switch (finish) {
+          'done' => want,
+          // Stopped by the worker: the panel stays, and says the read is
+          // partial although nothing is busy any more.
+          'stopped' => '$want · so far',
+          // A failed read hides the details block with the error; it must
+          // never read as complete.
+          _ => isNot(want),
+        });
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        inbox.close();
+        root.deleteSync(recursive: true);
+      }
+    });
+  }
 }

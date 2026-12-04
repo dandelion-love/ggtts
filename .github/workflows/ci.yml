@@ -356,6 +356,10 @@ jobs:
             echo "GGTTS_TALKER=$GGTTS_TINY_TALKER"
             echo "GGTTS_CODEC=$GGTTS_CODEC"
           } >> "$GITHUB_ENV"
+      - name: Prefix stream case partition and deterministic context plant
+        run: |
+          cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test stream_structure
+          cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model tiny_stream_case_partition_preserves_asserted_cases -- --exact
       - name: Verify the ignored-test split cannot silently omit new tests
         run: |
           set -euo pipefail
@@ -364,6 +368,8 @@ jobs:
       - name: The tiny model's own checks (the trace and a quiet hook change no token or sample on 8 texts; the planted drawing hook is red)
         # Three long checks run separately under the same selector; the rest remain auto-included.
         run: cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test tiny_model -- --ignored --nocapture --skip the_carried_stream_is_within_the_golden_tolerance --skip the_stream_is_the_batch_decode_on_the_tiny_model --skip speculative_codebooks_are_drawn_from_the_default_distribution_on_the_tiny_model
+      - name: Batched chunks on the tiny model (each row equals itself alone on a fresh talker; prompts of different lengths; rows that end on different frames)
+        run: cargo test --release --locked -p ggtts-qwen3-tts --features ggml,plant --test batch -- --ignored --nocapture
       - name: The promotion gate's CPU instrument proof on the tiny model (the stop trace, the hook-boundary logit plant, every event instrument)
         run: |
           set -euo pipefail
@@ -377,6 +383,8 @@ jobs:
           one events.log cargo test --locked --release -p ggtts-cli --features ggml --test no_change_real \
             each_event_instrument_preserves_real_qwen_tokens_and_samples -- --exact --ignored --nocapture
           grep -F "model=tiny-fixture" events.log
+          # A batched render's reports list its batches and every component time is measured (#814).
+          one batched-cli.log cargo test --locked --release -p ggtts-cli --features ggml --test batched_cli -- --ignored --nocapture
       - name: The book's steering on the tiny model (a steered chapter differs from an unsteered one, and does not resume it)
         run: |
           set -euo pipefail
@@ -654,6 +662,23 @@ jobs:
         run: python3 scripts/test_check_glibc_floor.py
       - name: Test the release version check (a wrong tag or commit, an unknown commit and a missing binary are refused)
         run: python3 scripts/test_check_release_version.py
+      - name: Test the talker requantizer's scopes (a planted scope that reaches the heads is red)
+        run: |
+          set -eu
+          python3 -m venv "$RUNNER_TEMP/requant"
+          "$RUNNER_TEMP/requant/bin/pip" install -q gguf==0.17.1 numpy==2.2.6
+          py="$RUNNER_TEMP/requant/bin/python"
+          s=crates/ggtts-qwen3-tts/scripts
+          "$py" "$s/test_cp_requant.py"
+          cp "$s/cp_requant.py" "$RUNNER_TEMP/cp_requant.py"
+          sed -i "s/name.startswith(('talker.blk.', 'code_pred.blk.'))/name.startswith(('talker.', 'code_pred.'))/" "$s/cp_requant.py"
+          if cmp -s "$s/cp_requant.py" "$RUNNER_TEMP/cp_requant.py"; then echo "::error::the plant did not apply"; exit 1; fi
+          if "$py" "$s/test_cp_requant.py" > planted-requant.txt 2>&1; then
+            cat planted-requant.txt
+            echo "::error::the requantizer's tests passed with the blocks scope reaching heads and embeddings"
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/cp_requant.py" "$s/cp_requant.py"
       - name: Test the promotion gate and its probes (a planted reuse fault in rc_gate.py is red)
         run: |
           set -u

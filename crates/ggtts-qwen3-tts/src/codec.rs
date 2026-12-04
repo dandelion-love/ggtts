@@ -344,6 +344,20 @@ fn err(msg: impl Into<String>) -> EngineError {
 }
 
 impl Decoder {
+    /// This decoder with its threads capped, at every decode, so that it and a graph of `beside` threads running at the
+    /// same time ask for no more CPUs than this process may use ([`ggtts_ggml_sys::threads_beside`], #595). `None`
+    /// caps its threads alone, as [`load_on`](Self::load_on) leaves it.
+    pub fn beside(mut self, beside: Option<i32>) -> Self {
+        self.cpu.beside = beside;
+        self
+    }
+
+    /// Run the decoder's computes on one persistent CPU threadpool (#593, `load.cpu_threadpool`), or on a disposable
+    /// pool per compute (ggml's default). Exact: the samples do not depend on it.
+    pub fn set_persistent_pool(&mut self, persistent: bool) -> Result<(), EngineError> {
+        self.cpu.set_persistent_pool(persistent)
+    }
+
     /// Loads the codec GGUF (the `tok_dec.*` tensors) with `threads` CPU threads.
     pub fn load(path: &Path, threads: i32) -> Result<Self, EngineError> {
         Self::load_on(path, threads, Device::Cpu)

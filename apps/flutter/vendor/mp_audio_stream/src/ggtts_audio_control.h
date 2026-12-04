@@ -149,6 +149,14 @@ public:
         return operation();
     }
 
+    // Read-only diagnostics remain observable after Stop until release.
+    template <typename F>
+    int64_t observeSession(uint64_t id, F operation) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!id || id != current_ || !initialized_) return -1;
+        return operation();
+    }
+
     int64_t sessionState(uint64_t id, GgttsAudioControl& control) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!id || id != current_) return -1;

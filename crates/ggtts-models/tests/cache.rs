@@ -7,7 +7,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ggtts_models::{resolve, sha256_file, Cache, Defaults, Http, Pinned, Source};
+use ggtts_models::{is_pinned, resolve, resolve_optional, sha256_file, Cache, Defaults, Http, Pinned, Source};
 use sha2::{Digest, Sha256};
 
 const MODEL: &[u8] = b"a small fake model, standing in for a GGUF talker of two gigabytes";
@@ -549,4 +549,71 @@ fn cancelled_before_rename_removes_only_own_partial_and_retry_succeeds() {
     assert_eq!(std::fs::read(root.join("other-writer-file")).unwrap(), b"keep");
     assert!(cache.download(&pin, &Retry, &mut |_| {}).unwrap().is_file());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// #818: an optional file (the default codec's LiteRT export) is downloaded and verified like a default one, and when
+/// it cannot be had (offline and not cached, a wrong hash, a server error) the load goes on without it: `None`, a
+/// notice naming the file, and nothing left in the cache.
+#[test]
+fn an_optional_file_is_fetched_when_it_can_be_and_skipped_with_a_notice_when_not() {
+    let server = Server::start();
+    let root = scratch("optional");
+    let cache = Cache::new(root.clone());
+    let good = pinned("codec_litert", "codec.tflite", server.url("/codec"), CODEC);
+
+    let mut said = Vec::new();
+    let none = resolve_optional(&good, &cache, true, &local(), &mut |m| said.push(m.to_string()));
+    assert!(none.is_none(), "offline and not cached");
+    assert!(
+        said.iter().any(|m| m.contains("codec.tflite") && m.contains("offline")),
+        "{said:?}"
+    );
+    assert!(files_under(&root).is_empty(), "{:?}", files_under(&root));
+
+    let got = resolve_optional(&good, &cache, false, &local(), &mut |_| {}).expect("downloaded");
+    assert_eq!((got.role.as_str(), got.source), ("codec_litert", Source::Cache));
+    assert_eq!(std::fs::read(&got.path).unwrap(), CODEC);
+    assert_eq!(got.sha256.as_deref(), Some(sha(CODEC)));
+    // Cached: offline now finds it.
+    assert!(resolve_optional(&good, &cache, true, &local(), &mut |_| {}).is_some());
+
+    for (path, name) in [("/wrong", "wrong.tflite"), ("/missing", "missing.tflite")] {
+        let bad = pinned("codec_litert", name, server.url(path), MODEL);
+        let mut said = Vec::new();
+        assert!(
+            resolve_optional(&bad, &cache, false, &local(), &mut |m| said.push(m.to_string())).is_none(),
+            "{path}"
+        );
+        assert!(
+            said.iter()
+                .any(|m| m.contains(name) && m.contains("going on without it")),
+            "{path}: {said:?}"
+        );
+        assert!(
+            !files_under(&root).iter().any(|f| f.contains(name)),
+            "{path}: {:?}",
+            files_under(&root)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// #818: a file given as a path is the pinned one only when both its size and its sha256 are; a missing file is not.
+#[test]
+fn a_given_file_is_the_pinned_one_only_by_its_bytes() {
+    let root = scratch("is-pinned");
+    std::fs::create_dir_all(&root).unwrap();
+    let pin = pinned("codec", "codec.gguf", "https://example.invalid/codec", CODEC);
+    let path = root.join("given.gguf");
+    std::fs::write(&path, CODEC).unwrap();
+    assert!(is_pinned(&path, &pin), "the same bytes");
+    let mut other = CODEC.to_vec();
+    let last = other.len() - 1;
+    other[last] ^= 1;
+    std::fs::write(&path, &other).unwrap();
+    assert!(!is_pinned(&path, &pin), "the same size, another sha256");
+    std::fs::write(&path, &CODEC[1..]).unwrap();
+    assert!(!is_pinned(&path, &pin), "another size");
+    assert!(!is_pinned(&root.join("missing.gguf"), &pin), "no file");
+    let _ = std::fs::remove_dir_all(&root);
 }

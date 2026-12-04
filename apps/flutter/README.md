@@ -130,11 +130,13 @@ published files and verifies each against the catalog before use; complete files
 downloads. A matching old private-cache file can be copied instead of fetched again. Other engine assets may remain
 private. The shared-folder and manual-document flows still need end-to-end testing with a real document provider.
 
-Settings' **Decoder runtime** sets `load.codec_runtime`. It offers `ggml` (the default) and the runtimes the loaded
-engine lists in `capabilities.codec_runtimes`, so it shows the full list once a model has been prepared. A LiteRT
-runtime also takes the LiteRT decoder file (`load.codec_litert`) as an app-readable path; the system picker does not
-offer it. Saving a new runtime prepares the model again. If the engine refuses the runtime, the app shows the engine's
-error, which names the option, and offers **Use the ggml decoder**. The model summary shows the decoder in use.
+Settings' **Decoder runtime** sets `load.codec_runtime`. It offers **Fastest available** (the default, which leaves
+the option unset), `ggml`, and the runtimes the loaded engine lists in `capabilities.codec_runtimes`, so it shows the
+full list once a model has been prepared. The default and a LiteRT runtime take the LiteRT decoder file
+(`load.codec_litert`) as an app-readable path; the system picker does not offer it. With a file and the default, the
+engine decodes on the fastest LiteRT runtime that loads, the GPU at fp16 first; without one, on ggml. Saving a new runtime prepares the model again. If the engine refuses the runtime, the app shows the engine's
+error, which names the option, and offers **Use the ggml decoder**. The model summary shows the decoder in use, as the
+engine's `backend` names it.
 
 ## Checks
 

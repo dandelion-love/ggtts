@@ -67,6 +67,8 @@ const LOAD: &[&str] = &[
     "load.cache_dir",
 ];
 const KITTEN_HEAD: &[&str] = &["load.kitten_full_head"];
+/// The device profile (#830): resolved in `ggtts_load::profile`, the one step every front end runs before loading.
+const PROFILE: &[&str] = &["load.profile"];
 const SAMPLER: &[&str] = &ggtts_core::options::SAMPLER;
 const STEER: &[&str] = &[
     "render.steer",
@@ -90,7 +92,7 @@ const INSTRUMENTS: &[&str] = &[
     "observe.report",
     "observe.run",
 ];
-const PLAYBACK_POLICY: &[&str] = &["output.adaptive_buffer_ms"];
+const PLAYBACK_POLICY: &[&str] = &["output.adaptive_buffer_ms", "output.playback_prebuffer_ms"];
 const NO_PLAYBACK_POLICY: &str = "a playback sink owns buffering; this surface does not play audio";
 const STREAM_LEVEL: &[&str] = &["output.stream_raw", "output.stream_level_seconds"];
 const STREAM: &[&str] = &[
@@ -149,6 +151,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -185,6 +188,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -226,6 +230,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (&["render.instruction", "render.redraw", "render.judge"], Carried),
             (STEER, Carried),
@@ -259,6 +264,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -309,6 +315,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             ),
             (&["load.cache_dir"], Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -359,6 +366,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             ),
             (&["load.device"], Refused(CPU_ONLY)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (PROFILE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -412,6 +420,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.device"], Refused(CPU_ONLY)),
             (&["load.offline"], Refused(NEVER_DOWNLOADS)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
+            (PROFILE, Carried),
             // The app hands its options document to the Kotlin binding, which carries them.
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
@@ -454,6 +463,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
         cells: &[
             (LOAD, Refused(PARITY_TOOL)),
             (KITTEN_HEAD, Refused(PARITY_TOOL)),
+            (PROFILE, Refused(PARITY_TOOL)),
             (SAMPLER, Refused(PARITY_TOOL)),
             (
                 &[
@@ -842,6 +852,267 @@ fn every_front_end_carries_or_refuses_a_named_model() {
     report(&format!(
         "named model: {} front ends, {} probed, and the Flutter settings check",
         NAMED_MODEL_CELLS.len(),
+        probes.len()
+    ));
+}
+
+// ── the default codec's LiteRT export ──────────────────────────────────────────────────────────────────────────────
+
+/// On an Android build with LiteRT, a load whose codec is the release's takes the codec's LiteRT export as
+/// `load.codec_litert` (#818), through one step (`ggtts_load::default_codec_litert`). Each front end takes the step
+/// or refuses it with a reason, never a gap. The probes force the Android flag on (the loader's `plant`), so a
+/// desktop build shows it, and off, so a desktop build never takes it.
+const LITERT_DEFAULT_CELLS: &[(&str, Cell)] = &[
+    ("render-story", Carried),
+    ("render-text", Carried),
+    ("book", Carried),
+    ("c-abi", Carried),
+    ("python", Carried),
+    ("kotlin", Carried),
+    ("android", Carried),
+    (
+        "kitten",
+        Refused("the LiteRT export is the Qwen3-TTS codec's, and this front end is the Kitten parity tool"),
+    ),
+];
+
+/// The Flutter app binds its release files as descriptors after checking each one's pin against the release, so its
+/// codec is a path the step counts as the release's by its bytes. This is the source line that checks the pin
+/// (`apps/flutter/lib/shared_model_binding.dart`).
+const FLUTTER_RELEASE_CODEC: &str = "pin.sha256 != entry.value.sha256";
+
+/// The Flutter app loads offline from the release files it installed itself, so the step alone never gave it the
+/// export (an S9 install decoded on ggml). It installs the files the engine's catalog lists, which on an Android
+/// LiteRT build include the export ([`ggtts_ffi::model_catalog_text`]), and binds that file as `load.codec_litert`:
+/// these are the source lines that map the role (`shared_model_inventory.dart`, `shared_model_binding.dart`).
+const FLUTTER_LITERT_ROLE: &str = "'codec_litert' => 'codec_litert',";
+
+/// The source line by which an install without the optional export still loads (`shared_model_inventory.dart`).
+const FLUTTER_OPTIONAL_FILE: &str = "if (file.optional) continue;";
+
+/// What ggtts-render printed when the step took the default offline on an empty cache: its notice names the file.
+fn litert_notice(stderr: &str) -> bool {
+    stderr.contains(ggtts_models::QWEN3_TTS_CODEC_LITERT.file_name)
+}
+
+/// Run `load` with the Android flag forced on, then off: seen when it took the step forced and not unforced.
+fn litert_taken(load: &dyn Fn()) -> bool {
+    let _ = ggtts_load::plant::taken();
+    ggtts_load::plant::force_android_litert(true);
+    load();
+    let forced = ggtts_load::plant::taken();
+    ggtts_load::plant::force_android_litert(false);
+    load();
+    let unforced = ggtts_load::plant::taken();
+    forced == ["qwen3-tts"] && unforced.is_empty()
+}
+
+/// The probes: each front end loading the default Qwen3-TTS model offline on an empty cache, the flag forced on and
+/// off. A load fails (no model files), after the step.
+fn litert_default_probes() -> Vec<(&'static str, bool)> {
+    let cache = unique_dir("litert-default-cache");
+    let cache_s = cache.to_string_lossy().into_owned();
+    let mut out = Vec::new();
+    // ggtts-render, in both modes: a child process, forced by its environment; the notice is on stderr.
+    for (id, mode) in [("render-story", "--story"), ("render-text", "--text")] {
+        let run = |forced: bool| {
+            let dir = scratch(&format!("litert-{id}"));
+            let input = if mode == "--story" { "s.txt" } else { "你好。" };
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_ggtts-render"));
+            cmd.args(["--offline", mode, input, "--out", "o.flac", "--log-level", "error"])
+                .current_dir(&dir)
+                .env("GGTTS_CACHE_DIR", &cache)
+                .env_remove("GGTTS_LOG_LEVEL")
+                .env_remove("GGTTS_LOG_FORMAT");
+            if forced {
+                cmd.env(ggtts_load::plant::ENV, "1");
+            } else {
+                cmd.env_remove(ggtts_load::plant::ENV);
+            }
+            let out = cmd.output().unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(
+                !out.status.success(),
+                "{id}: an offline render on an empty cache succeeded"
+            );
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        out.push((id, litert_notice(&run(true)) && !litert_notice(&run(false))));
+    }
+    // ggtts-book: its parsed options through the loader it renders with (`ggtts_load::resolve`).
+    out.push((
+        "book",
+        litert_taken(&|| {
+            let args: Vec<String> = ["b.epub", "--offline"].map(String::from).to_vec();
+            let (_, mut o) = ggtts_book::options::parse("render", &args, &|_| None).unwrap();
+            let root = cache.clone();
+            let _ = ggtts_load::resolve(
+                &mut o.load,
+                &|| Ok(ggtts_models::Cache::new(root.clone())),
+                &ggtts_models::Http::default(),
+                &mut |_| {},
+            );
+        }),
+    ));
+    // The C ABI's load document.
+    let c_abi = |load: serde_json::Value| {
+        use ggtts_ffi::ggtts_load_opts;
+        let doc = CString::new(serde_json::json!({ "load": load }).to_string()).unwrap();
+        let mut h = 0u64;
+        let code = unsafe { ggtts_load_opts(doc.as_ptr(), &mut h) };
+        assert_ne!(code, 0, "c-abi: an offline load on an empty cache succeeded");
+    };
+    out.push((
+        "c-abi",
+        litert_taken(&|| c_abi(serde_json::json!({"offline": true, "cache_dir": cache_s}))),
+    ));
+    // Python, through its core.
+    out.push((
+        "python",
+        litert_taken(&|| {
+            use ggtts_py::core::{load, LoadRequest};
+            let req = LoadRequest {
+                offline: Some(true),
+                options: Some(serde_json::json!({"load": {"cache_dir": cache_s}}).to_string()),
+                ..Default::default()
+            };
+            assert!(
+                load(&req, &mut |_| {}).is_err(),
+                "python: an offline load on an empty cache succeeded"
+            );
+        }),
+    ));
+    // Kotlin, through the core under its JNI layer.
+    out.push((
+        "kotlin",
+        litert_taken(&|| {
+            use ggtts_ffi::kotlin;
+            let args = kotlin::LoadArgs {
+                cache_dir: Some(cache_s.clone()),
+                allow_download: Some(false),
+                ..Default::default()
+            };
+            if let Ok(h) = kotlin::load("{}", &args) {
+                ggtts_ffi::ggtts_free(h);
+                panic!("kotlin: an offline load on an empty cache succeeded");
+            }
+        }),
+    ));
+    // The Android app: its release files given as paths through the C ABI (descriptors on a device), the codec
+    // counted as the release's by its bytes (here planted, as no real codec is at hand). A codec that is not the
+    // release's never takes the step.
+    {
+        let dir = scratch("litert-android");
+        let (model, codec) = (dir.join("talker.gguf"), dir.join("codec.gguf"));
+        std::fs::write(&model, b"not a model").unwrap();
+        std::fs::write(&codec, b"not a codec").unwrap();
+        let load = || {
+            c_abi(serde_json::json!({
+                "engine": "qwen3-tts", "model": model, "codec": codec, "offline": true, "cache_dir": cache_s,
+            }))
+        };
+        ggtts_load::plant::count_as_release_codec(Some(codec.clone()));
+        let release = litert_taken(&load);
+        ggtts_load::plant::count_as_release_codec(None);
+        ggtts_load::plant::force_android_litert(true);
+        load();
+        let other = ggtts_load::plant::taken();
+        ggtts_load::plant::force_android_litert(false);
+        let _ = std::fs::remove_dir_all(&dir);
+        out.push(("android", release && other.is_empty()));
+    }
+    let _ = std::fs::remove_dir_all(&cache);
+    out
+}
+
+/// #818: every front end takes the default codec's LiteRT export or refuses it with a reason, every carried cell is
+/// probed and seen, and none takes it on a desktop build. A front end added to [`FRONT_ENDS`] without a row fails.
+#[test]
+fn every_front_end_takes_or_refuses_the_default_codec_litert_export() {
+    let ids: BTreeSet<&str> = FRONT_ENDS.iter().map(|f| f.id).collect();
+    let rows: BTreeSet<&str> = LITERT_DEFAULT_CELLS.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        ids, rows,
+        "every front end has one LiteRT-default row, and only they do"
+    );
+    assert!(
+        !ggtts_load::android_litert(),
+        "a desktop build is not an Android LiteRT build"
+    );
+    let probes = litert_default_probes();
+    for (id, cell) in LITERT_DEFAULT_CELLS {
+        match cell {
+            Carried => {
+                let seen = probes.iter().find(|(f, _)| f == id);
+                assert!(
+                    matches!(seen, Some((_, true))),
+                    "{id}: the LiteRT default is Carried and the probe saw {seen:?}"
+                );
+            }
+            Refused(why) => assert!(!why.is_empty(), "{id}: the LiteRT default is refused with no reason"),
+            Gap(i) => panic!("{id}: the LiteRT default is a gap (#{i}): it is carried or refused"),
+        }
+    }
+    assert!(
+        read("apps/flutter/lib/shared_model_binding.dart").contains(FLUTTER_RELEASE_CODEC),
+        "the Flutter app no longer checks its codec's pin against the release before binding it"
+    );
+    // The app's install: the catalog it installs from lists the export on an Android LiteRT build only, for the
+    // default release, by the one pin; and the app installs and binds that role.
+    let catalog_files = |android: bool| -> Vec<serde_json::Value> {
+        let catalog: serde_json::Value = serde_json::from_str(&ggtts_ffi::model_catalog_text(android)).unwrap();
+        let default = catalog["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["default"] == true)
+            .cloned()
+            .unwrap();
+        let files = default["files"].as_array().unwrap().clone();
+        let sum: u64 = files
+            .iter()
+            .filter(|f| f["optional"] != true)
+            .map(|f| f["size_bytes"].as_u64().unwrap())
+            .sum();
+        assert_eq!(
+            default["size_bytes"].as_u64(),
+            Some(sum),
+            "the default release's size is its required files'"
+        );
+        files
+    };
+    let litert = &ggtts_models::QWEN3_TTS_CODEC_LITERT;
+    let has_export = |files: &[serde_json::Value]| {
+        files.iter().any(|f| {
+            f["role"] == litert.role
+                && f["sha256"] == litert.sha256
+                && f["url"] == litert.url
+                && f["optional"] == true
+                // The engine's own rule for which loads take it, so the app leases and binds it only under those.
+                && f["codec_runtimes"] == serde_json::json!(ggtts_models::CODEC_LITERT_RUNTIMES)
+        })
+    };
+    assert!(
+        has_export(&catalog_files(true)),
+        "an Android LiteRT build's catalog does not list the codec's LiteRT export, so the app never installs it"
+    );
+    assert!(
+        !has_export(&catalog_files(false)),
+        "a desktop build's catalog lists the LiteRT export"
+    );
+    for file in ["shared_model_inventory.dart", "shared_model_binding.dart"] {
+        assert!(
+            read(&format!("apps/flutter/lib/{file}")).contains(FLUTTER_LITERT_ROLE),
+            "the Flutter app's {file} no longer takes the release's LiteRT export"
+        );
+    }
+    assert!(
+        read("apps/flutter/lib/shared_model_inventory.dart").contains(FLUTTER_OPTIONAL_FILE),
+        "an app install without the optional LiteRT export no longer loads"
+    );
+    report(&format!(
+        "LiteRT default: {} front ends, {} probed, the Flutter pin check and its install of the export",
+        LITERT_DEFAULT_CELLS.len(),
         probes.len()
     ));
 }
@@ -3121,25 +3392,97 @@ fn a_front_end_that_drops_the_scheduler_fails() {
     }
 }
 
-/// #609 AC3: the published table and the schema list only the default scheduler, though this test build has the
-/// planted one (it selects it above): the plant is data a `plant` build accepts, never a published value.
+/// #609 AC3, #595 AC1, #800, #814: the published table and the schema list the published schedulers, `auto` (the
+/// default), `sequential` and `overlapped`, all exact, and `batched`, distribution, though this test build has the planted ones (it selects one above): a plant is data a
+/// `plant` build accepts, never a published value.
 #[test]
-fn the_published_table_and_schema_list_only_the_default_scheduler() {
+fn the_published_table_and_schema_list_only_the_published_schedulers() {
     let d = ggtts_core::options::descriptor("render.scheduler").unwrap();
-    assert_eq!(d.kind, Kind::Choice(&["sequential"]));
+    assert_eq!(d.kind, Kind::Choice(&["auto", "sequential", "overlapped", "batched"]));
+    assert_eq!(d.default, "\"auto\"");
     let names: Vec<&str> = d.variants.unwrap().iter().map(|v| v.name).collect();
-    assert_eq!(names, ["sequential"]);
+    assert_eq!(names, ["auto", "sequential", "overlapped", "batched"]);
     let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
     let row = &committed["properties"]["render"]["properties"]["scheduler"];
-    assert_eq!(row["enum"], serde_json::json!(["sequential"]));
-    assert_eq!(row["x-ggtts-identity"], serde_json::json!({"sequential": "exact"}));
+    assert_eq!(
+        row["enum"],
+        serde_json::json!(["auto", "sequential", "overlapped", "batched"])
+    );
+    assert_eq!(row["default"], serde_json::json!("auto"));
+    assert_eq!(
+        row["x-ggtts-identity"],
+        serde_json::json!({"auto": "exact", "sequential": "exact", "overlapped": "exact", "batched": "distribution"})
+    );
     assert_eq!(
         ggtts_core::options::schema()["properties"]["render"]["properties"]["scheduler"],
         *row
     );
-    assert!(!read("schemas/ggtts-options-1.schema.json").contains(PLANTED_SCHEDULER));
-    // And this build does have it: the absence above is not for want of compiling it.
-    assert!(ggtts_core::variants::scheduler(PLANTED_SCHEDULER).is_some());
+    let schema = read("schemas/ggtts-options-1.schema.json");
+    for plant in ggtts_core::variants::planted::SCHEDULERS {
+        assert!(!schema.contains(plant.name), "{}", plant.name);
+        // And this build does have it: the absence above is not for want of compiling it.
+        assert!(ggtts_core::variants::scheduler(plant.name).is_some());
+    }
+}
+
+/// #595 AC1, #800 AC3: `overlapped` runs only on an engine whose halves run apart. Kitten-TTS 2 and the fake engine do
+/// not split, so each refuses it named, under `render.scheduler`, in the capabilities' words, before anything is
+/// drawn, and runs the default `auto` (sequentially there); qwen3-tts runs both.
+#[test]
+fn an_engine_that_does_not_split_refuses_overlapped() {
+    for family in ["kitten-tts-2", "fake"] {
+        let caps = ggtts_core::capabilities::Capabilities::of(family).unwrap();
+        let e = caps.check_scheduler("overlapped").unwrap_err();
+        assert_eq!(e.key, "render.scheduler", "{family}");
+        assert_eq!(
+            e.to_string(),
+            format!(
+                "render.scheduler: the {family} engine cannot run the overlapped scheduler; it runs auto or sequential"
+            )
+        );
+        assert!(caps.check_scheduler("auto").is_ok(), "{family}");
+    }
+    let qwen = ggtts_core::capabilities::Capabilities::of("qwen3-tts").unwrap();
+    assert!(qwen.check_scheduler("overlapped").is_ok());
+    assert!(qwen.check_scheduler("auto").is_ok());
+}
+
+/// #759: the codec runtimes are one list. The table's choice, the committed schema's enum, the Qwen3-TTS capabilities,
+/// the options reference and the CLI's usage line all name the same values, `litert-gpu-fp16` among them, and the
+/// default stays unset: the fastest runtime that loads (#800).
+#[test]
+fn every_codec_runtime_is_in_the_table_schema_docs_and_capabilities() {
+    use ggtts_core::options::CODEC_RUNTIMES;
+    assert!(CODEC_RUNTIMES.contains(&"litert-gpu-fp16"));
+    let d = ggtts_core::options::descriptor("load.codec_runtime").unwrap();
+    assert_eq!(d.kind, Kind::Choice(CODEC_RUNTIMES));
+    assert_eq!(
+        d.default, "null",
+        "load.codec_runtime is unset by default: the fastest that loads (#800)"
+    );
+    let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
+    assert_eq!(
+        committed["properties"]["load"]["properties"]["codec_runtime"]["enum"],
+        serde_json::json!(CODEC_RUNTIMES)
+    );
+    let caps = ggtts_core::capabilities::Capabilities::of("qwen3-tts").unwrap();
+    assert_eq!(caps.codec_runtimes, CODEC_RUNTIMES);
+    let docs = read("docs/options.md");
+    let row = docs
+        .lines()
+        .find(|l| l.starts_with("| `load.codec_runtime` |"))
+        .expect("docs/options.md has a load.codec_runtime row");
+    for runtime in CODEC_RUNTIMES {
+        assert!(
+            row.contains(&format!("`{runtime}`")),
+            "docs/options.md does not name {runtime}"
+        );
+    }
+    let usage = format!("[--codec-runtime {} ", CODEC_RUNTIMES.join("|"));
+    assert!(
+        read("crates/ggtts-cli/src/bin/ggtts-render.rs").contains(&usage),
+        "ggtts-render's usage does not list {usage:?}"
+    );
 }
 
 // ── plants: each check shown red ───────────────────────────────────────────────────────────────────────────────────
@@ -3810,4 +4153,457 @@ fn a_new_c_cancellation_parameter_fails_the_snapshot() {
         diff.iter().any(|l| l.contains("mystery: no row of the options table")),
         "{diff:?}"
     );
+}
+
+// ── the device profile (#830) ──────────────────────────────────────────────────────────────────────────────────────
+
+/// What a probe saw resolved, on a planted desktop with 6 performance cores: unset (`auto`) and named `android-cpu`.
+/// Carried when `auto` picked `desktop-cpu` with 6 threads and the named profile was used, with 4.
+fn profile_carried(auto: &[(String, Option<i32>)], named: &[(String, Option<i32>)]) -> bool {
+    auto == [("desktop-cpu".to_string(), Some(6))] && named == [("android-cpu".to_string(), Some(4))]
+}
+
+/// Run `load` once with no profile and once with `android-cpu` named, on a planted 6-core desktop: what each resolved.
+fn profile_resolved(load: &dyn Fn(Option<&str>)) -> bool {
+    ggtts_load::profile::plant::plant(ggtts_load::profile::plant::platform("desktop:6"));
+    let _ = ggtts_load::profile::plant::taken();
+    load(None);
+    let auto = ggtts_load::profile::plant::taken();
+    load(Some("android-cpu"));
+    let named = ggtts_load::profile::plant::taken();
+    ggtts_load::profile::plant::plant(None);
+    profile_carried(&auto, &named)
+}
+
+/// The probes: each front end loading the fake engine with the profile unset and named.
+fn profile_probes() -> Vec<(&'static str, bool)> {
+    let mut out = Vec::new();
+    // ggtts-render, in both modes: a child process on a planted platform; the timing report records the resolution.
+    for (id, mode) in [("render-story", "--story"), ("render-text", "--text")] {
+        let run = |profile: Option<&str>| {
+            let dir = scratch(&format!("profile-{id}"));
+            let input = if mode == "--story" { "s.txt" } else { "你好。" };
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_ggtts-render"));
+            cmd.args([
+                "--engine",
+                "fake",
+                mode,
+                input,
+                "--out",
+                "o.flac",
+                "--timing-report",
+                "t.json",
+            ])
+            .args(["--log-level", "error"])
+            .current_dir(&dir)
+            .env(ggtts_load::profile::plant::ENV, "desktop:6")
+            .env_remove("GGTTS_LOG_LEVEL")
+            .env_remove("GGTTS_LOG_FORMAT");
+            if let Some(p) = profile {
+                cmd.args(["--profile", p]);
+            }
+            let status = cmd.output().unwrap();
+            let report: serde_json::Value = std::fs::read_to_string(dir.join("t.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(
+                status.status.success(),
+                "{id}: {}",
+                String::from_utf8_lossy(&status.stderr)
+            );
+            let p = &report["profile"];
+            let threads = p["filled"]["load.threads"].as_str().and_then(|n| n.parse().ok());
+            vec![(p["name"].as_str().unwrap_or_default().to_string(), threads)]
+        };
+        out.push((id, profile_carried(&run(None), &run(Some("android-cpu")))));
+    }
+    // ggtts-book: its parsed options through the loader it renders with (`ggtts_load::resolve`).
+    out.push((
+        "book",
+        profile_resolved(&|profile| {
+            let mut args: Vec<String> = ["b.epub", "--engine", "fake"].map(String::from).to_vec();
+            if let Some(p) = profile {
+                args.extend(["--profile".to_string(), p.to_string()]);
+            }
+            let (_, mut o) = ggtts_book::options::parse("render", &args, &|_| None).unwrap();
+            ggtts_load::resolve(
+                &mut o.load,
+                &|| Err("no cache".into()),
+                &ggtts_models::Http::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+        }),
+    ));
+    // The C ABI's load document; the Android app hands its document to it as well.
+    let c_abi = |profile: Option<&str>| {
+        use ggtts_ffi::ggtts_load_opts;
+        let mut load = serde_json::json!({"engine": "fake"});
+        if let Some(p) = profile {
+            load["profile"] = p.into();
+        }
+        let doc = CString::new(serde_json::json!({ "load": load }).to_string()).unwrap();
+        let mut h = 0u64;
+        let code = unsafe { ggtts_load_opts(doc.as_ptr(), &mut h) };
+        assert_eq!(code, 0, "c-abi: {}", last_error());
+        let _freed = Freed(h);
+    };
+    out.push(("c-abi", profile_resolved(&c_abi)));
+    // Python, through its core.
+    out.push((
+        "python",
+        profile_resolved(&|profile| {
+            use ggtts_py::core::{load, LoadRequest};
+            let doc = match profile {
+                Some(p) => serde_json::json!({"load": {"profile": p}}),
+                None => serde_json::json!({"load": {}}),
+            };
+            let req = LoadRequest {
+                engine: Some("fake".into()),
+                options: Some(doc.to_string()),
+                ..Default::default()
+            };
+            load(&req, &mut |_| {}).map_err(|(_, m)| m).unwrap();
+        }),
+    ));
+    // Kotlin, through the core under its JNI layer; the Android app loads through the same binding.
+    let kotlin = |profile: Option<&str>| {
+        use ggtts_ffi::kotlin;
+        let doc = match profile {
+            Some(p) => serde_json::json!({"load": {"profile": p}}),
+            None => serde_json::json!({"load": {}}),
+        };
+        let args = kotlin::LoadArgs {
+            engine: Some("fake".into()),
+            ..Default::default()
+        };
+        let h = kotlin::load(&doc.to_string(), &args).map_err(|(_, m)| m).unwrap();
+        let _freed = Freed(h);
+    };
+    out.push(("kotlin", profile_resolved(&kotlin)));
+    out.push(("android", profile_resolved(&kotlin)));
+    out
+}
+
+/// #830 AC5: every front end resolves `load.profile` in the one step, or refuses it with a reason: unset, `auto` picks
+/// from the platform; named, the profile is used. Every Carried cell is probed on a planted platform.
+#[test]
+fn every_front_end_resolves_or_refuses_the_device_profile() {
+    let table = cells(TABLE, FRONT_ENDS).unwrap();
+    let probes = profile_probes();
+    for fe in FRONT_ENDS {
+        match table[&(fe.id.to_string(), "load.profile".to_string())] {
+            Carried => {
+                let seen = probes.iter().find(|(f, _)| *f == fe.id);
+                assert!(
+                    matches!(seen, Some((_, true))),
+                    "{}: load.profile is Carried and the probe saw {seen:?}",
+                    fe.id
+                );
+            }
+            Refused(why) => assert!(!why.is_empty()),
+            Gap(i) => panic!("{}: load.profile is a gap (#{i}): it is carried or refused", fe.id),
+        }
+    }
+}
+
+/// The probe sees a front end that drops the profile: a load that never runs the step resolves nothing.
+#[test]
+fn a_front_end_that_skips_the_profile_step_fails() {
+    assert!(!profile_resolved(&|_| {
+        let _ = ggtts_load::load(&ggtts_load::Request {
+            engine: "fake".into(),
+            ..Default::default()
+        });
+    }));
+}
+
+// ── configure: a person sets their install up for the device (#830 AC8) ──────────────────────────────────────────
+
+/// Where each front end runs `configure` ([`ggtts_load::profile::configure`], the one step): Carried, or Refused with
+/// a reason, or a Gap naming the issue that closes it. Every front end in [`FRONT_ENDS`] has a row.
+const CONFIGURE: &[(&str, Cell)] = &[
+    ("render-story", Carried),
+    ("render-text", Carried),
+    (
+        "book",
+        Refused("ggtts-book renders with the install ggtts-render --configure sets up; it has no setup of its own"),
+    ),
+    ("c-abi", Carried),
+    ("python", Carried),
+    ("kotlin", Carried),
+    // The app's "Optimize for this device" action and its first install, over the C ABI (#830 AC4).
+    ("android", Carried),
+    ("kitten", Refused(PARITY_TOOL)),
+];
+
+/// What a probe sees: after configuring `android-cpu` by name in a fresh cache on a planted 6-core desktop, a load in
+/// that cache with `load.profile` unset uses `android-cpu` (4 threads), where `auto` would pick `desktop-cpu` (6).
+fn configure_carried(after: &[(String, Option<i32>)]) -> bool {
+    after == [("android-cpu".to_string(), Some(4))]
+}
+
+/// Run `configure` (given the configure document) then `load` (given the cache), in-process, on a planted 6-core
+/// desktop that reads the real saved file.
+fn configure_resolved(configure: &dyn Fn(&str), load: &dyn Fn(&Path)) -> bool {
+    use ggtts_load::profile::plant;
+    let dir = scratch("configure-probe");
+    plant::plant(plant::platform("desktop:6"));
+    plant::plant_saved(plant::Saved::File);
+    let doc = serde_json::json!({"load": {
+        "engine": "fake", "profile": "android-cpu", "offline": true, "cache_dir": dir.join("cache"),
+    }});
+    configure(&doc.to_string());
+    let _ = plant::taken();
+    load(&dir.join("cache"));
+    let after = plant::taken();
+    plant::plant(None);
+    let _ = std::fs::remove_dir_all(&dir);
+    configure_carried(&after)
+}
+
+fn fake_load_doc(cache: &Path) -> String {
+    serde_json::json!({"load": {"engine": "fake", "cache_dir": cache}}).to_string()
+}
+
+fn configure_probes() -> Vec<(&'static str, bool)> {
+    let mut out = Vec::new();
+    // ggtts-render: `--configure`, then a render in the same cache; the timing report records the resolution.
+    for (id, mode) in [("render-story", "--story"), ("render-text", "--text")] {
+        let dir = scratch(&format!("configure-{id}"));
+        let cache = dir.join("cache");
+        let run = |args: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_ggtts-render"))
+                .args(args)
+                .current_dir(&dir)
+                .env(ggtts_load::profile::plant::ENV, "desktop:6")
+                .env(ggtts_models::CACHE_ENV, &cache)
+                .env_remove("GGTTS_LOG_LEVEL")
+                .env_remove("GGTTS_LOG_FORMAT")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{id} {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let said = run(&[
+            "--configure",
+            "--engine",
+            "fake",
+            "--profile",
+            "android-cpu",
+            "--offline",
+        ]);
+        assert!(said.starts_with("profile android-cpu (named)"), "{id}: {said}");
+        let input = if mode == "--story" { "s.txt" } else { "你好。" };
+        run(&[
+            "--engine",
+            "fake",
+            mode,
+            input,
+            "--out",
+            "o.flac",
+            "--timing-report",
+            "t.json",
+            "--log-level",
+            "error",
+        ]);
+        let report: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("t.json")).unwrap()).unwrap();
+        let p = &report["profile"];
+        let threads = p["filled"]["load.threads"].as_str().and_then(|n| n.parse().ok());
+        let seen = vec![(p["name"].as_str().unwrap_or_default().to_string(), threads)];
+        out.push((id, configure_carried(&seen) && p["picked_by"] == "configured"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    // The C ABI: `ggtts_configure`, then `ggtts_load_opts`. The Android app calls the same two through dart:ffi, so it
+    // is carried when this is and its binding looks `ggtts_configure` up.
+    let c_abi = configure_resolved(
+        &|doc| {
+            use ggtts_ffi::{ggtts_configure, ggtts_string_free};
+            let doc = CString::new(doc).unwrap();
+            let mut report = std::ptr::null_mut();
+            let code = unsafe { ggtts_configure(doc.as_ptr(), &mut report) };
+            assert_eq!(code, 0, "c-abi configure: {}", last_error());
+            let text = unsafe { CStr::from_ptr(report) }.to_string_lossy().into_owned();
+            unsafe { ggtts_string_free(report) };
+            assert!(text.contains("\"ggtts-profile/1\""), "{text}");
+        },
+        &|cache| {
+            let doc = CString::new(fake_load_doc(cache)).unwrap();
+            let mut h = 0u64;
+            let code = unsafe { ggtts_ffi::ggtts_load_opts(doc.as_ptr(), &mut h) };
+            assert_eq!(code, 0, "c-abi load: {}", last_error());
+            let _freed = Freed(h);
+        },
+    );
+    out.push(("c-abi", c_abi));
+    out.push((
+        "android",
+        c_abi && read("apps/flutter/lib/ggtts.dart").contains("'ggtts_configure'"),
+    ));
+    // Python, through its core.
+    out.push((
+        "python",
+        configure_resolved(
+            &|doc| {
+                ggtts_py::core::configure(Some(doc)).map_err(|(_, m)| m).unwrap();
+            },
+            &|cache| {
+                let req = ggtts_py::core::LoadRequest {
+                    options: Some(fake_load_doc(cache)),
+                    ..Default::default()
+                };
+                ggtts_py::core::load(&req, &mut |_| {}).map_err(|(_, m)| m).unwrap();
+            },
+        ),
+    ));
+    // Kotlin, through the core under its JNI layer.
+    out.push((
+        "kotlin",
+        configure_resolved(
+            &|doc| {
+                ggtts_ffi::kotlin::configure(doc).map_err(|(_, m)| m).unwrap();
+            },
+            &|cache| {
+                let h = ggtts_ffi::kotlin::load(&fake_load_doc(cache), &ggtts_ffi::kotlin::LoadArgs::default())
+                    .map_err(|(_, m)| m)
+                    .unwrap();
+                let _freed = Freed(h);
+            },
+        ),
+    ));
+    out
+}
+
+/// #830 AC8: every front end runs `configure` through the one step, refuses it with a reason, or names the issue that
+/// closes its gap; and a Carried one is probed: a load after it, with `load.profile` unset, uses the saved profile.
+#[test]
+fn every_front_end_configures_through_the_one_step_or_refuses() {
+    let ids: BTreeSet<&str> = FRONT_ENDS.iter().map(|f| f.id).collect();
+    let rows: BTreeSet<&str> = CONFIGURE.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, rows, "every front end has a configure row, and only they do");
+    let probes = configure_probes();
+    for (id, cell) in CONFIGURE {
+        match cell {
+            Carried => {
+                let seen = probes.iter().find(|(f, _)| f == id);
+                assert!(
+                    matches!(seen, Some((_, true))),
+                    "{id}: configure is Carried and the probe saw {seen:?}"
+                );
+            }
+            Refused(why) => assert!(!why.is_empty()),
+            Gap(i) => assert_eq!(*i, 830, "{id}: a configure gap closes with #830"),
+        }
+    }
+}
+
+/// The probe sees a front end whose configure saves nothing: the later load is `auto`'s, not the configured one.
+#[test]
+fn a_front_end_whose_configure_saves_nothing_fails() {
+    assert!(!configure_resolved(&|_| {}, &|cache| {
+        let doc = CString::new(fake_load_doc(cache)).unwrap();
+        let mut h = 0u64;
+        assert_eq!(
+            unsafe { ggtts_ffi::ggtts_load_opts(doc.as_ptr(), &mut h) },
+            0,
+            "{}",
+            last_error()
+        );
+        let _freed = Freed(h);
+    },));
+}
+
+/// A configure document that gives an option configure does not take is refused, naming it, on every in-process
+/// front end; and nothing is saved.
+#[test]
+fn configure_refuses_an_option_it_does_not_take() {
+    let dir = scratch("configure-refuse");
+    let doc = serde_json::json!({"load": {"engine": "fake", "threads": 2, "cache_dir": dir.join("cache")}}).to_string();
+    let c = CString::new(doc.clone()).unwrap();
+    let mut report = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { ggtts_ffi::ggtts_configure(c.as_ptr(), &mut report) },
+        ggtts_ffi::GGTTS_ERR_ARG
+    );
+    assert!(report.is_null());
+    assert!(last_error().contains("load.threads"), "{}", last_error());
+    let e = ggtts_py::core::configure(Some(&doc)).unwrap_err();
+    assert!(e.1.contains("load.threads"), "{e:?}");
+    let e = ggtts_ffi::kotlin::configure(&doc).unwrap_err();
+    assert!(e.1.contains("load.threads"), "{e:?}");
+    assert!(!dir.join("cache").join(ggtts_load::profile::SAVED_FILE).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #853: with an Android LiteRT build forced and no OpenCL driver injected, an unset or `auto` runtime does not take
+/// the export and the load says why; a named GPU runtime still takes it, with a warning; with OpenCL nothing is said.
+/// Run through the shared step and through a front end (Python's core), which passes the step's notices on.
+#[test]
+fn without_opencl_an_unnamed_runtime_decodes_with_ggml_and_says_why() {
+    use ggtts_qwen3_tts::opencl::{OPENGL_WARNING, SKIPPED_NOTICE};
+    let cache = unique_dir("opencl-missing-cache");
+    let defaults = ggtts_models::defaults_for("qwen3-tts").unwrap();
+    let step = |runtime: Option<&str>| {
+        let mut said = Vec::new();
+        let root = cache.clone();
+        let _ = ggtts_load::plant::taken();
+        let _ = ggtts_load::default_codec_litert(
+            defaults,
+            None,
+            false,
+            runtime,
+            false,
+            &|| Ok(ggtts_models::Cache::new(root.clone())),
+            true,
+            &ggtts_models::Http::default(),
+            &mut |s: &str| said.push(s.to_string()),
+        );
+        (said, ggtts_load::plant::taken())
+    };
+    ggtts_load::plant::force_android_litert(true);
+    ggtts_load::plant::force_opencl_missing(true);
+    for unnamed in [None, Some("auto")] {
+        let (said, taken) = step(unnamed);
+        assert_eq!(said, [SKIPPED_NOTICE], "{unnamed:?}: the notice");
+        assert!(taken.is_empty(), "{unnamed:?}: took the export without OpenCL");
+    }
+    for named in ["litert-gpu-fp16", "litert-gpu"] {
+        let (said, taken) = step(Some(named));
+        assert_eq!(
+            said.first().map(String::as_str),
+            Some(OPENGL_WARNING),
+            "{named}: the warning"
+        );
+        assert_eq!(taken, ["qwen3-tts"], "{named}: a named runtime is used as named");
+    }
+    let (said, taken) = step(Some("ggml"));
+    assert!(said.is_empty() && taken.is_empty(), "ggml named: nothing to say");
+    // A front end passes the notice on: Python's core, offline on an empty cache.
+    let python = || {
+        use ggtts_py::core::{load, LoadRequest};
+        let req = LoadRequest {
+            offline: Some(true),
+            options: Some(serde_json::json!({"load": {"cache_dir": cache}}).to_string()),
+            ..Default::default()
+        };
+        let mut said = Vec::new();
+        let _ = load(&req, &mut |s: &str| said.push(s.to_string()));
+        said
+    };
+    assert!(python().iter().any(|s| s == SKIPPED_NOTICE), "python: the notice");
+    // With OpenCL the step is as before: the export is taken and nothing about OpenCL is said.
+    ggtts_load::plant::force_opencl_missing(false);
+    let (said, taken) = step(None);
+    assert!(!said.iter().any(|s| s == SKIPPED_NOTICE || s == OPENGL_WARNING));
+    assert_eq!(taken, ["qwen3-tts"]);
+    assert!(!python().iter().any(|s| s == SKIPPED_NOTICE));
+    ggtts_load::plant::force_android_litert(false);
+    let _ = std::fs::remove_dir_all(&cache);
 }

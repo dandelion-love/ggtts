@@ -38,6 +38,18 @@ pub fn cap_threads(configured: i32, allowed: usize) -> i32 {
     configured.min(allowed.clamp(1, i32::MAX as usize) as i32)
 }
 
+/// The threads a graph asking for `configured` may run on while another asking for `beside` runs at once (#595: the
+/// codec decoder beside the talker under the overlapped scheduler): `configured`, capped so that the two together ask
+/// for no more than `allowed` CPUs, and never below one. The other graph keeps its own cap ([`cap_threads`]), so when
+/// it alone takes every CPU this one still gets one.
+pub fn threads_beside(configured: i32, beside: i32, allowed: usize) -> i32 {
+    if configured <= 0 {
+        return configured;
+    }
+    let other = cap_threads(beside.max(0), allowed).max(0) as usize;
+    cap_threads(configured, allowed.saturating_sub(other).max(1))
+}
+
 /// The CPUs the calling thread may run on, as `std::thread::available_parallelism` reports them, read afresh.
 ///
 /// * **Linux and Android:** the calling thread's affinity mask (`sched_getaffinity(0)`), and cgroup CPU quotas. A
@@ -141,6 +153,138 @@ pub unsafe fn set_cpu_threads(b: ggml_backend_t, threads: i32) -> bool {
     true
 }
 
+/// A CPU threadpool that outlives the graphs it runs (#593). Without one, ggml makes a disposable pool for every
+/// compute (when built without OpenMP, as on Android): it starts `threads - 1` threads and joins them again, for each
+/// of a frame's sixteen graphs. Attached to a CPU backend ([`ThreadPool::attach`]), every compute on that backend
+/// reuses these threads. Its size is fixed when it is made: a compute asking for more threads runs on the pool's
+/// (ggml caps it), so the pool never grows.
+///
+/// Made and freed through the CPU registry's proc addresses (`ggml_threadpool_new`, `ggml_threadpool_free`,
+/// `ggml_backend_cpu_set_threadpool`), so it is the same call on a static build and on a build whose CPU code is
+/// loaded as a variant (arm64 Android).
+#[cfg(feature = "ggml")]
+pub struct ThreadPool {
+    pool: ggml_threadpool_t,
+    threads: i32,
+    free: ThreadpoolFree,
+    set: ThreadpoolSet,
+}
+
+#[cfg(feature = "ggml")]
+type ThreadpoolNew = unsafe extern "C" fn(*mut ggml_threadpool_params) -> ggml_threadpool_t;
+#[cfg(feature = "ggml")]
+type ThreadpoolFree = unsafe extern "C" fn(ggml_threadpool_t);
+#[cfg(feature = "ggml")]
+type ThreadpoolSet = unsafe extern "C" fn(ggml_backend_t, ggml_threadpool_t);
+
+// SAFETY: the pool is driven only from the thread computing a graph on a backend it is attached to, one compute at a
+// time; ggml's worker threads synchronise with that thread inside the compute.
+#[cfg(feature = "ggml")]
+unsafe impl Send for ThreadPool {}
+
+/// The three CPU registry functions a [`ThreadPool`] needs, or why one is missing.
+#[cfg(feature = "ggml")]
+unsafe fn threadpool_procs() -> Result<(ThreadpoolNew, ThreadpoolFree, ThreadpoolSet), String> {
+    variants::ensure_loaded()?;
+    let dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    if dev.is_null() {
+        return Err("no CPU device".into());
+    }
+    let reg = ggml_backend_dev_backend_reg(dev);
+    let proc = |name: &std::ffi::CStr| {
+        let f = ggml_backend_reg_get_proc_address(reg, name.as_ptr());
+        if f.is_null() {
+            Err(format!("the CPU backend offers no {}", name.to_string_lossy()))
+        } else {
+            Ok(f)
+        }
+    };
+    let new = proc(c"ggml_threadpool_new")?;
+    let free = proc(c"ggml_threadpool_free")?;
+    let set = proc(c"ggml_backend_cpu_set_threadpool")?;
+    Ok((
+        std::mem::transmute::<*mut std::ffi::c_void, ThreadpoolNew>(new),
+        std::mem::transmute::<*mut std::ffi::c_void, ThreadpoolFree>(free),
+        std::mem::transmute::<*mut std::ffi::c_void, ThreadpoolSet>(set),
+    ))
+}
+
+/// Whether this build's CPU code offers the functions a [`ThreadPool`] is made with, and if not, why.
+///
+/// # Safety
+/// Plain registry calls.
+#[cfg(feature = "ggml")]
+pub unsafe fn threadpool_available() -> Result<(), String> {
+    threadpool_procs().map(|_| ())
+}
+
+#[cfg(feature = "ggml")]
+impl ThreadPool {
+    /// A pool of `threads` threads (the computing thread is one of them), polling for work at ggml's default level
+    /// between computes. Refuses a count below one or above ggml's `GGML_MAX_N_THREADS` (512).
+    ///
+    /// # Safety
+    /// Plain registry calls. The pool is freed on drop, which must come after every backend it is attached to is freed.
+    pub unsafe fn new(threads: i32) -> Result<Self, String> {
+        if !(1..=512).contains(&threads) {
+            return Err(format!("a CPU threadpool needs 1 to 512 threads, not {threads}"));
+        }
+        let (new, free, set) = threadpool_procs()?;
+        let mut params = ggml_threadpool_params_default(threads);
+        let pool = new(&mut params);
+        if pool.is_null() {
+            return Err(format!("ggml could not start a pool of {threads} threads"));
+        }
+        Ok(Self {
+            pool,
+            threads,
+            free,
+            set,
+        })
+    }
+
+    /// The threads it was made with; a compute never runs on more.
+    pub fn threads(&self) -> i32 {
+        self.threads
+    }
+
+    /// Run every later compute on CPU backend `b` on this pool. Returns whether it did: false for a null or non-CPU
+    /// backend, which is left alone.
+    ///
+    /// # Safety
+    /// `b` must be null or live, and freed before this pool is.
+    pub unsafe fn attach(&self, b: ggml_backend_t) -> bool {
+        if b.is_null() || !backend_is_cpu(b) {
+            return false;
+        }
+        (self.set)(b, self.pool);
+        true
+    }
+}
+
+/// Run later computes on CPU backend `b` on a disposable pool per compute again, as ggml does by default. A null or
+/// non-CPU backend, or a build without the threadpool functions, is left alone.
+///
+/// # Safety
+/// `b` must be null or live.
+#[cfg(feature = "ggml")]
+pub unsafe fn detach_threadpool(b: ggml_backend_t) {
+    if b.is_null() || !backend_is_cpu(b) {
+        return;
+    }
+    if let Ok((_, _, set)) = threadpool_procs() {
+        set(b, std::ptr::null_mut());
+    }
+}
+
+#[cfg(feature = "ggml")]
+impl Drop for ThreadPool {
+    fn drop(&mut self) {
+        // SAFETY: owned and freed once; the owner frees every backend using it first (see `new`).
+        unsafe { (self.free)(self.pool) }
+    }
+}
+
 /// ggml's CPU repack buffer type (`CPU_REPACK`), or null if the CPU code offers none. Found through the CPU registry's
 /// `ggml_backend_dev_get_extra_bufts`, so it is the same call on a static build and on a variant build. A weight
 /// placed in it is rearranged into interleaved blocks when it is set, and multiplied by ggml's GEMM/GEMV kernels for
@@ -212,6 +356,27 @@ pub unsafe fn cpu_features() -> Vec<String> {
 pub fn repacks_q8_0<S: AsRef<str>>(rows: i64, features: &[S]) -> bool {
     let has = |f: &str| features.iter().any(|x| x.as_ref() == f);
     rows > 0 && rows % 4 == 0 && has("NEON") && (has("MATMUL_INT8") || has("DOTPROD"))
+}
+
+/// Whether ggml at [`GGML_COMMIT`] repacks a q4_0 weight of `rows` rows (`ne[1]`) on an ARM CPU with `features`:
+/// with NEON and int8 matrix multiply (`q4_0_4x8`) or dot product (`q4_0_4x4`), when the rows are a multiple of 4
+/// (`ggml_repack_get_optimal_repack_type`). An SVE CPU with 256-bit vectors takes `q4_0_8x8` when the rows are a
+/// multiple of 8, and otherwise falls through to the 4-row layouts, so the rule here holds there too. ggml also
+/// repacks q4_0 on x86 with AVX2 (`q4_0_8x8`); this says no there, so x86 keeps its plain path until that is measured.
+pub fn repacks_q4_0<S: AsRef<str>>(rows: i64, features: &[S]) -> bool {
+    let has = |f: &str| features.iter().any(|x| x.as_ref() == f);
+    rows > 0 && rows % 4 == 0 && has("NEON") && (has("MATMUL_INT8") || has("DOTPROD"))
+}
+
+/// Whether ggml repacks a weight of ggml type `type_` and `rows` rows on a CPU with `features`: q8_0
+/// ([`repacks_q8_0`]) and q4_0 ([`repacks_q4_0`]). Every other type stays on the plain path.
+#[cfg(feature = "ggml")]
+pub fn repacks<S: AsRef<str>>(type_: ggml_type, rows: i64, features: &[S]) -> bool {
+    match type_ {
+        GGML_TYPE_Q8_0 => repacks_q8_0(rows, features),
+        GGML_TYPE_Q4_0 => repacks_q4_0(rows, features),
+        _ => false,
+    }
 }
 
 /// The ggml CPU code this process runs: `built in` on a build without CPU variants, the chosen variant's name (such
@@ -452,6 +617,37 @@ mod tests {
         assert_eq!(cap_threads(8, usize::MAX), 8);
     }
 
+    /// #595 AC2: a decoder beside the talker gets what the talker leaves of the allowed CPUs, never below one, and the
+    /// two together never ask for more than are allowed while the talker leaves any.
+    #[test]
+    fn threads_beside_another_graph_share_the_allowed_cpus() {
+        assert_eq!(threads_beside(4, 4, 12), 4, "room for both");
+        assert_eq!(threads_beside(8, 8, 12), 4, "the sum is capped: 8 + 4 = 12");
+        assert_eq!(threads_beside(8, 4, 8), 4);
+        assert_eq!(
+            threads_beside(4, 12, 12),
+            1,
+            "the talker takes every CPU: the decoder keeps one"
+        );
+        assert_eq!(threads_beside(4, 16, 12), 1, "the talker's own cap applies first");
+        assert_eq!(threads_beside(4, 4, 3), 1);
+        assert_eq!(threads_beside(0, 4, 12), 0, "unset stays unset");
+        for allowed in 1..=16usize {
+            for t in 1..=16 {
+                for d in 1..=16 {
+                    let n = threads_beside(d, t, allowed);
+                    assert!(n >= 1 && n <= d);
+                    if (t as usize) < allowed {
+                        assert!(
+                            cap_threads(t, allowed) as usize + n as usize <= allowed,
+                            "{d} beside {t} on {allowed}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// A thread confined to one CPU must read one allowed CPU, so the cap gives it one thread, through every reader
     /// the engines use: the fresh read, the per-thread cached one, and `threads_now`. This is the case the cap exists
     /// for, made on any Linux machine (CI included) by restricting this test's own thread: a reader of the machine's
@@ -666,6 +862,46 @@ mod variant_choice {
             "no x86 q8_0 repack at this pin"
         );
         assert!(!repacks_q8_0::<&str>(2048, &[]));
+    }
+
+    #[test]
+    fn q4_0_repacks_on_arm_with_dot_product_or_i8mm_and_rows_in_fours() {
+        use super::repacks_q4_0;
+        let fold5 = ["NEON", "ARM_FMA", "FP16_VA", "MATMUL_INT8", "DOTPROD"];
+        assert!(repacks_q4_0(2048, &fold5), "i8mm: q4_0_4x8");
+        assert!(repacks_q4_0(3072, &["NEON", "DOTPROD"]), "dot product only: q4_0_4x4");
+        assert!(repacks_q4_0(4, &["NEON", "MATMUL_INT8"]));
+        assert!(!repacks_q4_0(2050, &fold5), "rows not a multiple of 4");
+        assert!(!repacks_q4_0(0, &fold5));
+        assert!(
+            !repacks_q4_0(2048, &["NEON"]),
+            "a baseline ARM CPU has no q4_0 repack kernel"
+        );
+        assert!(
+            !repacks_q4_0(2048, &["AVX2", "FMA", "F16C"]),
+            "x86 AVX2 has a q4_0 repack, deliberately not offered here"
+        );
+        assert!(!repacks_q4_0::<&str>(2048, &[]));
+    }
+
+    #[test]
+    #[cfg(feature = "ggml")]
+    fn repacks_takes_q8_0_and_q4_0_only() {
+        use super::{repacks, GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_Q8_0};
+        let fold5 = ["NEON", "ARM_FMA", "FP16_VA", "MATMUL_INT8", "DOTPROD"];
+        assert!(repacks(GGML_TYPE_Q8_0, 2048, &fold5));
+        assert!(repacks(GGML_TYPE_Q4_0, 2048, &fold5));
+        for t in [GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_Q4_K] {
+            assert!(
+                !repacks(t, 2048, &fold5),
+                "type {t} is never placed in the repack buffer"
+            );
+        }
+        assert!(
+            !repacks(GGML_TYPE_Q4_0, 2050, &fold5),
+            "a refused q4_0 weight stays on the plain path"
+        );
+        assert!(!repacks(GGML_TYPE_Q4_0, 2048, &["NEON"]));
     }
 
     #[test]

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'read_options.dart';
+
 /// Persists the options document that is passed to the engine. The caller supplies
 /// any defaults and edits this document itself; there is no second settings copy.
 class SettingsStore {
@@ -102,6 +104,7 @@ void validateSettings(
   Map<String, Object?> document, {
   bool allowDocumentUris = false,
 }) {
+  playbackPrebufferMs(document);
   if (!document.containsKey('load')) return;
   final load = document['load'];
   if (load is! Map<String, dynamic>) {

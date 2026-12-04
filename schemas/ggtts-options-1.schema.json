@@ -62,7 +62,7 @@
           ]
         },
         "codec_litert": {
-          "description": "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one .tflite file with a signature t<N> per window of N frames; each chunk is decoded whole by the smallest window that holds it. Needs load.codec_runtime litert-cpu; load.codec still names the codec GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
+          "description": "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one .tflite file with a signature t<N> per decode size of N frames; each chunk is right-padded to the smallest size that holds it (the decoder is causal, so the padding never reaches the kept samples) and a longer chunk is refused. Unset, Android builds with LiteRT take the default model's export when the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
           "minLength": 1,
           "type": "string",
           "x-ggtts-flags": [
@@ -71,14 +71,40 @@
           "x-ggtts-phase": "load"
         },
         "codec_runtime": {
-          "description": "Qwen3-TTS only: the runtime the codec decoder runs on. ggml (unset) is ggtts's own decoder; litert-cpu is Google's LiteRT on the CPU (#583), from the file load.codec_litert names, in builds that include LiteRT (capabilities list it). litert-gpu is refused: LiteRT's GPU decode of this codec is wrong on the phones measured (#747).",
+          "description": "Qwen3-TTS only: the runtime the codec decoder runs on. Unset, it is the fastest that loads (#800): with load.codec_litert given, litert-gpu-fp16, then litert-gpu, then ggml (litert-cpu only when named, #818); without it, ggml. On Android builds with LiteRT, the default model's codec brings its LiteRT export as load.codec_litert when none is given (#818). A runtime named here is used or refused at load, never swapped for another. ggml is ggtts's own decoder; litert-cpu is Google's LiteRT on the CPU (#583) and litert-gpu LiteRT on the GPU at fp32 precision (#758), both from the file load.codec_litert names, in builds that include LiteRT (capabilities list them). litert-gpu needs LiteRT's GPU accelerator library beside its runtime and a decoder file exported with the GPU fixes (#747); it is refused at load without either, never run on the CPU alone. The CPU runs only the ops the GPU delegate cannot (the codebook lookup and weight dequantize). litert-gpu-fp16 is the same GPU decode at fp16 precision (#759), the first an unset runtime tries: about 2.2x faster than fp32 with about half the GPU memory, measurably different from fp32 on the spectrum, and heard as no different in a blind A/B listen (6 of 6 pairs; one voice, one phone GPU).",
           "enum": [
             "ggml",
             "litert-cpu",
-            "litert-gpu"
+            "litert-gpu",
+            "litert-gpu-fp16"
           ],
           "x-ggtts-flags": [
             "--codec-runtime"
+          ],
+          "x-ggtts-phase": "load"
+        },
+        "cpu_threadpool": {
+          "description": "Qwen3-TTS only: the CPU threads a graph runs on (#593). per_compute (unset) is ggml's default, a disposable pool started for every compute, sixteen a frame; persistent keeps one pool per CPU backend (talker and code predictor, and ggml's codec decoder) for the engine's lifetime, sized to its threads, and never grows it. The codes and samples do not depend on it (identity class exact).",
+          "enum": [
+            "per_compute",
+            "persistent"
+          ],
+          "x-ggtts-flags": [
+            "--cpu-threadpool"
+          ],
+          "x-ggtts-identity": {
+            "per_compute": "exact",
+            "persistent": "exact"
+          },
+          "x-ggtts-phase": "load"
+        },
+        "decoder_threads": {
+          "description": "Qwen3-TTS only: CPU threads for the codec decoder; unset is load.threads. Given, the talker's and the decoder's threads together are capped at the CPUs this process may use, since under the overlapped scheduler they run at once (#595). The decoded samples do not depend on the count.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer",
+          "x-ggtts-flags": [
+            "--decoder-threads"
           ],
           "x-ggtts-phase": "load"
         },
@@ -198,6 +224,20 @@
             "offline"
           ]
         },
+        "profile": {
+          "description": "The device profile (#830): the files and speed-only settings that are fastest on a kind of device. auto (unset) picks android-gpu on an Android build with LiteRT, android-cpu on other Android builds, desktop-cuda when load.device is cuda in a CUDA build, and desktop-cpu otherwise; a named profile is used as named. An option given explicitly always wins over the profile's value for it. The timing report records the profile and the platform facts it was picked from.",
+          "enum": [
+            "auto",
+            "android-gpu",
+            "android-cpu",
+            "desktop-cuda",
+            "desktop-cpu"
+          ],
+          "x-ggtts-flags": [
+            "--profile"
+          ],
+          "x-ggtts-phase": "load"
+        },
         "repetition_penalty": {
           "description": "Qwen3-TTS only: the talker's repetition penalty on codebook 0, above 0; unset is 1.05, the reference CLI's.",
           "type": "number",
@@ -270,7 +310,7 @@
           "x-ggtts-phase": "load"
         },
         "subtalker_threads": {
-          "description": "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is load.threads. Its step is about 190 small nodes, so on a phone one thread can beat four, where each node's barrier across cores of different speeds costs more than the work (#585). Applies to the default predictor; the talker step and the decoder keep load.threads.",
+          "description": "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is 1 on Android and load.threads elsewhere. Its step is about 190 small nodes, so on a phone one thread can beat four, where each node's barrier across cores of different speeds costs more than the work (#585). Applies to the default predictor; the talker step and the decoder keep load.threads.",
           "maximum": 2147483647,
           "minimum": 1,
           "type": "integer",
@@ -307,7 +347,7 @@
           "x-ggtts-phase": "load"
         },
         "threads": {
-          "description": "CPU threads asked for, capped at the CPUs this process may use; unset is 4.",
+          "description": "CPU threads asked for, capped at the CPUs this process may use; unset is load.profile's: 4 on Android and with CUDA, and on a desktop CPU its performance cores, at most 8.",
           "maximum": 2147483647,
           "minimum": 1,
           "type": "integer",
@@ -603,6 +643,13 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "playback_prebuffer_ms": {
+          "description": "Playback sink prebuffer target in milliseconds; 0 or unset disables buffering. Sinks without this policy refuse it.",
+          "maximum": 20000,
+          "minimum": 0,
+          "type": "integer",
+          "x-ggtts-phase": "render"
+        },
         "stream": {
           "description": "Stream the audio as it is produced, to a file or - for stdout.",
           "pattern": "\\S",
@@ -721,15 +768,21 @@
           "x-ggtts-phase": "render"
         },
         "scheduler": {
-          "default": "sequential",
-          "description": "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k before chunk k+1. A variant: the record names the one that ran, with its identity class.",
+          "default": "auto",
+          "description": "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k before chunk k+1; overlapped (qwen3-tts) decodes chunk k on its own thread while chunk k+1 generates, with the same audio; auto, the default (#800), runs overlapped where it runs and sequential where it would refuse (an engine that does not split, layer statistics, every chunk streamed by frame); batched (qwen3-tts, #814) draws chunk 1 alone and the rest in batches through one pass while the earlier ones decode, with the same distribution but not the same tokens, so auto never picks it. A variant: the record names the one that ran, with its identity class.",
           "enum": [
-            "sequential"
+            "auto",
+            "sequential",
+            "overlapped",
+            "batched"
           ],
           "x-ggtts-flags": [
             "--scheduler"
           ],
           "x-ggtts-identity": {
+            "auto": "exact",
+            "batched": "distribution",
+            "overlapped": "exact",
             "sequential": "exact"
           },
           "x-ggtts-phase": "render"

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import 'ggtts.dart';
 import 'resident_model.dart';
 
@@ -129,6 +131,9 @@ class SharedEngineSession {
     _resident = ResidentModel<int>(
       load: (document) => api.load(document, (_) {}, null, withProgress: false),
       release: api.free,
+      // Why a read reloaded the engine (logcat: flutter), keys only.
+      onReplace: (changed) =>
+          debugPrint('ggtts-read: reload, changed ${changed.join(',')}'),
     );
   }
   final SharedModelApi api;

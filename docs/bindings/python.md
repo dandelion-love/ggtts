@@ -45,14 +45,14 @@ test engine loads. Add `cuda` for `device="cuda"` (see [CUDA](#cuda)).
 ## A first render
 
 This script loads Qwen3-TTS, renders one line, and writes `first_render.flac`. Run it with no arguments. The first run
-downloads the default model (2.33 GB) into the cache, checks its sha256, and prints its progress to stderr. Later runs
+downloads the default model (1.59 GB) into the cache, checks its sha256, and prints its progress to stderr. Later runs
 download nothing.
 
 <!-- example: examples/python/first_render.py -->
 ```python
 """first_render.py: load an engine, render one line, write it to a FLAC file.
 
-    python first_render.py                                   Qwen3-TTS with its default model (downloaded once, 2.33 GB)
+    python first_render.py                                   Qwen3-TTS with its default model (downloaded once, 1.59 GB)
     python first_render.py qwen3-tts talker.gguf codec.gguf  Qwen3-TTS with model files you already have
     python first_render.py kitten-tts-2 lm.gguf s3gen.gguf voice.json
     python first_render.py fake                              the test engine: no files, a tone instead of speech
@@ -109,7 +109,7 @@ carries it.
 
 With engine `"qwen3-tts"` and no `model` or no `codec`, ggtts uses the same default files as `ggtts-render`: the
 v0.0.5 talker and codec of
-[jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 2.33 GB in all,
+[jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 1.59 GB in all,
 each checked against a pinned sha256. A path you give is used as it is, and you may give one and not the other. Read
 the model's card before you use its voice; its licence is the model's, not this repository's.
 
@@ -291,7 +291,7 @@ This script loads with a document, renders and streams with render documents, an
 ```python
 """options.py: every option through one argument, `options`, at load and per render; a refused option names its key.
 
-    python options.py                                   Qwen3-TTS with its default model (downloaded once, 2.33 GB)
+    python options.py                                   Qwen3-TTS with its default model (downloaded once, 1.59 GB)
     python options.py qwen3-tts talker.gguf codec.gguf  Qwen3-TTS with model files you already have
     python options.py fake                              the test engine: no files, a tone instead of speech
 """

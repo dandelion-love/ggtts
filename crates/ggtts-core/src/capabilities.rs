@@ -44,7 +44,7 @@ pub struct Capabilities {
     /// The `render.stream_unit` values it runs ([`crate::variants::stream_units_for`]): every engine runs `chunk`.
     pub stream_units: Vec<&'static str>,
     /// The `load.codec_runtime` values it runs ([`crate::options::CODEC_RUNTIMES`]): every engine's own decoder,
-    /// `ggml`, and on Qwen3-TTS `litert-cpu` where LiteRT is built ([`compiled_codec_runtimes`](Self::compiled_codec_runtimes)).
+    /// `ggml`, and on Qwen3-TTS `litert-cpu`, `litert-gpu` and `litert-gpu-fp16` where LiteRT is built ([`compiled_codec_runtimes`](Self::compiled_codec_runtimes)).
     pub codec_runtimes: Vec<&'static str>,
 }
 
@@ -58,8 +58,9 @@ impl Capabilities {
         self
     }
 
-    /// Restrict a loaded engine to the codec runtimes compiled into its binary: `litert-cpu` only where LiteRT is
-    /// built. Not a probe that LiteRT's library is present: a build with it still refuses at load where it is not.
+    /// Restrict a loaded engine to the codec runtimes compiled into its binary: the LiteRT runtimes (`litert-cpu`,
+    /// `litert-gpu`, `litert-gpu-fp16`) only where LiteRT is built. Not a probe that LiteRT's libraries or a GPU are present: a build with it still refuses
+    /// at load where they are not.
     pub fn compiled_codec_runtimes(mut self, litert_compiled: bool) -> Self {
         if !litert_compiled {
             self.codec_runtimes.retain(|r| *r == "ggml");
@@ -102,7 +103,7 @@ impl Capabilities {
                 hooks: both,
                 step_events: true,
                 sampler: true,
-                codec_runtimes: vec!["ggml", "litert-cpu"],
+                codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
                 ..Self::none(name)
             }),
             "kitten-tts-2" => Some(Self {
@@ -238,7 +239,8 @@ pub const STATEMENT_FORMAT: &str = "ggtts-capabilities/1";
 
 /// A loaded engine's capability statement, the JSON a binding reads ([`Engine::capabilities`] and
 /// [`Engine::speakers`]): every field of [`Capabilities`] by its own name, with `hooks` as `{"p_stop", "logits"}`, and
-/// `speaker_names`, the speakers the loaded model has (empty for an engine with none). One function, so every front
+/// `speaker_names`, the speakers the loaded model has (empty for an engine with none), and `backend`, what it runs on
+/// ([`EngineInfo::backend`](crate::engine::EngineInfo::backend)). One function, so every front
 /// end that states an engine's capabilities says the same.
 ///
 /// [`Engine::capabilities`]: crate::engine::Engine::capabilities
@@ -277,6 +279,9 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         "schedulers": schedulers,
         "stream_units": stream_units,
         "codec_runtimes": codec_runtimes,
+        // The backend the loaded engine runs on, the codec runtime that loaded included (`ggml-cpu+litert-gpu-fp16`),
+        // so a front end can say which decoder an unnamed load.codec_runtime picked (#800).
+        "backend": engine.info().backend,
     })
 }
 

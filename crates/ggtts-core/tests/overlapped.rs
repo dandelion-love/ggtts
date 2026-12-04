@@ -1,0 +1,1019 @@
+//! #595: the `overlapped` scheduler on an engine whose decoder may run on another thread.
+//!
+//! The engine here is a small fake that splits: its generator writes a draw's speech length and amplitude into the
+//! codes, and its decoder makes the tone from the codes alone, so a decode can run anywhere. A third of the seeds
+//! draw a runaway, so the duration judge redraws. It checks:
+//!
+//! * the read, the kept codes and the trace grouped by (chunk, draw) are `sequential`'s, at redraw 0 and 2;
+//! * the decode runs on another thread, and chunk k+1's first draw is generated while chunk k decodes;
+//! * the restated contracts (`docs/render-pipeline.md`): C1, a failing sink stops the render before chunk k+2
+//!   generates and chunk k+1's draw is never heard; C2, piece k reaches the sink before chunk k+2 begins; C3, a
+//!   cancelled render stops with nothing further kept or streamed; C6, a judge that faults stops the render;
+//! * an engine that does not split, or whose decoder may not leave its thread, refuses `overlapped` before any draw;
+//! * (with `plant`) an overlap that judges and keeps chunk k on chunk k+1's samples differs from `sequential`.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::thread::ThreadId;
+use std::time::Duration;
+
+use ggtts_core::cancel::{CancelOutcome, CancelSignal};
+use ggtts_core::engine::{
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Split, Stop,
+};
+use ggtts_core::hooks::Hooks;
+use ggtts_core::pipeline::{
+    plan_story, render_plan, DrawRecord, DurationJudge, Judge, Observers, Output, Read, RenderError, RenderOptions,
+    StorySeeds, StreamMode,
+};
+use ggtts_core::profile::Profile;
+use ggtts_core::trace::Recorder;
+use serde_json::{Map, Value};
+
+const RATE: u32 = 24_000;
+
+/// What the fake did, in order, across both threads.
+#[derive(Default)]
+struct Log {
+    lines: Vec<String>,
+    decode_threads: Vec<ThreadId>,
+}
+
+type Shared = Arc<Mutex<Log>>;
+
+struct Gen {
+    log: Shared,
+    delay: Duration,
+    /// Chunk 1's first draw waits for chunk 0's decode to start (see [`wait_for`]).
+    rendezvous: bool,
+    /// How many chunks [`ChunkGenerator::generate_batch`] takes; 1 does not batch.
+    rows: usize,
+    /// Reports frame-level component times, each field 1 per call, as an engine with timers does.
+    components: bool,
+}
+
+struct Dec {
+    log: Shared,
+    delay: Duration,
+    sendable: bool,
+    /// Chunk 0's decode waits for chunk 1's first draw to start (see [`wait_for`]).
+    rendezvous: bool,
+}
+
+/// Wait up to 5 s for a line starting `prefix`; a wait that runs out is logged as `timeout <prefix>`. Each half of
+/// the rendezvous waits for the other to have started, so both are met only when the two run at once, and on one
+/// thread the first wait can only run out.
+fn wait_for(log: &Shared, prefix: &str) {
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        if log.lock().unwrap().lines.iter().any(|l| l.starts_with(prefix)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    log.lock().unwrap().lines.push(format!("timeout {prefix}"));
+}
+
+struct SplitFake {
+    info: EngineInfo,
+    gen: Gen,
+    dec: Dec,
+    split: bool,
+}
+
+impl SplitFake {
+    fn new(delay_ms: u64) -> Self {
+        let log = Shared::default();
+        let delay = Duration::from_millis(delay_ms);
+        SplitFake {
+            info: EngineInfo {
+                family: "qwen3-tts".into(),
+                backend: "fake-split".into(),
+                parity: "none".into(),
+            },
+            gen: Gen {
+                log: log.clone(),
+                delay,
+                rendezvous: false,
+                rows: 1,
+                components: false,
+            },
+            dec: Dec {
+                log,
+                delay,
+                sendable: true,
+                rendezvous: false,
+            },
+            split: true,
+        }
+    }
+    fn lines(&self) -> Vec<String> {
+        self.gen.log.lock().unwrap().lines.clone()
+    }
+}
+
+impl ChunkGenerator for Gen {
+    fn family(&self) -> &str {
+        "qwen3-tts"
+    }
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        self.log
+            .lock()
+            .unwrap()
+            .lines
+            .push(format!("gen {} {}", req.chunk, req.draw));
+        if self.rendezvous && (req.chunk, req.draw) == (1, 0) {
+            wait_for(&self.log, "decode start");
+        }
+        std::thread::sleep(self.delay);
+        Ok(draw_of(req))
+    }
+    fn supports_cancellation(&self) -> bool {
+        true
+    }
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &CancelSignal,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        if signal.is_cancelled() {
+            return Ok(CancelOutcome::Stopped);
+        }
+        self.generate(req).map(CancelOutcome::Completed)
+    }
+    fn batch_rows(&self) -> usize {
+        self.rows
+    }
+    fn take_component_times(&mut self) -> Option<ggtts_core::components::ComponentTimings> {
+        self.components.then_some(ggtts_core::components::ComponentTimings {
+            talker_prefill_ns: Some(1),
+            talker_step_ns: Some(1),
+            talker_steps: Some(1),
+            code_predictor_ns: Some(1),
+            code_predictor_calls: Some(1),
+            code_predictor_prefill_ns: Some(1),
+        })
+    }
+    /// Exact, unlike the engine's: each row is the draw [`generate`](ChunkGenerator::generate) gives, so a batched
+    /// render of this fake can be held to `sequential`'s samples. Three steps, each handing every live row a frame;
+    /// row `i` stops at step `i % 3`, ending there.
+    fn generate_batch(
+        &mut self,
+        reqs: &[ChunkRequest<'_>],
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(usize, &[u16]),
+        on_row_end: &mut dyn FnMut(usize, &Generated),
+    ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
+        let names: Vec<String> = reqs.iter().map(|r| format!("{}/{}", r.chunk, r.draw)).collect();
+        self.log
+            .lock()
+            .unwrap()
+            .lines
+            .push(format!("batch {}", names.join(" ")));
+        let out: Vec<Generated> = reqs.iter().map(draw_of).collect();
+        for step in 0..3 {
+            if cancel.is_some_and(CancelSignal::is_cancelled) {
+                return Ok(CancelOutcome::Stopped);
+            }
+            std::thread::sleep(self.delay);
+            for (i, g) in out.iter().enumerate() {
+                if i % 3 < step {
+                    continue;
+                }
+                on_frame(i, &g.codes.frames[step..step + 1]);
+                if i % 3 == step {
+                    on_row_end(i, g);
+                }
+            }
+        }
+        Ok(CancelOutcome::Completed(out))
+    }
+}
+
+/// The fake's draw for `req`: its speech length and amplitude, from the seed alone.
+fn draw_of(req: &ChunkRequest<'_>) -> Generated {
+    let chars = req.text.chars().count() as u64;
+    // A third of the seeds run away (2 s a character); the rest speak at 0.15 s a character.
+    let ms = if req.seed % 3 == 0 { chars * 2000 } else { chars * 150 };
+    let amp = 200 + (req.seed % 500) as u16;
+    Generated {
+        codes: Codes {
+            codebooks: 3,
+            frames: vec![(ms >> 16) as u16, ms as u16, amp],
+        },
+        stop: Stop::Eos,
+    }
+}
+
+impl ChunkDecoder for Dec {
+    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        let f = &codes.frames;
+        let ms = (u64::from(f[0]) << 16) | u64::from(f[1]);
+        {
+            let mut log = self.log.lock().unwrap();
+            log.lines.push(format!("decode start {ms}"));
+            log.decode_threads.push(std::thread::current().id());
+        }
+        if self.rendezvous
+            && self
+                .log
+                .lock()
+                .unwrap()
+                .lines
+                .iter()
+                .filter(|l| l.starts_with("decode start"))
+                .count()
+                == 1
+        {
+            wait_for(&self.log, "gen 1 0");
+        }
+        std::thread::sleep(self.delay);
+        let amp = f32::from(f[2]) / 1000.0;
+        let pad = (RATE as usize) * 3 / 10;
+        let n = (ms as usize) * (RATE as usize) / 1000;
+        let mut samples = vec![0.0f32; pad];
+        samples.extend((0..n).map(|i| amp * (i as f32 * 0.05).sin()));
+        samples.extend(std::iter::repeat_n(0.0, pad));
+        self.log.lock().unwrap().lines.push(format!("decode end {ms}"));
+        Ok(Pcm {
+            samples,
+            sample_rate: RATE,
+        })
+    }
+    fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {
+        if self.sendable {
+            Some(self)
+        } else {
+            None
+        }
+    }
+}
+
+impl Engine for SplitFake {
+    fn info(&self) -> &EngineInfo {
+        &self.info
+    }
+    fn profile(&self) -> &Profile {
+        &ggtts_qwen3_tts::PROFILE
+    }
+    fn capabilities(&self) -> ggtts_core::capabilities::Capabilities {
+        ggtts_core::capabilities::Capabilities::of("qwen3-tts").unwrap()
+    }
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        self.gen.generate(req)
+    }
+    fn supports_cancellation(&self) -> bool {
+        true
+    }
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &CancelSignal,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        self.gen.generate_cancellable(req, signal)
+    }
+    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        self.dec.decode(codes)
+    }
+    // Claimed so a render with layer statistics reaches the scheduler, whose refusal is what is tested.
+    fn supports_layer_hooks(&self) -> bool {
+        true
+    }
+    fn split(&mut self) -> Option<Split<'_>> {
+        if self.split {
+            Some(Split {
+                generator: &mut self.gen,
+                decoder: &mut self.dec,
+            })
+        } else {
+            None
+        }
+    }
+}
+
+fn stories() -> Vec<Vec<String>> {
+    vec![
+        vec!["好。".into()],
+        vec![
+            "今日天氣好好，我哋一齊去公園散步啦。".into(),
+            "公園入面有好多人，有啲喺度跑步，有啲喺度打太極。".into(),
+            "行咗一陣，我哋坐低飲杯茶，傾吓偈。".into(),
+        ],
+        vec![
+            "一。".into(),
+            "二。".into(),
+            "三。".into(),
+            "四。".into(),
+            "五。".into(),
+            "六。".into(),
+        ],
+    ]
+}
+
+struct Run {
+    read: Result<Read, RenderError>,
+    codes: Vec<(usize, u32, Codes)>,
+    trace: Vec<Map<String, Value>>,
+    pieces: Vec<usize>,
+}
+
+fn opts_for(scheduler: &str, redraw: u32) -> RenderOptions {
+    let mut opts = RenderOptions::for_profile(&ggtts_qwen3_tts::PROFILE);
+    opts.redraw = redraw;
+    opts.scheduler = scheduler.into();
+    opts
+}
+
+/// Render `paragraphs`, streaming raw when `sink_fails_at` is given (the sink refuses that piece) and whole otherwise.
+fn run(
+    engine: &mut SplitFake,
+    paragraphs: &[String],
+    opts: &RenderOptions,
+    judge: &mut dyn Judge,
+    cancel: Option<&CancelSignal>,
+    stream: Option<&mut dyn FnMut(usize) -> Result<(), String>>,
+) -> Run {
+    let chunks = plan_story(engine.profile(), paragraphs).unwrap();
+    let seeds = StorySeeds {
+        story_id: "overlapped",
+        salt: "",
+    };
+    let mut codes = Vec::new();
+    let mut keep = |i: usize, d: &DrawRecord, c: &Codes| codes.push((i, d.draw, c.clone()));
+    // A cancellable render is not traced: the pipeline refuses cancellation beside a trace.
+    let mut trace = Recorder::new(if cancel.is_some() { 0 } else { 1 });
+    let mut hooks = Hooks::new();
+    let mut pieces = Vec::new();
+    let read = {
+        let mut obs = Observers::new(&mut trace, &mut hooks).with_codes(&mut keep);
+        obs.cancel = cancel;
+        match stream {
+            Some(on_piece) => {
+                let mut sink = |p: ggtts_core::pipeline::StreamPiece<'_>| {
+                    pieces.push(p.chunk);
+                    on_piece(p.chunk)
+                };
+                let output = Output::Stream {
+                    sink: &mut sink,
+                    level: StreamMode::Raw,
+                };
+                render_plan(engine, &chunks, &seeds, judge, opts, &mut obs, output)
+            }
+            None => render_plan(engine, &chunks, &seeds, judge, opts, &mut obs, Output::Whole),
+        }
+    };
+    Run {
+        read,
+        codes,
+        trace: trace.lines,
+        pieces,
+    }
+}
+
+fn grouped(trace: &[Map<String, Value>]) -> BTreeMap<(i64, i64), Vec<Value>> {
+    let mut out: BTreeMap<(i64, i64), Vec<Value>> = BTreeMap::new();
+    for line in trace {
+        let mut m = line.clone();
+        for k in ["t_ms", "ms"] {
+            if m.contains_key(k) {
+                m.insert(k.into(), Value::Null);
+            }
+        }
+        let chunk = m.get("chunk").and_then(Value::as_i64).unwrap_or(-1);
+        let draw = m.get("draw").and_then(Value::as_i64).unwrap_or(-1);
+        out.entry((chunk, draw)).or_default().push(Value::Object(m));
+    }
+    out
+}
+
+fn bits(s: &[f32]) -> Vec<u32> {
+    s.iter().map(|x| x.to_bits()).collect()
+}
+
+#[test]
+fn overlapped_renders_what_sequential_renders() {
+    let mut redraws_seen = 0;
+    for paragraphs in stories() {
+        for redraw in [0, 2] {
+            let mut a = SplitFake::new(0);
+            let seq = run(
+                &mut a,
+                &paragraphs,
+                &opts_for("sequential", redraw),
+                &mut DurationJudge,
+                None,
+                None,
+            );
+            let mut b = SplitFake::new(0);
+            let ovl = run(
+                &mut b,
+                &paragraphs,
+                &opts_for("overlapped", redraw),
+                &mut DurationJudge,
+                None,
+                None,
+            );
+            let (s, o) = (seq.read.unwrap(), ovl.read.unwrap());
+            assert_eq!(
+                bits(&s.samples),
+                bits(&o.samples),
+                "{paragraphs:?} redraw {redraw}: samples"
+            );
+            assert_eq!(s.chunks, o.chunks, "{paragraphs:?} redraw {redraw}: chunk records");
+            assert_eq!(s.gain, o.gain);
+            assert_eq!(seq.codes, ovl.codes, "{paragraphs:?} redraw {redraw}: kept codes");
+            assert_eq!(
+                grouped(&seq.trace),
+                grouped(&ovl.trace),
+                "{paragraphs:?} redraw {redraw}: trace"
+            );
+            redraws_seen += s.chunks.iter().map(|c| c.redraws).sum::<u32>();
+        }
+    }
+    assert!(redraws_seen > 0, "no story redrew, so the redraw path went unchecked");
+}
+
+#[test]
+fn chunk_k_decodes_on_another_thread_while_chunk_k_plus_1_generates() {
+    let paragraphs = &stories()[2];
+    let mut e = SplitFake::new(20);
+    e.gen.rendezvous = true;
+    e.dec.rendezvous = true;
+    let r = run(
+        &mut e,
+        paragraphs,
+        &opts_for("overlapped", 0),
+        &mut DurationJudge,
+        None,
+        None,
+    );
+    r.read.unwrap();
+    let log = e.gen.log.lock().unwrap();
+    let me = std::thread::current().id();
+    assert!(!log.decode_threads.is_empty());
+    assert!(
+        log.decode_threads.iter().all(|t| *t != me),
+        "a decode ran on the calling thread"
+    );
+    // Chunk 0's decode and chunk 1's first draw each waited for the other to start, and neither wait ran out: the two
+    // were in progress at once. Which of the two logged its start first is the threads' race and is not asserted.
+    let lines = &log.lines;
+    assert!(
+        !lines.iter().any(|l| l.starts_with("timeout")),
+        "chunk 1 did not generate during chunk 0's decode: {lines:?}"
+    );
+    let end = lines.iter().position(|l| l.starts_with("decode end")).unwrap();
+    let gen1 = lines.iter().position(|l| l == "gen 1 0").unwrap();
+    assert!(gen1 < end, "{lines:?}");
+    // And sequential never does.
+    let mut s = SplitFake::new(20);
+    run(
+        &mut s,
+        paragraphs,
+        &opts_for("sequential", 0),
+        &mut DurationJudge,
+        None,
+        None,
+    )
+    .read
+    .unwrap();
+    let lines = s.lines();
+    let end = lines.iter().position(|l| l.starts_with("decode end")).unwrap();
+    let gen1 = lines.iter().position(|l| l == "gen 1 0").unwrap();
+    assert!(end < gen1);
+}
+
+/// C1, restated for overlapped: a sink that refuses piece k stops the render before chunk k+2 generates. Chunk k+1's
+/// first draw, generated while chunk k decoded, is discarded unheard.
+#[test]
+fn c1_a_failing_sink_stops_the_render_before_chunk_k_plus_2() {
+    let paragraphs = &stories()[2];
+    let mut e = SplitFake::new(0);
+    let opts = opts_for("overlapped", 0);
+    let mut refuse = |_: usize| Err::<(), String>("the reader went away".into());
+    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, None, Some(&mut refuse));
+    assert!(
+        matches!(r.read, Err(RenderError::Sink(_))),
+        "a refused piece is an error"
+    );
+    assert_eq!(r.pieces, [0], "no piece after the refused one");
+    let generated: Vec<String> = e.lines().into_iter().filter(|l| l.starts_with("gen ")).collect();
+    assert!(
+        generated
+            .iter()
+            .all(|l| l.starts_with("gen 0 ") || l.starts_with("gen 1 ")),
+        "{generated:?}"
+    );
+    assert!(
+        !generated.iter().any(|l| l.starts_with("gen 2 ")),
+        "chunk 2 generated: {generated:?}"
+    );
+}
+
+/// C2, restated for overlapped: a raw stream's piece for chunk k reaches the sink before chunk k+2 begins.
+#[test]
+fn c2_each_piece_arrives_before_chunk_k_plus_2_begins() {
+    for paragraphs in stories() {
+        for redraw in [0, 2] {
+            let mut e = SplitFake::new(0);
+            let opts = opts_for("overlapped", redraw);
+            let mut accept = |_: usize| Ok(());
+            let r = run(&mut e, &paragraphs, &opts, &mut DurationJudge, None, Some(&mut accept));
+            r.read.unwrap();
+            let mut emitted = 0usize;
+            for l in &r.trace {
+                match l["ev"].as_str() {
+                    Some("emit") => emitted = emitted.max(l["chunk"].as_u64().unwrap() as usize + 1),
+                    Some("chunk_begin") => {
+                        let k = l["chunk"].as_u64().unwrap() as usize;
+                        assert!(k < emitted + 2, "chunk {k} began with only {emitted} pieces out");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// C3 under overlapped: cancelled once the first piece is out, the render returns `Stopped` and nothing further is
+/// streamed; cancelled before it starts, nothing is generated or decoded.
+#[test]
+fn c3_a_cancelled_render_stops_with_nothing_further_kept() {
+    let paragraphs = &stories()[2];
+    let mut e = SplitFake::new(0);
+    let opts = opts_for("overlapped", 0);
+    let signal = CancelSignal::new();
+    let mut cancel_after_first = |_: usize| {
+        signal.cancel();
+        Ok(())
+    };
+    let r = run(
+        &mut e,
+        paragraphs,
+        &opts,
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut cancel_after_first),
+    );
+    assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
+    assert_eq!(r.pieces, [0]);
+    assert!(!e.lines().iter().any(|l| l.starts_with("gen 2 ")));
+
+    let mut e = SplitFake::new(0);
+    let signal = CancelSignal::new();
+    signal.cancel();
+    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, Some(&signal), None);
+    assert!(matches!(r.read, Err(RenderError::Stopped)));
+    assert!(e.lines().is_empty(), "{:?}", e.lines());
+}
+
+/// A judge that faults after its first draw.
+struct Faulty {
+    judged: usize,
+}
+
+impl Judge for Faulty {
+    fn judge(&mut self, profile: &Profile, samples: &[f32], rate: u32, text: &str) -> ggtts_core::audio::Judgement {
+        self.judged += 1;
+        DurationJudge.judge(profile, samples, rate, text)
+    }
+    fn fault(&mut self) -> Option<String> {
+        (self.judged > 1).then(|| "the recogniser died".into())
+    }
+}
+
+/// C6 under overlapped: a judge that faults stops the render; the draw it could not judge is never kept or streamed.
+#[test]
+fn c6_a_judge_that_faults_stops_the_render() {
+    let paragraphs = &stories()[2];
+    let mut e = SplitFake::new(0);
+    let opts = opts_for("overlapped", 0);
+    let mut accept = |_: usize| Ok(());
+    let r = run(
+        &mut e,
+        paragraphs,
+        &opts,
+        &mut Faulty { judged: 0 },
+        None,
+        Some(&mut accept),
+    );
+    assert!(matches!(r.read, Err(RenderError::Judge(_))), "{:?}", r.read.err());
+    assert_eq!(r.pieces, [0], "only the draw judged before the fault is streamed");
+}
+
+#[test]
+fn an_engine_that_cannot_overlap_refuses_before_any_draw() {
+    let paragraphs = &stories()[1];
+    for (split, sendable, why) in [
+        (false, true, "does not split"),
+        (true, false, "needs a decoder that may run on another thread"),
+    ] {
+        let mut e = SplitFake::new(0);
+        e.split = split;
+        e.dec.sendable = sendable;
+        let opts = opts_for("overlapped", 0);
+        let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, None, None);
+        match r.read {
+            Err(RenderError::Refused(refusal)) => {
+                assert_eq!(refusal.key, "render.scheduler");
+                assert!(refusal.to_string().contains(why), "{refusal}");
+            }
+            other => panic!("not refused: {:?}", other.err()),
+        }
+        assert!(e.lines().is_empty(), "drew before refusing: {:?}", e.lines());
+    }
+}
+
+/// #800: the default scheduler, `auto`, is the default, overlaps where `overlapped` runs, and renders sequentially
+/// where a named `overlapped` refuses (an engine that does not split, a decoder that may not move threads), with the
+/// same samples and codes as `sequential` either way.
+#[test]
+fn the_default_scheduler_overlaps_where_it_can_and_runs_in_order_where_it_cannot() {
+    assert_eq!(RenderOptions::for_profile(&ggtts_qwen3_tts::PROFILE).scheduler, "auto");
+    let paragraphs = &stories()[2];
+    let mut s = SplitFake::new(0);
+    let seq = run(
+        &mut s,
+        paragraphs,
+        &opts_for("sequential", 2),
+        &mut DurationJudge,
+        None,
+        None,
+    );
+    let seq_read = seq.read.unwrap();
+    for (split, sendable, overlaps) in [(true, true, true), (false, true, false), (true, false, false)] {
+        let mut e = SplitFake::new(20);
+        e.split = split;
+        e.dec.sendable = sendable;
+        let r = run(&mut e, paragraphs, &opts_for("auto", 2), &mut DurationJudge, None, None);
+        let read = r
+            .read
+            .unwrap_or_else(|err| panic!("split {split} sendable {sendable}: {err:?}"));
+        assert_eq!(
+            bits(&seq_read.samples),
+            bits(&read.samples),
+            "split {split} sendable {sendable}: samples"
+        );
+        assert_eq!(seq.codes, r.codes, "split {split} sendable {sendable}: codes");
+        let log = e.gen.log.lock().unwrap();
+        let me = std::thread::current().id();
+        let elsewhere = log.decode_threads.iter().any(|t| *t != me);
+        assert_eq!(
+            elsewhere, overlaps,
+            "split {split} sendable {sendable}: decoded on another thread"
+        );
+    }
+}
+
+/// An overlapped render's trace interleaves two chunks' events, and replay reads it as it reads a sequential one: the
+/// chunk-order sort gives back exactly the sequential trace's order, which it leaves unchanged.
+#[test]
+fn an_overlapped_trace_replays_and_sorts_to_the_sequential_order() {
+    let paragraphs = &stories()[2];
+    for redraw in [0, 2] {
+        let seq = run(
+            &mut SplitFake::new(0),
+            paragraphs,
+            &opts_for("sequential", redraw),
+            &mut DurationJudge,
+            None,
+            None,
+        );
+        let ovl = run(
+            &mut SplitFake::new(0),
+            paragraphs,
+            &opts_for("overlapped", redraw),
+            &mut DurationJudge,
+            None,
+            None,
+        );
+        seq.read.unwrap();
+        ovl.read.unwrap();
+        let untimed = |lines: Vec<Map<String, Value>>| -> Vec<Map<String, Value>> {
+            lines
+                .into_iter()
+                .map(|mut m| {
+                    for k in ["t_ms", "ms", "scheduler"] {
+                        m.remove(k);
+                    }
+                    m
+                })
+                .collect()
+        };
+        assert_eq!(
+            ggtts_core::trace::in_chunk_order(&seq.trace),
+            seq.trace,
+            "redraw {redraw}"
+        );
+        assert_ne!(
+            untimed(ovl.trace.clone()),
+            untimed(seq.trace.clone()),
+            "redraw {redraw}: no interleaving"
+        );
+        let sorted = untimed(ggtts_core::trace::in_chunk_order(&ovl.trace));
+        assert_eq!(sorted, untimed(seq.trace.clone()), "redraw {redraw}");
+        // Replay needs the header a file carries; it goes first, as a render writes it.
+        let mut header = Recorder::new(1);
+        ggtts_core::trace::emit_header(
+            &mut header,
+            &ggtts_core::trace::Header::for_engine(&SplitFake::new(0), 1),
+        );
+        let mut lines = header.lines.clone();
+        lines.extend(ovl.trace.iter().cloned());
+        let report = ggtts_core::trace::replay(&mut SplitFake::new(0), &lines).unwrap();
+        assert_eq!(report.mismatch, None, "redraw {redraw}");
+        assert!(report.draws >= 3, "redraw {redraw}: {report:?}");
+    }
+}
+
+/// Layer statistics close each draw in the order it is generated, so overlapped refuses them under
+/// `render.scheduler`, before any draw.
+#[test]
+fn overlapped_refuses_layer_statistics_before_any_draw() {
+    let paragraphs = &stories()[1];
+    let mut e = SplitFake::new(0);
+    let chunks = plan_story(e.profile(), paragraphs).unwrap();
+    let seeds = StorySeeds {
+        story_id: "overlapped",
+        salt: "",
+    };
+    let stats = ggtts_core::layer_stats::LayerStats::new(vec![0]).unwrap();
+    let mut trace = Recorder::new(1);
+    let mut hooks = Hooks::new();
+    hooks.add(Box::new(stats.clone()));
+    let mut obs = Observers::new(&mut trace, &mut hooks).with_layer_stats(stats);
+    let r = render_plan(
+        &mut e,
+        &chunks,
+        &seeds,
+        &mut DurationJudge,
+        &opts_for("overlapped", 0),
+        &mut obs,
+        Output::Whole,
+    );
+    match r {
+        Err(RenderError::Refused(refusal)) => {
+            assert_eq!(refusal.key, "render.scheduler");
+            assert!(refusal.to_string().contains("layer statistics"), "{refusal}");
+        }
+        other => panic!("not refused: {:?}", other.err()),
+    }
+    assert!(e.lines().is_empty(), "drew before refusing: {:?}", e.lines());
+}
+
+/// A decoder that may not move threads is refused before a frame-streamed first chunk is drawn, not after it is kept.
+#[test]
+fn a_decoder_that_cannot_move_is_refused_before_a_streamed_first_chunk() {
+    let paragraphs = &stories()[2];
+    let mut e = SplitFake::new(0);
+    e.dec.sendable = false;
+    let mut opts = opts_for("overlapped", 0);
+    opts.stream_unit = "frame".into();
+    let mut accept = |_: usize| Ok::<(), String>(());
+    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, None, Some(&mut accept));
+    match r.read {
+        Err(RenderError::Refused(refusal)) => {
+            assert_eq!(refusal.key, "render.scheduler");
+            assert!(
+                refusal
+                    .to_string()
+                    .contains("needs a decoder that may run on another thread"),
+                "{refusal}"
+            );
+        }
+        other => panic!("not refused: {:?}", other.err()),
+    }
+    assert!(e.lines().is_empty(), "drew before refusing: {:?}", e.lines());
+    assert!(r.pieces.is_empty());
+}
+
+/// The planted overlap judges and keeps chunk k on chunk k+1's samples: the exactness check sees it.
+#[cfg(feature = "plant")]
+#[test]
+fn a_planted_overlap_that_mixes_up_chunks_is_red() {
+    let paragraphs = &stories()[1];
+    let mut a = SplitFake::new(0);
+    let seq = run(
+        &mut a,
+        paragraphs,
+        &opts_for("sequential", 0),
+        &mut DurationJudge,
+        None,
+        None,
+    );
+    let mut b = SplitFake::new(0);
+    let plant = run(
+        &mut b,
+        paragraphs,
+        &opts_for("plant-overlap-next-pcm", 0),
+        &mut DurationJudge,
+        None,
+        None,
+    );
+    assert_ne!(bits(&seq.read.unwrap().samples), bits(&plant.read.unwrap().samples));
+}
+
+/// #814: an exact batching fake (rows 4), untraced, since `batched` refuses a trace.
+fn batching(rows: usize) -> SplitFake {
+    let mut e = SplitFake::new(0);
+    e.gen.rows = rows;
+    e
+}
+
+/// [`run`] with no trace: a signal that is never cancelled turns tracing off.
+fn run_untraced(engine: &mut SplitFake, paragraphs: &[String], opts: &RenderOptions) -> Run {
+    let signal = CancelSignal::new();
+    run(engine, paragraphs, opts, &mut DurationJudge, Some(&signal), None)
+}
+
+/// On a fake whose batch is exact, `batched` keeps what `sequential` keeps, redraws included; the first chunk is
+/// drawn alone, the next in batches of up to 4, a redraw alone, and a lone last chunk alone.
+#[test]
+fn batched_keeps_what_sequential_keeps_on_an_exact_batch() {
+    let mut redraws_seen = 0;
+    for paragraphs in stories() {
+        for redraw in [0, 2] {
+            let seq = run_untraced(&mut batching(4), &paragraphs, &opts_for("sequential", redraw));
+            let mut b = batching(4);
+            let bat = run_untraced(&mut b, &paragraphs, &opts_for("batched", redraw));
+            let (s, o) = (seq.read.unwrap(), bat.read.unwrap());
+            assert_eq!(
+                bits(&s.samples),
+                bits(&o.samples),
+                "{paragraphs:?} redraw {redraw}: samples"
+            );
+            assert_eq!(s.chunks, o.chunks, "{paragraphs:?} redraw {redraw}: chunk records");
+            assert_eq!(seq.codes, bat.codes, "{paragraphs:?} redraw {redraw}: kept codes");
+            let gens: Vec<String> = b
+                .lines()
+                .into_iter()
+                .filter(|l| l.starts_with("gen ") || l.starts_with("batch "))
+                .collect();
+            assert_eq!(gens[0], "gen 0 0", "the first chunk is drawn alone: {gens:?}");
+            let batches: Vec<&String> = gens.iter().filter(|l| l.starts_with("batch ")).collect();
+            let n = paragraphs.len();
+            if n >= 3 {
+                let want: Vec<String> = (1..n.min(5)).map(|c| format!("{c}/0")).collect();
+                assert_eq!(batches[0], &format!("batch {}", want.join(" ")), "{gens:?}");
+            }
+            for b in &batches {
+                assert!(
+                    b.split(' ').skip(1).all(|r| r.ends_with("/0")),
+                    "a redraw was batched: {b}"
+                );
+            }
+            if n == 6 {
+                assert!(
+                    gens.contains(&"gen 5 0".to_string()),
+                    "a lone last chunk is drawn alone: {gens:?}"
+                );
+            }
+            if n == 2 {
+                assert!(batches.is_empty(), "two chunks: each is drawn alone: {gens:?}");
+            }
+            redraws_seen += s.chunks.iter().map(|c| c.redraws).sum::<u32>();
+        }
+    }
+    assert!(redraws_seen > 0, "no story redrew, so the redraw path went unchecked");
+}
+
+/// A cancelled batched render stops: cancelled before it starts nothing is drawn; cancelled once the first piece is
+/// out, it returns `Stopped` with nothing streamed after.
+#[test]
+fn a_cancelled_batched_render_stops() {
+    let paragraphs = &stories()[2];
+    let opts = opts_for("batched", 0);
+    let mut e = batching(4);
+    let signal = CancelSignal::new();
+    signal.cancel();
+    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, Some(&signal), None);
+    assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
+    assert!(e.lines().is_empty(), "{:?}", e.lines());
+
+    // Steps of 30 ms against a 5 ms decode: chunk 0 is back and streamed within the batch, which polls the signal
+    // at its next step and stops before chunk 5 is drawn.
+    let mut e = batching(4);
+    e.gen.delay = Duration::from_millis(30);
+    e.dec.delay = Duration::from_millis(5);
+    let signal = CancelSignal::new();
+    let mut cancel_after_first = |_: usize| {
+        signal.cancel();
+        Ok(())
+    };
+    let r = run(
+        &mut e,
+        paragraphs,
+        &opts,
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut cancel_after_first),
+    );
+    assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
+    assert_eq!(r.pieces, [0]);
+    assert!(!e.lines().iter().any(|l| l.starts_with("gen 5 ")), "{:?}", e.lines());
+}
+
+/// `batched` refuses, under `render.scheduler` and before any draw: a trace, an engine that draws one chunk a pass,
+/// one that does not split, a decoder that may not move threads, hooks and layer statistics.
+#[test]
+fn batched_refuses_what_it_cannot_run_before_any_draw() {
+    let paragraphs = &stories()[1];
+    let opts = opts_for("batched", 0);
+    let refused = |r: Result<Read, RenderError>, why: &str, e: &SplitFake| {
+        match r {
+            Err(RenderError::Refused(refusal)) => {
+                assert_eq!(refusal.key, "render.scheduler");
+                assert!(refusal.to_string().contains(why), "{refusal}");
+            }
+            other => panic!("not refused for {why}: {:?}", other.err()),
+        }
+        assert!(e.lines().is_empty(), "drew before refusing: {:?}", e.lines());
+    };
+    let mut e = batching(4);
+    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, None, None);
+    refused(r.read, "cannot trace", &e);
+
+    let mut e = batching(1);
+    let r = run_untraced(&mut e, paragraphs, &opts);
+    refused(r.read, "draws one", &e);
+
+    let mut e = batching(4);
+    e.split = false;
+    let r = run_untraced(&mut e, paragraphs, &opts);
+    refused(r.read, "does not split", &e);
+
+    let mut e = batching(4);
+    e.dec.sendable = false;
+    let r = run_untraced(&mut e, paragraphs, &opts);
+    refused(r.read, "may not", &e);
+
+    for with_stats in [false, true] {
+        let mut e = batching(4);
+        let chunks = plan_story(e.profile(), paragraphs).unwrap();
+        let seeds = StorySeeds {
+            story_id: "overlapped",
+            salt: "",
+        };
+        let stats = ggtts_core::layer_stats::LayerStats::new(vec![0]).unwrap();
+        let mut trace = Recorder::new(0);
+        let mut hooks = Hooks::new();
+        hooks.add(Box::new(stats.clone()));
+        let mut obs = Observers::new(&mut trace, &mut hooks);
+        if with_stats {
+            obs = obs.with_layer_stats(stats);
+        }
+        let r = render_plan(
+            &mut e,
+            &chunks,
+            &seeds,
+            &mut DurationJudge,
+            &opts,
+            &mut obs,
+            Output::Whole,
+        );
+        refused(r, if with_stats { "layer statistics" } else { "hooks" }, &e);
+    }
+}
+
+/// The read names the batches `batched` drew, and its component times stay measured: a batched row after the first
+/// adds zeros, not unknowns (#814). `sequential` names none.
+#[test]
+fn batched_records_its_batches_and_every_component() {
+    let paragraphs = &stories()[2];
+    for scheduler in ["sequential", "batched"] {
+        let mut e = batching(4);
+        e.gen.components = true;
+        let mut opts = opts_for(scheduler, 0);
+        opts.measure_timings = true;
+        let read = run_untraced(&mut e, paragraphs, &opts).read.unwrap();
+        let want: Vec<Vec<usize>> = if scheduler == "batched" {
+            vec![vec![1, 2, 3, 4]]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(read.batches, want, "{scheduler}: batches");
+        // The record every report writes carries them, and only when batching ran.
+        let mut record = serde_json::json!({});
+        ggtts_core::options::record_ran(&mut record, &read.batches);
+        let reported = ggtts_core::options::reported(&record);
+        assert_eq!(
+            reported.get("batches").cloned(),
+            (!want.is_empty()).then(|| serde_json::json!(want)),
+            "{scheduler}"
+        );
+        let c = read.timings.and_then(|t| t.components).expect("components measured");
+        for (name, v) in [
+            ("talker_prefill_ns", c.talker_prefill_ns.map(|v| v as u64)),
+            ("talker_step_ns", c.talker_step_ns.map(|v| v as u64)),
+            ("talker_steps", c.talker_steps),
+            ("code_predictor_ns", c.code_predictor_ns.map(|v| v as u64)),
+            ("code_predictor_calls", c.code_predictor_calls),
+            (
+                "code_predictor_prefill_ns",
+                c.code_predictor_prefill_ns.map(|v| v as u64),
+            ),
+        ] {
+            assert!(v.is_some_and(|v| v > 0), "{scheduler}: {name} is {v:?}");
+        }
+    }
+}

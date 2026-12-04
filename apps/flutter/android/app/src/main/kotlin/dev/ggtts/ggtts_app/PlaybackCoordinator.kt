@@ -48,7 +48,7 @@ internal class PlaybackCoordinator(
         if (session != id || id == 0L || state != 0) return -1
         if (!focus.acquire { invalidate(session, "focus lost") }) return -1
         return try {
-            val created = ControlledPcmSession { r -> factory(r) { invalidateTracking(session) } }
+            val created = ControlledPcmSession({ r -> factory(r) { invalidateTracking(session) } })
             inner = created.open(rate)
             bridge = created
             state = 1

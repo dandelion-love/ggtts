@@ -22,7 +22,8 @@
 //! prompt as the reference runtime places it. A Qwen3-TTS custom_voice checkpoint of 1.7B or a voice_design
 //! checkpoint takes one; any other checkpoint, and any other engine, refuses it before rendering. An empty
 //! instruction is no instruction: the output is the same as without the flag.
-//! `--threads` (default 4) is the CPU threads asked for. Before each graph the count is capped at the CPUs this process
+//! `--threads` is the CPU threads asked for; unset, the device profile's (`--profile`, `auto` by default: 4 on
+//! Android and CUDA, a desktop CPU's performance cores up to 8). Before each graph the count is capped at the CPUs this process
 //! may use now, re-read at most every 100 ms, and the first time the cap lowers it ggtts says so once on stderr.
 //! On Windows the cap sees only the processor count, not affinity or job objects.
 //! `--steer FILE` adds vectors to the Qwen3-TTS talker's hidden state at the output of chosen layers
@@ -200,14 +201,14 @@ impl StreamTiming {
     }
 }
 const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac \
-[--engine auto|qwen3-tts|kitten-tts-2|fake] [--threads N (capped at the CPUs allowed)] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
+[--engine auto|qwen3-tts|kitten-tts-2|fake] [--threads N (capped at the CPUs allowed)] [--profile auto|android-gpu|android-cpu|desktop-cuda|desktop-cpu] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
-[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu [--codec-litert FILE]] \
+[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
-[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler sequential] [--stream-unit chunk|frame] \
+[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
 [--instrument-device cpu|cuda|auto] [--on-instrument-error continue|abort] [--instrument-timeout S] [--report DIR] [--run ID] \
-[--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --version";
+[--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --configure [--profile P] [--device cpu|cuda] [--offline] [--log-format text|json]\n       ggtts-render --version";
 
 /// Which stream to ask for, printed by `--help`.
 const STREAMS: &str = concat!(
@@ -228,6 +229,27 @@ default, pinned by sha256 and downloaded once into the per-user cache (GGTTS_CAC
 --model the engine is qwen3-tts and the speaker hk_voice_343. --model NAME names a released model instead of a path, \
 downloaded and verified the same way; --models lists the names, with size, licence and whether each is cached. A \
 file whose name is a model's name is given as ./NAME. --offline never downloads.";
+
+const CONFIGURE_HELP: &str = "\nconfigure: --configure sets this install up for this device once. It picks the device profile (auto from the \
+platform, or the one --profile names), downloads the files that profile renders with that the cache lacks (never with \
+--offline), and saves the choice in the cache root (GGTTS_CACHE_DIR overrides where), so every later render with no --profile \
+uses it. --profile auto \
+on a render picks from the platform again; an option given explicitly still wins. --log-format json prints the \
+report as JSON.";
+
+/// `--configure` (#830): [`ggtts_load::profile::configure`], the step every front end runs, on this command line's
+/// options. The lines to print: the report as text, or as one line of JSON with `--log-format json`.
+fn configure(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Vec<String>, String> {
+    let rest: Vec<String> = args.iter().filter(|a| *a != "--configure").cloned().collect();
+    let o = options_from(&rest, env).map_err(|r| refusal_message(&r, &rest))?;
+    let req = ggtts_load::profile::Configure::from_options(&o).map_err(|(_, m)| m)?;
+    let report = ggtts_load::profile::configure(&req, &ggtts_models::Http::default(), &mut |m: &str| eprintln!("{m}"))?;
+    Ok(if o.observe.log_format.as_deref() == Some("json") {
+        vec![report.to_string()]
+    } else {
+        ggtts_load::profile::configure_lines(&report)
+    })
+}
 
 /// The engine a render with no `--model` uses: the one whose default files `ggtts_models` pins.
 const DEFAULT_ENGINE: &str = "qwen3-tts";
@@ -530,6 +552,22 @@ fn resolve_models_with(
             .filter_map(|(role, path)| path.map(|p| ggtts_models::ModelFile::given(role, p)))
             .collect());
     };
+    // The default codec's LiteRT export, on Android builds with LiteRT (#818), before the default files, so a
+    // codec given as a path that is the release's takes it too.
+    let litert = ggtts_load::default_codec_litert(
+        defaults,
+        a.codec.as_deref(),
+        a.codec_litert.is_some(),
+        a.codec_runtime.as_deref(),
+        a.device.as_deref() == Some("cuda"),
+        cache,
+        a.offline,
+        fetch,
+        &mut |m| model_notice(log, notice, m),
+    );
+    if let Some(f) = &litert {
+        a.codec_litert = Some(f.path.clone());
+    }
     let n = defaults.files.len();
     if given[..n].iter().all(Option::is_some) {
         return Ok(defaults
@@ -537,13 +575,14 @@ fn resolve_models_with(
             .iter()
             .zip(given)
             .filter_map(|(p, path)| path.map(|path| ggtts_models::ModelFile::given(p.role, path)))
+            .chain(litert)
             .collect());
     }
     // Nothing is fetched for a build that cannot render it.
     if !engines_built {
         return Err("this build has no engines: rebuild with --features ggml".into());
     }
-    let files = ggtts_models::resolve(defaults, &given[..n], &cache()?, a.offline, fetch, &mut |m| {
+    let mut files = ggtts_models::resolve(defaults, &given[..n], &cache()?, a.offline, fetch, &mut |m| {
         model_notice(log, notice, m)
     })?;
     if a.model.is_none() && a.speaker.is_none() {
@@ -553,6 +592,7 @@ fn resolve_models_with(
     a.model = paths.next().flatten();
     a.codec = paths.next().flatten().or(a.codec.take());
     a.voice = paths.next().flatten().or(a.voice.take());
+    files.extend(litert);
     Ok(files)
 }
 
@@ -656,6 +696,11 @@ fn render_with_models(
     if a.output.adaptive_buffer_ms.is_some() {
         return Err(
             "output.adaptive_buffer_ms: a playback sink owns buffering; this surface does not play audio".into(),
+        );
+    }
+    if a.output.playback_prebuffer_ms.is_some() {
+        return Err(
+            "output.playback_prebuffer_ms: a playback sink owns buffering; this surface does not play audio".into(),
         );
     }
     if let Some(path) = &a.observe.layer_stats {
@@ -893,6 +938,15 @@ fn render_with_models(
         }
         a = checked.options;
     }
+    // The device profile (#830): `auto` picked from the platform, its settings filling only what is unset, in the one
+    // step every front end runs (`ggtts_load::profile`), before anything is planned or loaded.
+    let profile = ggtts_load::profile::apply_for(&name, &mut a.load)?;
+    if let Some(why) = profile
+        .as_ref()
+        .and_then(|r| r.saved_ignored.as_deref().map(|w| (r.profile, w)))
+    {
+        eprintln!("{}", ggtts_load::binding::saved_ignored_notice(why.0, why.1));
+    }
     load_steering(&mut a, log)?;
     // Validate and plan before opening output files or loading model weights.
     let preplanned = if let Some((title, paragraphs)) = story_input {
@@ -949,14 +1003,7 @@ fn render_with_models(
     // Beside the model files, every report and the trace header carry what the render was asked to do differently,
     // as the provenance record writes it (`options::REPORTED`): the instruction when not empty, and the steering's
     // record (the file's sha256, the layers applied and the scale). One record, so they cannot disagree.
-    let record = options::record(&a, engine.info());
-    let reported = options::reported(&record);
-    let with_reported = |mut doc: serde_json::Value| {
-        if let Some(fields) = doc.as_object_mut() {
-            fields.extend(reported.clone());
-        }
-        doc
-    };
+    let mut record = options::record(&a, engine.info());
     let sha_of = |roles: &[&str]| {
         models
             .iter()
@@ -1235,6 +1282,15 @@ fn render_with_models(
         }
         read
     };
+    // What the render did joins the record before any report is written (#814).
+    options::record_ran(&mut record, &read.batches);
+    let reported = options::reported(&record);
+    let with_reported = |mut doc: serde_json::Value| {
+        if let Some(fields) = doc.as_object_mut() {
+            fields.extend(reported.clone());
+        }
+        doc
+    };
     let samples = &read.samples;
     let rate = read.sample_rate;
     let render_ms = measured_render_ms;
@@ -1390,6 +1446,7 @@ fn render_with_models(
         let audio_seconds = (rate > 0).then(|| samples.len() as f64 / f64::from(rate));
         let report = with_reported(serde_json::json!({
             "models": model_files,
+            "profile": profile.as_ref().map(ggtts_load::profile::Resolution::to_json),
             "format": "ggtts-timing/2", "components": components, "scheduler": record["scheduler"].clone(), "engine": engine_info.family, "backend": engine_info.backend,
             "parity": engine_info.parity, "load_ms": load_ms as u64, "render_ms": render_ms as u64,
             "audio_seconds": audio_seconds, "frames_generated": frames_generated, "stages": stage,
@@ -1588,9 +1645,22 @@ fn main() -> ExitCode {
                 ExitCode::from(ggtts_instruments::runner::EXIT_RENDER_FAILED)
             }
         },
+        Some("--configure") => match configure(&args, &env) {
+            Ok(lines) => {
+                for line in lines {
+                    println!("{line}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(ggtts_instruments::runner::EXIT_RENDER_FAILED)
+            }
+        },
         Some("-h") | Some("--help") => {
             println!("{USAGE}\n\n{STREAMS}");
             println!("{MODELS_HELP}");
+            println!("{CONFIGURE_HELP}");
             println!("{INSTRUMENTS_HELP}");
             ExitCode::SUCCESS
         }
@@ -1697,7 +1767,7 @@ mod tests {
         use std::collections::BTreeSet;
         let usage: BTreeSet<&str> = USAGE
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .filter(|w| w.starts_with("--") && *w != "--version" && *w != "--models")
+            .filter(|w| w.starts_with("--") && *w != "--version" && *w != "--models" && *w != "--configure")
             .collect();
         // Each row by its first spelling, and a three-state boolean by its negative spelling too (`--no-<flag>`).
         let table: BTreeSet<&str> = options::TABLE

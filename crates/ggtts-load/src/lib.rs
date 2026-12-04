@@ -16,11 +16,12 @@
 //! (`ggtts-py`) load, refuse, render and guard against panics through it, with the codes and messages they give.
 
 pub mod binding;
+pub mod profile;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ggtts_core::engine::Engine;
-use ggtts_models::{Cache, Fetch, ModelFile};
+use ggtts_models::{Cache, Defaults, Fetch, ModelFile};
 
 /// The model engines this crate can load, by name. `fake` loads too, and needs no files.
 pub const ENGINES: &[&str] = &["qwen3-tts", "kitten-tts-2"];
@@ -65,6 +66,12 @@ pub fn resolve(
     if req.engine != "fake" && !ENGINES.contains(&req.engine.as_str()) {
         return Err(unknown(&req.engine));
     }
+    let engine = req.engine.clone();
+    if let Some(r) = profile::apply_for(&engine, req)? {
+        if let Some(why) = &r.saved_ignored {
+            say(&binding::saved_ignored_notice(r.profile, why));
+        }
+    }
     // A model named by release is that release's files, resolved like a default ([`ggtts_models::select`]).
     let named = ggtts_models::select(&req.engine, req.model.as_deref()).map_err(|m| format!("--model: {m}"))?;
     if named.is_some() {
@@ -85,6 +92,22 @@ pub fn resolve(
             .filter_map(|(role, path)| path.map(|p| ModelFile::given(role, p)))
             .collect());
     };
+    // The default codec's LiteRT export (#818), before the default files, so a codec given as a path that is the
+    // release's takes it too.
+    let litert = default_codec_litert(
+        defaults,
+        req.codec.as_deref(),
+        req.codec_litert.is_some(),
+        req.codec_runtime.as_deref(),
+        req.device.as_deref() == Some("cuda"),
+        cache,
+        req.offline,
+        fetch,
+        say,
+    );
+    if let Some(f) = &litert {
+        req.codec_litert = Some(f.path.clone());
+    }
     let n = defaults.files.len();
     if given[..n].iter().all(Option::is_some) {
         return Ok(defaults
@@ -92,13 +115,14 @@ pub fn resolve(
             .iter()
             .zip(given)
             .filter_map(|(p, path)| path.map(|path| ModelFile::given(p.role, path)))
+            .chain(litert)
             .collect());
     }
     // Nothing is fetched for a build that cannot render it.
     if !engines_built() {
         return Err(NO_ENGINES.into());
     }
-    let files = ggtts_models::resolve(defaults, &given[..n], &cache()?, req.offline, fetch, say)?;
+    let mut files = ggtts_models::resolve(defaults, &given[..n], &cache()?, req.offline, fetch, say)?;
     if req.model.is_none() && req.speaker.is_none() {
         req.speaker = defaults.default_speaker.map(str::to_string);
     }
@@ -106,7 +130,142 @@ pub fn resolve(
     req.model = paths.next().flatten();
     req.codec = paths.next().flatten().or(req.codec.take());
     req.voice = paths.next().flatten().or(req.voice.take());
+    files.extend(litert);
     Ok(files)
+}
+
+/// Whether this build is for Android with LiteRT, where the default codec brings its LiteRT export (#818).
+pub const ANDROID_LITERT: bool = cfg!(all(feature = "litert", target_os = "android"));
+
+/// Whether this load is on Android with LiteRT, as the step asks it: [`ANDROID_LITERT`], or, in a build with `plant`
+/// (tests only), forced on by its `plant` module, so the conformance test can see each front end take the step on a
+/// desktop build.
+pub fn android_litert() -> bool {
+    #[cfg(feature = "plant")]
+    if plant::forced() {
+        return true;
+    }
+    ANDROID_LITERT
+}
+
+/// Whether this load's process can load an OpenCL driver (#853): not where
+/// [`ggtts_qwen3_tts::opencl::android_without_opencl`] holds, which the engine reads too, so the step and the engine
+/// agree, and a test that forces it missing ([`plant::force_opencl_missing`]) reaches both.
+pub fn opencl_loadable() -> bool {
+    !ggtts_qwen3_tts::opencl::android_without_opencl()
+}
+
+/// Test-only (#818): force [`android_litert`] on, for the calling thread or, through [`plant::ENV`] set to `1`, for a
+/// process (a `ggtts-render` child), and record each load the step takes the LiteRT default for.
+#[cfg(feature = "plant")]
+#[doc(hidden)]
+pub mod plant {
+    use std::cell::{Cell, RefCell};
+    use std::path::{Path, PathBuf};
+
+    /// Set to `1` in a process's environment, forces [`super::android_litert`] on for that process.
+    pub const ENV: &str = "GGTTS_PLANT_ANDROID_LITERT";
+
+    thread_local! {
+        static FORCE: Cell<bool> = const { Cell::new(false) };
+        static TAKEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static RELEASE_CODEC: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// Count the codec file at `path` as the release's for loads on this thread (`None` stops), as a descriptor whose
+    /// bytes are the release codec's would be, without a real codec to hash.
+    pub fn count_as_release_codec(path: Option<PathBuf>) {
+        RELEASE_CODEC.with(|c| *c.borrow_mut() = path);
+    }
+
+    pub(crate) fn is_release_codec(path: &Path) -> bool {
+        RELEASE_CODEC.with(|c| c.borrow().as_deref() == Some(path))
+    }
+
+    /// Force [`super::android_litert`] on (or back off) for loads on this thread.
+    pub fn force_android_litert(on: bool) {
+        FORCE.with(|f| f.set(on));
+    }
+
+    pub(crate) fn forced() -> bool {
+        FORCE.with(Cell::get) || std::env::var(ENV).as_deref() == Ok("1")
+    }
+
+    /// Force [`super::opencl_loadable`] to `false` (or back) for loads on this thread (#853), as on a device whose
+    /// app cannot load an OpenCL driver; the engine's unnamed runtime then skips LiteRT too.
+    pub fn force_opencl_missing(on: bool) {
+        ggtts_qwen3_tts::opencl::force_android_without_opencl(on);
+    }
+
+    pub(crate) fn took(engine: &str) {
+        TAKEN.with(|t| t.borrow_mut().push(engine.to_string()));
+    }
+
+    /// The engines whose loads on this thread took the LiteRT default since the last call.
+    pub fn taken() -> Vec<String> {
+        TAKEN.with(|t| std::mem::take(&mut *t.borrow_mut()))
+    }
+}
+
+/// The default codec's LiteRT export for a load, when [`ggtts_models::codec_litert_default`] says it takes one (#818),
+/// from the cache or downloaded unless `offline`; `None` otherwise, or when it cannot be had (with a notice through
+/// `say`), and the decoder is then ggml's. `codec` is the codec given as a path, if any: it counts as the release's
+/// when its size and sha256 are the release codec's ([`ggtts_models::is_pinned`]), as the Android app's descriptors
+/// are. The one step every front end (`ggtts-render`, the bindings, `ggtts-book`) calls, before the default files.
+#[allow(clippy::too_many_arguments)]
+pub fn default_codec_litert(
+    defaults: &Defaults,
+    codec: Option<&Path>,
+    codec_litert_given: bool,
+    codec_runtime: Option<&str>,
+    cuda: bool,
+    cache: &dyn Fn() -> Result<Cache, String>,
+    offline: bool,
+    fetch: &dyn Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Option<ModelFile> {
+    // No OpenCL driver (#853): LiteRT's GPU would run on OpenGL. An unnamed runtime decodes with ggml (the engine
+    // skips LiteRT too, for an export given as a file) and says why; a named GPU runtime is kept, with a warning.
+    // The runtime is matched first, so a load naming ggml or litert-cpu never probes for a driver.
+    let unnamed = codec_runtime.is_none_or(|r| r == "auto");
+    let gpu = codec_runtime.is_some_and(ggtts_qwen3_tts::opencl::is_gpu_runtime);
+    if (unnamed || gpu) && android_litert() && defaults.engine == "qwen3-tts" && !cuda && !opencl_loadable() {
+        if unnamed {
+            say(ggtts_qwen3_tts::opencl::SKIPPED_NOTICE);
+            return None;
+        }
+        say(ggtts_qwen3_tts::opencl::OPENGL_WARNING);
+    }
+    // The cheap conditions first, so a desktop load never hashes its codec.
+    if !ggtts_models::codec_litert_default(
+        defaults.engine,
+        codec_litert_given,
+        codec_runtime,
+        cuda,
+        android_litert(),
+    ) {
+        return None;
+    }
+    if let Some(path) = codec {
+        #[cfg(feature = "plant")]
+        let planted = plant::is_release_codec(path);
+        #[cfg(not(feature = "plant"))]
+        let planted = false;
+        let release = defaults.files.iter().find(|f| f.role == "codec");
+        if !planted && !release.is_some_and(|pin| ggtts_models::is_pinned(path, pin)) {
+            return None;
+        }
+    }
+    #[cfg(feature = "plant")]
+    plant::took(defaults.engine);
+    let cache = match cache() {
+        Ok(c) => c,
+        Err(e) => {
+            say(&format!("codec_litert: {e}; going on without it"));
+            return None;
+        }
+    };
+    ggtts_models::resolve_optional(&ggtts_models::QWEN3_TTS_CODEC_LITERT, &cache, offline, fetch, say)
 }
 
 /// Open the engine `req` names from its (resolved) paths.
@@ -304,16 +463,29 @@ pub struct Tuning {
     pub subtalker_draft_tree: Option<std::path::PathBuf>,
     /// CPU threads for the code predictor; unset is the load's threads.
     pub subtalker_threads: Option<i32>,
+    /// CPU threads for the codec decoder; unset is the load's threads.
+    pub decoder_threads: Option<i32>,
+    /// Run every CPU compute on a persistent threadpool (`load.cpu_threadpool` `persistent`); unset is a disposable
+    /// pool per compute.
+    pub persistent_pool: bool,
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
     /// The codec decoder's runtime ([`ggtts_core::options::CODEC_RUNTIMES`]); unset is ggml.
     pub codec_runtime: Option<String>,
-    /// The codec decoder exported to LiteRT, for `codec_runtime` litert-cpu.
+    /// The codec decoder exported to LiteRT, for a LiteRT `codec_runtime`.
     pub codec_litert: Option<std::path::PathBuf>,
     /// Where LiteRT keeps the decoder's packed weights: `litert` under the cache root (`load.cache_dir`, else the
     /// per-user cache); none when there is no cache root.
     pub codec_litert_cache: Option<std::path::PathBuf>,
+    /// The device profile (`load.profile`, #830); unset is `auto`. A binding's load resolves it in
+    /// [`binding::open`], with [`profile::apply_for`] as every front end does.
+    pub profile: Option<String>,
+    /// `load.device` as the load gave it (`None`: not given). A binding's request always has a device, cpu by
+    /// default; this tells an explicit `cpu` from that default, so a named profile never overrides it (#830).
+    pub device: Option<String>,
+    /// `load.cache_dir`, where the load reads the profile [`profile::configure`] saved (#830).
+    pub cache_dir: Option<std::path::PathBuf>,
 }
 
 impl Tuning {
@@ -332,6 +504,8 @@ impl Tuning {
             subtalker_draft_offsets: load.subtalker_draft_offsets.clone(),
             subtalker_draft_tree: load.subtalker_draft_tree.clone(),
             subtalker_threads: load.subtalker_threads,
+            decoder_threads: load.decoder_threads,
+            persistent_pool: load.cpu_threadpool.as_deref() == Some("persistent"),
             max_frames: load.max_frames,
             language: load
                 .language
@@ -340,6 +514,9 @@ impl Tuning {
             codec_runtime: load.codec_runtime.clone(),
             codec_litert: load.codec_litert.clone(),
             codec_litert_cache: cache_root(load.cache_dir.as_deref()).ok().map(|r| r.join("litert")),
+            profile: load.profile.clone(),
+            device: load.device.clone(),
+            cache_dir: load.cache_dir.clone(),
         }
     }
 
@@ -367,7 +544,13 @@ impl Tuning {
         }
         voice.draft_offsets = self.subtalker_draft_offsets.clone();
         voice.draft_tree = self.subtalker_draft_tree.clone();
-        voice.cp_threads = self.subtalker_threads;
+        if let Some(n) = self.subtalker_threads {
+            voice.cp_threads = Some(n);
+        }
+        if let Some(n) = self.decoder_threads {
+            voice.decoder_threads = Some(n);
+        }
+        voice.persistent_pool = self.persistent_pool;
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
         }
@@ -412,6 +595,63 @@ mod tuning_tests {
         let before = (v.speaker.clone(), format!("{:?}", v.device), v.trace.clone());
         Tuning::of(&o.load).apply(&mut v);
         assert_eq!((v.speaker.clone(), format!("{:?}", v.device), v.trace.clone()), before);
+    }
+
+    /// #782 AC1: with `load.subtalker_threads` unset, the code predictor keeps the engine's default threads.
+    #[test]
+    fn unset_subtalker_threads_keep_the_default() {
+        assert_eq!(voice(&[]).cp_threads, ggtts_qwen3_tts::engine::DEFAULT_CP_THREADS);
+        // The Android default (one thread), checked on any host: an unset setting must not write it back to none.
+        let o = Options::from_args(&[]).unwrap();
+        let mut v = Voice {
+            cp_threads: ggtts_qwen3_tts::engine::default_cp_threads(true),
+            ..Voice::default()
+        };
+        Tuning::of(&o.load).apply(&mut v);
+        assert_eq!(v.cp_threads, Some(1), "unset keeps Android's one-thread default");
+    }
+
+    /// #782 AC2: a given `load.subtalker_threads` replaces the default, on Android too.
+    #[test]
+    fn given_subtalker_threads_override_the_default() {
+        assert_eq!(voice(&["--subtalker-threads", "3"]).cp_threads, Some(3));
+        let args: Vec<String> = ["--subtalker-threads", "3"].iter().map(|s| s.to_string()).collect();
+        let o = Options::from_args(&args).unwrap();
+        let mut v = Voice {
+            cp_threads: ggtts_qwen3_tts::engine::default_cp_threads(true),
+            ..Voice::default()
+        };
+        Tuning::of(&o.load).apply(&mut v);
+        assert_eq!(v.cp_threads, Some(3));
+    }
+
+    /// #595 AC2: `load.decoder_threads` reaches the voice when given and stays unset (the load's threads) when not.
+    #[test]
+    fn decoder_threads_reach_the_voice_only_when_given() {
+        assert_eq!(voice(&[]).decoder_threads, None);
+        assert_eq!(voice(&["--decoder-threads", "6"]).decoder_threads, Some(6));
+    }
+
+    /// #595 AC2: zero or a negative count is refused by name.
+    #[test]
+    fn a_decoder_thread_count_below_one_is_refused_by_name() {
+        for n in ["0", "-2"] {
+            let args: Vec<String> = ["--decoder-threads", n].iter().map(|s| s.to_string()).collect();
+            let e = Options::from_args(&args).unwrap_err().to_string();
+            assert!(e.contains("load.decoder_threads"), "{n}: {e}");
+            let doc = format!(r#"{{"load": {{"decoder_threads": {n}}}}}"#);
+            let e = Options::from_json(&doc).unwrap_err().to_string();
+            assert!(e.contains("load.decoder_threads"), "{n}: {e}");
+        }
+    }
+
+    /// #593 AC3: `load.cpu_threadpool` `persistent` reaches the voice; unset or `per_compute` leaves ggml's pool per
+    /// compute.
+    #[test]
+    fn a_persistent_threadpool_reaches_the_voice_only_when_asked() {
+        assert!(!voice(&[]).persistent_pool);
+        assert!(!voice(&["--cpu-threadpool", "per_compute"]).persistent_pool);
+        assert!(voice(&["--cpu-threadpool", "persistent"]).persistent_pool);
     }
 
     /// #351 AC1: with none given, the voice is the engine's default, the one every render used before.

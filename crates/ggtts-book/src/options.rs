@@ -23,6 +23,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.speaker",
     "load.device",
     "load.threads",
+    "load.profile",
     "load.offline",
     "load.cache_dir",
     "load.kitten_full_head",
@@ -37,6 +38,8 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.subtalker_draft_offsets",
     "load.subtalker_draft_tree",
     "load.subtalker_threads",
+    "load.decoder_threads",
+    "load.cpu_threadpool",
     "load.max_frames",
     "load.language",
     "load.codec_runtime",
@@ -74,7 +77,9 @@ pub const DEFAULT_ENGINE: &str = "qwen3-tts";
 /// Why a book does not take the option `key` (a schema name), for any option outside [`RENDER_TAKES`].
 pub fn refusal(key: &str) -> &'static str {
     match key {
-        "output.adaptive_buffer_ms" => "a playback sink owns buffering; this surface does not play audio",
+        "output.adaptive_buffer_ms" | "output.playback_prebuffer_ms" => {
+            "a playback sink owns buffering; this surface does not play audio"
+        }
         "render.text" | "render.story" => "a book renders its chapters, not a text or a story file",
         "render.seed" | "render.seed_salt" => "a book's seeds come from --seed-root and each chunk's place in the book",
         "output.stream"

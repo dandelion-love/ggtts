@@ -234,7 +234,7 @@ impl Gguf {
     }
 
     /// [`load_into`](Self::load_into), with the weights `repack` names placed in ggml's CPU repack buffer where ggml
-    /// has a kernel for them on this CPU ([`g::repacks_q8_0`]): only on the CPU device, only q8_0, and not when
+    /// has a kernel for them on this CPU ([`g::repacks`]): only on the CPU device, only q8_0 and q4_0, and not when
     /// `GGTTS_CPU_REPACK=0`. Returns the plain buffer and the repack buffer (null when nothing was repacked). A
     /// repacked weight is set whole, as the loop below sets every tensor, and must only ever be read by `mul_mat`.
     ///
@@ -351,8 +351,7 @@ impl Gguf {
                 .iter()
                 .filter(|(name, &t)| {
                     repack(name)
-                        && (*t).type_ == g::GGML_TYPE_Q8_0
-                        && g::repacks_q8_0((*t).ne[1], &features)
+                        && g::repacks((*t).type_, (*t).ne[1], &features)
                         && prefix.as_deref().is_none_or(|p| name.starts_with(p))
                 })
                 .map(|(n, &t)| (n, t))

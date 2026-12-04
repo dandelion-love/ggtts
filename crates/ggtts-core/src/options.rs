@@ -601,7 +601,9 @@ pub const TABLE: &[Descriptor] = &[
         help: "How the plan's chunks are run through the engine: sequential generates, decodes and keeps chunk k \
                before chunk k+1; overlapped (qwen3-tts) decodes chunk k on its own thread while chunk k+1 generates, \
                with the same audio; auto, the default (#800), runs overlapped where it runs and sequential where it \
-               would refuse (an engine that does not split, layer statistics, every chunk streamed by frame). A \
+               would refuse (an engine that does not split, layer statistics, every chunk streamed by frame); \
+               batched (qwen3-tts, #814) draws chunk 1 alone and the rest in batches through one pass while the \
+               earlier ones decode, with the same distribution but not the same tokens, so auto never picks it. A \
                variant: the record names the one that ran, with its identity class.",
         ..row("scheduler", SR, R, Kind::Choice(SCHEDULER_NAMES), "\"auto\"")
     },

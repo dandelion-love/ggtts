@@ -46,6 +46,8 @@ struct Gen {
     delay: Duration,
     /// Chunk 1's first draw waits for chunk 0's decode to start (see [`wait_for`]).
     rendezvous: bool,
+    /// How many chunks [`ChunkGenerator::generate_batch`] takes; 1 does not batch.
+    rows: usize,
 }
 
 struct Dec {
@@ -91,6 +93,7 @@ impl SplitFake {
                 log: log.clone(),
                 delay,
                 rendezvous: false,
+                rows: 1,
             },
             dec: Dec {
                 log,
@@ -120,17 +123,7 @@ impl ChunkGenerator for Gen {
             wait_for(&self.log, "decode start");
         }
         std::thread::sleep(self.delay);
-        let chars = req.text.chars().count() as u64;
-        // A third of the seeds run away (2 s a character); the rest speak at 0.15 s a character.
-        let ms = if req.seed % 3 == 0 { chars * 2000 } else { chars * 150 };
-        let amp = 200 + (req.seed % 500) as u16;
-        Ok(Generated {
-            codes: Codes {
-                codebooks: 3,
-                frames: vec![(ms >> 16) as u16, ms as u16, amp],
-            },
-            stop: Stop::Eos,
-        })
+        Ok(draw_of(req))
     }
     fn supports_cancellation(&self) -> bool {
         true
@@ -144,6 +137,50 @@ impl ChunkGenerator for Gen {
             return Ok(CancelOutcome::Stopped);
         }
         self.generate(req).map(CancelOutcome::Completed)
+    }
+    fn batch_rows(&self) -> usize {
+        self.rows
+    }
+    /// Exact, unlike the engine's: each row is the draw [`generate`](ChunkGenerator::generate) gives, so a batched
+    /// render of this fake can be held to `sequential`'s samples. Three steps, each handing every row a frame.
+    fn generate_batch(
+        &mut self,
+        reqs: &[ChunkRequest<'_>],
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(usize, &[u16]),
+    ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
+        let names: Vec<String> = reqs.iter().map(|r| format!("{}/{}", r.chunk, r.draw)).collect();
+        self.log
+            .lock()
+            .unwrap()
+            .lines
+            .push(format!("batch {}", names.join(" ")));
+        let out: Vec<Generated> = reqs.iter().map(draw_of).collect();
+        for step in 0..3 {
+            if cancel.is_some_and(CancelSignal::is_cancelled) {
+                return Ok(CancelOutcome::Stopped);
+            }
+            std::thread::sleep(self.delay);
+            for (i, g) in out.iter().enumerate() {
+                on_frame(i, &g.codes.frames[step..step + 1]);
+            }
+        }
+        Ok(CancelOutcome::Completed(out))
+    }
+}
+
+/// The fake's draw for `req`: its speech length and amplitude, from the seed alone.
+fn draw_of(req: &ChunkRequest<'_>) -> Generated {
+    let chars = req.text.chars().count() as u64;
+    // A third of the seeds run away (2 s a character); the rest speak at 0.15 s a character.
+    let ms = if req.seed % 3 == 0 { chars * 2000 } else { chars * 150 };
+    let amp = 200 + (req.seed % 500) as u16;
+    Generated {
+        codes: Codes {
+            codebooks: 3,
+            frames: vec![(ms >> 16) as u16, ms as u16, amp],
+        },
+        stop: Stop::Eos,
     }
 }
 
@@ -753,4 +790,166 @@ fn a_planted_overlap_that_mixes_up_chunks_is_red() {
         None,
     );
     assert_ne!(bits(&seq.read.unwrap().samples), bits(&plant.read.unwrap().samples));
+}
+
+/// #814: an exact batching fake (rows 4), untraced, since `batched` refuses a trace.
+fn batching(rows: usize) -> SplitFake {
+    let mut e = SplitFake::new(0);
+    e.gen.rows = rows;
+    e
+}
+
+/// [`run`] with no trace: a signal that is never cancelled turns tracing off.
+fn run_untraced(engine: &mut SplitFake, paragraphs: &[String], opts: &RenderOptions) -> Run {
+    let signal = CancelSignal::new();
+    run(engine, paragraphs, opts, &mut DurationJudge, Some(&signal), None)
+}
+
+/// On a fake whose batch is exact, `batched` keeps what `sequential` keeps, redraws included; the first chunk is
+/// drawn alone, the next in batches of up to 4, a redraw alone, and a lone last chunk alone.
+#[test]
+fn batched_keeps_what_sequential_keeps_on_an_exact_batch() {
+    let mut redraws_seen = 0;
+    for paragraphs in stories() {
+        for redraw in [0, 2] {
+            let seq = run_untraced(&mut batching(4), &paragraphs, &opts_for("sequential", redraw));
+            let mut b = batching(4);
+            let bat = run_untraced(&mut b, &paragraphs, &opts_for("batched", redraw));
+            let (s, o) = (seq.read.unwrap(), bat.read.unwrap());
+            assert_eq!(
+                bits(&s.samples),
+                bits(&o.samples),
+                "{paragraphs:?} redraw {redraw}: samples"
+            );
+            assert_eq!(s.chunks, o.chunks, "{paragraphs:?} redraw {redraw}: chunk records");
+            assert_eq!(seq.codes, bat.codes, "{paragraphs:?} redraw {redraw}: kept codes");
+            let gens: Vec<String> = b
+                .lines()
+                .into_iter()
+                .filter(|l| l.starts_with("gen ") || l.starts_with("batch "))
+                .collect();
+            assert_eq!(gens[0], "gen 0 0", "the first chunk is drawn alone: {gens:?}");
+            let batches: Vec<&String> = gens.iter().filter(|l| l.starts_with("batch ")).collect();
+            let n = paragraphs.len();
+            if n >= 3 {
+                let want: Vec<String> = (1..n.min(5)).map(|c| format!("{c}/0")).collect();
+                assert_eq!(batches[0], &format!("batch {}", want.join(" ")), "{gens:?}");
+            }
+            for b in &batches {
+                assert!(
+                    b.split(' ').skip(1).all(|r| r.ends_with("/0")),
+                    "a redraw was batched: {b}"
+                );
+            }
+            if n == 6 {
+                assert!(
+                    gens.contains(&"gen 5 0".to_string()),
+                    "a lone last chunk is drawn alone: {gens:?}"
+                );
+            }
+            if n == 2 {
+                assert!(batches.is_empty(), "two chunks: each is drawn alone: {gens:?}");
+            }
+            redraws_seen += s.chunks.iter().map(|c| c.redraws).sum::<u32>();
+        }
+    }
+    assert!(redraws_seen > 0, "no story redrew, so the redraw path went unchecked");
+}
+
+/// A cancelled batched render stops: cancelled before it starts nothing is drawn; cancelled once the first piece is
+/// out, it returns `Stopped` with nothing streamed after.
+#[test]
+fn a_cancelled_batched_render_stops() {
+    let paragraphs = &stories()[2];
+    let opts = opts_for("batched", 0);
+    let mut e = batching(4);
+    let signal = CancelSignal::new();
+    signal.cancel();
+    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, Some(&signal), None);
+    assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
+    assert!(e.lines().is_empty(), "{:?}", e.lines());
+
+    // Steps of 30 ms against a 5 ms decode: chunk 0 is back and streamed within the batch, which polls the signal
+    // at its next step and stops before chunk 5 is drawn.
+    let mut e = batching(4);
+    e.gen.delay = Duration::from_millis(30);
+    e.dec.delay = Duration::from_millis(5);
+    let signal = CancelSignal::new();
+    let mut cancel_after_first = |_: usize| {
+        signal.cancel();
+        Ok(())
+    };
+    let r = run(
+        &mut e,
+        paragraphs,
+        &opts,
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut cancel_after_first),
+    );
+    assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
+    assert_eq!(r.pieces, [0]);
+    assert!(!e.lines().iter().any(|l| l.starts_with("gen 5 ")), "{:?}", e.lines());
+}
+
+/// `batched` refuses, under `render.scheduler` and before any draw: a trace, an engine that draws one chunk a pass,
+/// one that does not split, a decoder that may not move threads, hooks and layer statistics.
+#[test]
+fn batched_refuses_what_it_cannot_run_before_any_draw() {
+    let paragraphs = &stories()[1];
+    let opts = opts_for("batched", 0);
+    let refused = |r: Result<Read, RenderError>, why: &str, e: &SplitFake| {
+        match r {
+            Err(RenderError::Refused(refusal)) => {
+                assert_eq!(refusal.key, "render.scheduler");
+                assert!(refusal.to_string().contains(why), "{refusal}");
+            }
+            other => panic!("not refused for {why}: {:?}", other.err()),
+        }
+        assert!(e.lines().is_empty(), "drew before refusing: {:?}", e.lines());
+    };
+    let mut e = batching(4);
+    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, None, None);
+    refused(r.read, "cannot trace", &e);
+
+    let mut e = batching(1);
+    let r = run_untraced(&mut e, paragraphs, &opts);
+    refused(r.read, "draws one", &e);
+
+    let mut e = batching(4);
+    e.split = false;
+    let r = run_untraced(&mut e, paragraphs, &opts);
+    refused(r.read, "does not split", &e);
+
+    let mut e = batching(4);
+    e.dec.sendable = false;
+    let r = run_untraced(&mut e, paragraphs, &opts);
+    refused(r.read, "may not", &e);
+
+    for with_stats in [false, true] {
+        let mut e = batching(4);
+        let chunks = plan_story(e.profile(), paragraphs).unwrap();
+        let seeds = StorySeeds {
+            story_id: "overlapped",
+            salt: "",
+        };
+        let stats = ggtts_core::layer_stats::LayerStats::new(vec![0]).unwrap();
+        let mut trace = Recorder::new(0);
+        let mut hooks = Hooks::new();
+        hooks.add(Box::new(stats.clone()));
+        let mut obs = Observers::new(&mut trace, &mut hooks);
+        if with_stats {
+            obs = obs.with_layer_stats(stats);
+        }
+        let r = render_plan(
+            &mut e,
+            &chunks,
+            &seeds,
+            &mut DurationJudge,
+            &opts,
+            &mut obs,
+            Output::Whole,
+        );
+        refused(r, if with_stats { "layer statistics" } else { "hooks" }, &e);
+    }
 }

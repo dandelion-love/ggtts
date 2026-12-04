@@ -3121,23 +3121,26 @@ fn a_front_end_that_drops_the_scheduler_fails() {
     }
 }
 
-/// #609 AC3, #595 AC1, #800: the published table and the schema list the published schedulers, `auto` (the default),
-/// `sequential` and `overlapped`, all exact, though this test build has the planted ones (it selects one above): a plant is data a
+/// #609 AC3, #595 AC1, #800, #814: the published table and the schema list the published schedulers, `auto` (the
+/// default), `sequential` and `overlapped`, all exact, and `batched`, distribution, though this test build has the planted ones (it selects one above): a plant is data a
 /// `plant` build accepts, never a published value.
 #[test]
 fn the_published_table_and_schema_list_only_the_published_schedulers() {
     let d = ggtts_core::options::descriptor("render.scheduler").unwrap();
-    assert_eq!(d.kind, Kind::Choice(&["auto", "sequential", "overlapped"]));
+    assert_eq!(d.kind, Kind::Choice(&["auto", "sequential", "overlapped", "batched"]));
     assert_eq!(d.default, "\"auto\"");
     let names: Vec<&str> = d.variants.unwrap().iter().map(|v| v.name).collect();
-    assert_eq!(names, ["auto", "sequential", "overlapped"]);
+    assert_eq!(names, ["auto", "sequential", "overlapped", "batched"]);
     let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
     let row = &committed["properties"]["render"]["properties"]["scheduler"];
-    assert_eq!(row["enum"], serde_json::json!(["auto", "sequential", "overlapped"]));
+    assert_eq!(
+        row["enum"],
+        serde_json::json!(["auto", "sequential", "overlapped", "batched"])
+    );
     assert_eq!(row["default"], serde_json::json!("auto"));
     assert_eq!(
         row["x-ggtts-identity"],
-        serde_json::json!({"auto": "exact", "sequential": "exact", "overlapped": "exact"})
+        serde_json::json!({"auto": "exact", "sequential": "exact", "overlapped": "exact", "batched": "distribution"})
     );
     assert_eq!(
         ggtts_core::options::schema()["properties"]["render"]["properties"]["scheduler"],

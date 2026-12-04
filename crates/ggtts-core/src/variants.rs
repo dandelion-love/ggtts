@@ -57,6 +57,9 @@ impl Variant {
 ///
 /// `auto` (#800), the default, runs `overlapped` where it runs and `sequential` elsewhere, so on every engine: the
 /// same tokens and samples either way.
+///
+/// `batched` (#814) draws the first chunk alone and the rest in batches through the engine's batched pass (#353), each
+/// decoded on a worker thread: the same distribution as `sequential`, not the same tokens, so `auto` never picks it.
 pub const SCHEDULERS: &[Variant] = &[
     Variant {
         name: "auto",
@@ -71,6 +74,11 @@ pub const SCHEDULERS: &[Variant] = &[
     Variant {
         name: "overlapped",
         identity: Identity::Exact,
+        engines: Some(&["qwen3-tts"]),
+    },
+    Variant {
+        name: "batched",
+        identity: Identity::Distribution,
         engines: Some(&["qwen3-tts"]),
     },
 ];
@@ -149,7 +157,7 @@ pub const SPECULATE_NAMES: &[&str] = &["1", "2", "4", "8"];
 
 /// `render.scheduler`'s published values by name, as its table row's [`Kind::Choice`](crate::options::Kind::Choice)
 /// lists them. A test holds the two lists together.
-pub const SCHEDULER_NAMES: &[&str] = &["auto", "sequential", "overlapped"];
+pub const SCHEDULER_NAMES: &[&str] = &["auto", "sequential", "overlapped", "batched"];
 
 /// The scheduler every render runs when none is named.
 pub const DEFAULT_SCHEDULER: &str = "auto";

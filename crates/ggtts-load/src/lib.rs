@@ -98,15 +98,69 @@ pub fn resolve(
     if !engines_built() {
         return Err(NO_ENGINES.into());
     }
-    let files = ggtts_models::resolve(defaults, &given[..n], &cache()?, req.offline, fetch, say)?;
+    let mut files = ggtts_models::resolve(defaults, &given[..n], &cache()?, req.offline, fetch, say)?;
     if req.model.is_none() && req.speaker.is_none() {
         req.speaker = defaults.default_speaker.map(str::to_string);
     }
     let mut paths = files.iter().map(|f| Some(f.path.clone()));
     req.model = paths.next().flatten();
+    let codec_from_release = req.codec.is_none();
     req.codec = paths.next().flatten().or(req.codec.take());
     req.voice = paths.next().flatten().or(req.voice.take());
+    if let Some(f) = default_codec_litert(
+        defaults.engine,
+        codec_from_release,
+        req.codec_litert.is_some(),
+        req.codec_runtime.as_deref(),
+        req.device.as_deref() == Some("cuda"),
+        cache,
+        req.offline,
+        fetch,
+        say,
+    ) {
+        req.codec_litert = Some(f.path.clone());
+        files.push(f);
+    }
     Ok(files)
+}
+
+/// Whether this build is for Android with LiteRT, where the default codec brings its LiteRT export (#818).
+pub const ANDROID_LITERT: bool = cfg!(all(feature = "litert", target_os = "android"));
+
+/// The default codec's LiteRT export for a load, when [`ggtts_models::codec_litert_default`] says it takes one (#818),
+/// from the cache or downloaded unless `offline`; `None` otherwise, or when it cannot be had (with a notice through
+/// `say`), and the decoder is then ggml's. The one step every front end (`ggtts-render`, the bindings, `ggtts-book`)
+/// calls after resolving the default files.
+#[allow(clippy::too_many_arguments)]
+pub fn default_codec_litert(
+    engine: &str,
+    codec_from_release: bool,
+    codec_litert_given: bool,
+    codec_runtime: Option<&str>,
+    cuda: bool,
+    cache: &dyn Fn() -> Result<Cache, String>,
+    offline: bool,
+    fetch: &dyn Fetch,
+    say: &mut dyn FnMut(&str),
+) -> Option<ModelFile> {
+    if !ggtts_models::codec_litert_default(
+        engine,
+        codec_from_release,
+        codec_litert_given,
+        codec_runtime,
+        cuda,
+        ANDROID_LITERT,
+    ) {
+        return None;
+    }
+    let cache = match cache() {
+        Ok(c) => c,
+        Err(e) => {
+            say(&format!("codec_litert: {e}; going on without it"));
+            return None;
+        }
+    };
+    ggtts_models::resolve_optional(&ggtts_models::QWEN3_TTS_CODEC_LITERT, &cache, offline, fetch, say)
 }
 
 /// Open the engine `req` names from its (resolved) paths.

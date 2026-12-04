@@ -24,7 +24,7 @@ The first stable release. It carries everything in v0.1.0 and the changes below.
 | `android-gpu` | an Android build with LiteRT | 4 threads, codec decode on the GPU, 1 code-predictor thread | Galaxy Tab S9, Flutter app: first story read after a fresh install, nothing named, RTF 1.16–1.36 (n=2). The command line alone renders a story at RTF 0.98 |
 | `android-cpu` | other Android builds | 4 threads, ggml decode, 1 code-predictor thread | Galaxy Tab S9, command line: story RTF 1.61 (one run) |
 
-Desktop numbers are the median of 3 rounds, one app launch per arm per round, idle-gated, from the Flutter desktop app's diagnostics build. Android numbers are from the Galaxy Tab S9 (Snapdragon 8 Gen 2), each started cool (thermal gate): the command-line `android-gpu` story is the median of 3 renders and the `android-cpu` story is one render; the two app reads are first reads of a 45 to 46 s story on release builds of rc carrying the GPU memory fix (#852), one with adaptive buffering on, and their RTF counts the first piece, the slowest of each read.
+Desktop numbers are the median of 3 rounds, one app launch per arm per round, idle-gated, from the Flutter desktop app's diagnostics build. Android numbers are from the Galaxy Tab S9 (Snapdragon 8 Gen 2), each started cool (thermal gate): the command-line `android-gpu` story is the median of 3 renders and the `android-cpu` story is one render; the two app reads are first reads of a 45 to 46 s story on release builds of rc carrying the GPU memory fix (#852), one with adaptive buffering on, and their RTF includes the wait for the first piece.
 
 ### Added
 

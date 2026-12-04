@@ -23,6 +23,14 @@ internal interface ControlledPcmSink {
     fun release()
 }
 
+/** Frames the software queue holds before a write is refused: 20 s of mono PCM, at most 960,000 samples (3.84 MB).
+ *  It matches the Dart side's `playbackBufferMs` and the miniaudio ring, so a piece of ordinary length is accepted
+ *  whole and the caller can generate the next one while this one plays. */
+internal fun pcmQueueCapacity(rate: Int): Int {
+    require(rate in 1..192000)
+    return minOf(rate.toLong() * 20, 960_000L).toInt()
+}
+
 /**
  * A single-owner output primitive for the Flutter transport.
  *
@@ -31,15 +39,35 @@ internal interface ControlledPcmSink {
  * and a snapshot refers only to this exact sink. Callers must serialize
  * snapshot accounting with writes, track route validity separately, and apply
  * their own deadline.
+ *
+ * A write is accepted into a bounded FIFO ([pcmQueueCapacity] frames) and
+ * returns at once; a pump moves the FIFO into the sink in order, with the
+ * sink's own nonblocking writes. Without the FIFO, AudioTrack's buffer of a
+ * few hundred milliseconds made a caller handing over a 7 s piece wait about
+ * 7 s, so generation and playback alternated. A full FIFO accepts what fits
+ * (possibly nothing), which is the backpressure. `submitted` counts accepted
+ * frames, so a drain waits for the FIFO too; the head never passes the frames
+ * actually written to the sink. Pause holds the FIFO; stop discards it.
+ *
+ * [pumpThread] false leaves pumping to [pump] and to each write, for host tests.
  */
-internal class ControlledPcmSession(private val factory: (Int) -> ControlledPcmSink) {
+internal class ControlledPcmSession(
+    private val factory: (Int) -> ControlledPcmSink,
+    private val pumpThread: Boolean = true,
+    private val pumpIntervalMs: Long = 4,
+) {
     internal data class Snapshot(val submitted: Long, val head: Long, val paused: Boolean)
     private var next = 1L
     private var id = 0L
     private var sink: ControlledPcmSink? = null
     private var submitted = 0L
+    private var written = 0L
     private var head = 0L
     private var paused = false
+    private var capacity = 0
+    private val pending = ArrayDeque<FloatArray>()
+    private var pendingOffset = 0
+    private var queued = 0
 
     @Synchronized fun open(rate: Int): Long {
         check(id == 0L && next > 0 && rate in 1..192000)
@@ -55,28 +83,89 @@ internal class ControlledPcmSession(private val factory: (Int) -> ControlledPcmS
         next = if (next == Long.MAX_VALUE) 0 else next + 1
         sink = created
         submitted = 0
+        written = 0
         head = 0
         paused = false
+        capacity = pcmQueueCapacity(rate)
+        clearPending()
+        if (pumpThread) startPump(id)
         return id
     }
 
+    /** Accepts up to [samples] frames into the FIFO, in order, and returns how many; 0 while paused or full. */
     @Synchronized fun write(session: Long, samples: FloatArray): Int {
-        val target = requireSession(session)
+        requireSession(session)
         check(samples.size <= 2048)
         if (paused) return 0
-        return try {
-            val count = target.write(samples, 0, samples.size)
-            check(count in 0..samples.size && submitted + count <= 0xffffffffL)
-            submitted += count
-            count
-        } catch (e: Throwable) { invalidate(); throw e }
+        val count = minOf(samples.size, capacity - queued)
+        if (count <= 0) return 0
+        check(submitted + count <= 0xffffffffL)
+        pending.addLast(samples.copyOf(count))
+        queued += count
+        submitted += count
+        pumpLocked()
+        // A sink that failed while taking these frames has closed the session.
+        check(session == id) { "audio output failed" }
+        return count
+    }
+
+    /** Moves queued frames into the sink until it takes no more; false once [session] is closed. */
+    @Synchronized fun pump(session: Long): Boolean {
+        if (session == 0L || session != id || sink == null) return false
+        pumpLocked()
+        return session == id
+    }
+
+    /** Frames accepted and not yet written to the sink. */
+    @Synchronized fun queuedFrames(session: Long): Int {
+        requireSession(session)
+        return queued
+    }
+
+    private fun pumpLocked() {
+        val target = sink ?: return
+        if (paused) return
+        try {
+            while (pending.isNotEmpty()) {
+                val chunk = pending.first()
+                val left = chunk.size - pendingOffset
+                val count = target.write(chunk, pendingOffset, left)
+                check(count in 0..left)
+                if (count == 0) return
+                written += count
+                queued -= count
+                pendingOffset += count
+                if (pendingOffset == chunk.size) {
+                    pending.removeFirst()
+                    pendingOffset = 0
+                }
+            }
+        } catch (e: Throwable) { invalidate() }
+    }
+
+    private fun startPump(session: Long) {
+        val thread = Thread({
+            try {
+                while (pump(session)) Thread.sleep(pumpIntervalMs)
+            } catch (_: InterruptedException) {
+                // The session is closed or the process is ending; nothing is left to write.
+            }
+        }, "ggtts-pcm-pump")
+        thread.isDaemon = true
+        thread.start()
+    }
+
+    private fun clearPending() {
+        pending.clear()
+        pendingOffset = 0
+        queued = 0
     }
 
     @Synchronized fun snapshot(session: Long): Snapshot {
         val target = requireSession(session)
         return try {
             val now = target.head()
-            check(now in head..submitted)
+            check(now in head..written)
             head = now
             Snapshot(submitted, head, paused)
         } catch (e: Throwable) { invalidate(); throw e }
@@ -86,7 +175,7 @@ internal class ControlledPcmSession(private val factory: (Int) -> ControlledPcmS
         val target = requireSession(session)
         return try {
             val now = target.adaptiveHead()
-            check(now in head..submitted)
+            check(now in head..written)
             head = now
             Snapshot(submitted, head, paused)
         } catch (e: Throwable) { invalidate(); throw e }
@@ -110,14 +199,16 @@ internal class ControlledPcmSession(private val factory: (Int) -> ControlledPcmS
         val target = requireSession(session)
         try { if (paused) { target.play(); paused = false } }
         catch (e: Throwable) { invalidate(); throw e }
+        pumpLocked()
     }
 
-    /** A stop discards remaining audio; it never confirms presentation. */
+    /** A stop discards remaining audio, queued or written; it never confirms presentation. */
     @Synchronized fun stop(session: Long) {
         requireSession(session)
         val old = sink!!
         sink = null
         id = 0
+        clearPending()
         try { old.pause(); old.flush() } finally { old.release() }
     }
 
@@ -130,6 +221,7 @@ internal class ControlledPcmSession(private val factory: (Int) -> ControlledPcmS
         val old = sink
         sink = null
         id = 0
+        clearPending()
         runCatching { old?.pause() }
         runCatching { old?.flush() }
         runCatching { old?.release() }

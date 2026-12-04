@@ -24,14 +24,15 @@ class ControlledPcmSessionTest {
 
     @Test fun partialPauseStopAndStaleSession() {
         val sinks = mutableListOf<Fake>()
-        val bridge = ControlledPcmSession { Fake().also(sinks::add) }
+        val bridge = ControlledPcmSession({ Fake().also(sinks::add) }, pumpThread = false)
         val first = bridge.open(24000)
-        assertEquals(2, bridge.write(first, FloatArray(4)))
+        // Accepted whole; the sink takes two frames a call, so the pump writes it in two.
+        assertEquals(4, bridge.write(first, FloatArray(4)))
         sinks[0].pos = 1
-        assertEquals(ControlledPcmSession.Snapshot(2, 1, false), bridge.snapshot(first))
+        assertEquals(ControlledPcmSession.Snapshot(4, 1, false), bridge.snapshot(first))
         bridge.pause(first)
         assertEquals(0, bridge.write(first, FloatArray(1)))
-        assertEquals(1, sinks[0].count)
+        assertEquals(2, sinks[0].count)
         bridge.resume(first)
         bridge.stop(first)
         assertEquals(1, sinks[0].released)
@@ -39,21 +40,21 @@ class ControlledPcmSessionTest {
         val second = bridge.open(24000)
         assertTrue(second > first)
         assertThrows(IllegalStateException::class.java) { bridge.stop(first) }
-        assertEquals(2, bridge.write(second, FloatArray(3)))
+        assertEquals(3, bridge.write(second, FloatArray(3)))
         bridge.stop(second)
     }
 
     @Test fun invalidHeadAndWriteFailureReleaseExactlyOnce() {
         val sink = Fake()
-        val bridge = ControlledPcmSession { sink }
+        val bridge = ControlledPcmSession({ sink }, pumpThread = false)
         val id = bridge.open(24000)
         bridge.write(id, FloatArray(4))
-        sink.pos = 3
+        sink.pos = 5 // past the four frames written
         assertThrows(IllegalStateException::class.java) { bridge.snapshot(id) }
         assertEquals(1, sink.released)
         assertThrows(IllegalStateException::class.java) { bridge.stop(id) }
         val retry = Fake()
-        val next = ControlledPcmSession { retry }
+        val next = ControlledPcmSession({ retry }, pumpThread = false)
         val nextId = next.open(24000)
         retry.fail = true
         assertThrows(IllegalStateException::class.java) { next.write(nextId, FloatArray(1)) }
@@ -62,17 +63,17 @@ class ControlledPcmSessionTest {
 
     @Test fun rejectsSecondOpenAndNonzeroInitialHead() {
         val sink = Fake().apply { pos = 1 }
-        val bridge = ControlledPcmSession { sink }
+        val bridge = ControlledPcmSession({ sink }, pumpThread = false)
         assertThrows(IllegalStateException::class.java) { bridge.open(24000) }
         assertEquals(1, sink.released)
-        val healthy = ControlledPcmSession { Fake() }
+        val healthy = ControlledPcmSession({ Fake() }, pumpThread = false)
         val id = healthy.open(24000)
         assertThrows(IllegalStateException::class.java) { healthy.open(24000) }
         healthy.stop(id)
     }
     @Test fun headResetAndStopFailureAreTerminal() {
         val sink = Fake()
-        val bridge = ControlledPcmSession { sink }
+        val bridge = ControlledPcmSession({ sink }, pumpThread = false)
         val id = bridge.open(24000)
         bridge.write(id, FloatArray(4))
         sink.pos = 1
@@ -82,7 +83,7 @@ class ControlledPcmSessionTest {
         assertEquals(1, sink.released)
 
         val stopSink = Fake()
-        val stopped = ControlledPcmSession { stopSink }
+        val stopped = ControlledPcmSession({ stopSink }, pumpThread = false)
         val stoppedId = stopped.open(24000)
         stopSink.fail = true
         assertThrows(IllegalStateException::class.java) { stopped.stop(stoppedId) }

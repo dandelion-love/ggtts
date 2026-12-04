@@ -125,26 +125,6 @@ void main() {
     final read = <String, Object?>{'load': <String, Object?>{}};
     applySharedModelForRead(read, bound);
     expect((read['load'] as Map)['codec_litert'], '/proc/self/fd/23');
-    // An offline read takes the bound `offline`, so it loads the same document
-    // as the prepare and the engine is not reloaded; an online read keeps its own.
-    for (final (bound, read, want) in [
-      (false, true, false),
-      (true, true, true),
-      (true, false, false),
-      (false, false, false),
-    ]) {
-      final doc = <String, Object?>{
-        'load': <String, Object?>{'offline': read},
-      };
-      applySharedModelForRead(doc, {
-        'load': {'model': 'release', 'offline': bound},
-      });
-      expect(
-        (doc['load'] as Map)['offline'],
-        want,
-        reason: 'bound $bound, read $read',
-      );
-    }
     final chosen = await bindSharedModelLease(
       model: litert,
       lease: held(),
@@ -286,4 +266,33 @@ void main() {
       expect((bound['load'] as Map)['model'], '/proc/self/fd/7');
     },
   );
+
+  test('a read takes the prepared offline value unless it steers', () {
+    Map<String, Object?> read(bool offline) => {
+      'load': <String, Object?>{'offline': offline},
+    };
+    for (final (prepared, own, want) in [
+      (false, true, false),
+      (true, true, true),
+      (true, false, true),
+      (null, true, true),
+    ]) {
+      final doc = read(own);
+      matchPreparedOffline(doc, {'render': <String, Object?>{}}, prepared);
+      expect(
+        (doc['load'] as Map)['offline'],
+        want,
+        reason: 'prepared $prepared, read $own',
+      );
+    }
+    // A steering read keeps its own value, so a typed URL never downloads
+    // under an online prepare's permission.
+    for (final own in [true, false]) {
+      final doc = read(own);
+      matchPreparedOffline(doc, {
+        'render': {'steer': 'https://example.com/s.gguf'},
+      }, false);
+      expect((doc['load'] as Map)['offline'], own);
+    }
+  });
 }

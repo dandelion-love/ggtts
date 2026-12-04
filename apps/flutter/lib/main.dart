@@ -2917,6 +2917,7 @@ class _ReadPageState extends State<ReadPage> {
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
+      matchPreparedOffline(load, render, _preparedOffline);
       final prebufferMs = effectivePlaybackPrebufferMs(
         _settings,
         trialMs: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS'),

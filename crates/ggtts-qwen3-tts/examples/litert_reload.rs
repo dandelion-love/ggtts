@@ -6,6 +6,8 @@
 //! one line (`step=... t_ms=...`) and pauses `pause_s` seconds so `dumpsys meminfo <pid>` can read the GL memory.
 //! With `LITERT_RELOAD_FD=1` the decoder file is opened here and given as `/proc/self/fd/N`, as the Android app gives
 //! its installed files, so LiteRT reads it from a mapped buffer rather than by path.
+#![cfg_attr(not(unix), allow(unused_imports))]
+
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -13,6 +15,12 @@ use ggtts_qwen3_tts::codec::{CodecDecoder, Config};
 use ggtts_qwen3_tts::fixtures::read_codes_json;
 use ggtts_qwen3_tts::litert::{Accel, LiteRtDecoder};
 
+#[cfg(not(unix))]
+fn main() {
+    eprintln!("litert_reload runs on Android and Linux only");
+}
+
+#[cfg(unix)]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
@@ -40,7 +48,11 @@ fn main() {
     let pause = Duration::from_secs(args.get(6).map_or(6, |s| s.parse().unwrap()));
     let start = Instant::now();
     let say = |step: &str| {
-        println!("step={step} pid={} t_ms={}", std::process::id(), start.elapsed().as_millis());
+        println!(
+            "step={step} pid={} t_ms={}",
+            std::process::id(),
+            start.elapsed().as_millis()
+        );
         std::thread::sleep(pause);
     };
     let load = || -> Box<dyn CodecDecoder> {

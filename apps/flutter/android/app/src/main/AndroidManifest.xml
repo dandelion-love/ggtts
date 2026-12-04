@@ -9,6 +9,9 @@
              this LiteRT ran on OpenGL in the app (and OpenCL from the command line). Optional: devices without it fall
              back as before. -->
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-car.so" android:required="false" />
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <activity
             android:name="dev.ggtts.ggtts_app.MainActivity"
             android:exported="true"

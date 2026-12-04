@@ -294,8 +294,12 @@ fn codec_decoder(
     }
     if voice.codec_runtime == AUTO_RUNTIME {
         // Unnamed (#800): the fastest that loads. LiteRT needs its file and a CPU talker; otherwise ggml, as before.
-        let litert_usable =
-            voice.codec_litert.is_some() && !voice.device.is_cuda() && cfg!(all(feature = "litert", unix));
+        // On Android it also needs an OpenCL driver, without which its GPU would run on OpenGL (#853).
+        let litert_usable = crate::opencl::auto_takes_litert(
+            voice.codec_litert.is_some() && !voice.device.is_cuda() && cfg!(all(feature = "litert", unix)),
+            cfg!(target_os = "android"),
+            crate::opencl::loadable(),
+        );
         return first_that_loads(auto_tries(litert_usable), |runtime| {
             let named = Voice {
                 codec_runtime: runtime.to_string(),
@@ -329,6 +333,9 @@ fn codec_decoder(
                     "load.codec_runtime {runtime} needs load.codec_litert, the codec decoder exported to LiteRT"
                 )));
             };
+            if crate::opencl::named_runs_on_opengl(runtime, cfg!(target_os = "android"), crate::opencl::loadable()) {
+                eprintln!("ggtts: {}", crate::opencl::OPENGL_WARNING);
+            }
             // LiteRT fixes its CPU threads when it compiles, so the summed cap is read once, here.
             let threads = match beside {
                 Some(t) => ggtts_ggml_sys::threads_beside(threads, t, ggtts_ggml_sys::allowed_cpus_now()),

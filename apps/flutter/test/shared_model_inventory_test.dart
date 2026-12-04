@@ -65,6 +65,7 @@ void main() {
       sha256: 'c' * 64,
       licence: 'test',
       optional: true,
+      codecRuntimes: const ['auto', 'litert-gpu-fp16', 'litert-gpu'],
     );
     final withExport = model([talker, codec, litert]);
     // Installed before the catalog listed the export: it loads, on ggml.
@@ -75,16 +76,37 @@ void main() {
     expect(ready.map((f) => f.role), ['model', 'codec']);
     // The export is what the offer downloads, and a new install fetches it.
     expect(inventory.missingFilesFor(tree, withExport), [litert]);
-    expect(
-      SharedModelInventory.empty().missingFilesFor(tree, withExport),
-      [talker, codec, litert],
-    );
+    expect(SharedModelInventory.empty().missingFilesFor(tree, withExport), [
+      talker,
+      codec,
+      litert,
+    ]);
     inventory = inventory.record(tree, withExport, litert, doc('litert'));
+    expect(inventory.documentsFor(tree, withExport)!.map((f) => f.role), [
+      'model',
+      'codec',
+      'codec_litert',
+    ]);
+    expect(inventory.missingFilesFor(tree, withExport), isEmpty);
+    // A load naming ggml or litert-cpu never leases the GPU export.
+    for (final runtime in ['ggml', 'litert-cpu']) {
+      expect(
+        inventory
+            .documentsFor(tree, withExport, load: {'codec_runtime': runtime})!
+            .map((f) => f.role),
+        ['model', 'codec'],
+        reason: runtime,
+      );
+    }
     expect(
-      inventory.documentsFor(tree, withExport)!.map((f) => f.role),
+      inventory
+          .documentsFor(tree, withExport, load: {'codec_runtime': 'auto'})!
+          .map((f) => f.role),
       ['model', 'codec', 'codec_litert'],
     );
-    expect(inventory.missingFilesFor(tree, withExport), isEmpty);
+    expect(litert.usedBy({}), isTrue);
+    expect(litert.usedBy({'codec_runtime': 'ggml'}), isFalse);
+    expect(talker.usedBy({'codec_runtime': 'ggml'}), isTrue);
   });
 
   test(

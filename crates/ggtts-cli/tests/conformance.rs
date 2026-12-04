@@ -1074,7 +1074,12 @@ fn every_front_end_takes_or_refuses_the_default_codec_litert_export() {
     let litert = &ggtts_models::QWEN3_TTS_CODEC_LITERT;
     let has_export = |files: &[serde_json::Value]| {
         files.iter().any(|f| {
-            f["role"] == litert.role && f["sha256"] == litert.sha256 && f["url"] == litert.url && f["optional"] == true
+            f["role"] == litert.role
+                && f["sha256"] == litert.sha256
+                && f["url"] == litert.url
+                && f["optional"] == true
+                // The engine's own rule for which loads take it, so the app leases and binds it only under those.
+                && f["codec_runtimes"] == serde_json::json!(ggtts_models::CODEC_LITERT_RUNTIMES)
         })
     };
     assert!(

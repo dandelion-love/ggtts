@@ -75,8 +75,14 @@ Future<Map<String, Object?>> bindSharedModelLease({
     }
     load['engine'] = model.engine;
     for (final entry in lease.paths.entries) {
-      // A LiteRT file the person chose in Settings stays theirs.
+      // A LiteRT file the person chose in Settings stays theirs, and a load
+      // that names a runtime the export is not for (ggml, litert-cpu) never
+      // gets it: the engine would refuse it.
       if (entry.key == 'codec_litert') {
+        final pin = model.files?.where((f) => f.role == 'codec_litert');
+        if (pin != null && pin.isNotEmpty && !pin.first.usedBy(load)) {
+          continue;
+        }
         load.putIfAbsent(entry.key, () => entry.value);
       } else {
         load[entry.key] = entry.value;

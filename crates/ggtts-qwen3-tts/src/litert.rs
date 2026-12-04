@@ -166,6 +166,7 @@ struct Api {
     accelerator_hardware: unsafe extern "C" fn(Handle, *mut c_int) -> c_int,
     destroy_environment: unsafe extern "C" fn(Handle),
     create_model_from_file: unsafe extern "C" fn(Handle, *const c_char, *mut Handle) -> c_int,
+    create_model_from_buffer: unsafe extern "C" fn(Handle, *const c_void, usize, *mut Handle) -> c_int,
     destroy_model: unsafe extern "C" fn(Handle),
     num_signatures: unsafe extern "C" fn(Handle, *mut usize) -> c_int,
     signature: unsafe extern "C" fn(Handle, usize, *mut Handle) -> c_int,
@@ -329,6 +330,7 @@ impl Api {
             accelerator_hardware: sym!("LiteRtGetAcceleratorHardwareSupport"),
             destroy_environment: sym!("LiteRtDestroyEnvironment"),
             create_model_from_file: sym!("LiteRtCreateModelFromFile"),
+            create_model_from_buffer: sym!("LiteRtCreateModelFromBuffer"),
             destroy_model: sym!("LiteRtDestroyModel"),
             num_signatures: sym!("LiteRtGetNumModelSignatures"),
             signature: sym!("LiteRtGetModelSignature"),
@@ -383,6 +385,69 @@ pub struct LiteRtDecoder {
     compiled: Handle,
     /// By frame count, ascending.
     windows: Vec<Window>,
+    /// The decoder file mapped from its descriptor, when it arrived as `/proc/self/fd/<n>`; the model reads it, so it
+    /// is unmapped only after the model is destroyed (a field drops after [`Drop::drop`]).
+    mapping: Option<Mapping>,
+}
+
+/// A file mapped read-only from an open descriptor ([`Mapping::of`]).
+struct Mapping {
+    addr: *mut c_void,
+    len: usize,
+}
+
+impl Mapping {
+    /// Maps the whole file `path` names. Android hands an app a file from a folder the user picked as an open
+    /// descriptor (`/proc/self/fd/<n>`), and opening that path makes the kernel check access to the file underneath,
+    /// which the app may not have: LiteRT's own open fails ("Could not open '/proc/self/fd/182'") and the load falls
+    /// back to ggml. So the descriptor is duplicated ([`ggtts_core::fdpath::open`]) and mapped, never reopened.
+    fn of(path: &Path) -> Result<Self, EngineError> {
+        use std::os::fd::AsRawFd;
+        let file = ggtts_core::fdpath::open(path)
+            .map_err(|e| err(format!("cannot read the LiteRT decoder file {}: {e}", path.display())))?;
+        let len = file
+            .metadata()
+            .map_err(|e| err(format!("cannot read the LiteRT decoder file {}: {e}", path.display())))?
+            .len() as usize;
+        if len == 0 {
+            return Err(err(format!("the LiteRT decoder file {} is empty", path.display())));
+        }
+        // SAFETY: a fresh private read-only mapping of an open descriptor; the mapping outlives the descriptor, which
+        // drops when this returns, and is unmapped once, in Drop.
+        let addr = unsafe {
+            libc::mmap(
+                ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if addr == libc::MAP_FAILED {
+            return Err(err(format!(
+                "cannot map the LiteRT decoder file {}: {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            )));
+        }
+        Ok(Self { addr, len })
+    }
+
+    #[cfg(test)]
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: addr is a live mapping of len readable bytes until Drop.
+        unsafe { std::slice::from_raw_parts(self.addr.cast::<u8>(), self.len) }
+    }
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        // SAFETY: the mapping made in `of`, unmapped once.
+        unsafe {
+            libc::munmap(self.addr, self.len);
+        }
+    }
 }
 
 impl LiteRtDecoder {
@@ -436,6 +501,7 @@ impl LiteRtDecoder {
             model: ptr::null_mut(),
             compiled: ptr::null_mut(),
             windows: Vec::new(),
+            mapping: None,
         };
         let cache = match accel {
             Accel::Cpu => cache.and_then(|dir| cache_file(dir, tflite)),
@@ -484,10 +550,22 @@ impl LiteRtDecoder {
                         .map_or("the library path".to_string(), |d| d.to_string_lossy().into_owned())
                 )));
             }
-            check(
-                (a.create_model_from_file)(self.env, path.as_ptr(), &mut self.model),
-                "CreateModelFromFile",
-            )
+            // A file that arrived as an open descriptor is read through it, mapped; LiteRT never opens that path.
+            if ggtts_core::fdpath::fd_of(tflite).is_some() {
+                let mapping = Mapping::of(tflite)?;
+                // The mapped memory stays put when the Mapping moves into self.
+                let (addr, len) = (mapping.addr.cast_const(), mapping.len);
+                self.mapping = Some(mapping);
+                check(
+                    (a.create_model_from_buffer)(self.env, addr, len, &mut self.model),
+                    "CreateModelFromBuffer",
+                )
+            } else {
+                check(
+                    (a.create_model_from_file)(self.env, path.as_ptr(), &mut self.model),
+                    "CreateModelFromFile",
+                )
+            }
             .map_err(|e| EngineError(format!("{} ({})", e.0, tflite.display())))?;
             if gpu && !self.signature_keys()?.iter().any(|k| k == GPU_FIX_MARKER) {
                 return Err(err(format!(
@@ -765,6 +843,35 @@ impl CodecDecoder for LiteRtDecoder {
 
 #[cfg(test)]
 mod tests {
+    /// #818: a decoder file that arrives as `/proc/self/fd/<n>` is mapped through its descriptor, even when the file
+    /// underneath is unreadable by path, as a document from a folder the user picked is to an app without a storage
+    /// permission. Opening that path is what failed on a Tab S9 ("Could not open '/proc/self/fd/182'").
+    #[test]
+    fn a_decoder_file_given_as_a_descriptor_is_mapped_through_it_not_reopened() {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("ggtts-litert-fd-{}.tflite", std::process::id()));
+        let bytes: Vec<u8> = (0..70_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::File::create(&path).unwrap().write_all(&bytes).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let named = std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+        let mapping = super::Mapping::of(&named).unwrap();
+        assert_eq!(
+            mapping.bytes(),
+            &bytes[..],
+            "the mapping holds the file, read through the descriptor"
+        );
+        drop(mapping);
+        assert!(
+            super::Mapping::of(std::path::Path::new("/proc/self/fd/999999")).is_err(),
+            "a closed descriptor is refused"
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+    }
+
     use super::*;
 
     #[test]

@@ -1895,13 +1895,13 @@ class _ReadPageState extends State<ReadPage> {
       );
     }
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
-    final files = inventory.documentsFor(tree, model);
+    final files = inventory.documentsFor(tree, model, load: load);
     if (files == null) throw const _SharedModelMissing(hasFolder: true);
     final optionalMissing = load['codec_litert'] != null
         ? 0
         : inventory
               .missingFilesFor(tree, model)
-              .where((f) => f.optional)
+              .where((f) => f.optional && f.usedBy(load))
               .fold<int>(0, (sum, f) => sum + f.sizeBytes);
     if (mounted) {
       setState(
@@ -3871,7 +3871,7 @@ class _ReadPageState extends State<ReadPage> {
             _preparing
                 ? 'Preparing model…'
                 : _missingCachedModel && _selectedPublishedModel != null
-                ? 'Up to ${(_selectedPublishedModel!.sizeBytes / 1000000000).toStringAsFixed(2)} GB'
+                ? 'Up to ${(_publishedInstallBytes(_selectedPublishedModel!) / 1000000000).toStringAsFixed(2)} GB'
                 : _caps == null
                 ? 'Model not ready'
                 : _status == 'Model ready.'
@@ -4762,6 +4762,15 @@ class LicencePage extends StatelessWidget {
     ),
   );
 }
+
+/// What installing `model` downloads: its required files and, on a build
+/// whose catalog lists them, its optional ones (the codec's LiteRT export),
+/// which a new install fetches too.
+int _publishedInstallBytes(PublishedModel model) =>
+    model.sizeBytes +
+    (model.files ?? const <PublishedModelFile>[])
+        .where((f) => f.optional)
+        .fold<int>(0, (sum, f) => sum + f.sizeBytes);
 
 /// A loaded engine's `capabilities.codec_runtimes`: the decoder runtimes it
 /// runs. An engine that states none runs its own, ggml.

@@ -157,6 +157,11 @@ pub const QWEN3_TTS_CODEC_LITERT: Pinned = Pinned {
 /// talker is not on CUDA, and the build is for Android with LiteRT (`android_litert`). The codec must also be the
 /// release's: resolved from the cache, or given as a path whose bytes are the pinned codec's ([`is_pinned`]), which
 /// `ggtts_load::default_codec_litert` checks only after this rule passes, so a desktop load never hashes its codec.
+/// The `load.codec_runtime` values under which a load takes the codec's LiteRT export by default
+/// ([`codec_litert_default`]); unset is one too. Published with the export in the C ABI's catalog
+/// (`files[].codec_runtimes`), so a front end that installs and binds the export follows this rule, not a copy of it.
+pub const CODEC_LITERT_RUNTIMES: &[&str] = &["auto", "litert-gpu-fp16", "litert-gpu"];
+
 pub fn codec_litert_default(
     engine: &str,
     codec_litert_given: bool,
@@ -168,7 +173,7 @@ pub fn codec_litert_default(
         && engine == "qwen3-tts"
         && !codec_litert_given
         && !cuda
-        && matches!(codec_runtime, None | Some("auto" | "litert-gpu-fp16" | "litert-gpu"))
+        && codec_runtime.is_none_or(|r| CODEC_LITERT_RUNTIMES.contains(&r))
 }
 
 /// The files installing `release` fetches (#818): its own, then [`QWEN3_TTS_CODEC_LITERT`] where a load of it would

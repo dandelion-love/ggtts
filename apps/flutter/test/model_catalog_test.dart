@@ -90,12 +90,49 @@ void main() {
       expect(parsed.single.filename, 'model.gguf');
       expect(parsed.single.sha256, 'a' * 64);
       expect(parsed.single.url.host, 'huggingface.co');
+      expect(
+        parsed.single.optional,
+        isFalse,
+        reason: 'a file is required unless marked',
+      );
+      expect(parsed.single.codecRuntimes, isNull);
+      // An optional file (the codec's LiteRT export) is outside the release's
+      // size, and carries the runtimes that use it.
+      final export = file()
+        ..['role'] = 'codec_litert'
+        ..['filename'] = 'codec.tflite'
+        ..['size_bytes'] = 50
+        ..['optional'] = true
+        ..['codec_runtimes'] = ['auto', 'litert-gpu'];
+      final withExport = parseModelCatalog(
+        catalog([
+          row('one', isDefault: true)..['files'] = [file(), export],
+        ]),
+      ).single.files!;
+      expect(withExport.last.optional, isTrue);
+      expect(withExport.last.codecRuntimes, ['auto', 'litert-gpu']);
+      expect(withExport.last.usedBy({'codec_runtime': 'ggml'}), isFalse);
+      expect(withExport.last.usedBy({'codec_runtime': 'litert-gpu'}), isTrue);
+      expect(withExport.last.usedBy({}), isTrue);
+      // Counted as required, the same file breaks the release's size.
+      expect(
+        () => parseModelCatalog(
+          catalog([
+            row('one', isDefault: true)
+              ..['files'] = [file(), export..['optional'] = false],
+          ]),
+        ),
+        throwsFormatException,
+      );
       for (final invalid in [
         file()..['filename'] = '../model.gguf',
         file()..['url'] = 'http://example.test/model.gguf',
         file()..['url'] = 'https://user@example.test/model.gguf',
         file()..['sha256'] = 'bad',
         file()..['size_bytes'] = 99,
+        file()..['optional'] = 'yes',
+        file()..['codec_runtimes'] = 'auto',
+        file()..['codec_runtimes'] = [7],
       ]) {
         expect(
           () => parseModelCatalog(

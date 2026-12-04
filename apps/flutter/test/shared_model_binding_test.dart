@@ -97,6 +97,7 @@ void main() {
           sha256: 'c' * 64,
           licence: 'test',
           optional: true,
+          codecRuntimes: const ['auto', 'litert-gpu-fp16', 'litert-gpu'],
         ),
       ],
     );
@@ -144,6 +145,39 @@ void main() {
     );
     expect((without['load'] as Map).containsKey('codec_litert'), isFalse);
     expect((without['load'] as Map)['codec'], '/proc/self/fd/22');
+    // A load naming a runtime the export is not for never gets it: the
+    // engine refuses codec_litert beside codec_runtime ggml.
+    for (final runtime in ['ggml', 'litert-cpu']) {
+      final named = await bindSharedModelLease(
+        model: litert,
+        lease: held(),
+        document: {
+          'load': {'model': 'release', 'codec_runtime': runtime},
+        },
+        adopt: (_) {},
+      );
+      expect(
+        (named['load'] as Map).containsKey('codec_litert'),
+        isFalse,
+        reason: runtime,
+      );
+      expect((named['load'] as Map)['codec_runtime'], runtime);
+    }
+    for (final runtime in ['auto', 'litert-gpu-fp16', 'litert-gpu']) {
+      final named = await bindSharedModelLease(
+        model: litert,
+        lease: held(),
+        document: {
+          'load': {'model': 'release', 'codec_runtime': runtime},
+        },
+        adopt: (_) {},
+      );
+      expect(
+        (named['load'] as Map)['codec_litert'],
+        '/proc/self/fd/23',
+        reason: runtime,
+      );
+    }
   });
 
   test('mismatched pins, stale selection, and missing default voice release the lease', () async {

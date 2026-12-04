@@ -1326,15 +1326,23 @@ pub fn model_catalog_text(android_litert: bool) -> String {
                 "default": ggtts_models::is_default(r),
                 "requires_voice": r.requires_voice,
                 "licences": r.licences(),
-                "files": files.iter().map(|f| serde_json::json!({
-                    "role": f.role,
-                    "filename": f.file_name,
-                    "url": f.url,
-                    "size_bytes": f.size,
-                    "sha256": f.sha256,
-                    "licence": f.licence,
-                    "optional": ggtts_models::is_optional_install(f),
-                })).collect::<Vec<_>>(),
+                "files": files.iter().map(|f| {
+                    let mut file = serde_json::json!({
+                        "role": f.role,
+                        "filename": f.file_name,
+                        "url": f.url,
+                        "size_bytes": f.size,
+                        "sha256": f.sha256,
+                        "licence": f.licence,
+                        "optional": ggtts_models::is_optional_install(f),
+                    });
+                    // The decoder runtimes that use the export (with load.codec_runtime unset): a front end leases,
+                    // binds and offers it only under one of them, by the engine's rule.
+                    if ggtts_models::is_optional_install(f) {
+                        file["codec_runtimes"] = serde_json::json!(ggtts_models::CODEC_LITERT_RUNTIMES);
+                    }
+                    file
+                }).collect::<Vec<_>>(),
             })
         })
         .collect();

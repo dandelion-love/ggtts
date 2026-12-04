@@ -84,7 +84,7 @@ load onto CUDA by itself, since CUDA's output is not the CPU's. A desktop reads 
 on Windows each core's efficiency class (`GetSystemCpuSetInformation`), on Linux the `cpu_core` list of a hybrid
 Intel part (and on Arm each core's cpufreq maximum), on macOS `hw.perflevel0.physicalcpu`. A performance core is
 any core outside the slowest class, counted once whatever its threads. A part with one kind of core counts its
-physical cores (`num_cpus`). Either way the count is capped at 8. Every setting a profile has
+physical cores (`num_cpus`), and so does a hybrid part none of these names, such as an AMD Zen 5 part with Zen 5c cores on Linux. Either way the count is capped at 8. Every setting a profile has
 leaves the output byte-identical: the codes and samples do not depend on the thread count. On an i9-12900K (8
 performance and 8 efficiency cores) a line read at RTF 1.31 with 4 threads and 0.88 with 8, and 16 was no faster
 than 8 ([#602](https://github.com/dandelion-love/ggtts/issues/602)). `ggtts-render`'s timing report carries the

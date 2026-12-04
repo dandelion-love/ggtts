@@ -148,6 +148,13 @@ pub fn android_litert() -> bool {
     ANDROID_LITERT
 }
 
+/// Whether this load's process can load an OpenCL driver (#853): not where
+/// [`ggtts_qwen3_tts::opencl::android_without_opencl`] holds, which the engine reads too, so the step and the engine
+/// agree, and a test that forces it missing ([`plant::force_opencl_missing`]) reaches both.
+pub fn opencl_loadable() -> bool {
+    !ggtts_qwen3_tts::opencl::android_without_opencl()
+}
+
 /// Test-only (#818): force [`android_litert`] on, for the calling thread or, through [`plant::ENV`] set to `1`, for a
 /// process (a `ggtts-render` child), and record each load the step takes the LiteRT default for.
 #[cfg(feature = "plant")]
@@ -184,6 +191,12 @@ pub mod plant {
         FORCE.with(Cell::get) || std::env::var(ENV).as_deref() == Ok("1")
     }
 
+    /// Force [`super::opencl_loadable`] to `false` (or back) for loads on this thread (#853), as on a device whose
+    /// app cannot load an OpenCL driver; the engine's unnamed runtime then skips LiteRT too.
+    pub fn force_opencl_missing(on: bool) {
+        ggtts_qwen3_tts::opencl::force_android_without_opencl(on);
+    }
+
     pub(crate) fn took(engine: &str) {
         TAKEN.with(|t| t.borrow_mut().push(engine.to_string()));
     }
@@ -211,6 +224,18 @@ pub fn default_codec_litert(
     fetch: &dyn Fetch,
     say: &mut dyn FnMut(&str),
 ) -> Option<ModelFile> {
+    // No OpenCL driver (#853): LiteRT's GPU would run on OpenGL. An unnamed runtime decodes with ggml (the engine
+    // skips LiteRT too, for an export given as a file) and says why; a named GPU runtime is kept, with a warning.
+    // The runtime is matched first, so a load naming ggml or litert-cpu never probes for a driver.
+    let unnamed = codec_runtime.is_none_or(|r| r == "auto");
+    let gpu = codec_runtime.is_some_and(ggtts_qwen3_tts::opencl::is_gpu_runtime);
+    if (unnamed || gpu) && android_litert() && defaults.engine == "qwen3-tts" && !cuda && !opencl_loadable() {
+        if unnamed {
+            say(ggtts_qwen3_tts::opencl::SKIPPED_NOTICE);
+            return None;
+        }
+        say(ggtts_qwen3_tts::opencl::OPENGL_WARNING);
+    }
     // The cheap conditions first, so a desktop load never hashes its codec.
     if !ggtts_models::codec_litert_default(
         defaults.engine,

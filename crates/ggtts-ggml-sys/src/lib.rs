@@ -471,7 +471,11 @@ mod tests {
         assert_eq!(threads_beside(4, 4, 12), 4, "room for both");
         assert_eq!(threads_beside(8, 8, 12), 4, "the sum is capped: 8 + 4 = 12");
         assert_eq!(threads_beside(8, 4, 8), 4);
-        assert_eq!(threads_beside(4, 12, 12), 1, "the talker takes every CPU: the decoder keeps one");
+        assert_eq!(
+            threads_beside(4, 12, 12),
+            1,
+            "the talker takes every CPU: the decoder keeps one"
+        );
         assert_eq!(threads_beside(4, 16, 12), 1, "the talker's own cap applies first");
         assert_eq!(threads_beside(4, 4, 3), 1);
         assert_eq!(threads_beside(0, 4, 12), 0, "unset stays unset");
@@ -481,7 +485,10 @@ mod tests {
                     let n = threads_beside(d, t, allowed);
                     assert!(n >= 1 && n <= d);
                     if (t as usize) < allowed {
-                        assert!(cap_threads(t, allowed) as usize + n as usize <= allowed, "{d} beside {t} on {allowed}");
+                        assert!(
+                            cap_threads(t, allowed) as usize + n as usize <= allowed,
+                            "{d} beside {t} on {allowed}"
+                        );
                     }
                 }
             }

@@ -148,6 +148,17 @@ pub fn android_litert() -> bool {
     ANDROID_LITERT
 }
 
+/// Whether an unset or `auto` codec runtime takes the LiteRT export: [`ggtts_core::options::LITERT_BY_DEFAULT`], or,
+/// in a build with `plant` (tests only), on while [`android_litert`] is forced, so the conformance probes still see
+/// each front end take the step that the guard switches off.
+pub fn litert_by_default() -> bool {
+    #[cfg(feature = "plant")]
+    if plant::forced() {
+        return true;
+    }
+    ggtts_core::options::LITERT_BY_DEFAULT
+}
+
 /// Test-only (#818): force [`android_litert`] on, for the calling thread or, through [`plant::ENV`] set to `1`, for a
 /// process (a `ggtts-render` child), and record each load the step takes the LiteRT default for.
 #[cfg(feature = "plant")]
@@ -218,6 +229,7 @@ pub fn default_codec_litert(
         codec_runtime,
         cuda,
         android_litert(),
+        litert_by_default(),
     ) {
         return None;
     }

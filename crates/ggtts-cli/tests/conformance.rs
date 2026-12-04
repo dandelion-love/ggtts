@@ -1092,9 +1092,12 @@ fn every_front_end_takes_or_refuses_the_default_codec_litert_export() {
                 && f["codec_runtimes"] == serde_json::json!(ggtts_models::CODEC_LITERT_RUNTIMES)
         })
     };
-    assert!(
+    // Listed only while LiteRT is the default (`ggtts_core::options::LITERT_BY_DEFAULT`): guarded off, a new install
+    // does not fetch the 232 MB export it would not decode with.
+    assert_eq!(
         has_export(&catalog_files(true)),
-        "an Android LiteRT build's catalog does not list the codec's LiteRT export, so the app never installs it"
+        ggtts_core::options::LITERT_BY_DEFAULT,
+        "an Android LiteRT build's catalog lists the codec's LiteRT export exactly when LiteRT is the default"
     );
     assert!(
         !has_export(&catalog_files(false)),

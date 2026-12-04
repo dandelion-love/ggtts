@@ -294,8 +294,11 @@ fn codec_decoder(
     }
     if voice.codec_runtime == AUTO_RUNTIME {
         // Unnamed (#800): the fastest that loads. LiteRT needs its file and a CPU talker; otherwise ggml, as before.
-        let litert_usable =
-            voice.codec_litert.is_some() && !voice.device.is_cuda() && cfg!(all(feature = "litert", unix));
+        let litert_usable = auto_takes_litert(
+            voice.codec_litert.is_some() && !voice.device.is_cuda() && cfg!(all(feature = "litert", unix)),
+            cfg!(target_os = "android"),
+            ggtts_core::options::LITERT_BY_DEFAULT,
+        );
         return first_that_loads(auto_tries(litert_usable), |runtime| {
             let named = Voice {
                 codec_runtime: runtime.to_string(),
@@ -345,6 +348,13 @@ fn codec_decoder(
 
 /// The runtimes an unnamed `load.codec_runtime` tries, in order (#800): [`AUTO_ORDER`] when LiteRT can run, then
 /// `ggml`, which always can.
+/// Whether an unnamed runtime tries LiteRT: it can run (`usable`), and, on Android, LiteRT is the default
+/// ([`ggtts_core::options::LITERT_BY_DEFAULT`], off while a reload can double its GPU memory). So an install that has
+/// the export bound decodes on ggml there unless `load.codec_runtime` names a LiteRT runtime. Desktops are unchanged.
+fn auto_takes_litert(usable: bool, android: bool, by_default: bool) -> bool {
+    usable && (by_default || !android)
+}
+
 fn auto_tries(litert_usable: bool) -> Vec<&'static str> {
     let mut tries = if litert_usable { AUTO_ORDER.to_vec() } else { Vec::new() };
     tries.push("ggml");
@@ -950,13 +960,20 @@ impl FrameStream for CarriedFrames<'_> {
 
 #[cfg(test)]
 mod auto_runtime_tests {
-    use super::{auto_tries, first_that_loads, EngineError, AUTO_ORDER, AUTO_RUNTIME};
+    use super::{auto_takes_litert, auto_tries, first_that_loads, EngineError, AUTO_ORDER, AUTO_RUNTIME};
 
     /// #800 AC1: unnamed, with LiteRT usable, the fp16 GPU decoder is tried first, then the fp32 GPU, then LiteRT on
     /// the CPU, then ggml; a planted failure of each falls through to the next, and the result names the one that loaded.
     #[test]
     fn an_unnamed_runtime_is_the_fastest_that_loads() {
         assert_eq!(super::Voice::default().codec_runtime, AUTO_RUNTIME);
+        // Guarded off, an unset runtime on Android stays on ggml even with the export bound; a desktop still tries it.
+        assert!(!auto_takes_litert(true, true, false), "Android, guarded off");
+        assert!(auto_takes_litert(true, true, true) && auto_takes_litert(true, false, false));
+        assert!(!auto_takes_litert(false, false, true));
+        if !ggtts_core::options::LITERT_BY_DEFAULT {
+            assert_eq!(auto_tries(auto_takes_litert(true, true, false)), ["ggml"]);
+        }
         assert_eq!(auto_tries(true), ["litert-gpu-fp16", "litert-gpu", "ggml"]);
         assert_eq!(auto_tries(false), ["ggml"]);
         assert_eq!(AUTO_ORDER[0], "litert-gpu-fp16");

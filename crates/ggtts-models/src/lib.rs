@@ -156,12 +156,14 @@ pub const QWEN3_TTS_CODEC_LITERT: Pinned = Pinned {
 
 /// Whether a load may take [`QWEN3_TTS_CODEC_LITERT`] as its `load.codec_litert` (#818), on the conditions that need
 /// no file read: the engine is Qwen3-TTS, no LiteRT file is given, `load.codec_runtime` is unset or a GPU one, the
-/// talker is not on CUDA, and the build is for Android with LiteRT (`android_litert`). The codec must also be the
+/// talker is not on CUDA, and the build is for Android with LiteRT (`android_litert`); for an unset or `auto` runtime,
+/// also `by_default` ([`ggtts_core::options::LITERT_BY_DEFAULT`], off). The codec must also be the
 /// release's: resolved from the cache, or given as a path whose bytes are the pinned codec's ([`is_pinned`]), which
 /// `ggtts_load::default_codec_litert` checks only after this rule passes, so a desktop load never hashes its codec.
 /// The `load.codec_runtime` values under which a load takes the codec's LiteRT export by default
 /// ([`codec_litert_default`]); unset is one too. Published with the export in the C ABI's catalog
 /// (`files[].codec_runtimes`), so a front end that installs and binds the export follows this rule, not a copy of it.
+/// Unset and `auto` take it only while [`ggtts_core::options::LITERT_BY_DEFAULT`] is on.
 pub const CODEC_LITERT_RUNTIMES: &[&str] = &["auto", "litert-gpu-fp16", "litert-gpu"];
 
 pub fn codec_litert_default(
@@ -170,12 +172,15 @@ pub fn codec_litert_default(
     codec_runtime: Option<&str>,
     cuda: bool,
     android_litert: bool,
+    by_default: bool,
 ) -> bool {
+    let unnamed = codec_runtime.is_none_or(|r| r == "auto");
     android_litert
         && engine == "qwen3-tts"
         && !codec_litert_given
         && !cuda
         && codec_runtime.is_none_or(|r| CODEC_LITERT_RUNTIMES.contains(&r))
+        && (by_default || !unnamed)
 }
 
 /// The files installing `release` fetches (#818): its own, then [`QWEN3_TTS_CODEC_LITERT`] where a load of it would
@@ -185,8 +190,14 @@ pub fn codec_litert_default(
 /// The export is optional ([`is_optional_install`]): a release installed without it loads with the ggml decoder.
 pub fn install_files(release: &'static Release, android_litert: bool) -> Vec<&'static Pinned> {
     let mut files: Vec<&'static Pinned> = release.files.iter().collect();
-    if codec_litert_default(release.engine, false, None, false, android_litert)
-        && release.files.iter().any(|f| f.role == "codec")
+    if codec_litert_default(
+        release.engine,
+        false,
+        None,
+        false,
+        android_litert,
+        ggtts_core::options::LITERT_BY_DEFAULT,
+    ) && release.files.iter().any(|f| f.role == "codec")
     {
         files.push(&QWEN3_TTS_CODEC_LITERT);
     }
@@ -1379,23 +1390,30 @@ mod tests {
             ["talker", "codec"],
             "a desktop build fetches the release as published"
         );
-        assert_eq!(roles(&QWEN3_TTS, true), ["talker", "codec", "codec_litert"]);
+        let on = ggtts_core::options::LITERT_BY_DEFAULT;
+        let want: &[&str] = if on {
+            &["talker", "codec", "codec_litert"]
+        } else {
+            &["talker", "codec"]
+        };
         assert_eq!(
-            install_files(&QWEN3_TTS, true).last().unwrap().sha256,
-            QWEN3_TTS_CODEC_LITERT.sha256
+            roles(&QWEN3_TTS, true),
+            want,
+            "an install fetches the export only while LiteRT is the default"
         );
         let optional: Vec<_> = install_files(&QWEN3_TTS, true)
             .into_iter()
             .filter(|f| is_optional_install(f))
             .collect();
-        assert_eq!(optional.len(), 1, "only the export is optional");
+        assert_eq!(optional.len(), usize::from(on), "only the export is optional");
+        assert!(is_optional_install(&QWEN3_TTS_CODEC_LITERT));
         assert!(
             QWEN3_TTS.files.iter().all(|f| !is_optional_install(f)),
             "the release's own files are required"
         );
         for r in RELEASES {
             let with = install_files(r, true);
-            let takes = r.engine == "qwen3-tts" && r.files.iter().any(|f| f.role == "codec");
+            let takes = on && r.engine == "qwen3-tts" && r.files.iter().any(|f| f.role == "codec");
             assert_eq!(with.len(), r.files.len() + usize::from(takes), "{}", r.name);
             assert_eq!(install_files(r, false).len(), r.files.len(), "{}", r.name);
         }
@@ -1411,7 +1429,7 @@ mod tests {
     /// alone turns it off. (Whether the codec is the release's is `is_pinned`'s, tested in `tests/cache.rs`.)
     #[test]
     fn the_default_codec_brings_its_litert_export_only_where_it_can_decode_on_the_gpu() {
-        let yes = codec_litert_default;
+        let yes = |e, given, runtime, cuda, android| codec_litert_default(e, given, runtime, cuda, android, true);
         for runtime in [None, Some("auto"), Some("litert-gpu-fp16"), Some("litert-gpu")] {
             assert!(yes("qwen3-tts", false, runtime, false, true), "{runtime:?}");
         }
@@ -1425,6 +1443,13 @@ mod tests {
         for runtime in ["ggml", "litert-cpu"] {
             assert!(!yes("qwen3-tts", false, Some(runtime), false, true), "{runtime}");
         }
+        // Guarded off: an unset or `auto` runtime stays on ggml; a named GPU runtime still takes the export.
+        let guarded = |runtime| codec_litert_default("qwen3-tts", false, runtime, false, true, false);
+        assert!(
+            !guarded(None) && !guarded(Some("auto")),
+            "unset or auto takes the export while guarded off"
+        );
+        assert!(guarded(Some("litert-gpu-fp16")) && guarded(Some("litert-gpu")));
         let p = QWEN3_TTS_CODEC_LITERT;
         assert_eq!((p.role, p.size, p.sha256.len()), ("codec_litert", 232_413_728, 64));
         assert!(

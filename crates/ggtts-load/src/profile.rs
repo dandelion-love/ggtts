@@ -249,12 +249,14 @@ mod macos {
     }
 }
 
-/// The profile `auto` picks: an Android build takes `android-gpu` with LiteRT and `android-cpu` without it; a CUDA
+/// The profile `auto` picks: an Android build takes `android-gpu` with LiteRT while
+/// [`ggtts_core::options::LITERT_BY_DEFAULT`] is on, and `android-cpu` otherwise (so a configure does not fetch the
+/// 232 MB export while LiteRT is guarded off); a CUDA
 /// build asked for `load.device` `cuda` takes `desktop-cuda`; anything else `desktop-cpu`. `auto` never moves a load
 /// onto CUDA by itself: CUDA's output is not the CPU's, so it is picked only when the device is.
 pub fn pick(facts: &Facts, device: Option<&str>) -> &'static Profile {
     let name = if facts.os == "android" {
-        if facts.android_litert {
+        if facts.android_litert && ggtts_core::options::LITERT_BY_DEFAULT {
             "android-gpu"
         } else {
             "android-cpu"
@@ -829,6 +831,23 @@ mod tests {
         }
     }
 
+    /// What `auto` picks on an Android LiteRT build: `android-gpu` only while LiteRT is the default.
+    const ANDROID_LITERT_AUTO: &str = if ggtts_core::options::LITERT_BY_DEFAULT {
+        "android-gpu"
+    } else {
+        "android-cpu"
+    };
+
+    /// While LiteRT is guarded off, `auto` on an Android LiteRT build picks `android-cpu`, so a configure in Kotlin,
+    /// Python or render does not fetch the export; a named `android-gpu` is still used as named.
+    #[test]
+    fn auto_picks_android_cpu_while_litert_is_guarded_off() {
+        if !ggtts_core::options::LITERT_BY_DEFAULT {
+            assert_eq!(pick(&android(true), None).name, "android-cpu");
+        }
+        assert_eq!(profiles::profile("android-gpu").map(|p| p.name), Some("android-gpu"));
+    }
+
     fn android(litert: bool) -> Facts {
         Facts {
             os: "android",
@@ -861,7 +880,7 @@ mod tests {
     #[test]
     fn auto_picks_each_profile_from_its_platform() {
         let cases: [(Facts, Option<&str>, &str); 6] = [
-            (android(true), None, "android-gpu"),
+            (android(true), None, ANDROID_LITERT_AUTO),
             (android(false), None, "android-cpu"),
             (cuda(), Some("cuda"), "desktop-cuda"),
             (cuda(), None, "desktop-cpu"),
@@ -1282,7 +1301,7 @@ mod tests {
     fn configure_saves_the_profile_a_later_load_uses() {
         let dir = scratch("save");
         for (facts, device, want) in [
-            (android(true), None, "android-gpu"),
+            (android(true), None, ANDROID_LITERT_AUTO),
             (android(false), None, "android-cpu"),
             (cuda(), Some("cuda"), "desktop-cuda"),
             (desktop(Some(6), 14, 20), None, "desktop-cpu"),

@@ -528,6 +528,7 @@ dependencies = [
 name = "ggtts-models"
 version = "0.0.1"
 dependencies = [
+ "ggtts-core",
  "libc",
  "serde_json",
  "sha2",

@@ -168,6 +168,14 @@ pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr
 /// and settings `ggtts_models::profiles` holds and `ggtts_load::profile` applies.
 pub const PROFILES: &[&str] = &["auto", "android-gpu", "android-cpu", "desktop-cuda", "desktop-cpu"];
 
+/// Whether an Android build with LiteRT decodes the codec on LiteRT's GPU when `load.codec_runtime` is unset or
+/// `auto`. Off: on a Galaxy Tab S9 the app was killed by the low-memory killer on a story read, its GPU memory going
+/// from 1.19 GB to 5.39 GB when the first read reloaded the engine (the old LiteRT decoder's GPU memory is not yet
+/// free when the new one compiles). While off, an unset or `auto` runtime decodes on ggml, `auto` picks the
+/// `android-cpu` profile, and installs do not fetch the export. A named `litert-gpu-fp16` or `litert-gpu` still
+/// works. Turn it back on when the reload no longer doubles the GPU memory.
+pub const LITERT_BY_DEFAULT: bool = false;
+
 /// The runtimes `load.codec_runtime` names; an engine runs those [`Capabilities::codec_runtimes`] lists.
 pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"];
 
@@ -307,7 +315,7 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--profile"],
         help: "The device profile (#830): the files and speed-only settings that are fastest on a kind of device. \
-               auto (unset) picks android-gpu on an Android build with LiteRT, android-cpu on other Android builds, \
+               auto (unset) picks android-gpu on an Android build with LiteRT while LiteRT is the default (off for now), android-cpu on other Android builds, \
                desktop-cuda when load.device is cuda in a CUDA build, and desktop-cpu otherwise; a named profile is \
                used as named. An option given explicitly always wins over the profile's value for it. The timing \
                report records the profile and the platform facts it was picked from.",
@@ -512,7 +520,7 @@ pub const TABLE: &[Descriptor] = &[
         help: "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one \
                .tflite file with a signature t<N> per decode size of N frames; each chunk is right-padded to the \
                smallest size that holds it (the decoder is causal, so the padding never reaches the kept samples) and \
-               a longer chunk is refused. Unset, Android builds with LiteRT take the default model's export when \
+               a longer chunk is refused. Unset, Android builds with LiteRT take the default model's export (while LiteRT is the default, off for now) when \
                the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, \
                or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec \
                GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under \

@@ -62,7 +62,7 @@
           ]
         },
         "codec_litert": {
-          "description": "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one .tflite file with a signature t<N> per decode size of N frames; each chunk is right-padded to the smallest size that holds it (the decoder is causal, so the padding never reaches the kept samples) and a longer chunk is refused. Unset, Android builds with LiteRT take the default model's export when the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
+          "description": "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one .tflite file with a signature t<N> per decode size of N frames; each chunk is right-padded to the smallest size that holds it (the decoder is causal, so the padding never reaches the kept samples) and a longer chunk is refused. Unset, Android builds with LiteRT take the default model's export (while LiteRT is the default, off for now) when the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
           "minLength": 1,
           "type": "string",
           "x-ggtts-flags": [
@@ -225,7 +225,7 @@
           ]
         },
         "profile": {
-          "description": "The device profile (#830): the files and speed-only settings that are fastest on a kind of device. auto (unset) picks android-gpu on an Android build with LiteRT, android-cpu on other Android builds, desktop-cuda when load.device is cuda in a CUDA build, and desktop-cpu otherwise; a named profile is used as named. An option given explicitly always wins over the profile's value for it. The timing report records the profile and the platform facts it was picked from.",
+          "description": "The device profile (#830): the files and speed-only settings that are fastest on a kind of device. auto (unset) picks android-gpu on an Android build with LiteRT while LiteRT is the default (off for now), android-cpu on other Android builds, desktop-cuda when load.device is cuda in a CUDA build, and desktop-cpu otherwise; a named profile is used as named. An option given explicitly always wins over the profile's value for it. The timing report records the profile and the platform facts it was picked from.",
           "enum": [
             "auto",
             "android-gpu",

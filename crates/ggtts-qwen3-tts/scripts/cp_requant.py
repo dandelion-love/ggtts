@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 """Requantize a Qwen3-TTS talker GGUF's matrices to another ggml type (#585, #602).
 
-    python3 crates/ggtts-qwen3-tts/scripts/cp_requant.py IN.gguf OUT.gguf --type q4_0|q4_K|q8_0 [--libggml PATH]
-        [--scope code-predictor|blocks]
+    python3 crates/ggtts-qwen3-tts/scripts/cp_requant.py IN.gguf OUT.gguf [--type q4_0|q4_K|q8_0] [--libggml PATH]
+        [--scope blocks|code-predictor]
+
+With no options it makes the default talker: `--type q4_0 --scope blocks`. `--type q8_0` keeps the released 8-bit
+weights (a copy, since they are q8_0 already).
 
 What is requantized is chosen by --scope:
 
-* `code-predictor` (the default, and the only behaviour before #602): every `code_pred.*` matrix that only a
-  product reads (the five layers' attention and FFN weights, the 15 heads and, on the 1.7B, the projection into the
-  predictor). For timing a weight type in the code predictor.
-* `blocks`: the transformer blocks' linear weights only, every 2-D `talker.blk.*.weight` and
+* `blocks` (the default): the transformer blocks' linear weights only, every 2-D `talker.blk.*.weight` and
   `code_pred.blk.*.weight` (attention q, k, v and output, FFN gate, up and down). Heads (`talker.codec_head`,
   `code_pred.lm_head.*`), embedding tables, the projections outside the blocks and every norm stay as they are in
-  IN. `--type q4_0 --scope blocks` from the released q8_0 talker is the opt-in 4-bit talker measured in #602: about
-  1.45x faster generation on a desktop CPU and 1233 MiB against 1943, and judged not worse than q8_0 in a blind
-  listen of short lines.
+  IN. From the released 1.7B q8_0 talker this gives the 4-bit talker measured in #602: about 1.45x faster
+  generation on a desktop CPU, 1233 MiB against 1943, and judged not worse than q8_0 in a blind listen of short
+  lines.
+* `code-predictor` (what the script did before #602, then its only behaviour): every `code_pred.*` matrix that
+  only a product reads (the five layers' attention and FFN weights, the 15 heads and, on the 1.7B, the projection
+  into the predictor). For timing a weight type in the code predictor alone.
 
 Everything not selected is copied byte for byte, as is the metadata. With --libggml, quantization uses ggml's own
 `ggml_quantize_chunk` from the libggml-base given. Without it, gguf-py's reference quantizer is used, which covers
-q4_0 and q8_0 and refuses the K types. Nothing here changes a default: the engine renders whichever file
-`--model` names, and the pinned default stays q8_0. Quantizing from a q8_0 file quantizes twice; quantizing from
+q4_0 and q8_0 and refuses the K types. The engine renders whichever file `--model` names; which file a render
+fetches when given none is `ggtts-models`' pinned table, which changes only when a file is published. Quantizing from a q8_0 file quantizes twice; quantizing from
 the float checkpoint is the cleaner source when one is at hand.
 """
 import argparse
@@ -45,18 +48,19 @@ def block_linear(name, shape):
         and 'norm' not in name
 
 
-SCOPES = {'code-predictor': code_predictor_matrix, 'blocks': block_linear}
+SCOPES = {'blocks': block_linear, 'code-predictor': code_predictor_matrix}
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('src')
     p.add_argument('dst')
-    p.add_argument('--type', required=True, choices=['q4_0', 'q4_K', 'q5_K', 'q6_K', 'q8_0'])
+    p.add_argument('--type', default='q4_0', choices=['q4_0', 'q4_K', 'q5_K', 'q6_K', 'q8_0'],
+                   help='the ggml type for the selected matrices (default: q4_0)')
     p.add_argument('--libggml', help='a host libggml-base.so (any ggtts build has one); without it, gguf-py quantizes '
                    '(q4_0 and q8_0 only)')
-    p.add_argument('--scope', choices=list(SCOPES), default='code-predictor',
-                   help='which matrices to requantize (default: code-predictor)')
+    p.add_argument('--scope', choices=list(SCOPES), default='blocks',
+                   help='which matrices to requantize (default: blocks)')
     a = p.parse_args(argv)
     qtype = gguf.GGMLQuantizationType[a.type.upper()]
     lib = None

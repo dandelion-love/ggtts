@@ -102,13 +102,18 @@ class Scopes(unittest.TestCase):
         self.assertEqual(reader.fields['qwen3-tts.block_count'].contents(), 1)
         self.assertEqual(reader.fields['general.name'].contents(), 'toy talker')
 
-    def test_default_scope_is_unchanged_code_predictor(self):
-        changed, _, after = self.run_requant('--type', 'q4_0')
+    def test_no_options_make_the_default_q4_0_blocks(self):
+        changed, _, after = self.run_requant()
+        self.assertEqual(changed, len(BLOCK_LINEARS))
+        self.assert_only(after, BLOCK_LINEARS, Q4)
+
+    def test_code_predictor_scope_is_the_old_behaviour(self):
+        changed, _, after = self.run_requant('--type', 'q4_0', '--scope', 'code-predictor')
         self.assertEqual(changed, len(CODE_PREDICTOR))
         self.assert_only(after, CODE_PREDICTOR, Q4)
 
-    def test_same_type_is_a_no_op(self):
-        changed, _, after = self.run_requant('--type', 'q8_0', '--scope', 'blocks')
+    def test_q8_0_stays_selectable_and_is_a_no_op(self):
+        changed, _, after = self.run_requant('--type', 'q8_0')
         self.assertEqual(changed, 0)
         self.assert_only(after, set(), Q8)
 

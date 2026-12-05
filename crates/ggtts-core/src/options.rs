@@ -618,6 +618,21 @@ pub const TABLE: &[Descriptor] = &[
         )
     },
     Descriptor {
+        flags: &["--first-chunk-ceiling"],
+        help: "A story's first chunk closes at the last clause mark within this many code points, so the first audio \
+               comes early; 0 leaves it to the chunk ceiling. Unset is the model's profile.",
+        ..row(
+            "first_chunk_ceiling",
+            SR,
+            R,
+            Kind::Int {
+                min: 0,
+                max: u32::MAX as i64,
+            },
+            "null",
+        )
+    },
+    Descriptor {
         flags: &["--split-at-sentence-end", "--no-split-at-sentence-end"],
         help: "Every sentence end (one of the model profile's sentence-end marks) closes its chunk; \
                --no-split-at-sentence-end merges sentences up to the ceiling. Unset is the model's profile.",
@@ -643,7 +658,8 @@ pub const TABLE: &[Descriptor] = &[
         flags: &["--stream-unit"],
         variants: Some(STREAM_UNITS),
         help: "What the output is handed at a time. chunk: each kept chunk, judged and trimmed. frame (qwen3-tts \
-               only): the first chunk as its frames are decoded, by the carried-state frame decoder, so on a raw stream, or \
+               only): the first chunk as its frames are decoded, by the carried-state frame decoder (by the exact prefix \
+               decoder where the codec decoder carries no state, as LiteRT's), so on a raw stream, or \
                a levelled one whose hold is short, first audio comes after about a second of frames instead of after the \
                whole first chunk (a levelled stream first writes when its hold is full, so its default 5 s hold gains \
                nothing on a short first chunk); that chunk is drawn once (heard before it is judged, so never redrawn) and \
@@ -1088,6 +1104,9 @@ pub struct Render {
     /// Whether every sentence end closes its chunk; unset is the model's profile ([`Options::chunk_profile`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub split_at_sentence_end: Option<bool>,
+    /// The story's first chunk ceiling (#863); unset is the model's profile ([`Options::chunk_profile`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_chunk_ceiling: Option<u32>,
     #[serde(skip_serializing_if = "is_false")]
     pub measure_timings: bool,
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
@@ -1118,6 +1137,7 @@ impl Default for Render {
             edge_s: None,
             chunk_ceiling: None,
             split_at_sentence_end: None,
+            first_chunk_ceiling: None,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
             stream_unit: DEFAULT_STREAM_UNIT.into(),
@@ -1624,7 +1644,8 @@ impl Options {
     }
 
     /// The chunking a story is planned with: `base` (the loaded model's profile) with `render.chunk_ceiling` as its
-    /// story ceiling and `render.split_at_sentence_end` as its sentence-end rule, where given. Every front end that
+    /// story ceiling, `render.split_at_sentence_end` as its sentence-end rule and `render.first_chunk_ceiling` as its
+    /// first chunk's ceiling, where given. Every front end that
     /// plans a story plans with this, so the two options mean the same on each.
     pub fn chunk_profile(&self, base: &Profile) -> Profile {
         let mut p = *base;
@@ -1633,6 +1654,9 @@ impl Options {
         }
         if let Some(s) = self.render.split_at_sentence_end {
             p.split_at_sentence_end = s;
+        }
+        if let Some(f) = self.render.first_chunk_ceiling {
+            p.first_chunk_ceiling = f as usize;
         }
         p
     }

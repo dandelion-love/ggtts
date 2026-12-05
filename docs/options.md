@@ -277,10 +277,19 @@ An engine states the values it runs (`Capabilities::schedulers`, `schedulers` in
 value is refused by the parser and one the engine does not run by its capabilities, both under `render.scheduler` and
 before anything is drawn, on every front end. The record names the one that ran: `"scheduler": {"name", "identity"}`.
 
+`render.first_chunk_ceiling` ([#863](https://github.com/dandelion-love/ggtts/issues/863)): type integer, default
+unset (the model's profile, 0 for both engines, which is off), phase render, flag `--first-chunk-ceiling`. A story's
+first chunk closes at the last clause mark within this many code points, and the rest of the first paragraph is
+chunked at the chunk ceiling. A first clause longer than it, a one-chunk paragraph, or a value not under the chunk
+ceiling leaves the plan as without it. Measured on a Galaxy Z Fold5 it is not the default: a story whose first
+chunk is already short (a title line) gains nothing, and at an RTF above 1 a short first piece only moves the wait
+to after it. `ggtts-book` and `ggtts-render --text` refuse it.
+
 The second is `render.stream_unit` ([#626](https://github.com/dandelion-love/ggtts/issues/626)): type enum,
 default `chunk` (exact), phase render, flag `--stream-unit`, document key `render.stream_unit`. `chunk` hands the
 output each kept chunk, judged and trimmed, as every render always has. `frame` (qwen3-tts only, class unmeasured)
-hands it the plan's first chunk as its frames are decoded by the carried-state frame decoder, in blocks of about a
+hands it the plan's first chunk as its frames are decoded by the carried-state frame decoder (or, where the codec
+decoder carries no state, as the LiteRT decoder does not, by the exact prefix decoder), in blocks of about a
 second, so on a raw stream first audio no longer waits for the whole first chunk (a levelled stream writes first
 when its hold is full, by default 5 s of audio, so there `frame` gains only when the hold is short); that chunk is drawn once and not trimmed, and later
 chunks stream by chunk (contract C6's frame clause in [render-pipeline.md](render-pipeline.md)). The opt-in

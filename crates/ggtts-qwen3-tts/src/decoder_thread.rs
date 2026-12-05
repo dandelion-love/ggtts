@@ -110,6 +110,29 @@ impl DecoderThread {
             _ => Err(protocol()),
         }
     }
+
+    /// A frame stream with carried state ([`Context::Carried`]), or with the exact prefix ([`Context::Prefix`])
+    /// where the decoder refuses carried state, as the LiteRT decoder does (#863): a refused open leaves the thread
+    /// idle, so the second open is clean. The context that opened comes back with the stream.
+    pub fn stream_carried_or_prefix(
+        &mut self,
+        every: usize,
+        hold: usize,
+    ) -> Result<(Box<dyn FrameDecoder + '_>, Context), EngineError> {
+        let context = match self.open(every, hold, Some(Context::Carried)) {
+            Ok(()) => Context::Carried,
+            Err(_) => {
+                self.open(every, hold, Some(Context::Prefix))?;
+                Context::Prefix
+            }
+        };
+        let stream: Box<dyn FrameDecoder + '_> = Box::new(ThreadStream {
+            owner: self,
+            frames: 0,
+            open: true,
+        });
+        Ok((stream, context))
+    }
 }
 
 /// The decoder thread's loop: one request at a time, a frame stream served until its finish or close.
@@ -404,6 +427,22 @@ mod tests {
             "planted: no carried state"
         );
         assert_eq!(t.decode(&[5]).unwrap().samples, vec![5.0]);
+    }
+
+    /// A decoder that refuses carried state streams by the exact prefix instead, and says so; the thread answers after.
+    #[test]
+    fn a_decoder_without_carried_state_streams_by_prefix() {
+        let (mut t, seen) = spawn_recorder();
+        {
+            let (mut st, context) = t.stream_carried_or_prefix(4, 2).unwrap();
+            assert_eq!(context, Context::Prefix);
+            assert_eq!(st.push(&[7]).unwrap(), Some(vec![7.0]));
+            assert_eq!(st.finish().unwrap(), vec![-1.0]);
+        }
+        assert_eq!(t.decode(&[9]).unwrap().samples, vec![9.0]);
+        drop(t);
+        let kinds: Vec<_> = seen.lock().unwrap().iter().map(|(k, _)| *k).collect();
+        assert_eq!(kinds, ["create", "open", "push", "finish", "decode", "drop"]);
     }
 
     /// A load that fails on the decoder thread returns its error from `spawn`, and the thread ends.

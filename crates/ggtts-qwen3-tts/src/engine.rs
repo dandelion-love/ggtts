@@ -384,9 +384,18 @@ fn litert_decoder(
     let accel = crate::litert::Accel::of_runtime(runtime)
         .ok_or_else(|| EngineError(format!("load.codec_runtime {runtime}: not a LiteRT runtime")))?;
     let config = crate::codec::Config::of_file(codec)?;
-    Ok(Box::new(crate::litert::LiteRtDecoder::load(
-        tflite, config, accel, threads, cache,
-    )?))
+    let litert = crate::litert::LiteRtDecoder::load(tflite, config, accel, threads, cache)?;
+    // A chunk longer than the file's largest decode size decodes whole on ggml rather than failing the read.
+    let max_frames = litert.windows().last().copied().unwrap_or(0);
+    let codec = codec.to_path_buf();
+    Ok(Box::new(crate::long_chunks::LongChunks::new(
+        Box::new(litert),
+        max_frames,
+        Box::new(move || {
+            crate::codec::Decoder::load_on(&codec, threads, crate::cpu::Device::Cpu)
+                .map(|d| Box::new(d) as Box<dyn CodecDecoder>)
+        }),
+    )))
 }
 
 #[cfg(not(all(feature = "litert", unix)))]
@@ -952,6 +961,50 @@ impl FrameStream for CarriedFrames<'_> {
 
     fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
         self.inner.finish()
+    }
+}
+
+/// The #869 failure on real files, opt-in: `GGTTS_TEST_LITERT_TFLITE` (a decoder file whose largest decode size is
+/// under 241 frames, such as the default 64-192 export), `GGTTS_TEST_CODEC` (the codec GGUF) and LiteRT's library on
+/// the loader path; `GGTTS_TEST_LITERT_RUNTIME` picks the runtime (default `litert-cpu`). A 241-frame chunk through the LiteRT runtime decodes, and its samples are ggml's one-shot decode
+/// of the same codes exactly (it is decoded whole on ggml); a chunk that fits still decodes on LiteRT.
+#[cfg(all(test, feature = "litert", unix))]
+mod long_chunk_files {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs LiteRT's library, a decoder file and the codec GGUF; see the module doc"]
+    fn a_241_frame_chunk_on_litert_decodes_as_ggml_does() {
+        let (Ok(tflite), Ok(codec)) = (
+            std::env::var("GGTTS_TEST_LITERT_TFLITE"),
+            std::env::var("GGTTS_TEST_CODEC"),
+        ) else {
+            panic!("set GGTTS_TEST_LITERT_TFLITE and GGTTS_TEST_CODEC");
+        };
+        let (tflite, codec) = (Path::new(&tflite), Path::new(&codec));
+        // The runtime the read uses: `litert-cpu` unless `GGTTS_TEST_LITERT_RUNTIME` names another (`litert-gpu-fp16`).
+        let runtime = std::env::var("GGTTS_TEST_LITERT_RUNTIME").unwrap_or_else(|_| "litert-cpu".into());
+        let mut litert = litert_decoder(&runtime, codec, tflite, 4, None).unwrap();
+        let nq = litert.config().n_codebooks as usize;
+        let mut state = 12345u32;
+        let codes: Vec<i32> = (0..241 * nq)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                ((state >> 16) % 2048) as i32
+            })
+            .collect();
+        let long = litert.decode(&codes).expect("a 241-frame chunk decodes");
+        let mut ggml = Decoder::load_on(codec, 4, crate::cpu::Device::Cpu).unwrap();
+        let reference = ggml.decode(&codes).unwrap();
+        assert_eq!(long.samples.len(), reference.samples.len());
+        assert!(
+            long.samples == reference.samples,
+            "the long chunk is ggml's decode exactly"
+        );
+        let short = litert
+            .decode(&codes[..150 * nq])
+            .expect("a chunk that fits decodes on LiteRT");
+        assert_eq!(short.samples.len(), 150 * long.samples.len() / 241);
     }
 }
 

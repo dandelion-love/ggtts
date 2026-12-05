@@ -26,6 +26,8 @@ pub mod instruct;
 #[cfg(all(feature = "litert", unix))]
 pub mod litert;
 #[cfg(feature = "ggml")]
+pub mod long_chunks;
+#[cfg(feature = "ggml")]
 pub mod native_logging;
 pub mod opencl;
 #[cfg(feature = "ggml")]

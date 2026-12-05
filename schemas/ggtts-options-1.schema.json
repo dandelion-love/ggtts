@@ -725,6 +725,16 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "first_chunk_ceiling": {
+          "description": "A story's first chunk closes at the last clause mark within this many code points, so the first audio comes early; 0 leaves it to the chunk ceiling. Unset is the model's profile.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer",
+          "x-ggtts-flags": [
+            "--first-chunk-ceiling"
+          ],
+          "x-ggtts-phase": "render"
+        },
         "instruction": {
           "description": "A style instruction for every chunk; empty is none. The bindings take it at load, as every render's.",
           "type": "string",

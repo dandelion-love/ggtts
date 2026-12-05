@@ -53,6 +53,7 @@ pub const PROFILE: Profile = Profile {
     // The 1.7B merges whole sentences up to the ceiling, as it always has.
     split_at_sentence_end: false,
     sentence_end_marks: &['。', '！', '？'],
+    first_chunk_ceiling: 0,
     // Zero: every chunk is its first draw, defects and all.
     redraw: 0,
     edge_s: 0.12,

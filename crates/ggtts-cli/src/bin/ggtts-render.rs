@@ -894,6 +894,12 @@ fn render_with_models(
                 .into(),
         );
     }
+    if a.render.first_chunk_ceiling.is_some() && a.render.text.is_some() {
+        return Err(
+            "--first-chunk-ceiling (render.first_chunk_ceiling): --text renders its text as one chunk, unplanned"
+                .into(),
+        );
+    }
     // Redraws are a story's: the one-chunk --text plan keeps its one draw, so a --redraw there would do nothing.
     if a.render.redraw.is_some() && a.render.text.is_some() {
         return Err(

@@ -40,6 +40,7 @@ pub const PROFILE: Profile = Profile {
     unmarked_joiner: ',',
     split_at_sentence_end: false,
     sentence_end_marks: &['。', '！', '？', '.', '!', '?'],
+    first_chunk_ceiling: 0,
     redraw: 0,
     edge_s: 0.12,
     top_db: 40.0,

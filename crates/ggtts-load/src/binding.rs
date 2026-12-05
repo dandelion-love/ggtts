@@ -582,7 +582,7 @@ pub fn refuse_given_twice(o: &Options, given: &[(&str, &str)]) -> Result<(), Fai
 }
 
 /// The options of a story's render an exact seed cannot be given with, and why.
-const EXACT_SEED_EXCLUDES: [(&str, &str); 5] = [
+const EXACT_SEED_EXCLUDES: [(&str, &str); 6] = [
     (
         "render.seed_salt",
         "render.seed renders one chunk at that seed, and render.seed_salt salts a story's seeds (the render call's \
@@ -602,6 +602,10 @@ const EXACT_SEED_EXCLUDES: [(&str, &str); 5] = [
     ),
     (
         "render.split_at_sentence_end",
+        "render.seed renders the text as one chunk, unplanned: chunking is a story's",
+    ),
+    (
+        "render.first_chunk_ceiling",
         "render.seed renders the text as one chunk, unplanned: chunking is a story's",
     ),
 ];
@@ -708,6 +712,7 @@ pub fn layer_render(defaults: &Options, doc: Options) -> Result<Options, Fail> {
                 "render.edge_s" => r.edge_s = None,
                 "render.chunk_ceiling" => r.chunk_ceiling = None,
                 "render.split_at_sentence_end" => r.split_at_sentence_end = None,
+                "render.first_chunk_ceiling" => r.first_chunk_ceiling = None,
                 other => unreachable!("{other} is in EXACT_SEED_EXCLUDES with no reset here"),
             }
             defaults.marks.sources.remove(key);
@@ -1511,7 +1516,7 @@ mod tests {
         let defaults = render_defaults(
             &Options::from_json(
                 r#"{"render": {"seed_salt": "x", "redraw": 2, "edge_s": 0.3, "chunk_ceiling": 9,
-                    "split_at_sentence_end": true}}"#,
+                    "split_at_sentence_end": true, "first_chunk_ceiling": 12}}"#,
             )
             .unwrap(),
         );

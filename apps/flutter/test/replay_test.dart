@@ -1,0 +1,169 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/replay.dart';
+import 'package:ggtts_app/saved_reads.dart';
+
+final pin = 'a' * 64;
+final otherPin = 'b' * 64;
+
+Map<String, Object?> options({
+  String model = '/proc/self/fd/41',
+  String speaker = 'hk_voice_343',
+  Object? seed,
+  bool offline = true,
+  int prebuffer = 600,
+}) => {
+  'load_document': {
+    'load': {
+      'model': model,
+      'codec': '/proc/self/fd/42',
+      'speaker': speaker,
+      'offline': offline,
+      'engine': 'qwen3-tts',
+    },
+  },
+  'render_document': {
+    'render': {'speed': 1.0, 'seed': ?seed},
+  },
+  'playback_prebuffer_ms': prebuffer,
+};
+
+Future<String?> key(String text, Map<String, Object?> o, [Map<String, String>? p]) =>
+    replayKey(text: text, options: o, pins: p ?? {'model': pin, 'codec': otherPin});
+
+/// A stage as the render worker leaves it: pending.json, audio.flac and,
+/// only for a whole read, the ready marker.
+Future<String> stage(
+  Directory root,
+  String token,
+  Map<String, Object?> options, {
+  bool ready = true,
+  DateTime? at,
+}) async {
+  final dir = Directory('${root.path}/.$token.tmp')..createSync(recursive: true);
+  File('${dir.path}/pending.json').writeAsStringSync(
+    jsonEncode({'version': 1, 'id': token, 'text': 't', 'options': options}),
+  );
+  File('${dir.path}/audio.flac').writeAsBytesSync([0x66, 0x4c, 0x61, 0x43]);
+  if (ready) {
+    final marker = File('${dir.path}/ready')..writeAsStringSync('ready');
+    if (at != null) marker.setLastModifiedSync(at);
+  }
+  return token;
+}
+
+String token(int n) => n.toRadixString(16).padLeft(32, '0');
+
+void main() {
+  group('replayKey', () {
+    test('the same text and options give the same key', () async {
+      expect(await key('一', options()), await key('一', options()));
+    });
+
+    test('a descriptor path is named by its pinned SHA-256', () async {
+      final k = (await key('一', options()))!;
+      expect(k, contains('sha256:$pin'));
+      expect(k, isNot(contains('/proc/self/fd')));
+      // The same files leased again under other descriptors replay.
+      expect(
+        await key('一', options(model: '/proc/self/fd/77')),
+        await key('一', options()),
+      );
+    });
+
+    test('another model file renders anew', () async {
+      expect(
+        await key('一', options(), {'model': otherPin, 'codec': otherPin}),
+        isNot(await key('一', options())),
+      );
+    });
+
+    test('a descriptor without a pin gives no key', () async {
+      expect(await key('一', options(), {'codec': otherPin}), isNull);
+      expect(await key('一', options(), const {}), isNull);
+    });
+
+    test('text, voice and render settings are in the key', () async {
+      final base = await key('一', options());
+      expect(await key('二', options()), isNot(base));
+      expect(await key('一', options(speaker: 'hk_voice_777')), isNot(base));
+      expect(await key('一', options(seed: 7)), isNot(base));
+    });
+
+    test('offline and playback-only options are not', () async {
+      final base = await key('一', options());
+      expect(await key('一', options(offline: false)), base);
+      expect(await key('一', options(prebuffer: 2000)), base);
+    });
+
+    test('a local file is named by path, size and modification time', () async {
+      final dir = Directory.systemTemp.createTempSync('replay_key');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/model.gguf')..writeAsStringSync('one');
+      file.setLastModifiedSync(DateTime.utc(2026, 1, 1));
+      final o = options(model: file.path);
+      final first = await key('一', o);
+      expect(first, isNotNull);
+      file.writeAsStringSync('another');
+      file.setLastModifiedSync(DateTime.utc(2026, 1, 2));
+      expect(await key('一', o), isNot(first));
+      file.deleteSync();
+      expect(await key('一', o), isNull);
+    });
+  });
+
+  group('findReplay', () {
+    late Directory root;
+    late SavedReads library;
+    setUp(() {
+      root = Directory.systemTemp.createTempSync('replay_find');
+      library = SavedReads(root);
+    });
+    tearDown(() => root.deleteSync(recursive: true));
+
+    test('finds the newest whole read with the key', () async {
+      await stage(root, token(1), {replayKeyOption: 'k'}, at: DateTime.utc(2026, 1, 1));
+      await stage(root, token(2), {replayKeyOption: 'k'}, at: DateTime.utc(2026, 1, 3));
+      await stage(root, token(3), {replayKeyOption: 'other'}, at: DateTime.utc(2026, 1, 4));
+      final found = await findReplay(library, 'k');
+      expect(found?.token, token(2));
+      expect(found!.audioPath, endsWith('audio.flac'));
+    });
+
+    test('never a stage that did not finish', () async {
+      await stage(root, token(1), {replayKeyOption: 'k'}, ready: false);
+      expect(await findReplay(library, 'k'), isNull);
+    });
+
+    test('never a stage written before keys existed', () async {
+      await stage(root, token(1), {});
+      expect(await findReplay(library, 'k'), isNull);
+    });
+  });
+
+  group('pruneCompleted', () {
+    late Directory root;
+    late SavedReads library;
+    setUp(() {
+      root = Directory.systemTemp.createTempSync('replay_prune');
+      library = SavedReads(root);
+    });
+    tearDown(() => root.deleteSync(recursive: true));
+
+    test('keeps the newest, the protected one and every saved read', () async {
+      for (var i = 1; i <= 5; i++) {
+        await stage(root, token(i), {}, at: DateTime.utc(2026, 1, i));
+      }
+      await stage(root, token(9), {}, ready: false);
+      Directory('${root.path}/${token(8)}').createSync();
+      final removed = await pruneCompleted(library, keep: 2, protect: token(1));
+      expect(removed.toSet(), {token(2), token(3)});
+      final left = (await library.completedPending()).map((r) => r.token).toSet();
+      expect(left, {token(1), token(4), token(5)});
+      expect(Directory('${root.path}/.${token(9)}.tmp').existsSync(), isTrue);
+      expect(Directory('${root.path}/${token(8)}').existsSync(), isTrue);
+    });
+  });
+}

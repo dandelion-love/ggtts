@@ -24,6 +24,7 @@ import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'queue_controller.dart';
+import 'replay.dart';
 import 'queue_monitor.dart';
 import 'queue_status.dart';
 import 'queue_shutdown.dart';
@@ -1337,6 +1338,17 @@ class _ReadPageState extends State<ReadPage> {
   PrepareCancellation? _prepareCancellation;
   ModelTransferCancellation? _modelTransferCancellation;
   Map<String, Object?>? _sharedModelLoad;
+
+  /// The SHA-256 of each shared model file the prepared load reads through a
+  /// descriptor, by load role: the replay key names files by these.
+  Map<String, String>? _sharedModelPins, _boundSharedPins;
+
+  /// Playing a finished read's saved audio instead of rendering it (#862).
+  AudioPlayer? _replayPlayer;
+  Completer<bool>? _replayDone;
+
+  /// The last Speak replayed saved audio; offers Render again.
+  bool _replayed = false;
   bool? _preparedOffline;
   String _status = 'Prepare the model to get started.';
   String? _error;
@@ -2009,6 +2021,9 @@ class _ReadPageState extends State<ReadPage> {
       await lease.release();
       throw const ModelTransferCancelled();
     }
+    _boundSharedPins = {
+      for (final pin in lease.pins.entries) pin.key: pin.value.sha256,
+    };
     return bindSharedModelLease(
       model: model,
       lease: lease,
@@ -2180,6 +2195,7 @@ class _ReadPageState extends State<ReadPage> {
       if (_sharedModelLoad != null) {
         await _resident.invalidate();
         _sharedModelLoad = null;
+        _sharedModelPins = null;
       }
       final settings = await widget.loadSettings();
       if (mounted) {
@@ -2290,6 +2306,7 @@ class _ReadPageState extends State<ReadPage> {
       final schema = Map<String, Object?>.from(result['schema'] as Map);
       if (sharedAdopted) {
         _sharedModelLoad = document;
+        _sharedModelPins = _boundSharedPins;
         sharedReady = true;
       }
       final loaded = document['load'];
@@ -2607,6 +2624,10 @@ class _ReadPageState extends State<ReadPage> {
         : _nativeLoadDuration != null
         ? 'native model load ${_seconds(_nativeLoadDuration!)}'
         : 'model ready';
+    if (first != null && _replayed) {
+      return 'First audio handed to output after ${_seconds(first)} '
+          '(saved audio replayed; no load, no render)';
+    }
     if (first != null) {
       return ready == null
           ? 'First audio handed to output after ${_seconds(first)}'
@@ -2836,7 +2857,10 @@ class _ReadPageState extends State<ReadPage> {
     _updateFollowing(_importedBook!, _follower!);
   }
 
-  Future<void> _speak({bool observeEvidence = false}) async {
+  Future<void> _speak({
+    bool observeEvidence = false,
+    bool renderAgain = false,
+  }) async {
     _epubGeneration++;
     if (_steeringPreset != null && !_presetsAvailable) {
       setState(
@@ -2889,6 +2913,7 @@ class _ReadPageState extends State<ReadPage> {
     _queue.begin(queueReadId);
     setState(() {
       _busy = true;
+      _replayed = false;
       // Earlier completed reads remain in the library until explicitly managed.
       _pendingToken = null;
       _error = null;
@@ -3004,6 +3029,30 @@ class _ReadPageState extends State<ReadPage> {
         if (adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
       };
+      // A finished read with the same text, model files, voice and render
+      // settings plays from its saved audio: no load, no render (#862).
+      String? key;
+      try {
+        key = await replayKey(
+          text: text,
+          options: options,
+          pins: _sharedModelLoad == null ? const {} : (_sharedModelPins ?? {}),
+        );
+      } catch (_) {
+        key = null;
+      }
+      if (key != null) options[replayKeyOption] = key;
+      if (key != null &&
+          !renderAgain &&
+          !observeEvidence &&
+          !_adaptiveTrial) {
+        final saved = await findReplay(library, key);
+        if (!mounted) return;
+        if (saved != null) {
+          completedStatus = await _playReplay(saved, queueReadId);
+          return;
+        }
+      }
       _gate = ReadControlGate();
       _cancellable = _caps?['cancellable'] == true;
       _audioReady = false;
@@ -3649,6 +3698,14 @@ class _ReadPageState extends State<ReadPage> {
         if (completedStatus != null && !_gate.stopRequested && !workerStopped) {
           _queue.completed();
           _readCompleted = true;
+          final kept = _pendingToken;
+          if (kept != null) {
+            try {
+              await pruneCompleted(library, protect: kept);
+            } catch (_) {
+              // A stage that cannot be removed now is tried again next read.
+            }
+          }
           if (observeEvidence) _diagnosticEvidence = evidenceSummary;
         }
       }
@@ -3711,6 +3768,48 @@ class _ReadPageState extends State<ReadPage> {
       }
       if (restart) unawaited(_speak());
     }
+  }
+
+  /// Play a finished read's saved audio. Returns the status to show after.
+  Future<String> _playReplay(PendingReadInfo saved, int queueReadId) async {
+    final player = AudioPlayer();
+    final done = Completer<bool>();
+    final ended = player.onPlayerComplete.listen((_) {
+      if (!done.isCompleted) done.complete(false);
+    });
+    _replayPlayer = player;
+    _replayDone = done;
+    try {
+      setState(() {
+        _pendingToken = saved.token;
+        _replayed = true;
+        _modelReused = null;
+        _loadedAfter = null;
+        _status = 'Playing the saved read…';
+      });
+      await player.play(DeviceFileSource(saved.audioPath));
+      _firstAudioAfter = _readClock?.elapsed;
+      _stopReadTicker();
+      if (mounted) setState(() {});
+      final stopped = await done.future;
+      if (_queueReadId == queueReadId) {
+        stopped ? _queue.stopped() : _queue.completed();
+      }
+      _readCompleted = !stopped;
+      return stopped ? 'Replay stopped.' : 'Ready to save';
+    } finally {
+      await ended.cancel();
+      _replayPlayer = null;
+      _replayDone = null;
+      await player.dispose();
+    }
+  }
+
+  void _stopReplay() {
+    final done = _replayDone;
+    if (done == null || done.isCompleted) return;
+    done.complete(true);
+    unawaited(_replayPlayer?.stop());
   }
 
   void _restartAtChapter() {
@@ -4037,6 +4136,7 @@ class _ReadPageState extends State<ReadPage> {
         try {
           await _resident.invalidate();
           _sharedModelLoad = null;
+          _sharedModelPins = null;
         } finally {
           if (mounted) setState(() => _busy = false);
         }
@@ -4057,6 +4157,7 @@ class _ReadPageState extends State<ReadPage> {
     _cancelEpubImport(updateUi: false);
     _stopPreparation(updateUi: false);
     _stopRead(updateUi: false);
+    _stopReplay();
     _queue.dispose();
     unawaited(
       _resident.close().catchError((Object error) {
@@ -4301,6 +4402,18 @@ class _ReadPageState extends State<ReadPage> {
                                   child: Text('Stop unavailable'),
                                 ),
                             ],
+                            if (_replayPlayer != null)
+                              TextButton(
+                                onPressed: _stopReplay,
+                                child: const Text('Stop'),
+                              ),
+                            if (_replayed && _replayPlayer == null)
+                              TextButton(
+                                onPressed: !_busy && _caps != null
+                                    ? () => _speak(renderAgain: true)
+                                    : null,
+                                child: const Text('Render again'),
+                              ),
                             if (_pendingToken != null) ...[
                               FilledButton(
                                 onPressed: _busy ? null : _saveRead,

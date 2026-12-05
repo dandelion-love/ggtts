@@ -73,7 +73,8 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 11 adds independent steering URL prefetch.
 /// Version 12 combines the evidence, boundary-stream, catalog, steering and adaptive-clock APIs.
 /// Version 13 adds [`ggtts_configure`]: a person sets the install up for the device once (#830).
-pub const GGTTS_ABI_VERSION: u32 = 13;
+/// Version 14 adds [`ggtts_version`], this library's build, so a host can tell a saved report from another build (#843).
+pub const GGTTS_ABI_VERSION: u32 = 14;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -106,6 +107,18 @@ pub const GGTTS_SETTINGS_V2_SIZE: usize = std::mem::offset_of!(GgttsSettings, de
 #[no_mangle]
 pub extern "C" fn ggtts_abi_version() -> u32 {
     GGTTS_ABI_VERSION
+}
+
+/// Version 14: this library's build, `"<version> <commit>"` ([`ggtts_core::build_id`]), the value a
+/// [`ggtts_configure`] report records as `ggtts_build`. A host that kept a report compares the two and configures again
+/// when they differ, after an update changed the library (#843). Static UTF-8: never freed, the same pointer on every
+/// call.
+#[no_mangle]
+pub extern "C" fn ggtts_version() -> *const c_char {
+    static BUILD: OnceLock<CString> = OnceLock::new();
+    BUILD
+        .get_or_init(|| CString::new(ggtts_core::build_id()).unwrap_or_default())
+        .as_ptr()
 }
 
 type Fail = binding::Fail;
@@ -617,9 +630,32 @@ fn open_options(
     )
 }
 
+/// On Android, route the engine's `tracing` events to logcat under the tag `ggtts` (#865), through
+/// `tracing-android`'s layer, once per process and only if the host has not installed a global subscriber of its own.
+/// The filter takes target `ggtts` at `info` and above; `Targets` matches by prefix, so the `ggtts_*` crates' module
+/// targets (`ggtts_core::...`, `ggtts_qwen3_tts::...`) reach logcat too. `adb logcat -s ggtts` then shows each read's
+/// settings, plan and piece timings. Elsewhere it does nothing: a desktop or Rust host installs its own subscriber, if
+/// any, before the first load.
+fn android_logcat() {
+    #[cfg(target_os = "android")]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            use tracing_subscriber::{layer::SubscriberExt, Layer};
+            let filter = tracing_subscriber::filter::Targets::new().with_target("ggtts", tracing::Level::INFO);
+            // A logcat that cannot be opened leaves the reads unlogged, never failed.
+            if let Ok(logcat) = tracing_android::layer("ggtts") {
+                let subscriber = tracing_subscriber::registry().with(logcat.with_filter(filter));
+                let _ = tracing::subscriber::set_global_default(subscriber);
+            }
+        });
+    }
+}
+
 /// [`load_options`]' second half: an opened engine registered under a new handle, with the load's cache settings
 /// kept for the renders on it.
 fn register(o: &Options, e: Held) -> u64 {
+    android_logcat();
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     registry().get_or_insert_with(HashMap::new).insert(id, binding::slot(e));
     load_cache()

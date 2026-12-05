@@ -607,7 +607,10 @@ pub fn configure_with(
         "settings": resolved["filled"],
         "facts": resolved["facts"],
         "files": files,
-        "ggtts": env!("CARGO_PKG_VERSION"),
+        // The release tag where the build has one (the crate version is a placeholder), and the build's identity,
+        // which a host compares to `ggtts_version` to tell a report from another build (#843).
+        "ggtts": ggtts_core::VERSION,
+        "ggtts_build": ggtts_core::build_id(),
     });
     if let Some(note) = device_ignored {
         record["device_ignored"] = note.into();
@@ -1305,6 +1308,9 @@ mod tests {
                 "{want}: {files:?}"
             );
             assert_eq!(read_saved(Some(&dir)), Some(Ok(want.to_string())));
+            // The build that made it, for a host to compare with `ggtts_version` (#843).
+            assert_eq!(report["ggtts_build"], ggtts_core::build_id().as_str());
+            assert_eq!(report["ggtts"], ggtts_core::VERSION);
             let lines = configure_lines(&report).join("\n");
             assert!(
                 lines.starts_with(&format!("profile {want} (auto)")) && lines.contains("missing (offline)"),

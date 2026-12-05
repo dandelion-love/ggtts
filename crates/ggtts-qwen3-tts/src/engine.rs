@@ -925,14 +925,22 @@ impl ChunkDecoder for QwenDecoder {
     }
 
     /// The carried-state frame decoder ([`Context::Carried`], #597) in blocks of
-    /// [`DEFAULT_EVERY`](crate::stream::DEFAULT_EVERY) frames (about a second), for `render.stream_unit` `frame`.
+    /// [`DEFAULT_EVERY`](crate::stream::DEFAULT_EVERY) frames (about a second), for `render.stream_unit` `frame`. A
+    /// decoder that cannot carry state (the LiteRT decoder) streams by the exact prefix instead (#863), which
+    /// re-decodes the chunk so far at each block: the frame modes run on every backend rather than failing the read.
     fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
         let sample_rate = self.decoder.config().sample_rate as u32;
-        let inner = self.decoder.stream_in(
-            crate::stream::DEFAULT_EVERY,
-            crate::stream::DEFAULT_HOLD,
-            Context::Carried,
-        )?;
+        let (inner, context) = self
+            .decoder
+            .stream_carried_or_prefix(crate::stream::DEFAULT_EVERY, crate::stream::DEFAULT_HOLD)?;
+        if context != Context::Carried {
+            tracing::debug!(
+                target: "ggtts",
+                component = "codec",
+                event = "frame_stream_prefix",
+                "this codec decoder carries no state between blocks; the frame stream re-decodes the prefix"
+            );
+        }
         Ok(Box::new(CarriedFrames {
             inner,
             sample_rate,

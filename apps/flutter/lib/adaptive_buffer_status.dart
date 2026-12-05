@@ -50,7 +50,7 @@ class AdaptiveBufferStatus extends StatelessWidget {
     } else if (rateMillionths == null || rateMillionths! < 0) {
       speed = 'measuring';
     } else {
-      speed = '${adaptiveRateLabel(rateMillionths, false)} real time';
+      speed = adaptiveRtfLabel(rateMillionths!);
     }
     final qualifier = lastObserved
         ? 'last observed'
@@ -58,7 +58,7 @@ class AdaptiveBufferStatus extends StatelessWidget {
         ? 'paused'
         : '';
     return Tooltip(
-      message: 'Pending software render buffer relative to the adaptive target, rounded down to a whole percent. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation speed is a conservative recent-window estimate and includes generated gap audio.',
+      message: 'Pending software render buffer relative to the adaptive target, rounded down to a whole percent. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation is shown as RTF (generation time over audio length, lower is faster) for the slowest of the last three generation windows, so it can read higher than the overall RTF of the read; it includes generated gap audio.',
       child: Semantics(
         key: const Key('adaptive_buffer_status'),
         child: Row(

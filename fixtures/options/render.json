@@ -18,6 +18,7 @@
     "scheduler": "sequential",
     "stream_unit": "frame",
     "chunk_ceiling": 30,
-    "split_at_sentence_end": true
+    "split_at_sentence_end": true,
+    "first_chunk_ceiling": 12
   }
 }

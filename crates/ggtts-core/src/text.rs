@@ -149,6 +149,44 @@ pub fn chunk(profile: &Profile, text: &str, ceiling: usize) -> Result<Vec<(Strin
     Ok(speech)
 }
 
+/// A story's first paragraph, chunked so its first chunk is short (#863): the first chunk is what [`chunk`] gives at
+/// the profile's [`first_chunk_ceiling`](Profile::first_chunk_ceiling), whole clauses ending at a mark, and the rest
+/// of the paragraph after that mark is chunked at `ceiling` as usual. The paragraph's chunks at `ceiling` alone are
+/// kept instead whenever the short chunk would not help or would cut a clause: the option is off (0) or not under
+/// `ceiling`; the first clause is longer than the first ceiling (a hard cut, no mark); the short chunk is no shorter
+/// than the usual first chunk; the paragraph is one chunk; or the short chunk is not exactly the paragraph's opening
+/// text. So a first chunk is never later than without the option, and a text it does not split is planned the same.
+pub fn first_chunks(profile: &Profile, text: &str, ceiling: usize) -> Result<Vec<(String, String)>, &'static str> {
+    let whole = chunk(profile, text, ceiling)?;
+    let first = profile.first_chunk_ceiling;
+    if first == 0 || first >= ceiling || whole.len() < 2 {
+        return Ok(whole);
+    }
+    let short = chunk(profile, text, first)?;
+    let (body, mark) = &short[0];
+    if mark.is_empty() || short.len() < 2 || body.chars().count() >= whole[0].0.chars().count() {
+        return Ok(whole);
+    }
+    // The rest starts after the split marks the short chunk took; the short chunk must be the text up to there.
+    let head = format!("{body}{mark}");
+    let taken = head.chars().filter(|c| profile.split_marks.contains(c)).count();
+    let Some((at, c)) = text
+        .char_indices()
+        .filter(|(_, c)| profile.split_marks.contains(c))
+        .nth(taken.saturating_sub(1))
+    else {
+        return Ok(whole);
+    };
+    let end = at + c.len_utf8();
+    let rest = &text[end..];
+    if strip(&text[..end]) != head || validate_speech(rest).is_err() {
+        return Ok(whole);
+    }
+    let mut out = vec![short[0].clone()];
+    out.extend(chunk(profile, rest, ceiling)?);
+    Ok(out)
+}
+
 /// Whether a chunk's marks end a sentence, by the profile's [`sentence_end_marks`](Profile::sentence_end_marks).
 pub fn ends_sentence(profile: &Profile, marks: &str) -> bool {
     marks.chars().any(|c| profile.sentence_end_marks.contains(&c))
@@ -187,11 +225,17 @@ impl PlannedChunk {
     }
 }
 
-/// Chunk every paragraph at `ceiling`, by the profile's rules, and list the chunks in reading order.
+/// Chunk every paragraph at `ceiling`, by the profile's rules, and list the chunks in reading order. The first
+/// paragraph's first chunk closes early when the profile sets a [`first_chunk_ceiling`](Profile::first_chunk_ceiling)
+/// ([`first_chunks`]).
 pub fn plan(profile: &Profile, paragraphs: &[String], ceiling: usize) -> Result<Vec<PlannedChunk>, &'static str> {
     let mut out = Vec::new();
     for (para, text) in paragraphs.iter().enumerate() {
-        let chunks = chunk(profile, text, ceiling)?;
+        let chunks = if para == 0 {
+            first_chunks(profile, text, ceiling)?
+        } else {
+            chunk(profile, text, ceiling)?
+        };
         let n = chunks.len();
         for (ci, (body, punct)) in chunks.into_iter().enumerate() {
             out.push(PlannedChunk {

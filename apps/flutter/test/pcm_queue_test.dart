@@ -93,6 +93,59 @@ void main() {
     expect(events, ['push 1', 'push 2', 'first', 'push 3', 'push 4']);
   });
 
+  test(
+    'first handoff is stamped at the accepting push, not the first attempt',
+    () {
+      // A planted boundary: the clock moves 30 ms per full retry. Stamping at
+      // the first attempt (or at output init) would read 0 ms; the accepted
+      // push is at 90 ms.
+      var now = 0;
+      int? stamped;
+      var pushes = 0;
+      final queue = PcmQueue(
+        (_) => ++pushes <= 3 ? -1 : 0,
+        pause: (d) => now += d.inMilliseconds,
+        onFirstHandoff: () => stamped = now,
+      );
+      queue.add(Float32List(10));
+      expect(stamped, 90);
+    },
+  );
+
+  test('a multi-push first piece hands off at its first accepted subwrite', () {
+    final events = <String>[];
+    var pushes = 0;
+    final queue = PcmQueue(
+      (part) {
+        events.add('push ${++pushes} ${part.length}');
+        return 0;
+      },
+      maxChunkSamples: 4,
+      onFirstHandoff: () => events.add('first'),
+    );
+    queue.add(Float32List(10));
+    expect(events, ['push 1 4', 'first', 'push 2 4', 'push 3 2']);
+  });
+
+  test('no first handoff for an empty read or a push that never succeeds', () {
+    var fired = 0;
+    PcmQueue((_) => 0, onFirstHandoff: () => fired++).add(Float32List(0));
+    final stopped = PcmQueue(
+      (_) => -3,
+      pause: (_) {},
+      onFirstHandoff: () => fired++,
+    );
+    expect(() => stopped.add(Float32List(4)), throwsA(isA<ReadStopped>()));
+    final full = PcmQueue(
+      (_) => -1,
+      pause: (_) {},
+      maxRetries: 2,
+      onFirstHandoff: () => fired++,
+    );
+    expect(() => full.add(Float32List(4)), throwsStateError);
+    expect(fired, 0);
+  });
+
   test('subwrites fit a smaller ring without dropping samples', () {
     final received = <double>[];
     final queue = PcmQueue((part) {

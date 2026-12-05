@@ -19,6 +19,8 @@ class ReadTimings {
   final void Function(int waitMs, int audioMs)? onPiece;
   int _pieces = 0;
   int? _lastCallbackEnd;
+  int? _streamStart;
+  bool _firstAudio = false;
 
   int _now() => _nowOverride?.call() ?? _clock.elapsedMicroseconds;
   int _ms(int us) => math.min(2147483647, math.max(0, us ~/ 1000));
@@ -42,6 +44,21 @@ class ReadTimings {
 
   void beginStream() {
     _lastCallbackEnd = _now();
+    _streamStart = _lastCallbackEnd;
+  }
+
+  /// The first nonempty PCM write the software output accepted, logged once
+  /// per read as the time since the stream began (after the model load, which
+  /// `event=load` reports). Not audible playback.
+  void firstAudio() {
+    if (_firstAudio) return;
+    _firstAudio = true;
+    final start = _streamStart;
+    _emit(
+      start == null
+          ? 'ggtts-read event=first_audio'
+          : 'ggtts-read event=first_audio stream_ms=${_ms(_now() - start)}',
+    );
   }
 
   void piece({

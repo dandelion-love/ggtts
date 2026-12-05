@@ -13,7 +13,7 @@ that a merge places under a released heading is caught.
 
 ## v1.0.3 (2026-12-05)
 
-**On a phone the 0.6B model now reads a story faster than real time, by default.** On Android, `render.scheduler` `auto` now batches a story's chunks, rendering several at once, instead of overlapping them one after another. Measured on a Galaxy Z Fold5, story text, `android-gpu` profile, median RTF (generation time over audio length; below 1 is faster than real time):
+**On a phone the 0.6B model now reads a story faster than real time, by default.** On Android, `render.scheduler` `auto` now batches a story's chunks, rendering several at once, instead of overlapping them one after another. Measured on a Galaxy Z Fold5, story text, `android-gpu` profile, median RTF (render time over audio length; below 1 is faster than real time):
 
 | Model | Overlapped (v1.0.2's default) | Batched (v1.0.3's default) |
 |---|---|---|

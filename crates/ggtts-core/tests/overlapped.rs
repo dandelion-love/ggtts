@@ -55,6 +55,8 @@ struct Gen {
     /// Whether [`ChunkGenerator::generate_batch`] reports each row's end as it stops; `false` is an engine that
     /// returns every row only with the batch (#818).
     row_ends: bool,
+    /// What [`ChunkGenerator::batch_refills`] answers: a batch takes every chunk left (#811).
+    refills: bool,
 }
 
 struct Dec {
@@ -104,6 +106,7 @@ impl SplitFake {
                 components: false,
                 auto_batches: false,
                 row_ends: true,
+                refills: false,
             },
             dec: Dec {
                 log,
@@ -153,6 +156,9 @@ impl ChunkGenerator for Gen {
     }
     fn auto_batches(&self) -> bool {
         self.auto_batches
+    }
+    fn batch_refills(&self) -> bool {
+        self.refills
     }
     fn take_component_times(&mut self) -> Option<ggtts_core::components::ComponentTimings> {
         self.components.then_some(ggtts_core::components::ComponentTimings {
@@ -978,6 +984,51 @@ fn an_engine_without_row_ends_decodes_each_row_after_its_batch() {
         assert_eq!(s.chunks, b.chunks, "redraw {redraw}");
         assert_eq!(seq.codes, bat.codes, "redraw {redraw}");
     }
+}
+
+/// #811: an engine that refills a stopped chunk's row gets every chunk after the first in one call, so a story of
+/// any length is one batch; on an exact fake `batched` still keeps what `sequential` keeps, redraws included, and a
+/// redraw is still drawn alone.
+#[test]
+fn a_refilling_engine_gets_every_chunk_left_in_one_batch() {
+    let mut redraws_seen = 0;
+    for paragraphs in stories() {
+        for redraw in [0, 2] {
+            let seq = run_untraced(&mut batching(4), &paragraphs, &opts_for("sequential", redraw));
+            let mut b = batching(4);
+            b.gen.refills = true;
+            let bat = run_untraced(&mut b, &paragraphs, &opts_for("batched", redraw));
+            let (s, o) = (seq.read.unwrap(), bat.read.unwrap());
+            assert_eq!(
+                bits(&s.samples),
+                bits(&o.samples),
+                "{paragraphs:?} redraw {redraw}: samples"
+            );
+            assert_eq!(s.chunks, o.chunks, "{paragraphs:?} redraw {redraw}: chunk records");
+            assert_eq!(seq.codes, bat.codes, "{paragraphs:?} redraw {redraw}: kept codes");
+            let gens: Vec<String> = b
+                .lines()
+                .into_iter()
+                .filter(|l| l.starts_with("gen ") || l.starts_with("batch "))
+                .collect();
+            assert_eq!(gens[0], "gen 0 0", "the first chunk is drawn alone: {gens:?}");
+            let batches: Vec<&String> = gens.iter().filter(|l| l.starts_with("batch ")).collect();
+            let n = paragraphs.len();
+            if n >= 3 {
+                let want: Vec<String> = (1..n).map(|c| format!("{c}/0")).collect();
+                assert_eq!(batches, [&format!("batch {}", want.join(" "))], "one batch: {gens:?}");
+                assert_eq!(
+                    o.batches,
+                    vec![(1..n).collect::<Vec<_>>()],
+                    "the record names the one batch"
+                );
+            } else {
+                assert!(batches.is_empty(), "{n} chunks: each is drawn alone: {gens:?}");
+            }
+            redraws_seen += s.chunks.iter().map(|c| c.redraws).sum::<u32>();
+        }
+    }
+    assert!(redraws_seen > 0, "no story redrew, so the redraw path went unchecked");
 }
 
 /// A cancelled batched render stops: cancelled before it starts nothing is drawn; cancelled once the first piece is

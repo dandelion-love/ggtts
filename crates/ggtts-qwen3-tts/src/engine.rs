@@ -105,6 +105,13 @@ pub const fn default_cp_threads(android: bool) -> Option<i32> {
     }
 }
 
+/// Whether a batched read refills a stopped chunk's row with the next chunk (#811), from `GGTTS_BATCH_REFILL`: on
+/// unless it is `0`. Off, the batched scheduler draws batches of [`BATCH_ROWS`](crate::talker::BATCH_ROWS) chunks,
+/// each as long as its longest. A chunk's tokens are the same either way.
+pub fn batch_refill_on(env: Option<&str>) -> bool {
+    env != Some("0")
+}
+
 impl Default for Voice {
     fn default() -> Self {
         Self {
@@ -717,6 +724,10 @@ impl ChunkGenerator for QwenGenerator {
         self.voice.auto_batches
     }
 
+    fn batch_refills(&self) -> bool {
+        batch_refill_on(std::env::var("GGTTS_BATCH_REFILL").ok().as_deref())
+    }
+
     fn batch_rows(&self) -> usize {
         // A batch runs the plain code predictor, so a voice that drafts speculative codebooks is drawn alone.
         if self.voice.speculate > 1 {
@@ -726,8 +737,9 @@ impl ChunkGenerator for QwenGenerator {
         }
     }
 
-    /// [`Talker::generate_batch`] at [`BATCH_ROWS`](crate::talker::BATCH_ROWS) rows. Steering and the voice's own
-    /// trace are refused: neither has a batched path.
+    /// [`Talker::generate_refilled`] at [`BATCH_ROWS`](crate::talker::BATCH_ROWS) rows: any number of requests, each
+    /// later one taking the row of the first to stop (#811); with no more requests than rows it is
+    /// [`Talker::generate_batch`]. Steering and the voice's own trace are refused: neither has a batched path.
     fn generate_batch(
         &mut self,
         reqs: &[ChunkRequest<'_>],
@@ -770,7 +782,7 @@ impl ChunkGenerator for QwenGenerator {
                 on_row_end(i, &generated);
             }
         };
-        let outcome = self.talker.generate_batch(
+        let outcome = self.talker.generate_refilled(
             &chunks,
             &self.voice.speaker,
             self.language_id,

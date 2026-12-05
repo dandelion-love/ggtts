@@ -149,14 +149,18 @@ statistics refuse it. Frame-level streaming (`render_streamed`) does not go thro
 
 `Batched` (`render.scheduler` `batched`, #814, qwen3-tts only) draws the first chunk alone, then the following chunks
 in batches of the generator's `batch_rows` through one batched pass (#353), each row sent to a decode worker as soon
-as it stops (`on_row_end`), while the batch's longer rows are still drawn. Between the batch's steps and after it, the chunks whose decodes are back are judged and kept
+as it stops (`on_row_end`), while the batch's longer rows are still drawn. A generator that refills
+(`ChunkGenerator::batch_refills`, qwen3-tts unless `GGTTS_BATCH_REFILL=0`, #811) gets every chunk left in one call:
+a chunk that stops hands its row to the next, prefilled into that row's lane, so the read is one batch and no row runs
+empty while a chunk waits (`a_refilling_engine_gets_every_chunk_left_in_one_batch`; on the tiny model
+`refilled_chunks_give_what_each_gives_alone`). A redraw then waits for that one batch to end. Between the batch's steps and after it, the chunks whose decodes are back are judged and kept
 in order on the calling thread; a rejected chunk is redrawn alone, ahead of the chunks behind it, and a lone last chunk
 is drawn alone. Every seed comes from the plan, but a batched row is summed in another order, so its identity class is
 distribution, not exact, and `auto` runs it only for an engine whose device profile asks for it
 (`ChunkGenerator::auto_batches`, set from the Android profiles, #885) on a read of three or more chunks it can batch
 (`Auto::batches`); the record then names `batched` with `picked_by` `auto`. It stays a distribution-class choice:
 on the phones measured its audio usually matches overlapped's byte for byte, but not always. C1 and C2 hold at batch granularity: a sink that refuses piece k
-stops the render once the batch in flight has run to its end (a batch is not cut short), and piece k reaches the sink before the batch after the one
+stops the render once the batch in flight has run to its end (a batch is not cut short; refilled, that is the rest of the read), and piece k reaches the sink before the batch after the one
 in flight begins. C3 holds: the signal is polled at every step
 (`a_cancelled_batched_render_stops`). The record's `batches` lists the chunks each pass drew together. It refuses a trace (a batch emits no per-chunk events yet, #813), hooks,
 steering, layer statistics and `frame_all` before any draw

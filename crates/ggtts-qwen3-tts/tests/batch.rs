@@ -9,6 +9,7 @@
 //! * Each chunk's end is reported once, with what the call returns for it, and no frame of it arrives after.
 //! * The same batch twice gives the same codes.
 //! * A batch the call cannot take is refused before anything is generated.
+//! * Chunks refilled through the rows (more chunks than rows) give what each gives alone (with `plant`).
 //!
 //! ```text
 //! eval "$(scripts/tiny_fixture.sh)"
@@ -254,6 +255,108 @@ fn rows_that_end_on_different_frames_leave_the_others_unchanged() {
                 "chunk {i} (ended at frame {frames}) was reported after the longest row finished"
             );
         }
+    }
+}
+
+/// #811: six chunks refilled through four rows, with planted ends at frame `3 + seed % 8` (4 to 9 here), so rows
+/// stop on different frames and chunks 4 and 5 start in freed rows while the others are still drawn. Each chunk gives
+/// the codes it gives alone in a padded batch, its frames stream under its own index, its end is reported once with
+/// what the call returns, and a later chunk's first frame arrives while an earlier chunk is still live.
+#[cfg(feature = "plant")]
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn refilled_chunks_give_what_each_gives_alone() {
+    use ggtts_qwen3_tts::talker::Plant;
+    let path = tiny();
+    let texts: Vec<String> = std::fs::read_to_string(here().join("fixtures/cpu/texts.tsv"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(_, t)| t.to_string())
+        .take(6)
+        .collect();
+    assert_eq!(texts.len(), 6);
+    let all = chunks(&texts);
+    let load = || Talker::load_planted(&path, 4, Default::default(), Plant::BatchStaggeredEos).unwrap();
+    let mut t = load();
+    let ncb = t.config.n_codebooks as usize;
+    let speaker = t.default_speaker().unwrap();
+    let streamed = std::cell::RefCell::new(vec![Vec::new(); all.len()]);
+    let events = std::cell::RefCell::new(Vec::new());
+    let mut ended: Vec<Option<Generation>> = vec![None; all.len()];
+    let out = t
+        .generate_refilled(
+            &all,
+            &speaker,
+            language_id("chinese").unwrap(),
+            FRAMES,
+            Sampling::default(),
+            BATCH_ROWS,
+            &mut |i, codes| {
+                streamed.borrow_mut()[i].extend_from_slice(codes);
+                events.borrow_mut().push(("frame", i));
+            },
+            &mut |i, g| {
+                assert!(ended[i].is_none(), "chunk {i}'s end was reported twice");
+                assert_eq!(
+                    streamed.borrow()[i],
+                    g.codes,
+                    "chunk {i} ended with codes it did not stream"
+                );
+                ended[i] = Some(g.clone());
+                events.borrow_mut().push(("end", i));
+            },
+            None,
+        )
+        .unwrap();
+    let CancelOutcome::Completed(got) = out else {
+        panic!("not cancelled, yet stopped")
+    };
+    assert_eq!(got.len(), all.len());
+    let lens: Vec<usize> = got.iter().map(|g| g.codes.len() / ncb).collect();
+    println!("refilled frames per chunk: {lens:?}");
+    assert_eq!(
+        lens,
+        [4, 5, 6, 7, 8, 9],
+        "the planted ends did not land where the seeds put them"
+    );
+    for (i, g) in got.iter().enumerate() {
+        assert_eq!(
+            ended[i].as_ref(),
+            Some(g),
+            "chunk {i}'s reported end is not what the call returned"
+        );
+        assert_eq!(
+            streamed.borrow()[i],
+            g.codes,
+            "chunk {i} streamed a frame after its end"
+        );
+    }
+    // Chunk 4 starts in chunk 0's row while chunk 3 is still drawn.
+    let events = events.into_inner();
+    let first4 = events.iter().position(|&e| e == ("frame", 4)).unwrap();
+    let end3 = events.iter().position(|&e| e == ("end", 3)).unwrap();
+    assert!(first4 < end3, "chunk 4 did not start until chunk 3 ended: {events:?}");
+    for (k, chunk) in all.iter().enumerate() {
+        let mut t = load();
+        let out = t
+            .generate_batch_at(
+                std::slice::from_ref(chunk),
+                &[0],
+                &speaker,
+                language_id("chinese").unwrap(),
+                FRAMES,
+                Sampling::default(),
+                BATCH_ROWS,
+                &mut |_, _| {},
+                &mut |_, _| {},
+                None,
+            )
+            .unwrap();
+        let CancelOutcome::Completed(alone) = out else {
+            panic!("not cancelled, yet stopped")
+        };
+        assert_eq!(alone[0], got[k], "chunk {k} refilled differs from chunk {k} alone");
     }
 }
 

@@ -15,8 +15,13 @@ ggtts-fake.workspace = true
 ggtts-qwen3-tts.workspace = true
 ggtts-kitten = { path = "../ggtts-kitten" }
 serde_json.workspace = true
+# The read's log events (#865): which settings and plan a read used, and each piece's timing.
+tracing = "0.1.44"
 # The physical core count, for `load.profile`'s desktop thread rule (#830).
 num_cpus = "1.16"
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
 
 [features]
 default = []

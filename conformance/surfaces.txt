@@ -10,6 +10,7 @@ c ggtts_settings: size, speaker, instruction, device, cache_dir, allow_download
 c ggtts_load: engine, model, codec, voice, threads, handle
 c ggtts_load_with: engine, model, codec, voice, threads, settings, handle
 c ggtts_abi_version:
+c ggtts_version:
 c ggtts_model_catalog:
 c ggtts_prefetch_steer: url, cache_dir, offline, path
 c ggtts_configure: options_json, report
@@ -72,6 +73,7 @@ dart prefetchSteer: url, cacheDir, offline
 dart modelCatalog:
 dart configure: options
 dart abiVersion:
+dart libraryBuild:
 dart load: options
 dart loadWithProgress: options, notice, cancellationToken
 dart optionsSchema:

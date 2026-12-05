@@ -92,7 +92,7 @@ pub fn refusal(key: &str) -> &'static str {
         "observe.feedback_page" => "a book does not produce a feedback page yet",
         "observe.layer_stats" | "observe.layer_stats_layers" => "a book writes no layer statistics artifact",
         "observe.codes" => "a book writes no codes file: render a chapter's text with ggtts-render --codes",
-        "render.chunk_ceiling" | "render.split_at_sentence_end" => {
+        "render.chunk_ceiling" | "render.split_at_sentence_end" | "render.first_chunk_ceiling" => {
             "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks"
         }
         _ => "a book does not take it",

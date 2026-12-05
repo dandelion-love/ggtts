@@ -35,6 +35,11 @@ pub struct Profile {
     /// The split marks that end a sentence, for [`split_at_sentence_end`](Self::split_at_sentence_end). Each is also
     /// one of [`split_marks`](Self::split_marks); a mark that is not (an ASCII `.`, as in `3.5`) never splits.
     pub sentence_end_marks: &'static [char],
+    /// A story's first chunk closes at the last clause mark within this many code points, so the first piece is
+    /// short and the first audio comes early; the rest of the paragraph is chunked at the story ceiling. 0 (or a value
+    /// not under the ceiling) leaves the first chunk to the ceiling. A first clause longer than this is read whole, as
+    /// without it. `render.first_chunk_ceiling` overrides it per render.
+    pub first_chunk_ceiling: usize,
 
     // ── redraw, trim and judge (sections 4 to 6) ──
     /// Redraws of a chunk the judge rejects, by default.

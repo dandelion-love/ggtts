@@ -229,6 +229,25 @@ mod tests {
     fn sample(b: &mut AdaptiveBuffer, frames: usize) {
         b.observe_generation(frames, Duration::from_secs(1));
     }
+    /// The estimate the app shows is the slowest of the last three windows, so
+    /// as RTF it is the largest window RTF, never below the read's overall RTF
+    /// over the same windows (#859: an S9 read showed 0.40x beside RTF 0.91).
+    #[test]
+    fn estimate_is_the_slowest_window_and_bounds_the_overall_rtf() {
+        let mut b = AdaptiveBuffer::new(config()).unwrap();
+        let windows = [(150, 1.0), (40, 1.0), (150, 1.0)];
+        for (frames, secs) in windows {
+            b.observe_generation(frames, Duration::from_secs_f64(secs));
+        }
+        let shown_rtf = 1.0 / b.estimated_rate().unwrap();
+        let rtf = |frames: usize, secs: f64| secs / (frames as f64 / 100.0);
+        let slowest = windows.iter().map(|&(f, s)| rtf(f, s)).fold(0.0, f64::max);
+        assert!((shown_rtf - slowest).abs() < 1e-9, "{shown_rtf} vs {slowest}");
+        let audio: usize = windows.iter().map(|w| w.0).sum();
+        let overall = rtf(audio, windows.iter().map(|w| w.1).sum());
+        assert!(overall < 1.0 && shown_rtf > 2.0, "overall {overall}, shown {shown_rtf}");
+        assert!(overall <= shown_rtf);
+    }
     #[test]
     fn warmup_fast_slow_slowdown_speedup_and_hysteresis() {
         let mut b = AdaptiveBuffer::new(config()).unwrap();

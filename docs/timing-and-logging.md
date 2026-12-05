@@ -24,7 +24,7 @@ A render through the bindings (the C ABI, Kotlin and Python, through `ggtts-load
 
 Nothing is built unless a subscriber takes target `ggtts` at `info`: the settings record and the chunk plan are skipped when none does.
 
-A binding writes them only to a subscriber its host installed. On Android the C ABI and Kotlin install one on the first load: `tracing-android`'s layer to logcat, tag `ggtts`, at `info`, unless the host already set a global subscriber. The filter matches targets by prefix, so the engine crates' own module targets (`ggtts_core::...`, `ggtts_qwen3_tts::...`) reach logcat as well. A Rust host that wants its own subscriber installs it before the first load; a global subscriber can be set only once per process. So `adb logcat -s ggtts` shows each read, for example (the numbers are illustrative):
+A binding writes them only to a subscriber its host installed. On Android the C ABI and Kotlin install one on the first load: `tracing-android`'s layer to logcat, tag `ggtts`, at the load document's `observe.log_level` (`info` unset), unless the host already set a global subscriber. The filter matches targets by prefix, so the engine crates' own module targets (`ggtts_core::...`, `ggtts_qwen3_tts::...`) reach logcat as well. A Rust host that wants its own subscriber installs it before the first load; a global subscriber can be set only once per process. So `adb logcat -s ggtts` shows each read, for example (the numbers are illustrative):
 
 ```
 I ggtts   : read start: scheduler overlapped, stream unit chunk, backend ggml-cpu+litert-gpu-fp16, 6 chunks of [44, 45, 41, 45, 43, 12] characters
@@ -32,7 +32,27 @@ I ggtts   : piece 1: 7.65 s of audio, handed over after 15.82 s of engine time (
 I ggtts   : read done: 6 pieces, 46.37 s of audio in 41.20 s of engine time (RTF 0.888; 53.86 s wall), first piece at 15.82 s
 ```
 
-The times start when the render starts, after the load, and are the binding's hand-over, not playback. `observe.log_level` is still refused by the bindings; the level is fixed at `info` until the level setting reaches them (#865).
+The times start when the render starts, after the load, and are the binding's hand-over, not playback.
+
+## One log level for every front end
+
+`observe.log_level` is one setting, carried by every front end ([#865](https://github.com/dandelion-love/ggtts/issues/865)). It decides which of the engine's events (target `ggtts` and the `ggtts_*` crates' module paths) reach the front end's log. Unset, it is `info`. Each front end installs one subscriber, filtered by `ggtts_load::log::filter`, which reads the level on every event:
+
+| Front end | Where the level is set | Where the events go |
+| --- | --- | --- |
+| `ggtts-render` | `--log-level` or `GGTTS_LOG_LEVEL` | stderr, beside its own records, in `--log-format` (text, or `ggtts-log/1` JSON lines) |
+| C ABI, Kotlin | the load document's `observe.log_level` | logcat on Android, tag `ggtts`; elsewhere a subscriber the host installs, filtered with `ggtts_load::log::filter` |
+| Python | the load document's `observe.log_level` | Python's `logging`, logger `ggtts`, through `pyo3-log` |
+
+- **A read logs the same three events everywhere.** `ggtts-render` logs a read's `start`, `piece` and `end` as the bindings do (`ggtts_load::log::ReadLog`), so `--log-level info` shows the scheduler, the chunk plan and each streamed piece's timing on stderr. A whole read, with no `--stream`, logs only `start` and `end`.
+- **The engine's notices are events too.** They are at target `ggtts`, with no `eprintln!` left in the engine crates (`scripts/check_eprintln.py`, run in CI):
+  - the CPU variant ggml loaded (`cpu_variant`, info);
+  - a thread count the CPUs allowed lowered (`threads_capped`, warn);
+  - the ARM weight repack (`cpu_repack`, info).
+- **The level belongs to the process, not to an engine.** `tracing` has one global subscriber per process, so the last load document that names a level sets it for every engine in the process. A render document cannot set it: the bindings refuse `observe.log_level` there, naming the load document.
+- **`observe.log_format` is refused by the bindings.** The platform's log owns the format: logcat's lines, Python's `logging` formatters, or the host's subscriber. Only `ggtts-render` takes it.
+- **Python's own levels still apply.** An event reaches a handler only when both `observe.log_level` and the `ggtts` logger's level let it through. For example, `logging.getLogger("ggtts").setLevel(logging.INFO)` with `logging.basicConfig()` shows each read. pyo3-log caches the logger objects, not their levels, so a level set later takes effect at the next event.
+- **A host that already set a global subscriber keeps it.** The C ABI on Android, the Python module and `ggtts-render` each install theirs only when none is set. A Rust host filters its own with `ggtts_load::log::filter` to honour the level.
 
 ## Named boundaries
 
@@ -81,6 +101,26 @@ python3 scripts/logging_overhead_probe.py --render /path/to/ggtts-render \
 ```
 
 ## Current CPU comparison
+
+Measured on 2026-12-05 on the branch that gave every front end one log level (ggtts `7755fa8`, over `rc` `770b6f4`), built with `cargo build --locked --release -p ggtts-cli --features bindgen` against ggml `af97976`. The host was an i9-12900K on Windows 11, natively rather than under WSL, **idle** (about 5% CPU and 0% GPU before the runs), with four render threads, `--device cpu`, and the Qwen3-TTS engine with exact parity. The probe ran a warmup, then three repeats of each mode in rotated order, on one synthetic three-line story (140 generated frames, 10.02 s of audio). The default level is `info`. Input SHA-256: executable `b4c71d1c609d8238e5900865efb0bf2bdf7d31959b7382c0a64588d3e4a4d114`, story `f4c400eea2a6b31ac07712788268103ae775560db5c28754ed0a8180b8f14aba`, model (q8_0 talker) `4eb27e5a3434d15ca818814b8e4f0f1941716654afb8543866732b62f9227041`, codec `7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824`.
+
+| Setting | `render_ms` | Difference | Log records | `logging.sink_ns` median | `trace_sink.sink_ns` median | `stream.write_ns` median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| error, no trace | 13,867 (13,139–14,056) | baseline | 0 | 0 ms | not traced | 10.1 ms |
+| info, no trace (the default) | 13,286 (13,252–14,467) | −581 ms (−4.2%) | 6 | 0.19 ms | not traced | 0.83 ms |
+| debug, no trace | 13,138 (12,915–13,270) | −729 ms (−5.3%) | 6 | 0.17 ms | not traced | 9.87 ms |
+| info, trace 1 | 13,100 (13,035–13,206) | −767 ms (−5.5%) | 7 | 0.19 ms | 17.8 ms | 1.04 ms |
+| info, trace 2 | 13,710 (13,136–13,973) | −157 ms (−1.1%) | 7 | 0.18 ms | 18.5 ms | 1.15 ms |
+
+**What this shows.** Logging at the default level costs nothing measurable in a render. Every mode's median lies inside or beside the baseline's own 0.9 s range, and the logged modes came out faster, not slower, so the differences are run-to-run spread. The directly timed costs are small: the log subscriber spent under 0.2 ms per render (0.0015% of render time) and the trace sink under 27 ms at level 2 (0.2%). Stream writes varied from 0.7 to 10.6 ms across modes, independently of the log level.
+
+**The read events.** A story render goes through the story pipeline and does not emit the read's `start`, `piece` and `end` events, so the probe above does not include them. They were timed separately on a text render (`--text`, one line, `--seed 7`, 6.64 s of audio, same binary, models and threads), after a warmup, three runs per level alternating `error` and `info`. At `error`: `render_ms` median 8,845 (8,824–9,817), no records. At `info`: median 8,870 (8,809–8,948), with six records on stderr, including the read's `start` and `end`. Without `--stream` the read hands over no pieces, so no `piece` events were logged. The difference is +25 ms (+0.3%), inside `error`'s own range. All six runs wrote the same FLAC.
+
+**Identity.** All 15 probe runs produced the same audio (`64b5a4617cfee8605d7eb25560ba024a1b8e39a95a75a70d40f6023ee44da0b6`) and 140 frames, and the traced runs had identical codebook-0 tokens.
+
+**Limits.** One story, one line, one host and three repeats each: enough to bound the sink costs and to show no effect larger than run-to-run spread (about 7% here), not to resolve a smaller one. Windows native, not the WSL build of 2026-11-29, so the two tables' absolute times are not comparable. Per-run samples are in the probe's `summary.json`, kept out of the repository because it sits beside generated audio. **The phone is not measured yet**, and neither is CUDA (#605).
+
+## Earlier CPU comparison, on a loaded host
 
 Measured on 2026-11-29 on ggtts `769f6c4` (the `rc` head), built CPU-only with `cargo build --locked --release -p ggtts-cli --features ggml` against ggml `af97976`. The host was an i9-12900K under WSL, with four render threads, `--device cpu`, and the Qwen3-TTS engine with exact parity. The probe ran a warmup, then three repeats of each mode in rotated order, on one short synthetic three-line story (190 generated frames, 14.78 s of audio). **The host was not idle:** another job was using the machine throughout, so whole-render times carry that load. The GPU was busy with that job and was not used; CUDA was not measured (see below).
 

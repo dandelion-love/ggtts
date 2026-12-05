@@ -93,9 +93,11 @@ fun main() {
     refusesKey("load.nonesuch", "AC4 an unknown load key is refused by key") { app.load(fake.with("load", "nonesuch", 1)).close() }
     refusesKey("render.nonesuch", "AC4 an unknown render key is refused by key") { app.load(fake.with("render", "nonesuch", 1)).close() }
     // What the binding refuses on Android, from the app's document.
-    refusesKey("observe.log_level", "a log level is refused by key") {
-        app.load(fake.with("observe", "log_level", "info")).use { it.render(TEXT, Ggtts.DEFAULT_SEED) }
+    refusesKey("observe.log_format", "a log format is refused by key: logcat owns the format") {
+        app.load(fake.with("observe", "log_format", "json")).use { it.render(TEXT, Ggtts.DEFAULT_SEED) }
     }
+    // The log level is carried: a load document's level is the engine's, for logcat (#865).
+    app.load(fake.with("observe", "log_level", "debug")).use { it.render(TEXT, Ggtts.DEFAULT_SEED) }
     refusesKey("observe.timing_report", "a timing report is refused by key") {
         app.load(fake.with("observe", "timing_report", "t.json")).use { it.render(TEXT, Ggtts.DEFAULT_SEED) }
     }

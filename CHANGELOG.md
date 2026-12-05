@@ -14,6 +14,11 @@ that a merge places under a released heading is caught.
 ### Added
 
 - **The Android app plays a finished read again from its saved audio, with no model load and no render** ([#862](https://github.com/dandelion-love/ggtts/issues/862)). Speak replays the newest completed, unsaved read with the same text, model files (by SHA-256 on the shared model folder, by path, size and time otherwise), voice and render settings, seed included. Any change renders anew, and **Render again** forces a render. A stopped or failed read is never replayed. The app keeps the 20 newest completed, unsaved reads, and saved reads are never removed. If the saved audio cannot be played, the read renders.
+- **`observe.log_level` reaches every front end, and the engine's log goes to each one's own log** ([#865](https://github.com/dandelion-love/ggtts/issues/865)). A load document's `observe.log_level` (C ABI, Kotlin, Python) sets which engine events are logged; it was refused before. On Android they go to logcat, as in v1.0.2. In Python they go to the `logging` logger `ggtts`, through `pyo3-log`. `ggtts-render` logs a read's `start`, `piece` and `end` events on stderr at `--log-level`, the same events the bindings log: the scheduler, the chunk plan and each streamed piece's timing. The level belongs to the process: the last load that names one sets it. `observe.log_format` stays refused by the bindings, since the platform's log owns the format. At the default level, logging made no measurable difference to a CPU render on desktop (within run-to-run spread, under 0.2 ms in the subscriber). See `docs/timing-and-logging.md`.
+
+### Changed
+
+- **The engine's notices are log events, not stderr lines.** The CPU variant ggml loaded, a thread count lowered to the CPUs allowed, and the ARM weight repack are `tracing` events at target `ggtts` (info, warn and info). `ggtts-render` still prints them on stderr at the default level, now in its log format, and a host sees them in its own log. A check in CI refuses a new `eprintln!` in the engine crates (`scripts/check_eprintln.py`).
 
 ### Fixed
 

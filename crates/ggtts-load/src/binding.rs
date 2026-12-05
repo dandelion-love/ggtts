@@ -28,122 +28,6 @@ use ggtts_core::pipeline::{
 use ggtts_core::trace::{emit_header, Events, Header, JsonlEvents, NullEvents};
 use ggtts_models::{Cache, Fetch, ModelFile};
 
-/// What a read logs through `tracing` (#865), as target `ggtts`: at the start, the resolved settings (the options
-/// record, with the scheduler `auto` ran), the backend and the chunk plan; then each piece as it is handed over, with
-/// its audio length and the engine time since the start; then the totals. Nothing is built or written unless the front
-/// end has installed a subscriber that takes `ggtts` at `info` (logcat on Android, through the C ABI and Kotlin). The
-/// fields follow `ggtts-render`'s log records: `component`, `event`, `message`, and the details as `fields_json`.
-///
-/// Times are engine time: wall time since the start less the time spent inside the caller's callbacks, which is
-/// playback backpressure rather than rendering. So the RTF is the app panel's RTF; the wall time is logged beside it.
-struct ReadLog {
-    on: bool,
-    start: std::time::Instant,
-    held: std::time::Duration,
-    pieces: u32,
-    audio_s: f64,
-    first_s: Option<f64>,
-}
-
-impl ReadLog {
-    fn start(
-        record: impl FnOnce() -> serde_json::Value,
-        backend: &str,
-        chunks: &[ggtts_core::text::PlannedChunk],
-    ) -> Self {
-        let on = tracing::enabled!(target: "ggtts", tracing::Level::INFO);
-        if on {
-            let record = record();
-            let chars: Vec<usize> = chunks.iter().map(|c| c.text.chars().count()).collect();
-            let scheduler = record["scheduler"]["name"].as_str().unwrap_or("?").to_string();
-            let unit = record["stream_unit"]["name"].as_str().unwrap_or("?").to_string();
-            let fields = serde_json::json!({"backend": backend, "chunk_chars": chars, "settings": record});
-            tracing::info!(
-                target: "ggtts",
-                component = "render",
-                event = "start",
-                fields_json = %fields,
-                "read start: scheduler {scheduler}, stream unit {unit}, backend {backend}, {} chunks of {:?} characters",
-                chars.len(),
-                chars
-            );
-        }
-        Self {
-            on,
-            start: std::time::Instant::now(),
-            held: std::time::Duration::ZERO,
-            pieces: 0,
-            audio_s: 0.0,
-            first_s: None,
-        }
-    }
-
-    /// Wall time since the start, less the time spent in the caller's callbacks.
-    fn engine_s(&self) -> f64 {
-        self.start.elapsed().saturating_sub(self.held).as_secs_f64()
-    }
-
-    /// Runs the caller's callback, keeping its time (playback backpressure) out of the engine time.
-    fn hand<T>(&mut self, f: impl FnOnce() -> T) -> T {
-        let t = std::time::Instant::now();
-        let r = f();
-        self.held += t.elapsed();
-        r
-    }
-
-    fn piece(&mut self, samples: usize, sample_rate: u32) {
-        if !self.on {
-            return;
-        }
-        self.pieces += 1;
-        let at = self.engine_s();
-        let audio = samples as f64 / f64::from(sample_rate.max(1));
-        self.audio_s += audio;
-        self.first_s.get_or_insert(at);
-        let fields =
-            serde_json::json!({"index": self.pieces, "audio_s": audio, "at_s": at, "audio_total_s": self.audio_s});
-        tracing::info!(
-            target: "ggtts",
-            component = "render",
-            event = "piece",
-            fields_json = %fields,
-            "piece {}: {audio:.2} s of audio, handed over after {at:.2} s of engine time ({:.2} s of audio so far)",
-            self.pieces,
-            self.audio_s
-        );
-    }
-
-    /// The totals. `read` is the whole read's sample count and rate when it completed, so a whole or boundary read,
-    /// which hands over no pieces, still logs its audio and RTF; without it the pieces' sum stands.
-    fn end(&self, outcome: &str, read: Option<(usize, u32)>) {
-        if !self.on {
-            return;
-        }
-        let wall = self.start.elapsed().as_secs_f64();
-        let engine = self.engine_s();
-        let audio = match read {
-            Some((samples, rate)) => samples as f64 / f64::from(rate.max(1)),
-            None => self.audio_s,
-        };
-        let rtf = (audio > 0.0).then(|| engine / audio);
-        let fields = serde_json::json!({"outcome": outcome, "pieces": self.pieces, "audio_s": audio,
-            "total_s": engine, "wall_s": wall, "rtf": rtf, "first_piece_s": self.first_s});
-        let rtf = rtf.map_or("n/a".to_string(), |r| format!("{r:.3}"));
-        let first = self
-            .first_s
-            .map_or(String::new(), |s| format!(", first piece at {s:.2} s"));
-        tracing::info!(
-            target: "ggtts",
-            component = "render",
-            event = "end",
-            fields_json = %fields,
-            "read {outcome}: {} pieces, {audio:.2} s of audio in {engine:.2} s of engine time (RTF {rtf}; {wall:.2} s \
-             wall){first}",
-            self.pieces
-        );
-    }
-}
-
 /// How a failed read ends in the log: a user stop (the callback returned false) is `stopped`, a cancel signal is
 /// `cancelled`, anything else `failed`.
 fn outcome(e: &RenderError, cancelled: bool) -> &'static str {
@@ -493,7 +377,13 @@ pub fn document_refusal(key: &str, at_load: bool) -> Option<&'static str> {
         ("render", "measure_timings") | ("observe", "timing_report" | "duration_report") => {
             "a binding returns the samples, not timings or reports"
         }
-        ("observe", "log_level" | "log_format") => "a binding writes no log: its errors are its codes and messages",
+        // The level reaches the subscriber the front end installed (`crate::log`); it is the process's, so it is set
+        // when an engine loads.
+        ("observe", "log_level") if at_load => return None,
+        ("observe", "log_level") => "the log level is the process's: give it in the load document",
+        ("observe", "log_format") => {
+            "a binding's log goes to its platform's own log (logcat, Python's logging, the host's subscriber),              which owns the format"
+        }
         ("observe", "trace" | "trace_level") if at_load => "a trace is per render: give it in the render document",
         ("observe", "trace" | "trace_level") => return None,
         ("observe", "codes" | "layer_stats" | "layer_stats_layers" | "feedback_page") => {
@@ -519,7 +409,9 @@ pub fn document_refusal(key: &str, at_load: bool) -> Option<&'static str> {
 }
 
 /// Refuses an option a binding does not take in this document ([`document_refusal`]), a stream other than
-/// `"levelled"` or `"raw"`, and a level hold on a raw stream, as [`ERR_ARG`] naming the option.
+/// `"levelled"` or `"raw"`, and a level hold on a raw stream, as [`ERR_ARG`] naming the option. A load document that
+/// passes and names `observe.log_level` sets the process's log level ([`crate::log::set_level`]): every binding's load
+/// makes this check, so every binding carries the level.
 pub fn check_document(o: &Options, at_load: bool) -> Result<(), Fail> {
     for key in o.marks.sources.keys() {
         if let Some(why) = document_refusal(key, at_load) {
@@ -543,6 +435,17 @@ pub fn check_document(o: &Options, at_load: bool) -> Result<(), Fail> {
             "output.stream_level_seconds",
             "output.stream_level_seconds: a raw stream has no level step to hold",
         ));
+    }
+    if at_load {
+        if let Some(name) = o.observe.log_level.as_deref() {
+            let level = ggtts_core::logging::Level::parse(name).ok_or_else(|| {
+                key_err(
+                    "observe.log_level",
+                    format!("observe.log_level: error, warn, info, debug or trace, not {name:?}"),
+                )
+            })?;
+            crate::log::set_level(level);
+        }
     }
     Ok(())
 }
@@ -876,7 +779,7 @@ fn render_document_inner(
         header.set_reported(&options::record(&o, engine.info()));
         emit_header(events, &header);
     }
-    let mut log = ReadLog::start(|| options::record(&o, engine.info()), &engine.info().backend, &chunks);
+    let mut log = crate::log::ReadLog::start(|| options::record(&o, engine.info()), &engine.info().backend, &chunks);
     let mut hooks = Hooks::new();
     let mut obs = Observers::new(events, &mut hooks);
     if let Some(signal) = cancel {

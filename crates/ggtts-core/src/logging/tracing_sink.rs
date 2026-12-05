@@ -77,9 +77,14 @@ impl Visit for Fields {
             _ => {}
         }
     }
+    // A field given with `%` (Display) or `?` (Debug) arrives here: the engine's events give `fields_json = %value`.
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        if field.name() == "message" {
-            self.message = format!("{value:?}");
+        match field.name() {
+            "component" => self.component = format!("{value:?}"),
+            "event" => self.event = format!("{value:?}"),
+            "message" => self.message = format!("{value:?}"),
+            "fields_json" => self.fields_json = format!("{value:?}"),
+            _ => {}
         }
     }
 }
@@ -102,7 +107,12 @@ where
                     .duration_since(UNIX_EPOCH)
                     .ok()
                     .and_then(|d| u64::try_from(d.as_millis()).ok());
-                let extra: serde_json::Value = serde_json::from_str(&fields.fields_json).map_err(|_| fmt::Error)?;
+                // An engine event with no details has no `fields_json`; its record says `null`.
+                let extra: serde_json::Value = if fields.fields_json.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::from_str(&fields.fields_json).map_err(|_| fmt::Error)?
+                };
                 let level = event.metadata().level().as_str().to_ascii_lowercase();
                 let record = serde_json::json!({"format":"ggtts-log/1", "time_unix_ms":timestamp_ms,
                     "level":level, "component":fields.component, "event":fields.event,
@@ -187,9 +197,32 @@ impl LogSink {
     }
 }
 
+static STDERR: OnceLock<Output> = OnceLock::new();
+
+fn stderr_output() -> Output {
+    STDERR
+        .get_or_init(|| Arc::new(Mutex::new(Box::new(io::stderr()))))
+        .clone()
+}
+
+/// A `tracing` layer that writes each event to stderr in `format`, the format and the stderr handle of the CLI's
+/// own records, so the engine's log events (target `ggtts`: a read's start, pieces and end, ggml's notices) sit beside
+/// them (#865). The caller filters it; `ggtts-render` uses `ggtts_load::log::filter` at its `--log-level`.
+pub fn stderr_layer<S>(format: Format) -> impl tracing_subscriber::Layer<S>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    tracing_subscriber::fmt::layer()
+        .event_format(GgttsFormat(format))
+        .with_writer(MeasuredWriter {
+            output: stderr_output(),
+            failures: Arc::new(AtomicU64::new(0)),
+        })
+        .log_internal_errors(false)
+}
+
 pub(super) fn stderr(settings: Settings) -> Arc<LogSink> {
     static SINKS: OnceLock<Mutex<HashMap<Settings, Arc<LogSink>>>> = OnceLock::new();
-    static STDERR: OnceLock<Output> = OnceLock::new();
     let start = Instant::now();
     let mut sinks = SINKS
         .get_or_init(Default::default)
@@ -198,10 +231,7 @@ pub(super) fn stderr(settings: Settings) -> Arc<LogSink> {
     LOG_LOCK_WAIT_NS.fetch_add(elapsed_ns(start), Ordering::Relaxed);
     let sink = sinks
         .entry(settings)
-        .or_insert_with(|| {
-            let output = STDERR.get_or_init(|| Arc::new(Mutex::new(Box::new(io::stderr()))));
-            Arc::new(LogSink::from_output(settings, output.clone()))
-        })
+        .or_insert_with(|| Arc::new(LogSink::from_output(settings, stderr_output())))
         .clone();
     LOG_SINK_NS.fetch_add(elapsed_ns(start), Ordering::Relaxed);
     sink

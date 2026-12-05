@@ -632,20 +632,20 @@ fn open_options(
 
 /// On Android, route the engine's `tracing` events to logcat under the tag `ggtts` (#865), through
 /// `tracing-android`'s layer, once per process and only if the host has not installed a global subscriber of its own.
-/// The filter takes target `ggtts` at `info` and above; `Targets` matches by prefix, so the `ggtts_*` crates' module
-/// targets (`ggtts_core::...`, `ggtts_qwen3_tts::...`) reach logcat too. `adb logcat -s ggtts` then shows each read's
-/// settings, plan and piece timings. Elsewhere it does nothing: a desktop or Rust host installs its own subscriber, if
-/// any, before the first load.
+/// The filter is the one every front end shares ([`ggtts_load::log::filter`]): the engine's targets (`ggtts` and the
+/// `ggtts_*` crates' module paths) at the load document's `observe.log_level`, `info` when unset, read on each event.
+/// `adb logcat -s ggtts` then shows each read's settings, plan and piece timings. Elsewhere it does nothing: a desktop
+/// or Rust host installs its own subscriber, if any, before the first load, and may filter it with the same
+/// [`ggtts_load::log::filter`].
 fn android_logcat() {
     #[cfg(target_os = "android")]
     {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             use tracing_subscriber::{layer::SubscriberExt, Layer};
-            let filter = tracing_subscriber::filter::Targets::new().with_target("ggtts", tracing::Level::INFO);
             // A logcat that cannot be opened leaves the reads unlogged, never failed.
             if let Ok(logcat) = tracing_android::layer("ggtts") {
-                let subscriber = tracing_subscriber::registry().with(logcat.with_filter(filter));
+                let subscriber = tracing_subscriber::registry().with(logcat.with_filter(ggtts_load::log::filter()));
                 let _ = tracing::subscriber::set_global_default(subscriber);
             }
         });

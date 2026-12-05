@@ -658,7 +658,8 @@ pub const TABLE: &[Descriptor] = &[
         flags: &["--stream-unit"],
         variants: Some(STREAM_UNITS),
         help: "What the output is handed at a time. chunk: each kept chunk, judged and trimmed. frame (qwen3-tts \
-               only): the first chunk as its frames are decoded, by the carried-state frame decoder, so on a raw stream, or \
+               only): the first chunk as its frames are decoded, by the carried-state frame decoder (by the exact prefix \
+               decoder where the codec decoder carries no state, as LiteRT's), so on a raw stream, or \
                a levelled one whose hold is short, first audio comes after about a second of frames instead of after the \
                whole first chunk (a levelled stream first writes when its hold is full, so its default 5 s hold gains \
                nothing on a short first chunk); that chunk is drawn once (heard before it is judged, so never redrawn) and \

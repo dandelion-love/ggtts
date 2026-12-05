@@ -11,9 +11,9 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-## v1.0.0 (2026-12-04)
+## v1.0.1 (RELEASE_DATE)
 
-The first major release. It carries everything in v0.1.0 and the changes below. A fresh install now sets itself up for its device: the device profile picks the fastest speed-only settings for it, and the install fetches only the files that profile renders with.
+The first major release. It carries everything in v0.1.0 and the changes below. The v1.0.0 tag was never published: its Android app failed long reads on the GPU codec decoder (see Fixed), and v1.0.1 is that release with the fix. A fresh install now sets itself up for its device: the device profile picks the fastest speed-only settings for it, and the install fetches only the files that profile renders with.
 
 **Device profiles and measured speed, default 1.7B model (4-bit talker).** RTF is generation time over audio length, model load excluded; lower is faster, and below 1 is faster than real time. The app figures also include the wait for the first piece.
 
@@ -54,6 +54,7 @@ Desktop numbers are the median of 3 rounds, one app launch per arm per round, id
 
 ### Fixed
 
+- LITERT_LONG_CHUNK_FIX_PENDING: on Android with the GPU codec decoder, a chunk longer than the LiteRT file's largest decode size (192 frames) no longer fails the whole read. On a Galaxy Tab S9 a 154-character text gave a 241-frame chunk and the read errored out.
 - **Adaptive buffering waits for real audio before it starts its clock.** An empty audio callback no longer starts adaptive output or records the first sample. A late acknowledgment of the final sentence boundary no longer counts toward the next buffer deadline, which had released the wait at once.
 - **On a Galaxy Tab S9 the Flutter app no longer runs out of memory on its first read with the GPU codec decoder.** The app had never declared the vendor OpenCL library, so LiteRT fell back to its OpenGL delegate, whose GPU memory grew from 1.19 GB to 5.39 GB over a story read until Android ended the app; the app now declares it, and the same read holds 2.74 GB on OpenCL. The first read after "Download model" also no longer reloads the prepared engine: a read that needs no network takes the prepared model's `offline` value, and any later reload logs the keys that caused it.
 

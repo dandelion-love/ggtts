@@ -5,9 +5,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 
+/// The library build the tests' app loads.
+const libBuild = 'v1.0.2 abc1234';
+
 /// A configure report (`ggtts-profile/1`) as ggtts_configure returns it.
-Map<String, Object?> report(String profile, {bool fetched = false}) => {
+Map<String, Object?> report(
+  String profile, {
+  bool fetched = false,
+  Object? build = libBuild,
+}) => {
   'format': 'ggtts-profile/1',
+  if (build != null) 'ggtts_build': build,
   'profile': profile,
   'picked_by': 'auto',
   'settings': <String, Object?>{},
@@ -54,6 +62,7 @@ void main() {
             'capabilities': <String, Object?>{},
           },
           deviceProfileFile: () async => kept,
+          libraryBuildOverride: () => libBuild,
           configureOverride: (doc) {
             calls.add(doc);
             return configure(doc);
@@ -110,5 +119,51 @@ void main() {
     expect(find.textContaining('no cache folder'), findsOneWidget);
     expect(find.byKey(const Key('optimize_note')), findsOneWidget);
     expect(find.textContaining('Could not set up'), findsOneWidget);
+  });
+
+  // #843: a report from another build of the library (an app update), one
+  // naming no build, or one with garbage in the field is stale, so the kept
+  // profile is not shown and the next prepare configures again.
+  for (final stale in <Object?>[
+    'v1.0.1 0ld0000',
+    null,
+    42,
+    <String, Object?>{},
+  ]) {
+    testWidgets('a kept report with ggtts_build $stale is stale', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () =>
+            kept.writeAsString(jsonEncode(report('desktop-cpu', build: stale))),
+      );
+      final calls = await pump(tester, (_) async => report('desktop-cuda'));
+      expect(find.text('Device profile: desktop-cpu (auto)'), findsNothing);
+      expect(find.text('Device profile: not set up'), findsOneWidget);
+      // The next configure (here Optimize; on Android the next prepare of a
+      // published model) runs again instead of returning the stale profile.
+      await tester.ensureVisible(find.byKey(const Key('optimize_for_device')));
+      await tester.tap(find.byKey(const Key('optimize_for_device')));
+      await settle(tester);
+      expect(calls, hasLength(1), reason: 'configured again');
+      expect(find.text('Device profile: desktop-cuda (auto)'), findsOneWidget);
+    });
+  }
+
+  testWidgets('a kept report that is not JSON never crashes the app', (
+    tester,
+  ) async {
+    await tester.runAsync(() => kept.writeAsString('{ not json'));
+    await pump(tester, (_) async => report('desktop-cuda'));
+    expect(find.text('Device profile: not set up'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('a report is current only for the same, known build', () {
+    expect(keptReportIsCurrent({'ggtts_build': libBuild}, libBuild), isTrue);
+    expect(keptReportIsCurrent({'ggtts_build': libBuild}, null), isFalse);
+    expect(keptReportIsCurrent({'ggtts_build': 'other'}, libBuild), isFalse);
+    expect(keptReportIsCurrent({'ggtts': libBuild}, libBuild), isFalse);
+    expect(keptReportIsCurrent([libBuild], libBuild), isFalse);
   });
 }

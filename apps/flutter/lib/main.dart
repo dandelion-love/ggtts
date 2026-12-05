@@ -1124,6 +1124,15 @@ Future<bool> _prefetchSteering(String url, String? cacheDir) => Isolate.run(() {
   return true;
 });
 
+/// Whether a kept configure report was made by the library build the app now
+/// loads (#843). An unknown build, a report naming none, or another build is
+/// stale: the app configures again rather than trust it.
+bool keptReportIsCurrent(Object? report, String? libraryBuild) =>
+    libraryBuild != null &&
+    report is Map &&
+    report['ggtts_build'] is String &&
+    report['ggtts_build'] == libraryBuild;
+
 class ReadPage extends StatefulWidget {
   const ReadPage({
     super.key,
@@ -1149,6 +1158,7 @@ class ReadPage extends StatefulWidget {
     this.loadCatalogOverride,
     this.configureOverride,
     this.deviceProfileFile,
+    this.libraryBuildOverride,
     this.prefetchSteeringOverride,
     this.adaptiveTrialOverride,
     this.adaptiveConfig,
@@ -1199,6 +1209,11 @@ class ReadPage extends StatefulWidget {
   /// the app's support folder unless a test names another.
   @visibleForTesting
   final Future<File> Function()? deviceProfileFile;
+
+  /// Stands in for ggtts_version (#843): the build of the library the app
+  /// loads, which a kept configure report must name to be used.
+  @visibleForTesting
+  final String? Function()? libraryBuildOverride;
   @visibleForTesting
   final Future<bool> Function(String, String?)? prefetchSteeringOverride;
   final bool? adaptiveTrialOverride;
@@ -2054,12 +2069,21 @@ class _ReadPageState extends State<ReadPage> {
       : File('${(await readAppSupportDirectory()).path}/device-profile.json');
 
   /// The profile kept from the last configure, so the app shows it from the
-  /// start rather than "not set up" until the next configure.
+  /// start rather than "not set up" until the next configure. A report made by
+  /// another build of the library (an app update), or naming no build, is
+  /// stale and is not used, so the next prepare configures again (#843).
   Future<DeviceProfile?> _readKeptProfile() async {
     try {
-      final profile = DeviceProfile.fromReport(
-        jsonDecode(await (await _keptProfileFile()).readAsString()),
+      final report = jsonDecode(
+        await (await _keptProfileFile()).readAsString(),
       );
+      if (!keptReportIsCurrent(
+        report,
+        (widget.libraryBuildOverride ?? libraryBuildNative)(),
+      )) {
+        return null;
+      }
+      final profile = DeviceProfile.fromReport(report);
       if (profile != null && _deviceProfile == null) {
         return _setDeviceProfile(profile);
       }

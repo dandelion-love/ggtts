@@ -21,7 +21,8 @@
  *  10  ggtts_model_catalog
  *  11  ggtts_prefetch_steer
  *  12  combined evidence, boundary streaming, catalog, steering and adaptive clock APIs
- *  13  ggtts_configure */
+ *  13  ggtts_configure
+ *  14  ggtts_version */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -32,7 +33,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 13
+#define GGTTS_ABI_VERSION 14
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -100,6 +101,9 @@ typedef struct ggtts_settings {
 int32_t ggtts_load_with(const char *engine, const char *model, const char *codec, const char *voice, int32_t threads,
                         const ggtts_settings *settings, uint64_t *handle);
 uint32_t ggtts_abi_version(void);
+/* Version 14: this library's build, "<version> <commit>", the value a ggtts_configure report records as
+ * "ggtts_build"; a host that kept a report configures again when they differ. Static UTF-8; do not free. */
+const char *ggtts_version(void);
 /* Static UTF-8 JSON listing verified installable releases; do not free. */
 const char *ggtts_model_catalog(void);
 /* Fetch a steering URL independently of a model. cache_dir may be NULL for

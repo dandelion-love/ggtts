@@ -231,14 +231,15 @@ fn the_header_reads_the_same_with_lf_and_crlf_endings() {
 }
 
 #[test]
-fn the_abi_version_is_13_in_the_library_and_the_header() {
-    assert_eq!(ggtts_abi_version(), 13);
-    assert_eq!(GGTTS_ABI_VERSION, 13);
+fn the_abi_version_is_14_in_the_library_and_the_header() {
+    assert_eq!(ggtts_abi_version(), 14);
+    assert_eq!(GGTTS_ABI_VERSION, 14);
     let header = include_str!("../include/ggtts.h");
-    assert_eq!(header_version(header), Some(13), "the header's version");
+    assert_eq!(header_version(header), Some(14), "the header's version");
     // Version 5's functions are declared as the library exports them.
     for decl in [
         "const char *ggtts_model_catalog(void);",
+        "const char *ggtts_version(void);",
         "const char *ggtts_options_schema(void);",
         "int32_t ggtts_capabilities(uint64_t handle, char **json);",
         "void ggtts_string_free(char *s);",
@@ -711,4 +712,18 @@ fn public_header_compiles_as_c_and_cpp() {
             .unwrap();
         assert!(child.wait().unwrap().success(), "{compiler} rejected ggtts.h");
     }
+}
+
+/// #843: `ggtts_version` is this build's identity, the value a configure report records as `ggtts_build`, and the same
+/// static pointer on every call.
+#[test]
+fn the_library_names_its_build() {
+    let p = ggtts_version();
+    assert_eq!(p, ggtts_version(), "static: the same pointer");
+    let text = unsafe { std::ffi::CStr::from_ptr(p) }.to_str().unwrap();
+    assert_eq!(text, ggtts_core::build_id());
+    assert!(
+        text.starts_with(ggtts_core::VERSION) && text.ends_with(ggtts_core::SOURCE_COMMIT),
+        "{text}"
+    );
 }

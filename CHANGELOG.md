@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.4 (2026-12-05)
+
+**A read that `auto` batches is now recorded as batched, from its start.** This fixes v1.0.3's known issue.
+
 ### Fixed
 
 - **A read that `auto` batches says so from its start** ([#899](https://github.com/dandelion-love/ggtts/issues/899)). In v1.0.3 its settings record and its `read start` log line named `overlapped`, identity `exact`, while the timing report named `batched`. They now name `batched`, identity `distribution`, `picked_by` `auto`, in every front end, from the same decision that picks the scheduler.

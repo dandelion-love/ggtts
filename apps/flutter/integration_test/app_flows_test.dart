@@ -1,0 +1,595 @@
+// The app's common reads, run on a connected phone with the real engine, the
+// real models and the app's default settings. tool/device_flows.py drives it
+// (`flutter test` on the device, plus the system pickers through adb) and
+// collects the report this file writes; see integration_test/README.md.
+//
+// Each flow writes one entry to <app support>/ui-flows/report.json as it
+// ends, passed or failed, so a run that dies part way still says how far it
+// got. A failed flow also writes an app-only PNG of the screen beside it.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/saved_reads.dart';
+
+// Texts come from the runner (FLOW_TEXTS: base64 of a JSON object, so newlines
+// and CJK survive every host's command line), which reads them from the
+// repository's public fixtures; this file holds no copy of them.
+final Map<String, Object?> _texts = const String.fromEnvironment(
+  'FLOW_TEXTS',
+).isEmpty
+    ? const {}
+    : (jsonDecode(
+            utf8.decode(base64.decode(const String.fromEnvironment('FLOW_TEXTS'))),
+          )
+          as Map)
+        .cast<String, Object?>();
+String _text(String key) {
+  final v = _texts[key];
+  if (v is! String || v.isEmpty) {
+    throw StateError('FLOW_TEXTS has no $key: run through tool/device_flows.py');
+  }
+  return v;
+}
+
+String get shortText => _text('short');
+String get storyStart => _text('story_start');
+String get storyText => _text('story');
+String get longText => _text('long');
+int get longCeiling => (_texts['long_ceiling'] as int?) ?? 120;
+String get epubName => (_texts['epub'] as String?) ?? '';
+const runId = String.fromEnvironment('FLOW_RUN_ID', defaultValue: 'local');
+const onlyFlows = String.fromEnvironment('FLOW_ONLY');
+
+bool selected(String name) =>
+    onlyFlows.isEmpty || onlyFlows.split(',').contains(name);
+
+/// What one flow saw. Lines are the app's own text, as a person reads them.
+class FlowRecord {
+  FlowRecord(this.name);
+  final String name;
+  final watch = Stopwatch()..start();
+  final reads = <Map<String, Object?>>[];
+  final notes = <String>[];
+  bool? passed;
+  String? error;
+  String? screenshot;
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'passed': passed,
+    'seconds': watch.elapsedMilliseconds / 1000,
+    'reads': reads,
+    'notes': notes,
+    'error': error,
+    'screenshot': screenshot,
+  };
+}
+
+Future<Directory> reportDir() async {
+  final dir = Directory('${(await readAppSupportDirectory()).path}/ui-flows');
+  await dir.create(recursive: true);
+  return dir;
+}
+
+Future<void> writeRecord(FlowRecord record) async {
+  final file = File('${(await reportDir()).path}/report.json');
+  Map<String, Object?> report = {'run_id': runId, 'flows': <Object?>[]};
+  if (await file.exists()) {
+    final old = jsonDecode(await file.readAsString()) as Map<String, Object?>;
+    if (old['run_id'] == runId) report = old;
+  }
+  final flows = (report['flows'] as List)
+      .where((f) => (f as Map)['name'] != record.name)
+      .toList()
+    ..add(record.toJson());
+  report['flows'] = flows;
+  await file.writeAsString(
+    const JsonEncoder.withIndent('  ').convert(report),
+    flush: true,
+  );
+  // Also on the test log, so a run whose report cannot be pulled still shows it.
+  // ignore: avoid_print
+  print('ggtts-flow ${jsonEncode(record.toJson())}');
+}
+
+class Driver {
+  Driver(this.tester, this.record);
+  final WidgetTester tester;
+  final FlowRecord record;
+  final boundary = GlobalKey();
+
+  Future<void> start() async {
+    await tester.pumpWidget(
+      RepaintBoundary(key: boundary, child: const ReadApp()),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  Future<void> pump([int ms = 200]) =>
+      tester.pump(Duration(milliseconds: ms));
+
+  bool shown(Finder f) => f.evaluate().isNotEmpty;
+
+  String? text(Finder f) {
+    final e = f.evaluate();
+    if (e.isEmpty) return null;
+    final w = e.first.widget;
+    if (w is Text) return w.data ?? w.textSpan?.toPlainText();
+    final t = find.descendant(of: f, matching: find.byType(Text)).evaluate();
+    return t.isEmpty ? null : ((t.first.widget as Text).data);
+  }
+
+  String statusLine() =>
+      text(find.byKey(const Key('status')).first) ?? '(no status line)';
+
+  String? errorLine() => text(find.byKey(const Key('error')));
+
+  /// Waits for any of [finders]; returns the index of the first shown. Fails
+  /// at once when the app shows an error card, naming its text.
+  Future<int> waitAny(
+    List<Finder> finders,
+    Duration limit, {
+    String what = 'control',
+    bool errorFails = true,
+    void Function()? onTick,
+  }) async {
+    final clock = Stopwatch()..start();
+    while (true) {
+      for (var i = 0; i < finders.length; i++) {
+        if (shown(finders[i])) return i;
+      }
+      if (errorFails && shown(find.byKey(const Key('error')))) {
+        throw StateError(
+          'App error while waiting for $what: ${statusLine()} / ${errorLine()}',
+        );
+      }
+      if (clock.elapsed > limit) {
+        throw StateError(
+          'Timed out after ${limit.inSeconds} s waiting for $what; status: ${statusLine()}',
+        );
+      }
+      onTick?.call();
+      await pump();
+    }
+  }
+
+  Future<void> tap(Finder f) async {
+    await tester.ensureVisible(f.first);
+    await pump(100);
+    await tester.tap(f.first);
+    await pump(100);
+  }
+
+  /// The model is ready, from the cache or the shared folder. Never downloads.
+  Future<void> ready({Duration limit = const Duration(minutes: 3)}) async {
+    await waitAny(
+      [find.text('Speak')],
+      limit,
+      what: 'the prepared model',
+    );
+    await waitAny(
+      [
+        find.byWidgetPredicate(
+          (w) =>
+              w is FilledButton &&
+              w.onPressed != null &&
+              find
+                  .descendant(
+                    of: find.byWidget(w),
+                    matching: find.text('Speak'),
+                  )
+                  .evaluate()
+                  .isNotEmpty,
+        ),
+        find.text('Download model'),
+        find.text('Download missing model files'),
+      ],
+      limit,
+      what: 'Speak to be enabled',
+    ).then((i) {
+      if (i != 0) {
+        throw StateError(
+          'The model is not installed on this phone: run the fresh-install flow first',
+        );
+      }
+    });
+  }
+
+  Future<void> enterText(String value) async {
+    await tester.enterText(find.byKey(const Key('text')), value);
+    await pump();
+  }
+
+  /// Speaks the text in the box and waits for the read to end. Returns what
+  /// the read showed: how it ended, the timing panel's lines, and the number
+  /// of times the output buffer ran empty after the first audio.
+  Future<Map<String, Object?>> speak(
+    String label, {
+    Duration limit = const Duration(minutes: 10),
+    Future<void> Function()? whilePlaying,
+  }) async {
+    final clock = Stopwatch()..start();
+    await tap(find.text('Speak'));
+    var underruns = 0;
+    var empty = false;
+    var heard = false;
+    double? firstAudioWall;
+    void tick() {
+      final timing = text(find.byKey(const Key('read_timing'))) ?? '';
+      if (!heard && timing.startsWith('First audio')) {
+        heard = true;
+        firstAudioWall = clock.elapsedMilliseconds / 1000;
+      }
+      final nowEmpty = shown(find.text('Buffer empty'));
+      if (heard && nowEmpty && !empty) underruns++;
+      empty = nowEmpty;
+    }
+
+    if (whilePlaying != null) {
+      await waitAny(
+        [find.textContaining('First audio handed to output')],
+        limit,
+        what: 'first audio',
+        onTick: () {
+          if (!shown(find.byKey(const Key('read_timing'))) &&
+              shown(find.text('Details'))) {
+            tester.tap(find.text('Details'));
+          }
+        },
+      );
+      tick();
+      await whilePlaying();
+    }
+    final end = await waitAny(
+      [
+        find.text('Save read'),
+        find.text('Read stopped.'),
+        find.byKey(const Key('error')),
+      ],
+      limit,
+      what: 'the end of read "$label"',
+      errorFails: false,
+      onTick: () {
+        // The timing panel only draws while Details is open.
+        if (!shown(find.byKey(const Key('read_timing'))) &&
+            shown(find.text('Details'))) {
+          tester.tap(find.text('Details'));
+        }
+        tick();
+      },
+    );
+    // Let the final timing lines settle.
+    await pump(500);
+    if (shown(find.text('Details'))) await tap(find.text('Details'));
+    final timing = text(find.byKey(const Key('read_timing')));
+    final rtf = text(find.byKey(const Key('real_time_summary')));
+    final firstAudio = RegExp(
+      r'First audio handed to output after ([0-9.]+) s',
+    ).firstMatch(timing ?? '');
+    final read = <String, Object?>{
+      'label': label,
+      'characters': text(find.byKey(const Key('char_count'))),
+      'ended': ['completed', 'stopped', 'failed'][end],
+      'status': statusLine(),
+      'error': end == 2 ? errorLine() : null,
+      'rtf_line': rtf,
+      'timing_line': timing,
+      'first_audio_s': firstAudio == null
+          ? null
+          : double.parse(firstAudio.group(1)!),
+      'first_audio_wall_s': firstAudioWall,
+      'underruns': underruns,
+      'decoder': text(find.byKey(const Key('active_codec_runtime'))),
+      'wall_s': clock.elapsedMilliseconds / 1000,
+    };
+    record.reads.add(read);
+    return read;
+  }
+
+  /// Fails unless [read] played to the end.
+  void mustComplete(Map<String, Object?> read) {
+    if (read['ended'] != 'completed') {
+      throw StateError(
+        'Read "${read['label']}" ${read['ended']}: ${read['status']} ${read['error'] ?? ''}',
+      );
+    }
+    if (read['rtf_line'] == null) {
+      throw StateError('Read "${read['label']}" completed with no RTF line');
+    }
+  }
+
+  Future<void> discard() async {
+    if (shown(find.text('Discard read'))) {
+      await tap(find.text('Discard read'));
+      await waitAny([find.text('Read discarded.')], const Duration(seconds: 30));
+    }
+  }
+
+  Future<String> screenshot(String name) async {
+    await pump();
+    final ro = boundary.currentContext?.findRenderObject();
+    if (ro is! RenderRepaintBoundary) return '(no screen)';
+    final image = await ro.toImage(pixelRatio: 1);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    final file = File('${(await reportDir()).path}/$name.png');
+    await file.writeAsBytes(bytes!.buffer.asUint8List(), flush: true);
+    return file.uri.pathSegments.last;
+  }
+}
+
+/// Runs [body] as one recorded flow: the entry is written whatever happens,
+/// with a screenshot when it fails, and the failure still fails the test.
+void flow(
+  String name,
+  Future<void> Function(Driver d) body, {
+  Duration timeout = const Duration(minutes: 20),
+  Map<String, Object?> Function(Map<String, Object?>)? settings,
+}) {
+  testWidgets(name, (tester) async {
+    if (!selected(name)) {
+      markTestSkipped('not selected');
+      return;
+    }
+    final record = FlowRecord(name);
+    final d = Driver(tester, record);
+    try {
+      if (settings == null) {
+        await d.start();
+        await body(d);
+      } else {
+        await withSettings(settings, () async {
+          await d.start();
+          await body(d);
+        });
+      }
+      record.passed = true;
+    } catch (error) {
+      record.passed = false;
+      record.error = error.toString();
+      try {
+        record.screenshot = await d.screenshot('$name-failed');
+      } catch (e) {
+        record.notes.add('screenshot failed: $e');
+      }
+      rethrow;
+    } finally {
+      await writeRecord(record);
+      // Leave nothing pending for the next flow.
+      try {
+        await d.discard();
+      } catch (_) {}
+    }
+  }, timeout: Timeout(timeout));
+}
+
+Future<File> settingsFile() async =>
+    File('${(await readAppSupportDirectory()).path}/options.json');
+
+/// Runs [body] with the app's settings file changed by [edit], and puts the
+/// file back as it was afterwards.
+Future<void> withSettings(
+  Map<String, Object?> Function(Map<String, Object?>) edit,
+  Future<void> Function() body,
+) async {
+  final file = await settingsFile();
+  final before = await file.exists() ? await file.readAsString() : null;
+  final current = before == null
+      ? <String, Object?>{}
+      : (jsonDecode(before) as Map).cast<String, Object?>();
+  await file.writeAsString(jsonEncode(edit(current)), flush: true);
+  try {
+    await body();
+  } finally {
+    if (before == null) {
+      if (await file.exists()) await file.delete();
+    } else {
+      await file.writeAsString(before, flush: true);
+    }
+  }
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  // A fresh install has no model: Download model opens the system folder
+  // picker (the runner chooses the test folder in it), installs the default
+  // model there, and the first read plays to the end.
+  flow('fresh-install', (d) async {
+    final i = await d.waitAny(
+      [
+        find.text('Download model'),
+        find.text('Download missing model files'),
+        find.text('Model ready.'),
+      ],
+      const Duration(minutes: 2),
+      what: 'the first-run model state',
+      errorFails: false,
+    );
+    if (i == 2) {
+      throw StateError(
+        'The model is already installed: this is not a fresh install (run with --fresh)',
+      );
+    }
+    await d.tap(find.text(i == 0 ? 'Download model' : 'Download missing model files'));
+    d.record.notes.add('download started');
+    final clock = Stopwatch()..start();
+    await d.ready(limit: const Duration(minutes: 40));
+    d.record.notes.add(
+      'model ready ${clock.elapsed.inSeconds} s after Download model',
+    );
+    await d.enterText(shortText);
+    d.mustComplete(await d.speak('short line'));
+  }, timeout: const Duration(minutes: 50));
+
+  flow('short-line', (d) async {
+    await d.ready();
+    await d.enterText(shortText);
+    d.mustComplete(await d.speak('short line'));
+  });
+
+  // v1.0.0's stopped release: this passage gave a chunk past the default
+  // LiteRT decoder's largest signature on a Galaxy Tab S9 and the read failed.
+  flow('story-154', (d) async {
+    await d.ready();
+    await d.enterText(storyStart);
+    d.mustComplete(
+      await d.speak('story start', limit: const Duration(minutes: 8)),
+    );
+  });
+
+  flow('story-46s', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    d.mustComplete(
+      await d.speak('whole story', limit: const Duration(minutes: 12)),
+    );
+  });
+
+  // Chunks of about 20 s each: a chunk ceiling well past the default 45
+  // characters makes every chunk longer than the 192-frame (16 s) signature,
+  // rather than leaving it to a slow draw.
+  flow(
+    'long-chunks',
+    (d) async {
+      await d.ready();
+      await d.enterText(longText);
+      final read = await d.speak(
+        'long chunks (ceiling $longCeiling)',
+        limit: const Duration(minutes: 15),
+      );
+      d.mustComplete(read);
+      final audio = RegExp(r'for ([0-9.]+) s of audio').firstMatch(
+        '${read['rtf_line']}',
+      );
+      d.record.notes.add('audio ${audio?.group(1)} s');
+    },
+    timeout: const Duration(minutes: 25),
+    settings: (s) {
+      final render = Map<String, Object?>.from(
+        (s['render'] as Map?)?.cast<String, Object?>() ?? {},
+      )..['chunk_ceiling'] = longCeiling;
+      return {...s, 'render': render};
+    },
+  );
+
+  flow('stop-and-speak-again', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final stopped = await d.speak(
+      'stopped story',
+      whilePlaying: () async {
+        for (var i = 0; i < 15; i++) {
+          await d.pump();
+        }
+        await d.tap(find.text('Stop'));
+      },
+    );
+    if (stopped['ended'] != 'stopped') {
+      throw StateError(
+        'Stop did not stop the read: ended ${stopped['ended']}, ${stopped['status']}',
+      );
+    }
+    final rtf = '${stopped['rtf_line']}';
+    if (!rtf.contains('so far')) {
+      throw StateError('The stopped read\'s RTF line is not partial: $rtf');
+    }
+    await d.waitAny([find.text('Speak')], const Duration(seconds: 30));
+    await d.enterText(shortText);
+    d.mustComplete(await d.speak('speak again'));
+  });
+
+  // Another voice on the page and the ggml decoder in Settings: the next
+  // read is prepared and rendered with both, as its saved options show.
+  flow('voice-and-decoder', (d) async {
+    await d.ready();
+    await d.tap(find.byKey(const Key('voice')));
+    await d.pump(500);
+    final items = find.descendant(
+      of: find.byType(Scrollable).last,
+      matching: find.byType(Text),
+    );
+    final names = items
+        .evaluate()
+        .map((e) => (e.widget as Text).data)
+        .whereType<String>()
+        .where((n) => n != 'Model default')
+        .toSet()
+        .toList();
+    if (names.length < 2) {
+      throw StateError('Fewer than two voices to choose from: $names');
+    }
+    final voice = names[1];
+    await d.tap(find.text(voice).last);
+    d.record.notes.add('voice $voice');
+    await withSettings((s) => s, () async {
+      await d.tap(find.byTooltip('Settings'));
+      await d.waitAny(
+        [find.byKey(const Key('codec_runtime'))],
+        const Duration(seconds: 30),
+      );
+      await d.tap(find.byKey(const Key('codec_runtime')));
+      await d.pump(500);
+      await d.tap(find.text('ggml').last);
+      await d.tap(find.text('Save settings'));
+      await d.ready();
+      final decoder = d.text(find.byKey(const Key('active_codec_runtime')));
+      if (decoder != 'Decoder: ggml') {
+        throw StateError('After choosing ggml the page shows "$decoder"');
+      }
+      await d.enterText(shortText);
+      d.mustComplete(await d.speak('$voice on ggml'));
+      final pending = await SavedReads(
+        Directory('${(await readAppSupportDirectory()).path}/reads'),
+      ).completedPending();
+      if (pending.isEmpty) throw StateError('The read left no pending read');
+      final load =
+          ((pending.last.options['load_document'] as Map?)?['load'] as Map?) ??
+          {};
+      d.record.notes.add(
+        'read options: speaker ${load['speaker']}, codec_runtime ${load['codec_runtime']}',
+      );
+      if (load['speaker'] != voice) {
+        throw StateError('The read used speaker ${load['speaker']}, not $voice');
+      }
+      if (load['codec_runtime'] != 'ggml') {
+        throw StateError(
+          'The read used codec_runtime ${load['codec_runtime']}, not ggml',
+        );
+      }
+    });
+  });
+
+  // The runner pushes a small EPUB made from the public story fixture into
+  // the test folder and picks it in the system document picker.
+  flow('epub-chapter', (d) async {
+    await d.ready();
+    await d.tap(find.byTooltip('Open EPUB'));
+    await d.waitAny(
+      [find.byKey(const Key('chapter'))],
+      const Duration(minutes: 2),
+      what: 'the opened book ($epubName)',
+    );
+    d.record.notes.add('chapter ${d.text(find.byKey(const Key('chapter')))}');
+    final read = await d.speak(
+      'chapter 1 start',
+      whilePlaying: () async {
+        for (var i = 0; i < 25; i++) {
+          await d.pump();
+        }
+        await d.tap(find.text('Stop'));
+      },
+    );
+    if (read['ended'] != 'stopped' || read['first_audio_s'] == null) {
+      throw StateError(
+        'The chapter did not start playing: ${read['ended']}, ${read['status']}',
+      );
+    }
+  });
+}

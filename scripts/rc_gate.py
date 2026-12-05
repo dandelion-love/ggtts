@@ -145,8 +145,10 @@ def tq1_entry(path, returncode=None, log_text="", expected=None):
     return entry
 
 
-def evaluate(cpu, gpu, instrument):
+def evaluate(cpu, gpu, instrument, device):
     states = list(cpu.values()) + [v["status"] for v in gpu.values()] + [v["status"] for v in instrument.values()]
+    # The device flows pass, or are waived with a recorded reason; nothing else lets a release through.
+    states.append("pass" if device.get("status") in ("pass", "waived") else device.get("status", "incomplete"))
     # The Kitten probe's TQ1_0 checks are reported beside it: unrun, they keep the gate from a pass.
     states.append(gpu.get("kitten", {}).get("tq1", {}).get("status", "incomplete"))
     if "fail" in states:
@@ -155,6 +157,83 @@ def evaluate(cpu, gpu, instrument):
             or set(instrument) != {"cpu", "cuda"}):
         return "incomplete"
     return "pass" if states and all(s == "pass" for s in states) else "incomplete"
+
+
+# The app's device flows (apps/flutter/tool/device_flows.py): every flow, on the gated commit, from a fresh install.
+DEVICE_FLOWS_SCHEMA = "ggtts-device-flows/1"
+DEVICE_FLOWS_SCRIPT = "apps/flutter/tool/device_flows.py"
+
+
+def device_flow_names(work):
+    """The flows device_flows.py defines at the gated commit: a report must carry every one."""
+    text = (Path(work) / DEVICE_FLOWS_SCRIPT).read_text(encoding="utf-8")
+    block = re.search(r"^FLOWS = \[(.*?)^\]", text, re.S | re.M)
+    if not block:
+        raise ValueError(f"{DEVICE_FLOWS_SCRIPT}: no FLOWS list")
+    return re.findall(r'"([a-z0-9-]+)"', block.group(1))
+
+
+def check_device_report(path, commit, flows):
+    """The device entry for a device_flows.py report: pass only for a passing run of every flow on `commit`."""
+    entry = {"status": "fail", "report": str(path)}
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return dict(entry, status="incomplete", reason=f"unreadable device report: {exc}")
+    entry.update(phone=data.get("phone"), run_id=data.get("run_id"), commit=data.get("commit"),
+                 build=data.get("build"))
+    problems = []
+    if data.get("schema") != DEVICE_FLOWS_SCHEMA:
+        problems.append(f"schema {data.get('schema')!r}, not {DEVICE_FLOWS_SCHEMA}")
+    if data.get("commit") != commit:
+        problems.append(f"ran on {data.get('commit')}, not the gated commit {commit}")
+    if data.get("dirty"):
+        problems.append("ran from a checkout with uncommitted changes")
+    seen = {f.get("name"): f for f in data.get("flows", []) if isinstance(f, dict)}
+    missing = [n for n in flows if n not in seen]
+    if missing:
+        problems.append("flows not run: " + ", ".join(missing))
+    failed = [n for n in flows if n in seen and seen[n].get("passed") is not True]
+    if failed:
+        problems.append("flows failed: " + ", ".join(failed))
+    entry["flows"] = {n: ("pass" if seen[n].get("passed") is True else "fail") for n in flows if n in seen}
+    if not problems and data.get("passed") is not True:
+        problems.append("the report does not say passed")
+    if problems:
+        entry["reason"] = "; ".join(problems)
+        # Another commit or a partial run is not evidence either way.
+        if not failed and (missing or data.get("commit") != commit or data.get("dirty")):
+            entry["status"] = "incomplete"
+        return entry
+    entry["status"] = "pass"
+    return entry
+
+
+def device_stage(args, work, scratch, commit):
+    """Runs or reads the device flows, or records the waiver. A waiver is recorded beside whatever ran."""
+    try:
+        flows = device_flow_names(work)
+    except (OSError, ValueError) as exc:
+        return {"status": "incomplete", "reason": str(exc)}
+    entry = {"status": "incomplete", "reason": "no device report: give --device-serial, --device-report or "
+                                               "--device-waiver"}
+    if args.device_serial:
+        out = scratch / "device-flows"
+        native = command(["bash", "apps/flutter/tool/build_native.sh", "android"], work, scratch / "device-native.log")
+        if native:
+            entry = {"status": "incomplete", "reason": "the app's native libraries did not build; see "
+                                                       "device-native.log"}
+        else:
+            cmd = [sys.executable, DEVICE_FLOWS_SCRIPT, "--serial", args.device_serial, "--out", str(out), "--fresh"]
+            command(cmd, work, scratch / "device-flows.log")
+            entry = check_device_report(out / "report.json", commit, flows)
+            entry["command"] = cmd
+    elif args.device_report:
+        entry = check_device_report(Path(args.device_report).resolve(), commit, flows)
+    if args.device_waiver:
+        entry = {"status": "waived", "waiver": args.device_waiver, "by": os.environ.get("USER")
+                 or os.environ.get("USERNAME"), "at": now(), "without_waiver": entry}
+    return entry
 
 
 def instrument_proof(work, scratch, device_ok, jobs):
@@ -501,6 +580,13 @@ def main():
     parser.add_argument("--cpu-stage", action="store_true", help="run fmt, clippy, build and test here even when CI "
                                                                  "is green on the commit")
     parser.add_argument("--repo", help="owner/name for the CI check-run lookup (default: from origin)")
+    device = parser.add_mutually_exclusive_group()
+    device.add_argument("--device-serial", help="adb serial of a phone attached here: build the app's native "
+                                                "libraries and run its device flows on it from a fresh install")
+    device.add_argument("--device-report", help="a report from apps/flutter/tool/device_flows.py --fresh, run on "
+                                                "the gated commit on a phone host")
+    parser.add_argument("--device-waiver", help="promote without a passing device report; the reason is recorded "
+                                                "in the report, beside whatever the device stage found")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -518,13 +604,14 @@ def main():
                 shutil.copyfile(previous_path, kept)
             previous_path = kept
     scratch.mkdir(parents=True, exist_ok=True)
-    report = {"schema": SCHEMA, "started": now(), "commit": None, "cpu": {}, "gpu": {}, "instrument": {},
+    report = {"schema": SCHEMA, "started": now(), "commit": None, "cpu": {}, "gpu": {}, "instrument": {}, "device": {},
               "result": "incomplete",
               "reuse": {"previous": str(previous_path) if previous else None, "refused": previous_why},
               "limits": ["GPU probes compare each engine with its own references; this is not a CPU/GPU identity claim.",
                          "The Kitten TQ1_0 CUDA checks need TQ1_GGUF and its expected sha256 (TQ1_GGUF_SHA256); without them gpu.kitten.tq1 is incomplete, and so is the result.",
                          "Instrument checks compare within each backend; timing and external artifacts are not covered.",
                          "External CUDA library provenance is supplied by the operator; its build cannot be verified here.",
+                         "The device flows run a debug build of the app (flutter test) on one phone; a waived device stage is recorded as waived, not as a pass.",
                          "A reused probe ran on the commit it names; it is reused only on the same GPU, driver, CUDA toolkit and RUSTFLAGS, and inputs outside its listed paths, hashed models and those machine fields are not compared."]}
     root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
     work = root
@@ -624,7 +711,8 @@ def main():
         if (all(v == "pass" for v in report["cpu"].values()) and len(report["cpu"]) == len(CPU_COMMANDS)
                 and set(report["gpu"]) == set(PROBES) and all(v["status"] == "pass" for v in report["gpu"].values())):
             report["instrument"] = instrument_proof(work, scratch, device_ok, args.jobs)
-        report["result"] = evaluate(report["cpu"], report["gpu"], report["instrument"])
+        report["device"] = device_stage(args, work, scratch, report["commit"])
+        report["result"] = evaluate(report["cpu"], report["gpu"], report["instrument"], report["device"])
         exit_code = 0 if report["result"] == "pass" else 1
     except (OSError, ValueError, StopIteration, subprocess.CalledProcessError) as exc:
         report["error"] = str(exc)

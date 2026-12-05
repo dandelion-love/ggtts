@@ -30,42 +30,73 @@ use ggtts_models::{Cache, Fetch, ModelFile};
 
 /// What a read logs through `tracing` (#865), as target `ggtts`: at the start, the resolved settings (the options
 /// record, with the scheduler `auto` ran), the backend and the chunk plan; then each piece as it is handed over, with
-/// its audio length and the time since the start; then the totals. Nothing is written unless the front end has
-/// installed a subscriber (logcat on Android, through the C ABI and Kotlin). The fields follow `ggtts-render`'s log
-/// records: `component`, `event`, `message`, and the details as `fields_json`.
+/// its audio length and the engine time since the start; then the totals. Nothing is built or written unless the front
+/// end has installed a subscriber that takes `ggtts` at `info` (logcat on Android, through the C ABI and Kotlin). The
+/// fields follow `ggtts-render`'s log records: `component`, `event`, `message`, and the details as `fields_json`.
+///
+/// Times are engine time: wall time since the start less the time spent inside the caller's callbacks, which is
+/// playback backpressure rather than rendering. So the RTF is the app panel's RTF; the wall time is logged beside it.
 struct ReadLog {
+    on: bool,
     start: std::time::Instant,
+    held: std::time::Duration,
     pieces: u32,
     audio_s: f64,
     first_s: Option<f64>,
 }
 
 impl ReadLog {
-    fn start(record: serde_json::Value, backend: &str, chunks: &[ggtts_core::text::PlannedChunk]) -> Self {
-        let chars: Vec<usize> = chunks.iter().map(|c| c.text.chars().count()).collect();
-        let scheduler = record["scheduler"]["name"].as_str().unwrap_or("?").to_string();
-        let unit = record["stream_unit"]["name"].as_str().unwrap_or("?").to_string();
-        let fields = serde_json::json!({"backend": backend, "chunk_chars": chars, "settings": record});
-        tracing::info!(
-            target: "ggtts",
-            component = "render",
-            event = "start",
-            fields_json = %fields,
-            "read start: scheduler {scheduler}, stream unit {unit}, backend {backend}, {} chunks of {:?} characters",
-            chars.len(),
-            chars
-        );
+    fn start(
+        record: impl FnOnce() -> serde_json::Value,
+        backend: &str,
+        chunks: &[ggtts_core::text::PlannedChunk],
+    ) -> Self {
+        let on = tracing::enabled!(target: "ggtts", tracing::Level::INFO);
+        if on {
+            let record = record();
+            let chars: Vec<usize> = chunks.iter().map(|c| c.text.chars().count()).collect();
+            let scheduler = record["scheduler"]["name"].as_str().unwrap_or("?").to_string();
+            let unit = record["stream_unit"]["name"].as_str().unwrap_or("?").to_string();
+            let fields = serde_json::json!({"backend": backend, "chunk_chars": chars, "settings": record});
+            tracing::info!(
+                target: "ggtts",
+                component = "render",
+                event = "start",
+                fields_json = %fields,
+                "read start: scheduler {scheduler}, stream unit {unit}, backend {backend}, {} chunks of {:?} characters",
+                chars.len(),
+                chars
+            );
+        }
         Self {
+            on,
             start: std::time::Instant::now(),
+            held: std::time::Duration::ZERO,
             pieces: 0,
             audio_s: 0.0,
             first_s: None,
         }
     }
 
+    /// Wall time since the start, less the time spent in the caller's callbacks.
+    fn engine_s(&self) -> f64 {
+        self.start.elapsed().saturating_sub(self.held).as_secs_f64()
+    }
+
+    /// Runs the caller's callback, keeping its time (playback backpressure) out of the engine time.
+    fn hand<T>(&mut self, f: impl FnOnce() -> T) -> T {
+        let t = std::time::Instant::now();
+        let r = f();
+        self.held += t.elapsed();
+        r
+    }
+
     fn piece(&mut self, samples: usize, sample_rate: u32) {
+        if !self.on {
+            return;
+        }
         self.pieces += 1;
-        let at = self.start.elapsed().as_secs_f64();
+        let at = self.engine_s();
         let audio = samples as f64 / f64::from(sample_rate.max(1));
         self.audio_s += audio;
         self.first_s.get_or_insert(at);
@@ -76,27 +107,56 @@ impl ReadLog {
             component = "render",
             event = "piece",
             fields_json = %fields,
-            "piece {}: {audio:.2} s of audio, handed over {at:.2} s after the start ({:.2} s of audio so far)",
+            "piece {}: {audio:.2} s of audio, handed over after {at:.2} s of engine time ({:.2} s of audio so far)",
             self.pieces,
             self.audio_s
         );
     }
 
-    fn end(&self, outcome: &str) {
-        let total = self.start.elapsed().as_secs_f64();
-        let rtf = if self.audio_s > 0.0 { total / self.audio_s } else { 0.0 };
-        let fields = serde_json::json!({"outcome": outcome, "pieces": self.pieces, "audio_s": self.audio_s,
-            "total_s": total, "rtf": rtf, "first_piece_s": self.first_s});
+    /// The totals. `read` is the whole read's sample count and rate when it completed, so a whole or boundary read,
+    /// which hands over no pieces, still logs its audio and RTF; without it the pieces' sum stands.
+    fn end(&self, outcome: &str, read: Option<(usize, u32)>) {
+        if !self.on {
+            return;
+        }
+        let wall = self.start.elapsed().as_secs_f64();
+        let engine = self.engine_s();
+        let audio = match read {
+            Some((samples, rate)) => samples as f64 / f64::from(rate.max(1)),
+            None => self.audio_s,
+        };
+        let rtf = (audio > 0.0).then(|| engine / audio);
+        let fields = serde_json::json!({"outcome": outcome, "pieces": self.pieces, "audio_s": audio,
+            "total_s": engine, "wall_s": wall, "rtf": rtf, "first_piece_s": self.first_s});
+        let rtf = rtf.map_or("n/a".to_string(), |r| format!("{r:.3}"));
+        let first = self
+            .first_s
+            .map_or(String::new(), |s| format!(", first piece at {s:.2} s"));
         tracing::info!(
             target: "ggtts",
             component = "render",
             event = "end",
             fields_json = %fields,
-            "read {outcome}: {} pieces, {:.2} s of audio in {total:.2} s (RTF {rtf:.3}), first piece at {:.2} s",
-            self.pieces,
-            self.audio_s,
-            self.first_s.unwrap_or(total)
+            "read {outcome}: {} pieces, {audio:.2} s of audio in {engine:.2} s of engine time (RTF {rtf}; {wall:.2} s \
+             wall){first}",
+            self.pieces
         );
+    }
+}
+
+/// How a failed read ends in the log: a user stop (the callback returned false) is `stopped`, a cancel signal is
+/// `cancelled`, anything else `failed`.
+fn outcome(e: &RenderError, cancelled: bool) -> &'static str {
+    match e {
+        RenderError::Stopped => "cancelled",
+        RenderError::Sink(m) if m == STOPPED => {
+            if cancelled {
+                "cancelled"
+            } else {
+                "stopped"
+            }
+        }
+        _ => "failed",
     }
 }
 
@@ -811,7 +871,7 @@ fn render_document_inner(
         header.set_reported(&options::record(&o, engine.info()));
         emit_header(events, &header);
     }
-    let mut log = ReadLog::start(options::record(&o, engine.info()), &engine.info().backend, &chunks);
+    let mut log = ReadLog::start(|| options::record(&o, engine.info()), &engine.info().backend, &chunks);
     let mut hooks = Hooks::new();
     let mut obs = Observers::new(events, &mut hooks);
     if let Some(signal) = cancel {
@@ -833,7 +893,7 @@ fn render_document_inner(
                     return Err(STOPPED.to_string());
                 }
                 log.piece(p.samples.len(), p.sample_rate);
-                if f(p) {
+                if log.hand(|| f(p)) {
                     Ok(())
                 } else {
                     Err(STOPPED.to_string())
@@ -860,7 +920,7 @@ fn render_document_inner(
                     return Err(STOPPED.to_string());
                 }
                 log.piece(p.samples.len(), p.sample_rate);
-                if f(p.samples, p.sample_rate) {
+                if log.hand(|| f(p.samples, p.sample_rate)) {
                     Ok(())
                 } else {
                     Err(STOPPED.to_string())
@@ -874,7 +934,7 @@ fn render_document_inner(
         }
         (None, None, Some(f)) => {
             let mut sink = |event: ggtts_core::pipeline::BoundaryStreamEvent<'_>| {
-                if cancel.is_some_and(|signal| signal.is_cancelled()) || !f(event) {
+                if cancel.is_some_and(|signal| signal.is_cancelled()) || !log.hand(|| f(event)) {
                     Err(STOPPED.to_string())
                 } else {
                     Ok(())
@@ -893,14 +953,14 @@ fn render_document_inner(
         _ => unreachable!("only one stream sink"),
     }
     .map_err(|e| {
-        log.end("failed");
+        log.end(outcome(&e, cancel.is_some_and(|signal| signal.is_cancelled())), None);
         render_error(e)
     })?;
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
-        log.end("cancelled");
+        log.end("cancelled", Some((read.samples.len(), read.sample_rate)));
         return Err((ERR_STOPPED, "render cancelled".into()));
     }
-    log.end("done");
+    log.end("done", Some((read.samples.len(), read.sample_rate)));
     if let Some(w) = trace {
         w.finish_with_stats()
             .map_err(|e| engine_err(format!("observe.trace: {e}")))?;
@@ -1708,7 +1768,7 @@ mod tests {
         assert!(rows[1].2["at_s"].as_f64().unwrap() >= 0.0 && end["first_piece_s"].is_number());
     }
 
-    /// A stopped read logs its end as failed, so a log never shows a read that just stops.
+    /// A read the callback stops logs its end as `stopped`, so a log never shows a read that just stops.
     #[test]
     fn a_stopped_read_logs_its_end() {
         let mut e = ggtts_fake::FakeEngine::default();
@@ -1717,7 +1777,74 @@ mod tests {
         });
         assert_eq!(
             rows.last().map(|r| (r.0.as_str(), r.2["outcome"].as_str())),
-            Some(("end", Some("failed")))
+            Some(("end", Some("stopped")))
+        );
+    }
+
+    /// A read its cancel signal ends logs `cancelled`, whether the engine saw the signal or the sink did; a callback
+    /// that returned false is `stopped`; anything else, including an engine that cannot cancel, is `failed`.
+    #[test]
+    fn a_cancelled_read_logs_cancelled() {
+        assert_eq!(outcome(&RenderError::Stopped, false), "cancelled");
+        assert_eq!(outcome(&RenderError::Sink(STOPPED.into()), true), "cancelled");
+        assert_eq!(outcome(&RenderError::Sink(STOPPED.into()), false), "stopped");
+        assert_eq!(outcome(&RenderError::Sink("disk full".into()), false), "failed");
+        assert_eq!(outcome(&RenderError::CancelUnsupported, true), "failed");
+        assert_eq!(outcome(&RenderError::Empty, false), "failed");
+    }
+
+    /// A whole read hands over no pieces, and still logs its audio and RTF from the samples it returns.
+    #[test]
+    fn a_whole_read_logs_its_totals() {
+        let mut e = ggtts_fake::FakeEngine::default();
+        let mut got: (Vec<f32>, u32) = (Vec::new(), 1);
+        let rows = logged(|| got = render_document(&mut e, TEXT, &Options::default(), None).unwrap());
+        let end = &rows.last().unwrap().2;
+        let audio = got.0.len() as f64 / f64::from(got.1);
+        assert!(audio > 0.0);
+        assert_eq!(
+            (end["outcome"].as_str(), end["pieces"].as_u64()),
+            (Some("done"), Some(0))
+        );
+        assert!((end["audio_s"].as_f64().unwrap() - audio).abs() < 1e-9, "{end}");
+        assert!(end["rtf"].as_f64().is_some_and(|r| r >= 0.0), "{end}");
+    }
+
+    /// Time inside the caller's callback (playback backpressure) is not engine time: it is in `wall_s` and kept out of
+    /// `total_s`, the RTF and each piece's `at_s`.
+    #[test]
+    fn callback_time_is_kept_out_of_the_rtf() {
+        let mut e = ggtts_fake::FakeEngine::default();
+        let wait = std::time::Duration::from_millis(40);
+        let mut pieces = 0u32;
+        let rows = logged(|| {
+            render_document(
+                &mut e,
+                TEXT,
+                &Options::default(),
+                Some(&mut |_, _| {
+                    pieces += 1;
+                    std::thread::sleep(wait);
+                    true
+                }),
+            )
+            .unwrap();
+        });
+        let end = &rows.last().unwrap().2;
+        let (wall, engine) = (end["wall_s"].as_f64().unwrap(), end["total_s"].as_f64().unwrap());
+        let slept = wait.as_secs_f64() * f64::from(pieces);
+        assert!(pieces > 1 && wall - engine >= slept * 0.95, "{end}");
+        let rtf_audio = end["rtf"].as_f64().unwrap() * end["audio_s"].as_f64().unwrap();
+        assert!(
+            engine > 0.0 && (rtf_audio - engine).abs() <= engine * 1e-9,
+            "the RTF is engine time over audio: {end}"
+        );
+        let last_at = rows.iter().rfind(|r| r.0 == "piece").unwrap().2["at_s"]
+            .as_f64()
+            .unwrap();
+        assert!(
+            last_at <= engine + 1e-9 && last_at < wall - slept * 0.5,
+            "{last_at} {end}"
         );
     }
 }

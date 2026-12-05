@@ -17,15 +17,19 @@ These intervals overlap and must not be summed or blindly subtracted. GPU work m
 A render through the bindings (the C ABI, Kotlin and Python, through `ggtts-load`'s `render_document`) emits three kinds of `tracing` event, target `ggtts`, in `ggtts-log/1`'s fields (`component` `render`, `event`, `message`, `fields_json`):
 
 - `start`: the resolved settings (the options record, with the scheduler `auto` ran and the stream unit), the backend, and the chunk plan as characters per chunk;
-- `piece`: each streamed piece as it is handed to the caller, with its audio seconds and the seconds since the start;
-- `end`: the outcome (`done`, `failed` or `cancelled`), pieces, audio seconds, total seconds, RTF and the first piece's time.
+- `piece`: each streamed piece as it is handed to the caller, with its audio seconds and `at_s`, the engine seconds since the start;
+- `end`: the outcome, pieces, audio seconds, `total_s` (engine seconds), `wall_s`, the RTF and the first piece's engine time. The outcome is `done`; `stopped` when the caller's callback returned false; `cancelled` when the read's cancel signal ended it; or `failed`.
 
-A binding writes them only to a subscriber its host installed. On Android the C ABI and Kotlin install one on the first load: `tracing-android`'s layer to logcat, tag `ggtts`, at `info`, unless the host already set a global subscriber. So `adb logcat -s ggtts` shows each read, for example (the numbers are illustrative):
+**Engine time, not wall time.** `at_s`, `total_s` and the RTF leave out the time spent inside the caller's callback, which on a player is playback backpressure, so a read that waits on its player does not show an RTF near 1. That is the app's RTF panel's definition. `wall_s` is the wall time from the start to the end, callbacks included. A whole read or a boundary read hands over no pieces; its `end` takes the audio from the samples it returns, so its RTF is still the read's. The RTF is `null` when there is no audio.
+
+Nothing is built unless a subscriber takes target `ggtts` at `info`: the settings record and the chunk plan are skipped when none does.
+
+A binding writes them only to a subscriber its host installed. On Android the C ABI and Kotlin install one on the first load: `tracing-android`'s layer to logcat, tag `ggtts`, at `info`, unless the host already set a global subscriber. The filter matches targets by prefix, so the engine crates' own module targets (`ggtts_core::...`, `ggtts_qwen3_tts::...`) reach logcat as well. A Rust host that wants its own subscriber installs it before the first load; a global subscriber can be set only once per process. So `adb logcat -s ggtts` shows each read, for example (the numbers are illustrative):
 
 ```
 I ggtts   : read start: scheduler overlapped, stream unit chunk, backend ggml-cpu+litert-gpu-fp16, 6 chunks of [44, 45, 41, 45, 43, 12] characters
-I ggtts   : piece 1: 7.65 s of audio, handed over 15.82 s after the start (7.65 s of audio so far)
-I ggtts   : read done: 6 pieces, 46.37 s of audio in 53.86 s (RTF 1.162), first piece at 15.82 s
+I ggtts   : piece 1: 7.65 s of audio, handed over after 15.82 s of engine time (7.65 s of audio so far)
+I ggtts   : read done: 6 pieces, 46.37 s of audio in 41.20 s of engine time (RTF 0.888; 53.86 s wall), first piece at 15.82 s
 ```
 
 The times start when the render starts, after the load, and are the binding's hand-over, not playback. `observe.log_level` is still refused by the bindings; the level is fixed at `info` until the level setting reaches them (#865).

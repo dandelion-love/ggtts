@@ -13,7 +13,7 @@ that a merge places under a released heading is caught.
 
 ### Added
 
-- **On Android, each read logs its settings, chunk plan and piece timings to logcat (`adb logcat -s ggtts`).** A render through the bindings emits `tracing` events: at the start, the resolved scheduler, stream unit, backend and characters per chunk; then each piece's audio length and hand-over time; then the totals with RTF and the first piece's time. The C ABI and Kotlin route them to logcat through `tracing-android`'s layer at `info`, unless the host installed its own subscriber. Elsewhere nothing is written unless the host installs a subscriber ([#865](https://github.com/dandelion-love/ggtts/issues/865)).
+- **On Android, each read logs its settings, chunk plan and piece timings to logcat (`adb logcat -s ggtts`).** A render through the bindings emits `tracing` events: at the start, the resolved scheduler, stream unit, backend and characters per chunk; then each piece's audio length and hand-over time; then the totals: the outcome (`done`, `stopped`, `cancelled` or `failed`), audio seconds, the RTF in engine time (time inside the caller's callback, such as playback backpressure, left out, as the app's panel does), the wall time and the first piece's time. A whole read logs its totals from the samples it returns. Nothing is built when no subscriber takes `ggtts` at `info`. The C ABI and Kotlin route them to logcat through `tracing-android`'s layer at `info`, unless the host installed its own subscriber. Elsewhere nothing is written unless the host installs a subscriber ([#865](https://github.com/dandelion-love/ggtts/issues/865)).
 
 ## v1.0.0 (2026-12-04)
 

@@ -617,12 +617,12 @@ fn open_options(
     )
 }
 
-/// [`load_options`]' second half: an opened engine registered under a new handle, with the load's cache settings
-/// kept for the renders on it.
-/// On Android, route the engine's `tracing` events (target `ggtts`, at `info` and above) to logcat under the tag
-/// `ggtts` (#865), through `tracing-android`'s layer, once per process and only if the host has not installed a
-/// subscriber of its own. `adb logcat -s ggtts` then shows each read's settings, plan and piece timings. Elsewhere it
-/// does nothing: a desktop host installs its own subscriber, if any.
+/// On Android, route the engine's `tracing` events to logcat under the tag `ggtts` (#865), through
+/// `tracing-android`'s layer, once per process and only if the host has not installed a global subscriber of its own.
+/// The filter takes target `ggtts` at `info` and above; `Targets` matches by prefix, so the `ggtts_*` crates' module
+/// targets (`ggtts_core::...`, `ggtts_qwen3_tts::...`) reach logcat too. `adb logcat -s ggtts` then shows each read's
+/// settings, plan and piece timings. Elsewhere it does nothing: a desktop or Rust host installs its own subscriber, if
+/// any, before the first load.
 fn android_logcat() {
     #[cfg(target_os = "android")]
     {
@@ -639,6 +639,8 @@ fn android_logcat() {
     }
 }
 
+/// [`load_options`]' second half: an opened engine registered under a new handle, with the load's cache settings
+/// kept for the renders on it.
 fn register(o: &Options, e: Held) -> u64 {
     android_logcat();
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);

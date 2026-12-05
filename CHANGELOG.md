@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Fixed
+
+- **A read that `auto` batches says so from its start** ([#899](https://github.com/dandelion-love/ggtts/issues/899)). In v1.0.3 its settings record and its `read start` log line named `overlapped`, identity `exact`, while the timing report named `batched`. They now name `batched`, identity `distribution`, `picked_by` `auto`, in every front end, from the same decision that picks the scheduler.
+
 ## v1.0.3 (2026-12-05)
 
 **On a phone the 0.6B model now reads a story faster than real time, by default.** On Android, `render.scheduler` `auto` now batches a story's chunks, rendering several at once, instead of overlapping them one after another. Measured on a Galaxy Z Fold5, story text, `android-gpu` profile, median RTF (render time over audio length; below 1 is faster than real time):

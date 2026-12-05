@@ -210,7 +210,7 @@ pub mod plant {
 /// The default codec's LiteRT export for a load, when [`ggtts_models::codec_litert_default`] says it takes one (#818),
 /// from the cache or downloaded unless `offline`; `None` otherwise, or when it cannot be had (with a notice through
 /// `say`), and the decoder is then ggml's. `codec` is the codec given as a path, if any: it counts as the release's
-/// when its size and sha256 are the release codec's ([`ggtts_models::is_pinned`]), as the Android app's descriptors
+/// when its size and sha256 are the release codec's ([`ggtts_models::is_pinned_remembered`], hashed once per file), as the Android app's descriptors
 /// are. The one step every front end (`ggtts-render`, the bindings, `ggtts-book`) calls, before the default files.
 #[allow(clippy::too_many_arguments)]
 pub fn default_codec_litert(
@@ -252,7 +252,9 @@ pub fn default_codec_litert(
         #[cfg(not(feature = "plant"))]
         let planted = false;
         let release = defaults.files.iter().find(|f| f.role == "codec");
-        if !planted && !release.is_some_and(|pin| ggtts_models::is_pinned(path, pin)) {
+        // Hashed once per file, not per load (#827): about 1 s for the 291 MB codec on a Tab S9.
+        let memo = cache().ok().map(|c| c.root().to_path_buf());
+        if !planted && !release.is_some_and(|pin| ggtts_models::is_pinned_remembered(path, pin, memo.as_deref())) {
             return None;
         }
     }

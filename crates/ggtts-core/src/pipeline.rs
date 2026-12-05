@@ -322,6 +322,9 @@ pub struct Observers<'a> {
     pub codes: Option<CodesObserver<'a>>,
     pub layer_stats: Option<crate::layer_stats::LayerStats>,
     pub cancel: Option<&'a crate::cancel::CancelSignal>,
+    /// Handed the scheduler that will run the read ([`Scheduler::resolve`]: what `auto` picked), once the read is
+    /// checked and before any chunk is drawn (#899). A read refused before then never calls it.
+    pub on_start: Option<&'a mut dyn FnMut(&'static str)>,
 }
 
 impl<'a> Observers<'a> {
@@ -332,7 +335,14 @@ impl<'a> Observers<'a> {
             codes: None,
             layer_stats: None,
             cancel: None,
+            on_start: None,
         }
+    }
+
+    /// Hand the scheduler that will run the read to `f` before any chunk is drawn ([`Observers::on_start`]).
+    pub fn with_on_start(mut self, f: &'a mut dyn FnMut(&'static str)) -> Self {
+        self.on_start = Some(f);
+        self
     }
 
     /// Use one explicit per-render signal for cancellable generation.
@@ -474,6 +484,12 @@ pub type Keep<'k, 'o> = dyn FnMut(&mut Observers<'o>, usize, KeptChunk) -> Resul
 pub trait Scheduler {
     /// The scheduler's name, for provenance and tests.
     fn name(&self) -> &'static str;
+    /// The scheduler that runs `work`: this one's [`name`](Self::name), except [`Auto`], which names the one it picks
+    /// (#899). The pipeline hands it to [`Observers::on_start`] before the run, so a record or log names the
+    /// scheduler that ran.
+    fn resolve(&self, _work: &mut Work<'_, '_>) -> &'static str {
+        self.name()
+    }
     /// Render every chunk of `work`, handing each kept chunk to `keep` in plan order.
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError>;
 }
@@ -528,13 +544,23 @@ impl Scheduler for Auto {
         "auto"
     }
 
-    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+    fn resolve(&self, work: &mut Work<'_, '_>) -> &'static str {
         if Self::batches(work) {
-            batched(work, keep)
+            "batched"
         } else if Self::overlaps(work) {
-            overlapped(work, keep, false)
+            "overlapped"
         } else {
-            in_order(work, keep)
+            "sequential"
+        }
+    }
+
+    /// Runs the scheduler [`resolve`](Scheduler::resolve) names, so the name a record carries and the scheduler that
+    /// runs come from one decision (#899).
+    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+        match self.resolve(work) {
+            "batched" => batched(work, keep),
+            "overlapped" => overlapped(work, keep, false),
+            _ => in_order(work, keep),
         }
     }
 }
@@ -2184,6 +2210,10 @@ pub fn render_plan_with(
         });
         Ok(())
     };
+    let ran = scheduler.resolve(&mut work);
+    if let Some(f) = work.obs.on_start.as_mut() {
+        f(ran);
+    }
     scheduler.run(&mut work, &mut keep)?;
     let batches = std::mem::take(&mut work.batches);
     if opts.all_frame_streams() && (frame_active.get() || frame_next.get() != n) {

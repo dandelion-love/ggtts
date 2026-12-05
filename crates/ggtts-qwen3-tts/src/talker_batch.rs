@@ -6,7 +6,9 @@
 //!
 //! **Layout.** One talker cache and one code-predictor cache hold every row, interleaved: row `b`'s position `p` is
 //! cache row `p * rows + b`. The attention mask lets each row see only its own positions, so rows never mix, and a
-//! dead row sees only the slot it writes. Each chunk is prefilled alone into its lane at the start.
+//! dead row sees only the slot it writes. Each chunk is prefilled alone into its lane when it takes the row: at the start,
+//! or, under [`Talker::generate_refilled`], when the row's previous chunk stops (#811). Its positions overwrite the
+//! previous chunk's from 0, and the mask never shows it one it has not written.
 //!
 //! **What is the same as one chunk alone, and what is not.** Each chunk keeps its own seed and its own sampler
 //! stream, drawn in the order one chunk draws (codebook 0, then 1 to 15, per frame), and a dead row draws nothing.

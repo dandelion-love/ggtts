@@ -207,6 +207,99 @@ pub fn is_pinned(path: &Path, pinned: &Pinned) -> bool {
         && hash_file(path).is_ok_and(|(size, hash)| size == pinned.size && hash == pinned.sha256)
 }
 
+/// [`is_pinned`], hashed once per file (#827). The verdict is remembered against the file's identity (its size,
+/// modified time and, on Unix, device and inode, so an Android descriptor path like `/proc/self/fd/N` still matches)
+/// for this process, and in a small record under `memo_dir` across runs. A changed file, or a record that is
+/// missing, unreadable or for another identity, is hashed again; a file whose size is not the pin's is never hashed.
+pub fn is_pinned_remembered(path: &Path, pinned: &Pinned, memo_dir: Option<&Path>) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let key = match pin_key(path, pinned) {
+        Ok(k) => k,
+        Err(v) => return v,
+    };
+    let seen = SEEN.get_or_init(Default::default);
+    if let Some(&v) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return v;
+    }
+    let matches = is_pinned_on_record(path, pinned, memo_dir);
+    seen.lock().unwrap_or_else(|e| e.into_inner()).insert(key, matches);
+    matches
+}
+
+/// [`is_pinned_remembered`] without its in-process memory: only the record under `memo_dir` (none: always hashed).
+#[doc(hidden)]
+pub fn is_pinned_on_record(path: &Path, pinned: &Pinned, memo_dir: Option<&Path>) -> bool {
+    let key = match pin_key(path, pinned) {
+        Ok(k) => k,
+        Err(v) => return v,
+    };
+    let record = memo_dir.map(|d| {
+        let mut h = Sha256::new();
+        h.update(key.as_bytes());
+        d.join("pinned-checks").join(format!("{:x}.json", h.finalize()))
+    });
+    let remembered = record
+        .as_deref()
+        .and_then(|r| std::fs::read(r).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .filter(|v| v["key"].as_str() == Some(key.as_str()))
+        .and_then(|v| v["matches"].as_bool());
+    remembered.unwrap_or_else(|| {
+        let m = is_pinned(path, pinned);
+        if let Some(r) = record.as_deref() {
+            let _ = write_record(r, &serde_json::json!({ "key": key, "matches": m }));
+        }
+        m
+    })
+}
+
+/// The identity a verdict is remembered against: `Err(false)` for a file that is missing or not the pin's size
+/// (never the pin's, so never hashed), `Err(hashed)` when its identity cannot be read (then nothing is remembered).
+fn pin_key(path: &Path, pinned: &Pinned) -> Result<String, bool> {
+    let meta = std::fs::metadata(path)
+        .ok()
+        .filter(|m| m.len() == pinned.size)
+        .ok_or(false)?;
+    let id = file_identity(path, &meta).ok_or_else(|| is_pinned(path, pinned))?;
+    Ok(format!("{id} {}", pinned.sha256))
+}
+
+fn file_identity(path: &Path, meta: &std::fs::Metadata) -> Option<String> {
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = path;
+        Some(format!(
+            "dev{} ino{} size{} mtime{modified}",
+            meta.dev(),
+            meta.ino(),
+            meta.len()
+        ))
+    }
+    #[cfg(not(unix))]
+    {
+        let full = std::fs::canonicalize(path).ok()?;
+        Some(format!("{} size{} mtime{modified}", full.display(), meta.len()))
+    }
+}
+
+fn write_record(path: &Path, value: &serde_json::Value) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("json.{}.part", std::process::id()));
+    std::fs::write(&tmp, value.to_string())?;
+    std::fs::rename(&tmp, path)
+}
+
 /// One pinned file a load can go without (#818): its cached path, downloaded first unless `offline`. Not in the cache
 /// and `offline`, or a download that fails, is `None` with a notice through `say`, and the load goes on without it.
 pub fn resolve_optional(

@@ -387,6 +387,7 @@ dependencies = [
  "ggtts-ggml-sys",
  "libc",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

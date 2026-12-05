@@ -53,7 +53,7 @@ void main() {
       await show(tester, pending: row.$1, target: 100, rate: 420000);
       expect(find.textContaining(row.$3), findsOneWidget);
       expect(
-        find.textContaining('Generation: 0.42× real time'),
+        find.textContaining('Generation: RTF 2.38 (slowest recent)'),
         findsOneWidget,
       );
       expect(tester.widget<Icon>(find.byIcon(Icons.circle)).color, row.$2);
@@ -87,10 +87,16 @@ void main() {
       find.textContaining('buffer (last observed): 100% of target'),
       findsOneWidget,
     );
-    expect(find.textContaining('Generation: 0.42× real time'), findsOneWidget);
+    expect(
+      find.textContaining('Generation: RTF 2.38 (slowest recent)'),
+      findsOneWidget,
+    );
     expect(find.byIcon(Icons.circle), findsNothing);
     await show(tester, pending: 1, target: 0, rate: 0);
     expect(find.textContaining('buffer: unavailable'), findsOneWidget);
-    expect(find.textContaining('Generation: 0.00× real time'), findsOneWidget);
+    expect(
+      find.textContaining('Generation: no audio in the recent windows'),
+      findsOneWidget,
+    );
   });
 }

@@ -115,6 +115,15 @@ String adaptiveRateLabel(int? millionths, bool stale) {
   return '${(millionths / 1000000).toStringAsFixed(2)}×';
 }
 
+/// The adaptive estimate as RTF (generation time over audio length, lower is
+/// faster), the same direction and name as the read's timing line. The engine
+/// reports the slowest of its last three generation windows, so this is a
+/// conservative recent figure, not the read's overall RTF.
+String adaptiveRtfLabel(int millionths) {
+  if (millionths <= 0) return 'no audio in the recent windows';
+  return 'RTF ${(1000000 / millionths).toStringAsFixed(2)} (slowest recent)';
+}
+
 /// Derive explicit, bounded software policy from an opt-in wait and the actual
 /// first PCM sample rate. These provisional proportions are not calibration or
 /// a guarantee of uninterrupted or audible playback.

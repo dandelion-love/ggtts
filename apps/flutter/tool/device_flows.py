@@ -163,18 +163,24 @@ class PickerHelper(threading.Thread):
         if not nodes:
             return
         allow = find(nodes, "allow")
-        if allow and find(nodes, FOLDER, exact=False):
-            self.note("allow access to the folder")
-            self.adb.tap(allow)
+        if allow:
+            if find(nodes, FOLDER, exact=False):
+                self.note("allow access to the folder")
+                self.adb.tap(allow)
+            else:
+                # Access asked for some other folder: refuse it, and the tree picker comes back to be navigated.
+                cancel = find(nodes, "cancel")
+                self.note("refuse access to another folder")
+                if cancel:
+                    self.adb.tap(cancel)
             return
         use = find(nodes, "use this folder")
         if use:
             # The tree picker: open FOLDER, then use it.
-            title = [n for n in nodes if str(n["text"]) == FOLDER]
-            inside = any(str(n["id"]).endswith("breadcrumb") or "title" in str(n["id"]) for n in title) or (
-                title and not any(str(n["id"]).endswith(":id/item_root") for n in title)
-                and len(title) == 1 and title[0]["y"] < 400
-            )
+            # The open folder is the last breadcrumb; a folder's tile in the grid is an android:id/title.
+            crumbs = [n for n in nodes if str(n["id"]).endswith("breadcrumb_text")]
+            inside = bool(crumbs) and str(max(crumbs, key=lambda n: n["x"])["text"]) == FOLDER
+            title = [n for n in nodes if str(n["text"]) == FOLDER and not str(n["id"]).endswith("breadcrumb_text")]
             if inside and use["enabled"]:
                 self.note(f"use folder {FOLDER}")
                 self.adb.tap(use)
@@ -222,12 +228,12 @@ def texts() -> dict[str, object]:
     if count != 154:
         raise SystemExit(f"device_flows: {STORY} paragraphs 1 to 3 are {count} characters, not 154")
     return {
-        "FLOW_SHORT_TEXT": SHORT,
-        "FLOW_STORY_START": start,
-        "FLOW_STORY_TEXT": "\n".join(lines),
-        "FLOW_LONG_TEXT": "".join(body),
-        "FLOW_LONG_CEILING": LONG_CEILING,
-        "FLOW_EPUB_NAME": EPUB,
+        "short": SHORT,
+        "story_start": start,
+        "story": "\n".join(lines),
+        "long": "".join(body),
+        "long_ceiling": LONG_CEILING,
+        "epub": EPUB,
     }
 
 
@@ -418,8 +424,16 @@ def main(argv: list[str] | None = None) -> int:
                 (args.out / shot).write_bytes(data)
     if code != 0:
         # A whole-screen capture as well: a failure may sit outside the app (a picker, a system dialog).
-        data = subprocess.run([args.adb, "-s", args.serial, "exec-out", "screencap", "-p"], capture_output=True).stdout
-        (args.out / "screen-at-end.png").write_bytes(data)
+        # A foldable has more than one display, and screencap without -d then writes a warning before the PNG.
+        ids = re.findall(r"Display (\d+)", subprocess.run(
+            [args.adb, "-s", args.serial, "shell", "dumpsys", "SurfaceFlinger", "--display-id"],
+            capture_output=True, text=True).stdout)
+        for i, display in enumerate(ids or [None]):
+            cmd = [args.adb, "-s", args.serial, "exec-out", "screencap", "-p"] + (["-d", display] if display else [])
+            data = subprocess.run(cmd, capture_output=True).stdout
+            name = "screen-at-end.png" if i == 0 else f"screen-at-end-{i}.png"
+            start = data.find(bytes([0x89]) + b"PNG")
+            (args.out / name).write_bytes(data[start:] if start >= 0 else data)
     missing = [f for f in chosen if f not in {x.get("name") for x in flows}]
     passed = code == 0 and not missing and all(f.get("passed") for f in flows)
     report = {

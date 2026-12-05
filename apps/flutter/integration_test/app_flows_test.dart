@@ -367,6 +367,20 @@ void flow(
       try {
         await d.discard();
       } catch (_) {}
+      // The app holds one model lease per process. Unmount this flow's reader
+      // and wait for its worker to release the lease, or the next flow's
+      // reader is refused the model.
+      try {
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(
+          () => ResidentWorkerClient.settleForTesting().timeout(
+            const Duration(seconds: 60),
+          ),
+        );
+      } catch (e) {
+        record.notes.add('reader cleanup failed: $e');
+        await writeRecord(record);
+      }
     }
   }, timeout: Timeout(timeout));
 }

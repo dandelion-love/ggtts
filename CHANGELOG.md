@@ -22,7 +22,7 @@ that a merge places under a released heading is caught.
 
 First audio for the 0.6B story came after 6.5 s instead of 10.8 s, and a streamed 1.7B story after 16.1 s instead of 28.0 s. **The default 1.7B model is still slower than real time on this phone**, so its playback still has gaps.
 
-Batched output is not bit-identical to overlapped output. It is the same model sampling the same distribution: in 10 of 11 renders on the Fold5 the audio was byte-identical, and in the other it differed. Desktop profiles keep the overlapped scheduler. **Known issue:** a read's timing record and log still name the scheduler `overlapped` when `auto` batched it; the pieces' arrival times show the batching ([#899](https://github.com/dandelion-love/ggtts/issues/899)).
+Batched output is not bit-identical to overlapped output. It is the same model sampling the same distribution: in 10 of 11 renders on the Fold5 the audio was byte-identical, and in the other it differed. A read's timing report names the scheduler as `batched`, picked by `auto`. Desktop profiles keep the overlapped scheduler. **Known issue:** when `auto` batches a read, its settings record and its read-start log line still name `overlapped`, with identity `exact` ([#899](https://github.com/dandelion-love/ggtts/issues/899)).
 
 ### Added
 

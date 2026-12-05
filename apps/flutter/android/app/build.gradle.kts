@@ -38,6 +38,11 @@ android {
             if (System.getenv("GGTTS_ISOLATED_ANDROID_DIAGNOSTICS") == "1") {
                 applicationIdSuffix = ".designprobe"
             }
+            // The device UI flows (tool/device_flows.py) install as their own app, so a run never replaces or
+            // uninstalls the installed app or its model folder.
+            if (System.getenv("GGTTS_UI_FLOWS") == "1") {
+                applicationIdSuffix = ".uiflows"
+            }
         }
         release {
             // TODO: Add your own signing config for the release build.

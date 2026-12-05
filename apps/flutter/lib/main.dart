@@ -868,6 +868,14 @@ class ResidentWorkerClient {
   static bool get requiresRestart => _unsafeToReload;
   static void fenceUnsafeMonitor() => _unsafeToReload = true;
 
+  /// Waits until a disposed reader has closed its model worker and released
+  /// its model lease, so the next reader in the same process can open one.
+  @visibleForTesting
+  static Future<void> settleForTesting() async {
+    final owner = _owner;
+    if (owner != null && owner._closed) await owner.close();
+  }
+
   @visibleForTesting
   static void resetFenceForTesting() {
     _unsafeToReload = false;

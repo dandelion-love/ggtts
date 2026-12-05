@@ -124,6 +124,28 @@ String adaptiveRtfLabel(int millionths) {
   return 'RTF ${(1000000 / millionths).toStringAsFixed(2)} (slowest recent)';
 }
 
+/// What the producer allows past the audio still to play when it waits for the
+/// consumer to drain at the end of a read: output latency and scheduling. A
+/// consumer that makes no progress times out this long after the audio it held
+/// should have played.
+const adaptiveDrainMargin = Duration(seconds: 35);
+
+/// How long the end of a read may wait for the consumer to drain (#907).
+///
+/// The consumer is paced by playback, so it finishes no sooner than the audio
+/// still queued ([framesLeft] at [rate]) plays out. A render that finishes well
+/// ahead of playback (batched draws hand out pieces in bursts) can leave up to
+/// the buffer's capacity queued, four times the adaptive wait, so a fixed bound
+/// failed reads that were only still playing. Unknown or empty: [margin] alone.
+Duration adaptiveDrainLimit({
+  required int framesLeft,
+  required int? rate,
+  Duration margin = adaptiveDrainMargin,
+}) {
+  if (rate == null || rate <= 0 || framesLeft <= 0) return margin;
+  return margin + Duration(microseconds: framesLeft * 1000000 ~/ rate);
+}
+
 /// Derive explicit, bounded software policy from an opt-in wait and the actual
 /// first PCM sample rate. These provisional proportions are not calibration or
 /// a guarantee of uninterrupted or audible playback.

@@ -6,7 +6,9 @@
 //!
 //! **Layout.** One talker cache and one code-predictor cache hold every row, interleaved: row `b`'s position `p` is
 //! cache row `p * rows + b`. The attention mask lets each row see only its own positions, so rows never mix, and a
-//! dead row sees only the slot it writes. Each chunk is prefilled alone into its lane at the start.
+//! dead row sees only the slot it writes. Each chunk is prefilled alone into its lane when it takes the row: at the start,
+//! or, under [`Talker::generate_refilled`], when the row's previous chunk stops (#811). Its positions overwrite the
+//! previous chunk's from 0, and the mask never shows it one it has not written.
 //!
 //! **What is the same as one chunk alone, and what is not.** Each chunk keeps its own seed and its own sampler
 //! stream, drawn in the order one chunk draws (codebook 0, then 1 to 15, per frame), and a dead row draws nothing.
@@ -44,7 +46,11 @@ pub(crate) struct BatchCaches {
 
 /// A row's chunk state inside [`Talker::generate_batch`].
 struct Lane {
+    /// The chunk's index in the call.
+    index: usize,
     row: usize,
+    /// Whether its row has been offered to the next waiting chunk (once it stopped).
+    freed: bool,
     prompt: Prompt,
     rng: Philox,
     history: Vec<i32>,
@@ -480,6 +486,95 @@ impl Talker {
         on_row_end: &mut dyn FnMut(usize, &Generation),
         cancel: Option<&ggtts_core::cancel::CancelSignal>,
     ) -> Result<ggtts_core::cancel::CancelOutcome<Vec<Generation>>, EngineError> {
+        if cancel.is_some_and(|s| s.is_cancelled()) {
+            return Ok(ggtts_core::cancel::CancelOutcome::Stopped);
+        }
+        if chunks.is_empty() || rows < chunks.len() {
+            return Err(err(format!(
+                "a batch takes 1 to {rows} chunks in {rows} rows (at most {MAX_BATCH_ROWS}), not {}",
+                chunks.len()
+            )));
+        }
+        if at.len() != chunks.len() {
+            return Err(err(format!(
+                "rows {at:?} are not {} distinct rows below {rows}",
+                chunks.len()
+            )));
+        }
+        self.generate_lanes(
+            chunks,
+            at,
+            speaker,
+            language_id,
+            max_len,
+            sampling,
+            rows,
+            on_frame,
+            on_row_end,
+            cancel,
+        )
+    }
+
+    /// Generates any number of `chunks` through `rows` rows (#811): the first `rows` start at once, and each later
+    /// chunk, in order, takes the row of the first chunk to stop, prefilled into that row's lane from position 0 while
+    /// the other rows carry on. So no pass runs a dead row while a chunk waits, where batches of `rows` run each
+    /// batch as long as its longest chunk. A chunk's tokens are the ones it gives in any batch of `rows` (see the
+    /// module's notes): its row's lane sees only its own positions, and its seed and sampler stream are its own. With
+    /// no more chunks than rows it is [`generate_batch`](Self::generate_batch). `on_frame` and `on_row_end` name a
+    /// chunk by its index in `chunks`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_refilled(
+        &mut self,
+        chunks: &[BatchChunk<'_>],
+        speaker: &str,
+        language_id: i32,
+        max_len: i32,
+        sampling: Sampling,
+        rows: usize,
+        on_frame: &mut dyn FnMut(usize, &[i32]),
+        on_row_end: &mut dyn FnMut(usize, &Generation),
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<ggtts_core::cancel::CancelOutcome<Vec<Generation>>, EngineError> {
+        if cancel.is_some_and(|s| s.is_cancelled()) {
+            return Ok(ggtts_core::cancel::CancelOutcome::Stopped);
+        }
+        if chunks.is_empty() || rows == 0 {
+            return Err(err(format!(
+                "a refilled batch takes at least 1 chunk in 1 to {MAX_BATCH_ROWS} rows, not {} in {rows}",
+                chunks.len()
+            )));
+        }
+        let at: Vec<usize> = (0..chunks.len().min(rows)).collect();
+        self.generate_lanes(
+            chunks,
+            &at,
+            speaker,
+            language_id,
+            max_len,
+            sampling,
+            rows,
+            on_frame,
+            on_row_end,
+            cancel,
+        )
+    }
+
+    /// The batch loop: chunk `i < at.len()` starts in row `at[i]`, and each later chunk takes the row of the first
+    /// chunk to stop once it has stopped (before the next pass's codebook 0).
+    #[allow(clippy::too_many_arguments)]
+    fn generate_lanes(
+        &mut self,
+        chunks: &[BatchChunk<'_>],
+        at: &[usize],
+        speaker: &str,
+        language_id: i32,
+        max_len: i32,
+        sampling: Sampling,
+        rows: usize,
+        on_frame: &mut dyn FnMut(usize, &[i32]),
+        on_row_end: &mut dyn FnMut(usize, &Generation),
+        cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    ) -> Result<ggtts_core::cancel::CancelOutcome<Vec<Generation>>, EngineError> {
         use ggtts_core::cancel::CancelOutcome;
         let stopped = || cancel.is_some_and(|s| s.is_cancelled());
         if stopped() {
@@ -489,46 +584,29 @@ impl Talker {
         if rows > MAX_BATCH_ROWS {
             return Err(err(format!("a batch has at most {MAX_BATCH_ROWS} rows, not {rows}")));
         }
-        if chunks.is_empty() || rows < chunks.len() {
-            return Err(err(format!(
-                "a batch takes 1 to {rows} chunks in {rows} rows (at most {MAX_BATCH_ROWS}), not {}",
-                chunks.len()
-            )));
-        }
         let mut taken = vec![false; rows];
-        if at.len() != chunks.len() || at.iter().any(|&r| r >= rows || std::mem::replace(&mut taken[r], true)) {
+        if at.is_empty()
+            || at.len() > chunks.len()
+            || at.iter().any(|&r| r >= rows || std::mem::replace(&mut taken[r], true))
+        {
             return Err(err(format!(
                 "rows {at:?} are not {} distinct rows below {rows}",
-                chunks.len()
+                chunks.len().min(rows)
             )));
         }
         let c = self.config.clone();
         let h = c.hidden_size as usize;
         let vocab = c.codec_vocab_size as usize;
         let ncb = c.n_codebooks as usize;
-        let mut lanes = Vec::with_capacity(chunks.len());
-        for (ch, &row) in chunks.iter().zip(at) {
+        // Every chunk's prompt is built before anything is generated, so a chunk the talker cannot take is refused
+        // first, as before.
+        let mut prompts = Vec::with_capacity(chunks.len());
+        for ch in chunks {
             self.check_instruction(ch.instruction)?;
             let (spk, tokens) = self.prompt_tokens(ch.text, speaker)?;
-            if max_len <= 0 {
-                continue;
+            if max_len > 0 {
+                prompts.push(Some(self.prompt_rows(spk, &tokens, ch.instruction, language_id)?));
             }
-            let prompt = self.prompt_rows(spk, &tokens, ch.instruction, language_id)?;
-            lanes.push(Lane {
-                row,
-                n_past: prompt.prefill_len,
-                prompt,
-                rng: Philox {
-                    seed: ch.seed as i64,
-                    subseq: if self.plant == Plant::SamplerOffByOne { 1 } else { 0 },
-                },
-                history: Vec::new(),
-                out: Vec::new(),
-                stop: None,
-                logits: Vec::new(),
-                hidden: Vec::new(),
-                eos_at: (self.plant == Plant::BatchStaggeredEos).then(|| 3 + (ch.seed % 8) as i32),
-            });
         }
         if max_len <= 0 {
             let empty = Generation {
@@ -540,8 +618,36 @@ impl Talker {
             }
             return Ok(CancelOutcome::Completed(vec![empty; chunks.len()]));
         }
-        let positions = lanes.iter().map(|l| l.prompt.prefill_len).max().unwrap() + max_len as i64 + 8;
+        let positions = prompts.iter().flatten().map(|p| p.prefill_len).max().unwrap() + max_len as i64 + 8;
         self.model.batch_caches(rows, positions)?;
+        let plant = self.plant;
+        let lane_of = |index: usize, row: usize, prompts: &mut [Option<Prompt>]| -> Lane {
+            let ch = &chunks[index];
+            let prompt = prompts[index].take().expect("each chunk is placed once");
+            Lane {
+                index,
+                row,
+                freed: false,
+                n_past: prompt.prefill_len,
+                prompt,
+                rng: Philox {
+                    seed: ch.seed as i64,
+                    subseq: if plant == Plant::SamplerOffByOne { 1 } else { 0 },
+                },
+                history: Vec::new(),
+                out: Vec::new(),
+                stop: None,
+                logits: Vec::new(),
+                hidden: Vec::new(),
+                eos_at: (plant == Plant::BatchStaggeredEos).then(|| 3 + (ch.seed % 8) as i32),
+            }
+        };
+        let mut lanes: Vec<Lane> = at
+            .iter()
+            .enumerate()
+            .map(|(i, &row)| lane_of(i, row, &mut prompts))
+            .collect();
+        let mut next = at.len();
 
         let watch = crate::timers::Stopwatch::start();
         for lane in lanes.iter_mut() {
@@ -555,14 +661,43 @@ impl Talker {
 
         let suppress_start = c.cp_vocab_size.min(c.codec_vocab_size);
         let bi = rows as i64;
-        let mut ended = vec![false; lanes.len()];
-        for frame in 0..max_len {
+        // The frame a lane is on: its talker steps since its prefill.
+        let frame_of = |l: &Lane| (l.n_past - l.prompt.prefill_len) as i32;
+        let mut ended = vec![false; chunks.len()];
+        loop {
             if stopped() {
                 return Ok(CancelOutcome::Stopped);
+            }
+            // A stopped chunk's row takes the next waiting chunk, prefilled alone into its lane.
+            if next < chunks.len() {
+                let free: Vec<usize> = lanes
+                    .iter_mut()
+                    .filter(|l| l.stop.is_some() && !l.freed)
+                    .map(|l| {
+                        l.freed = true;
+                        l.row
+                    })
+                    .collect();
+                for row in free {
+                    if next >= chunks.len() {
+                        break;
+                    }
+                    let mut lane = lane_of(next, row, &mut prompts);
+                    next += 1;
+                    let watch = crate::timers::Stopwatch::start();
+                    let (l, hid) =
+                        self.model
+                            .batch_prefill(row, rows, &lane.prompt.prefill, lane.prompt.prefill_len)?;
+                    self.times.talker_prefill_ns += watch.ns();
+                    lane.logits = l;
+                    lane.hidden = hid;
+                    lanes.push(lane);
+                }
             }
             // Codebook 0 for each live row, from its own stream.
             let mut cb0 = vec![0i32; rows];
             for lane in lanes.iter_mut().filter(|l| l.stop.is_none()) {
+                let frame = frame_of(lane);
                 let logits = &mut lane.logits;
                 for i in suppress_start..c.codec_vocab_size {
                     if i != c.codec_eos_id {
@@ -570,15 +705,15 @@ impl Talker {
                     }
                 }
                 repetition_penalty(logits, &lane.history, sampling.repetition_penalty);
-                let next = if sampling.temperature <= 0.0 {
+                let token = if sampling.temperature <= 0.0 {
                     argmax(logits)
                 } else {
                     sample_top_k_p(logits, sampling, &mut lane.rng)
                 };
-                if next == c.codec_eos_id || lane.eos_at.is_some_and(|f| frame >= f) {
+                if token == c.codec_eos_id || lane.eos_at.is_some_and(|f| frame >= f) {
                     lane.stop = Some(Stop::Eos);
                 } else {
-                    lane.history.push(next);
+                    lane.history.push(token);
                 }
             }
             for lane in &lanes {
@@ -586,11 +721,11 @@ impl Talker {
                     cb0[lane.row] = *lane.history.last().unwrap();
                 }
             }
-            for (i, lane) in lanes.iter().enumerate() {
-                if let (Some(stop), false) = (lane.stop, ended[i]) {
-                    ended[i] = true;
+            for lane in &lanes {
+                if let (Some(stop), false) = (lane.stop, ended[lane.index]) {
+                    ended[lane.index] = true;
                     on_row_end(
-                        i,
+                        lane.index,
                         &Generation {
                             codes: lane.out.clone(),
                             stop,
@@ -599,7 +734,10 @@ impl Talker {
                 }
             }
             if lanes.iter().all(|l| l.stop.is_some()) {
-                break;
+                if next >= chunks.len() {
+                    break;
+                }
+                continue;
             }
             // Codebooks 1 to 15 for every row; dead rows draw nothing.
             let mut hidden = vec![0f32; rows * h];
@@ -630,7 +768,7 @@ impl Talker {
                 return Ok(CancelOutcome::Stopped);
             }
             let mut codes = vec![0i32; ncb * rows];
-            for (i, lane) in lanes.iter_mut().enumerate() {
+            for lane in lanes.iter_mut() {
                 if lane.stop.is_some() {
                     continue;
                 }
@@ -640,20 +778,20 @@ impl Talker {
                 let thinking = cb0[b] >= c.codec_think_id && cb0[b] <= c.codec_think_eos_id;
                 if !thinking {
                     lane.out.extend_from_slice(&frame_codes);
-                    on_frame(i, &frame_codes);
+                    on_frame(lane.index, &frame_codes);
                 }
                 for (cb, &v) in frame_codes.iter().enumerate() {
                     codes[cb * rows + b] = v;
                 }
-                if frame + 1 >= max_len {
+                if frame_of(lane) + 1 >= max_len {
                     lane.stop = Some(Stop::Cap);
                 }
             }
-            for (i, lane) in lanes.iter().enumerate() {
-                if let (Some(stop), false) = (lane.stop, ended[i]) {
-                    ended[i] = true;
+            for lane in &lanes {
+                if let (Some(stop), false) = (lane.stop, ended[lane.index]) {
+                    ended[lane.index] = true;
                     on_row_end(
-                        i,
+                        lane.index,
                         &Generation {
                             codes: lane.out.clone(),
                             stop,
@@ -662,18 +800,23 @@ impl Talker {
                 }
             }
             if lanes.iter().all(|l| l.stop.is_some()) {
-                break;
+                if next >= chunks.len() {
+                    break;
+                }
+                continue;
             }
             // The talker step for every row. A dead row (stopped, or padding) writes its next slot and sees only it.
+            // A row's occupant is the last chunk placed in it.
             let mut overlay = vec![0f32; rows * h];
             let mut rope = vec![0i32; rows];
             let mut slot = vec![0i32; rows];
             let mut visible = vec![Vec::new(); rows];
             for b in 0..rows {
-                match lanes.iter().find(|l| l.row == b) {
+                match lanes.iter().rev().find(|l| l.row == b) {
                     Some(l) if l.stop.is_none() => {
-                        let row = if (frame as usize) < l.prompt.trailing_len {
-                            &l.prompt.trailing[frame as usize * h..(frame as usize + 1) * h]
+                        let frame = frame_of(l) as usize;
+                        let row = if frame < l.prompt.trailing_len {
+                            &l.prompt.trailing[frame * h..(frame + 1) * h]
                         } else {
                             &l.prompt.tts_pad[..]
                         };
@@ -683,7 +826,8 @@ impl Talker {
                         visible[b] = (0..=l.n_past).map(|p| p * bi + b as i64).collect();
                     }
                     Some(l) => {
-                        // Its lane is never read again; the next slot is inside the cache.
+                        // Its lane is not read again until another chunk is prefilled into it from position 0; the
+                        // next slot is inside the cache.
                         let s = l.n_past.min(positions - 1) * bi + b as i64;
                         slot[b] = s as i32;
                         visible[b] = vec![s];
@@ -710,6 +854,7 @@ impl Talker {
         if stopped() {
             return Ok(CancelOutcome::Stopped);
         }
+        lanes.sort_by_key(|l| l.index);
         Ok(CancelOutcome::Completed(
             lanes
                 .into_iter()

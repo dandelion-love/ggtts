@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -218,6 +219,12 @@ class PickerHelper(threading.Thread):
         if storage:
             self.note("open the phone's storage")
             self.adb.tap(storage)
+
+
+def native_libs() -> dict[str, str]:
+    """SHA-256 of each arm64 library the test app packs."""
+    libs = APP / "android" / "app" / "src" / "main" / "jniLibs" / "arm64-v8a"
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(libs.glob("*.so"))}
 
 
 def texts() -> dict[str, object]:
@@ -442,6 +449,9 @@ def main(argv: list[str] | None = None) -> int:
         "passed": passed,
         "commit": git_head(),
         "dirty": git_dirty(),
+        # The native libraries are built outside git (tool/build_native.sh), so the commit alone does not say
+        # which engine the app ran.
+        "native": native_libs(),
         "phone": phone,
         "package": PACKAGE,
         "build": "debug (flutter test)",

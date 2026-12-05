@@ -34,7 +34,8 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
 * `flutter test` cannot tap the system pickers, so the runner answers them through `adb` and `uiautomator` while the
   test runs: it opens `ggtts-uiflows`, taps "Use this folder" and "Allow", or picks the EPUB. Each step is in the
   report's `picker_steps`.
-* `DIR/report.json` (`ggtts-device-flows/1`) holds the phone, the commit (and whether the checkout had changes), and per
+* `DIR/report.json` (`ggtts-device-flows/1`) holds the phone, the commit (and whether the checkout had changes), the SHA-256 of each native library the app
+  packed (`native`: they are built outside git), and per
   flow: passed or not, the error, and per read how it ended, the timing panel's RTF line, the first-audio time
   ("First audio handed to output after X s"), and how many times the output buffer showed "Buffer empty" after the
   first audio (a read whose generation falls behind playback). A failed flow adds an app-only PNG, and a failed run

@@ -3156,10 +3156,20 @@ const FLUTTER_CELLS: &[(&str, Cell, &str, &str)] = &[
         "apps/flutter/lib/settings_page.dart",
         "load['codec_litert'] = _codecLitert.text.trim();",
     ),
+    // #828: the scheduler, offered from the loaded engine's options schema; unset is the engine's auto.
+    (
+        "render.scheduler",
+        Carried,
+        "apps/flutter/lib/read_options.dart",
+        "render['scheduler'] = scheduler;",
+    ),
 ];
 
 /// The app offers the runtimes the engine states, never a list of its own: the line that reads them.
 const FLUTTER_CODEC_RUNTIMES: &str = "final listed = caps['codec_runtimes'];";
+
+/// The app offers the schedulers the engine's options schema lists, never a list of its own: the line that reads them.
+const FLUTTER_SCHEDULERS: &str = "final scheduler = fields is Map ? fields['scheduler'] : null;";
 
 /// #766 AC5: every option the Flutter app is said to carry is an option of the table, and the app's source still sets
 /// it; the decoder runtimes it offers are read from the engine's capabilities.
@@ -3177,6 +3187,14 @@ fn the_flutter_app_carries_what_its_cells_say() {
     assert!(
         read("apps/flutter/lib/main.dart").contains(FLUTTER_CODEC_RUNTIMES),
         "the Flutter app no longer reads capabilities.codec_runtimes for its decoder runtime choice"
+    );
+    assert!(
+        read("apps/flutter/lib/read_options.dart").contains(FLUTTER_SCHEDULERS),
+        "the Flutter app no longer reads the schema's render.scheduler for its scheduler choice"
+    );
+    assert!(
+        read("apps/flutter/lib/main.dart").contains("schedulers: schedulersOf(_schema),"),
+        "the Flutter app no longer hands the schema's schedulers to its settings"
     );
     report(&format!("flutter: {} options carried", FLUTTER_CELLS.len()));
 }

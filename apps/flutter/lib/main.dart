@@ -1250,6 +1250,9 @@ String readFailureMessage(
   required bool hasBook,
 }) {
   final detail = error.toString();
+  if (isSchedulerRefusal(error)) {
+    return schedulerRefusalMessage(error as GgttsException);
+  }
   if (restartRequired || detail.contains('Restart the app')) {
     return 'The audio session could not be closed safely. Restart the app before another read.';
   }
@@ -1326,6 +1329,10 @@ class _ReadPageState extends State<ReadPage> {
   /// What the last "Optimize for this device" did.
   String? _optimizeNote;
   bool _codecRuntimeRefused = false;
+
+  // The last load or read was refused for its saved `render.scheduler`; the
+  // page offers the default (#828 AC3).
+  bool _schedulerRefused = false;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
   ModelTransferCancellation? _modelTransferCancellation;
@@ -2331,6 +2338,7 @@ class _ReadPageState extends State<ReadPage> {
             _errorDetails = _missingCachedModel ? null : error.toString();
             _showErrorDetails = false;
             _codecRuntimeRefused = isCodecRuntimeRefusal(error);
+            _schedulerRefused = isSchedulerRefusal(error);
             _error = _missingCachedModel
                 ? null
                 : error is SharedModelUnavailable
@@ -2344,6 +2352,9 @@ class _ReadPageState extends State<ReadPage> {
                     'load.device' => 'The selected device is unavailable. Choose another device in settings.',
                     'load.codec_runtime' || 'load.codec_litert' =>
                       codecRuntimeRefusalMessage(error as GgttsException),
+                    'render.scheduler' => schedulerRefusalMessage(
+                      error as GgttsException,
+                    ),
                     _ => 'The model could not be prepared. Check your settings and try again.',
                   };
             _detailsErrorLabel = _error;
@@ -3630,6 +3641,7 @@ class _ReadPageState extends State<ReadPage> {
       if (mounted) {
         setState(() {
           final detail = error.toString();
+          _schedulerRefused = isSchedulerRefusal(error);
           _error = readFailureMessage(
             error,
             restartRequired: ResidentWorkerClient.requiresRestart,
@@ -3936,6 +3948,36 @@ class _ReadPageState extends State<ReadPage> {
     await _prepare(offline: true);
   }
 
+  /// Drop the saved `render.scheduler` and prepare again: the load document
+  /// carries the render defaults, so the engine must be reloaded without it.
+  Future<void> _useDefaultScheduler() async {
+    setState(() => _busy = true);
+    Map<String, Object?> saved;
+    try {
+      final store = await widget.openSettingsStore();
+      saved = withScheduler(await store.load(), null);
+      await store.save(saved);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Settings could not be saved. Check access to the settings folder and try again.';
+          _errorDetails = error.toString();
+          _detailsErrorLabel = _error;
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _settings = saved;
+      _schedulerRefused = false;
+      _error = null;
+    });
+    await _prepare(offline: true);
+  }
+
   Future<void> _openSettings() async {
     if (_settingsOpening) return;
     _settingsOpening = true;
@@ -3954,6 +3996,7 @@ class _ReadPageState extends State<ReadPage> {
                   (_caps?['devices'] as List?)?.whereType<String>().toList() ??
                   [],
               codecRuntimes: _codecRuntimes,
+              schedulers: schedulersOf(_schema),
             ),
           ),
         ),
@@ -4570,6 +4613,14 @@ class _ReadPageState extends State<ReadPage> {
                               : () => _prepare(offline: true),
                           child: const Text('Retry preparation'),
                         ),
+                      if (_schedulerRefused && !_preparing)
+                        OutlinedButton(
+                          key: const Key('use_default_scheduler'),
+                          onPressed: _busy ? null : _useDefaultScheduler,
+                          child: const Text(
+                            'Use the fastest available scheduler',
+                          ),
+                        ),
                       if (_codecRuntimeRefused && _caps == null && !_preparing)
                         OutlinedButton(
                           key: const Key('use_ggml_decoder'),
@@ -5057,3 +5108,12 @@ Map<String, Object?> withGgmlDecoder(Map<String, Object?> saved) {
   doc['load'] = load;
   return doc;
 }
+
+/// A load or read refused for its `render.scheduler` (for example `batched`
+/// with a voice that speculates).
+bool isSchedulerRefusal(Object error) =>
+    error is GgttsException && error.key == 'render.scheduler';
+
+/// The engine's refusal, naming the option, and the way back to the default.
+String schedulerRefusalMessage(GgttsException error) =>
+    'render.scheduler: ${error.message} Choose "Fastest available" for the scheduler in settings, or use the button below.';

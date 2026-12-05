@@ -570,16 +570,9 @@ void main() {
         throw StateError('After choosing ggml the page shows "$decoder"');
       }
       if (!shown().contains(voice)) {
-        // Recorded, not failed: this flow checks that both choices reach the
-        // read. Saving settings resetting the voice is a finding of its own.
-        d.record.notes.add('saving settings reset the voice to "${shown()}"');
-        await d.tap(find.byKey(const Key('voice')));
-        await d.pump(500);
-        await d.tap(find.text(voice).last);
-        await d.pump(500);
-        if (!shown().contains(voice)) {
-          throw StateError('Choosing $voice again shows "${shown()}"');
-        }
+        throw StateError(
+          'Saving settings reset the voice: $voice became "${shown()}" (#877)',
+        );
       }
       await d.enterText(shortText);
       d.mustComplete(await d.speak('$voice on ggml'));

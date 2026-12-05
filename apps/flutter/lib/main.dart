@@ -1353,6 +1353,12 @@ class _ReadPageState extends State<ReadPage> {
   int _countedCharacters = 0;
   bool _countedReadable = false;
   String? _speaker;
+
+  /// Whether the reader chose the voice on this page (Model default counts).
+  bool _speakerPicked = false;
+
+  /// The voice the saved settings held when the model was last prepared.
+  String? _savedSpeakerSeen;
   String? _streamChoice;
   bool _savingStreamChoice = false;
   Map<String, Object?>? _schema;
@@ -2300,9 +2306,20 @@ class _ReadPageState extends State<ReadPage> {
         _streamChoice = null;
         final savedLoad = settings['load'];
         final savedSpeaker = savedLoad is Map ? savedLoad['speaker'] : null;
-        _speaker = savedSpeaker is String && savedSpeaker.isNotEmpty
+        final saved = savedSpeaker is String && savedSpeaker.isNotEmpty
             ? savedSpeaker
             : null;
+        _speaker = keptSpeaker(
+          picked: _speakerPicked,
+          current: _speaker,
+          saved: saved,
+          savedBefore: _savedSpeakerSeen,
+          names:
+              (caps['speaker_names'] as List?)?.whereType<String>().toList() ??
+              const [],
+        );
+        if (saved != _savedSpeakerSeen) _speakerPicked = false;
+        _savedSpeakerSeen = saved;
         _status = 'Model ready.';
         debugPrint('ggtts-read: model ready');
       });
@@ -4098,9 +4115,10 @@ class _ReadPageState extends State<ReadPage> {
           )
           .toList(),
       onChanged: !_busy && speakerAvailable
-          ? (value) => setState(
-              () => _speaker = value == null || value.isEmpty ? null : value,
-            )
+          ? (value) => setState(() {
+              _speaker = value == null || value.isEmpty ? null : value;
+              _speakerPicked = true;
+            })
           : null,
     );
     final modelSummary = Row(
@@ -5117,3 +5135,25 @@ bool isSchedulerRefusal(Object error) =>
 /// The engine's refusal, naming the option, and the way back to the default.
 String schedulerRefusalMessage(GgttsException error) =>
     'render.scheduler: ${error.message} Choose "Fastest available" for the scheduler in settings, or use the button below.';
+
+/// The voice the read page shows after the model is prepared again (for
+/// example after Save settings). A voice the reader picked on the page,
+/// Model default included, is kept while the prepared model still lists it
+/// and the saved settings' voice has not changed since the last preparation.
+/// Otherwise the saved settings' voice is used, as on first start.
+@visibleForTesting
+String? keptSpeaker({
+  required bool picked,
+  required String? current,
+  required String? saved,
+  required String? savedBefore,
+  required List<String> names,
+}) {
+  final savedNow = saved != null && saved.isNotEmpty ? saved : null;
+  if (picked &&
+      savedNow == savedBefore &&
+      (current == null || names.contains(current))) {
+    return current;
+  }
+  return savedNow;
+}

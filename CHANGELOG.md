@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Fixed
+
+- **The app's first-audio time is stamped at the first PCM push the output accepted** ([#689](https://github.com/dandelion-love/ggtts/issues/689)). The read worker stamps the monotonic clock at that push, and the reader measures from it instead of from when the message reached the UI, which added the message's delivery time. The read log gains `ggtts-read event=first_audio stream_ms=…`, once per read, counted from the stream start, so model loading (`event=load`) stays separate. It is still software handoff, not audible playback.
+
 ## v1.0.1 (2026-12-05)
 
 The first major release. It carries everything in v0.1.0 and the changes below. v1.0.0 was tagged but never released: its Android app failed long reads on the GPU codec decoder (see Fixed), and v1.0.1 is that release with the fix. A fresh install now sets itself up for its device: the device profile picks the fastest speed-only settings for it, and the install fetches only the files that profile renders with.

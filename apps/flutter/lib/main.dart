@@ -18,6 +18,7 @@ import 'adaptive_buffer_status.dart';
 import 'adaptive_trial.dart';
 import 'adaptive_trial_logic.dart';
 import 'adaptive_trial_output.dart';
+import 'first_audio.dart';
 import 'playback_session.dart';
 import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
@@ -472,7 +473,15 @@ Future<void> renderWithSession(
                           (piece.rate * playbackBufferMs(piece.rate) ~/ 1000)
                               .clamp(1, 2048),
                       onFirstHandoff: () {
-                        port.send({'audioHandedOff': true, 'rate': piece.rate});
+                        // Stamped at the accepted push, not when the UI
+                        // isolate receives the message.
+                        final monoUs = Timeline.now;
+                        timings.firstAudio();
+                        port.send({
+                          'audioHandedOff': true,
+                          'rate': piece.rate,
+                          'monoUs': monoUs,
+                        });
                       },
                     );
                     port.send({
@@ -3476,7 +3485,12 @@ class _ReadPageState extends State<ReadPage> {
           if (message['audioHandedOff'] == true) {
             if (mounted && !_gate.stopRequested && !_adaptiveTrial) {
               setState(() {
-                _firstAudioAfter ??= _readClock?.elapsed;
+                _firstAudioAfter ??= firstAudioAfter(
+                  startUs: _readStartMonoUs,
+                  monoUs: message['monoUs'],
+                  nowUs: Timeline.now,
+                  fallback: _readClock?.elapsed,
+                );
                 _readTicker?.cancel();
                 _readTicker = null;
               });

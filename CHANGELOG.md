@@ -13,7 +13,7 @@ that a merge places under a released heading is caught.
 
 ## v1.0.1 (2026-12-05)
 
-The first major release. It carries everything in v0.1.0 and the changes below. The v1.0.0 tag was never published: its Android app failed long reads on the GPU codec decoder (see Fixed), and v1.0.1 is that release with the fix. A fresh install now sets itself up for its device: the device profile picks the fastest speed-only settings for it, and the install fetches only the files that profile renders with.
+The first major release. It carries everything in v0.1.0 and the changes below. v1.0.0 was tagged but never released: its Android app failed long reads on the GPU codec decoder (see Fixed), and v1.0.1 is that release with the fix. A fresh install now sets itself up for its device: the device profile picks the fastest speed-only settings for it, and the install fetches only the files that profile renders with.
 
 **Device profiles and measured speed, default 1.7B model (4-bit talker).** RTF is generation time over audio length, model load excluded; lower is faster, and below 1 is faster than real time. The app figures also include the wait for the first piece.
 

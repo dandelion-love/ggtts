@@ -1093,7 +1093,12 @@ fn auto_names_the_scheduler_it_runs_before_the_run() {
         let r = run_untraced(&mut e, &paragraphs, &opts_for("auto", 0));
         let read = r.read.expect("auto never refuses");
         let started = r.started.expect("on_start is called before the run");
-        assert_eq!(started == "batched", !read.batches.is_empty(), "{why}: started {started}, batches {:?}", read.batches);
+        assert_eq!(
+            started == "batched",
+            !read.batches.is_empty(),
+            "{why}: started {started}, batches {:?}",
+            read.batches
+        );
         if why == "asked" {
             assert_eq!(started, "batched", "{why}");
         } else {

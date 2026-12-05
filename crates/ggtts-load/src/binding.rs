@@ -868,14 +868,17 @@ fn render_document_inner(
         _ => unreachable!("only one stream sink"),
     }
     .map_err(|e| {
-        log.borrow_mut().end(outcome(&e, cancel.is_some_and(|signal| signal.is_cancelled())), None);
+        log.borrow_mut()
+            .end(outcome(&e, cancel.is_some_and(|signal| signal.is_cancelled())), None);
         render_error(e)
     })?;
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
-        log.borrow_mut().end("cancelled", Some((read.samples.len(), read.sample_rate)));
+        log.borrow_mut()
+            .end("cancelled", Some((read.samples.len(), read.sample_rate)));
         return Err((ERR_STOPPED, "render cancelled".into()));
     }
-    log.borrow_mut().end("done", Some((read.samples.len(), read.sample_rate)));
+    log.borrow_mut()
+        .end("done", Some((read.samples.len(), read.sample_rate)));
     if let Some(w) = trace {
         w.finish_with_stats()
             .map_err(|e| engine_err(format!("observe.trace: {e}")))?;

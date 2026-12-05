@@ -1970,7 +1970,10 @@ pub fn record_scheduler(record: &mut Value, ran: &str) {
     let named = m.get("scheduler").and_then(|s| s.get("name")).and_then(Value::as_str);
     if named.is_some_and(|n| n != ran) {
         let identity = crate::variants::scheduler(ran).map(|v| v.identity.name());
-        m.insert("scheduler".into(), json!({"name": ran, "identity": identity, "picked_by": "auto"}));
+        m.insert(
+            "scheduler".into(),
+            json!({"name": ran, "identity": identity, "picked_by": "auto"}),
+        );
     }
 }
 

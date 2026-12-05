@@ -1161,7 +1161,9 @@ fn render_with_models(
         let mut sink = |p: StreamPiece<'_>| match stream.as_mut() {
             Some(w) => {
                 read_log.borrow_mut().piece(p.samples.len(), p.sample_rate);
-                read_log.borrow_mut().hand(|| timing.write(w, p.samples, p.sample_rate, t1).map_err(|e| e.to_string()))
+                read_log
+                    .borrow_mut()
+                    .hand(|| timing.write(w, p.samples, p.sample_rate, t1).map_err(|e| e.to_string()))
             }
             None => Ok(()),
         };
@@ -1175,7 +1177,9 @@ fn render_with_models(
         };
         let read = render_plan(engine.as_mut(), &chunks, seeds, judge, &options, obs, output);
         match &read {
-            Ok(r) => read_log.borrow_mut().end("done", Some((r.samples.len(), r.sample_rate))),
+            Ok(r) => read_log
+                .borrow_mut()
+                .end("done", Some((r.samples.len(), r.sample_rate))),
             Err(_) => read_log.borrow_mut().end("failed", None),
         }
         let read = read.map_err(|e| match e {

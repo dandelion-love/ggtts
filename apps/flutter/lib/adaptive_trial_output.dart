@@ -311,6 +311,17 @@ void adaptiveTrialMonitor(
   }
 }
 
+/// Waits for [drained] (the consumer's end) within [adaptiveDrainLimit] of the
+/// audio still to play; a consumer that never ends throws [TimeoutException].
+Future<void> adaptiveDrainWithin(
+  Future<void> drained, {
+  required int framesLeft,
+  required int? rate,
+  Duration margin = adaptiveDrainMargin,
+}) => drained.timeout(
+  adaptiveDrainLimit(framesLeft: framesLeft, rate: rate, margin: margin),
+);
+
 /// The queue and workers were safely released; [cause] is an operational error.
 class AdaptiveTrialClosedFailure implements Exception {
   AdaptiveTrialClosedFailure(this.cause);
@@ -587,14 +598,28 @@ class AdaptiveTrialOutput {
     return next;
   }
 
-  /// The producer calls this only after a successful native render.
-  Future<void> finish() async {
+  /// The producer calls this only after a successful native render. It waits
+  /// for the consumer to play out what is still queued, bounded by that audio
+  /// plus [margin] ([adaptiveDrainLimit], #907).
+  Future<void> finish({Duration margin = adaptiveDrainMargin}) async {
+    var framesLeft = 0;
     if (_id == null) {
       _consumerActivation?.send('abort');
     } else {
+      try {
+        final m = api.metrics(_id!);
+        framesLeft = m.pending + m.inFlight;
+      } catch (_) {
+        // No snapshot: the margin alone bounds the wait, as before.
+      }
       api.end(_id!);
     }
-    await _consumerDone.future.timeout(const Duration(seconds: 35));
+    await adaptiveDrainWithin(
+      _consumerDone.future,
+      framesLeft: framesLeft,
+      rate: _rate,
+      margin: margin,
+    );
     if (_failure != null) throw _failure!;
   }
 

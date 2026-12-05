@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Fixed
+
+- **A story read with adaptive buffering on no longer fails after it finishes rendering** ([#907](https://github.com/dandelion-love/ggtts/issues/907)). Since v1.0.3, when `auto` batches a read, the render can finish well ahead of playback and leave more than 35 s of audio queued. The app waited a fixed 35 s for that audio to play, then reported "Read failed" while the read was still playing. It now waits for the audio still queued plus 35 s, so a consumer that stops making progress still times out.
+
 ## v1.0.4 (2026-12-05)
 
 **A read that `auto` batches is now recorded as batched, from its start.** This fixes v1.0.3's known issue.

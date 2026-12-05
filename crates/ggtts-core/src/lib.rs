@@ -48,6 +48,13 @@ pub const VERSION: &str = match option_env!("GGTTS_RELEASE_VERSION") {
     _ => env!("CARGO_PKG_VERSION"),
 };
 
+/// This build's identity, `"<VERSION> <SOURCE_COMMIT>"`: a release build differs by its tag, a local or CI build by
+/// its commit. A host compares it to decide whether something saved by another build (a configure report) is stale
+/// (#843); `ggtts_version` returns it through the C ABI.
+pub fn build_id() -> String {
+    format!("{VERSION} {SOURCE_COMMIT}")
+}
+
 /// The ggtts commit this build is made from: `GITHUB_SHA` in a GitHub Actions build (the value BUILDINFO.json's
 /// `ggtts_commit` records), else the checkout's `HEAD`, else `unknown` (see `build.rs`).
 pub const SOURCE_COMMIT: &str = env!("GGTTS_COMMIT");

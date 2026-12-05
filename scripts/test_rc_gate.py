@@ -16,6 +16,7 @@ spec.loader.exec_module(gate)
 
 
 PYTHON_OK = {"interpreter": "python3", "packages": {}, "problems": []}
+DEVICE_OK = {"status": "pass"}
 
 
 class GateTest(unittest.TestCase):
@@ -23,22 +24,79 @@ class GateTest(unittest.TestCase):
         cpu = dict.fromkeys(("fmt", "clippy", "build", "test"), "pass")
         proof = {"cpu": {"status": "pass"}, "cuda": {"status": "pass"}}
         kitten = {"status": "pass", "tq1": {"status": "pass"}}
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten}, proof), "pass")
+        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten}, proof, DEVICE_OK), "pass")
         self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"},
-                                             "kitten": {"status": "incomplete", "tq1": {"status": "pass"}}}, proof), "incomplete")
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "fail"}, "kitten": kitten}, {}), "fail")
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}}, proof), "incomplete")
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten}, {}), "incomplete")
+                                             "kitten": {"status": "incomplete", "tq1": {"status": "pass"}}}, proof, DEVICE_OK), "incomplete")
+        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "fail"}, "kitten": kitten}, {}, DEVICE_OK), "fail")
+        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}}, proof, DEVICE_OK), "incomplete")
+        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten}, {}, DEVICE_OK), "incomplete")
         self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten},
-                                       {"cpu": {"status": "pass"}, "cuda": {"status": "fail"}}), "fail")
+                                       {"cpu": {"status": "pass"}, "cuda": {"status": "fail"}}, DEVICE_OK), "fail")
         # The Kitten probe passing without its TQ1_0 checks is not a pass: unrun or unreported is incomplete.
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": {"status": "pass"}}, proof), "incomplete")
+        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": {"status": "pass"}}, proof, DEVICE_OK), "incomplete")
         self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"},
-                                             "kitten": {"status": "pass", "tq1": {"status": "incomplete"}}}, proof), "incomplete")
+                                             "kitten": {"status": "pass", "tq1": {"status": "incomplete"}}}, proof, DEVICE_OK), "incomplete")
         self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"},
-                                             "kitten": {"status": "pass", "tq1": {"status": "fail"}}}, proof), "fail")
+                                             "kitten": {"status": "pass", "tq1": {"status": "fail"}}}, proof, DEVICE_OK), "fail")
         cpu["fmt"] = "fail"
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten}, proof), "fail")
+        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten}, proof, DEVICE_OK), "fail")
+
+    def test_the_device_stage_must_pass_or_be_waived(self):
+        cpu = dict.fromkeys(("fmt", "clippy", "build", "test"), "pass")
+        proof = {"cpu": {"status": "pass"}, "cuda": {"status": "pass"}}
+        gpu = {"qwen": {"status": "pass"}, "kitten": {"status": "pass", "tq1": {"status": "pass"}}}
+        self.assertEqual(gate.evaluate(cpu, gpu, proof, {"status": "pass"}), "pass")
+        self.assertEqual(gate.evaluate(cpu, gpu, proof, {"status": "waived", "waiver": "no phone"}), "pass")
+        self.assertEqual(gate.evaluate(cpu, gpu, proof, {"status": "fail"}), "fail")
+        self.assertEqual(gate.evaluate(cpu, gpu, proof, {"status": "incomplete"}), "incomplete")
+        self.assertEqual(gate.evaluate(cpu, gpu, proof, {}), "incomplete")
+
+    def device_report(self, root, **changes):
+        flows = gate.device_flow_names(root)
+        report = {"schema": gate.DEVICE_FLOWS_SCHEMA, "commit": "abc", "dirty": False, "passed": True,
+                  "flows": [{"name": n, "passed": True} for n in flows]}
+        report.update(changes)
+        path = Path(tempfile.mkdtemp()) / "report.json"
+        path.write_text(json.dumps(report), encoding="utf-8")
+        return path, flows
+
+    def test_a_device_report_passes_only_for_every_flow_on_the_gated_commit(self):
+        root = Path(__file__).resolve().parents[1]
+        flows = gate.device_flow_names(root)
+        self.assertIn("story-154", flows)
+        self.assertIn("fresh-install", flows)
+        path, flows = self.device_report(root)
+        self.assertEqual(gate.check_device_report(path, "abc", flows)["status"], "pass")
+        # Another commit, a dirty tree, or a partial run is not evidence: incomplete, never pass.
+        self.assertEqual(gate.check_device_report(path, "def", flows)["status"], "incomplete")
+        path, _ = self.device_report(root, dirty=True)
+        self.assertEqual(gate.check_device_report(path, "abc", flows)["status"], "incomplete")
+        path, _ = self.device_report(root, flows=[{"name": flows[0], "passed": True}])
+        entry = gate.check_device_report(path, "abc", flows)
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("story-154", entry["reason"])
+        # One failed flow fails the stage, naming it.
+        failed = [{"name": n, "passed": n != "story-154"} for n in flows]
+        path, _ = self.device_report(root, flows=failed, passed=False)
+        entry = gate.check_device_report(path, "abc", flows)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("story-154", entry["reason"])
+        path, _ = self.device_report(root, schema="other")
+        self.assertNotEqual(gate.check_device_report(path, "abc", flows)["status"], "pass")
+        self.assertEqual(gate.check_device_report(Path(tempfile.mkdtemp()) / "none.json", "abc", flows)["status"],
+                         "incomplete")
+
+    def test_a_waiver_is_recorded_beside_what_the_device_stage_found(self):
+        root = Path(__file__).resolve().parents[1]
+        path, flows = self.device_report(root, commit="other")
+        args = type("A", (), {"device_serial": None, "device_report": str(path), "device_waiver": "phone away"})()
+        entry = gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")
+        self.assertEqual(entry["status"], "waived")
+        self.assertEqual(entry["waiver"], "phone away")
+        self.assertEqual(entry["without_waiver"]["status"], "incomplete")
+        args.device_waiver = None
+        args.device_report = None
+        self.assertEqual(gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")["status"], "incomplete")
 
     def test_tq1_entry_passes_only_when_the_checks_ran(self):
         self.assertEqual(gate.tq1_entry(None)["status"], "incomplete")
@@ -123,7 +181,7 @@ class GateTest(unittest.TestCase):
                      patch.object(gate.subprocess, "check_output", side_effect=output), \
                      patch.object(gate, "command", side_effect=command), \
                      patch.object(gate, "instrument_proof", return_value={"cpu": {"status": "pass"},
-                                                                           "cuda": {"status": "pass"}}), \
+                                                                           "cuda": {"status": "pass"}}),                      patch.object(gate, "device_stage", return_value=DEVICE_OK), \
                      contextlib.redirect_stdout(io.StringIO()):
                     code = gate.main()
                 return code, json.loads((root / "report.json").read_text())
@@ -494,7 +552,7 @@ class MainTest(unittest.TestCase):
              patch.object(gate, "crate_paths", side_effect=lambda work, name: {
                  gate.PROBES[name]["script"].split("/scripts")[0]}), \
              patch.object(gate, "cuda_toolkit", side_effect=lambda home: self.toolkit), \
-             patch.object(gate, "instrument_proof", return_value={"cpu": {"status": "pass"}, "cuda": {"status": "pass"}}), \
+             patch.object(gate, "instrument_proof", return_value={"cpu": {"status": "pass"}, "cuda": {"status": "pass"}}),              patch.object(gate, "device_stage", return_value=DEVICE_OK), \
              contextlib.redirect_stdout(io.StringIO()):
             code = gate.main()
         report = json.loads((self.top / "rc-gate.json").read_text())

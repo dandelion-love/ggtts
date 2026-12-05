@@ -365,6 +365,15 @@ class Ggtts {
 
   int abiVersion() => _abiVersion();
 
+  /// This library's build, `"<version> <commit>"` (ggtts_version, ABI 14),
+  /// the value a configure report records as `ggtts_build` (#843); null from
+  /// an older library.
+  String? libraryBuild() {
+    if (_abiVersion() < 14) return null;
+    final build = _lib.lookupFunction<_SchemaC, _SchemaC>('ggtts_version')();
+    return build == nullptr ? null : build.toDartString();
+  }
+
   bool get supportsSteerPrefetch {
     try {
       _lib.lookup<NativeFunction<_PrefetchSteerC>>('ggtts_prefetch_steer');
@@ -921,6 +930,17 @@ Uint8List wavBytes(Pcm pcm) {
     b.setInt16(44 + i * 2, s, Endian.little);
   }
   return b.buffer.asUint8List();
+}
+
+/// The loaded library's build (ggtts_version), or null when the library
+/// cannot be opened or predates ABI 14 (#843).
+String? libraryBuildNative({String? library}) {
+  try {
+    return Ggtts(library == null ? openGgtts() : DynamicLibrary.open(library))
+        .libraryBuild();
+  } catch (_) {
+    return null;
+  }
 }
 
 /// The app's device setup (#830): ggtts_configure on a worker isolate, in the

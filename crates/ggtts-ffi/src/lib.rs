@@ -73,7 +73,8 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 11 adds independent steering URL prefetch.
 /// Version 12 combines the evidence, boundary-stream, catalog, steering and adaptive-clock APIs.
 /// Version 13 adds [`ggtts_configure`]: a person sets the install up for the device once (#830).
-pub const GGTTS_ABI_VERSION: u32 = 13;
+/// Version 14 adds [`ggtts_version`], this library's build, so a host can tell a saved report from another build (#843).
+pub const GGTTS_ABI_VERSION: u32 = 14;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -106,6 +107,18 @@ pub const GGTTS_SETTINGS_V2_SIZE: usize = std::mem::offset_of!(GgttsSettings, de
 #[no_mangle]
 pub extern "C" fn ggtts_abi_version() -> u32 {
     GGTTS_ABI_VERSION
+}
+
+/// Version 14: this library's build, `"<version> <commit>"` ([`ggtts_core::build_id`]), the value a
+/// [`ggtts_configure`] report records as `ggtts_build`. A host that kept a report compares the two and configures again
+/// when they differ, after an update changed the library (#843). Static UTF-8: never freed, the same pointer on every
+/// call.
+#[no_mangle]
+pub extern "C" fn ggtts_version() -> *const c_char {
+    static BUILD: OnceLock<CString> = OnceLock::new();
+    BUILD
+        .get_or_init(|| CString::new(ggtts_core::build_id()).unwrap_or_default())
+        .as_ptr()
 }
 
 type Fail = binding::Fail;

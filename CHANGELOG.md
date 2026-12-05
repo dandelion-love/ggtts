@@ -11,18 +11,34 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.3 (2026-12-05)
+
+**On a phone the 0.6B model now reads a story faster than real time, by default.** On Android, `render.scheduler` `auto` now batches a story's chunks, rendering several at once, instead of overlapping them one after another. Measured on a Galaxy Z Fold5, story text, `android-gpu` profile, median RTF (generation time over audio length; below 1 is faster than real time):
+
+| Model | Overlapped (v1.0.2's default) | Batched (v1.0.3's default) |
+|---|---|---|
+| 0.6B, 8-bit talker | 1.01 | **0.57** |
+| 1.7B, 4-bit talker (the default model) | 1.49 | 1.13 |
+
+First audio for the 0.6B story came after 6.5 s instead of 10.8 s, and a streamed 1.7B story after 16.1 s instead of 28.0 s. **The default 1.7B model is still slower than real time on this phone**, so its playback still has gaps.
+
+Batched output is not bit-identical to overlapped output. It is the same model sampling the same distribution: in 10 of 11 renders on the Fold5 the audio was byte-identical, and in the other it differed. A read's timing names the scheduler as `batched`, picked by `auto`. Desktop profiles keep the overlapped scheduler.
+
 ### Added
 
 - **The Android app plays a finished read again from its saved audio, with no model load and no render** ([#862](https://github.com/dandelion-love/ggtts/issues/862)). Speak replays the newest completed, unsaved read with the same text, model files (by SHA-256 on the shared model folder, by path, size and time otherwise), voice and render settings, seed included. Any change renders anew, and **Render again** forces a render. A stopped or failed read is never replayed. The app keeps the 20 newest completed, unsaved reads, and saved reads are never removed. If the saved audio cannot be played, the read renders.
 - **`observe.log_level` reaches every front end, and the engine's log goes to each one's own log** ([#865](https://github.com/dandelion-love/ggtts/issues/865)). A load document's `observe.log_level` (C ABI, Kotlin, Python) sets which engine events are logged; it was refused before. On Android they go to logcat, as in v1.0.2. In Python they go to the `logging` logger `ggtts`, through `pyo3-log`. `ggtts-render` logs a read's `start`, `piece` and `end` events on stderr at `--log-level`, the same events the bindings log: the scheduler, the chunk plan and each streamed piece's timing. The level belongs to the process: the last load that names one sets it. `observe.log_format` stays refused by the bindings, since the platform's log owns the format. At the default level, logging made no measurable difference to a CPU render on desktop (within run-to-run spread, under 0.2 ms in the subscriber). See `docs/timing-and-logging.md`.
+- **The app's Settings offer the scheduler** ([#828](https://github.com/dandelion-love/ggtts/issues/828)). **Fastest available** (the default) leaves `render.scheduler` to the engine's `auto`; each scheduler the engine lists can be chosen instead, and is saved with the other render settings. A scheduler the engine refuses for the loaded model shows the engine's error naming the option and offers the default.
 
 ### Changed
 
 - **The engine's notices are log events, not stderr lines.** The CPU variant ggml loaded, a thread count lowered to the CPUs allowed, and the ARM weight repack are `tracing` events at target `ggtts` (info, warn and info). `ggtts-render` still prints them on stderr at the default level, now in its log format, and a host sees them in its own log. A check in CI refuses a new `eprintln!` in the engine crates (`scripts/check_eprintln.py`).
+- **On Android, `render.scheduler` `auto` batches a story** ([#885](https://github.com/dandelion-love/ggtts/issues/885)). Under the `android-gpu` and `android-cpu` profiles, `auto` picks `batched` when a read has three or more chunks, the model batches, and nothing refuses it; otherwise it picks as before. Set `render.scheduler` `overlapped` to keep v1.0.2's behaviour.
 
 ### Fixed
 
 - **Saved reads play on Android** ([#862](https://github.com/dandelion-love/ggtts/issues/862)). The app wrote FLAC with variable block sizes and no frame-size bounds. Android's MediaPlayer refuses both (tested on a Galaxy Z Fold5, Android 17), so a saved read did not play in the app, and may not have played in an Android app it was shared to. New reads use fixed 4096-sample blocks and record their frame sizes. **Reads saved before this fix keep the old layout and still do not play on Android.** They are valid FLAC, and ffmpeg and desktop players decode them. Converting them is [#895](https://github.com/dandelion-love/ggtts/issues/895).
+- **Saving the app's settings no longer resets the voice chosen on the read page** ([#877](https://github.com/dandelion-love/ggtts/issues/877)). The voice a person picked is kept when the model reloads, unless the saved voice itself changed or the new model has no such voice.
 
 ## v1.0.2 (2026-12-05)
 

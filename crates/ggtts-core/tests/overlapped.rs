@@ -321,6 +321,8 @@ struct Run {
     codes: Vec<(usize, u32, Codes)>,
     trace: Vec<Map<String, Value>>,
     pieces: Vec<usize>,
+    /// The scheduler the pipeline handed `Observers::on_start` (#899), if it got that far.
+    started: Option<&'static str>,
 }
 
 fn opts_for(scheduler: &str, redraw: u32) -> RenderOptions {
@@ -350,8 +352,12 @@ fn run(
     let mut trace = Recorder::new(if cancel.is_some() { 0 } else { 1 });
     let mut hooks = Hooks::new();
     let mut pieces = Vec::new();
+    let mut started = None;
     let read = {
-        let mut obs = Observers::new(&mut trace, &mut hooks).with_codes(&mut keep);
+        let mut on_start = |ran: &'static str| started = Some(ran);
+        let mut obs = Observers::new(&mut trace, &mut hooks)
+            .with_codes(&mut keep)
+            .with_on_start(&mut on_start);
         obs.cancel = cancel;
         match stream {
             Some(on_piece) => {
@@ -373,6 +379,7 @@ fn run(
         codes,
         trace: trace.lines,
         pieces,
+        started,
     }
 }
 
@@ -1066,4 +1073,42 @@ fn auto_batches_only_where_the_profile_asks_and_the_read_allows() {
     let mut record = serde_json::json!({"scheduler": {"name": "overlapped", "identity": "exact"}});
     ggtts_core::options::record_ran(&mut record, &[]);
     assert_eq!(record["scheduler"]["name"], "overlapped");
+}
+
+/// #899: the scheduler `auto` names before the run is the one it runs, from the same decision ([`Scheduler::resolve`]):
+/// `batched` exactly when batches were drawn, otherwise the scheduler `auto` falls back to. The record a front end
+/// logs at the start then names it, with its identity and `picked_by` `auto`; a record already naming what ran keeps
+/// its fields.
+#[test]
+fn auto_names_the_scheduler_it_runs_before_the_run() {
+    let six = &stories()[2];
+    for (why, rows, asks, paragraphs) in [
+        ("asked", 4, true, six.clone()),
+        ("not asked", 4, false, six.clone()),
+        ("one row", 1, true, six.clone()),
+        ("one chunk", 4, true, stories()[0].clone()),
+    ] {
+        let mut e = batching(rows);
+        e.gen.auto_batches = asks;
+        let r = run_untraced(&mut e, &paragraphs, &opts_for("auto", 0));
+        let read = r.read.expect("auto never refuses");
+        let started = r.started.expect("on_start is called before the run");
+        assert_eq!(started == "batched", !read.batches.is_empty(), "{why}: started {started}, batches {:?}", read.batches);
+        if why == "asked" {
+            assert_eq!(started, "batched", "{why}");
+        } else {
+            assert_ne!(started, "batched", "{why}");
+        }
+        // What `options::record` predicts without the plan: never `batched`.
+        let mut record = serde_json::json!({"scheduler": {"name": "overlapped", "identity": "exact"}});
+        ggtts_core::options::record_scheduler(&mut record, started);
+        assert_eq!(record["scheduler"]["name"], started, "{why}");
+        let identity = ggtts_core::variants::scheduler(started).map(|v| v.identity.name());
+        assert_eq!(record["scheduler"]["identity"], serde_json::json!(identity), "{why}");
+        let picked = record["scheduler"].get("picked_by").cloned();
+        assert_eq!(picked.is_some(), started != "overlapped", "{why}: {record}");
+    }
+    // A named scheduler resolves to itself.
+    let r = run_untraced(&mut batching(4), six, &opts_for("sequential", 0));
+    assert_eq!(r.started, Some("sequential"));
 }

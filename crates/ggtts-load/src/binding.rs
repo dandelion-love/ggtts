@@ -779,9 +779,16 @@ fn render_document_inner(
         header.set_reported(&options::record(&o, engine.info()));
         emit_header(events, &header);
     }
-    let mut log = crate::log::ReadLog::start(|| options::record(&o, engine.info()), &engine.info().backend, &chunks);
+    // The start event waits for the scheduler the pipeline resolves (`auto`'s pick, #899); the sinks below and the
+    // pipeline's start observer share the log, one at a time.
+    let log = std::cell::RefCell::new(crate::log::ReadLog::begin(
+        || options::record(&o, engine.info()),
+        &engine.info().backend,
+        &chunks,
+    ));
+    let mut on_start = |ran: &'static str| log.borrow_mut().started(ran);
     let mut hooks = Hooks::new();
-    let mut obs = Observers::new(events, &mut hooks);
+    let mut obs = Observers::new(events, &mut hooks).with_on_start(&mut on_start);
     if let Some(signal) = cancel {
         obs = obs.with_cancel(signal);
     }
@@ -800,8 +807,8 @@ fn render_document_inner(
                 if cancel.is_some_and(|signal| signal.is_cancelled()) {
                     return Err(STOPPED.to_string());
                 }
-                log.piece(p.samples.len(), p.sample_rate);
-                if log.hand(|| f(p)) {
+                log.borrow_mut().piece(p.samples.len(), p.sample_rate);
+                if log.borrow_mut().hand(|| f(p)) {
                     Ok(())
                 } else {
                     Err(STOPPED.to_string())
@@ -827,8 +834,8 @@ fn render_document_inner(
                 if cancel.is_some_and(|signal| signal.is_cancelled()) {
                     return Err(STOPPED.to_string());
                 }
-                log.piece(p.samples.len(), p.sample_rate);
-                if log.hand(|| f(p.samples, p.sample_rate)) {
+                log.borrow_mut().piece(p.samples.len(), p.sample_rate);
+                if log.borrow_mut().hand(|| f(p.samples, p.sample_rate)) {
                     Ok(())
                 } else {
                     Err(STOPPED.to_string())
@@ -842,7 +849,7 @@ fn render_document_inner(
         }
         (None, None, Some(f)) => {
             let mut sink = |event: ggtts_core::pipeline::BoundaryStreamEvent<'_>| {
-                if cancel.is_some_and(|signal| signal.is_cancelled()) || !log.hand(|| f(event)) {
+                if cancel.is_some_and(|signal| signal.is_cancelled()) || !log.borrow_mut().hand(|| f(event)) {
                     Err(STOPPED.to_string())
                 } else {
                     Ok(())
@@ -861,14 +868,14 @@ fn render_document_inner(
         _ => unreachable!("only one stream sink"),
     }
     .map_err(|e| {
-        log.end(outcome(&e, cancel.is_some_and(|signal| signal.is_cancelled())), None);
+        log.borrow_mut().end(outcome(&e, cancel.is_some_and(|signal| signal.is_cancelled())), None);
         render_error(e)
     })?;
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
-        log.end("cancelled", Some((read.samples.len(), read.sample_rate)));
+        log.borrow_mut().end("cancelled", Some((read.samples.len(), read.sample_rate)));
         return Err((ERR_STOPPED, "render cancelled".into()));
     }
-    log.end("done", Some((read.samples.len(), read.sample_rate)));
+    log.borrow_mut().end("done", Some((read.samples.len(), read.sample_rate)));
     if let Some(w) = trace {
         w.finish_with_stats()
             .map_err(|e| engine_err(format!("observe.trace: {e}")))?;

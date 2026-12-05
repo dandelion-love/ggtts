@@ -12,6 +12,24 @@ The report uses host wall clocks. `load_ms` is model loading; `render_ms` runs f
 
 These intervals overlap and must not be summed or blindly subtracted. GPU work may be asynchronous or fall back to the CPU; these measurements do not prove exclusive GPU compute time. A missing stage is `null`, not zero. In particular, the legacy single-text trace is not measured by the story trace-sink counter. A planted slow destination checks the sink timer, but lock-contention timing has not been validated with a controlled concurrent test.
 
+## A read's log in the bindings, and logcat on Android
+
+A render through the bindings (the C ABI, Kotlin and Python, through `ggtts-load`'s `render_document`) emits three kinds of `tracing` event, target `ggtts`, in `ggtts-log/1`'s fields (`component` `render`, `event`, `message`, `fields_json`):
+
+- `start`: the resolved settings (the options record, with the scheduler `auto` ran and the stream unit), the backend, and the chunk plan as characters per chunk;
+- `piece`: each streamed piece as it is handed to the caller, with its audio seconds and the seconds since the start;
+- `end`: the outcome (`done`, `failed` or `cancelled`), pieces, audio seconds, total seconds, RTF and the first piece's time.
+
+A binding writes them only to a subscriber its host installed. On Android the C ABI and Kotlin install one on the first load: `tracing-android`'s layer to logcat, tag `ggtts`, at `info`, unless the host already set a global subscriber. So `adb logcat -s ggtts` shows each read, for example (the numbers are illustrative):
+
+```
+I ggtts   : read start: scheduler overlapped, stream unit chunk, backend ggml-cpu+litert-gpu-fp16, 6 chunks of [44, 45, 41, 45, 43, 12] characters
+I ggtts   : piece 1: 7.65 s of audio, handed over 15.82 s after the start (7.65 s of audio so far)
+I ggtts   : read done: 6 pieces, 46.37 s of audio in 53.86 s (RTF 1.162), first piece at 15.82 s
+```
+
+The times start when the render starts, after the load, and are the binding's hand-over, not playback. `observe.log_level` is still refused by the bindings; the level is fixed at `info` until the level setting reaches them (#865).
+
 ## Named boundaries
 
 Every field below is in the `ggtts-timing/2` report, and every field but `components` was in `/1`. `/2` also carries `scheduler` (`{"name": "sequential", "identity": "exact"}` by default), which is not a time. All are host wall clocks (`std::time::Instant`, monotonic) read by `ggtts-render` itself. "Render start" is the instant after the engine has loaded and the model files have been hashed, before the trace file is opened and its header written, and before the first chunk is generated.

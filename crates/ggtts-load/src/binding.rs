@@ -28,6 +28,78 @@ use ggtts_core::pipeline::{
 use ggtts_core::trace::{emit_header, Events, Header, JsonlEvents, NullEvents};
 use ggtts_models::{Cache, Fetch, ModelFile};
 
+/// What a read logs through `tracing` (#865), as target `ggtts`: at the start, the resolved settings (the options
+/// record, with the scheduler `auto` ran), the backend and the chunk plan; then each piece as it is handed over, with
+/// its audio length and the time since the start; then the totals. Nothing is written unless the front end has
+/// installed a subscriber (logcat on Android, through the C ABI and Kotlin). The fields follow `ggtts-render`'s log
+/// records: `component`, `event`, `message`, and the details as `fields_json`.
+struct ReadLog {
+    start: std::time::Instant,
+    pieces: u32,
+    audio_s: f64,
+    first_s: Option<f64>,
+}
+
+impl ReadLog {
+    fn start(record: serde_json::Value, backend: &str, chunks: &[ggtts_core::text::PlannedChunk]) -> Self {
+        let chars: Vec<usize> = chunks.iter().map(|c| c.text.chars().count()).collect();
+        let scheduler = record["scheduler"]["name"].as_str().unwrap_or("?").to_string();
+        let unit = record["stream_unit"]["name"].as_str().unwrap_or("?").to_string();
+        let fields = serde_json::json!({"backend": backend, "chunk_chars": chars, "settings": record});
+        tracing::info!(
+            target: "ggtts",
+            component = "render",
+            event = "start",
+            fields_json = %fields,
+            "read start: scheduler {scheduler}, stream unit {unit}, backend {backend}, {} chunks of {:?} characters",
+            chars.len(),
+            chars
+        );
+        Self {
+            start: std::time::Instant::now(),
+            pieces: 0,
+            audio_s: 0.0,
+            first_s: None,
+        }
+    }
+
+    fn piece(&mut self, samples: usize, sample_rate: u32) {
+        self.pieces += 1;
+        let at = self.start.elapsed().as_secs_f64();
+        let audio = samples as f64 / f64::from(sample_rate.max(1));
+        self.audio_s += audio;
+        self.first_s.get_or_insert(at);
+        let fields =
+            serde_json::json!({"index": self.pieces, "audio_s": audio, "at_s": at, "audio_total_s": self.audio_s});
+        tracing::info!(
+            target: "ggtts",
+            component = "render",
+            event = "piece",
+            fields_json = %fields,
+            "piece {}: {audio:.2} s of audio, handed over {at:.2} s after the start ({:.2} s of audio so far)",
+            self.pieces,
+            self.audio_s
+        );
+    }
+
+    fn end(&self, outcome: &str) {
+        let total = self.start.elapsed().as_secs_f64();
+        let rtf = if self.audio_s > 0.0 { total / self.audio_s } else { 0.0 };
+        let fields = serde_json::json!({"outcome": outcome, "pieces": self.pieces, "audio_s": self.audio_s,
+            "total_s": total, "rtf": rtf, "first_piece_s": self.first_s});
+        tracing::info!(
+            target: "ggtts",
+            component = "render",
+            event = "end",
+            fields_json = %fields,
+            "read {outcome}: {} pieces, {:.2} s of audio in {total:.2} s (RTF {rtf:.3}), first piece at {:.2} s",
+            self.pieces,
+            self.audio_s,
+            self.first_s.unwrap_or(total)
+        );
+    }
+}
+
 // The GGUF header reader `ggtts-render` and the C-ABI use to pick the engine for `"engine": "auto"`.
 #[path = "../../ggtts-cli/src/gguf_arch.rs"]
 #[allow(dead_code)]
@@ -739,6 +811,7 @@ fn render_document_inner(
         header.set_reported(&options::record(&o, engine.info()));
         emit_header(events, &header);
     }
+    let mut log = ReadLog::start(options::record(&o, engine.info()), &engine.info().backend, &chunks);
     let mut hooks = Hooks::new();
     let mut obs = Observers::new(events, &mut hooks);
     if let Some(signal) = cancel {
@@ -759,6 +832,7 @@ fn render_document_inner(
                 if cancel.is_some_and(|signal| signal.is_cancelled()) {
                     return Err(STOPPED.to_string());
                 }
+                log.piece(p.samples.len(), p.sample_rate);
                 if f(p) {
                     Ok(())
                 } else {
@@ -785,6 +859,7 @@ fn render_document_inner(
                 if cancel.is_some_and(|signal| signal.is_cancelled()) {
                     return Err(STOPPED.to_string());
                 }
+                log.piece(p.samples.len(), p.sample_rate);
                 if f(p.samples, p.sample_rate) {
                     Ok(())
                 } else {
@@ -817,10 +892,15 @@ fn render_document_inner(
         }
         _ => unreachable!("only one stream sink"),
     }
-    .map_err(render_error)?;
+    .map_err(|e| {
+        log.end("failed");
+        render_error(e)
+    })?;
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        log.end("cancelled");
         return Err((ERR_STOPPED, "render cancelled".into()));
     }
+    log.end("done");
     if let Some(w) = trace {
         w.finish_with_stats()
             .map_err(|e| engine_err(format!("observe.trace: {e}")))?;
@@ -1547,5 +1627,97 @@ mod tests {
         assert_eq!(len, whole.len());
         let stopped = render_stream(&mut e, TEXT, 3, None, &mut |_, _| false).unwrap_err();
         assert_eq!(stopped, (ERR_STOPPED, "the stream callback asked to stop".to_string()));
+    }
+
+    /// The `ggtts` target's events from a closure, as (event, message, fields_json).
+    fn logged(f: impl FnOnce()) -> Vec<(String, String, serde_json::Value)> {
+        use std::sync::{Arc, Mutex};
+        use tracing::field::{Field, Visit};
+        use tracing_subscriber::layer::{Context, SubscriberExt};
+        #[derive(Default)]
+        struct Row(String, String, String);
+        impl Visit for Row {
+            fn record_str(&mut self, field: &Field, value: &str) {
+                if field.name() == "event" {
+                    self.0 = value.into();
+                }
+            }
+            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                match field.name() {
+                    "message" => self.1 = format!("{value:?}"),
+                    "fields_json" => self.2 = format!("{value:?}"),
+                    _ => {}
+                }
+            }
+        }
+        struct Collect(Arc<Mutex<Vec<Row>>>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Collect {
+            fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+                if event.metadata().target() == "ggtts" {
+                    let mut row = Row::default();
+                    event.record(&mut row);
+                    self.0.lock().unwrap().push(row);
+                }
+            }
+        }
+        let rows = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(Collect(rows.clone()));
+        tracing::subscriber::with_default(subscriber, f);
+        let rows = std::mem::take(&mut *rows.lock().unwrap());
+        rows.into_iter()
+            .map(|Row(e, m, j)| (e, m, serde_json::from_str(&j).unwrap()))
+            .collect()
+    }
+
+    /// #865: a streamed document read logs its resolved settings (the scheduler `auto` ran), backend and chunk plan
+    /// at the start, each piece with its audio length and time since the start, and the totals at the end.
+    #[test]
+    fn a_read_logs_its_settings_plan_and_piece_timings() {
+        let mut e = ggtts_fake::FakeEngine::default();
+        let mut pieces = 0;
+        let rows = logged(|| {
+            render_document(
+                &mut e,
+                TEXT,
+                &Options::default(),
+                Some(&mut |_, _| {
+                    pieces += 1;
+                    true
+                }),
+            )
+            .unwrap();
+        });
+        let events: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        let mut want = vec!["start"];
+        want.extend(std::iter::repeat_n("piece", pieces));
+        want.push("end");
+        assert_eq!(events, want);
+        let (_, message, start) = &rows[0];
+        assert!(start["settings"]["scheduler"]["name"].is_string(), "{start}");
+        assert_eq!(start["backend"], "none");
+        assert_eq!(start["chunk_chars"].as_array().unwrap().len(), pieces);
+        assert!(
+            message.contains("scheduler") && message.contains("backend none"),
+            "{message}"
+        );
+        let end = &rows.last().unwrap().2;
+        assert_eq!(
+            (end["outcome"].as_str(), end["pieces"].as_u64()),
+            (Some("done"), Some(pieces as u64))
+        );
+        assert!(rows[1].2["at_s"].as_f64().unwrap() >= 0.0 && end["first_piece_s"].is_number());
+    }
+
+    /// A stopped read logs its end as failed, so a log never shows a read that just stops.
+    #[test]
+    fn a_stopped_read_logs_its_end() {
+        let mut e = ggtts_fake::FakeEngine::default();
+        let rows = logged(|| {
+            let _ = render_document(&mut e, TEXT, &Options::default(), Some(&mut |_, _| false));
+        });
+        assert_eq!(
+            rows.last().map(|r| (r.0.as_str(), r.2["outcome"].as_str())),
+            Some(("end", Some("failed")))
+        );
     }
 }

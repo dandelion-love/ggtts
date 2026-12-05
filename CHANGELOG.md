@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **On Android, each read logs its settings, chunk plan and piece timings to logcat (`adb logcat -s ggtts`).** A render through the bindings emits `tracing` events: at the start, the resolved scheduler, stream unit, backend and characters per chunk; then each piece's audio length and hand-over time; then the totals with RTF and the first piece's time. The C ABI and Kotlin route them to logcat through `tracing-android`'s layer at `info`, unless the host installed its own subscriber. Elsewhere nothing is written unless the host installs a subscriber ([#865](https://github.com/dandelion-love/ggtts/issues/865)).
+
 ## v1.0.0 (2026-12-04)
 
 The first major release. It carries everything in v0.1.0 and the changes below. A fresh install now sets itself up for its device: the device profile picks the fastest speed-only settings for it, and the install fetches only the files that profile renders with.

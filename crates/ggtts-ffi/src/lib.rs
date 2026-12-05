@@ -619,7 +619,28 @@ fn open_options(
 
 /// [`load_options`]' second half: an opened engine registered under a new handle, with the load's cache settings
 /// kept for the renders on it.
+/// On Android, route the engine's `tracing` events (target `ggtts`, at `info` and above) to logcat under the tag
+/// `ggtts` (#865), through `tracing-android`'s layer, once per process and only if the host has not installed a
+/// subscriber of its own. `adb logcat -s ggtts` then shows each read's settings, plan and piece timings. Elsewhere it
+/// does nothing: a desktop host installs its own subscriber, if any.
+fn android_logcat() {
+    #[cfg(target_os = "android")]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            use tracing_subscriber::{layer::SubscriberExt, Layer};
+            let filter = tracing_subscriber::filter::Targets::new().with_target("ggtts", tracing::Level::INFO);
+            // A logcat that cannot be opened leaves the reads unlogged, never failed.
+            if let Ok(logcat) = tracing_android::layer("ggtts") {
+                let subscriber = tracing_subscriber::registry().with(logcat.with_filter(filter));
+                let _ = tracing::subscriber::set_global_default(subscriber);
+            }
+        });
+    }
+}
+
 fn register(o: &Options, e: Held) -> u64 {
+    android_logcat();
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     registry().get_or_insert_with(HashMap::new).insert(id, binding::slot(e));
     load_cache()

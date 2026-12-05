@@ -118,7 +118,10 @@ const NO_FILE: &str = "a binding hands the PCM to its caller and writes no file"
 const NO_STORY_FILE: &str = "a binding renders the text it is given; a story file is ggtts-render --story's";
 const NOT_BOOK_FRONT: &str = "ggtts-book's own options";
 const NO_TIMINGS: &str = "a binding returns the samples, not timings or reports";
-const NO_LOG: &str = "a binding writes no log: its errors are its codes and messages";
+/// The level is carried (`ggtts_load::log`, #865); the format belongs to the platform's log.
+const LOG_LEVEL: &[&str] = &["observe.log_level"];
+const LOG_FORMAT: &[&str] = &["observe.log_format"];
+const NO_LOG_FORMAT: &str = "a binding's log goes to its platform's own log (logcat, Python's logging, the host's                              subscriber), which owns the format";
 const ANDROID_TRACE: &str = "the trace is a desktop observer: refused on Android";
 const CPU_ONLY: &str = "the Android build is CPU only";
 const ENGINE_READS_ENV: &str =
@@ -302,7 +305,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (FEEDBACK, Refused(NO_FILE)),
             (LAYER_STATS, Refused(NO_FILE)),
             (REPORTS, Refused(NO_TIMINGS)),
-            (LOG, Refused(NO_LOG)),
+            (LOG_LEVEL, Carried),
+            (LOG_FORMAT, Refused(NO_LOG_FORMAT)),
             (INSTRUMENTS, Refused(NO_INSTRUMENTS)),
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
@@ -354,7 +358,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (FEEDBACK, Refused(NO_FILE)),
             (LAYER_STATS, Refused(NO_FILE)),
             (REPORTS, Refused(NO_TIMINGS)),
-            (LOG, Refused(NO_LOG)),
+            (LOG_LEVEL, Carried),
+            (LOG_FORMAT, Refused(NO_LOG_FORMAT)),
             (INSTRUMENTS, Refused(NO_INSTRUMENTS)),
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
@@ -411,7 +416,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (FEEDBACK, Refused(NO_FILE)),
             (LAYER_STATS, Refused(NO_FILE)),
             (REPORTS, Refused(NO_TIMINGS)),
-            (LOG, Refused(NO_LOG)),
+            (LOG_LEVEL, Carried),
+            (LOG_FORMAT, Refused(NO_LOG_FORMAT)),
             (INSTRUMENTS, Refused(NO_INSTRUMENTS)),
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
@@ -472,7 +478,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (FEEDBACK, Refused(NO_FILE)),
             (LAYER_STATS, Refused(NO_FILE)),
             (REPORTS, Refused(NO_TIMINGS)),
-            (LOG, Refused(NO_LOG)),
+            (LOG_LEVEL, Carried),
+            (LOG_FORMAT, Refused(NO_LOG_FORMAT)),
             (INSTRUMENTS, Refused(NO_INSTRUMENTS)),
             (&["output.out", "output.stream_format"], Refused(NO_FILE)),
             (&["output.stream"], Carried),
@@ -2177,7 +2184,6 @@ fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
             "observe.duration_report",
             r#"{"observe": {"duration_report": "d.json"}}"#,
         ),
-        ("observe.log_level", r#"{"observe": {"log_level": "info"}}"#),
         ("observe.log_format", r#"{"observe": {"log_format": "json"}}"#),
         ("observe.codes", r#"{"observe": {"codes": "c.jsonl"}}"#),
         (
@@ -2193,8 +2199,35 @@ fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
     ] {
         push(key, named(doc, key, false));
     }
+    push(
+        "observe.log_level",
+        log_level_seen(|doc| {
+            let doc = CString::new(doc).unwrap();
+            let mut h = 0u64;
+            let code = unsafe { ggtts_ffi::ggtts_load_opts(doc.as_ptr(), &mut h) };
+            (code == ggtts_ffi::GGTTS_OK).then(|| Freed(h)).is_some()
+        }),
+    );
     let _ = std::fs::remove_dir_all(dir);
     out
+}
+
+/// Whether a front end's load of a document naming `observe.log_level` `debug` set the process's engine log level
+/// (`ggtts_load::log`, #865), which every front end's subscriber reads on each event. `load` loads the fake engine
+/// from the document and says whether it loaded. The level is the process's, so the probes take turns.
+fn log_level_seen(load: impl Fn(&str) -> bool) -> Seen {
+    use ggtts_core::logging::Level;
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    ggtts_load::log::set_level(Level::Info);
+    let loaded = load(r#"{"load": {"engine": "fake"}, "observe": {"log_level": "debug"}}"#);
+    let seen = match (loaded, ggtts_load::log::level()) {
+        (false, _) => Seen::Refused,
+        (true, Level::Debug) => Seen::Carried,
+        (true, _) => Seen::Dropped,
+    };
+    ggtts_load::log::set_level(Level::Info);
+    seen
 }
 
 /// A binding call's result: the value, or the failure (code and message) and the refused key.
@@ -2359,7 +2392,6 @@ fn python_probes() -> Vec<Probe> {
             "observe.duration_report",
             r#"{"observe": {"duration_report": "d.json"}}"#,
         ),
-        ("observe.log_level", r#"{"observe": {"log_level": "info"}}"#),
         ("observe.log_format", r#"{"observe": {"log_format": "json"}}"#),
         ("observe.codes", r#"{"observe": {"codes": "c.jsonl"}}"#),
         (
@@ -2375,6 +2407,16 @@ fn python_probes() -> Vec<Probe> {
     ] {
         push(key, by_key(render(doc), key));
     }
+    push(
+        "observe.log_level",
+        log_level_seen(|doc| {
+            let req = LoadRequest {
+                options: Some(doc.to_string()),
+                ..Default::default()
+            };
+            guard_keyed(|| load(&req, &mut |_| {})).is_ok()
+        }),
+    );
     out.extend(python_engine_probes(&dir));
     let _ = std::fs::remove_dir_all(dir);
     out
@@ -2683,11 +2725,15 @@ fn kotlin_probes() -> Vec<Probe> {
         ("observe.instruments", r#"{"observe": {"instruments": "i"}}"#),
         ("render.measure_timings", r#"{"render": {"measure_timings": true}}"#),
         ("observe.timing_report", r#"{"observe": {"timing_report": "t.json"}}"#),
-        ("observe.log_level", r#"{"observe": {"log_level": "info"}}"#),
+        ("observe.log_format", r#"{"observe": {"log_format": "json"}}"#),
         ("output.out", r#"{"output": {"out": "o.flac"}}"#),
     ] {
         push(key, by_key(render(doc), key));
     }
+    push(
+        "observe.log_level",
+        log_level_seen(|doc| guard_keyed(|| load(doc, &LoadArgs::default())).map(Freed).is_ok()),
+    );
     push(
         "load.device",
         match guard_keyed(|| load(r#"{"load": {"engine": "fake", "device": "cpu"}}"#, &LoadArgs::default())) {

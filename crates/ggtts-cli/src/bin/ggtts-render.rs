@@ -387,6 +387,17 @@ fn log_settings(o: &Options) -> LogSettings {
     }
 }
 
+/// The engine's log events (target `ggtts`, #865) on stderr at `--log-level`, in `--log-format`, beside this command's
+/// own records: a read's start, pieces and end (the events a binding's read logs, `ggtts_load::log::ReadLog`) and the
+/// engine's notices. The level is the same one setting every front end takes (`ggtts_load::log::set_level`).
+fn install_engine_log(log: LogSettings) {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::Layer;
+    ggtts_load::log::set_level(log.level);
+    let layer = ggtts_core::logging::stderr_layer(log.format).with_filter(ggtts_load::log::filter());
+    let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layer));
+}
+
 /// The settings to report a refused command line in: the log format it asked for (its last `--log-format`, else
 /// `GGTTS_LOG_FORMAT`) when that is json, else text.
 fn refusal_settings(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> LogSettings {
@@ -1135,9 +1146,15 @@ fn render_with_models(
         }
         let obs = &mut observers;
         let streaming = stream.is_some();
+        // The read's log events (#865), the ones a binding's read logs: its settings and chunk plan, each streamed
+        // piece, and the totals, on stderr at --log-level.
+        let mut read_log = ggtts_load::log::ReadLog::start(|| record.clone(), &engine.info().backend, &chunks);
         // The pipeline levels the stream (`StreamMode::Levelled`); this sink only writes what it is handed.
         let mut sink = |p: StreamPiece<'_>| match stream.as_mut() {
-            Some(w) => timing.write(w, p.samples, p.sample_rate, t1).map_err(|e| e.to_string()),
+            Some(w) => {
+                read_log.piece(p.samples.len(), p.sample_rate);
+                read_log.hand(|| timing.write(w, p.samples, p.sample_rate, t1).map_err(|e| e.to_string()))
+            }
             None => Ok(()),
         };
         let output = if streaming {
@@ -1148,7 +1165,12 @@ fn render_with_models(
         } else {
             Output::Whole
         };
-        let read = render_plan(engine.as_mut(), &chunks, seeds, judge, &options, obs, output).map_err(|e| match e {
+        let read = render_plan(engine.as_mut(), &chunks, seeds, judge, &options, obs, output);
+        match &read {
+            Ok(r) => read_log.end("done", Some((r.samples.len(), r.sample_rate))),
+            Err(_) => read_log.end("failed", None),
+        }
+        let read = read.map_err(|e| match e {
             RenderError::Sink(m) if text_mode => format!("--stream: {m}"),
             other => other.to_string(),
         })?;
@@ -1676,6 +1698,7 @@ fn main() -> ExitCode {
             let (log, result, bad_arguments) = match parsed {
                 Ok(a) => {
                     let log = log_settings(&a);
+                    install_engine_log(log);
                     (log, render(a, log), false)
                 }
                 Err(r) => (

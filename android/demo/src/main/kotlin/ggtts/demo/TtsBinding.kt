@@ -47,19 +47,25 @@ data class LoadRequest(val options: Options) {
 
     /**
      * The document `Ggtts.load` takes: the `load` section, with [cacheDir] as `load.cache_dir` unless the document
-     * gives one, and the `render` section as the defaults every render starts from.
+     * gives one, the `render` section as the defaults every render starts from, and `observe.log_level`, which is
+     * the process's log level and is set at load (a render refuses it).
      */
     fun loadDocument(cacheDir: String?): String {
         var d = options.only(LOAD, RENDER)
         if (cacheDir != null && d[LOAD, "cache_dir"] == null) d = d.with(LOAD, "cache_dir", cacheDir)
+        options[OBSERVE, LOG_LEVEL]?.let { d = d.with(OBSERVE, LOG_LEVEL, it) }
         return d.toJson()
     }
 
+    /** Every section a render takes: all but `load`, `render` (given at load) and `observe.log_level` (given at load). */
+    private fun perRender(): Options = options.with(OBSERVE, LOG_LEVEL, null).without(LOAD, RENDER)
+
     /**
-     * The document a whole render takes: every section but `load`, `render` (given at load) and `output` (a whole
-     * render writes no stream). What the binding does not take, such as the trace or a log level, it refuses by key.
+     * The document a whole render takes: every section but `load`, `render` and `observe.log_level` (given at load)
+     * and `output` (a whole render writes no stream). What the binding does not take, such as the trace, it refuses
+     * by key.
      */
-    fun renderDocument(): String = options.without(LOAD, RENDER, OUTPUT).toJson()
+    fun renderDocument(): String = perRender().without(OUTPUT).toJson()
 
     /**
      * The document a stream takes: as [renderDocument], with the `output` section. With no `output` section the app
@@ -68,7 +74,7 @@ data class LoadRequest(val options: Options) {
      * for example levelled (`"stream": "levelled"`).
      */
     fun streamDocument(): String {
-        val d = options.without(LOAD, RENDER)
+        val d = perRender()
         return (if (d.has(OUTPUT)) d else d.with(OUTPUT, "stream", "raw")).toJson()
     }
 
@@ -78,6 +84,8 @@ data class LoadRequest(val options: Options) {
         const val LOAD = "load"
         const val RENDER = "render"
         const val OUTPUT = "output"
+        const val OBSERVE = "observe"
+        const val LOG_LEVEL = "log_level"
 
         /** The binding's default thread count. See android/README.md for what more threads buy on a phone. */
         const val DEFAULT_THREADS = 4

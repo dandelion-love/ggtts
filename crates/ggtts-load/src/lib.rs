@@ -16,6 +16,7 @@
 //! (`ggtts-py`) load, refuse, render and guard against panics through it, with the codes and messages they give.
 
 pub mod binding;
+pub mod log;
 pub mod profile;
 
 use std::path::{Path, PathBuf};
@@ -435,7 +436,8 @@ pub fn load_default(mut req: Request) -> Result<Loaded, String> {
         &mut req,
         &|| cache_root(cache_dir.as_deref()).map(Cache::new),
         &ggtts_models::Http::default(),
-        &mut |m| eprintln!("ggtts: {m}"),
+        // A download notice for the person running the command (ggtts-book), not a diagnostic.
+        &mut |m| eprintln!("ggtts: {m}"), // allow-eprintln: a user-facing download notice
     )?;
     let engine = load(&req)?;
     Ok(Loaded {

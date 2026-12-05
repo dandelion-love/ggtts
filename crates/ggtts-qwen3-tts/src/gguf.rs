@@ -378,8 +378,11 @@ impl Gguf {
                 }
             }
             if !SAID.swap(true, Ordering::Relaxed) {
-                eprintln!(
-                    "ggtts: {} weights ({:.0} MB) repacked for ggml's ARM kernels (GGTTS_CPU_REPACK=0 turns it off)",
+                tracing::info!(
+                    target: "ggtts",
+                    component = "gguf",
+                    event = "cpu_repack",
+                    "{} weights ({:.0} MB) repacked for ggml's ARM kernels (GGTTS_CPU_REPACK=0 turns it off)",
                     chosen.len(),
                     total as f64 / 1e6
                 );

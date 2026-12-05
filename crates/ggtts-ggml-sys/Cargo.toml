@@ -23,6 +23,10 @@ bindgen = ["ggml", "dep:bindgen"]
 # from CUDA_HOME (default /usr/local/cuda). Needs nvcc.
 cuda = ["ggml"]
 
+[dependencies]
+# Its notices (the CPU variant chosen, a lowered thread count) are the engine's log events, at target `ggtts` (#865).
+tracing = "0.1.44"
+
 [build-dependencies]
 bindgen = { version = "0.71", optional = true }
 cmake = { version = "0.1", optional = true }

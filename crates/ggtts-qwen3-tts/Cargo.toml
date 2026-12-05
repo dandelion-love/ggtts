@@ -30,6 +30,8 @@ untimed = []
 
 [dependencies]
 ggtts-core.workspace = true
+# The one-time notice when a chunk too long for a LiteRT decoder file decodes on ggml (long_chunks).
+tracing = "0.1.44"
 ggtts-ggml-sys = { path = "../ggtts-ggml-sys", version = "0.0.1" }
 serde_json.workspace = true
 

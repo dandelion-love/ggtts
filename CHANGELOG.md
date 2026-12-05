@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Fixed
+
+- A chunk longer than the LiteRT codec file's largest decode size (192 frames, about 16 s, in the default export) no longer fails the read: it decodes whole on ggml's decoder, loaded on first need, with one warning ([#869](https://github.com/dandelion-love/ggtts/issues/869)).
+
 ## v1.0.0 (2026-12-04)
 
 The first major release. It carries everything in v0.1.0 and the changes below. A fresh install now sets itself up for its device: the device profile picks the fastest speed-only settings for it, and the install fetches only the files that profile renders with.

@@ -1,0 +1,124 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'saved_reads.dart';
+
+/// The key under which a finished read's audio is replayed instead of rendered
+/// again: the text, the load document (which model files, which voice) and the
+/// render document (speed, quality, steering, seed), as canonical JSON.
+///
+/// * A model file the app reads through an Android shared-folder lease appears
+///   in the load document as `/proc/self/fd/N`, which names a descriptor, not a
+///   file. It is replaced by the file's pinned SHA-256 from [pins] (keyed by the
+///   load role: `model`, `codec`, `codec_litert`, `voice`). A descriptor with no
+///   pin gives no key, so that read always renders.
+/// * Any other local path is kept with the file's size and modification time,
+///   so replacing the file at the same path renders anew.
+/// * `load.offline` is left out: it decides whether the engine may download,
+///   not what it renders, and the app flips it between preparing and reading.
+/// * Playback-only options (prebuffer, adaptive output) are not part of the
+///   key: they change when audio is heard, not the audio.
+///
+/// Returns null when the read must render.
+Future<String?> replayKey({
+  required String text,
+  required Map<String, Object?> options,
+  Map<String, String> pins = const {},
+}) async {
+  final loadDocument = options['load_document'];
+  final renderDocument = options['render_document'];
+  if (loadDocument is! Map || renderDocument is! Map) return null;
+  final load = Map<String, Object?>.from(
+    jsonDecode(jsonEncode(loadDocument)) as Map,
+  );
+  final inner = load['load'];
+  if (inner is Map) {
+    final files = Map<String, Object?>.from(inner);
+    files.remove('offline');
+    for (final role in const ['model', 'codec', 'codec_litert', 'voice']) {
+      final value = files[role];
+      if (value is! String || value.isEmpty) continue;
+      if (_descriptor.hasMatch(value)) {
+        final pin = pins[role];
+        if (pin == null || !_sha256.hasMatch(pin)) return null;
+        files[role] = 'sha256:$pin';
+      } else if (_localPath(value)) {
+        final stat = await FileStat.stat(value);
+        if (stat.type == FileSystemEntityType.notFound) return null;
+        files[role] =
+            '$value#size=${stat.size}'
+            '&modified=${stat.modified.toUtc().microsecondsSinceEpoch}';
+      }
+    }
+    load['load'] = files;
+  }
+  return _canonical({
+    'version': 1,
+    'text': text,
+    'load_document': load,
+    'render_document': renderDocument,
+  });
+}
+
+final _descriptor = RegExp(r'^/proc/self/fd/[0-9]+$');
+final _sha256 = RegExp(r'^[0-9a-f]{64}$');
+
+bool _localPath(String value) =>
+    !value.contains('://') &&
+    (value.startsWith('/') ||
+        value.startsWith(r'\\') ||
+        RegExp(r'^[A-Za-z]:[\\/]').hasMatch(value));
+
+String _canonical(Object? value) => jsonEncode(_sorted(value));
+
+Object? _sorted(Object? value) {
+  if (value is Map) {
+    final keys = value.keys.map((k) => k.toString()).toList()..sort();
+    return {for (final k in keys) k: _sorted(value[k])};
+  }
+  if (value is List) return value.map(_sorted).toList();
+  return value;
+}
+
+/// The options key a read's stage stores its replay key under.
+const replayKeyOption = 'replay_key';
+
+/// The newest completed, unsaved read whose stored key is [key], or null.
+/// Only a stage marked ready holds a whole read: a stopped read's stage is
+/// discarded and a failed one is never marked, so neither is ever replayed.
+Future<PendingReadInfo?> findReplay(SavedReads library, String key) async {
+  PendingReadInfo? best;
+  for (final read in await library.completedPending()) {
+    if (read.invalid || read.options[replayKeyOption] != key) continue;
+    if (best == null || read.completedAt.isAfter(best.completedAt)) {
+      best = read;
+    }
+  }
+  return best;
+}
+
+/// How many completed, unsaved reads the device keeps for replay.
+const replayKeep = 20;
+
+/// Keep only the newest [keep] completed, unsaved reads (and never [protect]),
+/// so the audio kept for replay is bounded. Saved reads are never touched.
+/// Returns the tokens removed.
+Future<List<String>> pruneCompleted(
+  SavedReads library, {
+  int keep = replayKeep,
+  String? protect,
+}) async {
+  final reads = (await library.completedPending()).toList()
+    ..sort((a, b) => b.completedAt.compareTo(a.completedAt));
+  final removed = <String>[];
+  var kept = 0;
+  for (final read in reads) {
+    if (read.token == protect || kept < keep) {
+      if (read.token != protect) kept++;
+      continue;
+    }
+    await library.discardPending(read.token);
+    removed.add(read.token);
+  }
+  return removed;
+}

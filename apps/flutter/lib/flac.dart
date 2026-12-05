@@ -1,5 +1,11 @@
-// Incremental mono 16-bit FLAC with verbatim subframes, matching
-// ggtts-core/src/flac.rs. Buffers at most one 4096-sample block.
+// Incremental mono 16-bit FLAC with verbatim subframes. Buffers at most one
+// 4096-sample block.
+//
+// Android's MediaPlayer plays only part of what FLAC allows (#862, measured
+// on a Galaxy Z Fold5, Android 17): it refuses a variable-block stream, and a
+// fixed-block one whose STREAMINFO leaves the frame-size bounds unknown (0).
+// So the stream uses the fixed-block strategy (every frame 4096 samples but
+// the last, frames numbered by index) and finish() records the frame sizes.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -11,6 +17,7 @@ class FlacWriter {
   final RandomAccessFile _file;
   final Float32List _buffer = Float32List(4096);
   int _buffered = 0, _total = 0;
+  int _minFrame = 0, _maxFrame = 0;
   int? _rate;
   bool _closed = false;
 
@@ -64,7 +71,7 @@ class FlacWriter {
     final header = _Bits()
       ..put(0x3ffe, 14)
       ..put(0, 1)
-      ..put(1, 1)
+      ..put(0, 1)
       ..put(count == 4096 ? 12 : 7, 4)
       ..put(0, 4)
       ..put(0, 4)
@@ -72,7 +79,7 @@ class FlacWriter {
       ..put(0, 1);
     final frame = BytesBuilder(copy: false)
       ..add(header.take())
-      ..add(_utf8Number(_total - count));
+      ..add(_utf8Number((_total - count) ~/ 4096));
     if (count != 4096) frame.add([(count - 1) >> 8, (count - 1) & 255]);
     frame.add([_crc(frame.toBytes(), 8, 0x07), 2]);
     for (var i = 0; i < count; i++) {
@@ -81,6 +88,9 @@ class FlacWriter {
     }
     final sum = _crc(frame.toBytes(), 16, 0x8005);
     frame.add([sum >> 8, sum & 255]);
+    final size = frame.length;
+    _minFrame = _minFrame == 0 ? size : math.min(_minFrame, size);
+    _maxFrame = math.max(_maxFrame, size);
     _file.writeFromSync(frame.takeBytes());
     _buffered = 0;
   }
@@ -90,12 +100,15 @@ class FlacWriter {
     if (_closed) throw StateError('FLAC writer is closed');
     if (_rate == null || _total == 0) throw StateError('no audio was rendered');
     if (_buffered > 0) _writeFrame();
-    // Variable-block streams advertise bounds, and the last block is excluded
-    // from the minimum. Keeping the bounds distinct also records this stream's
-    // variable-block strategy even when a short read contains only one frame.
+    // A fixed-block stream advertises its block size as both bounds. A read
+    // shorter than one block is a single frame of that length (at least 16,
+    // FLAC's smallest bound; the last block may be shorter).
+    final block = _total >= 4096 ? 4096 : math.max(_total, 16);
     final blockSizes = _Bits()
-      ..put(16, 16)
-      ..put(4096, 16);
+      ..put(block, 16)
+      ..put(block, 16)
+      ..put(_minFrame, 24)
+      ..put(_maxFrame, 24);
     _file.setPositionSync(8);
     _file.writeFromSync(blockSizes.take());
     final summary = _Bits()

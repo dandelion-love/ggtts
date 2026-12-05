@@ -265,9 +265,49 @@ fn built_engines() -> Vec<&'static str> {
     v
 }
 
+/// Hands each engine `tracing` event the level lets through to the `log` crate, as target `ggtts`, which pyo3-log
+/// passes to Python's `logging` (logger `ggtts`).
+struct ToLog;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ToLog {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let level = match *event.metadata().level() {
+            tracing::Level::ERROR => log::Level::Error,
+            tracing::Level::WARN => log::Level::Warn,
+            tracing::Level::INFO => log::Level::Info,
+            tracing::Level::DEBUG => log::Level::Debug,
+            tracing::Level::TRACE => log::Level::Trace,
+        };
+        let line = ggtts_load::log::Line::of(event);
+        log::logger().log(
+            &log::Record::builder()
+                .level(level)
+                .target("ggtts")
+                .args(format_args!("{line}"))
+                .build(),
+        );
+    }
+}
+
+/// The engine's log to Python's `logging` (#865), once per process: pyo3-log as the `log` crate's logger, and a global
+/// `tracing` subscriber filtered at the load document's `observe.log_level` ([`ggtts_load::log::filter`]). Each is
+/// left as it is when the process already has one, so a host that set its own keeps it.
+fn install_log(py: Python<'_>) {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::Layer;
+    // The logger objects are cached, not their levels, so a level set in Python later (`logging.getLogger("ggtts")
+    // .setLevel`, pytest's `caplog`) applies to the next event: a read logs a few events, so the lookup costs little.
+    if let Ok(logger) = pyo3_log::Logger::new(py, pyo3_log::Caching::Loggers) {
+        let _ = logger.install();
+    }
+    let subscriber = tracing_subscriber::registry().with(ToLog.with_filter(ggtts_load::log::filter()));
+    let _ = tracing::subscriber::set_global_default(subscriber);
+}
+
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    install_log(m.py());
     m.add("GgttsError", m.py().get_type::<GgttsError>())?;
     m.add_class::<PyEngine>()?;
     m.add_function(wrap_pyfunction!(load, m)?)?;

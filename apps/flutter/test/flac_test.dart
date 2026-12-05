@@ -40,14 +40,19 @@ int _crc(List<int> bytes, int width, int polynomial) {
 }
 
 List<_Decoded> _decodeVerbatimFrames(Uint8List bytes) {
-  expect(bytes.sublist(0, 4), [0x66, 0x4c, 0x61, 0x43]);
+  expect(bytes.sublist(0, 8), [0x66, 0x4c, 0x61, 0x43, 0x80, 0, 0, 0x22]);
   final info = ByteData.sublistView(bytes, 8);
   final minBlock = info.getUint16(0, Endian.big);
   final maxBlock = info.getUint16(2, Endian.big);
   final packed = info.getUint64(10, Endian.big);
   final total = packed & ((1 << 36) - 1);
-  expect(maxBlock, 4096);
-  expect(minBlock, 16);
+  final block = total >= 4096 ? 4096 : (total < 16 ? 16 : total);
+  expect(maxBlock, block, reason: 'fixed-block streams state their block size');
+  expect(minBlock, block);
+  // Android's MediaPlayer needs the frame-size bounds (#862).
+  final minFrame = (info.getUint32(4, Endian.big) >> 8);
+  final maxFrame = (info.getUint32(7, Endian.big) >> 8);
+  final frameSizes = <int>[];
 
   final frames = <_Decoded>[];
   var offset = 42;
@@ -55,9 +60,10 @@ List<_Decoded> _decodeVerbatimFrames(Uint8List bytes) {
   while (samplesBefore < total) {
     final frameStart = offset;
     expect(bytes[offset], 0xff);
-    expect((bytes[offset + 1] & 1), 1, reason: 'variable-block strategy bit');
+    expect((bytes[offset + 1] & 1), 0, reason: 'fixed-block strategy bit');
     final blockCode = (bytes[offset + 2] >> 4) & 0x0f;
-    final (sampleStart, numberBytes) = _utf8Number(bytes, offset + 4);
+    final (frameNumber, numberBytes) = _utf8Number(bytes, offset + 4);
+    final sampleStart = frameNumber * 4096;
     offset += 4 + numberBytes;
     final count = switch (blockCode) {
       12 => 4096,
@@ -90,15 +96,18 @@ List<_Decoded> _decodeVerbatimFrames(Uint8List bytes) {
     expect(recordedCrc, _crc(bytes.sublist(frameStart, offset), 16, 0x8005));
     offset += 2;
     frames.add(_Decoded(sampleStart, samples));
+    frameSizes.add(offset - frameStart);
     samplesBefore += count;
   }
   expect(offset, bytes.length, reason: 'no trailing or missing frame data');
+  expect(minFrame, frameSizes.reduce((a, b) => a < b ? a : b));
+  expect(maxFrame, frameSizes.reduce((a, b) => a > b ? a : b));
   return frames;
 }
 
 void main() {
   test(
-    'short final frames use valid variable-block bounds and preserve PCM',
+    'short final frames use valid fixed-block bounds and preserve PCM',
     () async {
       final directory = await Directory.systemTemp.createTemp(
         'ggtts-flac-writer-',
@@ -139,7 +148,7 @@ void main() {
         expect(
           frames.map((frame) => frame.sampleStart).toList(),
           List<int>.generate((count + 4095) ~/ 4096, (i) => i * 4096),
-          reason: 'sample-number headers for $count samples',
+          reason: 'frame-number headers for $count samples',
         );
         expect(
           frames.expand((frame) => frame.samples).toList(),

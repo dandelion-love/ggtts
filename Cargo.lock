@@ -424,6 +424,8 @@ dependencies = [
  "ggtts-qwen3-tts",
  "jsonschema",
  "serde_json",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -477,6 +479,7 @@ version = "0.0.1"
 dependencies = [
  "bindgen",
  "cmake",
+ "tracing",
 ]
 
 [[package]]
@@ -553,6 +556,8 @@ dependencies = [
  "ggtts-load",
  "ggtts-models",
  "ggtts-qwen3-tts",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

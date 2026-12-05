@@ -650,8 +650,9 @@ pub const TABLE: &[Descriptor] = &[
                with the same audio; auto, the default (#800), runs overlapped where it runs and sequential where it \
                would refuse (an engine that does not split, layer statistics, every chunk streamed by frame); \
                batched (qwen3-tts, #814) draws chunk 1 alone and the rest in batches through one pass while the \
-               earlier ones decode, with the same distribution but not the same tokens, so auto never picks it. A \
-               variant: the record names the one that ran, with its identity class.",
+               earlier ones decode, with the same distribution but not the same tokens; auto runs it only under a \
+               device profile that asks for it (the Android profiles, #885), on a read of three or more chunks \
+               it can batch. A variant: the record names the one that ran, with its identity class.",
         ..row("scheduler", SR, R, Kind::Choice(SCHEDULER_NAMES), "\"auto\"")
     },
     Descriptor {
@@ -1962,11 +1963,25 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
 pub const REPORTED: [&str; 5] = ["instruction", "steer", "kitten_full_head", "sampling", "batches"];
 
 /// Adds what the render did to `record`, once it has run: `batches`, the chunks each batched pass drew together
-/// (`render.scheduler` `batched`, #814), when there was one. The timing and duration reports then carry it with the
+/// (`render.scheduler` `batched`, #814), when there was one, and `scheduler` as `batched` (`picked_by` `auto`) when
+/// `auto` ran it (#885). The timing and duration reports then carry it with the
 /// other [`REPORTED`] fields. A batched render has no trace (it refuses one), and instruments are not given it.
 pub fn record_ran(record: &mut Value, batches: &[Vec<usize>]) {
     if let (Some(m), false) = (record.as_object_mut(), batches.is_empty()) {
         m.insert("batches".into(), json!(batches));
+        // `auto` ran `batched` for an engine whose device profile asks for it (#885): the record names the scheduler
+        // that ran, with its identity, and says `auto` picked it.
+        let ran_other = m
+            .get("scheduler")
+            .and_then(|s| s.get("name"))
+            .is_some_and(|n| n != "batched");
+        if ran_other {
+            let identity = crate::variants::scheduler("batched").map(|v| v.identity.name());
+            m.insert(
+                "scheduler".into(),
+                json!({"name": "batched", "identity": identity, "picked_by": "auto"}),
+            );
+        }
     }
 }
 

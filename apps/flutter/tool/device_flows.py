@@ -55,6 +55,7 @@ FLOWS = [
     "story-154",
     "story-46s",
     "long-chunks",
+    "replay",
     "stop-and-speak-again",
     "voice-and-decoder",
     "epub-chapter",

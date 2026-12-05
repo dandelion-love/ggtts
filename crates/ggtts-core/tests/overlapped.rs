@@ -50,6 +50,8 @@ struct Gen {
     rows: usize,
     /// Reports frame-level component times, each field 1 per call, as an engine with timers does.
     components: bool,
+    /// What [`ChunkGenerator::auto_batches`] answers: the device profile asking `auto` to batch (#885).
+    auto_batches: bool,
 }
 
 struct Dec {
@@ -97,6 +99,7 @@ impl SplitFake {
                 rendezvous: false,
                 rows: 1,
                 components: false,
+                auto_batches: false,
             },
             dec: Dec {
                 log,
@@ -143,6 +146,9 @@ impl ChunkGenerator for Gen {
     }
     fn batch_rows(&self) -> usize {
         self.rows
+    }
+    fn auto_batches(&self) -> bool {
+        self.auto_batches
     }
     fn take_component_times(&mut self) -> Option<ggtts_core::components::ComponentTimings> {
         self.components.then_some(ggtts_core::components::ComponentTimings {
@@ -1016,4 +1022,48 @@ fn batched_records_its_batches_and_every_component() {
             assert!(v.is_some_and(|v| v > 0), "{scheduler}: {name} is {v:?}");
         }
     }
+}
+
+/// #885: `auto` runs `batched` only for an engine whose device profile asks for it, on a read of at least three chunks
+/// that `batched` can run; anything else runs as before (overlapped), never refused. The record then names `batched`,
+/// picked by `auto`. On this exact fake the samples are `sequential`'s either way.
+#[test]
+fn auto_batches_only_where_the_profile_asks_and_the_read_allows() {
+    let six = &stories()[2];
+    let seq = run_untraced(&mut batching(4), six, &opts_for("sequential", 0))
+        .read
+        .unwrap();
+    let auto = |rows: usize, asks: bool, paragraphs: &[String], traced: bool| {
+        let mut e = batching(rows);
+        e.gen.auto_batches = asks;
+        let r = if traced {
+            run(&mut e, paragraphs, &opts_for("auto", 0), &mut DurationJudge, None, None)
+        } else {
+            run_untraced(&mut e, paragraphs, &opts_for("auto", 0))
+        };
+        r.read.expect("auto never refuses")
+    };
+    let asked = auto(4, true, six, false);
+    assert_eq!(asked.batches, vec![vec![1, 2, 3, 4]], "asked: batched");
+    assert_eq!(bits(&asked.samples), bits(&seq.samples), "asked: sequential's samples");
+    // The record names what ran.
+    let mut record = serde_json::json!({"scheduler": {"name": "overlapped", "identity": "exact"}});
+    ggtts_core::options::record_ran(&mut record, &asked.batches);
+    assert_eq!(record["scheduler"]["name"], "batched");
+    assert_eq!(record["scheduler"]["identity"], "distribution");
+    assert_eq!(record["scheduler"]["picked_by"], "auto");
+    // Not asked, an engine that draws one row, too few chunks, or a trace (which batched refuses): auto as before.
+    for (why, rows, asks, paragraphs, traced) in [
+        ("not asked", 4, false, six.clone(), false),
+        ("one row", 1, true, six.clone(), false),
+        ("one chunk", 4, true, stories()[0].clone(), false),
+        ("traced", 4, true, six.clone(), true),
+    ] {
+        let r = auto(rows, asks, &paragraphs, traced);
+        assert!(r.batches.is_empty(), "{why}: {:?}", r.batches);
+    }
+    // A record with no batches keeps the scheduler it had.
+    let mut record = serde_json::json!({"scheduler": {"name": "overlapped", "identity": "exact"}});
+    ggtts_core::options::record_ran(&mut record, &[]);
+    assert_eq!(record["scheduler"]["name"], "overlapped");
 }

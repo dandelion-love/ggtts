@@ -324,6 +324,20 @@ with ggtts.load(options={"load": load, "render": {"edge_s": 0.25}}) as tts:
         assert e.key == "render.nonesuch"
 ```
 
+## Logging
+
+The engine logs each read to Python's `logging`, logger `ggtts`. Each read logs its settings and chunk plan, each
+streamed piece's timing, and the totals with the RTF; the engine's notices go there too
+([timing and logging](../timing-and-logging.md#one-log-level-for-every-front-end)). Two levels apply:
+
+* **The engine's**, from the load document's `observe.log_level` (unset is `info`), for example
+  `ggtts.load(options={"load": {"engine": "fake"}, "observe": {"log_level": "debug"}})`. It belongs to the process:
+  the last load that names one sets it.
+* **Python's**, on the `ggtts` logger and its handlers. With no logging configured, Python prints warnings and
+  errors only. `logging.basicConfig(level=logging.INFO)` shows each read.
+
+A render document cannot set the level, and `observe.log_format` is refused: Python's formatters own the format.
+
 ## Errors
 
 Every failure is a `ggtts.GgttsError` with `code` (one of the constants below, the C library's codes), `message`, and

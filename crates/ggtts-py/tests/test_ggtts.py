@@ -7,6 +7,7 @@ Real models, as the C-ABI's tests take them:
 """
 
 import array
+import logging
 import os
 import threading
 import time
@@ -441,6 +442,46 @@ def test_a_render_document_refuses_an_unknown_or_misplaced_key_by_name(doc, key)
         with pytest.raises(ValueError) as e:
             tts.render(LINE, options=doc)
     assert e.value.key == key, e.value.message
+
+
+# -- the engine's log in Python's logging (#865) -----------------------------------------------------------------
+
+
+def _read_lines(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == "ggtts"]
+
+
+def test_a_read_logs_to_the_ggtts_logger_at_the_load_documents_level(caplog):
+    caplog.set_level(logging.DEBUG, logger="ggtts")
+    with ggtts.load(options={"load": {"engine": "fake"}, "observe": {"log_level": "info"}}) as tts:
+        tts.render(LINE)
+    lines = _read_lines(caplog)
+    assert any(m.startswith("read start: scheduler") for m in lines), lines
+    assert any(m.startswith("read done:") and '"rtf"' in m for m in lines), lines
+    caplog.clear()
+    # error lets no read event through; info again lets them back in: the level is read on each event.
+    with ggtts.load(options={"load": {"engine": "fake"}, "observe": {"log_level": "error"}}) as tts:
+        tts.render(LINE)
+    assert _read_lines(caplog) == []
+    with ggtts.load(options={"load": {"engine": "fake"}, "observe": {"log_level": "info"}}) as tts:
+        tts.render(LINE)
+    assert any(m.startswith("read done:") for m in _read_lines(caplog))
+
+
+def test_python_logging_levels_still_apply(caplog):
+    caplog.set_level(logging.WARNING, logger="ggtts")
+    with ggtts.load(options={"load": {"engine": "fake"}, "observe": {"log_level": "info"}}) as tts:
+        tts.render(LINE)
+    assert _read_lines(caplog) == [], "the ggtts logger at WARNING drops the read's info events"
+
+
+def test_the_log_format_is_refused_and_the_level_is_a_load_option():
+    with pytest.raises(ValueError) as e:
+        ggtts.load(options={"load": {"engine": "fake"}, "observe": {"log_format": "json"}})
+    assert e.value.key == "observe.log_format", e.value.message
+    with pytest.raises(ValueError) as e:
+        ggtts.load(options={"load": {"engine": "fake"}, "observe": {"log_level": "loud"}})
+    assert e.value.key == "observe.log_level", e.value.message
 
 
 def test_render_seed_is_one_chunk_at_that_exact_seed():

@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod tracing_sink;
-pub use tracing_sink::LogSink;
+pub use tracing_sink::{stderr_layer, LogSink};
 
 static LOG_EVENTS: AtomicU64 = AtomicU64::new(0);
 static LOG_SINK_NS: AtomicU64 = AtomicU64::new(0);

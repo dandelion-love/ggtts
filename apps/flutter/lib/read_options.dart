@@ -220,3 +220,41 @@ bool hasSchemaOption(Map<String, Object?> schema, String section, String name) {
   final properties = group['properties'];
   return properties is Map && properties.containsKey(name);
 }
+
+/// The schedulers an engine's options schema lists for `render.scheduler`, in
+/// its order, without `auto`. Unset is `auto`: the engine picks the fastest
+/// scheduler it supports for the read (#828).
+List<String> schedulersOf(Map<String, Object?>? schema) {
+  final properties = schema?['properties'];
+  final render = properties is Map ? properties['render'] : null;
+  final fields = render is Map ? render['properties'] : null;
+  final scheduler = fields is Map ? fields['scheduler'] : null;
+  final names = scheduler is Map ? scheduler['enum'] : null;
+  if (names is! List) return const [];
+  return [
+    for (final name in names)
+      if (name is String && name != 'auto') name,
+  ];
+}
+
+/// The saved settings with `render.scheduler` set, or removed when [scheduler]
+/// is null (unset is the engine's own choice). Other render keys are kept, and
+/// an empty render map is dropped.
+Map<String, Object?> withScheduler(
+  Map<String, Object?> saved,
+  String? scheduler,
+) {
+  final doc = Map<String, Object?>.from(jsonDecode(jsonEncode(saved)) as Map);
+  final render = Map<String, Object?>.from((doc['render'] as Map?) ?? {});
+  if (scheduler == null || scheduler == 'auto') {
+    render.remove('scheduler');
+  } else {
+    render['scheduler'] = scheduler;
+  }
+  if (render.isEmpty) {
+    doc.remove('render');
+  } else {
+    doc['render'] = render;
+  }
+  return doc;
+}

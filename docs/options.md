@@ -258,9 +258,15 @@ while chunk k+1 generates, with the same tokens and samples; named, an engine th
 (exact, every engine, [#800](https://github.com/dandelion-love/ggtts/issues/800)) runs `overlapped` where it runs and
 `sequential` where a named `overlapped` would refuse: an engine that does not split, layer statistics, or `frame_all`.
 `batched` (distribution, qwen3-tts only, [#814](https://github.com/dandelion-love/ggtts/issues/814)) draws the first
-chunk alone, then the following chunks in batches of the engine's `batch_rows` through one batched pass
+chunk alone, then the following chunks through one batched pass of the engine's `batch_rows` rows
 ([#353](https://github.com/dandelion-love/ggtts/issues/353)) while the earlier ones decode on a worker thread, and
-keeps them in order. Each chunk keeps its own seed, but a batched row is summed in another order, so its tokens are
+keeps them in order. On qwen3-tts a chunk that stops hands its row to the next chunk
+([#811](https://github.com/dandelion-love/ggtts/issues/811)), so every chunk after the first is one pass and no row
+runs empty while a chunk waits; `GGTTS_BATCH_REFILL=0` draws batches of `batch_rows` instead, each as long as its
+longest chunk. A chunk's tokens are the same either way. On a Galaxy Z Fold5 (1.7B q4_0 story, three alternating
+rounds, same build) refilling cut generation from 86.6 to 54.8 s and RTF from 1.16 to 0.98 (medians), with identical
+audio; more of the read's decoding then waits at the end (15 to 20 s against 2 s), which
+[#818](https://github.com/dandelion-love/ggtts/issues/818) addresses. Each chunk keeps its own seed, but a batched row is summed in another order, so its tokens are
 the same distribution as `sequential`'s, not the same draw. `auto` runs it only under a device profile that asks for it
 (`android-gpu` and `android-cpu`, [#885](https://github.com/dandelion-love/ggtts/issues/885)), on a read of three or
 more chunks with nothing that `batched` refuses; elsewhere `auto` is as above. On a Galaxy Z Fold5 (story reads,

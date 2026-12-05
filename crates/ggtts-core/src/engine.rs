@@ -284,7 +284,15 @@ pub trait ChunkGenerator {
     fn auto_batches(&self) -> bool {
         false
     }
-    /// Generates up to [`batch_rows`](Self::batch_rows) chunks together, each weight read once per step for all of
+    /// Whether [`generate_batch`](Self::generate_batch) takes more requests than [`batch_rows`](Self::batch_rows),
+    /// starting each later one in the row of the first chunk to stop (#811). The `batched` scheduler then hands it
+    /// every chunk left to draw in one call, so no row runs dead while a chunk waits. `false`, the default: it gets
+    /// batches of at most `batch_rows`.
+    fn batch_refills(&self) -> bool {
+        false
+    }
+    /// Generates up to [`batch_rows`](Self::batch_rows) chunks together (any number, where
+    /// [`batch_refills`](Self::batch_refills)), each weight read once per step for all of
     /// them (#353), handing each chunk's frames to `on_frame(i, frame)` as they are drawn and polling `cancel` once
     /// per step. One result per request, in order; a chunk that ends early waits for the batch's longest. Each chunk
     /// keeps its own seed, and its tokens are those it gives in any batch of the same rows, padding included: the

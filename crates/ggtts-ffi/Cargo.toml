@@ -26,6 +26,12 @@ jni = { version = "0.21", optional = true, default-features = false }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The engine's log events to logcat on Android (#865): an off-the-shelf `tracing` layer, installed once per process.
+[target.'cfg(target_os = "android")'.dependencies]
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
+tracing-android = "0.2.0"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 

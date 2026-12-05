@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **On Android, each read logs its settings, chunk plan and piece timings to logcat (`adb logcat -s ggtts`).** A render through the bindings emits `tracing` events: at the start, the resolved scheduler, stream unit, backend and characters per chunk; then each piece's audio length and hand-over time; then the totals: the outcome (`done`, `stopped`, `cancelled` or `failed`), audio seconds, the RTF in engine time (time inside the caller's callback, such as playback backpressure, left out, as the app's panel does), the wall time and the first piece's time. A whole read logs its totals from the samples it returns. Nothing is built when no subscriber takes `ggtts` at `info`. The C ABI and Kotlin route them to logcat through `tracing-android`'s layer at `info`, unless the host installed its own subscriber. Elsewhere nothing is written unless the host installs a subscriber ([#865](https://github.com/dandelion-love/ggtts/issues/865)).
+
 ### Fixed
 
 - **The app's first-audio time is stamped at the first PCM push the output accepted** ([#689](https://github.com/dandelion-love/ggtts/issues/689)). The read worker stamps the monotonic clock at that push, and the reader measures from it instead of from when the message reached the UI, which added the message's delivery time. The read log gains `ggtts-read event=first_audio stream_ms=…`, once per read, counted from the stream start, so model loading (`event=load`) stays separate. It is still software handoff, not audible playback.

@@ -12,6 +12,28 @@ The report uses host wall clocks. `load_ms` is model loading; `render_ms` runs f
 
 These intervals overlap and must not be summed or blindly subtracted. GPU work may be asynchronous or fall back to the CPU; these measurements do not prove exclusive GPU compute time. A missing stage is `null`, not zero. In particular, the legacy single-text trace is not measured by the story trace-sink counter. A planted slow destination checks the sink timer, but lock-contention timing has not been validated with a controlled concurrent test.
 
+## A read's log in the bindings, and logcat on Android
+
+A render through the bindings (the C ABI, Kotlin and Python, through `ggtts-load`'s `render_document`) emits three kinds of `tracing` event, target `ggtts`, in `ggtts-log/1`'s fields (`component` `render`, `event`, `message`, `fields_json`):
+
+- `start`: the resolved settings (the options record, with the scheduler `auto` ran and the stream unit), the backend, and the chunk plan as characters per chunk;
+- `piece`: each streamed piece as it is handed to the caller, with its audio seconds and `at_s`, the engine seconds since the start;
+- `end`: the outcome, pieces, audio seconds, `total_s` (engine seconds), `wall_s`, the RTF and the first piece's engine time. The outcome is `done`; `stopped` when the caller's callback returned false; `cancelled` when the read's cancel signal ended it; or `failed`.
+
+**Engine time, not wall time.** `at_s`, `total_s` and the RTF leave out the time spent inside the caller's callback, which on a player is playback backpressure, so a read that waits on its player does not show an RTF near 1. That is the app's RTF panel's definition. `wall_s` is the wall time from the start to the end, callbacks included. A whole read or a boundary read hands over no pieces; its `end` takes the audio from the samples it returns, so its RTF is still the read's. The RTF is `null` when there is no audio.
+
+Nothing is built unless a subscriber takes target `ggtts` at `info`: the settings record and the chunk plan are skipped when none does.
+
+A binding writes them only to a subscriber its host installed. On Android the C ABI and Kotlin install one on the first load: `tracing-android`'s layer to logcat, tag `ggtts`, at `info`, unless the host already set a global subscriber. The filter matches targets by prefix, so the engine crates' own module targets (`ggtts_core::...`, `ggtts_qwen3_tts::...`) reach logcat as well. A Rust host that wants its own subscriber installs it before the first load; a global subscriber can be set only once per process. So `adb logcat -s ggtts` shows each read, for example (the numbers are illustrative):
+
+```
+I ggtts   : read start: scheduler overlapped, stream unit chunk, backend ggml-cpu+litert-gpu-fp16, 6 chunks of [44, 45, 41, 45, 43, 12] characters
+I ggtts   : piece 1: 7.65 s of audio, handed over after 15.82 s of engine time (7.65 s of audio so far)
+I ggtts   : read done: 6 pieces, 46.37 s of audio in 41.20 s of engine time (RTF 0.888; 53.86 s wall), first piece at 15.82 s
+```
+
+The times start when the render starts, after the load, and are the binding's hand-over, not playback. `observe.log_level` is still refused by the bindings; the level is fixed at `info` until the level setting reaches them (#865).
+
 ## Named boundaries
 
 Every field below is in the `ggtts-timing/2` report, and every field but `components` was in `/1`. `/2` also carries `scheduler` (`{"name": "sequential", "identity": "exact"}` by default), which is not a time. All are host wall clocks (`std::time::Instant`, monotonic) read by `ggtts-render` itself. "Render start" is the instant after the engine has loaded and the model files have been hashed, before the trace file is opened and its header written, and before the first chunk is generated.

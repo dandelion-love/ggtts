@@ -32,8 +32,8 @@ pub struct Profile {
     /// `load.device` when unset; `None` leaves the engine's default (cpu).
     pub device: Option<&'static str>,
     /// Whether `render.scheduler` `auto` runs `batched` under this profile, where the read and the engine allow it
-    /// (#885). Batched is identity class `distribution` in general; it is set only where its codes were measured equal
-    /// to the overlapped scheduler's on the device, so it changes wall time and not the read.
+    /// (#885). Batched is identity class `distribution`: a batched chunk may be a different draw from the same
+    /// distribution (on the Fold5 its audio matched overlapped's on 10 of 11 story renders).
     pub auto_batches: bool,
     /// Where each setting comes from, for the options page and the timing report.
     pub measured: &'static str,
@@ -51,7 +51,10 @@ pub const PROFILES: &[Profile] = &[
         threads: Threads::Fixed(4),
         device: None,
         auto_batches: true,
-        measured: "Galaxy Tab S9: 4 threads fastest, 8 twice as slow; LiteRT fp16 GPU decode RTF about 1.0 against ggml's                    2.1. Galaxy Z Fold5, 1.7B q4_0 story: batched RTF 1.13 against overlapped 1.49, codes identical",
+        measured:
+            "Galaxy Tab S9: 4 threads fastest, 8 twice as slow; LiteRT fp16 GPU decode RTF about 1.0 against ggml's \
+                   2.1. Galaxy Z Fold5 story: batched RTF 1.13 against overlapped 1.49 (1.7B q4_0), 0.57 against \
+                   1.01 (0.6B q8_0)",
     },
     Profile {
         name: "android-cpu",

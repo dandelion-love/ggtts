@@ -263,9 +263,10 @@ chunk alone, then the following chunks in batches of the engine's `batch_rows` t
 keeps them in order. Each chunk keeps its own seed, but a batched row is summed in another order, so its tokens are
 the same distribution as `sequential`'s, not the same draw. `auto` runs it only under a device profile that asks for it
 (`android-gpu` and `android-cpu`, [#885](https://github.com/dandelion-love/ggtts/issues/885)), on a read of three or
-more chunks with nothing that `batched` refuses; elsewhere `auto` is as above. On a Galaxy Z Fold5 (1.7B q4_0, a
-1055-frame story) batched read at RTF 1.13 against overlapped's 1.49, with byte-identical audio: the phone's repacked
-4-bit kernels sum a batched row in the same order as a single one. A rejected chunk is redrawn
+more chunks with nothing that `batched` refuses; elsewhere `auto` is as above. On a Galaxy Z Fold5 (story reads,
+median of three) batched read the 1.7B q4_0 at RTF 1.13 against overlapped's 1.49, and the 0.6B q8_0 at 0.57
+against 1.01. Its audio matched overlapped's byte for byte on 10 of 11 renders; on the eleventh (a 0.6B q4_0) one
+chunk was a different draw, as the distribution class allows. A rejected chunk is redrawn
 alone. Named, it refuses a trace, hooks, steering, layer statistics, `frame_all`, an engine that does not split or
 does not batch, and a decoder that may not move threads.
 The record names the scheduler that ran, never `auto`. Each front end:

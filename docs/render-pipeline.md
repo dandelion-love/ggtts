@@ -154,7 +154,8 @@ in order on the calling thread; a rejected chunk is redrawn alone, ahead of the 
 is drawn alone. Every seed comes from the plan, but a batched row is summed in another order, so its identity class is
 distribution, not exact, and `auto` runs it only for an engine whose device profile asks for it
 (`ChunkGenerator::auto_batches`, set from the Android profiles, #885) on a read of three or more chunks it can batch
-(`Auto::batches`); the record then names `batched` with `picked_by` `auto`. C1 and C2 hold at batch granularity: a sink that refuses piece k
+(`Auto::batches`); the record then names `batched` with `picked_by` `auto`. It stays a distribution-class choice:
+on the phones measured its audio usually matches overlapped's byte for byte, but not always. C1 and C2 hold at batch granularity: a sink that refuses piece k
 stops the render once the batch in flight has run to its end (a batch is not cut short), and piece k reaches the sink before the batch after the one
 in flight begins. C3 holds: the signal is polled at every step
 (`a_cancelled_batched_render_stops`). The record's `batches` lists the chunks each pass drew together. It refuses a trace (a batch emits no per-chunk events yet, #813), hooks,

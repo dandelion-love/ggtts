@@ -11,6 +11,14 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **The Android app plays a finished read again from its saved audio, with no model load and no render** ([#862](https://github.com/dandelion-love/ggtts/issues/862)). Speak replays the newest completed, unsaved read with the same text, model files (by SHA-256 on the shared model folder, by path, size and time otherwise), voice and render settings, seed included. Any change renders anew, and **Render again** forces a render. A stopped or failed read is never replayed. The app keeps the 20 newest completed, unsaved reads, and saved reads are never removed. If the saved audio cannot be played, the read renders.
+
+### Fixed
+
+- **Saved reads play on Android** ([#862](https://github.com/dandelion-love/ggtts/issues/862)). The app wrote FLAC with variable block sizes and no frame-size bounds. Android's MediaPlayer refuses both (tested on a Galaxy Z Fold5, Android 17), so a saved read did not play in the app, and may not have played in an Android app it was shared to. New reads use fixed 4096-sample blocks and record their frame sizes. **Reads saved before this fix keep the old layout and still do not play on Android.** They are valid FLAC, and ffmpeg and desktop players decode them. Converting them is [#895](https://github.com/dandelion-love/ggtts/issues/895).
+
 ## v1.0.2 (2026-12-05)
 
 A fix release for the Android app, tested on a Galaxy Z Fold5. A story chunk longer than the GPU decoder's file no longer gets the app killed for memory. An app update now sets the app up again for its new library. Each Android load is about 1 s faster after the first. Frame streaming works on the GPU decoder.

@@ -3049,8 +3049,13 @@ class _ReadPageState extends State<ReadPage> {
         final saved = await findReplay(library, key);
         if (!mounted) return;
         if (saved != null) {
-          completedStatus = await _playReplay(saved, queueReadId);
-          return;
+          final replayed = await _playReplay(saved, queueReadId);
+          if (replayed != null) {
+            completedStatus = replayed;
+            return;
+          }
+          // The saved audio could not be opened: render the read instead.
+          if (!mounted) return;
         }
       }
       _gate = ReadControlGate();
@@ -3770,13 +3775,20 @@ class _ReadPageState extends State<ReadPage> {
     }
   }
 
-  /// Play a finished read's saved audio. Returns the status to show after.
-  Future<String> _playReplay(PendingReadInfo saved, int queueReadId) async {
+  /// Play a finished read's saved audio. Returns the status to show after,
+  /// or null when the player cannot open the file, so the read renders.
+  Future<String?> _playReplay(PendingReadInfo saved, int queueReadId) async {
     final player = AudioPlayer();
     final done = Completer<bool>();
-    final ended = player.onPlayerComplete.listen((_) {
-      if (!done.isCompleted) done.complete(false);
-    });
+    Object? playError;
+    final ended = player.onPlayerComplete.listen(
+      (_) {
+        if (!done.isCompleted) done.complete(false);
+      },
+      // The player reports a source it cannot open on its event stream too;
+      // play() below throws the same error.
+      onError: (Object error) => playError ??= error,
+    );
     _replayPlayer = player;
     _replayDone = done;
     try {
@@ -3787,7 +3799,21 @@ class _ReadPageState extends State<ReadPage> {
         _loadedAfter = null;
         _status = 'Playing the saved read…';
       });
-      await player.play(DeviceFileSource(saved.audioPath));
+      try {
+        await player.play(DeviceFileSource(saved.audioPath));
+      } catch (error) {
+        playError ??= error;
+      }
+      if (playError != null) {
+        debugPrint('ggtts-read: saved audio did not play: $playError');
+        if (mounted) {
+          setState(() {
+            _replayed = false;
+            _status = 'The saved audio did not play; rendering the read.';
+          });
+        }
+        return null;
+      }
       _firstAudioAfter = _readClock?.elapsed;
       _stopReadTicker();
       if (mounted) setState(() {});

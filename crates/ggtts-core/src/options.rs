@@ -1957,6 +1957,26 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
     Value::Object(m)
 }
 
+/// Names `ran` as the scheduler in `record` once the pipeline has resolved it ([`Observers::on_start`], #899): when
+/// `auto` picked a scheduler other than the one [`record`] predicted (it predicts without the chunk plan, so it cannot
+/// see `batched`), the record names the one that runs, its identity, and `picked_by` `auto`. A named scheduler, or
+/// `auto`'s predicted one, leaves the record as it was.
+///
+/// [`Observers::on_start`]: crate::pipeline::Observers::on_start
+pub fn record_scheduler(record: &mut Value, ran: &str) {
+    let Some(m) = record.as_object_mut() else {
+        return;
+    };
+    let named = m.get("scheduler").and_then(|s| s.get("name")).and_then(Value::as_str);
+    if named.is_some_and(|n| n != ran) {
+        let identity = crate::variants::scheduler(ran).map(|v| v.identity.name());
+        m.insert(
+            "scheduler".into(),
+            json!({"name": ran, "identity": identity, "picked_by": "auto"}),
+        );
+    }
+}
+
 /// The fields of a [`record`] that `ggtts-render`'s timing and duration reports and its trace header carry beside the
 /// model files: what the render was asked to do differently. An instrument's inputs take only `instruction` and
 /// `steer` of them.

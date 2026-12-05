@@ -143,33 +143,25 @@ pub struct ReadLog {
     pieces: u32,
     audio_s: f64,
     first_s: Option<f64>,
+    /// The start event's settings, backend and chunk sizes, until [`started`](Self::started) logs them.
+    pending: Option<(serde_json::Value, String, Vec<usize>)>,
 }
 
 impl ReadLog {
-    /// The start event, and the clock the later events are timed by.
-    pub fn start(
+    /// The clock the later events are timed by. The start event waits for [`started`](Self::started), which names the
+    /// scheduler that runs the read: `auto`'s pick, which only the pipeline knows (#899). Hand `started` to the read's
+    /// [`Observers::with_on_start`](ggtts_core::pipeline::Observers::with_on_start).
+    pub fn begin(
         record: impl FnOnce() -> serde_json::Value,
         backend: &str,
         chunks: &[ggtts_core::text::PlannedChunk],
     ) -> Self {
         // The process's level first: `enabled!` asks the subscriber, and a per-layer filter's no does not reach it.
         let on = enabled("ggtts", &tracing::Level::INFO) && tracing::enabled!(target: "ggtts", tracing::Level::INFO);
-        if on {
-            let record = record();
+        let pending = on.then(|| {
             let chars: Vec<usize> = chunks.iter().map(|c| c.text.chars().count()).collect();
-            let scheduler = record["scheduler"]["name"].as_str().unwrap_or("?").to_string();
-            let unit = record["stream_unit"]["name"].as_str().unwrap_or("?").to_string();
-            let fields = serde_json::json!({"backend": backend, "chunk_chars": chars, "settings": record});
-            tracing::info!(
-                target: "ggtts",
-                component = "render",
-                event = "start",
-                fields_json = %fields,
-                "read start: scheduler {scheduler}, stream unit {unit}, backend {backend}, {} chunks of {:?} characters",
-                chars.len(),
-                chars
-            );
-        }
+            (record(), backend.to_string(), chars)
+        });
         Self {
             on,
             start: std::time::Instant::now(),
@@ -177,7 +169,35 @@ impl ReadLog {
             pieces: 0,
             audio_s: 0.0,
             first_s: None,
+            pending,
         }
+    }
+
+    /// The start event: the resolved settings, with `ran` as the scheduler ([`options::record_scheduler`]), the backend
+    /// and the chunk plan. Logged once; later calls do nothing.
+    ///
+    /// [`options::record_scheduler`]: ggtts_core::options::record_scheduler
+    pub fn started(&mut self, ran: &str) {
+        let Some((mut record, backend, chars)) = self.pending.take() else {
+            return;
+        };
+        ggtts_core::options::record_scheduler(&mut record, ran);
+        Self::log_start(&record, &backend, &chars);
+    }
+
+    fn log_start(record: &serde_json::Value, backend: &str, chars: &[usize]) {
+        let scheduler = record["scheduler"]["name"].as_str().unwrap_or("?").to_string();
+        let unit = record["stream_unit"]["name"].as_str().unwrap_or("?").to_string();
+        let fields = serde_json::json!({"backend": backend, "chunk_chars": chars, "settings": record});
+        tracing::info!(
+            target: "ggtts",
+            component = "render",
+            event = "start",
+            fields_json = %fields,
+            "read start: scheduler {scheduler}, stream unit {unit}, backend {backend}, {} chunks of {:?} characters",
+            chars.len(),
+            chars
+        );
     }
 
     /// Wall time since the start, less the time spent in the caller's callbacks.
@@ -218,9 +238,13 @@ impl ReadLog {
 
     /// The totals. `read` is the whole read's sample count and rate when it completed, so a whole or boundary read,
     /// which hands over no pieces, still logs its audio and RTF; without it the pieces' sum stands.
-    pub fn end(&self, outcome: &str, read: Option<(usize, u32)>) {
+    pub fn end(&mut self, outcome: &str, read: Option<(usize, u32)>) {
         if !self.on {
             return;
+        }
+        // A read refused before its scheduler was resolved still logs its settings, as they were asked.
+        if let Some((record, backend, chars)) = self.pending.take() {
+            Self::log_start(&record, &backend, &chars);
         }
         let wall = self.start.elapsed().as_secs_f64();
         let engine = self.engine_s();

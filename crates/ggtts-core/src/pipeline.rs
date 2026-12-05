@@ -500,6 +500,18 @@ impl Scheduler for Sequential {
 pub struct Auto;
 
 impl Auto {
+    /// Whether `work` runs [`Batched`] under this scheduler (#885): the engine asks for it
+    /// ([`ChunkGenerator::auto_batches`], from the device profile), the plan has at least three chunks, so at least one
+    /// pass draws two or more together, and nothing in the read refuses `batched` ([`batch_refused`]). A read that
+    /// cannot batch runs as it did before: overlapped where it can, else sequential.
+    pub fn batches(work: &mut Work<'_, '_>) -> bool {
+        let asks = match &work.halves {
+            Halves::Split(split) => split.generator.auto_batches() && split.generator.batch_rows() > 1,
+            Halves::Joined(_) => false,
+        };
+        asks && work.len() >= 3 && batch_refused(work).is_none()
+    }
+
     /// Whether `work` runs overlapped under this scheduler.
     pub fn overlaps(work: &mut Work<'_, '_>) -> bool {
         work.obs.layer_stats.is_none()
@@ -517,7 +529,9 @@ impl Scheduler for Auto {
     }
 
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
-        if Self::overlaps(work) {
+        if Self::batches(work) {
+            batched(work, keep)
+        } else if Self::overlaps(work) {
             overlapped(work, keep, false)
         } else {
             in_order(work, keep)
@@ -743,7 +757,8 @@ fn overlapped<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>, next_pcm: bo
 /// after it wait for it. A lone chunk at the end of the plan is drawn alone, never padded into a batch.
 ///
 /// A batched draw has the distribution of a one-row draw at the same seed, not its exact tokens: a row of a batched
-/// matrix product is summed in another order. So `batched` is never what `auto` picks.
+/// matrix product is summed in another order. So `auto` picks it only for an engine whose device profile asks for it
+/// ([`Auto::batches`], #885), on devices where its codes were measured equal to the one-row draw's.
 ///
 /// It refuses, before anything is drawn: an engine that does not batch or does not split, a decoder that may not run
 /// on another thread, a trace, hooks, steering or layer statistics (a batch emits no per-chunk events yet, #813), and

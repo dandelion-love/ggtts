@@ -986,6 +986,7 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
     };
     let generator = &mut *split.generator;
     let rows = generator.batch_rows();
+    let refills = generator.batch_refills();
     let Some(decoder) = split.decoder.sendable() else {
         unreachable!("checked by batch_refused")
     };
@@ -1046,7 +1047,8 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
             // Draw the next batch while the waiting chunks decode, settling them between its steps.
             let mut stalled: Option<(usize, u32, ChunkDraws)> = None;
             if next < n {
-                let take = rows.min(n - next);
+                // An engine that refills a stopped chunk's row takes every chunk left at once (#811).
+                let take = if refills { n - next } else { rows.min(n - next) };
                 if take == 1 {
                     let w = alone(&mut *generator, next, 0, ChunkDraws::new(opts), obs)?;
                     waiting.push_back(w);

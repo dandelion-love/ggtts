@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Changed
+
+- **Batched reads keep every row busy, so a phone reads faster** ([#811](https://github.com/dandelion-love/ggtts/issues/811)). Under the `batched` scheduler (the Android default since v1.0.3), a chunk that finishes now hands its row to the next chunk at once. Before, each batch of four chunks ran as long as its longest one, and a short last batch ran with empty rows. The audio is unchanged. On a Galaxy Z Fold5, a 1.7B story read went from RTF 1.16 to 0.98, with generation 37% shorter. A read's timing report now lists one batch, `batches: [[1, 2, …]]`. Set `GGTTS_BATCH_REFILL=0` to draw batches of four as before.
+
 ## v1.0.4 (2026-12-05)
 
 **A read that `auto` batches is now recorded as batched, from its start.** This fixes v1.0.3's known issue.

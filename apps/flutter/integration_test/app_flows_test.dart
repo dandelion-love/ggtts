@@ -220,9 +220,10 @@ class Driver {
     String label, {
     Duration limit = const Duration(minutes: 10),
     Future<void> Function()? whilePlaying,
+    String button = 'Speak',
   }) async {
     final clock = Stopwatch()..start();
-    await tap(find.text('Speak'));
+    await tap(find.text(button));
     var underruns = 0;
     var empty = false;
     var heard = false;
@@ -495,6 +496,49 @@ void main() {
     },
   );
 
+  // A finished read spoken again plays its saved audio: no load, no render,
+  // first audio under 1 s. Render again renders it anew.
+  flow('replay', (d) async {
+    await d.ready();
+    await d.enterText(storyStart);
+    final rendered = await d.speak(
+      'story start, rendered',
+      limit: const Duration(minutes: 8),
+    );
+    d.mustComplete(rendered);
+    if ('${rendered['timing_line']}'.contains('replayed')) {
+      throw StateError('The first read replayed: ${rendered['timing_line']}');
+    }
+    final again = await d.speak(
+      'story start, spoken again',
+      limit: const Duration(minutes: 3),
+    );
+    if (again['ended'] != 'completed') {
+      throw StateError('The replay ${again['ended']}: ${again['status']}');
+    }
+    final timing = '${again['timing_line']}';
+    if (!timing.contains('saved audio replayed')) {
+      throw StateError('Speaking the same text again rendered it: $timing');
+    }
+    final first = again['first_audio_s'] as double?;
+    if (first == null || first >= 1.0) {
+      throw StateError('The replay started after $first s, not under 1 s');
+    }
+    d.record.notes.add(
+      'rendered first audio ${rendered['first_audio_s']} s, '
+      'replayed first audio $first s',
+    );
+    final forced = await d.speak(
+      'story start, render again',
+      button: 'Render again',
+      limit: const Duration(minutes: 8),
+    );
+    d.mustComplete(forced);
+    if ('${forced['timing_line']}'.contains('replayed')) {
+      throw StateError('Render again replayed: ${forced['timing_line']}');
+    }
+  }, timeout: const Duration(minutes: 25));
+
   flow('stop-and-speak-again', (d) async {
     await d.ready();
     await d.enterText(storyText);
@@ -570,16 +614,9 @@ void main() {
         throw StateError('After choosing ggml the page shows "$decoder"');
       }
       if (!shown().contains(voice)) {
-        // Recorded, not failed: this flow checks that both choices reach the
-        // read. Saving settings resetting the voice is a finding of its own.
-        d.record.notes.add('saving settings reset the voice to "${shown()}"');
-        await d.tap(find.byKey(const Key('voice')));
-        await d.pump(500);
-        await d.tap(find.text(voice).last);
-        await d.pump(500);
-        if (!shown().contains(voice)) {
-          throw StateError('Choosing $voice again shows "${shown()}"');
-        }
+        throw StateError(
+          'Saving settings reset the voice: $voice became "${shown()}" (#877)',
+        );
       }
       await d.enterText(shortText);
       d.mustComplete(await d.speak('$voice on ggml'));

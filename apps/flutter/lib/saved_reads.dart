@@ -32,10 +32,19 @@ class PendingReadInfo {
     required this.text,
     required this.options,
     this.problem,
-  });
+    this.audioPath = '',
+    DateTime? completedAt,
+  }) : completedAt =
+           completedAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   final String token, text;
   final Map<String, Object?> options;
   final String? problem;
+
+  /// The stage's whole-read FLAC.
+  final String audioPath;
+
+  /// When the read finished (its ready marker was written).
+  final DateTime completedAt;
   bool get invalid => problem != null;
 }
 
@@ -149,6 +158,10 @@ class SavedReads {
             token: token,
             text: metadata['text'] as String,
             options: (metadata['options'] as Map).cast<String, Object?>(),
+            audioPath: '${entity.path}${Platform.pathSeparator}audio.flac',
+            completedAt: (await FileStat.stat(
+              '${entity.path}${Platform.pathSeparator}ready',
+            )).modified.toUtc(),
           ),
         );
       } catch (e) {

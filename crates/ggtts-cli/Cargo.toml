@@ -27,6 +27,9 @@ ggtts-models.workspace = true
 # shared loader's engine code too.
 ggtts-load.workspace = true
 serde_json.workspace = true
+# ggtts-render's subscriber for the engine's log events, on stderr at --log-level (#865).
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
 
 [dev-dependencies]
 claxon.workspace = true

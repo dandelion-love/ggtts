@@ -236,12 +236,12 @@ class SystemEngineTest {
     /** A refusal at render (a render-phase key) marks the voice unusable the same way. */
     @Test
     fun aRenderRefusalByKeyMakesTheVoiceUnusable() {
-        voices.save(qwen.with("observe", "log_level", "info"))
+        voices.save(qwen.with("observe", "log_format", "json"))
         val out = Out()
-        val refusal = GgttsException(Ggtts.ERR_ARG, "observe.log_level: refused", "observe.log_level")
+        val refusal = GgttsException(Ggtts.ERR_ARG, "observe.log_format: refused", "observe.log_format")
         SynthesisSession({ Engine { throw refusal } }, voices).synthesize("yue", "HKG", "x", Ggtts.DEFAULT_SEED, out)
         assertEquals(listOf("error ${TtsCodes.ERROR_INVALID_REQUEST}"), out.events)
-        assertEquals("observe.log_level: refused", voices.unusable("qwen3-tts"))
+        assertEquals("observe.log_format: refused", voices.unusable("qwen3-tts"))
     }
 
     /** A stored voice that is not a document at all is unusable with the reason, not a crash. */

@@ -228,6 +228,24 @@ fn capabilities_of_no_engine_is_a_handle_error() {
 }
 
 /// AC3: a refused option sets its schema key; a refusal that is not about one option, and every success, leave it NULL.
+/// #865: a load document's `observe.log_level` sets the process's engine log level, which the logcat layer (and any
+/// host's subscriber filtered with `ggtts_load::log::filter`) reads on each event; the format is refused by name.
+#[test]
+fn a_load_document_sets_the_engine_log_level() {
+    use ggtts_core::logging::Level;
+    let (code, h) = load_doc(r#"{"load": {"engine": "fake"}, "observe": {"log_level": "debug"}}"#);
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    assert_eq!(ggtts_load::log::level(), Level::Debug);
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+    let (code, h) = load_doc(r#"{"load": {"engine": "fake"}, "observe": {"log_level": "info"}}"#);
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    assert_eq!(ggtts_load::log::level(), Level::Info);
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+    let (code, _) = load_doc(r#"{"load": {"engine": "fake"}, "observe": {"log_format": "json"}}"#);
+    assert_eq!(code, GGTTS_ERR_ARG);
+    assert_eq!(key().as_deref(), Some("observe.log_format"), "{}", last_error());
+}
+
 #[test]
 fn the_refused_key_names_the_option_and_only_that() {
     // Steering an engine that cannot steer is refused by name, before any file is read.

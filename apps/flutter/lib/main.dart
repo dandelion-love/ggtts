@@ -24,6 +24,7 @@ import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'queue_controller.dart';
+import 'replay.dart';
 import 'queue_monitor.dart';
 import 'queue_status.dart';
 import 'queue_shutdown.dart';
@@ -1250,6 +1251,9 @@ String readFailureMessage(
   required bool hasBook,
 }) {
   final detail = error.toString();
+  if (isSchedulerRefusal(error)) {
+    return schedulerRefusalMessage(error as GgttsException);
+  }
   if (restartRequired || detail.contains('Restart the app')) {
     return 'The audio session could not be closed safely. Restart the app before another read.';
   }
@@ -1326,10 +1330,25 @@ class _ReadPageState extends State<ReadPage> {
   /// What the last "Optimize for this device" did.
   String? _optimizeNote;
   bool _codecRuntimeRefused = false;
+
+  // The last load or read was refused for its saved `render.scheduler`; the
+  // page offers the default (#828 AC3).
+  bool _schedulerRefused = false;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
   ModelTransferCancellation? _modelTransferCancellation;
   Map<String, Object?>? _sharedModelLoad;
+
+  /// The SHA-256 of each shared model file the prepared load reads through a
+  /// descriptor, by load role: the replay key names files by these.
+  Map<String, String>? _sharedModelPins, _boundSharedPins;
+
+  /// Playing a finished read's saved audio instead of rendering it (#862).
+  AudioPlayer? _replayPlayer;
+  Completer<bool>? _replayDone;
+
+  /// The last Speak replayed saved audio; offers Render again.
+  bool _replayed = false;
   bool? _preparedOffline;
   String _status = 'Prepare the model to get started.';
   String? _error;
@@ -1346,6 +1365,12 @@ class _ReadPageState extends State<ReadPage> {
   int _countedCharacters = 0;
   bool _countedReadable = false;
   String? _speaker;
+
+  /// Whether the reader chose the voice on this page (Model default counts).
+  bool _speakerPicked = false;
+
+  /// The voice the saved settings held when the model was last prepared.
+  String? _savedSpeakerSeen;
   String? _streamChoice;
   bool _savingStreamChoice = false;
   Map<String, Object?>? _schema;
@@ -1996,6 +2021,9 @@ class _ReadPageState extends State<ReadPage> {
       await lease.release();
       throw const ModelTransferCancelled();
     }
+    _boundSharedPins = {
+      for (final pin in lease.pins.entries) pin.key: pin.value.sha256,
+    };
     return bindSharedModelLease(
       model: model,
       lease: lease,
@@ -2167,6 +2195,7 @@ class _ReadPageState extends State<ReadPage> {
       if (_sharedModelLoad != null) {
         await _resident.invalidate();
         _sharedModelLoad = null;
+        _sharedModelPins = null;
       }
       final settings = await widget.loadSettings();
       if (mounted) {
@@ -2277,6 +2306,7 @@ class _ReadPageState extends State<ReadPage> {
       final schema = Map<String, Object?>.from(result['schema'] as Map);
       if (sharedAdopted) {
         _sharedModelLoad = document;
+        _sharedModelPins = _boundSharedPins;
         sharedReady = true;
       }
       final loaded = document['load'];
@@ -2293,9 +2323,20 @@ class _ReadPageState extends State<ReadPage> {
         _streamChoice = null;
         final savedLoad = settings['load'];
         final savedSpeaker = savedLoad is Map ? savedLoad['speaker'] : null;
-        _speaker = savedSpeaker is String && savedSpeaker.isNotEmpty
+        final saved = savedSpeaker is String && savedSpeaker.isNotEmpty
             ? savedSpeaker
             : null;
+        _speaker = keptSpeaker(
+          picked: _speakerPicked,
+          current: _speaker,
+          saved: saved,
+          savedBefore: _savedSpeakerSeen,
+          names:
+              (caps['speaker_names'] as List?)?.whereType<String>().toList() ??
+              const [],
+        );
+        if (saved != _savedSpeakerSeen) _speakerPicked = false;
+        _savedSpeakerSeen = saved;
         _status = 'Model ready.';
         debugPrint('ggtts-read: model ready');
       });
@@ -2331,6 +2372,7 @@ class _ReadPageState extends State<ReadPage> {
             _errorDetails = _missingCachedModel ? null : error.toString();
             _showErrorDetails = false;
             _codecRuntimeRefused = isCodecRuntimeRefusal(error);
+            _schedulerRefused = isSchedulerRefusal(error);
             _error = _missingCachedModel
                 ? null
                 : error is SharedModelUnavailable
@@ -2344,6 +2386,9 @@ class _ReadPageState extends State<ReadPage> {
                     'load.device' => 'The selected device is unavailable. Choose another device in settings.',
                     'load.codec_runtime' || 'load.codec_litert' =>
                       codecRuntimeRefusalMessage(error as GgttsException),
+                    'render.scheduler' => schedulerRefusalMessage(
+                      error as GgttsException,
+                    ),
                     _ => 'The model could not be prepared. Check your settings and try again.',
                   };
             _detailsErrorLabel = _error;
@@ -2579,6 +2624,10 @@ class _ReadPageState extends State<ReadPage> {
         : _nativeLoadDuration != null
         ? 'native model load ${_seconds(_nativeLoadDuration!)}'
         : 'model ready';
+    if (first != null && _replayed) {
+      return 'First audio handed to output after ${_seconds(first)} '
+          '(saved audio replayed; no load, no render)';
+    }
     if (first != null) {
       return ready == null
           ? 'First audio handed to output after ${_seconds(first)}'
@@ -2808,7 +2857,10 @@ class _ReadPageState extends State<ReadPage> {
     _updateFollowing(_importedBook!, _follower!);
   }
 
-  Future<void> _speak({bool observeEvidence = false}) async {
+  Future<void> _speak({
+    bool observeEvidence = false,
+    bool renderAgain = false,
+  }) async {
     _epubGeneration++;
     if (_steeringPreset != null && !_presetsAvailable) {
       setState(
@@ -2861,6 +2913,7 @@ class _ReadPageState extends State<ReadPage> {
     _queue.begin(queueReadId);
     setState(() {
       _busy = true;
+      _replayed = false;
       // Earlier completed reads remain in the library until explicitly managed.
       _pendingToken = null;
       _error = null;
@@ -2976,6 +3029,35 @@ class _ReadPageState extends State<ReadPage> {
         if (adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
       };
+      // A finished read with the same text, model files, voice and render
+      // settings plays from its saved audio: no load, no render (#862).
+      String? key;
+      try {
+        key = await replayKey(
+          text: text,
+          options: options,
+          pins: _sharedModelLoad == null ? const {} : (_sharedModelPins ?? {}),
+        );
+      } catch (_) {
+        key = null;
+      }
+      if (key != null) options[replayKeyOption] = key;
+      if (key != null &&
+          !renderAgain &&
+          !observeEvidence &&
+          !_adaptiveTrial) {
+        final saved = await findReplay(library, key);
+        if (!mounted) return;
+        if (saved != null) {
+          final replayed = await _playReplay(saved, queueReadId);
+          if (replayed != null) {
+            completedStatus = replayed;
+            return;
+          }
+          // The saved audio could not be opened: render the read instead.
+          if (!mounted) return;
+        }
+      }
       _gate = ReadControlGate();
       _cancellable = _caps?['cancellable'] == true;
       _audioReady = false;
@@ -3621,6 +3703,14 @@ class _ReadPageState extends State<ReadPage> {
         if (completedStatus != null && !_gate.stopRequested && !workerStopped) {
           _queue.completed();
           _readCompleted = true;
+          final kept = _pendingToken;
+          if (kept != null) {
+            try {
+              await pruneCompleted(library, protect: kept);
+            } catch (_) {
+              // A stage that cannot be removed now is tried again next read.
+            }
+          }
           if (observeEvidence) _diagnosticEvidence = evidenceSummary;
         }
       }
@@ -3630,6 +3720,7 @@ class _ReadPageState extends State<ReadPage> {
       if (mounted) {
         setState(() {
           final detail = error.toString();
+          _schedulerRefused = isSchedulerRefusal(error);
           _error = readFailureMessage(
             error,
             restartRequired: ResidentWorkerClient.requiresRestart,
@@ -3682,6 +3773,69 @@ class _ReadPageState extends State<ReadPage> {
       }
       if (restart) unawaited(_speak());
     }
+  }
+
+  /// Play a finished read's saved audio. Returns the status to show after,
+  /// or null when the player cannot open the file, so the read renders.
+  Future<String?> _playReplay(PendingReadInfo saved, int queueReadId) async {
+    final player = AudioPlayer();
+    final done = Completer<bool>();
+    Object? playError;
+    final ended = player.onPlayerComplete.listen(
+      (_) {
+        if (!done.isCompleted) done.complete(false);
+      },
+      // The player reports a source it cannot open on its event stream too;
+      // play() below throws the same error.
+      onError: (Object error) => playError ??= error,
+    );
+    _replayPlayer = player;
+    _replayDone = done;
+    try {
+      setState(() {
+        _pendingToken = saved.token;
+        _replayed = true;
+        _modelReused = null;
+        _loadedAfter = null;
+        _status = 'Playing the saved read…';
+      });
+      try {
+        await player.play(DeviceFileSource(saved.audioPath));
+      } catch (error) {
+        playError ??= error;
+      }
+      if (playError != null) {
+        debugPrint('ggtts-read: saved audio did not play: $playError');
+        if (mounted) {
+          setState(() {
+            _replayed = false;
+            _status = 'The saved audio did not play; rendering the read.';
+          });
+        }
+        return null;
+      }
+      _firstAudioAfter = _readClock?.elapsed;
+      _stopReadTicker();
+      if (mounted) setState(() {});
+      final stopped = await done.future;
+      if (_queueReadId == queueReadId) {
+        stopped ? _queue.stopped() : _queue.completed();
+      }
+      _readCompleted = !stopped;
+      return stopped ? 'Replay stopped.' : 'Ready to save';
+    } finally {
+      await ended.cancel();
+      _replayPlayer = null;
+      _replayDone = null;
+      await player.dispose();
+    }
+  }
+
+  void _stopReplay() {
+    final done = _replayDone;
+    if (done == null || done.isCompleted) return;
+    done.complete(true);
+    unawaited(_replayPlayer?.stop());
   }
 
   void _restartAtChapter() {
@@ -3936,6 +4090,36 @@ class _ReadPageState extends State<ReadPage> {
     await _prepare(offline: true);
   }
 
+  /// Drop the saved `render.scheduler` and prepare again: the load document
+  /// carries the render defaults, so the engine must be reloaded without it.
+  Future<void> _useDefaultScheduler() async {
+    setState(() => _busy = true);
+    Map<String, Object?> saved;
+    try {
+      final store = await widget.openSettingsStore();
+      saved = withScheduler(await store.load(), null);
+      await store.save(saved);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'Settings could not be saved. Check access to the settings folder and try again.';
+          _errorDetails = error.toString();
+          _detailsErrorLabel = _error;
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _settings = saved;
+      _schedulerRefused = false;
+      _error = null;
+    });
+    await _prepare(offline: true);
+  }
+
   Future<void> _openSettings() async {
     if (_settingsOpening) return;
     _settingsOpening = true;
@@ -3954,6 +4138,7 @@ class _ReadPageState extends State<ReadPage> {
                   (_caps?['devices'] as List?)?.whereType<String>().toList() ??
                   [],
               codecRuntimes: _codecRuntimes,
+              schedulers: schedulersOf(_schema),
             ),
           ),
         ),
@@ -3977,6 +4162,7 @@ class _ReadPageState extends State<ReadPage> {
         try {
           await _resident.invalidate();
           _sharedModelLoad = null;
+          _sharedModelPins = null;
         } finally {
           if (mounted) setState(() => _busy = false);
         }
@@ -3997,6 +4183,7 @@ class _ReadPageState extends State<ReadPage> {
     _cancelEpubImport(updateUi: false);
     _stopPreparation(updateUi: false);
     _stopRead(updateUi: false);
+    _stopReplay();
     _queue.dispose();
     unawaited(
       _resident.close().catchError((Object error) {
@@ -4055,9 +4242,10 @@ class _ReadPageState extends State<ReadPage> {
           )
           .toList(),
       onChanged: !_busy && speakerAvailable
-          ? (value) => setState(
-              () => _speaker = value == null || value.isEmpty ? null : value,
-            )
+          ? (value) => setState(() {
+              _speaker = value == null || value.isEmpty ? null : value;
+              _speakerPicked = true;
+            })
           : null,
     );
     final modelSummary = Row(
@@ -4240,6 +4428,18 @@ class _ReadPageState extends State<ReadPage> {
                                   child: Text('Stop unavailable'),
                                 ),
                             ],
+                            if (_replayPlayer != null)
+                              TextButton(
+                                onPressed: _stopReplay,
+                                child: const Text('Stop'),
+                              ),
+                            if (_replayed && _replayPlayer == null)
+                              TextButton(
+                                onPressed: !_busy && _caps != null
+                                    ? () => _speak(renderAgain: true)
+                                    : null,
+                                child: const Text('Render again'),
+                              ),
                             if (_pendingToken != null) ...[
                               FilledButton(
                                 onPressed: _busy ? null : _saveRead,
@@ -4569,6 +4769,14 @@ class _ReadPageState extends State<ReadPage> {
                               ? null
                               : () => _prepare(offline: true),
                           child: const Text('Retry preparation'),
+                        ),
+                      if (_schedulerRefused && !_preparing)
+                        OutlinedButton(
+                          key: const Key('use_default_scheduler'),
+                          onPressed: _busy ? null : _useDefaultScheduler,
+                          child: const Text(
+                            'Use the fastest available scheduler',
+                          ),
                         ),
                       if (_codecRuntimeRefused && _caps == null && !_preparing)
                         OutlinedButton(
@@ -5056,4 +5264,35 @@ Map<String, Object?> withGgmlDecoder(Map<String, Object?> saved) {
   load.remove('codec_litert');
   doc['load'] = load;
   return doc;
+}
+
+/// A load or read refused for its `render.scheduler` (for example `batched`
+/// with a voice that speculates).
+bool isSchedulerRefusal(Object error) =>
+    error is GgttsException && error.key == 'render.scheduler';
+
+/// The engine's refusal, naming the option, and the way back to the default.
+String schedulerRefusalMessage(GgttsException error) =>
+    'render.scheduler: ${error.message} Choose "Fastest available" for the scheduler in settings, or use the button below.';
+
+/// The voice the read page shows after the model is prepared again (for
+/// example after Save settings). A voice the reader picked on the page,
+/// Model default included, is kept while the prepared model still lists it
+/// and the saved settings' voice has not changed since the last preparation.
+/// Otherwise the saved settings' voice is used, as on first start.
+@visibleForTesting
+String? keptSpeaker({
+  required bool picked,
+  required String? current,
+  required String? saved,
+  required String? savedBefore,
+  required List<String> names,
+}) {
+  final savedNow = saved != null && saved.isNotEmpty ? saved : null;
+  if (picked &&
+      savedNow == savedBefore &&
+      (current == null || names.contains(current))) {
+    return current;
+  }
+  return savedNow;
 }

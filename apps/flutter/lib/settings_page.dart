@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show mapEquals;
@@ -15,6 +16,7 @@ class SettingsPage extends StatefulWidget {
     required this.store,
     this.devices = const [],
     this.codecRuntimes = const [],
+    this.schedulers = const [],
     this.pickFile = pickModelFile,
     this.pickedFilesAreOwned,
     this.loadModels = loadPublishedModels,
@@ -27,6 +29,11 @@ class SettingsPage extends StatefulWidget {
   /// offered. Empty until a model has been prepared, when only `ggml` and the
   /// saved choice are offered.
   final List<String> codecRuntimes;
+
+  /// The schedulers the loaded engine's options schema lists for
+  /// `render.scheduler`, without `auto` ([schedulersOf]). Empty until a model
+  /// has been prepared, when only the default and the saved choice are offered.
+  final List<String> schedulers;
   final Future<String?> Function(String) pickFile;
   final Future<List<PublishedModel>> Function() loadModels;
   final Future<void> Function(Set<String>) settleDocumentGrants;
@@ -49,6 +56,7 @@ class _SettingsPageState extends State<SettingsPage> {
   final _codecLitert = TextEditingController();
   String? _engine;
   String? _codecRuntime;
+  String? _scheduler;
   String? _device;
   String? _error;
   bool _picking = false;
@@ -162,6 +170,11 @@ class _SettingsPageState extends State<SettingsPage> {
         final runtime = load['codec_runtime'];
         _codecRuntime = runtime is String ? runtime : null;
         _codecLitert.text = load['codec_litert'] as String? ?? '';
+        final render = doc['render'];
+        final scheduler = render is Map ? render['scheduler'] : null;
+        _scheduler = scheduler is String && scheduler != 'auto'
+            ? scheduler
+            : null;
         final matching = models.where(
           (m) =>
               (_model.text.isEmpty ? m.isDefault : m.id == _model.text) &&
@@ -308,6 +321,35 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Widget _schedulerField() {
+    final choices = schedulerChoices(widget.schedulers, _scheduler);
+    return DropdownButtonFormField<String>(
+      key: const Key('scheduler'),
+      initialValue: _scheduler,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: 'Scheduler',
+        helperText: widget.schedulers.isEmpty
+            ? 'Prepare the model to list the schedulers it supports.'
+            : 'How a read draws and decodes its chunks.',
+      ),
+      items: [
+        for (final scheduler in choices)
+          DropdownMenuItem(
+            value: scheduler == fastestScheduler ? null : scheduler,
+            child: Text(
+              scheduler == fastestScheduler
+                  ? 'Fastest available (default)'
+                  : widget.schedulers.contains(scheduler)
+                  ? scheduler
+                  : '$scheduler (saved)',
+            ),
+          ),
+      ],
+      onChanged: (value) => setState(() => _scheduler = value),
+    );
+  }
+
   Widget _threadsField() => TextField(
     controller: _threads,
     keyboardType: TextInputType.number,
@@ -404,6 +446,18 @@ class _SettingsPageState extends State<SettingsPage> {
         (doc['load'] as Map?) ?? {},
       );
       doc['load'] = load;
+      final previousRender = Map<String, Object?>.from(
+        (doc['render'] as Map?) ?? {},
+      );
+      final scheduled = withScheduler(doc, _scheduler);
+      final render = Map<String, Object?>.from(
+        (scheduled['render'] as Map?) ?? {},
+      );
+      if (render.isEmpty) {
+        doc.remove('render');
+      } else {
+        doc['render'] = render;
+      }
       final previousOutput = Map<String, Object?>.from(
         (doc['output'] as Map?) ?? {},
       );
@@ -437,7 +491,9 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       playbackPrebufferMs(doc);
       adaptiveBufferWait(doc);
-      if (mapEquals(previousLoad, load) && mapEquals(previousOutput, output)) {
+      if (mapEquals(previousLoad, load) &&
+          mapEquals(previousOutput, output) &&
+          jsonEncode(previousRender) == jsonEncode(render)) {
         _uncommittedImports.removeAll(
           [load['model'], load['codec'], load['voice']].whereType<String>(),
         );
@@ -697,6 +753,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               ),
                       ),
                       _codecRuntimeField(),
+                      _schedulerField(),
                       if (_codecRuntime != 'ggml')
                         TextField(
                           key: const Key('codec_litert_path'),
@@ -775,4 +832,17 @@ List<String> codecRuntimeChoices(List<String> supported, String? saved) => [
   for (final runtime in supported)
     if (runtime != 'ggml') runtime,
   if (saved != null && saved != 'ggml' && !supported.contains(saved)) saved,
+];
+
+/// The settings' name for an unset `render.scheduler`: the engine's `auto`,
+/// the fastest scheduler it supports for the read. It is never saved.
+const fastestScheduler = 'fastest';
+
+/// The schedulers the settings offer, in order: [fastestScheduler] (the
+/// default), the engine's listed schedulers, then a saved choice the engine did
+/// not list, so it stays visible until changed.
+List<String> schedulerChoices(List<String> supported, String? saved) => [
+  fastestScheduler,
+  ...supported,
+  if (saved != null && !supported.contains(saved)) saved,
 ];

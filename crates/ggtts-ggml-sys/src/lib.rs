@@ -436,7 +436,7 @@ mod variants {
         "built in".into()
     }
     pub fn say_once(msg: &str) {
-        eprintln!("{msg}");
+        tracing::info!(target: "ggtts", component = "ggml", event = "cpu_variant", "{msg}");
     }
 }
 
@@ -466,7 +466,8 @@ mod variants {
     static LOADED: OnceLock<Result<(String, i32), String>> = OnceLock::new();
     static SAID: Mutex<bool> = Mutex::new(false);
 
-    /// On stderr and, on Android, in the log (an app's stderr goes nowhere), once per process.
+    /// As the engine's log event (target `ggtts`, #865), once per process. On Android, while no subscriber is installed
+    /// (the variant loads before the C ABI installs logcat's), straight to the log as well, so it is never lost.
     pub fn say_once(msg: &str) {
         let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
         if *said {
@@ -477,11 +478,13 @@ mod variants {
     }
 
     fn say(msg: &str) {
-        eprintln!("{msg}");
+        tracing::info!(target: "ggtts", component = "ggml", event = "cpu_variant", "{msg}");
         #[cfg(target_os = "android")]
-        if let Ok(text) = CString::new(msg) {
-            // SAFETY: both strings are NUL-terminated and live for the call. 4 is ANDROID_LOG_INFO.
-            unsafe { __android_log_write(4, c"ggtts".as_ptr(), text.as_ptr()) };
+        if !tracing::dispatcher::has_been_set() {
+            if let Ok(text) = CString::new(msg) {
+                // SAFETY: both strings are NUL-terminated and live for the call. 4 is ANDROID_LOG_INFO.
+                unsafe { __android_log_write(4, c"ggtts".as_ptr(), text.as_ptr()) };
+            }
         }
     }
 
@@ -554,7 +557,8 @@ pub fn warn_once(configured: i32, running: i32, said: &std::sync::atomic::Atomic
 /// Before a graph compute: set every CPU backend on `sched` to [`threads_now`]`(configured)`. The count can change
 /// between computes, because the CPUs a process may use can change while it runs. The thread count changes speed
 /// only: the engines' output is the same at any count. A `configured` of 0 or less leaves the backends as loaded.
-/// The first time the cap lowers the count, it says so once on stderr. Returns whether this call said so.
+/// The first time the cap lowers the count, it says so once, as a `warn` log event at target `ggtts`. Returns whether
+/// this call said so.
 ///
 /// # Safety
 /// `sched` must be a live scheduler.
@@ -567,9 +571,12 @@ pub unsafe fn cap_sched_threads(sched: ggml_backend_sched_t, configured: i32) ->
     let n = threads_now(configured);
     let said = warn_once(configured, n, &WARNED);
     if said {
-        eprintln!(
-            "ggtts: {configured} CPU threads were asked for, but only {n} CPUs may be used now; running {n} \
-             (more threads than CPUs would stall). Said once."
+        tracing::warn!(
+            target: "ggtts",
+            component = "ggml",
+            event = "threads_capped",
+            "{configured} CPU threads were asked for, but only {n} CPUs may be used now; running {n} (more threads \
+             than CPUs would stall). Said once."
         );
     }
     for i in 0..ggml_backend_sched_get_n_backends(sched) {

@@ -65,6 +65,9 @@ pub struct Voice {
     /// rather than on a disposable pool per compute (#593, `load.cpu_threadpool` `persistent`). Exact: the codes and
     /// samples do not depend on it. Off by default.
     pub persistent_pool: bool,
+    /// Whether `render.scheduler` `auto` batches this engine's reads (#885): set by the load from the device profile
+    /// (`load.profile`'s `auto_batches`); `false` keeps `auto` overlapped.
+    pub auto_batches: bool,
     /// The codec decoder's runtime (#583, `load.codec_runtime`): `ggml` is [`Decoder`]; `litert-cpu`, `litert-gpu`
     /// and `litert-gpu-fp16` are [`crate::litert::LiteRtDecoder`] over [`codec_litert`](Self::codec_litert), in builds
     /// with the `litert` feature. [`AUTO_RUNTIME`], the default, is the fastest that loads (#800): with a LiteRT file,
@@ -117,6 +120,7 @@ impl Default for Voice {
             cp_threads: DEFAULT_CP_THREADS,
             decoder_threads: None,
             persistent_pool: false,
+            auto_batches: false,
             codec_runtime: AUTO_RUNTIME.into(),
             codec_litert: None,
             codec_litert_cache: None,
@@ -707,6 +711,10 @@ impl ChunkGenerator for QwenGenerator {
             on_frame(&frame);
         };
         self.generate_with(req, events, hooks, Some(&mut hook), cancel)
+    }
+
+    fn auto_batches(&self) -> bool {
+        self.voice.auto_batches
     }
 
     fn batch_rows(&self) -> usize {

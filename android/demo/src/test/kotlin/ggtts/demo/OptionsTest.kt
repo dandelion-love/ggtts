@@ -64,13 +64,15 @@ class OptionsTest {
 
     @Test
     fun theLoadDocumentCarriesTheCacheAndTheRenderDefaults() {
-        val r = qwen.with("render", "instruction", "Speak slowly.").with("observe", "log_level", "info")
+        val r = qwen.with("render", "instruction", "Speak slowly.").with("observe", "log_level", "info").with("observe", "trace", "t.jsonl")
         assertEquals(
-            """{"load": {"cache_dir": "/c", "codec": "/m/codec.gguf", "engine": "qwen3-tts", "model": "/m/talker.gguf", "speaker": "hk_voice_343", "threads": 4}, "render": {"instruction": "Speak slowly."}}""",
+            "the log level is the process's, so it goes with the load",
+            """{"load": {"cache_dir": "/c", "codec": "/m/codec.gguf", "engine": "qwen3-tts", "model": "/m/talker.gguf", "speaker": "hk_voice_343", "threads": 4}, "observe": {"log_level": "info"}, "render": {"instruction": "Speak slowly."}}""",
             r.loadDocument("/c"),
         )
         assertTrue("a cache the document names wins", r.with("load", "cache_dir", "/mine").loadDocument("/c").contains("\"cache_dir\": \"/mine\""))
-        assertEquals("the rest goes to each render, for the binding to take or refuse", """{"observe": {"log_level": "info"}}""", r.renderDocument())
+        assertEquals("the rest goes to each render, for the binding to take or refuse; never the log level", """{"observe": {"trace": "t.jsonl"}}""", r.renderDocument())
+        assertEquals("a stream never carries the log level either", """{"observe": {"trace": "t.jsonl"}, "output": {"stream": "raw"}}""", r.streamDocument())
     }
 
     @Test

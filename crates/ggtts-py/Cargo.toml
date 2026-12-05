@@ -23,8 +23,15 @@ ggtts-load = { path = "../ggtts-load" }
 ggtts-models = { path = "../ggtts-models" }
 # Named only to pass the bindgen feature through (ggtts-load carries the engines).
 ggtts-qwen3-tts = { path = "../ggtts-qwen3-tts" }
+# The engine's log events to Python's `logging` (#865): each `tracing` event goes to the `log` crate, and pyo3-log
+# hands it to the logger `ggtts`.
+log = { version = "0.4", optional = true }
 # The stable ABI from Python 3.9 on: one wheel per platform serves every later Python.
 pyo3 = { version = "0.25.1", features = ["abi3-py39"], optional = true }
+pyo3-log = { version = "0.12", optional = true }
+# The subscriber the module installs, filtered at `observe.log_level` (`ggtts_load::log`).
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
 
 [dev-dependencies]
 ggtts-fake = { path = "../ggtts-fake" }
@@ -37,7 +44,7 @@ serde_json = "1"
 default = []
 # The Python module (maturin turns it on, with pyo3/extension-module). Without it the crate is the plain-Rust core,
 # which `cargo test` runs with no Python at all.
-python = ["dep:pyo3"]
+python = ["dep:pyo3", "dep:pyo3-log", "dep:log"]
 # The engines over ggml; without it only the fake engine loads, and the others report that the build has none.
 ggml = ["ggtts-load/ggml"]
 # The CUDA backend as well, for device="cuda".

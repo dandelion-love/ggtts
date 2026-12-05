@@ -101,8 +101,9 @@ What it shows:
   publish no TTS parameter counts, so a hidden large model cannot be ruled out; nothing public shows one.
 - **So a 1.7B TTS under RTF 1 on a phone app would be the first found.** ggtts's command line reaches 0.71 on a Tab S9
   with the batched scheduler, on an older SoC than VoiceBag's. The app does not yet: it reads at 1.16 to 1.36.
-- **First audio is where the peers lead.** VoiceBag reports its first PCM at about 0.3 s, warm, on a short sentence.
-  ggtts's app gives first audio 17 to 18 s after Speak on a story at its defaults.
+- **First audio is where the peers lead.** VoiceBag reports its first PCM at about 0.3 s, warm, with no reference clip,
+  timed from the start of inference rather than a tap (about 1.5 s with a reference clip). ggtts's app gives first
+  audio 14 to 18 s after Speak on a story at its defaults.
 - **Cantonese is still absent** from every large model's phone demo found; Google's ML Kit GenAI TTS lists no Chinese
   variant.
 

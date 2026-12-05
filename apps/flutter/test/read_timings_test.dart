@@ -188,4 +188,29 @@ void main() {
     );
     expect(delivered, true);
   });
+
+  test('first audio logs once, from the stream start, without the load', () {
+    var now = 0;
+    final lines = <String>[];
+    final timings = ReadTimings(nowMicros: () => now, sink: lines.add);
+    timings.load(() {
+      now += 9000000;
+    });
+    timings.beginStream();
+    now += 2500000;
+    timings.firstAudio();
+    now += 1000000;
+    timings.firstAudio();
+    expect(lines.where((l) => l.contains('first_audio')).toList(), [
+      'ggtts-read event=first_audio stream_ms=2500',
+    ]);
+  });
+
+  test('a read with no audio logs no first audio', () {
+    final lines = <String>[];
+    final timings = ReadTimings(nowMicros: () => 0, sink: lines.add);
+    timings.beginStream();
+    timings.streamEnded();
+    expect(lines.any((l) => l.contains('first_audio')), isFalse);
+  });
 }

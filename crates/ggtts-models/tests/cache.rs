@@ -7,7 +7,10 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ggtts_models::{is_pinned, resolve, resolve_optional, sha256_file, Cache, Defaults, Http, Pinned, Source};
+use ggtts_models::{
+    is_pinned, is_pinned_on_record, is_pinned_remembered, resolve, resolve_optional, sha256_file, Cache, Defaults,
+    Http, Pinned, Source,
+};
 use sha2::{Digest, Sha256};
 
 const MODEL: &[u8] = b"a small fake model, standing in for a GGUF talker of two gigabytes";
@@ -615,5 +618,99 @@ fn a_given_file_is_the_pinned_one_only_by_its_bytes() {
     std::fs::write(&path, &CODEC[1..]).unwrap();
     assert!(!is_pinned(&path, &pin), "another size");
     assert!(!is_pinned(&root.join("missing.gguf"), &pin), "no file");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// #827: the release check is remembered by the file's identity, so a second load does not hash the codec again; a
+/// changed file is hashed again, and a corrupt or foreign record is ignored. Each case proves which way it went by
+/// changing the bytes behind the identity: a remembered verdict cannot see the change, a fresh hash does.
+#[test]
+fn a_given_file_is_hashed_once_and_again_when_it_changes() {
+    let root = scratch("pinned-remembered");
+    let memo = root.join("memo");
+    std::fs::create_dir_all(&root).unwrap();
+    let pin = pinned("codec", "codec.gguf", "https://example.invalid/codec", CODEC);
+    let mut other = CODEC.to_vec();
+    let last = other.len() - 1;
+    other[last] ^= 1;
+    let write_keeping_mtime = |path: &Path, bytes: &[u8]| {
+        let mtime = std::fs::metadata(path).unwrap().modified().unwrap();
+        std::fs::write(path, bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+    };
+
+    // Remembered on record: the second check does not hash (it cannot see same-size bytes changed under the same
+    // modified time), and the record is one small file.
+    let path = root.join("given.gguf");
+    std::fs::write(&path, CODEC).unwrap();
+    assert!(is_pinned_on_record(&path, &pin, Some(&memo)), "first check hashes");
+    assert_eq!(std::fs::read_dir(memo.join("pinned-checks")).unwrap().count(), 1);
+    write_keeping_mtime(&path, &other);
+    assert!(
+        is_pinned_on_record(&path, &pin, Some(&memo)),
+        "second check is the record's, not a hash"
+    );
+    // Planted: without a record the same file is hashed, and is not the pin's.
+    assert!(!is_pinned_on_record(&path, &pin, None), "no record: hashed");
+
+    // A changed modified time is a changed file: hashed again.
+    std::fs::write(&path, CODEC).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    assert!(
+        is_pinned_on_record(&path, &pin, Some(&memo)),
+        "new identity: hashed, matches"
+    );
+    write_keeping_mtime(&path, &other);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(later + std::time::Duration::from_secs(60))
+        .unwrap();
+    assert!(
+        !is_pinned_on_record(&path, &pin, Some(&memo)),
+        "changed again: hashed, does not match"
+    );
+
+    // A corrupt record, or one for another identity, is ignored and rewritten.
+    let corrupt = root.join("corrupt.gguf");
+    std::fs::write(&corrupt, &other).unwrap();
+    assert!(!is_pinned_on_record(&corrupt, &pin, Some(&memo)));
+    for entry in std::fs::read_dir(memo.join("pinned-checks")).unwrap() {
+        std::fs::write(entry.unwrap().path(), b"{ not json").unwrap();
+    }
+    assert!(
+        !is_pinned_on_record(&corrupt, &pin, Some(&memo)),
+        "corrupt record: hashed, and a mismatch is never taken"
+    );
+    for entry in std::fs::read_dir(memo.join("pinned-checks")).unwrap() {
+        std::fs::write(entry.unwrap().path(), br#"{"key":"another file","matches":true}"#).unwrap();
+    }
+    assert!(
+        !is_pinned_on_record(&corrupt, &pin, Some(&memo)),
+        "foreign record: hashed"
+    );
+
+    // In-process memory: the same identity is answered without a hash, even with no record.
+    let mem = root.join("memory.gguf");
+    std::fs::write(&mem, CODEC).unwrap();
+    assert!(is_pinned_remembered(&mem, &pin, None));
+    write_keeping_mtime(&mem, &other);
+    assert!(is_pinned_remembered(&mem, &pin, None), "remembered in this process");
+    // Another size is never the pin's and is never remembered as it.
+    std::fs::write(&mem, &CODEC[1..]).unwrap();
+    assert!(!is_pinned_remembered(&mem, &pin, None));
+    assert!(!is_pinned_remembered(&root.join("missing.gguf"), &pin, Some(&memo)));
     let _ = std::fs::remove_dir_all(&root);
 }

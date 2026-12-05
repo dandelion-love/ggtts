@@ -127,6 +127,22 @@ stops the gate with an incomplete result naming the package and the file. Instal
 with `python3 -m pip install -r instruments/examples/python/loudness-ends/requirements.txt` and put it first on
 `PATH`, or point `GGTTS_PYTHON` at its interpreter.
 
+**The app on a phone.** The gate also needs the Android app's device flows
+(`apps/flutter/integration_test/app_flows_test.dart`, run by `apps/flutter/tool/device_flows.py`): the app's common
+reads with the real engine, models and default settings, from a fresh install, recorded in one JSON report. Give the
+gate one of:
+
+* `--device-serial SERIAL`: a phone attached to the gate's own host. The gate builds the app's native libraries
+  (`apps/flutter/tool/build_native.sh android`) and runs every flow with `--fresh`.
+* `--device-report PATH`: the `report.json` of `device_flows.py --fresh`, run on a phone host from a clean checkout
+  of the gated commit (for example when the GPU host cannot reach the phone).
+* `--device-waiver "REASON"`: promote without a passing device report. The report's `device` stage then reads
+  `waived`, with the reason, who gave it, when, and whatever the device stage found without it.
+
+With none of them, or a report from another commit, a checkout with changes, or with a flow missing, the stage is
+incomplete; a failed flow fails it. A waiver is the only way past a failed or absent device report, and it is written
+into `rc-gate.json`, which the promotion pull request carries.
+
 **What a gate run may take from earlier evidence.** Two stages need not rerun on every release candidate:
 
 * **The CPU stage** (fmt, clippy, build, test) is taken from CI when every required CI check run on the gated

@@ -1,4 +1,56 @@
-# Windows visible-controls integration driver
+# Device and desktop integration drivers
+
+## The app's common reads on a phone (`app_flows_test.dart`)
+
+The release gate's device stage. Each flow runs the real app with the real engine, the published models and the
+app's default settings on a connected Android phone:
+
+| Flow | What must happen |
+|---|---|
+| `fresh-install` | No model yet: Download model, choose the folder in the system picker, the model installs, a short line plays to the end |
+| `short-line` | The app's default line plays to the end |
+| `story-154` | Paragraphs 1 to 3 of the story fixture (154 characters), whose read failed v1.0.0's release build, play to the end |
+| `story-46s` | The whole story, about 46 s of audio, plays to the end |
+| `long-chunks` | The story as one paragraph with `render.chunk_ceiling` 120: every chunk is about 20 s, longer than the default LiteRT decoder file's 192-frame (16 s) signature, and the read plays to the end |
+| `stop-and-speak-again` | Stop mid-story: the status says the read stopped and the RTF line says "so far"; then a new read plays to the end |
+| `voice-and-decoder` | Another voice on the page and the ggml decoder in Settings: the page shows `Decoder: ggml`, and the next read's options carry both |
+| `epub-chapter` | Open a two-chapter EPUB made from the story fixture in the system picker; the first chapter starts playing |
+
+The texts are the repository's public story fixture, `crates/ggtts-qwen3-tts/fixtures/story/outing.txt`; the runner
+reads them from there and passes them in, so the test holds no copy.
+
+Run it from the repository on a host with `adb`, Flutter and the app's Android native libraries
+(`apps/flutter/tool/build_native.sh android`):
+
+```sh
+python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --fresh
+python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story-154,long-chunks
+```
+
+* It installs the app as `dev.ggtts.ggtts_app.uiflows` (`GGTTS_UI_FLOWS=1` adds the suffix to the debug build), so a
+  run never replaces or uninstalls the installed app, and `flutter test` runs with `--no-uninstall`, so later runs
+  reuse the model the first one installed. `--fresh` uninstalls that test app and empties its folder,
+  `Documents/ggtts-uiflows` on the phone, first.
+* `flutter test` cannot tap the system pickers, so the runner answers them through `adb` and `uiautomator` while the
+  test runs: it opens `ggtts-uiflows`, taps "Use this folder" and "Allow", or picks the EPUB. Each step is in the
+  report's `picker_steps`.
+* `DIR/report.json` (`ggtts-device-flows/1`) holds the phone, the commit (and whether the checkout had changes), and per
+  flow: passed or not, the error, and per read how it ended, the timing panel's RTF line, the first-audio time
+  ("First audio handed to output after X s"), and how many times the output buffer showed "Buffer empty" after the
+  first audio (a read whose generation falls behind playback). A failed flow adds an app-only PNG, and a failed run
+  a whole-screen capture. `DIR/flutter-test.log` is the test's own log.
+* `scripts/rc_gate.py` takes this report (`--device-report`), runs it on an attached phone (`--device-serial`), or
+  records a waiver (`--device-waiver`): see CONTRIBUTING.md, "The app on a phone".
+* On Windows the runner compiles Kotlin without incremental caches
+  (`GRADLE_OPTS=-Dorg.gradle.project.kotlin.incremental=false`): they fail to close when the pub cache and the
+  project are on different drives.
+
+What it does not show: `flutter test` builds a debug app, so the Dart side runs JIT. Timing and buffer-empty counts
+are a debug build's, not the release APK's. "Plays to the end" means every piece reached the software output and the
+read completed; nothing here listens to the speaker. One phone and one run are one draw, and output depends on the
+seed.
+
+## Windows visible-controls driver (`visible_controls_test.dart`)
 
 `visible_controls_test.dart` uses Flutter's integration-test binding to tap the
 actual read and saved-read widgets. It uses real app services and writes only to

@@ -116,6 +116,24 @@ class Driver {
 
   bool shown(Finder f) => f.evaluate().isNotEmpty;
 
+  /// A button labelled [label] that can be pressed now.
+  Finder enabled(String label) => find.byWidgetPredicate(
+    (w) =>
+        w is ButtonStyleButton &&
+        w.onPressed != null &&
+        find
+            .descendant(of: find.byWidget(w), matching: find.text(label))
+            .evaluate()
+            .isNotEmpty,
+  );
+
+  Future<void> openDetails() async {
+    if (!shown(find.byKey(const Key('read_timing'))) &&
+        shown(find.text('Details'))) {
+      await tester.tap(find.text('Details').first);
+    }
+  }
+
   String? text(Finder f) {
     final e = f.evaluate();
     if (e.isEmpty) return null;
@@ -137,7 +155,7 @@ class Driver {
     Duration limit, {
     String what = 'control',
     bool errorFails = true,
-    void Function()? onTick,
+    Future<void> Function()? onTick,
   }) async {
     final clock = Stopwatch()..start();
     while (true) {
@@ -154,7 +172,7 @@ class Driver {
           'Timed out after ${limit.inSeconds} s waiting for $what; status: ${statusLine()}',
         );
       }
-      onTick?.call();
+      if (onTick != null) await onTick();
       await pump();
     }
   }
@@ -175,18 +193,7 @@ class Driver {
     );
     await waitAny(
       [
-        find.byWidgetPredicate(
-          (w) =>
-              w is FilledButton &&
-              w.onPressed != null &&
-              find
-                  .descendant(
-                    of: find.byWidget(w),
-                    matching: find.text('Speak'),
-                  )
-                  .evaluate()
-                  .isNotEmpty,
-        ),
+        enabled('Speak'),
         find.text('Download model'),
         find.text('Download missing model files'),
       ],
@@ -236,37 +243,32 @@ class Driver {
         [find.textContaining('First audio handed to output')],
         limit,
         what: 'first audio',
-        onTick: () {
-          if (!shown(find.byKey(const Key('read_timing'))) &&
-              shown(find.text('Details'))) {
-            tester.tap(find.text('Details'));
-          }
-        },
+        onTick: openDetails,
       );
       tick();
       await whilePlaying();
     }
     final end = await waitAny(
       [
-        find.text('Save read'),
+        // Save read shows, disabled, from the start of a read: only an
+        // enabled one means the read finished.
+        enabled('Save read'),
         find.text('Read stopped.'),
         find.byKey(const Key('error')),
       ],
       limit,
       what: 'the end of read "$label"',
       errorFails: false,
-      onTick: () {
+      onTick: () async {
         // The timing panel only draws while Details is open.
-        if (!shown(find.byKey(const Key('read_timing'))) &&
-            shown(find.text('Details'))) {
-          tester.tap(find.text('Details'));
-        }
+        await openDetails();
         tick();
       },
     );
     // Let the final timing lines settle.
     await pump(500);
-    if (shown(find.text('Details'))) await tap(find.text('Details'));
+    await openDetails();
+    await pump();
     final timing = text(find.byKey(const Key('read_timing')));
     final rtf = text(find.byKey(const Key('real_time_summary')));
     final firstAudio = RegExp(
@@ -305,8 +307,8 @@ class Driver {
   }
 
   Future<void> discard() async {
-    if (shown(find.text('Discard read'))) {
-      await tap(find.text('Discard read'));
+    if (shown(enabled('Discard read'))) {
+      await tap(enabled('Discard read'));
       await waitAny([find.text('Read discarded.')], const Duration(seconds: 30));
     }
   }

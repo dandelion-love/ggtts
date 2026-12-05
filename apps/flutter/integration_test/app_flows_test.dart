@@ -543,6 +543,16 @@ void main() {
     }
     final voice = names[1];
     await d.tap(find.text(voice).last);
+    await d.pump(500);
+    String shown() => find
+        .descendant(of: find.byKey(const Key('voice')), matching: find.byType(Text))
+        .evaluate()
+        .map((e) => (e.widget as Text).data)
+        .whereType<String>()
+        .join(' / ');
+    if (!shown().contains(voice)) {
+      throw StateError('After choosing $voice the voice field shows "${shown()}"');
+    }
     d.record.notes.add('voice $voice');
     await withSettings((s) => s, () async {
       await d.tap(find.byTooltip('Settings'));
@@ -558,6 +568,18 @@ void main() {
       final decoder = d.text(find.byKey(const Key('active_codec_runtime')));
       if (decoder != 'Decoder: ggml') {
         throw StateError('After choosing ggml the page shows "$decoder"');
+      }
+      if (!shown().contains(voice)) {
+        // Recorded, not failed: this flow checks that both choices reach the
+        // read. Saving settings resetting the voice is a finding of its own.
+        d.record.notes.add('saving settings reset the voice to "${shown()}"');
+        await d.tap(find.byKey(const Key('voice')));
+        await d.pump(500);
+        await d.tap(find.text(voice).last);
+        await d.pump(500);
+        if (!shown().contains(voice)) {
+          throw StateError('Choosing $voice again shows "${shown()}"');
+        }
       }
       await d.enterText(shortText);
       d.mustComplete(await d.speak('$voice on ggml'));

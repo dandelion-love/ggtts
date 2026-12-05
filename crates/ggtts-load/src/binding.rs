@@ -1099,6 +1099,10 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
             notice(&saved_ignored_notice(r.profile, why));
         }
     }
+    // The engine is loaded with the profile resolved here, so its settings (#885: `auto` batching) follow it.
+    if resolved.is_some() {
+        req.tuning.profile.clone_from(&profiled.profile);
+    }
     let threads = profiled.threads.filter(|n| *n > 0).unwrap_or(DEFAULT_THREADS);
     req.device = match profiled.device.as_deref() {
         Some("cuda") => Device::Cuda,

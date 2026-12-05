@@ -278,6 +278,12 @@ pub trait ChunkGenerator {
     fn batch_rows(&self) -> usize {
         1
     }
+    /// Whether `render.scheduler` `auto` runs this engine's reads through [`generate_batch`](Self::generate_batch)
+    /// (the `batched` scheduler) where the read allows it, rather than overlapped (#885). Set by the load from the
+    /// device profile ([`load.profile`](crate::options::Load::profile)); `false`, the default, keeps `auto` overlapped.
+    fn auto_batches(&self) -> bool {
+        false
+    }
     /// Generates up to [`batch_rows`](Self::batch_rows) chunks together, each weight read once per step for all of
     /// them (#353), handing each chunk's frames to `on_frame(i, frame)` as they are drawn and polling `cancel` once
     /// per step. One result per request, in order; a chunk that ends early waits for the batch's longest. Each chunk

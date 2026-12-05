@@ -31,6 +31,10 @@ pub struct Profile {
     pub threads: Threads,
     /// `load.device` when unset; `None` leaves the engine's default (cpu).
     pub device: Option<&'static str>,
+    /// Whether `render.scheduler` `auto` runs `batched` under this profile, where the read and the engine allow it
+    /// (#885). Batched is identity class `distribution` in general; it is set only where its codes were measured equal
+    /// to the overlapped scheduler's on the device, so it changes wall time and not the read.
+    pub auto_batches: bool,
     /// Where each setting comes from, for the options page and the timing report.
     pub measured: &'static str,
 }
@@ -46,8 +50,8 @@ pub const PROFILES: &[Profile] = &[
         files: &[TALKER, CODEC, &QWEN3_TTS_CODEC_LITERT],
         threads: Threads::Fixed(4),
         device: None,
-        measured:
-            "Galaxy Tab S9: 4 threads fastest, 8 twice as slow; LiteRT fp16 GPU decode RTF about 1.0 against ggml's 2.1",
+        auto_batches: true,
+        measured: "Galaxy Tab S9: 4 threads fastest, 8 twice as slow; LiteRT fp16 GPU decode RTF about 1.0 against ggml's                    2.1. Galaxy Z Fold5, 1.7B q4_0 story: batched RTF 1.13 against overlapped 1.49, codes identical",
     },
     Profile {
         name: "android-cpu",
@@ -55,7 +59,8 @@ pub const PROFILES: &[Profile] = &[
         files: &[TALKER, CODEC],
         threads: Threads::Fixed(4),
         device: None,
-        measured: "Galaxy Tab S9: 4 threads fastest, 8 twice as slow",
+        auto_batches: true,
+        measured: "Galaxy Tab S9: 4 threads fastest, 8 twice as slow; batched as android-gpu (the same CPU talker)",
     },
     Profile {
         name: "desktop-cuda",
@@ -63,6 +68,7 @@ pub const PROFILES: &[Profile] = &[
         files: &[TALKER, CODEC],
         threads: Threads::Fixed(4),
         device: Some("cuda"),
+        auto_batches: false,
         measured: "a desktop NVIDIA GPU: RTF 0.47 on a story and 0.13 on lines",
     },
     Profile {
@@ -71,6 +77,7 @@ pub const PROFILES: &[Profile] = &[
         files: &[TALKER, CODEC],
         threads: Threads::PerformanceCores { cap: 8 },
         device: None,
+        auto_batches: false,
         measured:
             "i9-12900K (8 P + 8 E cores): line RTF 1.31 at 4 threads, 0.88 at 8, 0.87 at 16; story 0.71, 0.61, 0.61",
     },
@@ -109,5 +116,12 @@ mod tests {
                 p.name
             );
         }
+    }
+
+    /// #885: `auto` batches under the Android profiles and nowhere else (the desktop stays overlapped).
+    #[test]
+    fn auto_batches_under_the_android_profiles_only() {
+        let batching: Vec<&str> = PROFILES.iter().filter(|p| p.auto_batches).map(|p| p.name).collect();
+        assert_eq!(batching, ["android-gpu", "android-cpu"]);
     }
 }

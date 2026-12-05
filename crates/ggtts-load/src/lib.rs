@@ -491,6 +491,15 @@ pub struct Tuning {
 }
 
 impl Tuning {
+    /// Whether the device profile this load resolved to asks `render.scheduler` `auto` to batch (#885,
+    /// [`ggtts_models::profiles::Profile::auto_batches`]); `false` for no profile or one that does not.
+    pub fn auto_batches(&self) -> bool {
+        self.profile
+            .as_deref()
+            .and_then(ggtts_models::profiles::profile)
+            .is_some_and(|p| p.auto_batches)
+    }
+
     /// The settings `load` gives. A language the table does not list is left unset here: the table refuses it when
     /// the options are read.
     pub fn of(load: &ggtts_core::options::Load) -> Self {
@@ -553,6 +562,7 @@ impl Tuning {
             voice.decoder_threads = Some(n);
         }
         voice.persistent_pool = self.persistent_pool;
+        voice.auto_batches = self.auto_batches();
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
         }
@@ -597,6 +607,29 @@ mod tuning_tests {
         let before = (v.speaker.clone(), format!("{:?}", v.device), v.trace.clone());
         Tuning::of(&o.load).apply(&mut v);
         assert_eq!((v.speaker.clone(), format!("{:?}", v.device), v.trace.clone()), before);
+    }
+
+    /// #885: the resolved device profile decides whether `auto` batches; the engine's voice carries it.
+    #[test]
+    fn the_android_profiles_make_auto_batch() {
+        for (profile, want) in [
+            (None, false),
+            (Some("auto"), false),
+            (Some("android-gpu"), true),
+            (Some("android-cpu"), true),
+            (Some("desktop-cpu"), false),
+            (Some("desktop-cuda"), false),
+        ] {
+            let load = ggtts_core::options::Load {
+                profile: profile.map(String::from),
+                ..Default::default()
+            };
+            let t = Tuning::of(&load);
+            assert_eq!(t.auto_batches(), want, "{profile:?}");
+            let mut v = ggtts_qwen3_tts::engine::Voice::default();
+            t.apply(&mut v);
+            assert_eq!(v.auto_batches, want, "{profile:?}: the voice");
+        }
     }
 
     /// #782 AC1: with `load.subtalker_threads` unset, the code predictor keeps the engine's default threads.

@@ -59,7 +59,8 @@ impl Variant {
 /// same tokens and samples either way.
 ///
 /// `batched` (#814) draws the first chunk alone and the rest in batches through the engine's batched pass (#353), each
-/// decoded on a worker thread: the same distribution as `sequential`, not the same tokens, so `auto` never picks it.
+/// decoded on a worker thread: the same distribution as `sequential`, not the same tokens. `auto` runs it only for an
+/// engine whose device profile asks for it (the Android profiles, #885), where the read can batch.
 pub const SCHEDULERS: &[Variant] = &[
     Variant {
         name: "auto",

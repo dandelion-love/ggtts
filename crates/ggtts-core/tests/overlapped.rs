@@ -1117,3 +1117,52 @@ fn auto_names_the_scheduler_it_runs_before_the_run() {
     let r = run_untraced(&mut batching(4), six, &opts_for("sequential", 0));
     assert_eq!(r.started, Some("sequential"));
 }
+
+/// #907: a boundary stream (the app's adaptive buffering) under `auto` on a profile that batches gets every chunk's
+/// PCM and its completion, in order, and the same PCM as when `auto` overlaps.
+#[test]
+fn auto_streams_boundaries_whether_or_not_it_batches() {
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let six = &stories()[2];
+    let mut streamed: Vec<Vec<u32>> = Vec::new();
+    for asks in [false, true] {
+        let mut e = batching(4);
+        e.gen.auto_batches = asks;
+        let chunks = plan_story(e.profile(), six).unwrap();
+        let seeds = StorySeeds {
+            story_id: "overlapped",
+            salt: "",
+        };
+        let mut pcm: Vec<f32> = Vec::new();
+        let mut completed: Vec<usize> = Vec::new();
+        let mut sink = |event: BoundaryStreamEvent<'_>| {
+            match event {
+                BoundaryStreamEvent::Pcm { samples, .. } => pcm.extend_from_slice(samples),
+                BoundaryStreamEvent::ChunkComplete { chunk, .. } => completed.push(chunk),
+            }
+            Ok(())
+        };
+        let signal = CancelSignal::new();
+        let mut trace = Recorder::new(0);
+        let mut hooks = Hooks::new();
+        let mut obs = Observers::new(&mut trace, &mut hooks);
+        obs.cancel = Some(&signal);
+        let read = render_plan(
+            &mut e,
+            &chunks,
+            &seeds,
+            &mut DurationJudge,
+            &opts_for("auto", 0),
+            &mut obs,
+            Output::StreamBoundaries { sink: &mut sink },
+        )
+        .expect("auto never refuses");
+        let why = if asks { "batches" } else { "overlaps" };
+        assert_eq!(asks, !read.batches.is_empty(), "{why}: batches {:?}", read.batches);
+        assert_eq!(completed, (0..chunks.len()).collect::<Vec<_>>(), "{why}: completions");
+        assert!(!pcm.is_empty(), "{why}: no PCM streamed");
+        streamed.push(bits(&pcm));
+    }
+    // The fake's batch is exact, so batching streams the same PCM as overlapping.
+    assert_eq!(streamed[0], streamed[1], "batched streams what overlapped streams");
+}

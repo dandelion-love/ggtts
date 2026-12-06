@@ -67,6 +67,7 @@ import 'saved_reads_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
 import 'android_epub_import.dart';
+import 'system_engine.dart';
 import 'android_epub_inspection.dart'
     show AndroidEpubInspection, EpubTokenCleanupException;
 
@@ -1293,6 +1294,7 @@ class _ReadPageState extends State<ReadPage> {
   bool _paused = false;
   bool _controlPending = false;
   bool _busy = false;
+  final _systemEngine = SystemEngine();
   bool _epubImporting = false;
   int _epubGeneration = 0;
   bool _epubCancelled = false;
@@ -2024,12 +2026,20 @@ class _ReadPageState extends State<ReadPage> {
     _boundSharedPins = {
       for (final pin in lease.pins.entries) pin.key: pin.value.sha256,
     };
-    return bindSharedModelLease(
+    final systemVoice = systemEngineVoice(
+      document,
+      engine: model.engine,
+      files: files,
+    );
+    final bound = await bindSharedModelLease(
       model: model,
       lease: lease,
       document: document,
       adopt: adopt,
     );
+    // Android's text-to-speech speaks with the voice the app last loaded.
+    unawaited(_systemEngine.publishVoice(systemVoice));
+    return bound;
   }
 
   Future<Map<String, Object?>> _bindAndroidDocuments(
@@ -2857,7 +2867,32 @@ class _ReadPageState extends State<ReadPage> {
     _updateFollowing(_importedBook!, _follower!);
   }
 
+  /// A read, taking its turn with Android's text-to-speech, which reads with
+  /// a ggtts engine of its own in this process: refused while that one reads.
   Future<void> _speak({
+    bool observeEvidence = false,
+    bool renderAgain = false,
+  }) async {
+    if (!await _systemEngine.readStarted()) {
+      if (mounted) {
+        setState(
+          () => _error =
+              "Android's text-to-speech is reading with ggtts. Try again when it ends.",
+        );
+      }
+      return;
+    }
+    try {
+      await _speakTurn(
+        observeEvidence: observeEvidence,
+        renderAgain: renderAgain,
+      );
+    } finally {
+      await _systemEngine.readEnded();
+    }
+  }
+
+  Future<void> _speakTurn({
     bool observeEvidence = false,
     bool renderAgain = false,
   }) async {

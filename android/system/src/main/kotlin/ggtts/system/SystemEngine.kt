@@ -64,6 +64,28 @@ class VoiceStore(private val kv: KeyValue) {
     }
 }
 
+/**
+ * A voice a host app publishes for the system engine: the options document its last successful load used, with each
+ * model file named by a location that outlives the app's read (a path or a `content://` document), never by the
+ * descriptor path the app read through (`/proc/self/fd/N`), which is gone once that read's lease is released.
+ */
+object PublishedVoice {
+    private val FILE_KEYS = listOf("model", "codec", "codec_litert", "voice")
+
+    /** The request to save for [json], or an IllegalArgumentException saying why it cannot be. */
+    fun parse(json: String): LoadRequest {
+        val r = LoadRequest(Options.parse(json))
+        val engine = r.options[LoadRequest.LOAD, "engine"] as? String
+        require(engine != null && Languages.speaks(engine)) { "the voice names no engine the system engine speaks with" }
+        require(r.model != null) { "the voice names no model file" }
+        for (key in FILE_KEYS) {
+            val location = r.options[LoadRequest.LOAD, key] as? String ?: continue
+            require(!location.startsWith("/proc/")) { "load.$key is a descriptor path, not a lasting location" }
+        }
+        return r
+    }
+}
+
 /** Android's TextToSpeech codes the system engine reports (the platform's values). */
 object TtsCodes {
     const val ERROR_SYNTHESIS = -3
@@ -95,6 +117,9 @@ object Languages {
         "kitten-tts-2" -> setOf("US", "USA")
         else -> emptySet()
     }
+
+    /** Whether the system engine speaks with [engine] for some language. */
+    fun speaks(engine: String): Boolean = countriesOf(engine).isNotEmpty()
 }
 
 /**
@@ -145,6 +170,53 @@ object SystemVoices {
     }
 }
 
+/**
+ * One read at a time between a host app's own reads and the system engine, in one process. The app may run several
+ * reads in a row (a stopped book chapter restarts the next one before the last one has finished closing), so its
+ * side is a count; the system engine reads one request at a time, so its side is a flag. Each refuses while the
+ * other is in.
+ */
+class ReadGate {
+    private var appReads = 0
+    private var systemRead = false
+
+    /** The app starts a read. False while the system engine is reading: the app shows a refusal instead. */
+    @Synchronized
+    fun enterApp(): Boolean {
+        if (systemRead) return false
+        appReads++
+        return true
+    }
+
+    /** An app read from [enterApp] ended (finished, stopped or failed). */
+    @Synchronized
+    fun exitApp() {
+        if (appReads > 0) appReads--
+    }
+
+    /** The system engine starts a read. False while any app read runs. */
+    @Synchronized
+    fun enterSystem(): Boolean {
+        if (systemRead || appReads > 0) return false
+        systemRead = true
+        return true
+    }
+
+    @Synchronized
+    fun exitSystem() {
+        systemRead = false
+    }
+
+    /** Whether either side is reading now. */
+    val busy: Boolean
+        @Synchronized get() = systemRead || appReads > 0
+
+    companion object {
+        /** The process's gate: the app's channel and its TextToSpeechService share this one. */
+        val PROCESS = ReadGate()
+    }
+}
+
 /** Where a synthesis goes: the platform's SynthesisCallback on a device. */
 interface SynthesisOut {
     /** Most bytes one [audio] call may take. */
@@ -161,6 +233,12 @@ class SynthesisSession(
     log: (String) -> Unit = {},
     /** Where engines are loaded and held; the app passes the one it shares with the demo's screen. */
     private val cache: EngineCache = EngineCache(binding, log),
+    /**
+     * The host app's own reads and the system engine take turns through this, when the app reads on an engine of
+     * its own (the Flutter app's Dart engine): a system read is refused with ERROR_SERVICE while an app read runs.
+     * Null when the app reads through [cache] itself, as the demo does.
+     */
+    private val gate: ReadGate? = null,
 ) {
     private val log = bestEffortLog(log)
 
@@ -210,6 +288,18 @@ class SynthesisSession(
             log("system_engine outcome=voice_missing")
             return out.error(TtsCodes.ERROR_NOT_INSTALLED_YET)
         }
+        if (gate != null && !gate.enterSystem()) {
+            log("system_engine outcome=busy reason=app_read")
+            return out.error(TtsCodes.ERROR_SERVICE)
+        }
+        try {
+            synthesizeWith(name, request, text, seed, out)
+        } finally {
+            gate?.exitSystem()
+        }
+    }
+
+    private fun synthesizeWith(name: String, request: LoadRequest, text: String, seed: Long, out: SynthesisOut) {
         val tts = try {
             cache.acquire(request)
         } catch (e: EngineInUse) {
@@ -219,7 +309,9 @@ class SynthesisSession(
             if (refused(name, e)) return out.error(TtsCodes.ERROR_INVALID_REQUEST)
             log("system_engine_load outcome=failure")
             return out.error(TtsCodes.ERROR_NOT_INSTALLED_YET)
-        } catch (e: RuntimeException) {
+        } catch (e: Exception) {
+            // A model file that cannot be opened (a revoked folder grant, a moved file) is an IOException or a
+            // SecurityException from the content resolver: the voice is not installed, and the service stays up.
             log("system_engine_load outcome=failure")
             return out.error(TtsCodes.ERROR_NOT_INSTALLED_YET)
         }

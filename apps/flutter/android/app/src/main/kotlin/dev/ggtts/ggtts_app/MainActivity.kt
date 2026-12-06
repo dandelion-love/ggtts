@@ -111,6 +111,8 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SystemEngineChannel.NAME)
+            .setMethodCallHandler { call, result -> SystemEngineChannel.handle(applicationContext, call, result) }
         AndroidPlaybackBridge.configure(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_feedback")
             .setMethodCallHandler { call, result ->

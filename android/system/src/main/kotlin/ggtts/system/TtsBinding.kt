@@ -140,7 +140,7 @@ class GgttsBinding(private val cacheDir: String?, private val paths: PathResolve
         val held = mutableListOf<Opened>()
         val tts = try {
             var resolved = request
-            for (key in listOf("model", "codec", "voice")) {
+            for (key in listOf("model", "codec", "codec_litert", "voice")) {
                 val location = request.options[LoadRequest.LOAD, key] as? String ?: continue
                 val opened = paths.open(location).also { held += it }
                 resolved = resolved.with(LoadRequest.LOAD, key, opened.path)

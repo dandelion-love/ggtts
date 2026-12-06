@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **The Flutter app is Android's system text-to-speech engine "ggtts"** ([#940](https://github.com/dandelion-love/ggtts/issues/940)). Other apps (reading apps, Settings' "Listen to an example") read Cantonese with the voice the app last loaded, without the app open. The service opens that voice's model files from the app's shared model folder through the folder's grant; with no voice loaded yet it reports the voice as not installed, as it does when the grant is revoked or a file has moved. The app's own reads and the system engine take turns: a system read is refused while the app reads, and the app shows "Android's text-to-speech is reading with ggtts" while a system read runs. When an app read starts, the system engine's model is released, so it is not resident twice; the system engine also gives it back when Android asks for memory.
+
 ### Changed
 
 - **The Flutter app's Android build carries the Kotlin binding and the shared system engine** ([#939](https://github.com/dandelion-love/ggtts/issues/939)). Its native library is built with the JNI entry points, so one `libggtts_ffi.so` serves Dart and Kotlin, and `check_android_apk.py` refuses an APK without them. The app compiles `android/ggtts` and `android/system` from their own sources. This prepares the app to host the Android system text-to-speech engine (#940); it registers no engine yet.

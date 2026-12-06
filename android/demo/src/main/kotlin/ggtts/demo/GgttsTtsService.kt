@@ -5,6 +5,7 @@
 // reads voice latency can see that before choosing it. It is not meant for screen readers.
 package ggtts.demo
 
+import ggtts.system.*
 import android.media.AudioFormat
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest

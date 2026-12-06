@@ -1,6 +1,6 @@
 // The small interface the demo codes against, so a test can swap the native binding for a fake one. Plain Kotlin over
 // the binding (no Android), so scripts/kotlin_binding_test.sh runs the real GgttsBinding on the host too.
-package ggtts.demo
+package ggtts.system
 
 import ggtts.Ggtts
 import ggtts.Pcm

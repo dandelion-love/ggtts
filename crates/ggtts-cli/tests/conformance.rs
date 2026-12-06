@@ -431,7 +431,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
     FrontEnd {
         id: "android",
         // The app's request, its saved voices and its render calls hold the options document and hand it to the
-        // Kotlin binding unread (android/demo/.../TtsBinding.kt, GgttsBinding), so it carries and refuses what the
+        // Kotlin binding unread (android/system/.../TtsBinding.kt, GgttsBinding), so it carries and refuses what the
         // binding does, by the binding's own refusal; `android_probes` checks the hand-over and takes the Kotlin
         // probes' verdicts. The app's own choices: it never downloads, and it streams raw unless the document says.
         cells: &[
@@ -3102,8 +3102,9 @@ fn exact_seed_probes() -> Vec<Probe> {
 
 // ── the Android app: its document handed to the Kotlin binding ──
 
-/// The demo app's binding seam, where its request becomes the binding's call.
-const ANDROID_SEAM: &str = "android/demo/src/main/kotlin/ggtts/demo/TtsBinding.kt";
+/// The Android apps' binding seam, where a request becomes the binding's call: the shared system-engine library's
+/// `GgttsBinding`, which every Android host (the demo, and the Flutter app's system engine) uses.
+const ANDROID_SEAM: &str = "android/system/src/main/kotlin/ggtts/system/TtsBinding.kt";
 
 /// What `GgttsBinding` must hand the Kotlin binding for the app to carry its document: the load document at load, and
 /// the request's render and stream documents on every render.

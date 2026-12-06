@@ -1,5 +1,5 @@
 // The app's options document and the three documents a request hands the binding (load, a whole render, a stream).
-package ggtts.demo
+package ggtts.system
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

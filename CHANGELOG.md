@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.6 (2026-12-06)
+
+**On Android the default decoder now carries context between GPU blocks: on a Galaxy Z Fold5 a 76 s story rendered in 51 s instead of 70 s.** All four runs generated identical codec codes.
+
 ### Changed
 
 - **The default Android LiteRT decoder carries context between fixed-size GPU blocks** ([#820](https://github.com/dandelion-love/ggtts/issues/820)). Long chunks no longer need a larger decoder window or a CPU fallback, and the default decoder file has no unused whole-window graphs. The new file is downloaded and verified like the previous default. On one Galaxy Z Fold5, two batched runs of the same 76.44-second story rendered in 50.92–51.14 seconds versus 69.58–70.72 seconds with the earlier decoder; all four generated identical codec codes. Decoder outputs are not bit-identical. A listener found one stateful FP16 clip acceptable and heard the same pronunciation errors on both decoders; this is not a broad quality verdict. Explicit decoder files still work, and a file without carried state retains the existing long-chunk fallback.

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'android_shared_model_storage.dart';
 import 'model_catalog.dart';
+import 'shared_model_legacy.dart';
 
 /// Durable metadata only. Provider documents remain in the selected shared folder;
 /// process-local descriptors are acquired afresh whenever a model is loaded.
@@ -79,9 +80,12 @@ class SharedModelInventory {
     for (final file in files) {
       if (file.optional && load != null && !file.usedBy(load)) continue;
       final entry = install.files[file.role];
+      final legacy = entry == null
+          ? null
+          : legacyDecoderFile(file, entry.size, entry.sha256);
       if (entry == null ||
-          entry.size != file.sizeBytes ||
-          entry.sha256 != file.sha256) {
+          ((entry.size != file.sizeBytes || entry.sha256 != file.sha256) &&
+              legacy == null)) {
         // An install without an optional file (the codec's LiteRT export)
         // still loads, decoding on ggml.
         if (file.optional) continue;
@@ -96,7 +100,9 @@ class SharedModelInventory {
       if (!roles.add(role)) {
         throw StateError('Ambiguous published model files.');
       }
-      result.add(SharedModelDocument(role: role, uri: entry.uri, pin: file));
+      result.add(
+        SharedModelDocument(role: role, uri: entry.uri, pin: legacy ?? file),
+      );
     }
     if (!roles.contains('model')) {
       throw StateError('Published model has no model file.');

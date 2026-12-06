@@ -20,6 +20,8 @@ where, how large, and where it will be stored, and it reports progress every 5 s
 | talker | `qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf` | 1,298,869,472 bytes | `90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f` | Apache-2.0 |
 | codec | `qwen-tokenizer-12hz-q8_0.gguf` | 291,150,624 bytes | `7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824` | Apache-2.0 |
 
+On Android builds with LiteRT, the default codec also has an optional GPU decoder: `qwen-codec-12hz-litert-b16-fp16-gpufix1.tflite` (228,517,136 bytes, SHA-256 `93c15b08ce9d5e2ceb4e758bf99415c5e79a5742160cd95b3dcb873df5e82fd4`), pinned at model-repository commit `46aace71d818069217c76d1dd5232554013fc53d`. It carries context across 16-frame blocks. It is downloaded and checked separately; if unavailable the app can use the ggml codec. Explicit decoder files still take precedence.
+
 Both come from [jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF)
 fetched by the exact commit `3fc8293176c9208354759510817cfccc161dabbb` so the files cannot change under a pinned
 hash. The talker is the v0.0.5 release's 4-bit talker: the q8_0 talker with its transformer blocks' linear weights

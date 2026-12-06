@@ -138,19 +138,18 @@ pub const QWEN3_TTS: Release = Release {
     default_speaker: Some("hk_voice_343"),
 };
 
-/// The Qwen3-TTS 12 Hz codec decoder exported to LiteRT (#818): one file with a decode size of 64, 96, 128, 160 and
-/// 192 frames, fp16 weights, and the GPU fixes (`scripts/litert/codec_export_shared.py --fp16 --frames 64 96 128 160 192`,
-/// from `speech_tokenizer/model.safetensors` sha256 `836b7b35…`, the codec every Qwen3-TTS 12 Hz model carries). On a
-/// Galaxy Tab S9 its GPU decode gives the same samples as the t192-only file, in about half the time, since a chunk
-/// is right-padded only to the smallest decode size that holds it. The decoder is causal, so the padding never
-/// reaches the kept samples, and nothing is truncated. Android builds with LiteRT take it as `load.codec_litert` when the
-/// codec is a default one and none is given ([`codec_litert_default`]); nothing else downloads it.
+/// The Qwen3-TTS 12 Hz codec decoder exported to LiteRT with carried state (#820). Its `b16` signature
+/// keeps the causal convolution, transpose-convolution and attention context between blocks, so every chunk can
+/// decode on the GPU without padding to a whole-chunk window or falling back at 192 frames. The export stores fp16
+/// weights and carries the GPU fixes. The source codec is the same pinned 12 Hz codec used by the GGUF release.
+/// Android builds with LiteRT take it as `load.codec_litert` when the codec is a default one and none is given
+/// ([`codec_litert_default`]); other platforms and explicitly named files are unaffected.
 pub const QWEN3_TTS_CODEC_LITERT: Pinned = Pinned {
     role: "codec_litert",
-    file_name: "qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
-    url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/576b5156ab3cf88d2e08c57838c2f5d418ab43b9/qwen-codec-12hz-litert-w64-192-fp16-gpufix1.tflite",
-    size: 232_413_728,
-    sha256: "ad3573703b3985831b7b0153450296af0aebd7038b09bd309370b98e1312b2d4",
+    file_name: "qwen-codec-12hz-litert-b16-fp16-gpufix1.tflite",
+    url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/46aace71d818069217c76d1dd5232554013fc53d/qwen-codec-12hz-litert-b16-fp16-gpufix1.tflite",
+    size: 228_517_136,
+    sha256: "93c15b08ce9d5e2ceb4e758bf99415c5e79a5742160cd95b3dcb873df5e82fd4",
     licence: "Apache-2.0",
 };
 
@@ -1519,7 +1518,7 @@ mod tests {
             assert!(!yes("qwen3-tts", false, Some(runtime), false, true), "{runtime}");
         }
         let p = QWEN3_TTS_CODEC_LITERT;
-        assert_eq!((p.role, p.size, p.sha256.len()), ("codec_litert", 232_413_728, 64));
+        assert_eq!((p.role, p.size, p.sha256.len()), ("codec_litert", 228_517_136, 64));
         assert!(
             p.url.starts_with("https://") && p.url.ends_with(p.file_name),
             "{}",

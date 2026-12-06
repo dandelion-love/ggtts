@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Changed
+
+- **Batched reads deliver finished rows while the batch keeps generating** ([#918](https://github.com/dandelion-love/ggtts/issues/918)). With row refill, a finished row was decoded early but held until every row finished. It is now queued for the sink in plan order as soon as it is decoded. Ordering, redraw, refusal and the batch timing report are unchanged. On one Galaxy Z Fold5 story (single runs): first audio 3.0 s, full RTF 0.56, the second piece's callback gap 23.3 s instead of 39.7 s, one underrun. The remaining pause is still large, and the callback wait is not a direct measure of audible silence.
+
 ## v1.0.6 (2026-12-06)
 
 **On Android the default decoder now carries context between GPU blocks: on a Galaxy Z Fold5 a 76 s story rendered in 51 s instead of 70 s.** All four runs generated identical codec codes.

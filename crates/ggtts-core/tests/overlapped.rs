@@ -57,6 +57,7 @@ struct Gen {
     row_ends: bool,
     /// What [`ChunkGenerator::batch_refills`] answers: a batch takes every chunk left (#811).
     refills: bool,
+    reverse_ends: bool,
 }
 
 struct Dec {
@@ -107,6 +108,7 @@ impl SplitFake {
                 auto_batches: false,
                 row_ends: true,
                 refills: false,
+                reverse_ends: false,
             },
             dec: Dec {
                 log,
@@ -193,11 +195,17 @@ impl ChunkGenerator for Gen {
             }
             std::thread::sleep(self.delay);
             for (i, g) in out.iter().enumerate() {
-                if i % 3 < step {
+                let last = if self.reverse_ends { 2 - i % 3 } else { i % 3 };
+                if last < step {
                     continue;
                 }
                 on_frame(i, &g.codes.frames[step..step + 1]);
-                if i % 3 == step && self.row_ends {
+                if last == step && self.row_ends {
+                    self.log
+                        .lock()
+                        .unwrap()
+                        .lines
+                        .push(format!("row end {}", reqs[i].chunk));
                     on_row_end(i, g);
                 }
             }
@@ -1257,4 +1265,223 @@ fn auto_names_the_scheduler_it_runs_before_the_run() {
     // A named scheduler resolves to itself.
     let r = run_untraced(&mut batching(4), six, &opts_for("sequential", 0));
     assert_eq!(r.started, Some("sequential"));
+}
+
+/// #918: a completed first batch row must reach the ordered output before a
+/// later row completes. This goes red if row results wait for batch return.
+#[test]
+fn a_finished_batch_row_is_delivered_before_the_batch_ends() {
+    let paragraphs = &stories()[2];
+    let mut engine = batching(4);
+    engine.gen.refills = true;
+    engine.gen.delay = Duration::from_millis(80);
+    engine.dec.delay = Duration::from_millis(1);
+    let log = engine.gen.log.clone();
+    let mut on_piece = move |i: usize| {
+        log.lock().unwrap().lines.push(format!("piece {i}"));
+        Ok(())
+    };
+    let signal = CancelSignal::new();
+    let result = run(
+        &mut engine,
+        paragraphs,
+        &opts_for("batched", 0),
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut on_piece),
+    );
+    result.read.unwrap();
+    let lines = engine.lines();
+    let delivered = lines
+        .iter()
+        .position(|l| l == "piece 1")
+        .expect("chunk 1 was never delivered");
+    let finished = lines.iter().position(|l| l == "end of batch").expect("no batch ran");
+    assert!(
+        delivered < finished,
+        "chunk 1 arrived only after the batch ended: {lines:?}"
+    );
+}
+
+/// Early decoding may finish out of order, but the sink is still ordered and
+/// all component totals must cover both the alone draw and the batch.
+#[test]
+fn early_batch_delivery_stays_ordered_and_keeps_timing_totals() {
+    let paragraphs = &stories()[2];
+    let mut engine = batching(4);
+    engine.gen.refills = true;
+    engine.gen.components = true;
+    engine.gen.delay = Duration::from_millis(60);
+    engine.dec.delay = Duration::from_millis(2);
+    let mut options = opts_for("batched", 0);
+    options.measure_timings = true;
+    let mut received = Vec::new();
+    let mut sink = |i| {
+        received.push(i);
+        Ok(())
+    };
+    let signal = CancelSignal::new();
+    let read = run(
+        &mut engine,
+        paragraphs,
+        &options,
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut sink),
+    )
+    .read
+    .unwrap();
+    assert_eq!(received, vec![0, 1, 2, 3, 4, 5]);
+    let t = read.timings.expect("timings");
+    assert!(t.generate_ns >= 180_000_000, "batch generation time was lost");
+    let c = t.components.expect("components");
+    assert_eq!(c.talker_steps, Some(2), "one alone draw and one batch");
+    assert_eq!(c.code_predictor_calls, Some(2));
+}
+
+/// Once a sink refuses an early row, no subsequent chunk may be handed out,
+/// even if more rows had already finished.
+#[test]
+fn an_early_batch_sink_refusal_never_emits_later_rows() {
+    let paragraphs = &stories()[2];
+    let mut engine = batching(4);
+    engine.gen.refills = true;
+    engine.gen.delay = Duration::from_millis(60);
+    engine.dec.delay = Duration::from_millis(1);
+    let mut received = Vec::new();
+    let mut sink = |i| {
+        received.push(i);
+        if i == 1 {
+            Err("stop".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    let signal = CancelSignal::new();
+    let result = run(
+        &mut engine,
+        paragraphs,
+        &opts_for("batched", 0),
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut sink),
+    );
+    assert!(matches!(result.read, Err(RenderError::Sink(_))));
+    assert_eq!(received, vec![0, 1]);
+}
+
+#[test]
+fn a_later_rows_decode_can_finish_before_an_earlier_row_without_reordering_output() {
+    let paragraphs = &stories()[2];
+    let mut engine = batching(4);
+    engine.gen.refills = true;
+    engine.gen.reverse_ends = true;
+    engine.gen.delay = Duration::from_millis(80);
+    engine.dec.delay = Duration::from_millis(2);
+    let mut sink = |_: usize| Ok(());
+    let signal = CancelSignal::new();
+    let result = run(
+        &mut engine,
+        paragraphs,
+        &opts_for("batched", 0),
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut sink),
+    );
+    result.read.unwrap();
+    assert_eq!(result.pieces, [0, 1, 2, 3, 4, 5]);
+    let lines = engine.lines();
+    let second_decode_end = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("decode end"))
+        .nth(1)
+        .unwrap()
+        .0;
+    let first_row_end = lines.iter().position(|l| l == "row end 1").unwrap();
+    assert!(
+        second_decode_end < first_row_end,
+        "later row must decode first: {lines:?}"
+    );
+}
+
+#[test]
+fn cancelling_after_an_early_batch_piece_stops_later_delivery() {
+    let paragraphs = &stories()[2];
+    let mut engine = batching(4);
+    engine.gen.refills = true;
+    engine.gen.delay = Duration::from_millis(80);
+    engine.dec.delay = Duration::from_millis(1);
+    let signal = CancelSignal::new();
+    let mut sink = |i: usize| {
+        if i == 1 {
+            signal.cancel();
+        }
+        Ok(())
+    };
+    let result = run(
+        &mut engine,
+        paragraphs,
+        &opts_for("batched", 0),
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut sink),
+    );
+    assert!(matches!(result.read, Err(RenderError::Stopped)));
+    assert_eq!(result.pieces, [0, 1]);
+    assert!(!engine.lines().iter().any(|l| l == "end of batch"));
+}
+
+struct RejectSecondOnce {
+    rejected: bool,
+}
+impl Judge for RejectSecondOnce {
+    fn judge(&mut self, _: &Profile, _: &[f32], _: u32, text: &str) -> ggtts_core::audio::Judgement {
+        std::thread::sleep(Duration::from_millis(2));
+        let reject = text == "二。" && !self.rejected;
+        if reject {
+            self.rejected = true;
+        }
+        ggtts_core::audio::Judgement {
+            verdict: if reject {
+                Some(ggtts_core::audio::Verdict::Runaway)
+            } else {
+                None
+            },
+            s_per_char: 0.2,
+        }
+    }
+}
+
+#[test]
+fn early_row_redraw_preserves_order_and_component_accounting() {
+    let paragraphs = &stories()[2];
+    let mut engine = batching(4);
+    engine.gen.refills = true;
+    engine.gen.components = true;
+    engine.gen.delay = Duration::from_millis(80);
+    engine.dec.delay = Duration::from_millis(10);
+    let mut opts = opts_for("batched", 1);
+    opts.measure_timings = true;
+    let signal = CancelSignal::new();
+    let mut sink = |_: usize| Ok(());
+    let result = run(
+        &mut engine,
+        paragraphs,
+        &opts,
+        &mut RejectSecondOnce { rejected: false },
+        Some(&signal),
+        Some(&mut sink),
+    );
+    let read = result.read.unwrap();
+    assert_eq!(result.pieces, [0, 1, 2, 3, 4, 5]);
+    assert!(engine.lines().iter().any(|l| l == "gen 1 1"), "{:?}", engine.lines());
+    let timing = read.timings.unwrap();
+    assert!(timing.generate_ns >= 240_000_000);
+    // Six chunks plus the rejected draw must all reach the totals.
+    assert!(timing.decode_ns >= 70_000_000, "decode time lost: {timing:?}");
+    assert!(timing.judge_ns >= 14_000_000, "judge time lost: {timing:?}");
+    let components = timing.components.unwrap();
+    assert_eq!(components.talker_steps, Some(3));
+    assert_eq!(components.code_predictor_calls, Some(3));
 }

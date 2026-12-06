@@ -69,6 +69,16 @@
                 android:name="android.speech.tts"
                 android:resource="@xml/tts_engine" />
         </service>
+        <!-- Settings' "Listen to an example" asks the engine for its sample sentence. No UI: it answers and finishes. -->
+        <activity
+            android:name=".SampleTextActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.speech.tts.engine.GET_SAMPLE_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
     <!-- To find and bind TTS engines (its own included) from the "Speak through Android" check on Android 11+. -->
     <queries>

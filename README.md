@@ -17,6 +17,10 @@ RTF is generation time over audio length, model load excluded; below 1 is faster
 
 How each figure was measured is in its CHANGELOG entry.
 
+<img src="docs/images/app-android.png" alt="The ggtts Android app's main screen" width="300">
+
+The Android app before its first model download, on an emulator.
+
 ## The loop
 
 ![The loop: render, listen, mark, store, feed back](docs/images/loop.svg)

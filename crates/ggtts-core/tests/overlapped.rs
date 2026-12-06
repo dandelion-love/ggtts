@@ -1437,6 +1437,7 @@ struct RejectSecondOnce {
 }
 impl Judge for RejectSecondOnce {
     fn judge(&mut self, _: &Profile, _: &[f32], _: u32, text: &str) -> ggtts_core::audio::Judgement {
+        std::thread::sleep(Duration::from_millis(2));
         let reject = text == "二。" && !self.rejected;
         if reject {
             self.rejected = true;
@@ -1459,7 +1460,7 @@ fn early_row_redraw_preserves_order_and_component_accounting() {
     engine.gen.refills = true;
     engine.gen.components = true;
     engine.gen.delay = Duration::from_millis(80);
-    engine.dec.delay = Duration::from_millis(1);
+    engine.dec.delay = Duration::from_millis(10);
     let mut opts = opts_for("batched", 1);
     opts.measure_timings = true;
     let signal = CancelSignal::new();
@@ -1477,6 +1478,9 @@ fn early_row_redraw_preserves_order_and_component_accounting() {
     assert!(engine.lines().iter().any(|l| l == "gen 1 1"), "{:?}", engine.lines());
     let timing = read.timings.unwrap();
     assert!(timing.generate_ns >= 240_000_000);
+    // Six chunks plus the rejected draw must all reach the totals.
+    assert!(timing.decode_ns >= 70_000_000, "decode time lost: {timing:?}");
+    assert!(timing.judge_ns >= 14_000_000, "judge time lost: {timing:?}");
     let components = timing.components.unwrap();
     assert_eq!(components.talker_steps, Some(3));
     assert_eq!(components.code_predictor_calls, Some(3));

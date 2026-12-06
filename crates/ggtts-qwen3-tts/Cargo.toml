@@ -85,3 +85,7 @@ required-features = ["ggml"]
 [[example]]
 name = "litert_reload"
 required-features = ["litert"]
+
+[[example]]
+name = "litert_stateful_check"
+required-features = ["litert"]

@@ -1,6 +1,6 @@
 """Experimental CPU reference for a fixed-block Qwen codec with explicit state.
 
-This is a research prototype, not a production runtime or a tested LiteRT export.
+This reference also supplies the experimental LiteRT export; it is not a production runtime.
 """
 import argparse, json
 from pathlib import Path
@@ -46,11 +46,11 @@ class Stateful(torch.nn.Module):
             return x*cos + torch.cat((-b,a),dim=-1)*sin
         d=self.d; hidden=conv(d.pre_conv,d.quantizer.decode(codes)).transpose(1,2)
         tr=d.pre_transformer; h=tr.input_proj(hidden); n=h.shape[1]; keep=tr.config.sliding_window-1
-        pos=position.to(torch.int64)+torch.arange(n,device=h.device)
+        pos=position.to(torch.int32)+torch.arange(n,device=h.device,dtype=torch.int32)
         inv=tr.rotary_emb.inv_freq
         freq=pos.to(torch.float32).view(-1,1)*inv.view(1,-1)
         emb=torch.cat((freq,freq),dim=-1); cos=emb.cos().view(1,1,n,-1); sin=emb.sin().view(1,1,n,-1)
-        keys_pos=position.to(torch.int64)-keep+torch.arange(keep+n,device=h.device)
+        keys_pos=position.to(torch.int32)-keep+torch.arange(keep+n,device=h.device,dtype=torch.int32)
         mask=(keys_pos.view(1,-1)>=0)&(keys_pos.view(1,-1)<=pos.view(-1,1))&(keys_pos.view(1,-1)>pos.view(-1,1)-tr.config.sliding_window)
         for layer in tr.layers:
             residual=h; x=layer.input_layernorm(h); a=layer.self_attn; dim=a.head_dim
@@ -90,7 +90,9 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('recipe'); parser.add_argument('snapshot'); parser.add_argument('codes')
     parser.add_argument('--output',help='optional .pt file for the reference and reconstructed samples')
+    parser.add_argument('--block-frames',type=int,default=16)
     args=parser.parse_args()
+    if args.block_frames < 1: parser.error('block size must be positive')
     torch.set_num_threads(4)
     decoder=shared.load_decoder(args.recipe,args.snapshot); shared.apply_gpu_fixes(decoder)
     model=Stateful(decoder).eval()
@@ -98,13 +100,15 @@ def main():
     codes=torch.tensor(x['codes'],dtype=torch.int32).reshape(1,frames,16).transpose(1,2)
     with torch.inference_mode():
         ref=decoder(codes)
-        _,_,state=model.run(codes[:,:,:16],torch.tensor(0))
+        size=args.block_frames; samples_per_frame=ref.shape[-1]//frames
+        initial=F.pad(codes[:,:,:size],(0,max(0,size-frames)))
+        _,_,state=model.run(initial,torch.tensor(0))
         out=[]
-        for start in range(0,frames,16):
-            block=codes[:,:,start:start+16]; actual=block.shape[-1]
-            if actual<16: block=F.pad(block,(0,16-actual))
+        for start in range(0,frames,size):
+            block=codes[:,:,start:start+size]; actual=block.shape[-1]
+            if actual<size: block=F.pad(block,(0,size-actual))
             audio,state,_=model.run(block,torch.tensor(start),state)
-            out.append(audio[:,:,:actual*1920])
+            out.append(audio[:,:,:actual*samples_per_frame])
         got=torch.cat(out,dim=-1); diff=(got-ref).abs()
         print('frames',frames,'states',len(state),'state_bytes',sum(s.numel()*s.element_size() for s in state),'samples',got.numel(),'max',diff.max().item(),'mean',diff.mean().item(),flush=True)
         if args.output: torch.save({'got':got,'ref':ref},args.output)

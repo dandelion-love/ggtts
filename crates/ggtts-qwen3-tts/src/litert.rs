@@ -5,7 +5,8 @@
 //! signatures `t<N>` each take codes `[1, 16, N]` int32 and give samples `[1, 1, N * 1920]` float32. A chunk of `F`
 //! frames is decoded whole by the smallest signature with `N >= F`, its codes right-padded with zeros; the decoder is
 //! causal, so the first `F * 1920` samples are the chunk's own (`docs/android/knowledge/research/litert-codec.md`).
-//! A chunk longer than every signature is refused, naming the option; nothing falls back to ggml.
+//! A chunk longer than every whole-window signature uses an optional b<N> carried-state signature; without one it is
+//! refused here, and the engine may route it to its ggml fallback. The carried stream is explicit and experimental.
 //!
 //! LiteRT's runtime, `libLiteRt.so` (Apache-2.0, from Google Maven's `com.google.ai.edge.litert:litert`), is opened
 //! at load with `dlopen`, not linked, so a build with this feature still runs where the library is absent: asking for
@@ -43,6 +44,9 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use ggtts_core::engine::{EngineError, Pcm};
+
+#[path = "litert_stateful.rs"]
+mod stateful;
 
 use crate::codec::{CodecDecoder, Config};
 use crate::stream::{Context, FrameDecoder, IncrementalDecoder};
@@ -171,6 +175,10 @@ struct Api {
     num_signatures: unsafe extern "C" fn(Handle, *mut usize) -> c_int,
     signature: unsafe extern "C" fn(Handle, usize, *mut Handle) -> c_int,
     signature_key: unsafe extern "C" fn(Handle, *mut *const c_char) -> c_int,
+    num_signature_inputs: unsafe extern "C" fn(Handle, *mut usize) -> c_int,
+    num_signature_outputs: unsafe extern "C" fn(Handle, *mut usize) -> c_int,
+    signature_input_name: unsafe extern "C" fn(Handle, usize, *mut *const c_char) -> c_int,
+    signature_output_name: unsafe extern "C" fn(Handle, usize, *mut *const c_char) -> c_int,
     signature_input: unsafe extern "C" fn(Handle, usize, *mut Handle) -> c_int,
     signature_output: unsafe extern "C" fn(Handle, usize, *mut Handle) -> c_int,
     ranked_tensor_type: unsafe extern "C" fn(Handle, *mut RankedTensorType) -> c_int,
@@ -335,6 +343,10 @@ impl Api {
             num_signatures: sym!("LiteRtGetNumModelSignatures"),
             signature: sym!("LiteRtGetModelSignature"),
             signature_key: sym!("LiteRtGetSignatureKey"),
+            num_signature_inputs: sym!("LiteRtGetNumSignatureInputs"),
+            num_signature_outputs: sym!("LiteRtGetNumSignatureOutputs"),
+            signature_input_name: sym!("LiteRtGetSignatureInputName"),
+            signature_output_name: sym!("LiteRtGetSignatureOutputName"),
             signature_input: sym!("LiteRtGetSignatureInputTensorByIndex"),
             signature_output: sym!("LiteRtGetSignatureOutputTensorByIndex"),
             ranked_tensor_type: sym!("LiteRtGetRankedTensorType"),
@@ -385,6 +397,7 @@ pub struct LiteRtDecoder {
     compiled: Handle,
     /// By frame count, ascending.
     windows: Vec<Window>,
+    stateful: Option<stateful::StatefulWindow>,
     /// The decoder file mapped from its descriptor, when it arrived as `/proc/self/fd/<n>`; the model reads it, so it
     /// is unmapped only after the model is destroyed (a field drops after [`Drop::drop`]).
     mapping: Option<Mapping>,
@@ -501,6 +514,7 @@ impl LiteRtDecoder {
             model: ptr::null_mut(),
             compiled: ptr::null_mut(),
             windows: Vec::new(),
+            stateful: None,
             mapping: None,
         };
         let cache = match accel {
@@ -609,6 +623,7 @@ impl LiteRtDecoder {
             (a.destroy_options)(options);
             self.compiled = compiled?;
             self.windows = self.find_windows()?;
+            self.stateful = stateful::StatefulWindow::find(self)?;
         }
         Ok(())
     }
@@ -734,6 +749,15 @@ impl LiteRtDecoder {
         self.windows.iter().map(|w| w.frames).collect()
     }
 
+    /// Longest chunk this model can decode, including an optional carried-state signature.
+    pub fn max_frames(&self) -> usize {
+        if let Some(stateful) = &self.stateful {
+            stateful.position_limit(&self.config)
+        } else {
+            self.windows.last().map_or(0, |w| w.frames)
+        }
+    }
+
     fn decode_frames(&mut self, codes: &[i32]) -> Result<Pcm, EngineError> {
         let nq = self.config.n_codebooks as usize;
         if codes.len() % nq != 0 {
@@ -746,6 +770,11 @@ impl LiteRtDecoder {
                 samples: Vec::new(),
                 sample_rate,
             });
+        }
+        if self.windows.iter().all(|w| w.frames < frames) {
+            if let Some(stateful) = &self.stateful {
+                return unsafe { stateful.decode(self, codes) };
+            }
         }
         let Some(w) = self.windows.iter().find(|w| w.frames >= frames) else {
             return Err(err(format!(
@@ -790,6 +819,9 @@ impl Drop for LiteRtDecoder {
         // SAFETY: each handle was made by this decoder and is released once, buffers before the compiled model,
         // the model and the environment, and the library last.
         unsafe {
+            if let Some(w) = &mut self.stateful {
+                w.release(a);
+            }
             for w in &self.windows {
                 if !w.input.is_null() {
                     (a.destroy_buffer)(w.input);
@@ -832,6 +864,12 @@ impl CodecDecoder for LiteRtDecoder {
         hold: usize,
         context: Context,
     ) -> Result<Box<dyn FrameDecoder + '_>, EngineError> {
+        if context == Context::Carried && self.stateful.is_some() {
+            let accel = self.accel;
+            return stateful::StatefulStream::new(self)
+                .map(|s| Box::new(s) as Box<dyn FrameDecoder>)
+                .map_err(|e| accel.reword(e));
+        }
         if context.carries_state() {
             return Err(self.accel.reword(err(
                 "the LiteRT decoder cannot stream with carried state; stream it with the prefix context",

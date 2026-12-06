@@ -862,6 +862,10 @@ struct Waiting {
     index: usize,
     draw: GeneratedDraw,
     acc: ChunkDraws,
+    // Early batch rows are emitted before batch generation's totals exist.
+    // Their decode and judge times are carried to the last row of that batch.
+    defer_timing: bool,
+    batch_last: bool,
 }
 
 /// One draw's decode as the worker hands it back: its codes, its samples and the decode's wall time.
@@ -911,6 +915,7 @@ fn settle<'o>(
     waiting: &mut std::collections::VecDeque<Waiting>,
     got: &mut Decoded,
     results: &std::sync::mpsc::Receiver<TaggedDecode>,
+    deferred: &mut StageTimings,
     block: bool,
     chunks: &[PlannedChunk],
     profile: &Profile,
@@ -930,7 +935,16 @@ fn settle<'o>(
             index,
             mut draw,
             mut acc,
+            defer_timing,
+            batch_last,
         } = waiting.pop_front().expect("the front was there");
+        if batch_last {
+            if let Some(t) = acc.timings.as_mut() {
+                t.decode_ns += deferred.decode_ns;
+                t.judge_ns += deferred.judge_ns;
+            }
+            *deferred = StageTimings::default();
+        }
         draw.generated.codes = codes;
         draw.decoded(elapsed, obs, &mut acc)?;
         let k = draw.draw;
@@ -944,7 +958,13 @@ fn settle<'o>(
             opts.redraw,
             obs,
         )? {
-            let kept = finish_chunk(acc, index, profile, opts, obs, false)?;
+            let mut kept = finish_chunk(acc, index, profile, opts, obs, false)?;
+            if defer_timing {
+                if let Some(t) = kept.timings.take() {
+                    deferred.decode_ns += t.decode_ns;
+                    deferred.judge_ns += t.judge_ns;
+                }
+            }
             keep(obs, index, kept)?;
         } else {
             return Ok(Settled::Redraw(index, k + 1, Box::new(acc)));
@@ -1018,6 +1038,7 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
         };
         let mut waiting: std::collections::VecDeque<Waiting> = std::collections::VecDeque::new();
         let mut got: Decoded = Decoded::new();
+        let mut deferred = StageTimings::default();
         // A chunk drawn alone: its first draw, or a redraw `k` with the draws recorded so far.
         let alone = |generator: &mut dyn ChunkGenerator,
                      i: usize,
@@ -1038,7 +1059,13 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
                 &mut acc,
             )?;
             send(&mut draw)?;
-            Ok(Waiting { index: i, draw, acc })
+            Ok(Waiting {
+                index: i,
+                draw,
+                acc,
+                defer_timing: false,
+                batch_last: false,
+            })
         };
         let first_draw = alone(&mut *generator, first, 0, ChunkDraws::new(opts), obs)?;
         waiting.push_back(first_draw);
@@ -1053,8 +1080,17 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
                     let w = alone(&mut *generator, next, 0, ChunkDraws::new(opts), obs)?;
                     waiting.push_back(w);
                 } else {
-                    // Each row goes to the decoder as soon as it stops, while the batch's longer rows are drawn.
+                    // The callback reports rows as they stop. Decode them immediately,
+                    // then enqueue contiguous finished rows in plan order between steps.
+                    // The last row stays until return so batch timing can be attributed
+                    // once even if every earlier row has already been delivered.
                     let mut sent_early = vec![false; take];
+                    let completed = std::cell::RefCell::new(
+                        (0..take)
+                            .map(|_| None)
+                            .collect::<Vec<Option<crate::engine::Generated>>>(),
+                    );
+                    let mut enqueued = 0usize;
                     let drawn = {
                         let mut on_row_end = |r: usize, generated: &Generated| {
                             if r < take
@@ -1062,6 +1098,9 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
                                 && jobs.send((((next + r) as u32, 0), generated.codes.clone())).is_ok()
                             {
                                 sent_early[r] = true;
+                                if r + 1 < take {
+                                    completed.borrow_mut()[r] = Some(generated.clone());
+                                }
                             }
                         };
                         let mut failed: Option<RenderError> = None;
@@ -1069,10 +1108,35 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
                             if failed.is_some() || stalled.is_some() {
                                 return;
                             }
+                            while enqueued + 1 < take {
+                                let Some(mut generated) = completed.borrow_mut()[enqueued].take() else {
+                                    break;
+                                };
+                                let index = next + enqueued;
+                                generated.codes = Codes {
+                                    codebooks: 0,
+                                    frames: Vec::new(),
+                                };
+                                waiting.push_back(Waiting {
+                                    index,
+                                    draw: GeneratedDraw {
+                                        chunk: index as u32,
+                                        draw: 0,
+                                        seed: seeds.seed(index, &chunks[index].text, draw_shift(opts)),
+                                        t0: None,
+                                        generated,
+                                    },
+                                    acc: ChunkDraws::new(opts),
+                                    defer_timing: true,
+                                    batch_last: false,
+                                });
+                                enqueued += 1;
+                            }
                             match settle(
                                 &mut waiting,
                                 &mut got,
                                 &results,
+                                &mut deferred,
                                 false,
                                 chunks,
                                 profile,
@@ -1104,7 +1168,28 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
                     if stop_on_abort && drawn.iter().any(|(d, _)| d.generated.stop == Stop::Abort) {
                         return Err(EngineError("aborted draw cannot provide complete stream evidence".into()).into());
                     }
-                    for (r, (mut draw, acc)) in drawn.into_iter().enumerate() {
+                    // The batch's generation and component totals are known only now.
+                    // Attribute them to its last row; earlier emitted rows defer their
+                    // decoder and judge totals until that row is kept.
+                    let mut batch_times = StageTimings::default();
+                    for (_, acc) in &drawn {
+                        if let Some(t) = acc.timings {
+                            batch_times.generate_ns += t.generate_ns;
+                            crate::components::ComponentTimings::accumulate(&mut batch_times.components, t.components);
+                        }
+                    }
+                    for (r, (mut draw, mut acc)) in drawn.into_iter().enumerate() {
+                        if r < enqueued {
+                            continue;
+                        }
+                        if let Some(t) = acc.timings.as_mut() {
+                            t.generate_ns = 0;
+                            t.components = None;
+                            if r + 1 == take {
+                                t.generate_ns = batch_times.generate_ns;
+                                t.components = batch_times.components;
+                            }
+                        }
                         if sent_early[r] {
                             draw.generated.codes = Codes {
                                 codebooks: 0,
@@ -1117,6 +1202,8 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
                             index: next + r,
                             draw,
                             acc,
+                            defer_timing: r + 1 < take,
+                            batch_last: r + 1 == take,
                         });
                     }
                     batches.push((next..next + take).collect());
@@ -1137,6 +1224,7 @@ fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), R
                 &mut waiting,
                 &mut got,
                 &results,
+                &mut deferred,
                 block,
                 chunks,
                 profile,

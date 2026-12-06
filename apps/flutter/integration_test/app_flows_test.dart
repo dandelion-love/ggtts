@@ -20,19 +20,18 @@ import 'package:ggtts_app/saved_reads.dart';
 // Texts come from the runner (FLOW_TEXTS: base64 of a JSON object, so newlines
 // and CJK survive every host's command line), which reads them from the
 // repository's public fixtures; this file holds no copy of them.
-final Map<String, Object?> _texts = const String.fromEnvironment(
-  'FLOW_TEXTS',
-).isEmpty
+final Map<String, Object?> _texts =
+    const String.fromEnvironment('FLOW_TEXTS').isEmpty
     ? const {}
     : (jsonDecode(
-            utf8.decode(base64.decode(const String.fromEnvironment('FLOW_TEXTS'))),
-          )
-          as Map)
-        .cast<String, Object?>();
+        utf8.decode(base64.decode(const String.fromEnvironment('FLOW_TEXTS'))),
+      ) as Map).cast<String, Object?>();
 String _text(String key) {
   final v = _texts[key];
   if (v is! String || v.isEmpty) {
-    throw StateError('FLOW_TEXTS has no $key: run through tool/device_flows.py');
+    throw StateError(
+      'FLOW_TEXTS has no $key: run through tool/device_flows.py',
+    );
   }
   return v;
 }
@@ -84,10 +83,11 @@ Future<void> writeRecord(FlowRecord record) async {
     final old = jsonDecode(await file.readAsString()) as Map<String, Object?>;
     if (old['run_id'] == runId) report = old;
   }
-  final flows = (report['flows'] as List)
-      .where((f) => (f as Map)['name'] != record.name)
-      .toList()
-    ..add(record.toJson());
+  final flows =
+      (report['flows'] as List)
+          .where((f) => (f as Map)['name'] != record.name)
+          .toList()
+        ..add(record.toJson());
   report['flows'] = flows;
   await file.writeAsString(
     const JsonEncoder.withIndent('  ').convert(report),
@@ -111,8 +111,7 @@ class Driver {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
-  Future<void> pump([int ms = 200]) =>
-      tester.pump(Duration(milliseconds: ms));
+  Future<void> pump([int ms = 200]) => tester.pump(Duration(milliseconds: ms));
 
   bool shown(Finder f) => f.evaluate().isNotEmpty;
 
@@ -186,11 +185,7 @@ class Driver {
 
   /// The model is ready, from the cache or the shared folder. Never downloads.
   Future<void> ready({Duration limit = const Duration(minutes: 3)}) async {
-    await waitAny(
-      [find.text('Speak')],
-      limit,
-      what: 'the prepared model',
-    );
+    await waitAny([find.text('Speak')], limit, what: 'the prepared model');
     await waitAny(
       [
         enabled('Speak'),
@@ -272,9 +267,8 @@ class Driver {
     await pump();
     final timing = text(find.byKey(const Key('read_timing')));
     final rtf = text(find.byKey(const Key('real_time_summary')));
-    final firstAudio = RegExp(
-      r'First audio handed to output after ([0-9.]+) s',
-    ).firstMatch(timing ?? '');
+    final firstAudio = RegExp(r'First audio handed to output after ([0-9.]+) s')
+        .firstMatch(timing ?? '');
     final read = <String, Object?>{
       'label': label,
       'characters': text(find.byKey(const Key('char_count'))),
@@ -310,7 +304,9 @@ class Driver {
   Future<void> discard() async {
     if (shown(enabled('Discard read'))) {
       await tap(enabled('Discard read'));
-      await waitAny([find.text('Read discarded.')], const Duration(seconds: 30));
+      await waitAny([
+        find.text('Read discarded.'),
+      ], const Duration(seconds: 30));
     }
   }
 
@@ -434,7 +430,9 @@ void main() {
         'The model is already installed: this is not a fresh install (run with --fresh)',
       );
     }
-    await d.tap(find.text(i == 0 ? 'Download model' : 'Download missing model files'));
+    await d.tap(
+      find.text(i == 0 ? 'Download model' : 'Download missing model files'),
+    );
     d.record.notes.add('download started');
     final clock = Stopwatch()..start();
     await d.ready(limit: const Duration(minutes: 40));
@@ -450,6 +448,61 @@ void main() {
     await d.enterText(shortText);
     d.mustComplete(await d.speak('short line'));
   });
+
+  // Exercises the user-facing benchmark, including the reader, audio output,
+  // incremental report and device metadata. It never enters the engine directly.
+  flow('ui-benchmark', (d) async {
+    try {
+      await d.ready();
+    } catch (error) {
+      if (d.shown(find.text('Technical details'))) {
+        await d.tap(find.text('Technical details'));
+        final details = find
+            .byType(SelectableText)
+            .evaluate()
+            .map((e) => (e.widget as SelectableText).data)
+            .whereType<String>()
+            .join('; ');
+        throw StateError('$error; details: $details');
+      }
+      rethrow;
+    }
+    final dir = Directory(
+      '${(await readAppSupportDirectory()).path}/benchmarks',
+    );
+    final before = await dir.exists()
+        ? dir.listSync().map((f) => f.path).toSet()
+        : <String>{};
+    await d.tap(find.byTooltip('Benchmark current model'));
+    await d.tap(find.text('3 runs'));
+    await d.waitAny(
+      [find.text('Benchmark report')],
+      const Duration(minutes: 20),
+      what: 'benchmark report',
+    );
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.json') && !before.contains(f.path))
+        .toList();
+    if (files.length != 1)
+      throw StateError(
+        'Expected one new benchmark report, got ${files.length}',
+      );
+    final report = jsonDecode(await files.single.readAsString()) as Map;
+    final runs = report['runs'] as List;
+    if (report['format'] != 'ggtts-app-benchmark/1' ||
+        runs.length != 4 ||
+        runs.any(
+          (run) =>
+              run['status'] != 'complete' || run['render_wall_rtf'] == null,
+        ) ||
+        report['device'] == null) {
+      throw StateError('Benchmark report is incomplete: ${jsonEncode(report)}');
+    }
+    d.record.notes.add('benchmark ${jsonEncode(report)}');
+    await d.tap(find.text('Close'));
+  }, timeout: const Duration(minutes: 25));
 
   // v1.0.0's stopped release: this passage gave a chunk past the default
   // LiteRT decoder's largest signature on a Galaxy Tab S9 and the read failed.
@@ -482,9 +535,8 @@ void main() {
         limit: const Duration(minutes: 15),
       );
       d.mustComplete(read);
-      final audio = RegExp(r'for ([0-9.]+) s of audio').firstMatch(
-        '${read['rtf_line']}',
-      );
+      final audio = RegExp(r'for ([0-9.]+) s of audio')
+          .firstMatch('${read['rtf_line']}');
       d.record.notes.add('audio ${audio?.group(1)} s');
     },
     timeout: const Duration(minutes: 25),
@@ -589,21 +641,25 @@ void main() {
     await d.tap(find.text(voice).last);
     await d.pump(500);
     String shown() => find
-        .descendant(of: find.byKey(const Key('voice')), matching: find.byType(Text))
+        .descendant(
+          of: find.byKey(const Key('voice')),
+          matching: find.byType(Text),
+        )
         .evaluate()
         .map((e) => (e.widget as Text).data)
         .whereType<String>()
         .join(' / ');
     if (!shown().contains(voice)) {
-      throw StateError('After choosing $voice the voice field shows "${shown()}"');
+      throw StateError(
+        'After choosing $voice the voice field shows "${shown()}"',
+      );
     }
     d.record.notes.add('voice $voice');
     await withSettings((s) => s, () async {
       await d.tap(find.byTooltip('Settings'));
-      await d.waitAny(
-        [find.byKey(const Key('codec_runtime'))],
-        const Duration(seconds: 30),
-      );
+      await d.waitAny([
+        find.byKey(const Key('codec_runtime')),
+      ], const Duration(seconds: 30));
       await d.tap(find.byKey(const Key('codec_runtime')));
       await d.pump(500);
       await d.tap(find.text('ggml').last);
@@ -631,7 +687,9 @@ void main() {
         'read options: speaker ${load['speaker']}, codec_runtime ${load['codec_runtime']}',
       );
       if (load['speaker'] != voice) {
-        throw StateError('The read used speaker ${load['speaker']}, not $voice');
+        throw StateError(
+          'The read used speaker ${load['speaker']}, not $voice',
+        );
       }
       if (load['codec_runtime'] != 'ggml') {
         throw StateError(

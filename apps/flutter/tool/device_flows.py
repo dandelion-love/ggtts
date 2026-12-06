@@ -52,6 +52,7 @@ LONG_CEILING = 120
 FLOWS = [
     "fresh-install",
     "short-line",
+    "ui-benchmark",
     "story-154",
     "story-46s",
     "long-chunks",

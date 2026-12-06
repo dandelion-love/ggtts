@@ -121,4 +121,90 @@ void main() {
       isEmpty,
     );
   });
+  test('a manual decoder override never authorizes retirement', () {
+    const path = '/proc/self/fd/42';
+    final paths = {'codec_litert': path};
+    final pins = {'codec_litert': replacement.sha256};
+    expect(
+      replacementDecoderIsEffective(
+        {
+          'load': {'codec_litert': path},
+        },
+        paths,
+        pins,
+        replacement.sha256,
+      ),
+      isTrue,
+    );
+    expect(
+      replacementDecoderIsEffective(
+        {
+          'load': {'codec_litert': '/data/user/0/manual.tflite'},
+        },
+        paths,
+        pins,
+        replacement.sha256,
+      ),
+      isFalse,
+    );
+    expect(
+      replacementDecoderIsEffective(
+        {
+          'load': {'codec_litert': path},
+        },
+        paths,
+        pins,
+        'other',
+      ),
+      isFalse,
+    );
+    expect(
+      replacementDecoderIsEffective(
+        {'load': {}},
+        paths,
+        pins,
+        replacement.sha256,
+      ),
+      isFalse,
+    );
+  });
+  test(
+    'interruption at installation or binding restores the previous record',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('retired-cancel-');
+      addTearDown(() => dir.delete(recursive: true));
+      final store = SharedModelInventoryStore(
+        File('${dir.path}/inventory.json'),
+      );
+      for (final boundary in ['after install', 'after binding']) {
+        final staged = SharedModelInventory.empty()
+            .record(tree, model('m', old), old, oldUri)
+            .record(tree, model('m', replacement), replacement, newUri);
+        await store.save(staged);
+        var recovered = 0;
+        final interrupted = await recoverInterruptedDecoder(true, () async {
+          recovered++;
+          await restoreRetiredDecoder(store, tree, 'm', replacement);
+        });
+        expect(interrupted, isTrue, reason: boundary);
+        expect(recovered, 1, reason: boundary);
+        final files =
+            (((await store.load()).toJson()['installs'] as List).single
+                    as Map)['files']
+                as List;
+        expect(
+          (files.single as Map)['uri'],
+          oldUri.toString(),
+          reason: boundary,
+        );
+      }
+      expect(
+        await recoverInterruptedDecoder(
+          false,
+          () async => fail('unexpected restore'),
+        ),
+        isFalse,
+      );
+    },
+  );
 }

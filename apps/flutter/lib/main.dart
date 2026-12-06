@@ -1343,7 +1343,9 @@ class _ReadPageState extends State<ReadPage> {
   /// The SHA-256 of each shared model file the prepared load reads through a
   /// descriptor, by load role: the replay key names files by these.
   Map<String, String>? _sharedModelPins, _boundSharedPins;
-  (Uri, PublishedModel, PublishedModelFile)? _cleanupDecoder;
+  (SharedModelInventoryStore, Uri, PublishedModel, PublishedModelFile)?
+  _cleanupDecoder;
+  bool _replacementDecoderEffective = false;
 
   /// Playing a finished read's saved audio instead of rendering it (#862).
   AudioPlayer? _replayPlayer;
@@ -1956,6 +1958,13 @@ class _ReadPageState extends State<ReadPage> {
     }
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final installTree = tree;
+    // Capture the recovery target before install can record a replacement.
+    final decoderFiles = model.files!.where(
+      (file) => file.role == 'codec_litert',
+    );
+    _cleanupDecoder = decoderFiles.length == 1
+        ? (store, tree, model, decoderFiles.single)
+        : null;
     final done = await installForProfile(
       inventory: inventory,
       tree: tree,
@@ -2004,7 +2013,12 @@ class _ReadPageState extends State<ReadPage> {
     );
     if (done.needsDownload) throw const _SharedModelMissing(hasFolder: true);
     inventory = done.inventory;
-    if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
+    if (await recoverInterruptedDecoder(
+      _prepareStopped || !mounted,
+      _restorePreviousDecoder,
+    )) {
+      throw const ModelTransferCancelled();
+    }
     final files = inventory.documentsFor(tree, model, load: load);
     if (files == null) throw const _SharedModelMissing(hasFolder: true);
     if (mounted) {
@@ -2034,35 +2048,36 @@ class _ReadPageState extends State<ReadPage> {
     }
     if (_prepareStopped || !mounted) {
       await lease.release();
+      await recoverInterruptedDecoder(true, _restorePreviousDecoder);
       throw const ModelTransferCancelled();
-    }
-    _cleanupDecoder = null;
-    final replacement = model.files!.where(
-      (file) => file.role == 'codec_litert',
-    );
-    if (replacement.length == 1) {
-      _cleanupDecoder = (tree, model, replacement.single);
     }
     _boundSharedPins = {
       for (final pin in lease.pins.entries) pin.key: pin.value.sha256,
     };
-    return bindSharedModelLease(
+    final bound = await bindSharedModelLease(
       model: model,
       lease: lease,
       document: document,
       adopt: adopt,
     );
+    _replacementDecoderEffective = replacementDecoderIsEffective(
+      bound,
+      lease.paths,
+      _boundSharedPins!,
+      _cleanupDecoder?.$4.sha256,
+    );
+    return bound;
   }
 
   Future<void> _restorePreviousDecoder() async {
     final target = _cleanupDecoder;
-    if (target == null || _boundSharedPins?['codec_litert'] != target.$3.sha256)
-      return;
+    if (target == null) return;
     try {
-      final store = await _sharedInventoryStore();
-      final inventory = await store.load();
-      await store.save(
-        inventory.restoreRetired(target.$1, target.$2.id, target.$3),
+      await restoreRetiredDecoder(
+        target.$1,
+        target.$2,
+        target.$3.id,
+        target.$4,
       );
     } catch (error) {
       debugPrint('ggtts: decoder recovery deferred: $error');
@@ -2073,7 +2088,8 @@ class _ReadPageState extends State<ReadPage> {
   Future<void> _cleanRetiredDecoder(Map settings) async {
     final target = _cleanupDecoder;
     if (target == null ||
-        _boundSharedPins?['codec_litert'] != target.$3.sha256 ||
+        _boundSharedPins?['codec_litert'] != target.$4.sha256 ||
+        !_replacementDecoderEffective ||
         !(_activeCodecRuntime?.startsWith('litert-gpu') ?? false))
       return;
     final protected = <Uri>{};
@@ -2095,10 +2111,10 @@ class _ReadPageState extends State<ReadPage> {
     collect(settings);
     try {
       await cleanupRetiredDecoder(
-        store: await _sharedInventoryStore(),
-        tree: target.$1,
-        model: target.$2.id,
-        replacement: target.$3,
+        store: target.$1,
+        tree: target.$2,
+        model: target.$3.id,
+        replacement: target.$4,
         protected: protected,
         remove: (candidate) async =>
             await const MethodChannel('ggtts/shared_model_storage')
@@ -2271,6 +2287,7 @@ class _ReadPageState extends State<ReadPage> {
           : 'Preparing model. Download may take several minutes...';
     });
     _cleanupDecoder = null;
+    _replacementDecoderEffective = false;
     var sharedAdopted = false;
     var sharedReady = false;
     try {
@@ -2359,7 +2376,12 @@ class _ReadPageState extends State<ReadPage> {
         if (sharedAdopted && mounted) {
           setState(() => _modelLocation = 'Selected model files');
         }
-        if (_prepareStopped || !mounted) return;
+        if (await recoverInterruptedDecoder(
+          _prepareStopped || !mounted,
+          _restorePreviousDecoder,
+        )) {
+          return;
+        }
       }
       late final Map<String, Object?> result;
       if (widget.prepare != null) {
@@ -2379,7 +2401,10 @@ class _ReadPageState extends State<ReadPage> {
           _prepareCancellation!.token,
         );
       }
-      if (!mounted) return;
+      if (!mounted) {
+        await _restorePreviousDecoder();
+        return;
+      }
       if (_prepareStopped) {
         await _restorePreviousDecoder();
         setState(() => _status = 'Model preparation stopped.');
@@ -2427,6 +2452,7 @@ class _ReadPageState extends State<ReadPage> {
         final backend = caps['backend'];
         if (backend is String &&
             backend.contains('+litert-gpu') &&
+            _replacementDecoderEffective &&
             (_activeCodecRuntime?.startsWith('litert-gpu') ?? false)) {
           await _cleanRetiredDecoder(settings);
         } else {

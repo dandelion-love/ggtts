@@ -2,6 +2,7 @@
 // for memory while nothing is being read.
 package ggtts.demo
 
+import ggtts.system.*
 import ggtts.Ggtts
 import ggtts.Pcm
 import org.junit.Assert.assertEquals

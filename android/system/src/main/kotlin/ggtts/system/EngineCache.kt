@@ -2,7 +2,7 @@
 // a model is resident once, not once per user. One caller reads with it at a time. While one does, another caller's
 // acquire is refused (EngineInUse) instead of loading a second model beside it, evicting it mid-read, or rendering on
 // the same handle at once; and memory trims and close leave it alone.
-package ggtts.demo
+package ggtts.system
 
 /** [EngineCache.acquire] was refused: another caller (the screen or the system engine) is reading with the engine. */
 class EngineInUse(engine: String) :

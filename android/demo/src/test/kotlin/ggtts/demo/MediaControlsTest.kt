@@ -2,6 +2,7 @@
 // that Pause, Play and Stop reach the read. Each test names the planted fault it catches.
 package ggtts.demo
 
+import ggtts.system.*
 import ggtts.Pcm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

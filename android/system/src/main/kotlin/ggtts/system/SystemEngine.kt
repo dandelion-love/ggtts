@@ -1,7 +1,7 @@
 // ggtts as Android's system TTS engine, apart from Android: which engine speaks which language, which model files
 // each uses (the ones its last successful Speak in the demo used), and one synthesis streamed to the platform's
 // callback chunk by chunk. GgttsTtsService adapts this to TextToSpeechService; the tests drive it directly.
-package ggtts.demo
+package ggtts.system
 
 import ggtts.Ggtts
 import ggtts.GgttsException

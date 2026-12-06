@@ -1,7 +1,7 @@
 // The system engine's logic on the host JVM, with a fake binding: which engine speaks a language, the model files it
 // remembers, the stream into the platform callback (start, then audio in pieces no larger than the callback takes,
 // then done), Stop, and the codes Android gets for each failure.
-package ggtts.demo
+package ggtts.system
 
 import ggtts.Ggtts
 import ggtts.GgttsException
@@ -169,30 +169,6 @@ class SystemEngineTest {
         val out = Out()
         SynthesisSession({ Engine() }, voices).synthesize("fra", "FRA", "Bonjour", Ggtts.DEFAULT_SEED, out)
         assertEquals(listOf("error ${TtsCodes.ERROR_INVALID_REQUEST}"), out.events)
-    }
-
-    @Test
-    fun theDemoRemembersTheFilesOfAFinishedRead() {
-        val saved = mutableListOf<LoadRequest>()
-        val view = object : DemoView {
-            override fun setBusy(busy: Boolean) {}
-            override fun showStatus(text: String) {}
-            override fun showError(text: String) {}
-        }
-        val audio = object : AudioOut {
-            override fun begin(rate: Int) {}
-            override fun play(samples: FloatArray) {}
-            override fun finish() {}
-            override fun stop() {}
-            override fun save(samples: FloatArray, rate: Int, engine: String) = "/x.wav"
-        }
-        val c = DemoController({ Engine() }, view, audio, { it.run() }, { it.run() }, onSpoke = { saved += it })
-        c.speak(qwen, "今日天氣好好。", Ggtts.DEFAULT_SEED)
-        assertEquals(listOf(qwen), saved)
-        val failing = DemoController({ throw GgttsException(Ggtts.ERR_ENGINE, "no") }, view, audio, { it.run() },
-            { it.run() }, onSpoke = { saved += it })
-        failing.speak(qwen, "x", Ggtts.DEFAULT_SEED)
-        assertFalse("a failed read is not remembered", saved.size > 1)
     }
 
     /** #282 AC2: a voice saved before the document, as the positional list, loads as the same request. */

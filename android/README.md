@@ -282,6 +282,11 @@ the app's own name. It is slow: its voices declare very high latency, and the fi
 that speaks through Android's `TextToSpeech` API can use it, either by naming the engine (`ggtts.demo`) or after the
 user picks it in the phone's text-to-speech settings. The app does not change that setting itself.
 
+The engine's logic lives in the library `android/system` (`ggtts.system`): which engine speaks which language, the saved
+voice, synthesis into the platform callback, and the settings sample sentence with its `SampleTextActivity`, which the
+library's manifest merges into the app. The demo's `GgttsTtsService` adapts it to Android and resolves model files the
+demo's way. Another app hosts the same engine by depending on the library and adding its own service.
+
 - **Voices:** Cantonese (Hong Kong), `yue-HK`, from Qwen3-TTS, and English (US) from Kitten-TTS 2. Each voice uses
   the model files of that engine's last finished Speak in the demo. Until there has been one, the engine reports the
   language as missing data, and a request gets `ERROR_NOT_INSTALLED_YET`. A voice is saved as its whole options

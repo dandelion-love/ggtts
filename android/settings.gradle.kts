@@ -17,7 +17,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ggtts-android"
-include(":ggtts", ":demo")
+include(":ggtts", ":system", ":demo")
 // A LiteRT benchmark app for measuring the codec decoder on a phone (#584): built only when asked for with
 // -Pggtts.litertBench=true, so the release build and CI never fetch LiteRT.
 if (providers.gradleProperty("ggtts.litertBench").orNull == "true") {

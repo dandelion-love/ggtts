@@ -1,7 +1,7 @@
 // Answers Settings' "Listen to an example" (android.speech.tts.engine.GET_SAMPLE_TEXT) with the sentence SampleText
 // picks for the requested language. Settings reads the result code as a TextToSpeech language code: LANG_AVAILABLE
 // with the sentence, anything else means "no sample", so RESULT_OK (-1) would not do.
-package ggtts.demo
+package ggtts.system
 
 import android.app.Activity
 import android.content.Intent

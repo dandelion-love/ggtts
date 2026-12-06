@@ -29,8 +29,8 @@ java -Dggtts.lib="$lib" -cp "$out/classes:$stdlib" ggtts.BindingTestKt
 
 # The demo app's binding seam (its request as an options document, android/demo/src/hostTest), compiled against the
 # same binding and run on the fake engine: the app's documents meet the library here, not only a fake binding.
-kotlinc -cp "$out/classes" android/demo/src/main/kotlin/ggtts/demo/Options.kt \
-    android/demo/src/main/kotlin/ggtts/demo/TtsBinding.kt android/demo/src/hostTest/kotlin/ggtts/demo/AppBindingTest.kt \
+kotlinc -cp "$out/classes" android/system/src/main/kotlin/ggtts/system/Options.kt \
+    android/system/src/main/kotlin/ggtts/system/TtsBinding.kt android/demo/src/hostTest/kotlin/ggtts/demo/AppBindingTest.kt \
     -d "$out/app" 2>&1 | grep -v "^warning: unable to find kotlin-stdlib" || true
 [ -f "$out/app/ggtts/demo/AppBindingTestKt.class" ] || { echo "kotlin_binding_test: the app test did not compile" >&2; exit 1; }
 java -Dggtts.lib="$lib" -cp "$out/app:$out/classes:$stdlib" ggtts.demo.AppBindingTestKt

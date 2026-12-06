@@ -2903,6 +2903,7 @@ class _ReadPageState extends State<ReadPage> {
       await _speakTurn(
         observeEvidence: observeEvidence,
         renderAgain: renderAgain,
+        benchmarkText: benchmarkText,
       );
     } finally {
       await _systemEngine.readEnded();
@@ -2912,6 +2913,7 @@ class _ReadPageState extends State<ReadPage> {
   Future<void> _speakTurn({
     bool observeEvidence = false,
     bool renderAgain = false,
+    String? benchmarkText,
   }) async {
     _epubGeneration++;
     if (_steeringPreset != null && !_presetsAvailable) {

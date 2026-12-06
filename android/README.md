@@ -288,6 +288,11 @@ user picks it in the phone's text-to-speech settings. The app does not change th
   document (the files, the speaker, the threads, and any other option the request carries). A saved voice the
   binding refuses (a key it does not take, say) is reported unusable with the binding's message. It is not listed,
   and a request gets `ERROR_INVALID_REQUEST` until the next finished Speak saves the voice again.
+- **Chinese with no region** (`zho`, as a reading app asks for a Chinese book) is read with the Cantonese voice, so
+  the app does not fall back to another engine. Chinese for a named region other than Hong Kong (`zho-CN`, `zho-TW`)
+  asks for Mandarin and is refused.
+- **"Listen to an example"** in the phone's text-to-speech settings plays a sample sentence the engine supplies
+  (`android.speech.tts.engine.GET_SAMPLE_TEXT`): one in Cantonese, one in English.
 - **Speech rate and pitch** are not available: ggtts has no option for either. A request at a rate or pitch other than
   normal is spoken at normal, and the app logs one line naming what it ignored.
 - **Latency:** every voice is declared `LATENCY_VERY_HIGH`, so a client that reads voice latency can see it before

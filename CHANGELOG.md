@@ -15,6 +15,11 @@ that a merge places under a released heading is caught.
 
 - **Batched reads deliver finished rows while the batch keeps generating** ([#918](https://github.com/dandelion-love/ggtts/issues/918)). With row refill, a finished row was decoded early but held until every row finished. It is now queued for the sink in plan order as soon as it is decoded. Ordering, redraw, refusal and the batch timing report are unchanged. On one Galaxy Z Fold5 story (single runs): first audio 3.0 s, full RTF 0.56, the second piece's callback gap 23.3 s instead of 39.7 s, one underrun. The remaining pause is still large, and the callback wait is not a direct measure of audible silence.
 
+### Fixed
+
+- **Reading apps reach ggtts for a Chinese book** ([#932](https://github.com/dandelion-love/ggtts/issues/932)). The Android system engine now reads Chinese asked with no region (`zho`, as a reading app asks for a Chinese book) with the Cantonese voice. Before, it answered "not supported", and the app fell back to another installed engine, which read the text in Mandarin even with ggtts as the default engine. Chinese for a named region other than Hong Kong (`zho-CN`, `zho-TW`) asks for Mandarin and is still refused.
+- **"Listen to an example" plays with ggtts selected** ([#933](https://github.com/dandelion-love/ggtts/issues/933)). The phone's text-to-speech settings ask the engine for a sample sentence, and the platform has no Cantonese one of its own, so Play made no sound. The demo now answers that request with a sentence in Cantonese or English.
+
 ## v1.0.6 (2026-12-06)
 
 **On Android the default decoder now carries context between GPU blocks: on a Galaxy Z Fold5 a 76 s story rendered in 51 s instead of 70 s.** All four runs generated identical codec codes.

@@ -57,6 +57,9 @@ class SystemEngineTest {
         assertEquals("qwen3-tts", Languages.engineFor("yue", ""))
         assertEquals("qwen3-tts", Languages.engineFor("zho", "HKG"))
         assertNull("Mandarin is not offered", Languages.engineFor("zho", "CHN"))
+        assertNull("Taiwan Mandarin is not offered", Languages.engineFor("zho", "TWN"))
+        assertEquals("Chinese with no region is the Cantonese voice", "qwen3-tts", Languages.engineFor("zho", ""))
+        assertEquals("qwen3-tts", Languages.engineFor("chi", ""))
         assertEquals("kitten-tts-2", Languages.engineFor("eng", "USA"))
         assertNull(Languages.engineFor("fra", "FRA"))
     }
@@ -88,6 +91,23 @@ class SystemEngineTest {
         assertEquals(TtsCodes.LANG_COUNTRY_AVAILABLE, s.availability("eng", "USA"))
         assertEquals("British English is English, not the US voice", TtsCodes.LANG_AVAILABLE, s.availability("eng", "GBR"))
         assertEquals(TtsCodes.LANG_NOT_SUPPORTED, s.availability("zho", "CHN"))
+        assertEquals(TtsCodes.LANG_NOT_SUPPORTED, s.availability("zho", "TWN"))
+        assertEquals("a reading app's Chinese book, no region", TtsCodes.LANG_AVAILABLE, s.availability("zho", ""))
+        assertEquals(TtsCodes.LANG_COUNTRY_AVAILABLE, s.availability("zho", "HKG"))
+    }
+
+    @Test
+    fun settingsGetsASampleSentenceForEachSpokenLanguage() {
+        assertEquals(SampleText.CANTONESE, SampleText.forRequest("yue", "HK"))
+        assertEquals(SampleText.CANTONESE, SampleText.forRequest("zh", "HK"))
+        assertEquals("Chinese with no region", SampleText.CANTONESE, SampleText.forRequest("zh", ""))
+        assertEquals(SampleText.CANTONESE, SampleText.forRequest("zho", null))
+        assertEquals(SampleText.ENGLISH, SampleText.forRequest("en", "US"))
+        assertEquals(SampleText.ENGLISH, SampleText.forRequest("eng", "GBR"))
+        assertNull("Mandarin is not offered", SampleText.forRequest("zh", "CN"))
+        assertNull("Mandarin is not offered", SampleText.forRequest("zh", "TW"))
+        assertNull(SampleText.forRequest("fr", "FR"))
+        assertNull(SampleText.forRequest(null, null))
     }
 
     @Test

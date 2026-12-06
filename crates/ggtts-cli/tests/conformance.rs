@@ -4040,6 +4040,7 @@ fn out_of_scope(path: &str) -> bool {
             .iter()
             .any(|p| ["examples", "tests", "target", "spike"].contains(p))
         || path == "crates/ggtts-core/src/pipeline.rs"
+        || path.starts_with("crates/ggtts-core/src/pipeline/")
         || [
             "crates/ggtts-qwen3-tts/src/",
             "crates/ggtts-kitten/src/",
@@ -4149,6 +4150,9 @@ fn only_the_listed_files_call_an_engine_directly() {
 /// AC6: a direct engine call in a new front-end file fails; the delegating and out-of-scope shapes do not count.
 #[test]
 fn a_planted_engine_call_fails_the_render_path() {
+    // The pipeline namespace is trusted; a similarly named sibling is not.
+    assert!(out_of_scope("crates/ggtts-core/src/pipeline/scheduling/batch.rs"));
+    assert!(!out_of_scope("crates/ggtts-core/src/pipeline_other.rs"));
     let planted =
         "fn speak(engine: &mut dyn Engine, req: &ChunkRequest) {\n    let g = engine.generate(&req).unwrap();\n    \
                    let pcm = engine\n        .decode(&g.codes)\n        .unwrap();\n}\n";

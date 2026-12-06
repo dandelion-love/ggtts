@@ -567,6 +567,19 @@ fn planted_ceiling_44_turns_red() {
     }
 }
 
+/// A no-op must read as no change: the same numbers under another name pass every case.
+#[test]
+fn a_renamed_profile_passes_every_case() {
+    let renamed = Profile {
+        name: "story-v1/renamed",
+        ..declared()
+    };
+    let r = run_all(&renamed);
+    let names: Vec<&str> = r.failed.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(names.is_empty(), "a renamed profile failed: {names:?}");
+    assert_eq!(r.passed.len(), run_all(&declared()).passed.len());
+}
+
 /// A second architecture's numbers, for tests only: the same protocol rules at a story ceiling of 20.
 const SHORT_CEILING: Profile = Profile {
     name: "story-v1/test-ceiling-20",

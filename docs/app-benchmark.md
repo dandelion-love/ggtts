@@ -28,7 +28,9 @@ Record the library hashes separately for reproducible research. Shared-folder
 installs report their inventory pins. A manually selected local LiteRT decoder
 is hashed separately when readable; a manual model or content URI may lack
 hashes, which must be recorded separately. Inventory pins do not prove which
-decoder a manual override selected. A missing field is not proof of a default.
+decoder a manual override selected. A missing field is not proof of a default. Reports allowlist typed rendering
+controls and omit free-text instructions, paths and detailed errors;
+`other_options_omitted` signals that the exported settings are incomplete.
 
 Each run includes model readiness, first software output after starting the
 read, stream render wall time, delivered audio duration, read-through-drain

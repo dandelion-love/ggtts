@@ -38,7 +38,7 @@ void main() {
         error: 'stopped',
       );
       expect(run['render_wall_rtf'], isNull);
-      expect(run['error'], 'stopped');
+      expect(run['error'], 'Read did not complete; see the app error.');
       expect(run['warmup'], isTrue);
     }
   });
@@ -58,6 +58,39 @@ void main() {
     ];
     expect(benchmarkMedian(runs, 'render_wall_rtf'), closeTo(0.7, 0.00001));
     expect(benchmarkMedian(runs, 'missing'), isNull);
+  });
+  test('shareable controls and errors exclude arbitrary user content', () {
+    const secret = '/private/person/story?token=secret';
+    final safe = benchmarkSafeDocument({
+      'render': {
+        'seed': 42,
+        'scheduler': 'batched',
+        'split_at_sentence_end': true,
+        'instruct': secret,
+        'seed_salt': secret,
+        'steer': secret,
+        'stream_unit': secret,
+      },
+      'output': {'stream': 'raw', 'path': secret},
+    });
+    expect(safe.toString(), isNot(contains(secret)));
+    expect((safe['render'] as Map)['seed'], 42);
+    expect((safe['render'] as Map)['scheduler'], 'batched');
+    expect(safe['other_options_omitted'], true);
+    final failed = benchmarkRun(
+      index: 0,
+      warmup: true,
+      completed: false,
+      readyMs: null,
+      firstOutputMs: null,
+      renderWallUs: null,
+      audioMs: null,
+      readWallMs: null,
+      modelReused: null,
+      truncated: false,
+      error: secret,
+    );
+    expect(failed.toString(), isNot(contains(secret)));
   });
   testWidgets('benchmark is launched from the normal reader UI', (
     tester,

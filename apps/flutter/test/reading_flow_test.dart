@@ -18,13 +18,18 @@ Widget _page({
   void Function(SendPort)? control,
   void Function(Map<String, Object?>)? render,
   Future<Directory> Function()? reads,
+  Map<String, Object?>? settings,
+  Future<void> Function()? benchmarkSetup,
+  Future<void> Function(int)? benchmarkBeforeRun,
 }) => MaterialApp(
   home: ReadPage(
     prepare: _ready,
-    loadSettings: () async => {},
+    loadSettings: () async => settings ?? {},
     controlEntry: control,
     renderEntry: render ?? (_) {},
     readDirectory: reads,
+    benchmarkSetupForTesting: benchmarkSetup,
+    benchmarkBeforeRunForTesting: benchmarkBeforeRun,
   ),
 );
 
@@ -95,6 +100,11 @@ void Function(Map<String, Object?>) _fakeRender(SendPort events) =>
             });
           case 'generationEnded':
             parent.send({'generationEnded': true, 'benchmarkEndUs': 6000000});
+          case 'failPrivate':
+            parent.send({
+              'error': 'fixture failure /private/person/story?token=secret',
+            });
+            commands.close();
           case 'fail':
             parent.send({'error': 'fixture failure'});
             commands.close();
@@ -556,4 +566,184 @@ void main() {
       }
     },
   );
+  for (final stopAt in [0, 1]) {
+    testWidgets(
+      'Stop during ${stopAt == 0 ? 'setup' : 'between runs'} starts no further read',
+      (tester) async {
+        final root = Directory.systemTemp.createTempSync(
+          'ggtts-benchmark-stop-',
+        );
+        final inbox = ReceivePort();
+        final workers = <Map>[];
+        inbox.listen((dynamic event) {
+          if (event is Map && event['kind'] == 'worker') workers.add(event);
+        });
+        final reached = Completer<void>();
+        final resume = Completer<void>();
+        Future<void> gate() async {
+          if (!reached.isCompleted) reached.complete();
+          await resume.future;
+        }
+
+        Future<void> tick() async {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump();
+        }
+
+        try {
+          await tester.pumpWidget(
+            _page(
+              control: _fakeControl(),
+              render: _fakeRender(inbox.sendPort),
+              reads: () async => root,
+              benchmarkSetup: stopAt == 0 ? gate : null,
+              benchmarkBeforeRun: stopAt == 1
+                  ? (i) async {
+                      if (i == 1) await gate();
+                    }
+                  : null,
+            ),
+          );
+          await _prepare(tester);
+          await tester.tap(find.byTooltip('Benchmark current model'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('3 runs'));
+          await tester.pump();
+          if (stopAt == 1) {
+            for (var i = 0; i < 250 && workers.isEmpty; i++) {
+              await tick();
+            }
+            expect(workers, hasLength(1));
+            final worker = workers.first['port'] as SendPort;
+            worker.send('loaded');
+            worker.send('handoff');
+            worker.send('piece');
+            worker.send('generationEnded');
+            worker.send('done');
+          }
+          for (var i = 0; i < 250 && !reached.isCompleted; i++) {
+            await tick();
+          }
+          expect(reached.isCompleted, isTrue);
+          await tester.tap(find.text('Stop benchmark'));
+          await tester.pump();
+          resume.complete();
+          for (
+            var i = 0;
+            i < 250 && find.text('Benchmark report').evaluate().isEmpty;
+            i++
+          ) {
+            await tick();
+          }
+          expect(find.text('Benchmark report'), findsOneWidget);
+          expect(workers, hasLength(stopAt));
+        } finally {
+          if (!resume.isCompleted) resume.complete();
+          await tester.pumpWidget(const SizedBox());
+          inbox.close();
+          await tester.runAsync(() async {
+            for (var i = 0; i < 30; i++) {
+              try {
+                root.deleteSync(recursive: true);
+                break;
+              } on FileSystemException {
+                await Future<void>.delayed(const Duration(milliseconds: 50));
+              }
+            }
+          });
+        }
+      },
+    );
+  }
+  testWidgets('Copy report excludes private render text and error paths', (
+    tester,
+  ) async {
+    const secret = '/private/person/story?token=secret';
+    final root = Directory.systemTemp.createTempSync(
+      'ggtts-benchmark-private-',
+    );
+    final inbox = ReceivePort();
+    SendPort? worker;
+    inbox.listen((dynamic event) {
+      if (event is Map && event['kind'] == 'worker')
+        worker = event['port'] as SendPort;
+    });
+    Future<void> tick() async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+
+    try {
+      await tester.pumpWidget(
+        _page(
+          control: _fakeControl(),
+          render: _fakeRender(inbox.sendPort),
+          reads: () async => root,
+          settings: {
+            'render': {
+              'instruct': secret,
+              'seed_salt': secret,
+              'chunk_ceiling': 45,
+            },
+          },
+        ),
+      );
+      await _prepare(tester);
+      await tester.tap(find.byTooltip('Benchmark current model'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('3 runs'));
+      await tester.pump();
+      for (var i = 0; i < 250 && worker == null; i++) {
+        await tick();
+      }
+      expect(worker, isNotNull);
+      worker!.send('loaded');
+      worker!.send('failPrivate');
+      for (
+        var i = 0;
+        i < 250 && find.text('Benchmark report').evaluate().isEmpty;
+        i++
+      ) {
+        await tick();
+      }
+      expect(find.text('Benchmark report'), findsOneWidget);
+      String? copied;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData')
+              copied = (call.arguments as Map)['text'] as String?;
+            return null;
+          });
+      await tester.tap(find.text('Copy report'));
+      await tester.pumpAndSettle();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+      expect(copied, isNotNull);
+      expect(copied, isNot(contains(secret)));
+      final report = jsonDecode(copied!) as Map;
+      expect((report['runs'] as List).single['status'], 'incomplete');
+      expect(
+        ((report['options'] as Map)['render_document']
+            as Map)['other_options_omitted'],
+        true,
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      inbox.close();
+      await tester.runAsync(() async {
+        for (var i = 0; i < 30; i++) {
+          try {
+            root.deleteSync(recursive: true);
+            break;
+          } on FileSystemException {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+        }
+      });
+    }
+  });
 }

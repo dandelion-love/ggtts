@@ -48,7 +48,7 @@ Map<String, Object?> benchmarkRun({
       ? renderWallUs / (audioMs * 1000)
       : null,
   'audio_duration_truncated': truncated,
-  if (error != null) 'error': error,
+  if (error != null) 'error': 'Read did not complete; see the app error.',
 };
 
 /// Median over measured, complete runs with the named numeric value.
@@ -78,4 +78,49 @@ Future<String?> benchmarkLocalFileSha256(Object? value) async {
   } catch (_) {
     return null;
   }
+}
+
+/// Export only known typed controls; arbitrary strings can contain user text,
+/// local paths or tokens. Omitted settings mean the report is not a complete
+/// reconstruction of a custom configuration.
+Map<String, Object?> benchmarkSafeDocument(Map<String, Object?> document) {
+  const numeric = {
+    'seed',
+    'chunk_ceiling',
+    'first_chunk_ceiling',
+    'top_k',
+    'top_p',
+    'temperature',
+    'repetition_penalty',
+    'max_new_tokens',
+  };
+  const flags = {'split_at_sentence_end'};
+  const choices = {
+    'scheduler': {'auto', 'sequential', 'overlapped', 'batched'},
+    'stream_unit': {'chunk', 'frame', 'frame_all'},
+  };
+  final raw = document['render'];
+  final controls = <String, Object?>{};
+  var omitted = false;
+  if (raw is Map) {
+    for (final entry in raw.entries) {
+      final key = entry.key, value = entry.value;
+      if (key is String &&
+          ((numeric.contains(key) && value is num) ||
+              (flags.contains(key) && value is bool) ||
+              (choices[key]?.contains(value) ?? false))) {
+        controls[key] = value;
+      } else {
+        omitted = true;
+      }
+    }
+  }
+  final output = document['output'];
+  final stream = output is Map ? output['stream'] : null;
+  return {
+    'render': controls,
+    'output': {if (stream == 'raw' || stream == 'levelled') 'stream': stream},
+    'other_options_omitted':
+        omitted || (output is Map && output.keys.any((k) => k != 'stream')),
+  };
 }

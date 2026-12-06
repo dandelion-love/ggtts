@@ -1162,6 +1162,8 @@ class ReadPage extends StatefulWidget {
     this.queueMonitorEntry = queueMonitorWorker,
     this.readDirectory,
     this.pendingScan,
+    this.benchmarkSetupForTesting,
+    this.benchmarkBeforeRunForTesting,
     this.sharedTextInbox,
     this.androidEpubImport,
     this.followPlaybackOverride,
@@ -1195,6 +1197,10 @@ class ReadPage extends StatefulWidget {
   final Future<Directory> Function()? readDirectory;
   @visibleForTesting
   final Future<List<PendingReadInfo>> Function(SavedReads)? pendingScan;
+  @visibleForTesting
+  final Future<void> Function()? benchmarkSetupForTesting;
+  @visibleForTesting
+  final Future<void> Function(int)? benchmarkBeforeRunForTesting;
   final SharedTextInbox? sharedTextInbox;
   @visibleForTesting
   final AndroidEpubImport Function()? androidEpubImport;
@@ -3042,35 +3048,53 @@ class _ReadPageState extends State<ReadPage> {
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
       };
       if (benchmarkText != null) {
-        final loadFields = Map<String, Object?>.from((load['load'] as Map));
-        // Keep only non-file load controls. Paths, URLs and other private
-        // configuration must not enter a shareable benchmark report.
-        const recordedLoadKeys = {
-          'engine',
-          'device',
-          'threads',
-          'codec_runtime',
-          'offline',
-          'speaker',
+        final rawLoad = load['load'] as Map;
+        final loadFields = <String, Object?>{
+          if (rawLoad['threads'] is int) 'threads': rawLoad['threads'],
+          if (rawLoad['offline'] is bool) 'offline': rawLoad['offline'],
+          if (rawLoad['engine'] == 'qwen3-tts' ||
+              rawLoad['engine'] == 'kitten-tts-2' ||
+              rawLoad['engine'] == 'auto')
+            'engine': rawLoad['engine'],
+          if (rawLoad['device'] == 'cpu' || rawLoad['device'] == 'auto')
+            'device': rawLoad['device'],
+          if (const {
+            'ggml',
+            'litert-cpu',
+            'litert-gpu',
+            'litert-gpu-fp16',
+          }.contains(rawLoad['codec_runtime']))
+            'codec_runtime': rawLoad['codec_runtime'],
+          'speaker_configured': rawLoad['speaker'] != null,
+          if (const {
+            'hk_voice_343',
+            'hk_voice_777',
+          }.contains(rawLoad['speaker']))
+            'speaker': rawLoad['speaker'],
         };
-        loadFields.removeWhere((key, _) => !recordedLoadKeys.contains(key));
-        final renderFields = Map<String, Object?>.from(render);
-        final controls = Map<String, Object?>.from(
-          (renderFields['render'] as Map?) ?? {},
-        );
-        final hasSteering = controls.remove('steer') != null;
-        renderFields['render'] = controls;
         _benchmarkOptions = {
           'load_non_file_settings': loadFields,
-          'render_document': renderFields,
-          'steering_configured': hasSteering,
+          'render_document': benchmarkSafeDocument(render),
           'playback_prebuffer_ms': prebufferMs,
           'shared_install_pins': _sharedModelPins,
           'selected_model': _selectedPublishedModel?.id,
-          'speaker': speaker,
-          'device_profile': _deviceProfile?.summary,
-          'codec_runtime_observed': _activeCodecRuntime,
-          'backend_capabilities': _caps,
+          'device_profile':
+              const {
+                'android-gpu',
+                'android-cpu',
+                'cpu',
+              }.contains(_deviceProfile?.name)
+              ? _deviceProfile?.name
+              : null,
+          'codec_runtime_observed':
+              const {
+                'ggml',
+                'litert-cpu',
+                'litert-gpu',
+                'litert-gpu-fp16',
+              }.contains(_activeCodecRuntime)
+              ? _activeCodecRuntime
+              : null,
         };
       }
       // A finished read with the same text, model files, voice and render
@@ -4025,7 +4049,10 @@ class _ReadPageState extends State<ReadPage> {
         reportFile = null;
         saveError = 'Could not save report: $error';
       }
-      for (var i = 0; i <= repetitions && mounted; i++) {
+      await widget.benchmarkSetupForTesting?.call();
+      for (var i = 0; i <= repetitions && mounted && !_benchmarkCancel; i++) {
+        await widget.benchmarkBeforeRunForTesting?.call(i);
+        if (!mounted || _benchmarkCancel) break;
         _benchmarkStartUs = null;
         _benchmarkEndUs = null;
         _benchmarkOptions = null;
@@ -4040,7 +4067,15 @@ class _ReadPageState extends State<ReadPage> {
         await _speak(benchmarkText: benchmarkPassage, renderAgain: true);
         options ??= _benchmarkOptions;
         if (options != null)
-          options['codec_runtime_observed'] = _activeCodecRuntime;
+          options['codec_runtime_observed'] =
+              const {
+                'ggml',
+                'litert-cpu',
+                'litert-gpu',
+                'litert-gpu-fp16',
+              }.contains(_activeCodecRuntime)
+              ? _activeCodecRuntime
+              : null;
         report['options'] = options;
         final start = _benchmarkStartUs, end = _benchmarkEndUs;
         final audio = _deliveryTimings.fold<int>(
@@ -4075,7 +4110,9 @@ class _ReadPageState extends State<ReadPage> {
           }
         }
         _pendingToken = previousPending;
-        if (saveError != null) report['cleanup_error'] = saveError;
+        if (saveError != null)
+          report['cleanup_error'] =
+              'Benchmark report or temporary-read cleanup failed.';
         try {
           await persist();
         } catch (error) {

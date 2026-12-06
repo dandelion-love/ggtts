@@ -301,7 +301,7 @@ pub trait ChunkGenerator {
     ///
     /// `on_row_end(i, generated)` is called once per request, as soon as its chunk stops, with what the call will
     /// return for it, so a caller can decode it while the batch's longer chunks are still drawn; `on_frame` is not
-    /// called for that request after it. A cancelled batch is discarded whole, the chunks it ended included.
+    /// called for that request after it. A cancelled batch returns no final results. Row-end callbacks have already happened and callers may have delivered completed rows before cancellation; callbacks cannot be retracted.
     fn generate_batch(
         &mut self,
         reqs: &[ChunkRequest<'_>],

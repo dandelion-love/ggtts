@@ -1,0 +1,15 @@
+# Stateful LiteRT CPU identity checks, 2026-12-05
+
+Engine: PR #917 after the stateful test and test-only reset plant. CPU LiteRT 2.4.1, XNNPACK, 4 threads. Golden fixture codes: the eight checked-in fixtures under crates/ggtts-qwen3-tts/fixtures/cpu. Compare each model's carried stream to its own whole-window decode, 16-bit max absolute difference, limit 1,024 LSB from #597. The test asserts the loaded signature's actual block size; feed settings alone are not treated as a block-size measurement.
+
+Source codec: Qwen/Qwen3-TTS-12Hz-0.6B-Base speech_tokenizer/model.safetensors SHA-256 836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258. Export: scripts/litert/codec_stateful_export.py, Google's recipe pin 18bd7743e24e7c72ba89f7f4c39e5fd3b3b3400a, litert-torch 0.9.1, torch 2.12.1+cpu, transformers 5.12.1. For b1 and b4, export with --block-frames N --frames 64 96 128 160 192 --expected-codec-sha256 <source digest above>. FP16 weights, CPU compute. b16 combined model was made with the same source, windows and exporter before this replay.
+
+b1+t64..t192 SHA-256 9ef075fa3b37b4d0251fe277cf5e9b4c5b7433da7185bad28cb6bbab48d79bb4: all 8 fixtures passed, max 2 LSB; the planted carried-state reset at every block differed by at least 20,410 LSB.
+b4+t64..t192 SHA-256 030a9d2eb6d1f4284e47bcc77ccc3f2a89ab22d495df4f8b3126b6111eaaf972: all 8 fixtures passed, max 1 LSB; reset at least 14,093 LSB.
+b16+t64..t192 SHA-256 ef4ae0ea803d1196baaee6e88f5d452a684ee513d1d92bac2bb5e61c83d06a92: all 8 fixtures passed, max 1 LSB; reset at least 5,318 LSB.
+
+Command for each model: set GGTTS_STATEFUL_WINDOWS to the exported file, GGTTS_STATEFUL_BLOCK to 1, 4 or 16, LD_LIBRARY_PATH to the CPU LiteRT 2.4.1 library, then run cargo test -p ggtts-qwen3-tts --features litert,plant --test litert_carried -- --ignored --nocapture --test-threads=1. Both the identity/reset test and the invalid-frame recovery test passed for each model. The state reset is a test-only Context::CarriedReset; it resets the state inputs before every block after the first and must fail the 1,024-LSB identity threshold. The instrumentation would therefore detect this particular fault, not every possible fault.
+
+The unit test oversized_block_is_refused_without_changing_state was also run against the b16 combined model: the error names load.codec_runtime and a following valid block matches a no-error control bit-for-bit. Synthetic signature tests reject wrong or missing state shapes and names. The earlier Fold5 test additionally rejected a planted overflowing signature and then decoded a valid control.
+
+Identity class: numerically close within the measured bound on these CPU fixtures and exports, not bit-identical. This does not establish perceptual equivalence for FP16 GPU decoding.

@@ -1258,3 +1258,106 @@ fn auto_names_the_scheduler_it_runs_before_the_run() {
     let r = run_untraced(&mut batching(4), six, &opts_for("sequential", 0));
     assert_eq!(r.started, Some("sequential"));
 }
+
+/// #918: a completed first batch row must reach the ordered output before a
+/// later row completes. This goes red if row results wait for batch return.
+#[test]
+fn a_finished_batch_row_is_delivered_before_the_batch_ends() {
+    let paragraphs = &stories()[2];
+    let mut engine = batching(4);
+    engine.gen.refills = true;
+    engine.gen.delay = Duration::from_millis(80);
+    engine.dec.delay = Duration::from_millis(1);
+    let log = engine.gen.log.clone();
+    let mut on_piece = move |i: usize| {
+        log.lock().unwrap().lines.push(format!("piece {i}"));
+        Ok(())
+    };
+    let signal = CancelSignal::new();
+    let result = run(
+        &mut engine,
+        paragraphs,
+        &opts_for("batched", 0),
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut on_piece),
+    );
+    result.read.unwrap();
+    let lines = engine.lines();
+    let delivered = lines
+        .iter()
+        .position(|l| l == "piece 1")
+        .expect("chunk 1 was never delivered");
+    let finished = lines.iter().position(|l| l == "end of batch").expect("no batch ran");
+    assert!(
+        delivered < finished,
+        "chunk 1 arrived only after the batch ended: {lines:?}"
+    );
+}
+
+/// Early decoding may finish out of order, but the sink is still ordered and
+/// all component totals must cover both the alone draw and the batch.
+#[test]
+fn early_batch_delivery_stays_ordered_and_keeps_timing_totals() {
+    let paragraphs = &stories()[2];
+    let mut engine = batching(4);
+    engine.gen.refills = true;
+    engine.gen.components = true;
+    engine.gen.delay = Duration::from_millis(60);
+    engine.dec.delay = Duration::from_millis(2);
+    let mut options = opts_for("batched", 0);
+    options.measure_timings = true;
+    let mut received = Vec::new();
+    let mut sink = |i| {
+        received.push(i);
+        Ok(())
+    };
+    let signal = CancelSignal::new();
+    let read = run(
+        &mut engine,
+        paragraphs,
+        &options,
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut sink),
+    )
+    .read
+    .unwrap();
+    assert_eq!(received, vec![0, 1, 2, 3, 4, 5]);
+    let t = read.timings.expect("timings");
+    assert!(t.generate_ns >= 180_000_000, "batch generation time was lost");
+    let c = t.components.expect("components");
+    assert_eq!(c.talker_steps, Some(2), "one alone draw and one batch");
+    assert_eq!(c.code_predictor_calls, Some(2));
+}
+
+/// Once a sink refuses an early row, no subsequent chunk may be handed out,
+/// even if more rows had already finished.
+#[test]
+fn an_early_batch_sink_refusal_never_emits_later_rows() {
+    let paragraphs = &stories()[2];
+    let mut engine = batching(4);
+    engine.gen.refills = true;
+    engine.gen.delay = Duration::from_millis(60);
+    engine.dec.delay = Duration::from_millis(1);
+    let mut received = Vec::new();
+    let mut sink = |i| {
+        received.push(i);
+        if i == 1 {
+            Err("stop".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    let signal = CancelSignal::new();
+    let result = run(
+        &mut engine,
+        paragraphs,
+        &opts_for("batched", 0),
+        &mut DurationJudge,
+        Some(&signal),
+        Some(&mut sink),
+    );
+    assert!(matches!(result.read, Err(RenderError::Sink(_))));
+    assert_eq!(received, vec![0, 1]);
+}

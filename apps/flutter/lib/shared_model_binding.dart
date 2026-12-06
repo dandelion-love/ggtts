@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'android_shared_model_storage.dart';
 import 'model_catalog.dart';
+import 'shared_model_legacy.dart';
 
 /// Transfers ownership of a verified lease to the resident worker and returns
 /// an in-memory load document. The returned descriptor paths must never be
@@ -14,8 +15,9 @@ Future<Map<String, Object?>> bindSharedModelLease({
 }) async {
   try {
     final files = model.files;
-    if (files == null || files.isEmpty)
+    if (files == null || files.isEmpty) {
       throw StateError('Model file pins are unavailable.');
+    }
     final expected = <String, PublishedModelFile>{};
     for (final file in files) {
       final role = switch (file.role) {
@@ -30,12 +32,14 @@ Future<Map<String, Object?>> bindSharedModelLease({
       // An optional file the install lacks is not bound: the codec then
       // decodes on ggml.
       if (file.optional && !lease.paths.containsKey(role)) continue;
-      if (expected.containsKey(role))
+      if (expected.containsKey(role)) {
         throw StateError('Ambiguous published model files.');
+      }
       expected[role] = file;
     }
-    if (!expected.containsKey('model'))
+    if (!expected.containsKey('model')) {
       throw StateError('Published model has no model file.');
+    }
     final allowed = {...expected.keys, if (model.requiresVoice) 'voice'};
     if (!lease.paths.keys.toSet().containsAll(expected.keys) ||
         lease.paths.keys.any((role) => !allowed.contains(role))) {
@@ -48,8 +52,10 @@ Future<Map<String, Object?>> bindSharedModelLease({
     for (final entry in expected.entries) {
       final pin = lease.pins[entry.key];
       if (pin == null ||
-          pin.sizeBytes != entry.value.sizeBytes ||
-          pin.sha256 != entry.value.sha256) {
+          ((pin.sizeBytes != entry.value.sizeBytes ||
+                  pin.sha256 != entry.value.sha256) &&
+              legacyDecoderFile(entry.value, pin.sizeBytes, pin.sha256) ==
+                  null)) {
         throw StateError('The shared model files do not match this release.');
       }
     }

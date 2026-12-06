@@ -1,7 +1,7 @@
-//! A chunk longer than a fixed-size decoder holds decodes on ggml instead of failing the read.
+//! Without a carried-state signature, a chunk longer than a fixed-size decoder holds decodes on ggml.
 //!
-//! A LiteRT decoder file holds decode sizes up to its largest signature (192 frames, about 16 s, in the default
-//! export), and LiteRT cannot run a longer one. A story chunk can be longer: a 154-character line on a Galaxy Tab S9
+//! A regular LiteRT decoder file holds decode sizes up to its largest signature (192 frames, about 16 s, in the default
+//! export), and that file cannot run a longer one. A file with a carried-state signature can decode longer chunks. A story chunk can be longer: a 154-character line on a Galaxy Tab S9
 //! made a chunk of 241 frames, and the whole read failed. Decoding it in 192-frame windows would not give the same
 //! samples: the codec's attention and causal convs reach back about 45 s ([`crate::stream`]), so a window that drops
 //! the earlier frames changes every sample after its seam. So a chunk that does not fit decodes on ggml's decoder,

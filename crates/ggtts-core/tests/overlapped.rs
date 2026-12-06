@@ -52,6 +52,9 @@ struct Gen {
     components: bool,
     /// What [`ChunkGenerator::auto_batches`] answers: the device profile asking `auto` to batch (#885).
     auto_batches: bool,
+    /// Whether [`ChunkGenerator::generate_batch`] reports each row's end as it stops; `false` is an engine that
+    /// returns every row only with the batch (#818).
+    row_ends: bool,
     /// What [`ChunkGenerator::batch_refills`] answers: a batch takes every chunk left (#811).
     refills: bool,
 }
@@ -102,6 +105,7 @@ impl SplitFake {
                 rows: 1,
                 components: false,
                 auto_batches: false,
+                row_ends: true,
                 refills: false,
             },
             dec: Dec {
@@ -193,11 +197,12 @@ impl ChunkGenerator for Gen {
                     continue;
                 }
                 on_frame(i, &g.codes.frames[step..step + 1]);
-                if i % 3 == step {
+                if i % 3 == step && self.row_ends {
                     on_row_end(i, g);
                 }
             }
         }
+        self.log.lock().unwrap().lines.push("end of batch".into());
         Ok(CancelOutcome::Completed(out))
     }
 }
@@ -894,6 +899,91 @@ fn batched_keeps_what_sequential_keeps_on_an_exact_batch() {
         }
     }
     assert!(redraws_seen > 0, "no story redrew, so the redraw path went unchecked");
+}
+
+/// Decodes started before the first batch returned, and decodes in all: the first chunk is drawn alone and decoded
+/// during the batch, so any further start before `end of batch` is a batch row decoded while longer rows were drawn.
+fn decodes_before_batch_end(lines: &[String]) -> (usize, usize) {
+    let end = lines
+        .iter()
+        .position(|l| l == "end of batch")
+        .expect("no batch was drawn");
+    let starts = |ls: &[String]| ls.iter().filter(|l| l.starts_with("decode start")).count();
+    (starts(&lines[..end]), starts(lines))
+}
+
+/// #818 AC1: under `batched`, a row that stops early reaches the decoder while the batch's longer rows are still
+/// drawn. Steps of 40 ms against a 1 ms decode: rows 0 and 3 stop at the first of three steps, so their decodes
+/// start before the batch ends. The kept output is still `sequential`'s.
+#[test]
+fn a_batch_row_decodes_before_the_batch_ends() {
+    let paragraphs = &stories()[2];
+    let mut e = batching(4);
+    e.gen.delay = Duration::from_millis(40);
+    e.dec.delay = Duration::from_millis(1);
+    let bat = run_untraced(&mut e, paragraphs, &opts_for("batched", 0));
+    let (early, all) = decodes_before_batch_end(&e.lines());
+    assert!(
+        early >= 3,
+        "chunk 0 and two early rows should decode before the batch ends: {:?}",
+        e.lines()
+    );
+    assert_eq!(all, paragraphs.len(), "{:?}", e.lines());
+    let seq = run_untraced(&mut batching(4), paragraphs, &opts_for("sequential", 0));
+    assert_eq!(bits(&seq.read.unwrap().samples), bits(&bat.read.unwrap().samples));
+    assert_eq!(seq.codes, bat.codes);
+}
+
+/// #818 AC3: a batch row decoded early and then rejected by the judge has that decode discarded, and its redraw
+/// decoded alone; what is kept is `sequential`'s. Every draw is decoded exactly once.
+#[test]
+fn a_rejected_batch_row_drops_its_early_decode_and_keeps_the_redraw() {
+    let mut rows_redrawn = 0;
+    for paragraphs in stories() {
+        let mut e = batching(4);
+        let bat = run_untraced(&mut e, &paragraphs, &opts_for("batched", 2));
+        let seq = run_untraced(&mut batching(4), &paragraphs, &opts_for("sequential", 2));
+        let (s, b) = (seq.read.unwrap(), bat.read.unwrap());
+        assert_eq!(bits(&s.samples), bits(&b.samples), "{paragraphs:?}");
+        assert_eq!(s.chunks, b.chunks, "{paragraphs:?}");
+        assert_eq!(seq.codes, bat.codes, "{paragraphs:?}");
+        let draws: u32 = b.chunks.iter().map(|c| 1 + c.redraws).sum();
+        let decodes = e.lines().iter().filter(|l| l.starts_with("decode start")).count();
+        assert_eq!(decodes, draws as usize, "{paragraphs:?}: {:?}", e.lines());
+        if b.batches.iter().flatten().any(|&i| b.chunks[i].redraws > 0) {
+            rows_redrawn += 1;
+        }
+    }
+    assert!(
+        rows_redrawn > 0,
+        "no batch row was redrawn, so the early-decode discard went unchecked"
+    );
+}
+
+/// #818 AC5: an engine that hands back its rows only with the whole batch (it never reports a row's end) renders
+/// as before: no row decodes before its batch returns, and what is kept is `sequential`'s, redraws included.
+#[test]
+fn an_engine_without_row_ends_decodes_each_row_after_its_batch() {
+    let paragraphs = &stories()[2];
+    for redraw in [0, 2] {
+        let mut e = batching(4);
+        e.gen.row_ends = false;
+        e.gen.delay = Duration::from_millis(40);
+        e.dec.delay = Duration::from_millis(1);
+        let bat = run_untraced(&mut e, paragraphs, &opts_for("batched", redraw));
+        let (early, _) = decodes_before_batch_end(&e.lines());
+        assert_eq!(
+            early,
+            1,
+            "only chunk 0, drawn alone, decodes before the batch returns: {:?}",
+            e.lines()
+        );
+        let seq = run_untraced(&mut batching(4), paragraphs, &opts_for("sequential", redraw));
+        let (s, b) = (seq.read.unwrap(), bat.read.unwrap());
+        assert_eq!(bits(&s.samples), bits(&b.samples), "redraw {redraw}");
+        assert_eq!(s.chunks, b.chunks, "redraw {redraw}");
+        assert_eq!(seq.codes, bat.codes, "redraw {redraw}");
+    }
 }
 
 /// #811: an engine that refills a stopped chunk's row gets every chunk after the first in one call, so a story of

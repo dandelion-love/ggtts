@@ -504,15 +504,15 @@ pub const TABLE: &[Descriptor] = &[
                The CPU runs only the ops the GPU delegate cannot (the codebook lookup and weight dequantize). \
                litert-gpu-fp16 is the same GPU decode at fp16 precision (#759), the first an unset runtime tries: about \
                2.2x faster than fp32 with about half the GPU memory, measurably different from fp32 on the spectrum, \
-               and heard as no different in a blind A/B listen (6 of 6 pairs; one voice, one phone GPU).",
+               and heard as no different for the earlier whole-window decoder in a blind A/B listen (6 of 6 pairs; one voice, one phone GPU). The stateful decoder has an informal one-clip listen only.",
         ..row("codec_runtime", SL, L, Kind::Choice(CODEC_RUNTIMES), "null")
     },
     Descriptor {
         flags: &["--codec-litert"],
-        help: "Qwen3-TTS only: the codec decoder exported to LiteRT (scripts/litert/codec_export_shared.py), one \
-               .tflite file with a signature t<N> per decode size of N frames; each chunk is right-padded to the \
-               smallest size that holds it (the decoder is causal, so the padding never reaches the kept samples) and \
-               a longer chunk is refused. Unset, Android builds with LiteRT take the default model's export when \
+        help: "Qwen3-TTS only: a LiteRT codec decoder file. Whole-window signatures t<N> decode up to N frames; \
+               an optional stateful signature b<N> carries context between blocks, including for longer chunks. \
+               Without a stateful signature, a chunk too long for the file falls back to the ggml codec. \
+               Unset, Android builds with LiteRT take the default model's export when \
                the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, \
                or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec \
                GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under \

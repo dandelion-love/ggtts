@@ -396,8 +396,8 @@ fn litert_decoder(
         .ok_or_else(|| EngineError(format!("load.codec_runtime {runtime}: not a LiteRT runtime")))?;
     let config = crate::codec::Config::of_file(codec)?;
     let litert = crate::litert::LiteRtDecoder::load(tflite, config, accel, threads, cache)?;
-    // A chunk longer than the file's largest decode size decodes whole on ggml rather than failing the read.
-    let max_frames = litert.windows().last().copied().unwrap_or(0);
+    // Without a stateful signature, chunks beyond the largest window fall back to ggml.
+    let max_frames = litert.max_frames();
     let codec = codec.to_path_buf();
     Ok(Box::new(crate::long_chunks::LongChunks::new(
         Box::new(litert),

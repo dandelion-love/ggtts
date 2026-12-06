@@ -622,8 +622,8 @@ impl LiteRtDecoder {
             })();
             (a.destroy_options)(options);
             self.compiled = compiled?;
-            self.windows = self.find_windows()?;
             self.stateful = stateful::StatefulWindow::find(self)?;
+            self.windows = self.find_windows()?;
         }
         Ok(())
     }
@@ -668,7 +668,7 @@ impl LiteRtDecoder {
     }
 
     /// Every signature `t<N>` with codes `[1, 16, N]` int32 in and samples `[1, 1, N * k]` float32 out, with its
-    /// buffers; refuses a file with none.
+    /// buffers; refuses a file with neither whole-window nor stateful signatures.
     unsafe fn find_windows(&self) -> Result<Vec<Window>, EngineError> {
         let a = &self.api;
         let mut n = 0usize;
@@ -736,8 +736,8 @@ impl LiteRtDecoder {
                 )?;
                 out.push(w);
             }
-            if out.is_empty() {
-                return Err(err("the decoder file has no t<frames> signature"));
+            if out.is_empty() && self.stateful.is_none() {
+                return Err(err("the decoder file has no t<frames> or b<frames> signature"));
             }
             out.sort_by_key(|w| w.frames);
             Ok(out)

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/benchmark.dart';
 
 Future<Map<String, Object?>> _ready(Map<String, Object?> _) async => {
   'schema': <String, Object?>{},
@@ -63,11 +65,20 @@ void Function(Map<String, Object?>) _fakeRender(SendPort events) =>
     (Map<String, Object?> request) {
       final commands = ReceivePort();
       final parent = request['port'] as SendPort;
-      events.send({'kind': 'worker', 'port': commands.sendPort});
+      events.send({
+        'kind': 'worker',
+        'port': commands.sendPort,
+        'text': request['text'],
+        'benchmark': request['benchmark'],
+      });
       commands.listen((dynamic command) {
         switch (command) {
           case 'loaded':
-            parent.send({'loaded': true, 'reused': true});
+            parent.send({
+              'loaded': true,
+              'reused': true,
+              if (request['benchmark'] == true) 'benchmarkStartUs': 1000000,
+            });
           case 'loadedNative':
             parent.send({
               'loaded': true,
@@ -82,6 +93,8 @@ void Function(Map<String, Object?>) _fakeRender(SendPort events) =>
             parent.send({
               'pieceMetrics': [3000, 6000],
             });
+          case 'generationEnded':
+            parent.send({'generationEnded': true, 'benchmarkEndUs': 6000000});
           case 'fail':
             parent.send({'error': 'fixture failure'});
             commands.close();
@@ -402,4 +415,145 @@ void main() {
       }
     });
   }
+  testWidgets(
+    'benchmark runs the fixed text through the reader and saves per-run timings',
+    (tester) async {
+      final root = Directory.systemTemp.createTempSync('ggtts-benchmark-');
+      // More than the ordinary replay retention limit: a benchmark must not
+      // prune a person's earlier pending reads while producing its own clips.
+      for (var i = 1; i <= 21; i++) {
+        final id = i.toRadixString(16).padLeft(32, '0');
+        final stage = Directory('${root.path}/.$id.tmp')..createSync();
+        File('${stage.path}/pending.json').writeAsStringSync(
+          jsonEncode({
+            'version': 1,
+            'id': id,
+            'text': 'Earlier read',
+            'options': {},
+          }),
+        );
+        File('${stage.path}/audio.flac').writeAsBytesSync([0]);
+        File('${stage.path}/ready').writeAsStringSync('ready');
+      }
+      final inbox = ReceivePort();
+      final workers = <Map>[];
+      inbox.listen((dynamic event) {
+        if (event is Map && event['kind'] == 'worker') workers.add(event);
+      });
+      Future<void> tick() async {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+
+      try {
+        await tester.pumpWidget(
+          _page(
+            control: _fakeControl(),
+            render: _fakeRender(inbox.sendPort),
+            reads: () async => root,
+          ),
+        );
+        await _prepare(tester);
+        await tester.enterText(
+          find.byKey(const Key('text')),
+          'Keep this draft',
+        );
+        await tester.tap(find.byTooltip('Benchmark current model'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('3 runs'));
+        await tester.pump();
+        for (var run = 0; run < 4; run++) {
+          for (var i = 0; i < 1000 && workers.length <= run; i++) {
+            await tick();
+          }
+          expect(workers.length, greaterThan(run));
+          expect(workers[run]['benchmark'], true);
+          expect(workers[run]['text'], benchmarkPassage);
+          final worker = workers[run]['port'] as SendPort;
+          worker.send('loaded');
+          worker.send('handoff');
+          worker.send('piece');
+          worker.send('generationEnded');
+          worker.send('done');
+        }
+        for (
+          var i = 0;
+          i < 1000 && find.text('Benchmark report').evaluate().isEmpty;
+          i++
+        ) {
+          await tick();
+        }
+        expect(find.text('Benchmark report'), findsOneWidget);
+        final files = Directory('${root.path}/benchmarks')
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.json'))
+            .toList();
+        expect(files, hasLength(1));
+        final report = jsonDecode(files.single.readAsStringSync()) as Map;
+        expect(report['passage_sha256'], benchmarkPassageSha256);
+        expect(report['runs'], hasLength(4));
+        final runs = report['runs'] as List;
+        expect(runs.first['warmup'], true);
+        expect(runs.last['render_wall_rtf'], closeTo(5 / 6, 0.0001));
+        expect(
+          root.listSync().whereType<Directory>().where(
+            (d) => d.path.endsWith('.tmp'),
+          ),
+          hasLength(21),
+        );
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        for (
+          var i = 0;
+          i < 200 &&
+              tester
+                      .widget<IconButton>(
+                        find.widgetWithIcon(IconButton, Icons.speed),
+                      )
+                      .onPressed ==
+                  null;
+          i++
+        ) {
+          await tick();
+        }
+        await tester.tap(find.byTooltip('Benchmark current model'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Previous reports'));
+        for (
+          var i = 0;
+          i < 200 && find.text('Previous benchmark reports').evaluate().isEmpty;
+          i++
+        ) {
+          await tick();
+        }
+        expect(find.text('Previous benchmark reports'), findsOneWidget);
+        expect(find.byIcon(Icons.copy), findsOneWidget);
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<TextField>(find.byKey(const Key('text')))
+              .controller!
+              .text,
+          'Keep this draft',
+        );
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        inbox.close();
+        await tester.runAsync(() async {
+          for (var i = 0; i < 30; i++) {
+            try {
+              root.deleteSync(recursive: true);
+              break;
+            } on FileSystemException {
+              await Future<void>.delayed(const Duration(milliseconds: 50));
+            }
+          }
+        });
+      }
+    },
+  );
 }

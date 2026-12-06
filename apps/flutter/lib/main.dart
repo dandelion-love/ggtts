@@ -58,6 +58,7 @@ import 'read_control_gate.dart';
 import 'read_worker_outcome.dart';
 import 'read_cleanup.dart';
 import 'read_timings.dart';
+import 'benchmark.dart';
 import 'pcm_queue.dart';
 import 'settings_page.dart';
 import 'shared_text.dart';
@@ -630,6 +631,8 @@ Future<void> renderWithSession(
             port.send({
               'loaded': true,
               'reused': !nativeLoadAttempted,
+              if (request['benchmark'] == true)
+                'benchmarkStartUs': Timeline.now,
               if (nativeLoadUs != null) 'nativeLoadUs': nativeLoadUs,
             });
             timings.beginStream();
@@ -688,7 +691,10 @@ Future<void> renderWithSession(
           throw StateError('Could not finish buffered audio input.');
         }
       }
-      port.send({'generationEnded': true});
+      port.send({
+        'generationEnded': true,
+        if (request['benchmark'] == true) 'benchmarkEndUs': Timeline.now,
+      });
       if (adaptiveOutput != null) await adaptiveOutput!.finish();
       if (audioReady) {
         timings.drain(() {
@@ -1414,6 +1420,10 @@ class _ReadPageState extends State<ReadPage> {
   /// marked completed, cleared when a read starts. Anything else (running,
   /// stopped, failed) makes the timing panel's RTF line partial.
   bool _readCompleted = false;
+  bool _benchmarking = false;
+  bool _benchmarkCancel = false;
+  int? _benchmarkStartUs, _benchmarkEndUs;
+  Map<String, Object?>? _benchmarkOptions;
   bool _showEngineDetails = false;
   ImportedBook? _importedBook;
   int _chapter = 0;
@@ -2860,6 +2870,7 @@ class _ReadPageState extends State<ReadPage> {
   Future<void> _speak({
     bool observeEvidence = false,
     bool renderAgain = false,
+    String? benchmarkText,
   }) async {
     _epubGeneration++;
     if (_steeringPreset != null && !_presetsAvailable) {
@@ -2923,11 +2934,12 @@ class _ReadPageState extends State<ReadPage> {
       _status = 'Preparing read…';
       _startReadClock();
     });
-    final book = _importedBook;
+    final book = benchmarkText == null ? _importedBook : null;
     final text =
-        book != null && book.chapterOffsets.length == book.chapterTitles.length
-        ? book.fromChapter(_chapter)
-        : _text.text;
+        benchmarkText ??
+        (book != null && book.chapterOffsets.length == book.chapterTitles.length
+            ? book.fromChapter(_chapter)
+            : _text.text);
     _activeStartChapter = book == null ? null : _chapter;
     final followAudio =
         book != null &&
@@ -3029,6 +3041,38 @@ class _ReadPageState extends State<ReadPage> {
         if (adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
       };
+      if (benchmarkText != null) {
+        final loadFields = Map<String, Object?>.from((load['load'] as Map));
+        // Keep only non-file load controls. Paths, URLs and other private
+        // configuration must not enter a shareable benchmark report.
+        const recordedLoadKeys = {
+          'engine',
+          'device',
+          'threads',
+          'codec_runtime',
+          'offline',
+          'speaker',
+        };
+        loadFields.removeWhere((key, _) => !recordedLoadKeys.contains(key));
+        final renderFields = Map<String, Object?>.from(render);
+        final controls = Map<String, Object?>.from(
+          (renderFields['render'] as Map?) ?? {},
+        );
+        final hasSteering = controls.remove('steer') != null;
+        renderFields['render'] = controls;
+        _benchmarkOptions = {
+          'load_non_file_settings': loadFields,
+          'render_document': renderFields,
+          'steering_configured': hasSteering,
+          'playback_prebuffer_ms': prebufferMs,
+          'shared_install_pins': _sharedModelPins,
+          'selected_model': _selectedPublishedModel?.id,
+          'speaker': speaker,
+          'device_profile': _deviceProfile?.summary,
+          'codec_runtime_observed': _activeCodecRuntime,
+          'backend_capabilities': _caps,
+        };
+      }
       // A finished read with the same text, model files, voice and render
       // settings plays from its saved audio: no load, no render (#862).
       String? key;
@@ -3042,10 +3086,7 @@ class _ReadPageState extends State<ReadPage> {
         key = null;
       }
       if (key != null) options[replayKeyOption] = key;
-      if (key != null &&
-          !renderAgain &&
-          !observeEvidence &&
-          !_adaptiveTrial) {
+      if (key != null && !renderAgain && !observeEvidence && !_adaptiveTrial) {
         final saved = await findReplay(library, key);
         if (!mounted) return;
         if (saved != null) {
@@ -3152,6 +3193,7 @@ class _ReadPageState extends State<ReadPage> {
         }
         final request = <String, Object?>{
           'port': port.sendPort,
+          if (benchmarkText != null) 'benchmark': true,
           'load': load,
           'render': render,
           'options': options,
@@ -3532,6 +3574,9 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['generationEnded'] == true) {
+            if (message['benchmarkEndUs'] is int) {
+              _benchmarkEndUs = message['benchmarkEndUs'] as int;
+            }
             if (!_gate.stopRequested) _queue.draining();
             continue;
           }
@@ -3573,6 +3618,9 @@ class _ReadPageState extends State<ReadPage> {
             if (mounted) {
               setState(() {
                 _loadedAfter ??= _readClock?.elapsed;
+                if (message['benchmarkStartUs'] is int) {
+                  _benchmarkStartUs = message['benchmarkStartUs'] as int;
+                }
                 _modelReused = message['reused'] as bool?;
                 final loadUs = message['nativeLoadUs'];
                 _nativeLoadDuration = loadUs is int
@@ -3704,7 +3752,7 @@ class _ReadPageState extends State<ReadPage> {
           _queue.completed();
           _readCompleted = true;
           final kept = _pendingToken;
-          if (kept != null) {
+          if (kept != null && benchmarkText == null) {
             try {
               await pruneCompleted(library, protect: kept);
             } catch (_) {
@@ -3740,7 +3788,7 @@ class _ReadPageState extends State<ReadPage> {
         _diagnosticEvidence = null;
       }
       _stopReadTicker();
-      await _refreshPending();
+      if (benchmarkText == null) await _refreshPending();
       final restartBook = _restartBook;
       final restartChapter = _restartChapter;
       _restartBook = null;
@@ -3772,6 +3820,311 @@ class _ReadPageState extends State<ReadPage> {
         });
       }
       if (restart) unawaited(_speak());
+    }
+  }
+
+  Future<Directory> _benchmarkDirectory() async {
+    final support = widget.readDirectory == null
+        ? await readAppSupportDirectory()
+        : await widget.readDirectory!();
+    return Directory('${support.path}/benchmarks');
+  }
+
+  Future<void> _openBenchmarkHistory() async {
+    final entries = <({String title, String json})>[];
+    try {
+      final dir = await _benchmarkDirectory();
+      if (await dir.exists()) {
+        final files = await dir
+            .list(followLinks: false)
+            .where((entry) => entry is File && entry.path.endsWith('.json'))
+            .cast<File>()
+            .toList();
+        files.sort((a, b) => b.path.compareTo(a.path));
+        for (final file in files.take(25)) {
+          try {
+            final json = await file.readAsString();
+            final report = jsonDecode(json);
+            if (report is! Map || report['format'] != 'ggtts-app-benchmark/1')
+              continue;
+            final options = report['options'];
+            final model = options is Map ? options['selected_model'] : null;
+            entries.add((
+              title:
+                  '${report['created_utc'] ?? 'Unknown date'} · ${model ?? 'Custom model'}',
+              json: json,
+            ));
+          } catch (_) {
+            /* Keep other reports available. */
+          }
+        }
+      }
+    } catch (_) {
+      /* An unavailable folder is shown as empty. */
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Previous benchmark reports'),
+        content: SizedBox(
+          width: 500,
+          child: entries.isEmpty
+              ? const Text('No saved reports are available.')
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final entry in entries)
+                        ListTile(
+                          title: Text(entry.title),
+                          trailing: const Icon(Icons.copy),
+                          onTap: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: entry.json),
+                            );
+                            if (context.mounted) Navigator.pop(context);
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _launchBenchmark() async {
+    if (_busy || _benchmarking) return;
+    final repetitions = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Benchmark this model'),
+        content: const Text(
+          'The app will read a fixed Cantonese passage once to warm up, then run it 3 or 10 more times. Audio will play normally. Keep the app open and use the same settings on each device. Switch models in settings and run again to compare.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, -1),
+            child: const Text('Previous reports'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: _caps == null ? null : () => Navigator.pop(context, 3),
+            child: const Text('3 runs'),
+          ),
+          FilledButton(
+            onPressed: _caps == null ? null : () => Navigator.pop(context, 10),
+            child: const Text('10 runs'),
+          ),
+        ],
+      ),
+    );
+    if (repetitions == null || !mounted || _busy) return;
+    if (repetitions == -1) {
+      await _openBenchmarkHistory();
+      return;
+    }
+    setState(() {
+      _benchmarking = true;
+      _benchmarkCancel = false;
+    });
+    var progressOpen = true;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: const Text('Benchmark running'),
+            content: const Text(
+              'Playing the fixed passage. Stop ends the current read when supported and preserves completed results.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  _benchmarkCancel = true;
+                  if (_busy) _stopRead();
+                },
+                child: const Text('Stop benchmark'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final previousPending = _pendingToken;
+    final runs = <Map<String, Object?>>[];
+    Map<String, Object?>? options;
+    String? saveError;
+    Map<String, Object?>? device;
+    if (Platform.isAndroid) {
+      try {
+        device = (await const MethodChannel('ggtts/benchmark_device')
+            .invokeMapMethod<String, Object?>('info'));
+      } catch (_) {
+        // Older hosts may not expose device metadata.
+      }
+    }
+    final manualLoad = _settings['load'];
+    final manualDecoder = manualLoad is Map ? manualLoad['codec_litert'] : null;
+    final manualDecoderSha256 = await benchmarkLocalFileSha256(manualDecoder);
+    final report = <String, Object?>{
+      'format': 'ggtts-app-benchmark/1',
+      'created_utc': DateTime.now().toUtc().toIso8601String(),
+      'platform': Platform.operatingSystem,
+      'platform_version': Platform.operatingSystemVersion,
+      'app_revision': const String.fromEnvironment(
+        'GGTTS_GIT_REV',
+        defaultValue: 'not supplied',
+      ),
+      'device': device,
+      'manual_decoder_selected':
+          manualDecoder is String && manualDecoder.isNotEmpty,
+      'manual_decoder_sha256': manualDecoderSha256,
+      'passage_id': benchmarkPassageId,
+      'passage_sha256': benchmarkPassageSha256,
+      'passage_text': benchmarkPassage,
+      'planned_warmups': 1,
+      'planned_measured_runs': repetitions,
+      'options': null,
+      'limits': 'Render wall includes callbacks and output backpressure; delivered duration is rounded per piece. First output is a software handoff, not audible latency. Read through drain includes playback and cleanup. No quality or thermal assessment.',
+      'runs': runs,
+    };
+    File? reportFile;
+    Future<void> persist() async {
+      final file = reportFile;
+      if (file == null) return;
+      final temporary = File('${file.path}.tmp');
+      await temporary.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(report),
+        flush: true,
+      );
+      await temporary.rename(file.path);
+    }
+
+    try {
+      try {
+        final dir = await _benchmarkDirectory();
+        await dir.create(recursive: true);
+        reportFile = File(
+          '${dir.path}/benchmark-${DateTime.now().toUtc().microsecondsSinceEpoch}.json',
+        );
+        await persist();
+      } catch (error) {
+        reportFile = null;
+        saveError = 'Could not save report: $error';
+      }
+      for (var i = 0; i <= repetitions && mounted; i++) {
+        _benchmarkStartUs = null;
+        _benchmarkEndUs = null;
+        _benchmarkOptions = null;
+        _readClock = null;
+        _loadedAfter = null;
+        _firstAudioAfter = null;
+        _modelReused = null;
+        _deliveryTimings.clear();
+        _readCompleted = false;
+        _error = null;
+        _errorDetails = null;
+        await _speak(benchmarkText: benchmarkPassage, renderAgain: true);
+        options ??= _benchmarkOptions;
+        if (options != null)
+          options['codec_runtime_observed'] = _activeCodecRuntime;
+        report['options'] = options;
+        final start = _benchmarkStartUs, end = _benchmarkEndUs;
+        final audio = _deliveryTimings.fold<int>(
+          0,
+          (sum, d) => sum + d.audioMs,
+        );
+        runs.add(
+          benchmarkRun(
+            index: i,
+            warmup: i == 0,
+            completed: _readCompleted,
+            readyMs: _loadedAfter?.inMilliseconds,
+            firstOutputMs: _firstAudioAfter?.inMilliseconds,
+            renderWallUs: start != null && end != null && end >= start
+                ? end - start
+                : null,
+            audioMs: audio > 0 ? audio : null,
+            readWallMs: _readClock?.elapsedMilliseconds,
+            modelReused: _modelReused,
+            truncated: _deliveryTimings.length >= maxDeliveries,
+            error: _errorDetails ?? _error,
+          ),
+        );
+        final generated = _pendingToken;
+        if (generated != null &&
+            generated != previousPending &&
+            _library != null) {
+          try {
+            await _library!.discardPending(generated);
+          } catch (error) {
+            saveError = 'Could not remove benchmark temporary read: $error';
+          }
+        }
+        _pendingToken = previousPending;
+        if (saveError != null) report['cleanup_error'] = saveError;
+        try {
+          await persist();
+        } catch (error) {
+          saveError = 'Could not update report: $error';
+          reportFile = null;
+        }
+        if (!_readCompleted || saveError != null || _benchmarkCancel) break;
+      }
+      final rtf = benchmarkMedian(runs, 'render_wall_rtf');
+      final first = benchmarkMedian(runs, 'first_software_output_ms');
+      final json = const JsonEncoder.withIndent('  ').convert(report);
+      final path = reportFile?.path;
+      if (!mounted) return;
+      if (progressOpen) {
+        Navigator.of(context, rootNavigator: true).pop();
+        progressOpen = false;
+      }
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Benchmark report'),
+          content: SingleChildScrollView(
+            child: SelectableText(
+              '${runs.where((r) => r['status'] == 'complete' && r['warmup'] == false).length} of $repetitions measured runs complete.\nMedian render-wall RTF: ${rtf?.toStringAsFixed(3) ?? 'unavailable'}\nMedian first software output: ${first == null ? 'unavailable' : '${(first / 1000).toStringAsFixed(2)} s'}\n${path == null ? saveError : 'Saved to $path'}\nCopy the JSON to compare models or devices.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: json));
+                if (context.mounted) Navigator.pop(context);
+              },
+              child: const Text('Copy report'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted && progressOpen)
+        Navigator.of(context, rootNavigator: true).pop();
+      _pendingToken = previousPending;
+      if (mounted) {
+        setState(() => _benchmarking = false);
+        unawaited(_refreshPending());
+      }
     }
   }
 
@@ -4312,6 +4665,11 @@ class _ReadPageState extends State<ReadPage> {
       appBar: AppBar(
         title: const Text('ggtts'),
         actions: [
+          IconButton(
+            tooltip: 'Benchmark current model',
+            onPressed: _busy || _benchmarking ? null : _launchBenchmark,
+            icon: const Icon(Icons.speed),
+          ),
           IconButton(
             tooltip: 'Listening sessions',
             onPressed: _busy

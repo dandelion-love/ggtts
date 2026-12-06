@@ -80,3 +80,15 @@ fn rejected_frames_preserve_stream_state() {
     actual.extend(stream.finish().unwrap());
     assert_eq!(plain, actual);
 }
+
+#[test]
+#[ignore = "needs GGTTS_WINDOW_ONLY and the LiteRT CPU library"]
+fn window_only_file_still_refuses_carried_streaming() {
+    let path = std::env::var("GGTTS_WINDOW_ONLY").expect("set window-only model");
+    let mut dec = LiteRtDecoder::load(Path::new(&path), Config::of_defaults(), Accel::Cpu, 4, None).unwrap();
+    assert_eq!(dec.carried_block_frames(), None);
+    match dec.stream_in(4, 0, Context::Carried) {
+        Ok(_) => panic!("window-only model accepted carried state"),
+        Err(error) => assert!(error.0.contains("the LiteRT decoder cannot stream with carried state")),
+    };
+}

@@ -21,6 +21,21 @@ How each figure was measured is in its CHANGELOG entry.
 
 The Android app before its first model download, on an emulator.
 
+## Android's text-to-speech engine
+
+The Android demo app also registers ggtts as a system text-to-speech engine, so any app that speaks through Android's `TextToSpeech` API can read Cantonese (Hong Kong) with it. Pick "ggtts Text-to-Speech" as the preferred engine in the phone's text-to-speech settings; [android/README.md](android/README.md#ggtts-as-androids-text-to-speech-engine) has the details and the limits.
+
+<table>
+<tr>
+<td><img src="docs/images/systts-engine.png" alt="Preferred engine list with ggtts Text-to-Speech selected" width="300"></td>
+<td><img src="docs/images/systts-settings.png" alt="Text-to-speech settings with ggtts as the engine and Chinese (Hong Kong) as the language" width="300"></td>
+</tr>
+<tr>
+<td>ggtts chosen as the preferred engine (Galaxy Tab S9).</td>
+<td>The engine set to Chinese (Hong Kong).</td>
+</tr>
+</table>
+
 ## The loop
 
 ![The loop: render, listen, mark, store, feed back](docs/images/loop.svg)

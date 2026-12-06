@@ -1,4 +1,4 @@
-//! Decoder benchmark: MODEL CODES.json OUTPUT.f32 [gpu|fp16|cpu|ggml] [REPEATS].
+//! Decoder benchmark: MODEL CODES.json OUTPUT.f32 [gpu|fp16|fp16-stream|cpu|ggml] [REPEATS].
 #[cfg(unix)]
 use ggtts_qwen3_tts::codec::{CodecDecoder, Config, Decoder};
 #[cfg(unix)]
@@ -28,7 +28,7 @@ fn main() {
                 Config::of_defaults(),
                 match mode {
                     "gpu" | "gpu-stream" => Accel::Gpu,
-                    "fp16" => Accel::GpuFp16,
+                    "fp16" | "fp16-stream" => Accel::GpuFp16,
                     _ => Accel::Cpu,
                 },
                 4,
@@ -42,7 +42,7 @@ fn main() {
     let mut previous = None;
     for round in 0..repeats {
         let start = Instant::now();
-        let samples = if mode == "ggml" || mode == "gpu-stream" {
+        let samples = if mode == "ggml" || mode == "gpu-stream" || mode == "fp16-stream" {
             let mut stream = d.stream_in(DEFAULT_EVERY, 0, Context::Carried).unwrap();
             if mode == "gpu-stream" {
                 assert!(stream.push(&[]).is_err());
@@ -50,16 +50,35 @@ fn main() {
                 assert_eq!(stream.frames(), 0);
             }
             let mut output = Vec::new();
+            let mut last_frame_at = None;
+            let mut last_samples_at = None;
+            let frame_count = codes.len() / 16;
             for (i, frame) in codes.chunks(16).enumerate() {
                 if mode == "gpu-stream" && i == 7 {
                     assert!(stream.push(&[-1; 16]).is_err());
                     assert_eq!(stream.frames(), i);
                 }
+                if i + 1 == frame_count {
+                    last_frame_at = Some(Instant::now());
+                }
                 if let Some(s) = stream.push(frame).unwrap() {
+                    if i + 1 == frame_count && !s.is_empty() {
+                        last_samples_at = Some(Instant::now());
+                    }
                     output.extend(s);
                 }
             }
-            output.extend(stream.finish().unwrap());
+            let tail = stream.finish().unwrap();
+            if !tail.is_empty() {
+                last_samples_at = Some(Instant::now());
+            }
+            if let (Some(start), Some(end)) = (last_frame_at, last_samples_at) {
+                println!(
+                    "last_frame_to_samples_ms={:.3}",
+                    end.duration_since(start).as_secs_f64() * 1000.0
+                );
+            }
+            output.extend(tail);
             if mode == "gpu-stream" {
                 assert!(stream.finish().unwrap().is_empty());
                 assert!(stream.push(&[0; 16]).is_err());

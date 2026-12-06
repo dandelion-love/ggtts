@@ -31,6 +31,7 @@ pub mod logging;
 pub mod numeric;
 pub mod options;
 pub mod pipeline;
+pub mod planning;
 pub mod profile;
 pub mod report;
 pub mod seed;

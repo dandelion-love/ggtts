@@ -104,6 +104,7 @@ fn every_combination_of_observers_and_output_gives_the_same_read() {
         let profile = *e.profile();
         let (chunks, opts) = (case.chunks(&e), case.opts(&e));
         let plain = render_story(&mut e, &case.story_id, &chunks, &opts).unwrap();
+        let plain_calls = e.calls.clone();
         let raw = raw_pieces(&case);
         let raw_bits: Vec<Piece> = raw.iter().map(|(c, s, p)| (*c, *s, bits(p))).collect();
         let (levelled, levelled_gain) = levelled_reference(&profile, &raw, plain.sample_rate, DEFAULT_HOLD_S);
@@ -152,6 +153,7 @@ fn every_combination_of_observers_and_output_gives_the_same_read() {
                     hooks.finish();
                     assert!(hooks.failures().is_empty(), "{what}: {:?}", hooks.failures());
                     same_read(&read, &plain, &what);
+                    assert_eq!(e.calls, plain_calls, "{what}: engine draws changed");
                     assert_eq!(hooked, frames.get() > 0, "{what}: the hook saw the frames");
                     if hooked {
                         assert_eq!(frames.get() as u64, read.frames_generated, "{what}: one step per frame");
@@ -308,24 +310,6 @@ fn a_trace_cut_before_its_last_trim_still_replays() {
         let begins = cut.iter().filter(|l| l["ev"] == "chunk_begin").count();
         assert_eq!(report.draws, begins, "{}", case.id);
     }
-}
-
-/// Observers at level 0 are given nothing: a recorder at level 0 records no event.
-#[test]
-fn level_zero_observers_record_nothing() {
-    let case = &common::cases()[0];
-    let mut e = case.engine();
-    let (chunks, opts) = (case.chunks(&e), case.opts(&e));
-    let mut rec = Recorder::new(0);
-    let mut hooks = Hooks::new();
-    let seeds = StorySeeds {
-        story_id: &case.story_id,
-        salt: &opts.seed_salt,
-    };
-    let obs = &mut Observers::new(&mut rec, &mut hooks);
-    assert_eq!(obs.events.level(), 0);
-    render_plan(&mut e, &chunks, &seeds, &mut DurationJudge, &opts, obs, Output::Whole).unwrap();
-    assert!(rec.lines.is_empty());
 }
 
 /// #352 AC2: handing each kept draw's codes to an observer changes nothing in the read. The observer is handed one

@@ -40,6 +40,7 @@ import 'model_catalog.dart';
 import 'shared_model_binding.dart';
 import 'shared_model_install.dart';
 import 'shared_model_inventory.dart';
+import 'retired_decoder_cleanup.dart';
 import 'verified_model_transfer.dart';
 
 import 'package:path_provider/path_provider.dart';
@@ -1342,6 +1343,7 @@ class _ReadPageState extends State<ReadPage> {
   /// The SHA-256 of each shared model file the prepared load reads through a
   /// descriptor, by load role: the replay key names files by these.
   Map<String, String>? _sharedModelPins, _boundSharedPins;
+  (Uri, PublishedModel, PublishedModelFile)? _cleanupDecoder;
 
   /// Playing a finished read's saved audio instead of rendering it (#862).
   AudioPlayer? _replayPlayer;
@@ -2015,11 +2017,31 @@ class _ReadPageState extends State<ReadPage> {
     try {
       lease = await AndroidSharedModelLease.open(tree: tree, files: files);
     } catch (error) {
+      final candidates = model.files!.where(
+        (file) => file.role == 'codec_litert',
+      );
+      if (candidates.length == 1) {
+        try {
+          final latest = await store.load();
+          await store.save(
+            latest.restoreRetired(tree, model.id, candidates.single),
+          );
+        } catch (_) {
+          /* Preserve the original lease error. */
+        }
+      }
       throw SharedModelUnavailable(tree, model.id, error);
     }
     if (_prepareStopped || !mounted) {
       await lease.release();
       throw const ModelTransferCancelled();
+    }
+    _cleanupDecoder = null;
+    final replacement = model.files!.where(
+      (file) => file.role == 'codec_litert',
+    );
+    if (replacement.length == 1) {
+      _cleanupDecoder = (tree, model, replacement.single);
     }
     _boundSharedPins = {
       for (final pin in lease.pins.entries) pin.key: pin.value.sha256,
@@ -2030,6 +2052,65 @@ class _ReadPageState extends State<ReadPage> {
       document: document,
       adopt: adopt,
     );
+  }
+
+  Future<void> _restorePreviousDecoder() async {
+    final target = _cleanupDecoder;
+    if (target == null || _boundSharedPins?['codec_litert'] != target.$3.sha256)
+      return;
+    try {
+      final store = await _sharedInventoryStore();
+      final inventory = await store.load();
+      await store.save(
+        inventory.restoreRetired(target.$1, target.$2.id, target.$3),
+      );
+    } catch (error) {
+      debugPrint('ggtts: decoder recovery deferred: $error');
+    }
+  }
+
+  /// Cleanup is best-effort and never changes a successful model preparation.
+  Future<void> _cleanRetiredDecoder(Map settings) async {
+    final target = _cleanupDecoder;
+    if (target == null ||
+        _boundSharedPins?['codec_litert'] != target.$3.sha256 ||
+        !(_activeCodecRuntime?.startsWith('litert-gpu') ?? false))
+      return;
+    final protected = <Uri>{};
+    void collect(Object? value) {
+      if (value is String) {
+        final uri = Uri.tryParse(value);
+        if (uri?.scheme == 'content') protected.add(uri!);
+      } else if (value is Map) {
+        for (final child in value.values) {
+          collect(child);
+        }
+      } else if (value is Iterable) {
+        for (final child in value) {
+          collect(child);
+        }
+      }
+    }
+
+    collect(settings);
+    try {
+      await cleanupRetiredDecoder(
+        store: await _sharedInventoryStore(),
+        tree: target.$1,
+        model: target.$2.id,
+        replacement: target.$3,
+        protected: protected,
+        remove: (candidate) async =>
+            await const MethodChannel('ggtts/shared_model_storage')
+                .invokeMethod<bool>('deleteRetiredDecoder', {
+                  'tree': candidate.tree.toString(),
+                  'uri': candidate.uri.toString(),
+                }) ==
+            true,
+      );
+    } catch (error) {
+      debugPrint('ggtts: decoder cleanup deferred: $error');
+    }
   }
 
   Future<Map<String, Object?>> _bindAndroidDocuments(
@@ -2189,6 +2270,7 @@ class _ReadPageState extends State<ReadPage> {
           ? 'Preparing model from selected and cached files...'
           : 'Preparing model. Download may take several minutes...';
     });
+    _cleanupDecoder = null;
     var sharedAdopted = false;
     var sharedReady = false;
     try {
@@ -2299,6 +2381,7 @@ class _ReadPageState extends State<ReadPage> {
       }
       if (!mounted) return;
       if (_prepareStopped) {
+        await _restorePreviousDecoder();
         setState(() => _status = 'Model preparation stopped.');
         return;
       }
@@ -2340,7 +2423,18 @@ class _ReadPageState extends State<ReadPage> {
         _status = 'Model ready.';
         debugPrint('ggtts-read: model ready');
       });
+      if (sharedReady && !_prepareStopped) {
+        final backend = caps['backend'];
+        if (backend is String &&
+            backend.contains('+litert-gpu') &&
+            (_activeCodecRuntime?.startsWith('litert-gpu') ?? false)) {
+          await _cleanRetiredDecoder(settings);
+        } else {
+          await _restorePreviousDecoder();
+        }
+      }
     } catch (error) {
+      await _restorePreviousDecoder();
       if (mounted) {
         setState(() {
           if (error is ModelTransferCleanupFailure) {
@@ -3042,10 +3136,7 @@ class _ReadPageState extends State<ReadPage> {
         key = null;
       }
       if (key != null) options[replayKeyOption] = key;
-      if (key != null &&
-          !renderAgain &&
-          !observeEvidence &&
-          !_adaptiveTrial) {
+      if (key != null && !renderAgain && !observeEvidence && !_adaptiveTrial) {
         final saved = await findReplay(library, key);
         if (!mounted) return;
         if (saved != null) {

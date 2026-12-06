@@ -402,3 +402,17 @@ class SynthesisSession(
         }
     }
 }
+
+/**
+ * The answer to Settings' voice-data check (`android.speech.tts.engine.CHECK_TTS_DATA`, see [CheckVoiceDataActivity]):
+ * the languages with a voice saved for their engine, as `iso3-ISO3` strings. Settings lists these under Language and
+ * fetches its sample sentence only after the check passes, so without it Play makes no sound.
+ */
+object VoiceData {
+    private val LOCALES = listOf("yue-HKG" to "qwen3-tts", "eng-USA" to "kitten-tts-2")
+
+    fun available(voices: VoiceStore): List<String> = LOCALES.filter { voices.load(it.second) != null }.map { it.first }
+
+    /** Every language the engine can speak once its voice is saved. */
+    fun all(): List<String> = LOCALES.map { it.first }
+}

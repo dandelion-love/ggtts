@@ -132,4 +132,16 @@ class HostAppTest {
             }
         }
     }
+
+    @Test
+    fun theVoiceDataCheckListsOnlyLanguagesWithASavedVoice() {
+        assertEquals(listOf("yue-HKG"), VoiceData.available(voices))
+        assertEquals(emptyList<String>(), VoiceData.available(VoiceStore(MapKv())))
+        val refused = VoiceStore(MapKv()).also {
+            it.save(LoadRequest("qwen3-tts", "content://t/m", null, null, null, 4))
+            it.refuse("qwen3-tts", "cannot open")
+        }
+        assertEquals("a voice marked unusable is not offered", emptyList<String>(), VoiceData.available(refused))
+        assertEquals(listOf("yue-HKG", "eng-USA"), VoiceData.all())
+    }
 }

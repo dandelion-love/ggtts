@@ -4,8 +4,10 @@
 #   apps/flutter/tool/build_native.sh linux     # -> apps/flutter/native/linux-x64/libggtts_ffi.so
 #   apps/flutter/tool/build_native.sh android   # -> apps/flutter/android/app/src/main/jniLibs/{arm64-v8a,x86_64}/
 #
-# android needs the NDK (ANDROID_NDK_HOME, 27.2.12479018 as scripts/android_build.sh) and cargo-ndk. The JNI entry
-# points are not built: the Flutter app calls the C ABI through dart:ffi, never through Kotlin. android also builds
+# android needs the NDK (ANDROID_NDK_HOME, 27.2.12479018 as scripts/android_build.sh) and cargo-ndk. It also builds
+# the JNI entry points (`jni`), so the one libggtts_ffi.so serves dart:ffi and the Kotlin binding (android/ggtts) that
+# the app's Android system TTS engine (android/system) calls; tool/check_android_apk.py refuses an APK without them.
+# android also builds
 # `litert` (the codec decoder on LiteRT, load.codec_runtime litert-cpu and litert-gpu) and ships LiteRT's runtime
 # libLiteRt.so and its GPU accelerator libLiteRtClGlAccelerator.so beside the library, pinned by
 # scripts/litert_runtime.sh, with their licence notices as Java resources under the APK's
@@ -41,7 +43,7 @@ android() {
     export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
     local tdir="$root/target/flutter-android"
     (cd "$root" && cargo ndk -t arm64-v8a -t x86_64 --platform "$api" build --release --locked -p ggtts-ffi -p ggtts-ggml-sys \
-        --features "$features,ggtts-ffi/litert,ggtts-ggml-sys/bindgen" --target-dir "$tdir")
+        --features "$features,ggtts-ffi/jni,ggtts-ffi/litert,ggtts-ggml-sys/bindgen" --target-dir "$tdir")
     local litert
     litert=$(bash "$root/scripts/litert_runtime.sh" dir)
     local abi target out

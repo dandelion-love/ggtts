@@ -1,0 +1,20 @@
+# Stateful LiteRT Fold5 checks, 2026-12-05
+
+Phone: Galaxy Z Fold5 SM-F946W, Android 17, Snapdragon SM8550.
+Device-flow app: isolated Flutter debug integration test, commit 53c575734914bd0e7a8263166bd4c7b8bee19773 plus uncommitted app upgrade fix; native libggtts_ffi.so SHA-256 7b637ce8e1c7b4a3da14aee3da0509e5d24d5d21ebdc80b697983c0c23d11ed4.
+Model: b16 GPU FP16, SHA-256 93c15b08ce9d5e2ceb4e758bf99415c5e79a5742160cd95b3dcb873df5e82fd4.
+Flow: apps/flutter/tool/device_flows.py --flows long-chunks; public 235-character story fixture, render.chunk_ceiling 120, model reused. The test inventory was staged with the verified file; this is not an installation/download test.
+
+First run: decoder litert-gpu-fp16; completed; 66.8 s audio; first audio 75.7 s; generation wall 79.0 s; RTF 1.18; underruns 0.
+Second run: decoder litert-gpu-fp16; completed; 66.8 s audio; first audio 77.1 s; generation wall 80.2 s; RTF 1.20; after first audio RTF 0.12; read wall 145.077 s; underruns 0.
+Sampling /proc/<pid>/status every two seconds during the second run gave a maximum observed VmHWM of 3,027,456 KiB (2.89 GiB). The last sample can precede process exit; GPU allocations can be accounted separately. The prior #820 baseline reports first audio 121 s and peak resident 4.15 GB, but these are separate runs and the memory methods may differ. This is not a controlled performance distribution.
+
+Existing-install check: with the old optional decoder recorded but the new pin in the catalog, before the migration fix the app selected ggml and first audio was 97.5 s. After the fix the old verified decoder remained selected as litert-gpu-fp16 and first audio was 108.9 s. These were individual runs with different draws and are not a speed comparison. The old file still falls back to CPU for chunks beyond its window; the new file remains an offered download.
+
+Standalone decoder probe: same 207 frames / 16.56 s of codes on the same phone. Frame-major int32 code bytes SHA-256 d8122547d3c663f80b68925d8041aa5d2b5b7f275262d67bfd9e25fa8bad5d57. Whole GPU t208 model SHA-256 43e004f42e48ab9beb2e348f3ef8d1b6094affbcba296a6d9a1bf1f72c54641e; stateful model hash above. Both FP16 GPU, one unalternated run per model, model load excluded; host timing includes the final sample read and state copies.
+whole: 2224.269 ms for 16.56 s = 134.3 ms/s; after the last frame, 2224.269 ms.
+stateful: 2380.449 ms for 16.56 s = 143.7 ms/s; final partial block (frames 192..206) 179.084 ms.
+The probe preloads codes and runs blocks sequentially, so this is decoder-only timing, not end-to-end read latency. Real generation overlaps decode. The owner heard one informal comparison, not this whole story.
+
+
+Normal story with default settings, model reused: with the new decoder first audio 3.2 s, generation 42.5 s for 73.1 s audio, RTF 0.58, one reported underrun. With the previous decoder first audio 3.3 s, generation 43.9 s for 73.1 s, RTF 0.60, one reported underrun. These were single runs in that order. Both first pieces were 1.76 s; the callback gap before the second piece was 39.743 s with the new decoder and 41.155 s with the previous one. A callback gap is not a direct measure of audible silence. The listener reported the long pause; it is tracked in #918.

@@ -2,7 +2,7 @@
 
 This experimental export and runtime implement #820. A `b<N>` signature decodes N frames with explicit state for causal convolutions, transposed-convolution overlap, attention keys and values, and position. Whole-window `t<N>` signatures remain available. The engine discovers N and the state tensors from the model signature, uses whole-window decode when a chunk fits, and otherwise carries state block by block. A file with no t<N> signatures decodes every chunk with carried state. An opt-in carried frame stream also uses the same state; its output arrives in blocks of N frames. A short last block is padded only after the stream ends, and its padded state is discarded.
 
-This file is not a released model or a default. FP16 GPU output has not been established equivalent to the whole-window decoder. Choose FP32 for the validation path; FP16 remains a separate explicit runtime. The default decoder export is unchanged.
+The Android catalog selects the stateful file documented below by default. FP16 GPU output has not been established equivalent to the whole-window decoder; FP32 remains available as an explicit runtime.
 
 With the pinned recipe, snapshot and Python environment documented by `codec_export_shared.py`, create an export with:
 

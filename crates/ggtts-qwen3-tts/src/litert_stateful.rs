@@ -74,7 +74,7 @@ fn validate_signature(
 
 pub(super) struct StatefulWindow {
     index: usize,
-    frames: usize,
+    pub(super) frames: usize,
     samples_per_frame: usize,
     inputs: Vec<Tensor>,
     outputs: Vec<Tensor>,
@@ -324,10 +324,11 @@ pub(super) struct StatefulStream<'a> {
     frames: usize,
     finished: bool,
     failed: bool,
+    reset_each: bool,
 }
 
 impl<'a> StatefulStream<'a> {
-    pub(super) fn new(dec: &'a mut LiteRtDecoder) -> Result<Self, EngineError> {
+    pub(super) fn new(dec: &'a mut LiteRtDecoder, reset_each: bool) -> Result<Self, EngineError> {
         unsafe {
             dec.stateful.as_ref().expect("checked by caller").reset(dec)?;
         }
@@ -337,6 +338,7 @@ impl<'a> StatefulStream<'a> {
             frames: 0,
             finished: false,
             failed: false,
+            reset_each,
         })
     }
     fn flush(&mut self) -> Result<Vec<f32>, EngineError> {
@@ -346,6 +348,9 @@ impl<'a> StatefulStream<'a> {
         let nq = self.dec.config.n_codebooks as usize;
         let pos = self.frames - self.pending.len() / nq;
         let result = unsafe {
+            if self.reset_each && pos > 0 {
+                self.dec.stateful.as_ref().expect("checked by caller").reset(self.dec)?;
+            }
             self.dec
                 .stateful
                 .as_ref()
@@ -460,5 +465,41 @@ mod tests {
         assert!(validate_signature(&i, &o, 8, 16).is_err());
         o.pop();
         assert!(validate_signature(&i, &o, 8, 16).is_err());
+    }
+    #[test]
+    #[ignore = "needs GGTTS_STATEFUL_WINDOWS and the LiteRT CPU library"]
+    fn oversized_block_is_refused_without_changing_state() {
+        let path = std::env::var("GGTTS_STATEFUL_WINDOWS").unwrap();
+        let dec = LiteRtDecoder::load(
+            std::path::Path::new(&path),
+            crate::codec::Config::of_defaults(),
+            Accel::Cpu,
+            4,
+            None,
+        )
+        .unwrap();
+        let window = dec.stateful.as_ref().unwrap();
+        let frames = window.frames;
+        let nq = dec.config.n_codebooks as usize;
+        let codes =
+            crate::fixtures::Golden::load_all(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cpu"))
+                .unwrap()
+                .remove(0)
+                .codes;
+        assert!(codes.len() >= (2 * frames + 1) * nq);
+        let first = &codes[..frames * nq];
+        let second = &codes[frames * nq..2 * frames * nq];
+        unsafe {
+            window.reset(&dec).unwrap();
+            window.block(&dec, first, 0).unwrap();
+            let expected = window.block(&dec, second, frames).unwrap();
+            window.reset(&dec).unwrap();
+            window.block(&dec, first, 0).unwrap();
+            let error = window.block(&dec, &codes[..(frames + 1) * nq], frames).unwrap_err();
+            assert!(error.0.contains("load.codec_runtime"));
+            assert!(error.0.contains("invalid stateful block length"));
+            let actual = window.block(&dec, second, frames).unwrap();
+            assert_eq!(expected, actual, "a rejected block changed decoder state");
+        }
     }
 }

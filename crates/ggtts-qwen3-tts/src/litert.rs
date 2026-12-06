@@ -749,6 +749,11 @@ impl LiteRtDecoder {
         self.windows.iter().map(|w| w.frames).collect()
     }
 
+    /// Number of frames in its carried-state signature, if present.
+    pub fn carried_block_frames(&self) -> Option<usize> {
+        self.stateful.as_ref().map(|s| s.frames)
+    }
+
     /// Longest chunk this model can decode, including an optional carried-state signature.
     pub fn max_frames(&self) -> usize {
         if let Some(stateful) = &self.stateful {
@@ -864,9 +869,13 @@ impl CodecDecoder for LiteRtDecoder {
         hold: usize,
         context: Context,
     ) -> Result<Box<dyn FrameDecoder + '_>, EngineError> {
-        if context == Context::Carried && self.stateful.is_some() {
+        if context.carries_state() && self.stateful.is_some() {
             let accel = self.accel;
-            return stateful::StatefulStream::new(self)
+            #[cfg(feature = "plant")]
+            let reset_each = context == Context::CarriedReset;
+            #[cfg(not(feature = "plant"))]
+            let reset_each = false;
+            return stateful::StatefulStream::new(self, reset_each)
                 .map(|s| Box::new(s) as Box<dyn FrameDecoder>)
                 .map_err(|e| accel.reword(e));
         }

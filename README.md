@@ -17,9 +17,16 @@ RTF is generation time over audio length, model load excluded; below 1 is faster
 
 How each figure was measured is in its CHANGELOG entry.
 
-<img src="docs/images/app-android.png" alt="The ggtts Android app's main screen" width="300">
-
-The Android app before its first model download, on an emulator.
+<table>
+<tr>
+<td><img src="docs/images/app-fold5.png" alt="The ggtts Android app after a story read on a Galaxy Z Fold5, RTF 0.69" width="300"></td>
+<td><img src="docs/images/app-s9.png" alt="The ggtts Android app after a story read on a Galaxy Tab S9, RTF 1.08" width="300"></td>
+</tr>
+<tr>
+<td>Galaxy Z Fold5, 1.7B (default), story read: RTF 0.69, first audio after 3.1 s.</td>
+<td>Galaxy Tab S9, 1.7B (default), story read: RTF 1.08.</td>
+</tr>
+</table>
 
 ## The loop
 

@@ -49,6 +49,7 @@ const offlineOutput = String.fromEnvironment('FLOW_OFFLINE_OUTPUT');
 const compareAdaptive = bool.fromEnvironment('FLOW_COMPARE_ADAPTIVE');
 const compareBaseline = bool.fromEnvironment('FLOW_COMPARE_BASELINE');
 const compareCeiling = int.fromEnvironment('FLOW_COMPARE_CEILING');
+const compareScheduler = String.fromEnvironment('FLOW_COMPARE_SCHEDULER');
 const compareWait = int.fromEnvironment(
   'FLOW_COMPARE_WAIT_MS',
   defaultValue: 3000,
@@ -550,7 +551,7 @@ void main() {
       await d.ready();
       if (compareAdaptive || compareBaseline) {
         d.record.notes.add(
-          'comparison adaptive=$compareAdaptive ceiling=$compareCeiling wait=$compareWait',
+          'comparison adaptive=$compareAdaptive ceiling=$compareCeiling wait=$compareWait scheduler=$compareScheduler',
         );
       }
       await d.enterText(storyText);
@@ -565,6 +566,8 @@ void main() {
                   ..remove('first_chunk_ceiling')
                   ..['split_at_sentence_end'] = true
                   ..['stream_unit'] = 'chunk';
+            if (compareScheduler.isNotEmpty)
+              render['scheduler'] = compareScheduler;
             if (compareAdaptive) render['first_chunk_ceiling'] = 12;
             if (compareCeiling > 0) render['chunk_ceiling'] = compareCeiling;
             final output =

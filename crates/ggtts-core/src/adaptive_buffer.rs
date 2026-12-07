@@ -415,6 +415,17 @@ impl AdaptiveBuffer {
         if self.playing {
             return State::Ready(self.release_reason);
         }
+        // An unmarked chunk can drain the software queue without entering
+        // `waiting_boundary`. Once playback has started, do not hold the next
+        // queued audio while the downstream reserve is already low.
+        if self.prefetch_at_boundary && self.consumed > 0 && self.in_flight <= self.cfg.min_frames {
+            self.urgent_boundary = false;
+            self.playing = true;
+            self.release_reason = ReleaseReason::DownstreamLow;
+            self.waiting = Duration::ZERO;
+            self.wait_clock_floor = None;
+            return State::Ready(self.release_reason);
+        }
         if self.urgent_boundary {
             self.urgent_boundary = false;
             self.playing = true;

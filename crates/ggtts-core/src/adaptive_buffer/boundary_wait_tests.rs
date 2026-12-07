@@ -322,3 +322,47 @@ fn startup_arrival_excludes_consumer_wait_started_before_first_pcm() {
     assert!(b.waiting < Duration::from_secs(1));
     assert_eq!(b.state(), State::Waiting);
 }
+
+#[test]
+fn low_downstream_reserve_releases_audio_after_unmarked_queue_exhaustion() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.enable_boundary_prefetch().unwrap();
+    b.push(&[1.0; 20]).unwrap();
+    b.advance_wait(Duration::from_millis(100));
+    assert_eq!(b.state(), State::Ready(ReleaseReason::Deadline));
+    assert_eq!(b.take(20).len(), 20);
+    b.push(&[2.0; 2]).unwrap();
+    assert_eq!(b.state(), State::Waiting, "healthy downstream reserve still waits");
+    b.acknowledge_through_at(11, Instant::now()).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::DownstreamLow));
+    assert_eq!(b.take(2), [2.0, 2.0]);
+}
+
+#[test]
+fn unmarked_exhaustion_respects_prefetch_pause_and_stop() {
+    for prefetch in [false, true] {
+        let mut b = AdaptiveBuffer::new(config()).unwrap();
+        if prefetch {
+            b.enable_boundary_prefetch().unwrap();
+        }
+        b.push(&[1.0; 20]).unwrap();
+        b.advance_wait(Duration::from_millis(100));
+        assert_eq!(b.state(), State::Ready(ReleaseReason::Deadline));
+        assert_eq!(b.take(20).len(), 20);
+        b.acknowledge_through_at(20, Instant::now()).unwrap();
+        b.push(&[2.0; 2]).unwrap();
+        b.set_paused(true);
+        assert_eq!(b.state(), State::Paused);
+        b.set_paused(false);
+        assert_eq!(
+            b.state(),
+            if prefetch {
+                State::Ready(ReleaseReason::DownstreamLow)
+            } else {
+                State::Waiting
+            }
+        );
+        b.stop();
+        assert_eq!(b.state(), State::Stopped);
+    }
+}

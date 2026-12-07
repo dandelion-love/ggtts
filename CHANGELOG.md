@@ -11,7 +11,15 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.7 (2026-12-07)
+
+### Added
+
+- **Export EPUB books offline on Windows.** Render an audiobook at full speed into FLAC or M4B, with cancellation and resumable output. EPUB support is shared with the app; the standalone book executable has been retired.
+
 ### Changed
+
+- **Adaptive planning and buffering are the default for compatible app playback.** The shared planner starts with a shorter opening and adapts later chunks to available playback reserve. Explicit choices and older native libraries retain their compatible paths. On Android, EPUB following uses playback progress and speech boundaries to highlight verified text.
 
 - **The Android system engine is now its own library, `android/system`, ready for a second app to host** ([#764](https://github.com/dandelion-love/ggtts/issues/764)). It holds the language rules, the saved voice, the shared loaded engine, synthesis into the platform callback, and the settings sample sentence with its activity. The demo builds on it and behaves as before. The Flutter app will host the same engine next ([#939](https://github.com/dandelion-love/ggtts/issues/939), [#940](https://github.com/dandelion-love/ggtts/issues/940)), so there is one engine and no second copy.
 - **Batched reads deliver finished rows while the batch keeps generating** ([#918](https://github.com/dandelion-love/ggtts/issues/918)). With row refill, a finished row was decoded early but held until every row finished. It is now queued for the sink in plan order as soon as it is decoded. Ordering, redraw, refusal and the batch timing report are unchanged. On one Galaxy Z Fold5 story (single runs): first audio 3.0 s, full RTF 0.56, the second piece's callback gap 23.3 s instead of 39.7 s, one underrun. The remaining pause is still large, and the callback wait is not a direct measure of audible silence.

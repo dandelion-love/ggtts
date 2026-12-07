@@ -42,6 +42,8 @@ A candidate keeps the existing scheduler and short opening, without the incremen
 
 A second, 82-character passage from later in the public story shows why the candidate is not a default: in one Windows CPU UI run per arm, the existing default handed off at 8.5 s with zero missing software frames and no UI empty observation, while the short-opening adaptive-output candidate handed off at 6.8 s but missed 10,800 frames (0.45 s) and had one UI empty observation. Its first piece held 1.47 s of audio and the next arrived 4.45 s later, longer than the opening plus the 2.5 s wait. The arms ran sequentially, with different chunk plans and generated durations; these are software observations, not audible-gap measurements. A fixed wait validated on the first passage does not generalize here.
 
+On the second passage, increasing the experimental adaptive-output wait from 2,500 to 3,000 ms produced one run with a 7.2 s first handoff, zero missing software frames, one UI empty observation and RTF 0.65. This is consistent with covering that passage's measured first-piece shortfall, but does not establish an appropriate fixed wait for other texts, devices or audible playback.
+
 ## Research directions
 
 The controller must reason about both **playable reserve** and when the next ordered audio will be ready. Aggregate RTF does not capture bursty gaps; the existing trials show that handoff, output-gate release and audible onset are distinct. A short opening followed by a slow next chunk can empty the reserve even when the whole read is faster than real time. No finite startup reserve can guarantee uninterrupted playback for an arbitrarily long read when production is persistently slower than consumption.

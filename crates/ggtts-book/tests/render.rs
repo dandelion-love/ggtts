@@ -268,3 +268,70 @@ fn a_chunk_rendered_alone_equals_it_in_a_full_run() {
     }
     std::fs::remove_dir_all(&clean).ok();
 }
+
+#[test]
+fn cancelled_offline_render_resumes_completed_chunks() {
+    use ggtts_book::render::{render_book_judged_cancellable, BookRender};
+    use ggtts_core::cancel::{CancelOutcome, CancelSignal};
+    use ggtts_core::pipeline::DurationJudge;
+    use ggtts_core::trace::NullEvents;
+    struct CancelAfterOne {
+        inner: Counting,
+        calls: usize,
+    }
+    impl Engine for CancelAfterOne {
+        fn info(&self) -> &EngineInfo {
+            self.inner.info()
+        }
+        fn profile(&self) -> &Profile {
+            self.inner.profile()
+        }
+        fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+            self.inner.generate(req)
+        }
+        fn supports_cancellation(&self) -> bool {
+            true
+        }
+        fn generate_cancellable(
+            &mut self,
+            req: &ChunkRequest<'_>,
+            signal: &CancelSignal,
+        ) -> Result<CancelOutcome<Generated>, EngineError> {
+            if self.calls == 1 {
+                signal.cancel();
+                return Ok(CancelOutcome::Stopped);
+            }
+            self.calls += 1;
+            self.inner.generate(req).map(CancelOutcome::Completed)
+        }
+        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+            self.inner.decode(codes)
+        }
+    }
+    let out = dir("cancellable-resume");
+    let book = Book::read(nested().bytes()).unwrap();
+    let plans = plan_book(&PROFILE, &book, DEFAULT_SEED_ROOT).unwrap();
+    let signal = CancelSignal::new();
+    let mut engine = CancelAfterOne {
+        inner: Counting::new(None),
+        calls: 0,
+    };
+    let settings = BookRender::for_profile(&PROFILE);
+    let stopped = render_book_judged_cancellable(
+        &mut engine,
+        &book,
+        &plans,
+        &out,
+        &settings,
+        &mut DurationJudge,
+        &mut NullEvents,
+        Some(&signal),
+    );
+    assert!(stopped.is_err());
+    assert!(signal.is_cancelled());
+    let resumed = render_book(&mut Counting::new(None), &book, &plans, &out).unwrap();
+    assert!(resumed
+        .iter()
+        .any(|r| matches!(&r.outcome, ChapterOutcome::Written { resumed, .. } if *resumed > 0)));
+    std::fs::remove_dir_all(out).unwrap();
+}

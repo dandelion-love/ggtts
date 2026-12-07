@@ -26,6 +26,62 @@ class InspectorProcess implements Process {
 }
 
 void main() {
+  test(
+    'native EPUB inspector receives a bounded snapshot and cleans it up',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('epub-native-test-');
+      addTearDown(() => dir.delete(recursive: true));
+      final source = File('${dir.path}${Platform.pathSeparator}input.epub');
+      await source.writeAsBytes([1, 2, 3]);
+      String? snapshot;
+      final book = await inspectEpub(
+        source.path,
+        nativeInspector: (path) async {
+          snapshot = path;
+          expect(path, isNot(source.path));
+          expect(await File(path).readAsBytes(), [1, 2, 3]);
+          return jsonEncode({
+            'format': 'ggtts-book-chapters/1',
+            'chapters': [
+              {
+                'title': 'One',
+                'skippable': false,
+                'blocks': [
+                  {'text': 'Hello'},
+                ],
+                'chunks': [
+                  {'paragraph': 0},
+                ],
+              },
+            ],
+          });
+        },
+      );
+      expect(book.text, 'Hello');
+      expect(await File(snapshot!).exists(), isFalse);
+      expect(await source.readAsBytes(), [1, 2, 3]);
+    },
+  );
+  test('native EPUB failures clean up the temporary snapshot', () async {
+    final dir = await Directory.systemTemp.createTemp('epub-native-failure-');
+    addTearDown(() => dir.delete(recursive: true));
+    final source = File('${dir.path}${Platform.pathSeparator}input.epub');
+    await source.writeAsBytes([1]);
+    String? snapshot;
+    await expectLater(
+      inspectEpub(
+        source.path,
+        nativeInspector: (path) async {
+          snapshot = path;
+          throw const FormatException('bad EPUB');
+        },
+      ),
+      throwsFormatException,
+    );
+    expect(await File(snapshot!).exists(), isFalse);
+    expect(await source.exists(), isTrue);
+  });
+
   test('remaining chapter metrics match actual Unicode suffixes', () {
     const text = 'First 😀\n  \n尾聲 🐈\n ';
     final book = ImportedBook(

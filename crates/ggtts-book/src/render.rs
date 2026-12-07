@@ -818,6 +818,25 @@ pub fn render_book_judged(
     judge: &mut dyn Judge,
     events: &mut dyn Events,
 ) -> Result<Vec<ChapterReport>, String> {
+    render_book_judged_cancellable(engine, book, plans, out, settings, judge, events, None)
+}
+
+/// Render at full generation speed without a playback buffer. A cancellation
+/// signal, when supplied, stops generation and leaves completed chunks resumable.
+#[allow(clippy::too_many_arguments)]
+pub fn render_book_judged_cancellable(
+    engine: &mut dyn Engine,
+    book: &Book,
+    plans: &[ChapterPlan],
+    out: &Path,
+    settings: &BookRender,
+    judge: &mut dyn Judge,
+    events: &mut dyn Events,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+) -> Result<Vec<ChapterReport>, String> {
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline render cancelled".into());
+    }
     let include_skippable = settings.include_skippable;
     let mut hooks = Hooks::new();
     // A chapter's manifest records the redraws its chunks were rendered with, whoever planned it.
@@ -845,6 +864,9 @@ pub fn render_book_judged(
     let mut reports = Vec::new();
     let mut track = 0;
     for (i, (chapter, plan)) in book.chapters.iter().zip(plans).enumerate() {
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err("offline render cancelled; completed chunks can be resumed".into());
+        }
         if let Some(reason) = chapter
             .skip_reason
             .clone()
@@ -868,15 +890,15 @@ pub fn render_book_judged(
         let dir = out.join(&stem);
         let mut rendered = Vec::new();
         let start: Resume = run_chapter(&dir, plan, |p, index| {
+            if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Err("offline render cancelled".into());
+            }
             rendered.push(index);
-            render_chunk_judged(
-                engine,
-                p,
-                index,
-                &settings.opts,
-                &mut *judge,
-                &mut Observers::new(&mut *events, &mut hooks),
-            )
+            let mut obs = Observers::new(&mut *events, &mut hooks);
+            if let Some(signal) = cancel {
+                obs = obs.with_cancel(signal);
+            }
+            render_chunk_judged(engine, p, index, &settings.opts, &mut *judge, &mut obs)
         })
         .map_err(|e| match e {
             RunError::Render { index, reason } => format!(
@@ -886,6 +908,9 @@ pub fn render_book_judged(
             ),
             RunError::Io(e) => format!("chapter {}: {e}", chapter.id),
         })?;
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err("offline render cancelled; completed chunks can be resumed".into());
+        }
         let profile = *engine.profile();
         track += 1;
         let tags = chapter_tags(book, chapter, track, plan);

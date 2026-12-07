@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
 import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/offline_book_export.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/android_epub_import.dart';
@@ -27,6 +28,109 @@ class MemoryReaderSettings extends SettingsStore {
 }
 
 void main() {
+  testWidgets('offline export can be stopped and keeps resumable work', (
+    tester,
+  ) async {
+    final temp = Directory.systemTemp.createTempSync('ggtts-export-ui-');
+    final finished = Completer<void>();
+    final calls = <String>[];
+    Map<String, Object?>? capturedRender;
+    final job = OfflineBookExport.forTesting(
+      () => 7,
+      (token) {
+        calls.add('stop:$token');
+        finished.completeError(GgttsException(-5, 'stopped'));
+      },
+      (token) => calls.add('free:$token'),
+      (_, render, input, work, output, token) {
+        capturedRender = render;
+        calls.add('run:$input:$work:$output:$token');
+        return finished.future;
+      },
+    );
+    final target = '${temp.path}${Platform.pathSeparator}book.flac';
+    final harness = await Harness.start(
+      tester,
+      offlineExportEnabled: true,
+      offlineBookPicker: () async =>
+          '${temp.path}${Platform.pathSeparator}book.epub',
+      offlineSavePicker: () async => target,
+      offlineExportFactory: () => job,
+    );
+    try {
+      await tester.ensureVisible(find.byKey(const Key('export_book')));
+      await tester.tap(find.byKey(const Key('export_book')));
+      for (var i = 0; i < 100 && calls.isEmpty; i++) {
+        await harness.tick();
+      }
+      expect(
+        calls,
+        isNotEmpty,
+        reason: find
+            .byKey(const Key('error'))
+            .evaluate()
+            .map((e) => (e.widget as Text).data)
+            .toList()
+            .toString(),
+      );
+      await harness.waitText(
+        'Exporting audiobook. Progress is kept beside the output.',
+      );
+      expect(capturedRender!['output'], isNull);
+      expect((capturedRender!['render'] as Map)['first_chunk_ceiling'], 0);
+      expect(calls.single, contains('$target.ggtts-work'));
+      await harness.tap('Stop export');
+      await harness.waitText('Export stopped. Progress is kept for resuming.');
+      expect(calls, contains('stop:7'));
+      expect(calls, contains('free:7'));
+    } finally {
+      await harness.close();
+      temp.deleteSync(recursive: true);
+    }
+  });
+  testWidgets(
+    'offline export refuses an existing destination before starting',
+    (tester) async {
+      final temp = Directory.systemTemp.createTempSync(
+        'ggtts-export-existing-',
+      );
+      final target = File('${temp.path}${Platform.pathSeparator}book.flac');
+      target.writeAsStringSync('existing');
+      var started = false;
+      final harness = await Harness.start(
+        tester,
+        offlineExportEnabled: true,
+        offlineBookPicker: () async =>
+            '${temp.path}${Platform.pathSeparator}book.epub',
+        offlineSavePicker: () async => target.path,
+        offlineExportFactory: () {
+          started = true;
+          throw StateError('should not start');
+        },
+      );
+      try {
+        await tester.ensureVisible(find.byKey(const Key('export_book')));
+        await tester.tap(find.byKey(const Key('export_book')));
+        for (
+          var i = 0;
+          i < 100 && find.byKey(const Key('error')).evaluate().isEmpty;
+          i++
+        ) {
+          await harness.tick();
+        }
+        expect(
+          find.textContaining('existing files are not replaced'),
+          findsOneWidget,
+        );
+        expect(started, isFalse);
+        expect(target.readAsStringSync(), 'existing');
+      } finally {
+        await harness.close();
+        temp.deleteSync(recursive: true);
+      }
+    },
+  );
+
   // The engine is prepared online (the cache lacked a file, so the person chose
   // to download). A plain read must send that same offline value, or the
   // resident engine sees a changed document and reloads (a LiteRT GPU decoder
@@ -1069,6 +1173,10 @@ class Harness {
     bool steering = false,
     Future<bool> Function(String, String?)? prefetchSteering,
     bool downloadFirst = false,
+    bool? offlineExportEnabled,
+    Future<String?> Function()? offlineBookPicker,
+    Future<String?> Function()? offlineSavePicker,
+    OfflineBookExport Function()? offlineExportFactory,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -1135,6 +1243,10 @@ class Harness {
               )
             : null,
         home: ReadPage(
+          offlineExportEnabledOverride: offlineExportEnabled,
+          offlineBookPicker: offlineBookPicker,
+          offlineSavePicker: offlineSavePicker,
+          offlineExportFactory: offlineExportFactory,
           prepare: (doc) async =>
               downloadFirst && (doc['load'] as Map)['offline'] == true
               ? throw StateError(

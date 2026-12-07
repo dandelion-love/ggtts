@@ -67,6 +67,7 @@ import 'saved_reads.dart';
 import 'saved_reads_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
+import 'offline_book_export.dart';
 import 'android_epub_import.dart';
 import 'android_epub_inspection.dart'
     show AndroidEpubInspection, EpubTokenCleanupException;
@@ -516,6 +517,10 @@ Future<void> renderWithSession(
             return true;
           },
           cancellationToken: cancellable ? request['token'] as int : null,
+          adaptivePlanningClock: request['adaptivePlanningOpening'] is int
+              ? request['adaptiveClock'] as int
+              : null,
+          adaptiveOpeningCeiling: request['adaptivePlanningOpening'] as int?,
           onEvidence: evidenceIndex == null && !followEvidence
               ? null
               : (piece) {
@@ -1180,6 +1185,10 @@ class ReadPage extends StatefulWidget {
     this.adaptiveTrialOverride,
     this.adaptiveConfig,
     this.allowMissingAdaptiveClockForTesting = false,
+    this.offlineExportEnabledOverride,
+    this.offlineBookPicker,
+    this.offlineSavePicker,
+    this.offlineExportFactory,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -1242,6 +1251,14 @@ class ReadPage extends StatefulWidget {
   final Map<String, int>? adaptiveConfig;
   @visibleForTesting
   final bool allowMissingAdaptiveClockForTesting;
+  @visibleForTesting
+  final bool? offlineExportEnabledOverride;
+  @visibleForTesting
+  final Future<String?> Function()? offlineBookPicker;
+  @visibleForTesting
+  final Future<String?> Function()? offlineSavePicker;
+  @visibleForTesting
+  final OfflineBookExport Function()? offlineExportFactory;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -1305,6 +1322,8 @@ class _ReadPageState extends State<ReadPage> {
   bool _paused = false;
   bool _controlPending = false;
   bool _busy = false;
+  OfflineBookExport? _offlineExport;
+  bool _offlineExportStopRequested = false;
   bool _epubImporting = false;
   int _epubGeneration = 0;
   bool _epubCancelled = false;
@@ -2513,6 +2532,121 @@ class _ReadPageState extends State<ReadPage> {
     }
   }
 
+  Future<void> _exportOfflineBook() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _status = 'Choose an EPUB to export.';
+    });
+    try {
+      final bookPath = widget.offlineBookPicker == null
+          ? (await openFile(
+              acceptedTypeGroups: [
+                const XTypeGroup(label: 'EPUB', extensions: ['epub']),
+              ],
+            ))?.path
+          : await widget.offlineBookPicker!();
+      if (bookPath == null || !mounted) return;
+      final selected = widget.offlineSavePicker == null
+          ? (await getSaveLocation(
+              suggestedName: 'audiobook.flac',
+              acceptedTypeGroups: [
+                const XTypeGroup(
+                  label: 'Lossless audiobook',
+                  extensions: ['flac', 'm4b'],
+                ),
+              ],
+            ))?.path
+          : await widget.offlineSavePicker!();
+      if (selected == null || !mounted) return;
+      final output =
+          selected.toLowerCase().endsWith('.flac') ||
+              selected.toLowerCase().endsWith('.m4b')
+          ? selected
+          : '$selected.flac';
+      if (await File(output).exists()) {
+        throw StateError(
+          'Choose a new file name; existing files are not replaced.',
+        );
+      }
+      final cache = await _cacheDir();
+      if (!mounted) return;
+      final load = composeLoadDocument(
+        _settings,
+        cache,
+        speaker: _speaker,
+        offline: true,
+      );
+      final shared = _sharedModelLoad;
+      if (shared != null) {
+        applySharedModelForRead(load, shared, speaker: _speaker);
+      } else if (_speaker == null) {
+        (load['load'] as Map).remove('speaker');
+      }
+      final render = renderOptions(
+        saved: _settings,
+        steering: _steering.text,
+        steeringPreset: _steeringPreset,
+        streamUnit: 'chunk',
+        supportsStreamUnit:
+            _schema != null &&
+            hasSchemaOption(_schema!, 'render', 'stream_unit'),
+      );
+      render.remove('output');
+      (render['render'] as Map)['first_chunk_ceiling'] = 0;
+      matchPreparedOffline(load, render, _preparedOffline);
+      // Release the resident reader before loading a second model for export.
+      await _resident.invalidate();
+      if (!mounted) return;
+      final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
+      setState(() {
+        _offlineExport = job;
+        _offlineExportStopRequested = false;
+        _status = 'Exporting audiobook. Progress is kept beside the output.';
+      });
+      await job.run(
+        loadDocument: load,
+        renderDocument: render,
+        epubPath: bookPath,
+        workDirectory: '$output.ggtts-work',
+        outputPath: output,
+      );
+      if (mounted) setState(() => _status = 'Audiobook exported.');
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          if (_offlineExportStopRequested &&
+              error is GgttsException &&
+              error.code == -5) {
+            _status = 'Export stopped. Progress is kept for resuming.';
+          } else {
+            _error = error.toString();
+          }
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _offlineExport = null;
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  void _stopOfflineExport() {
+    try {
+      _offlineExport?.cancel();
+      setState(() {
+        _offlineExportStopRequested = true;
+        _status = 'Stopping export…';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = 'Could not stop export: $error');
+    }
+  }
+
   Future<void> _openEpub() async {
     setState(() {
       _busy = true;
@@ -3236,6 +3370,11 @@ class _ReadPageState extends State<ReadPage> {
             'followEvidence': true,
           'boundaryEvents': _adaptiveTrial,
           'adaptiveTrial': _adaptiveTrial,
+          if (_adaptiveTrial &&
+              const int.fromEnvironment('GGTTS_ADAPTIVE_OPENING_CEILING') > 0)
+            'adaptivePlanningOpening': const int.fromEnvironment(
+              'GGTTS_ADAPTIVE_OPENING_CEILING',
+            ),
           if (_adaptiveTrial)
             'adaptiveWaitMs': adaptiveWait ?? widget.adaptiveConfig?['waitMs'],
           'adaptiveReadId': queueReadId,
@@ -4573,6 +4712,11 @@ class _ReadPageState extends State<ReadPage> {
     _cancelEpubImport(updateUi: false);
     _stopPreparation(updateUi: false);
     _stopRead(updateUi: false);
+    try {
+      _offlineExport?.cancel();
+    } catch (error) {
+      debugPrint('offline export stop failed: $error');
+    }
     _stopReplay();
     _queue.dispose();
     unawaited(
@@ -4789,6 +4933,13 @@ class _ReadPageState extends State<ReadPage> {
                                     : null,
                                 icon: const Icon(Icons.play_arrow),
                                 label: const Text('Speak'),
+                              ),
+                            if (_offlineExport != null)
+                              TextButton(
+                                onPressed: _offlineExportStopRequested
+                                    ? null
+                                    : _stopOfflineExport,
+                                child: const Text('Stop export'),
                               ),
                             if (_preparing)
                               TextButton(
@@ -5252,6 +5403,19 @@ class _ReadPageState extends State<ReadPage> {
                       );
                     },
                   ),
+                  if (widget.offlineExportEnabledOverride ??
+                      (Platform.isWindows &&
+                          const bool.fromEnvironment(
+                            'GGTTS_EXPERIMENTAL_OFFLINE_EXPORT',
+                          )))
+                    OutlinedButton.icon(
+                      key: const Key('export_book'),
+                      onPressed: !_busy && _caps?['cancellable'] == true
+                          ? _exportOfflineBook
+                          : null,
+                      icon: const Icon(Icons.download_outlined),
+                      label: const Text('Export audiobook'),
+                    ),
                   const SizedBox(height: 12),
                   if (_importedBook != null &&
                       _importedBook!.chapterOffsets.length ==

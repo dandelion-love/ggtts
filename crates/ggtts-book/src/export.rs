@@ -154,8 +154,80 @@ impl<'a> Source<'a> {
     }
 }
 
+/// Export to a new destination without overwriting an existing file. Work is
+/// written in an exclusively created sibling directory, then published with an
+/// atomic hard link. Filesystems without hard-link support are refused.
+pub fn export_new_file(dir: &Path, out: &Path) -> Result<Value, String> {
+    export_new_file_cancellable(dir, out, None)
+}
+
+/// As [`export_new_file`], polling an optional cancellation signal before
+/// publishing the finished output. A completed hard link is the commit point.
+pub fn export_new_file_cancellable(
+    dir: &Path,
+    out: &Path,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+) -> Result<Value, String> {
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline export cancelled".into());
+    }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let format = Format::for_path(out)?;
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    struct Scratch {
+        path: PathBuf,
+        result: PathBuf,
+        partial: PathBuf,
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.result);
+            let _ = std::fs::remove_file(&self.partial);
+            let _ = std::fs::remove_dir(&self.path);
+        }
+    }
+    let scratch = loop {
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = parent.join(format!(".ggtts-export-{}-{next}", std::process::id()));
+        match std::fs::create_dir(&path) {
+            Ok(()) => {
+                let name = format!("result.{}", format.name());
+                let result = path.join(&name);
+                let partial = path.join(format!(".{name}.partial"));
+                break Scratch { path, result, partial };
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("could not prepare export: {e}")),
+        }
+    };
+    let mut report = export_with_cancel(dir, &scratch.result, cancel)?;
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline export cancelled".into());
+    }
+    std::fs::hard_link(&scratch.result, out)
+        .map_err(|e| format!("could not publish {} without overwriting: {e}", out.display()))?;
+    report["file"] = out.to_string_lossy().into_owned().into();
+    Ok(report)
+}
+
 /// Export the rendered book in `dir` to `out` (`.flac` or `.m4b`). Returns a report of the chapters and their marks.
 pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
+    export_with_cancel(dir, out, None)
+}
+
+fn export_with_cancel(
+    dir: &Path,
+    out: &Path,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+) -> Result<Value, String> {
+    let stopped = || cancel.is_some_and(|signal| signal.is_cancelled());
+    if stopped() {
+        return Err("offline export cancelled".into());
+    }
     let format = Format::for_path(out)?;
     let marker = std::fs::read_to_string(dir.join(BOOK_MARKER)).map_err(|_| {
         format!(
@@ -208,6 +280,9 @@ pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
     let mut album = String::new();
     let mut artists: Vec<String> = Vec::new();
     for stem in &stems {
+        if stopped() {
+            return Err("offline export cancelled".into());
+        }
         if !dir.join(stem).is_dir() {
             return Err(format!(
                 "chapter {stem} was planned but is not rendered: run render again to finish it"
@@ -315,6 +390,9 @@ pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
             let mut block = vec![0i16; 4096];
             let mut left = total;
             while left > 0 {
+                if stopped() {
+                    return Err("offline export cancelled".into());
+                }
                 let n = left.min(4096) as usize;
                 source.fill(&mut block[..n]).map_err(failed)?;
                 w.push(&block[..n]).map_err(failed)?;
@@ -335,7 +413,13 @@ pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
                 title: &album,
                 authors: &artists,
             };
-            crate::mp4::write_m4b(&partial, rate, total, &mp4_marks, &book, |buf| source.fill(buf)).map_err(failed)?;
+            crate::mp4::write_m4b(&partial, rate, total, &mp4_marks, &book, |buf| {
+                if stopped() {
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "offline export cancelled"));
+                }
+                source.fill(buf)
+            })
+            .map_err(failed)?;
         }
     }
     source.finish().map_err(failed)?;

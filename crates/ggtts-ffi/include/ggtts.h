@@ -22,7 +22,10 @@
  *  11  ggtts_prefetch_steer
  *  12  combined evidence, boundary streaming, catalog, steering and adaptive clock APIs
  *  13  ggtts_configure
- *  14  ggtts_version */
+ *  14  ggtts_version
+ *  15  ggtts_render_opts_adaptive_cancellable
+ *  16  ggtts_book_render_offline_cancellable
+ *  17  ggtts_book_export_cancellable */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -33,7 +36,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 14
+#define GGTTS_ABI_VERSION 17
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -181,6 +184,16 @@ typedef struct ggtts_boundary_event {
 typedef int32_t (*ggtts_boundary_fn)(void *user, const ggtts_boundary_event *event);
 int32_t ggtts_render_opts_boundaries_cancellable(uint64_t handle, const char *text,
     const char *options_json, uint64_t token, ggtts_boundary_fn callback, void *user);
+/* Incremental raw playback using reserve from an adaptive clock. The opening
+ * ceiling must be positive and smaller than the configured story ceiling. */
+int32_t ggtts_render_opts_adaptive_cancellable(uint64_t handle, const char *text,
+    const char *options_json, uint64_t cancel_id, uint64_t clock_id,
+    uint32_t opening_ceiling, ggtts_boundary_fn callback, void *user);
+/* Render an EPUB without playback pacing, with cancellable resumable chunks. */
+int32_t ggtts_book_render_offline_cancellable(uint64_t handle, const char *epub_path,
+    const char *out_dir, const char *options_json, uint64_t cancel_id);
+/* Publish a completed book to a new .flac or .m4b without replacing a file. */
+int32_t ggtts_book_export_cancellable(const char *work_dir, const char *output_path, uint64_t cancel_id);
 void ggtts_pcm_free(float *pcm, size_t len);
 int32_t ggtts_free(uint64_t handle);
 const char *ggtts_last_error(void);

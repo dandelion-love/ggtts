@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
+
+import 'android_epub_inspection.dart' show inspectEpubNative;
+import 'ggtts.dart' show CancellationApi, openGgtts;
 
 /// Conservative app limits, separate from the book parser's inflate limits.
 class EpubImportLimits {
@@ -171,15 +175,16 @@ Future<ImportedBook> inspectEpub(
   EpubImportLimits limits = const EpubImportLimits(),
   InspectorStarter? start,
   String? helperPath,
+  Future<String> Function(String)? nativeInspector,
 }) async {
-  if (!Platform.isWindows && start == null) {
+  if (!Platform.isWindows && start == null && nativeInspector == null) {
     throw UnsupportedError('EPUB import is available on Windows');
   }
   final helper = File(
     helperPath ??
         '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}ggtts-book.exe',
   );
-  if (!await helper.exists()) {
+  if (start != null && !await helper.exists()) {
     throw StateError('The EPUB reader is missing from this Windows build');
   }
   final source = File(file);
@@ -205,10 +210,20 @@ Future<ImportedBook> inspectEpub(
     } finally {
       await sink.close();
     }
-    process = await (start ?? Process.start)(helper.path, [
-      'inspect',
-      snapshot.path,
-    ]);
+    if (start == null) {
+      final inspect = nativeInspector ?? _inspectEpubOnWorker;
+      final json = await inspect(snapshot.path);
+      if (utf8.encode(json).length > limits.outputBytes) {
+        throw const FormatException(
+          'EPUB inspector output exceeds the app limit',
+        );
+      }
+      return ImportedBook.fromJson(
+        json,
+        maxTextCodeUnits: limits.textCodeUnits,
+      );
+    }
+    process = await start(helper.path, ['inspect', snapshot.path]);
     final child = process;
     Future<Uint8List> collect(Stream<List<int>> stream, int limit) async {
       final buffer = BytesBuilder(copy: false);
@@ -245,5 +260,16 @@ Future<ImportedBook> inspectEpub(
   } finally {
     process?.kill();
     await temp.delete(recursive: true);
+  }
+}
+
+/// Run the shared native EPUB inspector away from the UI isolate.
+Future<String> _inspectEpubOnWorker(String path) async {
+  final cancellation = CancellationApi(openGgtts());
+  final token = cancellation.create();
+  try {
+    return await Isolate.run(() => inspectEpubNative(path, token));
+  } finally {
+    cancellation.free(token);
   }
 }

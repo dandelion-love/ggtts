@@ -22,8 +22,8 @@ use ggtts_core::engine::Engine;
 use ggtts_core::hooks::Hooks;
 use ggtts_core::options::{self, Options};
 use ggtts_core::pipeline::{
-    plan_story, render_plan, render_story, render_story_streamed, DurationJudge, Observers, Output, RenderError,
-    RenderOptions, StorySeeds, StreamMode, StreamPiece,
+    render_plan, render_story, render_story_streamed, DurationJudge, Observers, Output, RenderError, RenderOptions,
+    StorySeeds, StreamMode, StreamPiece,
 };
 use ggtts_core::trace::{emit_header, Events, Header, JsonlEvents, NullEvents};
 use ggtts_models::{Cache, Fetch, ModelFile};
@@ -291,16 +291,18 @@ pub fn plan_with(
     profile: &ggtts_core::profile::Profile,
     text: &str,
 ) -> Result<Vec<ggtts_core::text::PlannedChunk>, Fail> {
-    let paragraphs: Vec<String> = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect();
-    if paragraphs.is_empty() {
+    let mut planner = ggtts_core::planning::StoryPlanner::new(*profile, text);
+    let mut chunks = Vec::new();
+    while let Some(paragraph) = planner
+        .next_paragraph(profile.story_ceiling)
+        .map_err(|e| arg_err(e.to_string()))?
+    {
+        chunks.extend(paragraph);
+    }
+    if chunks.is_empty() {
         return Err(arg_err("text is empty"));
     }
-    plan_story(profile, &paragraphs).map_err(|e| arg_err(e.to_string()))
+    Ok(chunks)
 }
 
 /// The story options: the seed as the salt, and the instruction the engine was loaded with (`None` renders exactly as
@@ -702,6 +704,72 @@ pub fn render_document_evidence(
     sink: EvidenceSink<'_>,
 ) -> Result<(Vec<f32>, u32), Fail> {
     render_document_inner(engine, text, options, None, Some(sink), None, None)
+}
+
+/// Incremental raw story rendering with a caller-supplied paragraph ceiling.
+/// The caller may read live playback feedback when the ceiling is requested.
+/// Only a paragraph's plan and audio are retained at once; output may already
+/// have been delivered if a later paragraph is invalid.
+pub fn render_document_incremental(
+    engine: &mut dyn Engine,
+    text: &str,
+    options: &Options,
+    signal: Option<&ggtts_core::cancel::CancelSignal>,
+    next_ceiling: &mut dyn FnMut(usize) -> ggtts_core::planning::PlanningChoice,
+    sink: &mut dyn FnMut(ggtts_core::pipeline::BoundaryStreamEvent<'_>) -> bool,
+) -> Result<ggtts_core::incremental::IncrementalReport, Fail> {
+    check_document(options, false)?;
+    if options.render.seed.is_some() {
+        return Err(key_err(
+            "render.seed",
+            "render.seed: incremental rendering needs story seeds",
+        ));
+    }
+    if stream_mode(options) != StreamMode::Raw {
+        return Err(key_err(
+            "output.stream",
+            "output.stream: incremental rendering requires raw streaming",
+        ));
+    }
+    if options.observe != Default::default() {
+        return Err(key_err("observe", "observe: incremental observation is not supported"));
+    }
+    let mut checked = options::check(options, &engine.capabilities())
+        .map_err(refusal_err)?
+        .options;
+    crate::resolve_steer(&mut checked, &mut |_| {}).map_err(refusal_err)?;
+    checked.read_steering().map_err(refusal_err)?;
+    let profile = checked.chunk_profile(engine.profile());
+    let opts = checked.render_options(engine.profile()).map_err(refusal_err)?;
+    let seeds = StorySeeds {
+        story_id: STORY,
+        salt: &opts.seed_salt,
+    };
+    let mut events = NullEvents;
+    let mut hooks = Hooks::new();
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    if let Some(signal) = signal {
+        obs = obs.with_cancel(signal);
+    }
+    let mut accept = |event: ggtts_core::pipeline::BoundaryStreamEvent<'_>| {
+        if sink(event) {
+            Ok(())
+        } else {
+            Err(STOPPED.to_string())
+        }
+    };
+    ggtts_core::incremental::render_incremental(
+        engine,
+        text,
+        &profile,
+        &seeds,
+        &mut DurationJudge,
+        &opts,
+        &mut obs,
+        next_ceiling,
+        &mut accept,
+    )
+    .map_err(render_error)
 }
 
 /// Raw PCM and planned chunk boundaries, with the same one-shot cancellation signal.
@@ -1144,6 +1212,14 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
     if let Some(v) = &req.voice {
         files.push(ModelFile::given("voice", v.clone()));
     }
+    // A manually supplied LiteRT decoder is just as much a part of the
+    // loaded model as an automatically resolved one. Preserve its identity for
+    // any resumable offline render using this engine.
+    if litert.is_none() {
+        if let Some(path) = &req.tuning.codec_litert {
+            files.push(ModelFile::given("codec_litert", path.clone()));
+        }
+    }
     files.extend(litert);
     let held = load_real(
         name,
@@ -1399,6 +1475,63 @@ mod planted {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn incremental_binding_refuses_unsupported_observation() {
+        let mut engine = ggtts_fake::FakeEngine::default();
+        let opts = ggtts_core::options::Options::from_render_json(
+            r#"{"output":{"stream":"raw"},"observe":{"trace":"trace.jsonl"}}"#,
+        )
+        .unwrap();
+        let result = super::render_document_incremental(
+            &mut engine,
+            "Hello.",
+            &opts,
+            None,
+            &mut |_| ggtts_core::planning::PlanningChoice {
+                ceiling: 45,
+                opening_ceiling: None,
+            },
+            &mut |_| true,
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn incremental_binding_honors_raw_stream_and_chunk_boundaries() {
+        use ggtts_core::pipeline::BoundaryStreamEvent;
+        let mut engine = ggtts_fake::FakeEngine::default();
+        let opts = ggtts_core::options::Options::from_render_json(r#"{"output":{"stream":"raw"}}"#).unwrap();
+        let mut samples = 0usize;
+        let mut final_boundaries = 0;
+        let report = super::render_document_incremental(
+            &mut engine,
+            "First.\nSecond.",
+            &opts,
+            None,
+            &mut |_| ggtts_core::planning::PlanningChoice {
+                ceiling: 45,
+                opening_ceiling: None,
+            },
+            &mut |event| {
+                match event {
+                    BoundaryStreamEvent::Pcm {
+                        start, samples: piece, ..
+                    } => {
+                        assert_eq!(start, samples);
+                        samples += piece.len();
+                    }
+                    BoundaryStreamEvent::ChunkComplete { end, end_of_input, .. } => {
+                        assert_eq!(end, samples);
+                        final_boundaries += usize::from(end_of_input);
+                    }
+                }
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(report.samples, samples);
+        assert_eq!(final_boundaries, 1);
+    }
 
     /// #758: a LiteRT decoder that cannot load (here, no GPU accelerator) is a refusal of `load.codec_runtime`, with
     /// its key, so the app's decoder picker can offer ggml; any other load failure stays an engine error with no key.

@@ -277,6 +277,35 @@ fn clock_get(id: u64) -> Result<Arc<RateClock>, Fail> {
         .cloned()
         .ok_or((GGTTS_ERR_HANDLE, "unknown adaptive clock".into()))
 }
+/// Snapshot the reserve associated with a render's clock. Before the first PCM
+/// establishes a rate the clock is unbound and no reserve is available.
+pub(crate) fn clock_planning_reserve(id: u64) -> Result<Option<ggtts_core::planning::PlaybackReserve>, Fail> {
+    let clock = clock_get(id)?;
+    let buffer = {
+        let state = clock
+            .state
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "clock state poisoned".into()))?;
+        if state.stopped {
+            return Err((GGTTS_ERR_STOPPED, "adaptive clock stopped".into()));
+        }
+        state.buffer.clone()
+    };
+    let Some(buffer) = buffer else {
+        return Ok(None);
+    };
+    if buffer.retired.load(Ordering::Acquire) {
+        return Err((GGTTS_ERR_STOPPED, "adaptive buffer freed".into()));
+    }
+    let metrics = buffer.buffer.metrics().map_err(err)?;
+    Ok(Some(ggtts_core::planning::PlaybackReserve {
+        available: metrics
+            .pending_frames
+            .saturating_add(metrics.submitted_unacknowledged_frames),
+        target: metrics.target_frames,
+    }))
+}
+
 impl Drop for RateClock {
     fn drop(&mut self) {
         if let Ok(state) = self.state.get_mut() {
@@ -624,6 +653,241 @@ mod tests {
             rate_stale_ms: 100,
         }
     }
+    #[test]
+    fn adaptive_render_streams_via_clock_and_shared_policy() {
+        use ggtts_core::cancel::{CancelOutcome, CancelSignal};
+        use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm};
+        struct Cancellable(ggtts_fake::FakeEngine);
+        impl Engine for Cancellable {
+            fn info(&self) -> &EngineInfo {
+                self.0.info()
+            }
+            fn profile(&self) -> &ggtts_core::profile::Profile {
+                self.0.profile()
+            }
+            fn capabilities(&self) -> ggtts_core::capabilities::Capabilities {
+                self.0.capabilities()
+            }
+            fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+                self.0.generate(req)
+            }
+            fn supports_cancellation(&self) -> bool {
+                true
+            }
+            fn generate_cancellable(
+                &mut self,
+                req: &ChunkRequest<'_>,
+                signal: &CancelSignal,
+            ) -> Result<CancelOutcome<Generated>, EngineError> {
+                if signal.is_cancelled() {
+                    Ok(CancelOutcome::Stopped)
+                } else {
+                    self.0.generate(req).map(CancelOutcome::Completed)
+                }
+            }
+            fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+                self.0.decode(codes)
+            }
+        }
+        struct Sink {
+            clock: u64,
+            buffer: u64,
+            cursor: usize,
+            completions: usize,
+            final_count: usize,
+        }
+        extern "C" fn receive(user: *mut std::ffi::c_void, event: *const super::super::BoundaryEvent) -> i32 {
+            let state = unsafe { &mut *(user as *mut Sink) };
+            let event = unsafe { &*event };
+            if event.kind == 0 {
+                assert_eq!(event.start, state.cursor);
+                if state.buffer == 0 {
+                    let mut c = config();
+                    c.capacity_frames = 1_000_000;
+                    c.initial_frames = 200_000;
+                    c.horizon_frames = 300_000;
+                    c.min_frames = 1;
+                    assert_eq!(unsafe { ggtts_adaptive_new(&c, &mut state.buffer) }, 0);
+                    assert_eq!(ggtts_adaptive_clock_bind(state.clock, state.buffer), 0);
+                }
+                assert_eq!(
+                    unsafe { ggtts_adaptive_push(state.buffer, event.samples, event.len, event.rate) },
+                    0
+                );
+                state.cursor += event.len;
+            } else {
+                assert_eq!(event.start, state.cursor);
+                state.completions += 1;
+                state.final_count += usize::from(event.flags & 8 != 0);
+            }
+            0
+        }
+        let options = super::super::Options::default();
+        let engine = super::super::Held::checked(Box::new(Cancellable(ggtts_fake::FakeEngine::default())), None);
+        let handle = super::super::register(&options, engine);
+        let mut clock = 0;
+        let mut token = 0;
+        assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut clock) }, 0);
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut token) }, 0);
+        let text =
+            std::ffi::CString::new("Opening。\nShort， then a longer sentence。 And another sentence。").unwrap();
+        let render = std::ffi::CString::new(r#"{"output":{"stream":"raw"}}"#).unwrap();
+        let mut sink = Sink {
+            clock,
+            buffer: 0,
+            cursor: 0,
+            completions: 0,
+            final_count: 0,
+        };
+        let rc = unsafe {
+            super::super::ggtts_render_opts_adaptive_cancellable(
+                handle,
+                text.as_ptr(),
+                render.as_ptr(),
+                token,
+                clock,
+                8,
+                Some(receive),
+                (&mut sink as *mut Sink).cast(),
+            )
+        };
+        assert_eq!(rc, 0, "{}", super::super::last_error());
+        assert!(sink.cursor > 0);
+        assert!(sink.completions >= 2);
+        assert_eq!(sink.final_count, 1);
+
+        // The same loaded engine can render an EPUB without playback pacing.
+        // A real model must have file hashes; this fake engine has no files.
+        super::super::loaded_identity().get_or_insert_with(HashMap::new).insert(
+            handle,
+            super::super::LoadedIdentity {
+                files: vec![],
+                speaker: None,
+            },
+        );
+        let book_path = super::super::shared_book_fixtures::nested().write_temp("ffi-offline");
+        let out = std::env::temp_dir().join(format!("ggtts-offline-{}-{}", std::process::id(), clock));
+        let book_c = std::ffi::CString::new(book_path.to_str().unwrap()).unwrap();
+        let out_c = std::ffi::CString::new(out.to_str().unwrap()).unwrap();
+        let mut offline_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut offline_token) }, 0);
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                book_c.as_ptr(),
+                out_c.as_ptr(),
+                std::ptr::null(),
+                offline_token,
+            )
+        };
+        assert_eq!(rc, 0, "{}", super::super::last_error());
+        assert!(std::fs::read_dir(&out).unwrap().any(|entry| entry
+            .unwrap()
+            .path()
+            .extension()
+            .is_some_and(|ext| ext == "flac")));
+        assert_eq!(super::super::ggtts_cancel_free(offline_token), 0);
+        // A changed voice identity must invalidate cached chapter chunks.
+        super::super::loaded_identity()
+            .get_or_insert_with(HashMap::new)
+            .get_mut(&handle)
+            .unwrap()
+            .speaker = Some("another-voice".into());
+        let mut next_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut next_token) }, 0);
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                book_c.as_ptr(),
+                out_c.as_ptr(),
+                std::ptr::null(),
+                next_token,
+            )
+        };
+        assert_eq!(rc, 0, "{}", super::super::last_error());
+        let manifest = std::fs::read_dir(&out)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("manifest.json"))
+            .find(|path| path.is_file())
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+        assert_eq!(value["manifest"]["engine"]["speaker"], "another-voice");
+        assert_eq!(super::super::ggtts_cancel_free(next_token), 0);
+        let target = out.with_extension("flac");
+        let target_c = std::ffi::CString::new(target.to_str().unwrap()).unwrap();
+        let mut export_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut export_token) }, 0);
+        assert_eq!(
+            unsafe { super::super::ggtts_book_export_cancellable(out_c.as_ptr(), target_c.as_ptr(), export_token) },
+            0
+        );
+        let saved = std::fs::read(&target).unwrap();
+        assert!(saved.starts_with(b"fLaC"));
+        assert_ne!(
+            unsafe { super::super::ggtts_book_export_cancellable(out_c.as_ptr(), target_c.as_ptr(), export_token) },
+            0
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), saved);
+        assert_eq!(super::super::ggtts_cancel_free(export_token), 0);
+        std::fs::remove_file(target).unwrap();
+        std::fs::remove_dir_all(out).unwrap();
+        std::fs::remove_file(book_path).unwrap();
+        assert_eq!(ggtts_adaptive_clock_free(clock), 0);
+        assert_eq!(ggtts_adaptive_free(sink.buffer), 0);
+        assert_eq!(super::super::ggtts_cancel_free(token), 0);
+        assert_eq!(super::super::ggtts_free(handle), 0);
+    }
+
+    #[test]
+    fn native_load_retains_and_releases_offline_identity() {
+        let json = std::ffi::CString::new(r#"{"load":{"engine":"fake"}}"#).unwrap();
+        let mut handle = 0;
+        assert_eq!(unsafe { super::super::ggtts_load_opts(json.as_ptr(), &mut handle) }, 0);
+        assert!(super::super::loaded_identity()
+            .get_or_insert_with(HashMap::new)
+            .contains_key(&handle));
+        let mut token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut token) }, 0);
+        assert_eq!(super::super::ggtts_cancel_signal(token), 0);
+        let input = std::ffi::CString::new("unused.epub").unwrap();
+        let output = std::ffi::CString::new("unused-output").unwrap();
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                input.as_ptr(),
+                output.as_ptr(),
+                std::ptr::null(),
+                token,
+            )
+        };
+        assert_eq!(rc, super::super::GGTTS_ERR_STOPPED);
+        assert_eq!(super::super::ggtts_cancel_free(token), 0);
+        assert_eq!(super::super::ggtts_free(handle), 0);
+        assert!(!super::super::loaded_identity()
+            .get_or_insert_with(HashMap::new)
+            .contains_key(&handle));
+    }
+
+    #[test]
+    fn planning_reserve_tracks_bound_audio_and_stopped_clock() {
+        let mut clock = 0;
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut clock) }, 0);
+        assert!(clock_planning_reserve(clock).unwrap().is_none());
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        assert_eq!(ggtts_adaptive_clock_bind(clock, id), 0);
+        let empty = clock_planning_reserve(clock).unwrap().unwrap();
+        assert_eq!((empty.available, empty.target), (0, 2));
+        let pcm = [1.0f32];
+        assert_eq!(unsafe { ggtts_adaptive_push(id, pcm.as_ptr(), 1, 24000) }, 0);
+        let queued = clock_planning_reserve(clock).unwrap().unwrap();
+        assert_eq!((queued.available, queued.target), (1, 2));
+        assert_eq!(ggtts_adaptive_clock_free(clock), 0);
+        assert!(clock_planning_reserve(clock).is_err());
+        assert_eq!(ggtts_adaptive_free(id), 0);
+    }
+
     #[test]
     fn validates_config_rate_offsets_and_terminal_state() {
         let short_size: usize = std::mem::size_of::<usize>();

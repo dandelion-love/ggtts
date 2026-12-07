@@ -401,3 +401,38 @@ fn a_missing_chapter_file_or_a_stranger_directory_is_refused() {
     assert!(err.contains("book.json"), "{err}");
     std::fs::remove_dir_all(&d).ok();
 }
+
+#[test]
+fn safe_export_does_not_replace_an_existing_file() {
+    let d = dir("safe-new-file");
+    let (out, _) = rendered(&d, false);
+    let target = d.join("book.flac");
+    std::fs::write(&target, b"existing file").unwrap();
+    assert!(ggtts_book::export::export_new_file(&out, &target).is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"existing file");
+    std::fs::remove_file(&target).unwrap();
+    let report = ggtts_book::export::export_new_file(&out, &target).unwrap();
+    assert!(claxon::FlacReader::open(&target).is_ok());
+    assert_eq!(report["file"], target.to_string_lossy().as_ref());
+    assert!(!std::fs::read_dir(&d)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|e| e.file_name().to_string_lossy().starts_with(".ggtts-export-")));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn cancelled_safe_export_leaves_no_destination_or_scratch() {
+    let d = dir("safe-cancel");
+    let (out, _) = rendered(&d, false);
+    let target = d.join("book.flac");
+    let signal = ggtts_core::cancel::CancelSignal::new();
+    signal.cancel();
+    assert!(ggtts_book::export::export_new_file_cancellable(&out, &target, Some(&signal)).is_err());
+    assert!(!target.exists());
+    assert!(!std::fs::read_dir(&d)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|e| e.file_name().to_string_lossy().starts_with(".ggtts-export-")));
+    std::fs::remove_dir_all(d).unwrap();
+}

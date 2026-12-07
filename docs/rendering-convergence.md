@@ -24,6 +24,8 @@ With a 12-character opening and a fixed 4,000 ms startup reserve, one longer-sto
 
 With the short opening and explicitly sequential scheduling, one longer-story run handed off first audio at 1.8 s, but missed 81,600 software frames (3.4 s), with three UI empty observations and RTF 0.81. The existing overlapped scheduler can wait for later generation before delivering the first decoded chunk; investigate a fast-first policy without assuming that faster first delivery alone solves continuity.
 
+An unshipped scheduler probe delivered the first chunk before overlapping later chunks. On the same short-opening story it handed off PCM at 1.7 s, had RTF 0.67, and missed 93,360 software frames (3.89 s), with one UI empty observation. It did not meet the continuity goal and the probe was removed. The result is one run and does not prove an audible gap.
+
 Before defaulting the path, test real Windows hardware across passages and longer reads, measure first audible speech and actual playback gaps as well as throughput, listen for phrasing changes, and verify stop, pause, resume, error recovery and text-following behavior. Compare against the current default using the same model and inputs. Determine the opening ceiling from evidence and model capabilities; do not interpret software queue counts as hardware underruns.
 
 ## Offline books

@@ -21,12 +21,12 @@ use ggtts_core::engine::{Engine, EngineInfo};
 use ggtts_core::flac::encode_flac;
 use ggtts_core::hooks::Hooks;
 use ggtts_core::options::Options;
-use ggtts_core::pipeline::{gap_samples, level, DurationJudge, Judge, Observers, RenderOptions};
+use ggtts_core::pipeline::{level, DurationJudge, Judge, Observers, RenderOptions};
 use ggtts_core::profile::Profile;
 use ggtts_core::trace::{emit_header, Events, Header, JsonlEvents, NullEvents};
 
 use crate::book::{Book, Chapter};
-use crate::manifest::{chunk_file, run_chapter, ChunkOutput, Draws, Resume, RunError};
+use crate::manifest::{run_chapter, ChunkOutput, Draws, Resume, RunError};
 use crate::plan::{ChapterPlan, DEFAULT_SEED_ROOT};
 
 /// What happened to one chapter.
@@ -254,59 +254,7 @@ fn join_chapter_with_spans(
     tags: &[(String, String)],
     cancel: Option<&ggtts_core::cancel::CancelSignal>,
 ) -> Result<(PathBuf, u32, u64, Vec<crate::manifest::SampleSpan>), String> {
-    let check_cancel = || {
-        if cancel.is_some_and(|s| s.is_cancelled()) {
-            Err("offline render cancelled; completed chunks can be resumed".to_string())
-        } else {
-            Ok(())
-        }
-    };
-    let mut read: Vec<f32> = Vec::new();
-    let mut rate = None;
-    let mut spans = Vec::with_capacity(plan.chunks.len());
-    for (i, chunk) in plan.chunks.iter().enumerate() {
-        check_cancel()?;
-        let start = read.len() as u64;
-        let path = dir.join(chunk_file(i));
-        let mut reader = claxon::FlacReader::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let sr = reader.streaminfo().sample_rate;
-        if *rate.get_or_insert(sr) != sr {
-            return Err(format!(
-                "{}: sample rate {sr}, not {}",
-                path.display(),
-                rate.unwrap_or(sr)
-            ));
-        }
-        for (n, s) in reader.samples().enumerate() {
-            if n % 4096 == 0 {
-                check_cancel()?;
-            }
-            let s = s.map_err(|e| format!("{}: {e}", path.display()))?;
-            read.push(s as f32 / 32768.0);
-        }
-        let end = read.len() as u64;
-        if end == start {
-            return Err(format!("{}: empty chunk audio", path.display()));
-        }
-        spans.push(crate::manifest::SampleSpan { start, end });
-        if i + 1 < plan.chunks.len() {
-            read.extend(std::iter::repeat_n(
-                0.0,
-                gap_samples(profile, &chunk.punct, chunk.last_in_para, sr),
-            ));
-        }
-    }
-    let rate = rate.ok_or_else(|| format!("chapter {} has no chunks", plan.chapter_id))?;
-    check_cancel()?;
-    level(profile, &mut read);
-    check_cancel()?;
-    let pcm: Vec<i16> = read.iter().map(|&x| ggtts_core::flac::to_i16(x)).collect();
-    let flac = encode_flac(&pcm, rate).map_err(|e| format!("{}: {e}", out.display()))?;
-    check_cancel()?;
-    let tagged = crate::flac::with_tags(&flac, tags).map_err(|e| format!("{}: {e}", out.display()))?;
-    check_cancel()?;
-    crate::manifest::write_atomic(out, &tagged).map_err(|e| format!("{}: {e}", out.display()))?;
-    Ok((out.to_path_buf(), rate, pcm.len() as u64, spans))
+    crate::chapter_join::join(profile, dir, plan, out, tags, cancel)
 }
 
 /// The tags a chapter FLAC carries: TITLE (the chapter), ALBUM (the book), one ARTIST per author, TRACKNUMBER (its
@@ -1123,12 +1071,12 @@ fn render_book_from_planner(
         let tags = chapter_tags(book, chapter, track, &plan);
         let (file, sample_rate, sample_count, spans) =
             join_chapter_with_spans(&profile, &dir, &plan, &out.join(format!("{stem}.flac")), &tags, cancel)?;
-        let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        crate::manifest::Manifest::record_chapter_with_spans(
+        let hash = crate::chapter_join::hash_file(&file, cancel)?;
+        crate::manifest::Manifest::record_chapter_with_spans_hash(
             &dir,
             &plan,
             &format!("{stem}.flac"),
-            &bytes,
+            &hash,
             sample_rate,
             sample_count,
             spans,

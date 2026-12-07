@@ -330,15 +330,14 @@ fn export_with_cancel(
         let recorded = body["chapter_file"]["sha256"].as_str().ok_or_else(|| {
             format!("chapter {stem} has no chapter file recorded in its manifest; run render again to finish it")
         })?;
-        let bytes =
-            std::fs::read(&file).map_err(|e| format!("chapter {stem} has no chapter file {}: {e}", file.display()))?;
-        if ggtts_core::seed::hex(&ggtts_core::seed::sha256(&bytes)) != recorded {
+        let hash = crate::chapter_join::hash_file(&file, cancel)
+            .map_err(|e| format!("chapter {stem} has no chapter file {}: {e}", file.display()))?;
+        if hash != recorded {
             return Err(format!(
                 "chapter {stem}'s file {} is not the one its manifest records; run render again to rebuild it",
                 file.display()
             ));
         }
-        drop(bytes);
         let reader = claxon::FlacReader::open(&file)
             .map_err(|e| format!("chapter {stem} has no chapter file {}: {e}", file.display()))?;
         let info = reader.streaminfo();

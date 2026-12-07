@@ -280,8 +280,10 @@ dependencies = [
  "ggtts-instruments",
  "ggtts-load",
  "ggtts-qwen3-tts",
+ "libc",
  "quick-xml",
  "serde_json",
+ "sha2",
  "zip",
 ]
 

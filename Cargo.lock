@@ -405,6 +405,7 @@ dependencies = [
  "libc",
  "quick-xml",
  "serde_json",
+ "sha2",
  "zip",
 ]
 

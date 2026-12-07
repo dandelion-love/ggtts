@@ -13,6 +13,7 @@
 
 mod archive;
 mod book;
+mod chapter_join;
 mod dom;
 mod error;
 pub mod export;

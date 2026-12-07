@@ -78,4 +78,53 @@ mod tests {
         std::fs::remove_file(dir.join(LOCK_NAME)).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
+    #[test]
+    #[ignore = "subprocess helper"]
+    fn child_holds_lock_until_terminated() {
+        use std::io::{Read, Write};
+        let dir = std::path::PathBuf::from(std::env::var_os("GGTTS_TEST_LOCK_DIR").unwrap());
+        let _guard = acquire(&dir).unwrap();
+        println!("locked");
+        std::io::stdout().flush().unwrap();
+        let mut byte = [0u8; 1];
+        let _ = std::io::stdin().read(&mut byte);
+    }
+
+    #[test]
+    fn lock_recovers_after_holder_process_is_killed() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join(format!("ggtts-book-lock-killed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "work_lock::tests::child_holds_lock_until_terminated",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("GGTTS_TEST_LOCK_DIR", &dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        loop {
+            let mut line = String::new();
+            assert!(
+                output.read_line(&mut line).unwrap() > 0,
+                "child exited before acquiring lock"
+            );
+            if line.contains("locked") {
+                break;
+            }
+        }
+        assert!(acquire(&dir).is_err());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let guard = acquire(&dir).unwrap();
+        drop(guard);
+        std::fs::remove_file(dir.join(LOCK_NAME)).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 }

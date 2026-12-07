@@ -198,3 +198,13 @@ fn optional_prefetch_can_flush_a_short_final_tail() {
     b.acknowledge_through(3).unwrap();
     assert_eq!(b.state(), State::Finished);
 }
+
+#[test]
+fn startup_arrival_excludes_consumer_wait_started_before_first_pcm() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    let before_arrival = Instant::now() - Duration::from_secs(5);
+    b.push(&[1.]).unwrap();
+    b.advance_wait_since(before_arrival, Instant::now());
+    assert!(b.waiting < Duration::from_secs(1));
+    assert_eq!(b.state(), State::Waiting);
+}

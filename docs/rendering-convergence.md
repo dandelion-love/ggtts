@@ -30,6 +30,10 @@ A 24-character subsequent chunk ceiling with the short opening also missed 47,28
 
 Before defaulting the path, test real Windows hardware across passages and longer reads, measure first audible speech and actual playback gaps as well as throughput, listen for phrasing changes, and verify stop, pause, resume, error recovery and text-following behavior. Compare against the current default using the same model and inputs. Determine the opening ceiling from evidence and model capabilities; do not interpret software queue counts as hardware underruns.
 
+An opt-in PCM-arrival trace (`GGTTS_TRACE_PIECE_TIMING=true`) records elapsed callback times and frame counts without speech text. In a short-opening run the first piece contained 1.89 s of audio and the next arrived 3.95 s later, consistent with the roughly 2 s software shortfall. These callback times include scheduler and backpressure effects, not separate stage timings.
+
+The adaptive buffer startup deadline previously included time before any PCM arrived; its clock now begins at the first accepted PCM, with unit tests for a consumer that was already waiting. On one longer Windows CPU UI run using adaptive planning, 12-character opening, a 2 s wait and boundary prefetch, the corrected controller handed off at 4.0 s but still recorded 59,040 missing frames (2.46 s) and one UI empty observation, with RTF 0.82. This is one unrandomized exploratory run, not a hardware or audible-gap measurement. The clock fix is not sufficient to establish continuity; the sequential incremental renderer and later-piece scheduling still need work.
+
 ## Research directions
 
 The controller must reason about both **playable reserve** and when the next ordered audio will be ready. Aggregate RTF does not capture bursty gaps; the existing trials show that handoff, output-gate release and audible onset are distinct. A short opening followed by a slow next chunk can empty the reserve even when the whole read is faster than real time. No finite startup reserve can guarantee uninterrupted playback for an arbitrarily long read when production is persistently slower than consumption.

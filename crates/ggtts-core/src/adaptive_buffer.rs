@@ -244,6 +244,11 @@ impl AdaptiveBuffer {
             .len()
             .min(self.cfg.capacity_frames - self.pcm.len() - self.in_flight);
         let next = self.written.checked_add(n as u64).ok_or("sample offset overflow")?;
+        if self.written == 0 && n > 0 {
+            // Startup reserve can only accumulate after the first PCM arrives.
+            // Do not charge a consumer wait that began during model inference.
+            self.wait_clock_floor = Some(std::time::Instant::now());
+        }
         self.pcm.extend(input[..n].iter().copied());
         self.written = next;
         Ok(n)
@@ -349,7 +354,7 @@ impl AdaptiveBuffer {
     /// Advance only the controller's waiting time; callers exclude user pause.
     /// The deadline is a policy target, not a bound on blocked native graphs.
     pub fn advance_wait(&mut self, elapsed: Duration) {
-        if !self.paused && !self.playing && !self.stopped && !self.waiting_boundary {
+        if self.written > 0 && !self.paused && !self.playing && !self.stopped && !self.waiting_boundary {
             self.waiting = self.waiting.saturating_add(elapsed);
         }
     }
@@ -407,6 +412,7 @@ impl AdaptiveBuffer {
             self.playing = true;
             self.release_reason = why;
             self.waiting = Duration::ZERO;
+            self.wait_clock_floor = None;
             State::Ready(why)
         } else {
             State::Waiting

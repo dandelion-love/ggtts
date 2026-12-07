@@ -422,11 +422,23 @@ Future<void> renderWithSession(
       Object? renderFailure;
       StackTrace? renderFailureStack;
       try {
+        final pieceTiming = Stopwatch()..start();
+        var pieceIndex = 0;
         await session.render(
           Map<String, Object?>.from(request['load'] as Map),
           request['text'] as String,
           Map<String, Object?>.from(request['render'] as Map),
           (piece) {
+            if (const bool.fromEnvironment('GGTTS_TRACE_PIECE_TIMING')) {
+              port.send({
+                'pieceTiming': {
+                  'index': pieceIndex++,
+                  'elapsed_us': pieceTiming.elapsedMicroseconds,
+                  'frames': piece.samples.length,
+                  'rate': piece.rate,
+                },
+              });
+            }
             adaptiveProducer?.beginPiece(piece);
             final deferEmpty =
                 request['adaptiveTrial'] == true &&
@@ -3807,6 +3819,11 @@ class _ReadPageState extends State<ReadPage> {
                 }
               });
             }
+            continue;
+          }
+          if (const bool.fromEnvironment('GGTTS_TRACE_PIECE_TIMING') &&
+              message['pieceTiming'] is Map) {
+            debugPrint('ggtts-piece ${jsonEncode(message['pieceTiming'])}');
             continue;
           }
           if (message['audioReady'] == true) {

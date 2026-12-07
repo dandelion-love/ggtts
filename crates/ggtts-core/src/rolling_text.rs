@@ -4,22 +4,22 @@ use crate::text::{ends_sentence, strip, validate_speech, PlannedChunk};
 
 #[derive(Clone)]
 struct Clause<'a> {
-    prefix: String,
+    prefix: std::sync::Arc<str>,
+    prefix_offset: usize,
+    prefix_chars: usize,
     body: &'a str,
-    mark: String,
+    mark: std::sync::Arc<str>,
     chars: usize,
 }
 impl Clause<'_> {
     fn take(&mut self, n: usize) -> String {
         let mut out = String::new();
-        let from_prefix = self.prefix.chars().count().min(n);
-        let split = self
-            .prefix
-            .char_indices()
-            .nth(from_prefix)
-            .map_or(self.prefix.len(), |(i, _)| i);
-        out.push_str(&self.prefix[..split]);
-        self.prefix.drain(..split);
+        let rest = &self.prefix[self.prefix_offset..];
+        let from_prefix = self.prefix_chars.min(n);
+        let split = rest.char_indices().nth(from_prefix).map_or(rest.len(), |(i, _)| i);
+        out.push_str(&rest[..split]);
+        self.prefix_offset += split;
+        self.prefix_chars -= from_prefix;
         let remaining = n - from_prefix;
         let split = self
             .body
@@ -125,11 +125,14 @@ impl<'a> RollingText<'a> {
                 break;
             }
         }
-        let chars = prefix.chars().count() + body.chars().count();
+        let prefix_chars = prefix.chars().count();
+        let chars = prefix_chars + body.chars().count();
         Some(Clause {
-            prefix,
+            prefix: prefix.into(),
+            prefix_offset: 0,
+            prefix_chars,
             body,
-            mark,
+            mark: mark.into(),
             chars,
         })
     }
@@ -142,7 +145,7 @@ impl<'a> RollingText<'a> {
         }
         let count = part.chars;
         let mut current = part.take(count);
-        let mut mark = part.mark;
+        let mut mark = part.mark.to_string();
         while let Some(mut next) = self.clause() {
             let can_merge = current.chars().count() + next.chars + mark.chars().count().max(1) <= ceiling
                 && !(self.profile.split_at_sentence_end && ends_sentence(&self.profile, &mark));
@@ -157,7 +160,7 @@ impl<'a> RollingText<'a> {
             }
             let count = next.chars;
             current.push_str(&next.take(count));
-            mark = next.mark;
+            mark = next.mark.to_string();
         }
         Some((current, mark))
     }

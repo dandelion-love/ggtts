@@ -48,7 +48,7 @@ fn ceiling_can_change_between_paragraphs_without_changing_existing_chunks() {
     assert_eq!(first, snapshot);
     assert!(first.iter().all(|chunk| chunk.para == 0));
     assert!(second.iter().all(|chunk| chunk.para == 1));
-    assert_eq!(second.last().unwrap().last_in_para, true);
+    assert!(second.last().unwrap().last_in_para);
     assert!(first.iter().all(|chunk| chunk.text.chars().count() <= 13));
     assert!(second.iter().any(|chunk| chunk.text.chars().count() > 13));
 }

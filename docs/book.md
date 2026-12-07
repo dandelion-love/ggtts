@@ -7,7 +7,11 @@ been removed; EPUB handling and rendering are shared native library features.
 Choose an EPUB in the app, then choose **Export audiobook** and an output file.
 The app retains a work directory beside the output so a cancelled or interrupted
 render can resume. Completed work is reused only when its recorded input and
-model identity match. Export publishes a new file without replacing an existing
+model identity match. A render interrupted before all chapters finish cannot be
+exported until it is resumed. Older work directories without a completion record
+are resumed once before export; completed chunks can still be reused. Render and
+export hold an exclusive work-directory lock while they run. Export publishes a
+new file without replacing an existing
 one; the destination filesystem must support hard links. M4B output includes
 chapter markers. Rendering plans one chapter at a time, although the EPUB is
 currently parsed in full within the limits below. Offline scheduling can overlap
@@ -81,7 +85,7 @@ copyright page, table of contents, index, colophon, imprint, errata and the like
 
 ## Limits
 
-A book is read under resource limits (`Limits`, with `Book::read_with_limits` for other values):
+The Windows app limits an EPUB file to 32 MiB, and limits both a single inflated entry and the total expanded book to 16 MiB. The native library defaults below are higher (`Limits`, with `Book::read_with_limits` for other values):
 
 | Limit | Default | Refusal |
 |---|---|---|

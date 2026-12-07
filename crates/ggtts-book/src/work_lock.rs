@@ -1,0 +1,81 @@
+//! Process-held lock for a resumable book work directory.
+use std::fs::{File, OpenOptions};
+use std::path::Path;
+
+pub(crate) const LOCK_NAME: &str = ".ggtts-book.lock";
+
+/// The lock file is deliberately persistent: deleting it could let another
+/// process lock a different inode while the first process is still active.
+pub(crate) fn acquire(dir: &Path) -> Result<File, String> {
+    let path = dir.join(LOCK_NAME);
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    let file = options.open(&path).map_err(|e| {
+        format!(
+            "book work directory is unavailable or in use (book.json cannot be accessed): {}: {e}",
+            dir.display()
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor stays open for the lifetime of the guard.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(format!("book work directory is in use: {}", dir.display()));
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    return Err("book work directory locking is unsupported on this platform".into());
+    #[cfg(any(unix, windows))]
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lock_excludes_a_second_handle_and_releases_on_drop() {
+        let dir = std::env::temp_dir().join(format!("ggtts-book-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = acquire(&dir).unwrap();
+        assert!(acquire(&dir).is_err());
+        drop(first);
+        let again = acquire(&dir).unwrap();
+        drop(again);
+        std::fs::remove_file(dir.join(LOCK_NAME)).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    #[ignore = "subprocess helper"]
+    fn child_process_lock() {
+        let dir = std::path::PathBuf::from(std::env::var_os("GGTTS_TEST_LOCK_DIR").unwrap());
+        let should_succeed = std::env::var_os("GGTTS_TEST_LOCK_AVAILABLE").unwrap() == "1";
+        assert_eq!(acquire(&dir).is_ok(), should_succeed);
+    }
+
+    #[test]
+    fn lock_excludes_another_process_and_is_released() {
+        let dir = std::env::temp_dir().join(format!("ggtts-book-lock-process-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let try_child = |available: &str| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "work_lock::tests::child_process_lock", "--ignored"])
+                .env("GGTTS_TEST_LOCK_DIR", &dir)
+                .env("GGTTS_TEST_LOCK_AVAILABLE", available)
+                .status()
+                .unwrap()
+                .success()
+        };
+        let first = acquire(&dir).unwrap();
+        assert!(try_child("0"));
+        drop(first);
+        assert!(try_child("1"));
+        std::fs::remove_file(dir.join(LOCK_NAME)).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+}

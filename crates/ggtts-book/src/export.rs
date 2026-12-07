@@ -171,6 +171,7 @@ pub fn export_new_file_cancellable(
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err("offline export cancelled".into());
     }
+    let _work_lock = crate::work_lock::acquire(dir)?;
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let format = Format::for_path(out)?;
@@ -216,6 +217,7 @@ pub fn export_new_file_cancellable(
 
 /// Export the rendered book in `dir` to `out` (`.flac` or `.m4b`). Returns a report of the chapters and their marks.
 pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
+    let _work_lock = crate::work_lock::acquire(dir)?;
     export_with_cancel(dir, out, None)
 }
 
@@ -242,6 +244,11 @@ fn export_with_cancel(
         )
     };
     let marker: Value = serde_json::from_str(&marker).map_err(|_| not_a_marker())?;
+    if marker.get("complete").and_then(Value::as_bool) != Some(true) {
+        return Err(
+            "book render is incomplete or predates completion tracking; resume the render before export".into(),
+        );
+    }
     let book_id = marker
         .get("book_id")
         .and_then(Value::as_str)
@@ -277,6 +284,7 @@ fn export_with_cancel(
     let mut chapters = Vec::new();
     let mut seed_root: Option<String> = None;
     let mut engine: Option<Value> = None;
+    let mut render: Option<Value> = None;
     let mut album = String::new();
     let mut artists: Vec<String> = Vec::new();
     for stem in &stems {
@@ -310,6 +318,12 @@ fn export_with_cancel(
         if engine.get_or_insert_with(|| this_engine.clone()) != &this_engine {
             return Err(format!(
                 "chapter {stem} was rendered by another engine than the chapters before it"
+            ));
+        }
+        let this_render = body.get("render").cloned().unwrap_or(Value::Null);
+        if render.get_or_insert_with(|| this_render.clone()) != &this_render {
+            return Err(format!(
+                "chapter {stem} was rendered with different settings than the chapters before it"
             ));
         }
         let file = dir.join(format!("{stem}.flac"));

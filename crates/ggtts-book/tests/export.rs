@@ -177,7 +177,8 @@ fn an_unfinished_render_is_refused() {
             self.0.decode(codes)
         }
     }
-    let err = render_command(&book, &out, "root", || {
+    render_command(&book, &out, "root", fake).unwrap();
+    let err = render_command(&book, &out, "changed-root", || {
         Ok(LoadedEngine {
             engine: Box::new(Dies(FakeEngine::default(), 0)),
             files: vec![],
@@ -187,11 +188,30 @@ fn an_unfinished_render_is_refused() {
     .unwrap_err();
     assert!(err.contains("killed"), "{err}");
     let err = export(&out, &d.join("book.flac")).unwrap_err();
-    assert!(
-        err.contains("not fully rendered") || err.contains("has no chapter file"),
-        "{err}"
-    );
+    assert!(err.contains("render is incomplete"), "{err}");
     assert!(!d.join("book.flac").exists());
+    render_command(&book, &out, "changed-root", fake).unwrap();
+    export(&out, &d.join("book.flac")).unwrap();
+    // A revised EPUB can keep its identifier. A failed rerender must not
+    // publish untouched chapters from the old edition under that same ID.
+    let mut revised = ggtts_book::Book::open(&book).unwrap();
+    let original_id = revised.book_id();
+    for chapter in revised.chapters.iter_mut().filter(|c| !c.skippable) {
+        chapter.blocks.push(ggtts_book::Block::Paragraph {
+            text: "A revised paragraph.".into(),
+        });
+    }
+    assert_eq!(revised.book_id(), original_id);
+    let mut engine = Dies(FakeEngine::default(), 0);
+    let profile = *ggtts_core::engine::Engine::profile(&engine);
+    let plans = ggtts_book::plan::plan_book(&profile, &revised, "changed-root").unwrap();
+    let err = ggtts_book::render::render_book(&mut engine, &revised, &plans, &out).unwrap_err();
+    assert!(err.contains("killed"), "{err}");
+    let second_output = d.join("revised.flac");
+    assert!(export(&out, &second_output)
+        .unwrap_err()
+        .contains("render is incomplete"));
+    assert!(!second_output.exists());
     std::fs::remove_dir_all(&d).ok();
     std::fs::remove_dir_all(book.parent().unwrap()).ok();
 }
@@ -435,4 +455,28 @@ fn cancelled_safe_export_leaves_no_destination_or_scratch() {
         .filter_map(Result::ok)
         .any(|e| e.file_name().to_string_lossy().starts_with(".ggtts-export-")));
     std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn different_render_settings_are_refused_even_if_marker_says_complete() {
+    let d = dir("render-settings");
+    let (out, report) = rendered(&d, false);
+    let s = stem(&report, 5);
+    edit_manifest(&out, &s, |m| m["render"] = serde_json::json!({"language": "changed"}));
+    let err = export(&out, &d.join("book.flac")).unwrap_err();
+    assert!(err.contains("different settings"), "{err}");
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
+fn old_marker_without_completion_must_be_resumed() {
+    let d = dir("legacy-completion");
+    let (out, _) = rendered(&d, false);
+    let path = out.join("book.json");
+    let mut marker: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    marker.as_object_mut().unwrap().remove("complete");
+    std::fs::write(path, marker.to_string()).unwrap();
+    let err = export(&out, &d.join("book.flac")).unwrap_err();
+    assert!(err.contains("predates completion tracking"), "{err}");
+    std::fs::remove_dir_all(&d).ok();
 }

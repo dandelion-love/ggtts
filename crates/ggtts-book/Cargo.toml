@@ -26,6 +26,9 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # XHTML, OPF, NCX and container.xml. escape-html resolves the HTML5 named entities (&nbsp;, &mdash;) XHTML books use.
 quick-xml = { version = "0.37", features = ["escape-html"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 # The tests drive the render loop with the fake engine directly.
 ggtts-fake.workspace = true

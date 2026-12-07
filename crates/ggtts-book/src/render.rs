@@ -242,7 +242,7 @@ pub fn join_chapter(
     out: &Path,
     tags: &[(String, String)],
 ) -> Result<PathBuf, String> {
-    join_chapter_with_spans(profile, dir, plan, out, tags).map(|result| result.0)
+    join_chapter_with_spans(profile, dir, plan, out, tags, None).map(|result| result.0)
 }
 
 /// The final level step changes values, not sample positions; gaps are excluded from each span.
@@ -252,11 +252,20 @@ fn join_chapter_with_spans(
     plan: &ChapterPlan,
     out: &Path,
     tags: &[(String, String)],
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
 ) -> Result<(PathBuf, u32, u64, Vec<crate::manifest::SampleSpan>), String> {
+    let check_cancel = || {
+        if cancel.is_some_and(|s| s.is_cancelled()) {
+            Err("offline render cancelled; completed chunks can be resumed".to_string())
+        } else {
+            Ok(())
+        }
+    };
     let mut read: Vec<f32> = Vec::new();
     let mut rate = None;
     let mut spans = Vec::with_capacity(plan.chunks.len());
     for (i, chunk) in plan.chunks.iter().enumerate() {
+        check_cancel()?;
         let start = read.len() as u64;
         let path = dir.join(chunk_file(i));
         let mut reader = claxon::FlacReader::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -268,7 +277,10 @@ fn join_chapter_with_spans(
                 rate.unwrap_or(sr)
             ));
         }
-        for s in reader.samples() {
+        for (n, s) in reader.samples().enumerate() {
+            if n % 4096 == 0 {
+                check_cancel()?;
+            }
             let s = s.map_err(|e| format!("{}: {e}", path.display()))?;
             read.push(s as f32 / 32768.0);
         }
@@ -285,10 +297,14 @@ fn join_chapter_with_spans(
         }
     }
     let rate = rate.ok_or_else(|| format!("chapter {} has no chunks", plan.chapter_id))?;
+    check_cancel()?;
     level(profile, &mut read);
+    check_cancel()?;
     let pcm: Vec<i16> = read.iter().map(|&x| ggtts_core::flac::to_i16(x)).collect();
     let flac = encode_flac(&pcm, rate).map_err(|e| format!("{}: {e}", out.display()))?;
+    check_cancel()?;
     let tagged = crate::flac::with_tags(&flac, tags).map_err(|e| format!("{}: {e}", out.display()))?;
+    check_cancel()?;
     crate::manifest::write_atomic(out, &tagged).map_err(|e| format!("{}: {e}", out.display()))?;
     Ok((out.to_path_buf(), rate, pcm.len() as u64, spans))
 }
@@ -332,14 +348,16 @@ fn claim_output(out: &Path, book_id: &str) -> Result<(), String> {
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let has_entries = std::fs::read_dir(out).map_err(|e| e.to_string())?.next().is_some();
+            let has_entries = std::fs::read_dir(out)
+                .map_err(|e| e.to_string())?
+                .any(|entry| entry.map_or(true, |e| e.file_name() != crate::work_lock::LOCK_NAME));
             if has_entries {
                 return Err(format!(
                     "{} is not empty and holds no {BOOK_MARKER}: render into an empty directory or one this tool wrote",
                     out.display()
                 ));
             }
-            write_marker(out, book_id, &[])
+            write_marker(out, book_id, &[], false)
         }
         Err(e) => Err(format!("{}: {e}", marker.display())),
     }
@@ -349,9 +367,11 @@ fn claim_output(out: &Path, book_id: &str) -> Result<(), String> {
 pub const MARKER_FORMAT: &str = "ggtts-book-output/1";
 
 /// Write `book.json`: the book rendered into `out`, and the chapter directories its latest render planned, in order.
-fn write_marker(out: &Path, book_id: &str, chapters: &[String]) -> Result<(), String> {
+fn write_marker(out: &Path, book_id: &str, chapters: &[String], complete: bool) -> Result<(), String> {
     let marker = out.join(BOOK_MARKER);
-    let text = serde_json::json!({"format": MARKER_FORMAT, "book_id": book_id, "chapters": chapters}).to_string();
+    let text =
+        serde_json::json!({"format": MARKER_FORMAT, "book_id": book_id, "chapters": chapters, "complete": complete})
+            .to_string();
     crate::manifest::write_atomic(&marker, text.as_bytes()).map_err(|e| format!("{}: {e}", marker.display()))
 }
 
@@ -519,7 +539,10 @@ pub fn render_command_options(
     // The output is claimed before the trace file is created, so a render refused for another book's --out leaves an
     // existing trace file as it was.
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    claim_output(out, &book.book_id())?;
+    {
+        let _work_lock = crate::work_lock::acquire(out)?;
+        claim_output(out, &book.book_id())?;
+    }
     let trace_level = options.observe.trace_level.unwrap_or(1);
     let mut trace = match &options.observe.trace {
         Some(path) => Some(
@@ -1026,8 +1049,9 @@ fn render_book_from_planner(
     let include_skippable = settings.include_skippable;
     let mut hooks = Hooks::new();
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let _work_lock = crate::work_lock::acquire(out)?;
     claim_output(out, &book.book_id())?;
-    write_marker(out, &book.book_id(), planned)?;
+    write_marker(out, &book.book_id(), planned, false)?;
     let mut reports = Vec::new();
     let mut track = 0;
     for (i, chapter) in book.chapters.iter().take(count).enumerate() {
@@ -1098,7 +1122,7 @@ fn render_book_from_planner(
         track += 1;
         let tags = chapter_tags(book, chapter, track, &plan);
         let (file, sample_rate, sample_count, spans) =
-            join_chapter_with_spans(&profile, &dir, &plan, &out.join(format!("{stem}.flac")), &tags)?;
+            join_chapter_with_spans(&profile, &dir, &plan, &out.join(format!("{stem}.flac")), &tags, cancel)?;
         let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         crate::manifest::Manifest::record_chapter_with_spans(
             &dir,
@@ -1121,6 +1145,10 @@ fn render_book_from_planner(
             },
         });
     }
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline render cancelled; completed chunks can be resumed".into());
+    }
+    write_marker(out, &book.book_id(), planned, true)?;
     Ok(reports)
 }
 

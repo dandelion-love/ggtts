@@ -35,3 +35,5 @@ pub use xhtml::Block;
 
 /// The `format` of the chapter model JSON returned by EPUB inspection. A reader checks it before trusting the rest.
 pub const CHAPTERS_FORMAT: &str = "ggtts-book-chapters/1";
+
+mod work_lock;

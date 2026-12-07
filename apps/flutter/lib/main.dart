@@ -5443,11 +5443,7 @@ class _ReadPageState extends State<ReadPage> {
                       );
                     },
                   ),
-                  if (widget.offlineExportEnabledOverride ??
-                      (Platform.isWindows &&
-                          const bool.fromEnvironment(
-                            'GGTTS_EXPERIMENTAL_OFFLINE_EXPORT',
-                          )))
+                  if (widget.offlineExportEnabledOverride ?? Platform.isWindows)
                     OutlinedButton.icon(
                       key: const Key('export_book'),
                       onPressed: !_busy && _caps?['cancellable'] == true

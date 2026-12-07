@@ -120,7 +120,6 @@ class Driver {
             ? const ReadApp()
             : MaterialApp(
                 home: ReadPage(
-                  offlineExportEnabledOverride: true,
                   offlineBookPicker: () async => offlineEpub,
                   offlineSavePicker: () async => offlineOutput,
                 ),

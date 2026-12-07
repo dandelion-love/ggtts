@@ -46,6 +46,8 @@ On the second passage, increasing the experimental adaptive-output wait from 2,5
 
 With a different story seed on that same second passage, one run per arm gave the existing default an 8.3 s first handoff, zero missing software frames and no UI empty observation (RTF 0.66); the 3,000 ms adaptive-output candidate handed off at 7.6 s, also had zero missing software frames, and showed one UI empty observation (RTF 0.67). The generated audio durations and chunk plans differ between arms. These two sequential runs do not establish an audible-continuity or general-purpose result.
 
+On the complete 243-character public story, including a short title, one Windows CPU UI run per arm exposed a startup tradeoff: the existing default handed off at 3.6 s and recorded 58,800 missing software frames (2.45 s); the short-opening adaptive-output candidate with a 3,000 ms wait handed off at 6.7 s and recorded zero missing software frames. Both reported one UI empty-buffer observation and RTF 0.65. The runs were sequential and unrandomized; neither the queue observation nor the software counters establish audible continuity. This case favors further investigation of reserve before a very short opening, not a universal fixed wait.
+
 ## Research directions
 
 The controller must reason about both **playable reserve** and when the next ordered audio will be ready. Aggregate RTF does not capture bursty gaps; the existing trials show that handoff, output-gate release and audible onset are distinct. A short opening followed by a slow next chunk can empty the reserve even when the whole read is faster than real time. No finite startup reserve can guarantee uninterrupted playback for an arbitrarily long read when production is persistently slower than consumption.

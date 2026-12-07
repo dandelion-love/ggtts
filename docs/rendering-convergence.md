@@ -36,6 +36,8 @@ The adaptive buffer startup deadline previously included time before any PCM arr
 
 A separate unshipped probe ran the existing overlapped scheduler within each incrementally planned paragraph and preserved global sample and seed positions in a deterministic engine test. On the longer Windows CPU story, with adaptive buffering and prefetch, one run handed off first audio at 5.5 s, recorded 75,120 missing software frames (3.13 s), and had RTF 0.74. This did not improve continuity over the sequential incremental trial; the probe was removed. Replanning only at paragraph boundaries and waiting on later work within each paragraph are still limitations, and software counters are not audible-gap measurements.
 
+On the same Windows CPU story, an explicit batched scheduler with the short opening handed off first PCM at 2.3 s and achieved RTF 0.57, but recorded 159,840 missing software frames (6.66 s) and two UI empty observations. The second piece arrived 5.83 s after the first, which contained 1.89 s of audio. This single unrandomized trial suggests batching can improve throughput while worsening playback continuity; consider it for offline rendering, not as evidence for a playback default.
+
 ## Research directions
 
 The controller must reason about both **playable reserve** and when the next ordered audio will be ready. Aggregate RTF does not capture bursty gaps; the existing trials show that handoff, output-gate release and audible onset are distinct. A short opening followed by a slow next chunk can empty the reserve even when the whole read is faster than real time. No finite startup reserve can guarantee uninterrupted playback for an arbitrarily long read when production is persistently slower than consumption.

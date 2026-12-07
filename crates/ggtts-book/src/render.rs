@@ -821,7 +821,7 @@ pub fn render_book_judged(
     render_book_judged_cancellable(engine, book, plans, out, settings, judge, events, None)
 }
 
-/// Render at full generation speed without a playback buffer. A cancellation
+/// Render without playback pacing. A cancellation
 /// signal, when supplied, stops generation and leaves completed chunks resumable.
 #[allow(clippy::too_many_arguments)]
 pub fn render_book_judged_cancellable(
@@ -837,36 +837,109 @@ pub fn render_book_judged_cancellable(
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err("offline render cancelled".into());
     }
-    let include_skippable = settings.include_skippable;
-    let mut hooks = Hooks::new();
-    // A chapter's manifest records the redraws its chunks were rendered with, whoever planned it.
-    let plans: Vec<ChapterPlan> = plans
-        .iter()
-        .map(|p| ChapterPlan {
-            redraw: settings.opts.redraw,
-            ..p.clone()
-        })
-        .collect();
-    let plans = &plans[..];
-    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    claim_output(out, &book.book_id())?;
-    // Record which chapters this render plans, before rendering any: `export` takes exactly these, so a directory a
-    // render with other options left behind is never exported, and a planned chapter that is missing is refused.
     let planned: Vec<String> = book
         .chapters
         .iter()
         .zip(plans)
         .enumerate()
-        .filter(|(_, (c, p))| (include_skippable || !c.skippable) && !p.chunks.is_empty())
+        .filter(|(_, (c, p))| (settings.include_skippable || !c.skippable) && !p.chunks.is_empty())
         .map(|(i, (c, _))| chapter_stem(i, c))
         .collect();
-    write_marker(out, &book.book_id(), &planned)?;
+    render_book_from_planner(
+        engine,
+        book,
+        out,
+        settings,
+        judge,
+        events,
+        cancel,
+        &planned,
+        plans.len(),
+        &mut |i, _| Ok(plans[i].clone()),
+    )
+}
+
+/// Render an EPUB without planning every chapter in advance. The book marker
+/// names all speakable chapters before output begins, so incomplete work is
+/// never mistaken for a finished export. A later planning failure can occur
+/// after earlier chapters have been saved and can be resumed.
+#[allow(clippy::too_many_arguments)]
+pub fn render_book_lazy_cancellable(
+    engine: &mut dyn Engine,
+    book: &Book,
+    profile: &Profile,
+    engine_identity: &serde_json::Value,
+    render_identity: &serde_json::Value,
+    out: &Path,
+    settings: &BookRender,
+    judge: &mut dyn Judge,
+    events: &mut dyn Events,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+) -> Result<Vec<ChapterReport>, String> {
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline render cancelled".into());
+    }
+    let book_id = book.book_id();
+    let planned: Vec<String> = book
+        .chapters
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            (settings.include_skippable || !c.skippable)
+                && c.blocks
+                    .iter()
+                    .any(|b| ggtts_core::text::validate_speech(b.text()).is_ok())
+        })
+        .map(|(i, c)| chapter_stem(i, c))
+        .collect();
+    render_book_from_planner(
+        engine,
+        book,
+        out,
+        settings,
+        judge,
+        events,
+        cancel,
+        &planned,
+        book.chapters.len(),
+        &mut |_, chapter| {
+            let mut plan = crate::plan::plan_chapter(profile, &book_id, chapter, DEFAULT_SEED_ROOT)?;
+            plan.engine = engine_identity.clone();
+            plan.render = render_identity.clone();
+            Ok(plan)
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_book_from_planner(
+    engine: &mut dyn Engine,
+    book: &Book,
+    out: &Path,
+    settings: &BookRender,
+    judge: &mut dyn Judge,
+    events: &mut dyn Events,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    planned: &[String],
+    count: usize,
+    make_plan: &mut dyn FnMut(usize, &Chapter) -> Result<ChapterPlan, String>,
+) -> Result<Vec<ChapterReport>, String> {
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline render cancelled".into());
+    }
+    let include_skippable = settings.include_skippable;
+    let mut hooks = Hooks::new();
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    claim_output(out, &book.book_id())?;
+    write_marker(out, &book.book_id(), planned)?;
     let mut reports = Vec::new();
     let mut track = 0;
-    for (i, (chapter, plan)) in book.chapters.iter().zip(plans).enumerate() {
+    for (i, chapter) in book.chapters.iter().take(count).enumerate() {
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Err("offline render cancelled; completed chunks can be resumed".into());
         }
+        let mut plan = make_plan(i, chapter)?;
+        plan.redraw = settings.opts.redraw;
         if let Some(reason) = chapter
             .skip_reason
             .clone()
@@ -889,7 +962,7 @@ pub fn render_book_judged_cancellable(
         let stem = chapter_stem(i, chapter);
         let dir = out.join(&stem);
         let mut rendered = Vec::new();
-        let start: Resume = run_chapter(&dir, plan, |p, index| {
+        let start: Resume = run_chapter(&dir, &plan, |p, index| {
             if cancel.is_some_and(|signal| signal.is_cancelled()) {
                 return Err("offline render cancelled".into());
             }
@@ -913,13 +986,13 @@ pub fn render_book_judged_cancellable(
         }
         let profile = *engine.profile();
         track += 1;
-        let tags = chapter_tags(book, chapter, track, plan);
+        let tags = chapter_tags(book, chapter, track, &plan);
         let (file, sample_rate, sample_count, spans) =
-            join_chapter_with_spans(&profile, &dir, plan, &out.join(format!("{stem}.flac")), &tags)?;
+            join_chapter_with_spans(&profile, &dir, &plan, &out.join(format!("{stem}.flac")), &tags)?;
         let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         crate::manifest::Manifest::record_chapter_with_spans(
             &dir,
-            plan,
+            &plan,
             &format!("{stem}.flac"),
             &bytes,
             sample_rate,

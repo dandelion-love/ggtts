@@ -1473,22 +1473,18 @@ pub unsafe extern "C" fn ggtts_book_render_offline_cancellable(
             if opts.frame_streams() {
                 return Err((GGTTS_ERR_ARG, "offline book rendering requires chunk delivery".into()));
             }
-            let mut plans = ggtts_book::plan::plan_book(&profile, &book, ggtts_book::plan::DEFAULT_SEED_ROOT)
-                .map_err(|e| (GGTTS_ERR_ARG, e))?;
             let source = ggtts_book::render::provenance(engine, &hashes, identity.speaker.as_deref());
             let render_identity = ggtts_book::render::render_identity(&checked, engine.info());
-            for plan in &mut plans {
-                plan.engine = source.clone();
-                plan.render = render_identity.clone();
-            }
             let settings = ggtts_book::render::BookRender {
                 include_skippable: false,
                 opts,
             };
-            let result = ggtts_book::render::render_book_judged_cancellable(
+            let result = ggtts_book::render::render_book_lazy_cancellable(
                 engine,
                 &book,
-                &plans,
+                &profile,
+                &source,
+                &render_identity,
                 &out,
                 &settings,
                 &mut ggtts_core::pipeline::DurationJudge,

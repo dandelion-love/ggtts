@@ -335,3 +335,38 @@ fn cancelled_offline_render_resumes_completed_chunks() {
         .any(|r| matches!(&r.outcome, ChapterOutcome::Written { resumed, .. } if *resumed > 0)));
     std::fs::remove_dir_all(out).unwrap();
 }
+
+#[test]
+fn lazy_chapter_planning_preserves_audio_and_resume() {
+    use ggtts_book::render::{render_book_lazy_cancellable, BookRender};
+    use ggtts_core::pipeline::DurationJudge;
+    use ggtts_core::trace::NullEvents;
+    let book = Book::read(nested().bytes()).unwrap();
+    let eager_dir = dir("lazy-eager");
+    let lazy_dir = dir("lazy-resume");
+    let eager = render(&mut Counting::new(None), &eager_dir).unwrap();
+    let settings = BookRender::for_profile(&PROFILE);
+    let run = |engine: &mut Counting| {
+        render_book_lazy_cancellable(
+            engine,
+            &book,
+            &PROFILE,
+            &serde_json::Value::Null,
+            &serde_json::Value::Null,
+            &lazy_dir,
+            &settings,
+            &mut DurationJudge,
+            &mut NullEvents,
+            None,
+        )
+    };
+    assert!(run(&mut Counting::new(Some(1))).is_err());
+    // The marker names the whole intended book even when an early chapter fails.
+    assert!(ggtts_book::export::export(&lazy_dir, &lazy_dir.join("partial.flac")).is_err());
+    let resumed = run(&mut Counting::new(None)).unwrap();
+    assert!(resumed.iter().any(|r| matches!(&r.outcome,
+        ChapterOutcome::Written { resumed, .. } if *resumed > 0)));
+    assert_eq!(chapter_files(&eager), chapter_files(&resumed));
+    std::fs::remove_dir_all(eager_dir).unwrap();
+    std::fs::remove_dir_all(lazy_dir).unwrap();
+}

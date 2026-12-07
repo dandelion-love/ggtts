@@ -173,7 +173,7 @@ impl Manifest {
 
     /// Record a chapter file for legacy callers that have no joined-sample map.
     pub fn record_chapter(dir: &Path, plan: &ChapterPlan, file: &str, bytes: &[u8]) -> Result<(), String> {
-        Self::record_chapter_inner(dir, plan, file, bytes, None)
+        Self::record_chapter_inner(dir, plan, file, &hex(&sha256(bytes)), None)
     }
 
     /// Record the chapter file and exact final-audio spans in one atomic manifest replacement.
@@ -186,21 +186,34 @@ impl Manifest {
         sample_count: u64,
         chunks: Vec<SampleSpan>,
     ) -> Result<(), String> {
+        Self::record_chapter_with_spans_hash(dir, plan, file, &hex(&sha256(bytes)), sample_rate, sample_count, chunks)
+    }
+
+    /// Record a chapter from a streaming SHA-256, without reading the file into memory.
+    pub(crate) fn record_chapter_with_spans_hash(
+        dir: &Path,
+        plan: &ChapterPlan,
+        file: &str,
+        hash: &str,
+        sample_rate: u32,
+        sample_count: u64,
+        chunks: Vec<SampleSpan>,
+    ) -> Result<(), String> {
         let spans = ChapterSpans {
             sample_rate,
             sample_count,
-            chapter_sha256: hex(&sha256(bytes)),
+            chapter_sha256: hash.to_string(),
             chunks,
         };
         validate_chapter_spans(&spans, plan.chunks.len())?;
-        Self::record_chapter_inner(dir, plan, file, bytes, Some(spans))
+        Self::record_chapter_inner(dir, plan, file, hash, Some(spans))
     }
 
     fn record_chapter_inner(
         dir: &Path,
         plan: &ChapterPlan,
         file: &str,
-        bytes: &[u8],
+        hash: &str,
         spans: Option<ChapterSpans>,
     ) -> Result<(), String> {
         let mut m = Manifest::load(dir, plan).map_err(|e| e.to_string())?;
@@ -209,7 +222,7 @@ impl Manifest {
         }
         m.chapter = Some(Output {
             file: file.to_string(),
-            sha256: hex(&sha256(bytes)),
+            sha256: hash.to_string(),
         });
         m.chapter_spans = spans;
         m.save(dir).map_err(|e| e.to_string())
@@ -710,22 +723,34 @@ pub fn run_chapter<R: Into<ChunkOutput>>(
     manifest.save(dir).map_err(RunError::Io)?;
     for &index in &start.todo {
         let started = std::time::Instant::now();
-        let ChunkOutput { bytes, draws } = render(plan, index)
+        let output = render(plan, index)
             .map_err(|reason| RunError::Render { index, reason })?
             .into();
         let ms = started.elapsed().as_millis() as u64;
-        let file = chunk_file(index);
-        write_atomic(&dir.join(&file), &bytes).map_err(RunError::Io)?;
-        manifest.done[index] = Some(Output {
-            file,
-            sha256: hex(&sha256(&bytes)),
-        });
-        manifest.kept_stop[index] = draws.as_ref().and_then(|d| d.stop.clone());
-        manifest.draws[index] = draws;
-        manifest.render_ms[index] = Some(ms);
-        manifest.save(dir).map_err(RunError::Io)?;
+        save_chunk(dir, &mut manifest, index, output, Some(ms)).map_err(RunError::Io)?;
     }
     Ok(start)
+}
+
+/// Save a completed kept chunk before scheduling can deliver the next one.
+pub(crate) fn save_chunk(
+    dir: &Path,
+    manifest: &mut Manifest,
+    index: usize,
+    output: ChunkOutput,
+    ms: Option<u64>,
+) -> std::io::Result<()> {
+    let ChunkOutput { bytes, draws } = output;
+    let file = chunk_file(index);
+    write_atomic(&dir.join(&file), &bytes)?;
+    manifest.done[index] = Some(Output {
+        file,
+        sha256: hex(&sha256(&bytes)),
+    });
+    manifest.kept_stop[index] = draws.as_ref().and_then(|d| d.stop.clone());
+    manifest.draws[index] = draws;
+    manifest.render_ms[index] = ms;
+    manifest.save(dir)
 }
 
 /// Write `bytes` to `path` through a temporary file in the same directory, flushed before it is renamed into place.

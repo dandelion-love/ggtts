@@ -16,8 +16,8 @@ import 'saved_reads.dart';
 ///   so replacing the file at the same path renders anew.
 /// * `load.offline` is left out: it decides whether the engine may download,
 ///   not what it renders, and the app flips it between preparing and reading.
-/// * Playback-only options (prebuffer, adaptive output) are not part of the
-///   key: they change when audio is heard, not the audio.
+/// * Playback-only options are excluded. Adaptive planning is included because
+///   its chunk boundaries can change the generated audio.
 ///
 /// Returns null when the read must render.
 Future<String?> replayKey({
@@ -57,6 +57,8 @@ Future<String?> replayKey({
     'text': text,
     'load_document': load,
     'render_document': renderDocument,
+    if (options['planning_policy'] != null)
+      'planning_policy': options['planning_policy'],
   });
 }
 
@@ -79,6 +81,14 @@ Object? _sorted(Object? value) {
   if (value is List) return value.map(_sorted).toList();
   return value;
 }
+
+/// A saved audio file has no playback-to-text evidence. Preserve an active
+/// book follower by rendering again until replay can restore that evidence.
+bool mayReplayRead({
+  required bool renderAgain,
+  required bool observeEvidence,
+  required bool followsBook,
+}) => !renderAgain && !observeEvidence && !followsBook;
 
 /// The options key a read's stage stores its replay key under.
 const replayKeyOption = 'replay_key';

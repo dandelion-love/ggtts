@@ -80,6 +80,14 @@ impl SharedAdaptiveBuffer {
             changed: Condvar::new(),
         })
     }
+    /// Enable reserve-checked delivery across sentence boundaries before PCM starts.
+    pub fn enable_boundary_prefetch(&self) -> Result<(), &'static str> {
+        let mut b = self.inner.lock().map_err(|_| "buffer lock poisoned")?;
+        b.enable_boundary_prefetch()?;
+        self.changed.notify_all();
+        Ok(())
+    }
+
     pub fn push_all(&self, mut pcm: &[f32]) -> Result<(), &'static str> {
         let mut b = self.inner.lock().map_err(|_| "buffer lock poisoned")?;
         while !pcm.is_empty() {

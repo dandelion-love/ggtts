@@ -154,12 +154,86 @@ impl<'a> Source<'a> {
     }
 }
 
+/// Export to a new destination without overwriting an existing file. Work is
+/// written in an exclusively created sibling directory, then published with an
+/// atomic hard link. Filesystems without hard-link support are refused.
+pub fn export_new_file(dir: &Path, out: &Path) -> Result<Value, String> {
+    export_new_file_cancellable(dir, out, None)
+}
+
+/// As [`export_new_file`], polling an optional cancellation signal before
+/// publishing the finished output. A completed hard link is the commit point.
+pub fn export_new_file_cancellable(
+    dir: &Path,
+    out: &Path,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+) -> Result<Value, String> {
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline export cancelled".into());
+    }
+    let _work_lock = crate::work_lock::acquire(dir)?;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let format = Format::for_path(out)?;
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    struct Scratch {
+        path: PathBuf,
+        result: PathBuf,
+        partial: PathBuf,
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.result);
+            let _ = std::fs::remove_file(&self.partial);
+            let _ = std::fs::remove_dir(&self.path);
+        }
+    }
+    let scratch = loop {
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = parent.join(format!(".ggtts-export-{}-{next}", std::process::id()));
+        match std::fs::create_dir(&path) {
+            Ok(()) => {
+                let name = format!("result.{}", format.name());
+                let result = path.join(&name);
+                let partial = path.join(format!(".{name}.partial"));
+                break Scratch { path, result, partial };
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("could not prepare export: {e}")),
+        }
+    };
+    let mut report = export_with_cancel(dir, &scratch.result, cancel)?;
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline export cancelled".into());
+    }
+    std::fs::hard_link(&scratch.result, out)
+        .map_err(|e| format!("could not publish {} without overwriting: {e}", out.display()))?;
+    report["file"] = out.to_string_lossy().into_owned().into();
+    Ok(report)
+}
+
 /// Export the rendered book in `dir` to `out` (`.flac` or `.m4b`). Returns a report of the chapters and their marks.
 pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
+    let _work_lock = crate::work_lock::acquire(dir)?;
+    export_with_cancel(dir, out, None)
+}
+
+fn export_with_cancel(
+    dir: &Path,
+    out: &Path,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+) -> Result<Value, String> {
+    let stopped = || cancel.is_some_and(|signal| signal.is_cancelled());
+    if stopped() {
+        return Err("offline export cancelled".into());
+    }
     let format = Format::for_path(out)?;
     let marker = std::fs::read_to_string(dir.join(BOOK_MARKER)).map_err(|_| {
         format!(
-            "{} has no {BOOK_MARKER}: not a directory ggtts-book render wrote",
+            "{} has no {BOOK_MARKER}: not a directory a book render wrote",
             dir.display()
         )
     })?;
@@ -170,6 +244,11 @@ pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
         )
     };
     let marker: Value = serde_json::from_str(&marker).map_err(|_| not_a_marker())?;
+    if marker.get("complete").and_then(Value::as_bool) != Some(true) {
+        return Err(
+            "book render is incomplete or predates completion tracking; resume the render before export".into(),
+        );
+    }
     let book_id = marker
         .get("book_id")
         .and_then(Value::as_str)
@@ -205,9 +284,13 @@ pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
     let mut chapters = Vec::new();
     let mut seed_root: Option<String> = None;
     let mut engine: Option<Value> = None;
+    let mut render: Option<Value> = None;
     let mut album = String::new();
     let mut artists: Vec<String> = Vec::new();
     for stem in &stems {
+        if stopped() {
+            return Err("offline export cancelled".into());
+        }
         if !dir.join(stem).is_dir() {
             return Err(format!(
                 "chapter {stem} was planned but is not rendered: run render again to finish it"
@@ -237,19 +320,24 @@ pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
                 "chapter {stem} was rendered by another engine than the chapters before it"
             ));
         }
+        let this_render = body.get("render").cloned().unwrap_or(Value::Null);
+        if render.get_or_insert_with(|| this_render.clone()) != &this_render {
+            return Err(format!(
+                "chapter {stem} was rendered with different settings than the chapters before it"
+            ));
+        }
         let file = dir.join(format!("{stem}.flac"));
         let recorded = body["chapter_file"]["sha256"].as_str().ok_or_else(|| {
             format!("chapter {stem} has no chapter file recorded in its manifest; run render again to finish it")
         })?;
-        let bytes =
-            std::fs::read(&file).map_err(|e| format!("chapter {stem} has no chapter file {}: {e}", file.display()))?;
-        if ggtts_core::seed::hex(&ggtts_core::seed::sha256(&bytes)) != recorded {
+        let hash = crate::chapter_join::hash_file(&file, cancel)
+            .map_err(|e| format!("chapter {stem} has no chapter file {}: {e}", file.display()))?;
+        if hash != recorded {
             return Err(format!(
                 "chapter {stem}'s file {} is not the one its manifest records; run render again to rebuild it",
                 file.display()
             ));
         }
-        drop(bytes);
         let reader = claxon::FlacReader::open(&file)
             .map_err(|e| format!("chapter {stem} has no chapter file {}: {e}", file.display()))?;
         let info = reader.streaminfo();
@@ -315,6 +403,9 @@ pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
             let mut block = vec![0i16; 4096];
             let mut left = total;
             while left > 0 {
+                if stopped() {
+                    return Err("offline export cancelled".into());
+                }
                 let n = left.min(4096) as usize;
                 source.fill(&mut block[..n]).map_err(failed)?;
                 w.push(&block[..n]).map_err(failed)?;
@@ -335,7 +426,13 @@ pub fn export(dir: &Path, out: &Path) -> Result<Value, String> {
                 title: &album,
                 authors: &artists,
             };
-            crate::mp4::write_m4b(&partial, rate, total, &mp4_marks, &book, |buf| source.fill(buf)).map_err(failed)?;
+            crate::mp4::write_m4b(&partial, rate, total, &mp4_marks, &book, |buf| {
+                if stopped() {
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "offline export cancelled"));
+                }
+                source.fill(buf)
+            })
+            .map_err(failed)?;
         }
     }
     source.finish().map_err(failed)?;

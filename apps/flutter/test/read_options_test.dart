@@ -2,6 +2,54 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/read_options.dart';
 
 void main() {
+  test('adaptive default respects explicit output and compatibility', () {
+    bool choose(
+      Map<String, Object?> settings, {
+      bool native = true,
+      bool cancellable = true,
+      bool frame = false,
+    }) => useSharedAdaptiveByDefault(
+      settings: settings,
+      nativeAvailable: native,
+      cancellable: cancellable,
+      frameStreaming: frame,
+    );
+    expect(choose({}), isTrue);
+    expect(choose({}, native: false), isFalse);
+    expect(choose({}, cancellable: false), isFalse);
+    expect(choose({}, frame: true), isFalse);
+    expect(
+      choose({
+        'render': {'seed': 42},
+      }),
+      isFalse,
+    );
+    expect(
+      choose({
+        'observe': {'trace': 'trace.jsonl'},
+      }),
+      isFalse,
+    );
+    expect(
+      choose({
+        'output': {'adaptive_buffer_ms': 0},
+      }),
+      isFalse,
+    );
+    expect(
+      choose({
+        'output': {'adaptive_buffer_ms': 5000},
+      }),
+      isFalse,
+    );
+    expect(
+      choose({
+        'output': {'playback_prebuffer_ms': 3000},
+      }),
+      isFalse,
+    );
+  });
+
   test('playback policy is validated and routed only to the sink', () {
     final saved = <String, Object?>{
       'output': {'playback_prebuffer_ms': 1200, 'stream': 'raw'},

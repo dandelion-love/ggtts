@@ -8,13 +8,18 @@
 // got. A failed flow also writes an app-only PNG of the screen beside it.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/android_epub_import.dart';
+import 'package:ggtts_app/android_epub_inspection.dart';
+import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
 // Texts come from the runner (FLOW_TEXTS: base64 of a JSON object, so newlines
@@ -44,9 +49,25 @@ int get longCeiling => (_texts['long_ceiling'] as int?) ?? 120;
 String get epubName => (_texts['epub'] as String?) ?? '';
 const runId = String.fromEnvironment('FLOW_RUN_ID', defaultValue: 'local');
 const onlyFlows = String.fromEnvironment('FLOW_ONLY');
+const offlineEpub = String.fromEnvironment('FLOW_OFFLINE_EPUB');
+const offlineOutput = String.fromEnvironment('FLOW_OFFLINE_OUTPUT');
+const compareAdaptive = bool.fromEnvironment('FLOW_COMPARE_ADAPTIVE');
+const compareBaseline = bool.fromEnvironment('FLOW_COMPARE_BASELINE');
+const compareCeiling = int.fromEnvironment('FLOW_COMPARE_CEILING');
+const compareScheduler = String.fromEnvironment('FLOW_COMPARE_SCHEDULER');
+const compareWait = int.fromEnvironment(
+  'FLOW_COMPARE_WAIT_MS',
+  defaultValue: 3000,
+);
 
-bool selected(String name) =>
-    onlyFlows.isEmpty || onlyFlows.split(',').contains(name);
+bool selected(String name) {
+  // The export flows require host-supplied paths and are opt-in.
+  if ((name == 'offline-export' || name == 'offline-cancel-resume') &&
+      (offlineEpub.isEmpty || offlineOutput.isEmpty)) {
+    return false;
+  }
+  return onlyFlows.isEmpty || onlyFlows.split(',').contains(name);
+}
 
 /// What one flow saw. Lines are the app's own text, as a person reads them.
 class FlowRecord {
@@ -106,7 +127,59 @@ class Driver {
 
   Future<void> start() async {
     await tester.pumpWidget(
-      RepaintBoundary(key: boundary, child: const ReadApp()),
+      RepaintBoundary(
+        key: boundary,
+        child: offlineEpub.isEmpty
+            ? const ReadApp()
+            : MaterialApp(
+                home: ReadPage(
+                  offlineBookPicker: () async => offlineEpub,
+                  epubPicker: () async => offlineEpub,
+                  androidEpubImport: Platform.isAndroid
+                      ? () => AndroidEpubImport(
+                          pick: () async {
+                            try {
+                              final cache = await getTemporaryDirectory();
+                              final dir = await cache.createTemp(
+                                'ggtts-ui-epub-',
+                              );
+                              final snapshot = await File(offlineEpub)
+                                  .copy('${dir.path}/fixture.epub');
+                              return {
+                                'handle': dir.path,
+                                'path': snapshot.path,
+                              };
+                            } catch (error) {
+                              debugPrint('ggtts fixture copy failed: $error');
+                              rethrow;
+                            }
+                          },
+                          inspector: () => AndroidEpubInspection.withCallbacks(
+                            CancellationApi(openGgtts()),
+                            (path, token) async {
+                              try {
+                                return await Isolate.run(
+                                  () => inspectEpubNative(path, token),
+                                );
+                              } catch (error) {
+                                debugPrint(
+                                  'ggtts fixture inspection failed: $error',
+                                );
+                                rethrow;
+                              }
+                            },
+                          ),
+                          release: (handle) async {
+                            await Directory(handle).delete(recursive: true);
+                            return true;
+                          },
+                          cancelPicker: () async {},
+                        )
+                      : null,
+                  offlineSavePicker: () async => offlineOutput,
+                ),
+              ),
+      ),
     );
     await tester.pump(const Duration(milliseconds: 500));
   }
@@ -219,7 +292,7 @@ class Driver {
   }) async {
     final clock = Stopwatch()..start();
     await tap(find.text(button));
-    var underruns = 0;
+    var uiEmptyTransitions = 0;
     var empty = false;
     var heard = false;
     double? firstAudioWall;
@@ -230,7 +303,7 @@ class Driver {
         firstAudioWall = clock.elapsedMilliseconds / 1000;
       }
       final nowEmpty = shown(find.text('Buffer empty'));
-      if (heard && nowEmpty && !empty) underruns++;
+      if (heard && nowEmpty && !empty) uiEmptyTransitions++;
       empty = nowEmpty;
     }
 
@@ -276,12 +349,15 @@ class Driver {
       'status': statusLine(),
       'error': end == 2 ? errorLine() : null,
       'rtf_line': rtf,
+      'software_output_counters': text(
+        find.textContaining('Software callbacks:'),
+      ),
       'timing_line': timing,
       'first_audio_s': firstAudio == null
           ? null
           : double.parse(firstAudio.group(1)!),
       'first_audio_wall_s': firstAudioWall,
-      'underruns': underruns,
+      'ui_empty_transitions': uiEmptyTransitions,
       'decoder': text(find.byKey(const Key('active_codec_runtime'))),
       'wall_s': clock.elapsedMilliseconds / 1000,
     };
@@ -485,10 +561,11 @@ void main() {
         .whereType<File>()
         .where((f) => f.path.endsWith('.json') && !before.contains(f.path))
         .toList();
-    if (files.length != 1)
+    if (files.length != 1) {
       throw StateError(
         'Expected one new benchmark report, got ${files.length}',
       );
+    }
     final report = jsonDecode(await files.single.readAsString()) as Map;
     final runs = report['runs'] as List;
     if (report['format'] != 'ggtts-app-benchmark/1' ||
@@ -497,7 +574,7 @@ void main() {
           (run) =>
               run['status'] != 'complete' || run['render_wall_rtf'] == null,
         ) ||
-        report['device'] == null) {
+        (Platform.isAndroid && report['device'] == null)) {
       throw StateError('Benchmark report is incomplete: ${jsonEncode(report)}');
     }
     d.record.notes.add('benchmark ${jsonEncode(report)}');
@@ -514,13 +591,41 @@ void main() {
     );
   });
 
-  flow('story-46s', (d) async {
-    await d.ready();
-    await d.enterText(storyText);
-    d.mustComplete(
-      await d.speak('whole story', limit: const Duration(minutes: 12)),
-    );
-  });
+  flow(
+    'story-46s',
+    (d) async {
+      await d.ready();
+      if (compareAdaptive || compareBaseline) {
+        d.record.notes.add(
+          'comparison adaptive=$compareAdaptive ceiling=$compareCeiling wait=$compareWait scheduler=$compareScheduler',
+        );
+      }
+      await d.enterText(storyText);
+      d.mustComplete(
+        await d.speak('whole story', limit: const Duration(minutes: 12)),
+      );
+    },
+    settings: compareAdaptive || compareBaseline
+        ? (s) {
+            final render =
+                Map<String, Object?>.from((s['render'] as Map?) ?? {})
+                  ..remove('first_chunk_ceiling')
+                  ..['split_at_sentence_end'] = true
+                  ..['stream_unit'] = 'chunk';
+            if (compareScheduler.isNotEmpty) {
+              render['scheduler'] = compareScheduler;
+            }
+            if (compareAdaptive) render['first_chunk_ceiling'] = 12;
+            if (compareCeiling > 0) render['chunk_ceiling'] = compareCeiling;
+            final output =
+                Map<String, Object?>.from((s['output'] as Map?) ?? {})
+                  ..remove('playback_prebuffer_ms')
+                  ..remove('adaptive_buffer_ms');
+            if (compareAdaptive) output['adaptive_buffer_ms'] = compareWait;
+            return {...s, 'render': render, 'output': output};
+          }
+        : null,
+  );
 
   // Chunks of about 20 s each: a chunk ceiling well past the default 45
   // characters makes every chunk longer than the 192-frame (16 s) signature,
@@ -699,22 +804,122 @@ void main() {
     });
   });
 
+  // Uses the real Windows UI and native model, substituting only the OS pickers.
+  flow('offline-export', (d) async {
+    if (offlineEpub.isEmpty || offlineOutput.isEmpty) {
+      throw StateError(
+        'FLOW_OFFLINE_EPUB and FLOW_OFFLINE_OUTPUT are required',
+      );
+    }
+    await d.ready();
+    await d.tap(find.byKey(const Key('export_book')));
+    await d.waitAny(
+      [find.text('Audiobook exported.')],
+      const Duration(minutes: 20),
+      what: 'offline export',
+    );
+    final output = File(offlineOutput);
+    if (!await output.exists() || await output.length() == 0) {
+      throw StateError('Offline export did not create audio');
+    }
+    d.record.notes.add('exported ${await output.length()} bytes');
+  });
+
+  flow('offline-cancel-resume', (d) async {
+    if (offlineEpub.isEmpty || offlineOutput.isEmpty) {
+      throw StateError(
+        'FLOW_OFFLINE_EPUB and FLOW_OFFLINE_OUTPUT are required',
+      );
+    }
+    await d.ready();
+    await d.tap(find.byKey(const Key('export_book')));
+    await d.waitAny(
+      [find.text('Stop export')],
+      const Duration(minutes: 2),
+      what: 'export cancellation control',
+    );
+    final work = Directory('$offlineOutput.ggtts-work');
+    final watch = Stopwatch()..start();
+    while (!await work.exists() ||
+        !work
+            .listSync(recursive: true)
+            .any(
+              (f) =>
+                  f is File &&
+                  f.uri.pathSegments.last.startsWith('chunk-') &&
+                  f.path.endsWith('.flac'),
+            )) {
+      if (watch.elapsed > const Duration(minutes: 5)) {
+        throw StateError('No completed chunk was saved before timeout');
+      }
+      if (d.shown(find.byKey(const Key('error')))) {
+        throw StateError('Export failed: ${d.errorLine()}');
+      }
+      if (!d.shown(find.text('Stop export'))) {
+        throw StateError('Export finished before cancellation could be tested');
+      }
+      await d.pump();
+    }
+    await d.tap(find.text('Stop export'));
+    await d.waitAny(
+      [find.text('Export stopped. Progress is kept for resuming.')],
+      const Duration(minutes: 2),
+      what: 'cancelled export',
+    );
+    if (await File(offlineOutput).exists()) {
+      throw StateError('Cancelled export published an output');
+    }
+    await d.tap(find.byKey(const Key('export_book')));
+    await d.waitAny(
+      [find.text('Audiobook exported.')],
+      const Duration(minutes: 20),
+      what: 'resumed export',
+    );
+    if (!await File(offlineOutput).exists()) {
+      throw StateError('Resumed export did not publish audio');
+    }
+    d.record.notes.add('cancelled after a completed chunk and resumed');
+  });
+
   // The runner pushes a small EPUB made from the public story fixture into
   // the test folder and picks it in the system document picker.
   flow('epub-chapter', (d) async {
     await d.ready();
     await d.tap(find.byTooltip('Open EPUB'));
-    await d.waitAny(
-      [find.byKey(const Key('chapter'))],
-      const Duration(minutes: 2),
-      what: 'the opened book ($epubName)',
-    );
+    try {
+      await d.waitAny(
+        [find.byKey(const Key('chapter'))],
+        const Duration(minutes: 2),
+        what: 'the opened book ($epubName)',
+      );
+    } catch (error) {
+      if (d.shown(find.text('Show technical details'))) {
+        await d.tap(find.text('Show technical details'));
+        final detail = find.byType(SelectableText);
+        if (d.shown(detail)) {
+          d.record.notes.add(
+            'EPUB import: ${d.tester.widget<SelectableText>(detail.last).data}',
+          );
+        }
+      }
+      rethrow;
+    }
     d.record.notes.add('chapter ${d.text(find.byKey(const Key('chapter')))}');
     final read = await d.speak(
       'chapter 1 start',
       whilePlaying: () async {
-        for (var i = 0; i < 25; i++) {
-          await d.pump();
+        if (Platform.isWindows ||
+            (Platform.isAndroid && offlineEpub.isNotEmpty)) {
+          await d.waitAny(
+            [find.byKey(const Key('active_spoken_text'))],
+            const Duration(seconds: 30),
+            what: 'active EPUB text following',
+          );
+          d.record.notes.add('active EPUB text followed');
+        } else {
+          for (var i = 0; i < 25; i++) {
+            await d.pump();
+          }
         }
         await d.tap(find.text('Stop'));
       },

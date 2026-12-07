@@ -191,12 +191,11 @@ fn changing_choices_preserve_text_and_marks() {
                     }
                 }
             }
-            match expected {
-                Ok(ref expected) => assert!(
+            if let Ok(ref expected) = expected {
+                assert!(
                     !failed && &actual == expected,
                     "{text:?}: {actual:?} != {expected:?}, failed={failed}"
-                ),
-                Err(_) => {}
+                );
             }
         }
     }

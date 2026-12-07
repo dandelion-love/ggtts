@@ -305,3 +305,42 @@ fn planning_session_keeps_startup_until_feedback_and_does_not_restart_on_unknown
     assert_eq!(session.choose(PlanningMode::Playback, low).opening_ceiling, Some(12));
     assert_eq!(session.choose(PlanningMode::Offline, low).opening_ceiling, None);
 }
+
+#[test]
+fn sequential_feedback_changes_the_next_chunk_within_a_paragraph() {
+    use std::cell::Cell;
+    let mut generated = engine();
+    let mut opts = RenderOptions::for_profile(generated.profile());
+    opts.scheduler = "sequential".into();
+    let seeds = StorySeeds {
+        story_id: "story",
+        salt: &opts.seed_salt,
+    };
+    let mut hooks = Hooks::new();
+    let mut events = NullEvents;
+    let mut observers = Observers::new(&mut events, &mut hooks);
+    let delivered = Cell::new(false);
+    let mut chunks = Vec::new();
+    let text = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    render_incremental(
+        &mut generated,
+        text,
+        &ggtts_qwen3_tts::PROFILE,
+        &seeds,
+        &mut DurationJudge,
+        &opts,
+        &mut observers,
+        &mut |_| choice(if delivered.get() { 3 } else { 8 }),
+        &mut |event| {
+            if let BoundaryStreamEvent::ChunkComplete { text, .. } = event {
+                chunks.push(text.to_string());
+                delivered.set(true);
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(chunks.concat(), text);
+    assert_eq!(chunks[0].chars().count(), 8);
+    assert!(chunks.iter().skip(1).all(|chunk| chunk.chars().count() <= 3));
+}

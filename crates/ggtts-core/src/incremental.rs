@@ -186,6 +186,7 @@ fn render_batched_incremental(
         .map_err(RenderError::Refused)?;
     let profile = *engine.profile();
     let mut planner = crate::rolling_text::RollingText::new(*planning_profile, text);
+    planner.set_cancel(obs.cancel.cloned());
     let mut report = IncrementalReport {
         chunks: 0,
         samples: 0,
@@ -213,7 +214,13 @@ fn render_batched_incremental(
             let choice = next_plan(planner.paragraph_index());
             let chunk = planner
                 .next(choice.ceiling, choice.opening_ceiling)
-                .map_err(|message| RenderError::Engine(EngineError(message.into())))?
+                .map_err(|message| {
+                    if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
+                        RenderError::Stopped
+                    } else {
+                        RenderError::Engine(EngineError(message.into()))
+                    }
+                })?
                 .expect("has_more and next see the same source");
             chunks.push(chunk);
         }
@@ -316,6 +323,9 @@ fn render_batched_incremental(
             .and_then(|n| n.checked_add(extra_gap))
             .ok_or_else(|| RenderError::Engine(EngineError("stream sample offset overflow".into())))?;
         report.sample_rate = rate;
+    }
+    if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err(RenderError::Stopped);
     }
     if report.chunks == 0 {
         return Err(RenderError::Empty);

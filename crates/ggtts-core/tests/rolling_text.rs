@@ -201,3 +201,32 @@ fn changing_choices_preserve_text_and_marks() {
         }
     }
 }
+
+#[test]
+fn long_marks_with_spaces_match_existing_punctuation_rules() {
+    let profile = ggtts_qwen3_tts::PROFILE;
+    for text in [
+        format!("甲{}乙。", "， ".repeat(2_000)),
+        format!("{}甲。", "， ".repeat(2_000)),
+    ] {
+        let expected =
+            chunk(&profile, &text, 45).map(|v| v.into_iter().map(|(b, m)| (format!("{b}{m}"), m)).collect::<Vec<_>>());
+        let mut cursor = RollingText::new(profile, &text);
+        let mut actual = Vec::new();
+        let mut failure = false;
+        loop {
+            match cursor.next(45, None) {
+                Ok(Some(c)) => actual.push((c.text, c.punct)),
+                Ok(None) => break,
+                Err(_) => {
+                    failure = true;
+                    break;
+                }
+            }
+        }
+        match expected {
+            Ok(expected) => assert!(!failure && actual == expected),
+            Err(_) => assert!(failure),
+        }
+    }
+}

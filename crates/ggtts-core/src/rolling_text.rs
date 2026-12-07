@@ -1,6 +1,6 @@
 //! Experimental incremental clause cursor; not a release path.
 use crate::profile::Profile;
-use crate::text::{ends_sentence, strip, validate_speech, PlannedChunk};
+use crate::text::{is_strip_space, punctuation, PlannedChunk};
 
 #[derive(Clone)]
 struct Clause<'a> {
@@ -12,24 +12,36 @@ struct Clause<'a> {
     chars: usize,
 }
 impl Clause<'_> {
-    fn take(&mut self, n: usize) -> String {
+    fn take(&mut self, n: usize, cancel: Option<&crate::cancel::CancelSignal>) -> Option<String> {
         let mut out = String::new();
         let rest = &self.prefix[self.prefix_offset..];
         let from_prefix = self.prefix_chars.min(n);
-        let split = rest.char_indices().nth(from_prefix).map_or(rest.len(), |(i, _)| i);
+        let split = prefix_bytes(rest, from_prefix, cancel)?;
         out.push_str(&rest[..split]);
         self.prefix_offset += split;
         self.prefix_chars -= from_prefix;
         let remaining = n - from_prefix;
-        let split = self
-            .body
-            .char_indices()
-            .nth(remaining)
-            .map_or(self.body.len(), |(i, _)| i);
+        let split = prefix_bytes(self.body, remaining, cancel)?;
         out.push_str(&self.body[..split]);
         self.body = &self.body[split..];
         self.chars -= n;
-        out
+        Some(out)
+    }
+}
+
+fn prefix_bytes(text: &str, n: usize, cancel: Option<&crate::cancel::CancelSignal>) -> Option<usize> {
+    for (i, (at, _)) in text.char_indices().enumerate() {
+        if i.is_multiple_of(1024) && cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return None;
+        }
+        if i == n {
+            return Some(at);
+        }
+    }
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        None
+    } else {
+        Some(text.len())
     }
 }
 
@@ -37,7 +49,10 @@ impl Clause<'_> {
 #[derive(Clone)]
 pub struct RollingText<'a> {
     profile: Profile,
-    lines: std::str::Lines<'a>,
+    cancel: Option<crate::cancel::CancelSignal>,
+    #[cfg(test)]
+    scan_hook: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    remaining: &'a str,
     scan: Option<&'a str>,
     raw: Option<(&'a str, String)>,
     clause: Option<Clause<'a>>,
@@ -49,7 +64,10 @@ impl<'a> RollingText<'a> {
     pub fn new(profile: Profile, text: &'a str) -> Self {
         Self {
             profile,
-            lines: text.lines(),
+            cancel: None,
+            #[cfg(test)]
+            scan_hook: None,
+            remaining: text,
             scan: None,
             raw: None,
             clause: None,
@@ -57,6 +75,12 @@ impl<'a> RollingText<'a> {
             paragraph: 0,
             next_paragraph: 0,
         }
+    }
+    pub(crate) fn set_cancel(&mut self, cancel: Option<crate::cancel::CancelSignal>) {
+        self.cancel = cancel;
+    }
+    fn cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|signal| signal.is_cancelled())
     }
     pub fn paragraph_index(&self) -> usize {
         if self.scan.is_some() || self.raw.is_some() || self.clause.is_some() || self.ready.is_some() {
@@ -70,22 +94,118 @@ impl<'a> RollingText<'a> {
             || self.raw.is_some()
             || self.clause.is_some()
             || self.ready.is_some()
-            || self.lines.clone().any(|line| !strip(line).is_empty())
+            || self.remaining.chars().any(|ch| !is_strip_space(ch) || self.cancelled())
+    }
+    fn count_checked(&self, text: &str) -> Option<usize> {
+        let mut count = 0usize;
+        for _ in text.chars() {
+            if count.is_multiple_of(1024) && self.cancelled() {
+                return None;
+            }
+            count += 1;
+        }
+        if self.cancelled() {
+            None
+        } else {
+            Some(count)
+        }
+    }
+    fn ends_sentence_checked(&self, text: &str) -> Option<bool> {
+        for (i, ch) in text.chars().enumerate() {
+            if i.is_multiple_of(1024) && self.cancelled() {
+                return None;
+            }
+            if self.profile.sentence_end_marks.contains(&ch) {
+                return Some(true);
+            }
+        }
+        if self.cancelled() {
+            None
+        } else {
+            Some(false)
+        }
+    }
+    fn trim_checked<'b>(&self, text: &'b str) -> Result<&'b str, &'static str> {
+        let mut start = text.len();
+        for (i, (at, ch)) in text.char_indices().enumerate() {
+            if i.is_multiple_of(1024) && self.cancelled() {
+                return Err("planning cancelled");
+            }
+            if !is_strip_space(ch) {
+                start = at;
+                break;
+            }
+        }
+        if start == text.len() {
+            return Ok("");
+        }
+        let mut end = start;
+        for (i, (at, ch)) in text.char_indices().rev().enumerate() {
+            if i.is_multiple_of(1024) && self.cancelled() {
+                return Err("planning cancelled");
+            }
+            if !is_strip_space(ch) {
+                end = at + ch.len_utf8();
+                break;
+            }
+        }
+        Ok(&text[start..end])
+    }
+    fn validate_checked(&self, text: &str) -> Result<(), &'static str> {
+        let mut first = true;
+        for (i, ch) in text.chars().enumerate() {
+            if i.is_multiple_of(1024) && self.cancelled() {
+                return Err("planning cancelled");
+            }
+            if is_strip_space(ch) {
+                continue;
+            }
+            if first {
+                first = false;
+                if !punctuation(ch) {
+                    return Ok(());
+                }
+            } else if !punctuation(ch) {
+                return Ok(());
+            }
+        }
+        if first {
+            Ok(())
+        } else {
+            Err("punctuation-only input cannot be rendered as speech")
+        }
     }
     fn load(&mut self) -> Result<bool, &'static str> {
         if self.scan.is_some() || self.raw.is_some() || self.clause.is_some() || self.ready.is_some() {
             return Ok(true);
         }
-        let mut next = self.lines.clone();
-        let Some(line) = next.by_ref().map(strip).find(|line| !line.is_empty()) else {
-            return Ok(false);
-        };
-        validate_speech(line)?;
-        self.lines = next;
-        self.scan = Some(line);
-        self.paragraph = self.next_paragraph;
-        self.next_paragraph += 1;
-        Ok(true)
+        while !self.remaining.is_empty() {
+            let mut end = self.remaining.len();
+            let mut after = end;
+            for (i, (at, ch)) in self.remaining.char_indices().enumerate() {
+                if i.is_multiple_of(1024) && self.cancelled() {
+                    return Err("planning cancelled");
+                }
+                if ch == '\n' {
+                    end = at;
+                    after = at + 1;
+                    break;
+                }
+            }
+            let line = self.trim_checked(&self.remaining[..end])?;
+            let rest = &self.remaining[after..];
+            if line.is_empty() {
+                self.remaining = rest;
+                continue;
+            }
+            self.validate_checked(line)?;
+            self.remaining = rest;
+            self.scan = Some(line);
+            self.paragraph = self.next_paragraph;
+            self.next_paragraph += 1;
+            return Ok(true);
+        }
+        Ok(false)
     }
     fn raw(&mut self) -> Option<(&'a str, String)> {
         if let Some(raw) = self.raw.take() {
@@ -96,12 +216,31 @@ impl<'a> RollingText<'a> {
             self.scan = None;
             return None;
         }
-        if let Some((at, ch)) = text.char_indices().find(|(_, c)| self.profile.split_marks.contains(c)) {
+        if self.cancelled() {
+            return None;
+        }
+        let signal = self.cancel.as_ref();
+        let mut visited = 0usize;
+        let found = text.char_indices().find(|(_, c)| {
+            visited += 1;
+            #[cfg(test)]
+            if visited == 1024 {
+                if let Some(hook) = &self.scan_hook {
+                    hook();
+                }
+            }
+            (visited.is_multiple_of(1024) && signal.is_some_and(|s| s.is_cancelled()))
+                || self.profile.split_marks.contains(c)
+        });
+        if self.cancelled() {
+            return None;
+        }
+        if let Some((at, ch)) = found {
             self.scan = Some(&text[at + ch.len_utf8()..]);
-            Some((strip(&text[..at]), ch.to_string()))
+            Some((self.trim_checked(&text[..at]).ok()?, ch.to_string()))
         } else {
             self.scan = None;
-            let body = strip(text);
+            let body = self.trim_checked(text).ok()?;
             (!body.is_empty()).then(|| (body, String::new()))
         }
     }
@@ -125,8 +264,8 @@ impl<'a> RollingText<'a> {
                 break;
             }
         }
-        let prefix_chars = prefix.chars().count();
-        let chars = prefix_chars + body.chars().count();
+        let prefix_chars = self.count_checked(&prefix)?;
+        let chars = prefix_chars + self.count_checked(body)?;
         Some(Clause {
             prefix: prefix.into(),
             prefix_offset: 0,
@@ -139,16 +278,16 @@ impl<'a> RollingText<'a> {
     fn raw_chunk(&mut self, ceiling: usize) -> Option<(String, String)> {
         let mut part = self.clause()?;
         if part.chars > ceiling {
-            let body = part.take(ceiling);
+            let body = part.take(ceiling, self.cancel.as_ref())?;
             self.clause = Some(part);
             return Some((body, String::new()));
         }
         let count = part.chars;
-        let mut current = part.take(count);
+        let mut current = part.take(count, self.cancel.as_ref())?;
         let mut mark = part.mark.to_string();
         while let Some(mut next) = self.clause() {
-            let can_merge = current.chars().count() + next.chars + mark.chars().count().max(1) <= ceiling
-                && !(self.profile.split_at_sentence_end && ends_sentence(&self.profile, &mark));
+            let can_merge = self.count_checked(&current)? + next.chars + self.count_checked(&mark)?.max(1) <= ceiling
+                && !(self.profile.split_at_sentence_end && self.ends_sentence_checked(&mark)?);
             if !can_merge {
                 self.clause = Some(next);
                 break;
@@ -159,12 +298,25 @@ impl<'a> RollingText<'a> {
                 current.push_str(&mark);
             }
             let count = next.chars;
-            current.push_str(&next.take(count));
+            current.push_str(&next.take(count, self.cancel.as_ref())?);
             mark = next.mark.to_string();
         }
         Some((current, mark))
     }
     pub fn next(&mut self, ceiling: usize, opening: Option<usize>) -> Result<Option<PlannedChunk>, &'static str> {
+        if self.cancelled() {
+            return Err("planning cancelled");
+        }
+        let mut candidate = self.clone();
+        let result = candidate.next_in_place(ceiling, opening);
+        if self.cancelled() {
+            return Err("planning cancelled");
+        }
+        let result = result?;
+        *self = candidate;
+        Ok(result)
+    }
+    fn next_in_place(&mut self, ceiling: usize, opening: Option<usize>) -> Result<Option<PlannedChunk>, &'static str> {
         if ceiling == 0 {
             return Err("the chunk ceiling must be at least 1");
         }
@@ -183,26 +335,42 @@ impl<'a> RollingText<'a> {
                 }
                 let mut short = self.clone();
                 let first_short = short.next(short_ceiling, None)?.expect("validated paragraph");
-                let body_len = first_short.text.chars().count() - first_short.punct.chars().count();
-                let whole_body_len = first_whole.text.chars().count() - first_whole.punct.chars().count();
+                let body_len = self.count_checked(&first_short.text).ok_or("planning cancelled")?
+                    - self.count_checked(&first_short.punct).ok_or("planning cancelled")?;
+                let whole_body_len = self.count_checked(&first_whole.text).ok_or("planning cancelled")?
+                    - self.count_checked(&first_whole.punct).ok_or("planning cancelled")?;
                 if !first_short.punct.is_empty()
                     && !first_short.last_in_para
                     && !first_whole.last_in_para
                     && body_len < whole_body_len
                 {
-                    let taken = first_short
-                        .text
-                        .chars()
-                        .filter(|c| self.profile.split_marks.contains(c))
-                        .count();
-                    if let Some((at, mark)) = line
-                        .char_indices()
-                        .filter(|(_, c)| self.profile.split_marks.contains(c))
-                        .nth(taken.saturating_sub(1))
-                    {
+                    let mut taken = 0usize;
+                    for (i, ch) in first_short.text.chars().enumerate() {
+                        if i.is_multiple_of(1024) && self.cancelled() {
+                            return Err("planning cancelled");
+                        }
+                        if self.profile.split_marks.contains(&ch) {
+                            taken += 1;
+                        }
+                    }
+                    let mut seen = 0usize;
+                    let mut found = None;
+                    for (i, (at, mark)) in line.char_indices().enumerate() {
+                        if i.is_multiple_of(1024) && self.cancelled() {
+                            return Err("planning cancelled");
+                        }
+                        if self.profile.split_marks.contains(&mark) {
+                            seen += 1;
+                            if seen == taken {
+                                found = Some((at, mark));
+                                break;
+                            }
+                        }
+                    }
+                    if let Some((at, mark)) = found {
                         let end = at + mark.len_utf8();
                         let rest = &line[end..];
-                        if strip(&line[..end]) == first_short.text && validate_speech(rest).is_ok() {
+                        if self.trim_checked(&line[..end])? == first_short.text && self.validate_checked(rest).is_ok() {
                             self.scan = Some(rest);
                             return Ok(Some(first_short));
                         }
@@ -217,8 +385,10 @@ impl<'a> RollingText<'a> {
                 let short_chunk = short.next(short_ceiling, None)?;
                 let whole_chunk = whole.next(ceiling, None)?;
                 if let (Some(short_chunk), Some(whole_chunk)) = (short_chunk, whole_chunk) {
-                    let short_body = short_chunk.text.chars().count() - short_chunk.punct.chars().count();
-                    let whole_body = whole_chunk.text.chars().count() - whole_chunk.punct.chars().count();
+                    let short_body = self.count_checked(&short_chunk.text).ok_or("planning cancelled")?
+                        - self.count_checked(&short_chunk.punct).ok_or("planning cancelled")?;
+                    let whole_body = self.count_checked(&whole_chunk.text).ok_or("planning cancelled")?
+                        - self.count_checked(&whole_chunk.punct).ok_or("planning cancelled")?;
                     if !short_chunk.punct.is_empty() && !short_chunk.last_in_para && short_body < whole_body {
                         *self = short;
                         return Ok(Some(short_chunk));
@@ -231,14 +401,14 @@ impl<'a> RollingText<'a> {
             .take()
             .or_else(|| self.raw_chunk(ceiling))
             .ok_or("paragraph has no chunks")?;
-        if validate_speech(&format!("{}{}", current.0, current.1)).is_err() {
+        if self.validate_checked(&format!("{}{}", current.0, current.1)).is_err() {
             return Err("punctuation-only chunk cannot be rendered as speech");
         }
         let mut last = true;
         loop {
             let mut preview = self.clone();
             let Some(next) = preview.raw_chunk(ceiling) else { break };
-            if validate_speech(&format!("{}{}", next.0, next.1)).is_err() {
+            if self.validate_checked(&format!("{}{}", next.0, next.1)).is_err() {
                 *self = preview;
                 current.1.push_str(&next.0);
                 current.1.push_str(&next.1);
@@ -259,5 +429,57 @@ impl<'a> RollingText<'a> {
             punct,
             last_in_para: last,
         }))
+    }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::RollingText;
+    use crate::cancel::CancelSignal;
+    use std::sync::Arc;
+
+    fn test_profile() -> crate::profile::Profile {
+        crate::profile::Profile {
+            name: "test",
+            protocol: "test",
+            story_ceiling: 45,
+            passage_ceiling: 45,
+            min_chunk_chars: 1,
+            split_marks: &['，', '。'],
+            unmarked_joiner: '，',
+            split_at_sentence_end: false,
+            sentence_end_marks: &['。'],
+            first_chunk_ceiling: 0,
+            redraw: 0,
+            edge_s: 0.0,
+            top_db: 40.0,
+            runaway_spc: 1.0,
+            silent_spc: 0.0,
+            pauses: &[],
+            default_pause_s: 0.0,
+            para_extra_s: 0.0,
+            target_rms_db: -20.0,
+            level_floor: 0.001,
+            clip: 1.0,
+        }
+    }
+
+    #[test]
+    fn cancellation_during_split_search_keeps_cursor_uncommitted() {
+        let text = format!("{}，尾。", "甲".repeat(10_000));
+        let mut cursor = RollingText::new(test_profile(), &text);
+        let signal = CancelSignal::new();
+        cursor.set_cancel(Some(signal.clone()));
+        let on_scan = signal.clone();
+        cursor.scan_hook = Some(Arc::new(move || on_scan.cancel()));
+        assert!(cursor.next(45, None).is_err());
+        assert!(signal.is_cancelled());
+        assert_eq!(cursor.remaining, text);
+        assert!(cursor.scan.is_none());
+        cursor.set_cancel(None);
+        cursor.scan_hook = None;
+        let actual = cursor.next(45, None).unwrap().unwrap();
+        let mut baseline = RollingText::new(test_profile(), &text);
+        assert_eq!(actual, baseline.next(45, None).unwrap().unwrap());
     }
 }

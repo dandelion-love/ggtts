@@ -277,3 +277,31 @@ fn adaptive_policy_uses_observed_reserve_for_natural_next_opening() {
     assert_eq!(texts[0], "Opening。");
     assert_eq!(texts[1], "Short，");
 }
+
+#[test]
+fn planning_session_keeps_startup_until_feedback_and_does_not_restart_on_unknown() {
+    use ggtts_core::planning::{AdaptivePlanning, AdaptivePlanningSession, PlanningMode, PlaybackReserve};
+    let mut session = AdaptivePlanningSession::new(AdaptivePlanning::new(45, 12).unwrap());
+    assert_eq!(session.choose(PlanningMode::Playback, None).opening_ceiling, Some(12));
+    assert_eq!(session.choose(PlanningMode::Playback, None).opening_ceiling, Some(12));
+    let invalid = Some(PlaybackReserve {
+        available: 0,
+        target: 0,
+    });
+    assert_eq!(
+        session.choose(PlanningMode::Playback, invalid).opening_ceiling,
+        Some(12)
+    );
+    let full = Some(PlaybackReserve {
+        available: 100,
+        target: 100,
+    });
+    assert_eq!(session.choose(PlanningMode::Playback, full).opening_ceiling, None);
+    assert_eq!(session.choose(PlanningMode::Playback, None).opening_ceiling, None);
+    let low = Some(PlaybackReserve {
+        available: 1,
+        target: 100,
+    });
+    assert_eq!(session.choose(PlanningMode::Playback, low).opening_ceiling, Some(12));
+    assert_eq!(session.choose(PlanningMode::Offline, low).opening_ceiling, None);
+}

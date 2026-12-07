@@ -194,3 +194,31 @@ impl AdaptivePlanning {
         }
     }
 }
+
+/// One playback planning session. Until the output adapter has bound and
+/// reported its first reserve, every admission remains part of startup.
+/// After feedback has appeared, a later unavailable snapshot is unknown,
+/// rather than evidence that playback has started over or run empty. A zero
+/// target is not a usable reserve observation and is treated as unknown.
+#[derive(Debug, Clone, Copy)]
+pub struct AdaptivePlanningSession {
+    policy: AdaptivePlanning,
+    feedback_seen: bool,
+}
+
+impl AdaptivePlanningSession {
+    pub fn new(policy: AdaptivePlanning) -> Self {
+        Self {
+            policy,
+            feedback_seen: false,
+        }
+    }
+
+    pub fn choose(&mut self, mode: PlanningMode, reserve: Option<PlaybackReserve>) -> PlanningChoice {
+        let reserve = reserve.filter(|value| value.target > 0);
+        if mode == PlanningMode::Playback && reserve.is_some() {
+            self.feedback_seen = true;
+        }
+        self.policy.choose(mode, !self.feedback_seen, reserve)
+    }
+}

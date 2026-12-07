@@ -1358,13 +1358,14 @@ pub unsafe extern "C" fn ggtts_render_opts_adaptive_cancellable(
             let normal = o.chunk_profile(engine.profile()).story_ceiling;
             let policy = ggtts_core::planning::AdaptivePlanning::new(normal, opening_ceiling as usize)
                 .map_err(|message| (GGTTS_ERR_ARG, message.into()))?;
+            let mut planning = ggtts_core::planning::AdaptivePlanningSession::new(policy);
             let mut failure: Option<Fail> = None;
-            let mut choose = |paragraph| match adaptive_buffer::clock_planning_reserve(clock_id) {
-                Ok(reserve) => policy.choose(ggtts_core::planning::PlanningMode::Playback, paragraph == 0, reserve),
+            let mut choose = |_paragraph| match adaptive_buffer::clock_planning_reserve(clock_id) {
+                Ok(reserve) => planning.choose(ggtts_core::planning::PlanningMode::Playback, reserve),
                 Err(error) => {
                     failure = Some(error);
                     signal.cancel();
-                    policy.choose(ggtts_core::planning::PlanningMode::Playback, false, None)
+                    planning.choose(ggtts_core::planning::PlanningMode::Offline, None)
                 }
             };
             let mut sink =

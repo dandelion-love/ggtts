@@ -776,6 +776,61 @@ mod tests {
         assert!(sink.completions >= 2);
         assert_eq!(sink.final_count, 1);
 
+        // A stopped clock between paragraph admissions must fail closed and
+        // must not emit more audio or boundaries after the stop.
+        struct StopSink {
+            clock: u64,
+            stopped: bool,
+            after: usize,
+            pieces: usize,
+        }
+        extern "C" fn stop_after_first_boundary(
+            user: *mut std::ffi::c_void,
+            event: *const super::super::BoundaryEvent,
+        ) -> i32 {
+            let state = unsafe { &mut *(user as *mut StopSink) };
+            let event = unsafe { &*event };
+            if state.stopped {
+                state.after += 1;
+            }
+            if event.kind == 0 {
+                state.pieces += 1;
+            }
+            if event.kind != 0 && !state.stopped {
+                assert_eq!(ggtts_adaptive_clock_stop(state.clock), 0);
+                state.stopped = true;
+            }
+            0
+        }
+        let mut stopped_clock = 0;
+        let mut stopped_token = 0;
+        assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut stopped_clock) }, 0);
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut stopped_token) }, 0);
+        let stop_text = std::ffi::CString::new("First。\nSecond。").unwrap();
+        let mut stop_sink = StopSink {
+            clock: stopped_clock,
+            stopped: false,
+            after: 0,
+            pieces: 0,
+        };
+        let stopped_rc = unsafe {
+            super::super::ggtts_render_opts_adaptive_cancellable(
+                handle,
+                stop_text.as_ptr(),
+                render.as_ptr(),
+                stopped_token,
+                stopped_clock,
+                8,
+                Some(stop_after_first_boundary),
+                (&mut stop_sink as *mut StopSink).cast(),
+            )
+        };
+        assert_eq!(stopped_rc, GGTTS_ERR_STOPPED, "{}", super::super::last_error());
+        assert!(stop_sink.pieces > 0 && stop_sink.stopped);
+        assert_eq!(stop_sink.after, 0);
+        assert_eq!(ggtts_adaptive_clock_free(stopped_clock), 0);
+        assert_eq!(super::super::ggtts_cancel_free(stopped_token), 0);
+
         // The same loaded engine can render an EPUB without playback pacing.
         // A real model must have file hashes; this fake engine has no files.
         super::super::loaded_identity().get_or_insert_with(HashMap::new).insert(

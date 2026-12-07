@@ -76,7 +76,7 @@ impl Scheduler for Auto {
     /// runs come from one decision (#899).
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
         match self.resolve(work) {
-            "batched" => batched(work, keep),
+            "batched" => batched(work, keep, true),
             "overlapped" => overlapped(work, keep, false),
             _ => in_order(work, keep),
         }
@@ -120,5 +120,23 @@ pub fn scheduler_named(name: &str) -> Option<Box<dyn Scheduler>> {
         #[cfg(feature = "plant")]
         n if n == crate::variants::planted::SHIFTED_DRAWS.name => Some(Box::new(ShiftedDraws)),
         _ => None,
+    }
+}
+
+/// Experimental scheduler state for consecutive bounded plans.
+#[derive(Default)]
+pub(crate) struct RollingBatched {
+    started: bool,
+}
+impl Scheduler for RollingBatched {
+    fn name(&self) -> &'static str {
+        "batched"
+    }
+    fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+        let result = batched(work, keep, !self.started);
+        if result.is_ok() {
+            self.started = true;
+        }
+        result
     }
 }

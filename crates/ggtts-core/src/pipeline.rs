@@ -496,6 +496,7 @@ pub trait Scheduler {
 
 // Scheduling implementations live separately from the render contract and lifecycle.
 mod scheduling;
+pub(crate) use scheduling::RollingBatched;
 pub use scheduling::{scheduler_named, Auto, Batched, Overlapped, Sequential};
 
 /// How many draws later than the plan names each draw's seed is taken from: 1 under the planted
@@ -518,6 +519,7 @@ pub struct Work<'w, 'o> {
     halves: Halves<'w>,
     profile: Profile,
     chunks: &'w [PlannedChunk],
+    index_offset: usize,
     seeds: &'w dyn SeedSource,
     judge: &'w mut dyn Judge,
     opts: &'w RenderOptions,
@@ -786,6 +788,7 @@ fn draw_chunk(
                     obs,
                     stop_on_abort,
                     &mut acc,
+                    None,
                 )?;
                 (draw, pcm)
             }
@@ -800,6 +803,7 @@ fn draw_chunk(
                 obs,
                 stop_on_abort,
                 &mut acc,
+                None,
             )?,
         };
         // Streamed by frame, the decode ran inside the generation and its time is in the generate stage.
@@ -890,6 +894,7 @@ fn generate_draw(
     obs: &mut Observers<'_>,
     stop_on_abort: bool,
     acc: &mut ChunkDraws,
+    request_index: Option<usize>,
 ) -> Result<(GeneratedDraw, Option<Pcm>), RenderError> {
     let cancel = obs.cancel;
     let events = &mut *obs.events;
@@ -898,7 +903,8 @@ fn generate_draw(
     let req = ChunkRequest {
         text,
         seed,
-        chunk: index as u32,
+        chunk: u32::try_from(request_index.unwrap_or(index))
+            .map_err(|_| EngineError("chunk index exceeds engine request range".into()))?,
         draw: k,
         instruction: opts.instruction.as_deref(),
         steer: opts.steer.as_ref(),
@@ -1010,7 +1016,7 @@ fn generate_draw(
     }
     Ok((
         GeneratedDraw {
-            chunk: req.chunk,
+            chunk: u32::try_from(index).map_err(|_| EngineError("local chunk index exceeds range".into()))?,
             draw: k,
             seed,
             t0,
@@ -1265,6 +1271,7 @@ pub fn render_kept_plan(
         halves: Halves::of(engine),
         profile,
         chunks,
+        index_offset: 0,
         seeds,
         judge,
         opts,
@@ -1306,6 +1313,27 @@ pub fn render_plan_with(
     obs: &mut Observers<'_>,
     output: Output<'_>,
 ) -> Result<Read, RenderError> {
+    render_plan_with_offset(scheduler, engine, chunks, seeds, judge, opts, obs, output, 0)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_plan_with_offset(
+    scheduler: &mut dyn Scheduler,
+    engine: &mut dyn Engine,
+    chunks: &[PlannedChunk],
+    seeds: &dyn SeedSource,
+    judge: &mut dyn Judge,
+    opts: &RenderOptions,
+    obs: &mut Observers<'_>,
+    output: Output<'_>,
+    index_offset: usize,
+) -> Result<Read, RenderError> {
+    if !chunks.is_empty() {
+        let last = index_offset
+            .checked_add(chunks.len() - 1)
+            .ok_or_else(|| EngineError("chunk index overflow".into()))?;
+        u32::try_from(last).map_err(|_| EngineError("chunk index exceeds engine request range".into()))?;
+    }
     if let Some(stats) = &obs.layer_stats {
         stats.begin().map_err(|e| RenderError::Engine(EngineError(e)))?;
     }
@@ -1407,6 +1435,7 @@ pub fn render_plan_with(
         halves: Halves::of(&mut *engine),
         profile,
         chunks,
+        index_offset,
         seeds,
         judge: &mut *judge,
         opts,

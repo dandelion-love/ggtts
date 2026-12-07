@@ -31,7 +31,7 @@ impl Scheduler for Batched {
     }
 
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
-        batched(work, keep)
+        batched(work, keep, true)
     }
 }
 
@@ -206,7 +206,11 @@ fn settle<'o>(
 }
 
 /// [`Batched`]'s loop.
-pub(super) fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
+pub(super) fn batched<'o>(
+    work: &mut Work<'_, 'o>,
+    keep: &mut Keep<'_, 'o>,
+    start_alone: bool,
+) -> Result<(), RenderError> {
     if let Some(refusal) = batch_refused(work) {
         return Err(refusal);
     }
@@ -225,6 +229,7 @@ pub(super) fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> R
         halves,
         profile,
         chunks,
+        index_offset,
         seeds,
         judge,
         opts,
@@ -233,7 +238,8 @@ pub(super) fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> R
         batches,
         ..
     } = work;
-    let (profile, chunks, seeds, opts, stop_on_abort) = (&*profile, *chunks, *seeds, *opts, *stop_on_abort);
+    let (profile, chunks, seeds, opts, stop_on_abort, index_offset) =
+        (&*profile, *chunks, *seeds, *opts, *stop_on_abort, *index_offset);
     let Halves::Split(split) = halves else {
         unreachable!("checked by batch_refused")
     };
@@ -290,6 +296,11 @@ pub(super) fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> R
                 obs,
                 stop_on_abort,
                 &mut acc,
+                Some(
+                    index_offset
+                        .checked_add(i)
+                        .ok_or_else(|| EngineError("chunk index overflow".into()))?,
+                ),
             )?;
             send(&mut draw)?;
             Ok(Waiting {
@@ -300,9 +311,12 @@ pub(super) fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> R
                 batch_last: false,
             })
         };
-        let first_draw = alone(&mut *generator, first, 0, ChunkDraws::new(opts), obs)?;
-        waiting.push_back(first_draw);
-        let mut next = first + 1;
+        let mut next = first;
+        if start_alone {
+            let first_draw = alone(&mut *generator, first, 0, ChunkDraws::new(opts), obs)?;
+            waiting.push_back(first_draw);
+            next += 1;
+        }
         loop {
             // Draw the next batch while the waiting chunks decode, settling them between its steps.
             let mut stalled: Option<(usize, u32, ChunkDraws)> = None;
@@ -390,6 +404,7 @@ pub(super) fn batched<'o>(work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> R
                             seeds,
                             opts,
                             cancel,
+                            index_offset,
                             &mut on_step,
                             &mut on_row_end,
                         );
@@ -488,20 +503,27 @@ fn batch_draws(
     seeds: &dyn SeedSource,
     opts: &RenderOptions,
     cancel: Option<&crate::cancel::CancelSignal>,
+    index_offset: usize,
     on_step: &mut dyn FnMut(usize, &[u16]),
     on_row_end: &mut dyn FnMut(usize, &Generated),
 ) -> Result<Vec<(GeneratedDraw, ChunkDraws)>, RenderError> {
     let reqs: Vec<ChunkRequest<'_>> = range
         .clone()
-        .map(|i| ChunkRequest {
-            text: &chunks[i].text,
-            seed: seeds.seed(i, &chunks[i].text, draw_shift(opts)),
-            chunk: i as u32,
-            draw: 0,
-            instruction: opts.instruction.as_deref(),
-            steer: None,
+        .map(|i| {
+            let global = index_offset
+                .checked_add(i)
+                .ok_or_else(|| EngineError("chunk index overflow".into()))?;
+            Ok(ChunkRequest {
+                text: &chunks[i].text,
+                seed: seeds.seed(i, &chunks[i].text, draw_shift(opts)),
+                chunk: u32::try_from(global)
+                    .map_err(|_| EngineError("chunk index exceeds engine request range".into()))?,
+                draw: 0,
+                instruction: opts.instruction.as_deref(),
+                steer: None,
+            })
         })
-        .collect();
+        .collect::<Result<_, EngineError>>()?;
     generator.take_component_times();
     let start = std::time::Instant::now();
     let generated = match generator.generate_batch(&reqs, cancel, on_step, on_row_end)? {
@@ -534,7 +556,8 @@ fn batch_draws(
         }
         out.push((
             GeneratedDraw {
-                chunk: req.chunk,
+                chunk: u32::try_from(range.start + j)
+                    .map_err(|_| EngineError("local chunk index exceeds range".into()))?,
                 draw: 0,
                 seed: req.seed,
                 t0: None,

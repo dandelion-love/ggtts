@@ -26,6 +26,8 @@ With the short opening and explicitly sequential scheduling, one longer-story ru
 
 An unshipped scheduler probe delivered the first chunk before overlapping later chunks. On the same short-opening story it handed off PCM at 1.7 s, had RTF 0.67, and missed 93,360 software frames (3.89 s), with one UI empty observation. It did not meet the continuity goal and the probe was removed. The result is one run and does not prove an audible gap.
 
+A 24-character subsequent chunk ceiling with the short opening also missed 47,280 software frames (1.97 s), with one UI empty observation, 3.2 s first handoff, and RTF 0.67. It did not improve the continuity of this exploratory story compared with the normal-ceiling short-opening run.
+
 Before defaulting the path, test real Windows hardware across passages and longer reads, measure first audible speech and actual playback gaps as well as throughput, listen for phrasing changes, and verify stop, pause, resume, error recovery and text-following behavior. Compare against the current default using the same model and inputs. Determine the opening ceiling from evidence and model capabilities; do not interpret software queue counts as hardware underruns.
 
 ## Offline books

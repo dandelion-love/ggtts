@@ -103,6 +103,10 @@ pub fn render_chunk_judged(
     let seeds = |i: usize, _: &str, draw: u32| plan.seed_at(i, draw);
     let kept = ggtts_core::pipeline::render_chunk(engine, &plan.chunks[index].text, index, &seeds, judge, opts, obs)
         .map_err(|e| e.to_string())?;
+    chunk_output(kept)
+}
+
+fn chunk_output(kept: ggtts_core::pipeline::KeptChunk) -> Result<ChunkOutput, String> {
     let pcm: Vec<i16> = kept.samples.iter().map(|&x| to_i16(x)).collect();
     let bytes = encode_flac(&pcm, kept.sample_rate).map_err(|e| e.to_string())?;
     let last = kept.kept();
@@ -131,6 +135,86 @@ pub fn render_chunk_judged(
 
 fn to_i16(x: f32) -> i16 {
     (f64::from(x).clamp(-1.0, 1.0) * 32767.0).round() as i16
+}
+
+/// Render only outstanding chunks with an exact scheduler and persist every
+/// kept draw before accepting the next. Original indices determine seeds even
+/// when the resumed work is sparse.
+#[allow(clippy::too_many_arguments)]
+fn run_chapter_scheduled(
+    engine: &mut dyn Engine,
+    dir: &Path,
+    plan: &ChapterPlan,
+    opts: &RenderOptions,
+    judge: &mut dyn Judge,
+    events: &mut dyn Events,
+    hooks: &mut Hooks,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    rendered: &mut Vec<usize>,
+) -> Result<Resume, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let start = crate::manifest::resume(dir, plan);
+    let mut manifest = start.manifest.clone();
+    manifest.save(dir).map_err(|e| e.to_string())?;
+    if start.todo.is_empty() {
+        return Ok(start);
+    }
+    // A sparse resume must keep the engine's original chunk indices, not
+    // merely their seeds. Until the scheduler accepts an index map, render
+    // outstanding chunks directly and reuse the completed files.
+    if start.todo.len() != plan.chunks.len() {
+        for &index in &start.todo {
+            if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Err("offline render cancelled; completed chunks can be resumed".into());
+            }
+            let mut obs = Observers::new(&mut *events, &mut *hooks);
+            if let Some(signal) = cancel {
+                obs = obs.with_cancel(signal);
+            }
+            let started = std::time::Instant::now();
+            let output = render_chunk_judged(engine, plan, index, opts, judge, &mut obs)?;
+            crate::manifest::save_chunk(
+                dir,
+                &mut manifest,
+                index,
+                output,
+                Some(started.elapsed().as_millis() as u64),
+            )
+            .map_err(|e| e.to_string())?;
+            rendered.push(index);
+        }
+        return Ok(start);
+    }
+    let chunks: Vec<ggtts_core::text::PlannedChunk> = start
+        .todo
+        .iter()
+        .map(|&i| {
+            let c = &plan.chunks[i];
+            ggtts_core::text::PlannedChunk {
+                para: c.paragraph,
+                text: c.text.clone(),
+                punct: c.punct.clone(),
+                last_in_para: c.last_in_para,
+            }
+        })
+        .collect();
+    let seeds = |i: usize, _: &str, draw: u32| plan.seed_at(start.todo[i], draw);
+    let mut obs = Observers::new(events, hooks);
+    if let Some(signal) = cancel {
+        obs = obs.with_cancel(signal);
+    }
+    ggtts_core::pipeline::render_kept_plan(engine, &chunks, &seeds, judge, opts, &mut obs, &mut |local, kept| {
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err("offline render cancelled".into());
+        }
+        let index = start.todo[local];
+        let output = chunk_output(kept)?;
+        crate::manifest::save_chunk(dir, &mut manifest, index, output, None).map_err(|e| e.to_string())?;
+        rendered.push(index);
+        Ok(())
+    })
+    .map_err(|e| format!("render stopped: {e}; completed chunks can be resumed"))?;
+    Ok(start)
 }
 
 /// The directory a chapter's chunks and manifest live in, and the chapter's FLAC beside it: `NNN-<id>`.
@@ -855,6 +939,7 @@ pub fn render_book_judged_cancellable(
         cancel,
         &planned,
         plans.len(),
+        false,
         &mut |i, _| Ok(plans[i].clone()),
     )
 }
@@ -879,6 +964,15 @@ pub fn render_book_lazy_cancellable(
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err("offline render cancelled".into());
     }
+    if events.level() > 0 {
+        return Err("offline kept-chunk scheduling does not yet support tracing".into());
+    }
+    if settings.opts.frame_streams() {
+        return Err("offline kept-chunk scheduling requires chunk delivery".into());
+    }
+    if !matches!(settings.opts.scheduler.as_str(), "auto" | "sequential" | "overlapped") {
+        return Err("offline kept-chunk scheduling supports exact schedulers only".into());
+    }
     let book_id = book.book_id();
     let planned: Vec<String> = book
         .chapters
@@ -902,6 +996,7 @@ pub fn render_book_lazy_cancellable(
         cancel,
         &planned,
         book.chapters.len(),
+        true,
         &mut |_, chapter| {
             let mut plan = crate::plan::plan_chapter(profile, &book_id, chapter, DEFAULT_SEED_ROOT)?;
             plan.engine = engine_identity.clone();
@@ -922,6 +1017,7 @@ fn render_book_from_planner(
     cancel: Option<&ggtts_core::cancel::CancelSignal>,
     planned: &[String],
     count: usize,
+    scheduled: bool,
     make_plan: &mut dyn FnMut(usize, &Chapter) -> Result<ChapterPlan, String>,
 ) -> Result<Vec<ChapterReport>, String> {
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
@@ -962,25 +1058,39 @@ fn render_book_from_planner(
         let stem = chapter_stem(i, chapter);
         let dir = out.join(&stem);
         let mut rendered = Vec::new();
-        let start: Resume = run_chapter(&dir, &plan, |p, index| {
-            if cancel.is_some_and(|signal| signal.is_cancelled()) {
-                return Err("offline render cancelled".into());
-            }
-            rendered.push(index);
-            let mut obs = Observers::new(&mut *events, &mut hooks);
-            if let Some(signal) = cancel {
-                obs = obs.with_cancel(signal);
-            }
-            render_chunk_judged(engine, p, index, &settings.opts, &mut *judge, &mut obs)
-        })
-        .map_err(|e| match e {
-            RunError::Render { index, reason } => format!(
-                "render stopped at chapter {}, chunk {index}: {reason}; what was finished is kept, run again with the \
-                 same --out to resume",
-                chapter.id
-            ),
-            RunError::Io(e) => format!("chapter {}: {e}", chapter.id),
-        })?;
+        let start: Resume = if scheduled {
+            run_chapter_scheduled(
+                engine,
+                &dir,
+                &plan,
+                &settings.opts,
+                judge,
+                events,
+                &mut hooks,
+                cancel,
+                &mut rendered,
+            )
+            .map_err(|e| format!("chapter {}: {e}", chapter.id))?
+        } else {
+            run_chapter(&dir, &plan, |p, index| {
+                if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                    return Err("offline render cancelled".into());
+                }
+                rendered.push(index);
+                let mut obs = Observers::new(&mut *events, &mut hooks);
+                if let Some(signal) = cancel {
+                    obs = obs.with_cancel(signal);
+                }
+                render_chunk_judged(engine, p, index, &settings.opts, &mut *judge, &mut obs)
+            })
+            .map_err(|e| match e {
+                RunError::Render { index, reason } => format!(
+                    "render stopped at chapter {}, chunk {index}: {reason}; completed chunks can be resumed",
+                    chapter.id
+                ),
+                RunError::Io(e) => format!("chapter {}: {e}", chapter.id),
+            })?
+        };
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Err("offline render cancelled; completed chunks can be resumed".into());
         }

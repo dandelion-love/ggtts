@@ -710,22 +710,34 @@ pub fn run_chapter<R: Into<ChunkOutput>>(
     manifest.save(dir).map_err(RunError::Io)?;
     for &index in &start.todo {
         let started = std::time::Instant::now();
-        let ChunkOutput { bytes, draws } = render(plan, index)
+        let output = render(plan, index)
             .map_err(|reason| RunError::Render { index, reason })?
             .into();
         let ms = started.elapsed().as_millis() as u64;
-        let file = chunk_file(index);
-        write_atomic(&dir.join(&file), &bytes).map_err(RunError::Io)?;
-        manifest.done[index] = Some(Output {
-            file,
-            sha256: hex(&sha256(&bytes)),
-        });
-        manifest.kept_stop[index] = draws.as_ref().and_then(|d| d.stop.clone());
-        manifest.draws[index] = draws;
-        manifest.render_ms[index] = Some(ms);
-        manifest.save(dir).map_err(RunError::Io)?;
+        save_chunk(dir, &mut manifest, index, output, Some(ms)).map_err(RunError::Io)?;
     }
     Ok(start)
+}
+
+/// Save a completed kept chunk before scheduling can deliver the next one.
+pub(crate) fn save_chunk(
+    dir: &Path,
+    manifest: &mut Manifest,
+    index: usize,
+    output: ChunkOutput,
+    ms: Option<u64>,
+) -> std::io::Result<()> {
+    let ChunkOutput { bytes, draws } = output;
+    let file = chunk_file(index);
+    write_atomic(&dir.join(&file), &bytes)?;
+    manifest.done[index] = Some(Output {
+        file,
+        sha256: hex(&sha256(&bytes)),
+    });
+    manifest.kept_stop[index] = draws.as_ref().and_then(|d| d.stop.clone());
+    manifest.draws[index] = draws;
+    manifest.render_ms[index] = ms;
+    manifest.save(dir)
 }
 
 /// Write `bytes` to `path` through a temporary file in the same directory, flushed before it is renamed into place.

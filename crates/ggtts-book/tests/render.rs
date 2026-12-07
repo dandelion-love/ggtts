@@ -370,3 +370,51 @@ fn lazy_chapter_planning_preserves_audio_and_resume() {
     std::fs::remove_dir_all(eager_dir).unwrap();
     std::fs::remove_dir_all(lazy_dir).unwrap();
 }
+
+#[test]
+fn lazy_render_refuses_tracing_before_creating_output() {
+    use ggtts_book::render::{render_book_lazy_cancellable, BookRender};
+    use ggtts_core::pipeline::DurationJudge;
+    use ggtts_core::trace::Recorder;
+    let book = Book::read(nested().bytes()).unwrap();
+    let out = dir("lazy-trace-refusal");
+    let result = render_book_lazy_cancellable(
+        &mut Counting::new(None),
+        &book,
+        &PROFILE,
+        &serde_json::Value::Null,
+        &serde_json::Value::Null,
+        &out,
+        &BookRender::for_profile(&PROFILE),
+        &mut DurationJudge,
+        &mut Recorder::new(1),
+        None,
+    );
+    assert!(result.unwrap_err().contains("tracing"));
+    assert!(!out.exists());
+}
+
+#[test]
+fn lazy_render_refuses_inexact_scheduler_before_creating_output() {
+    use ggtts_book::render::{render_book_lazy_cancellable, BookRender};
+    use ggtts_core::pipeline::DurationJudge;
+    use ggtts_core::trace::NullEvents;
+    let book = Book::read(nested().bytes()).unwrap();
+    let out = dir("lazy-batch-refusal");
+    let mut settings = BookRender::for_profile(&PROFILE);
+    settings.opts.scheduler = "batched".into();
+    let result = render_book_lazy_cancellable(
+        &mut Counting::new(None),
+        &book,
+        &PROFILE,
+        &serde_json::Value::Null,
+        &serde_json::Value::Null,
+        &out,
+        &settings,
+        &mut DurationJudge,
+        &mut NullEvents,
+        None,
+    );
+    assert!(result.unwrap_err().contains("exact schedulers"));
+    assert!(!out.exists());
+}

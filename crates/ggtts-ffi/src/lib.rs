@@ -1473,10 +1473,10 @@ pub unsafe extern "C" fn ggtts_book_render_offline_cancellable(
             if opts.frame_streams() {
                 return Err((GGTTS_ERR_ARG, "offline book rendering requires chunk delivery".into()));
             }
-            if !matches!(opts.scheduler.as_str(), "auto" | "sequential") {
+            if !matches!(opts.scheduler.as_str(), "auto" | "sequential" | "overlapped") {
                 return Err((
                     GGTTS_ERR_ARG,
-                    "offline book rendering currently supports only sequential scheduling".into(),
+                    "offline book rendering currently supports only exact schedulers".into(),
                 ));
             }
             let source = ggtts_book::render::provenance(engine, &hashes, identity.speaker.as_deref());

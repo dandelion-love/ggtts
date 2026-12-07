@@ -1218,6 +1218,81 @@ pub fn render_plan(
     render_plan_with(scheduler.as_mut(), engine, chunks, seeds, judge, opts, obs, output)
 }
 
+/// Render ordered kept chunks without joining or playback pacing. This is for
+/// resumable sinks that must persist each kept draw before accepting the next.
+/// `auto` selects an exact scheduler; batched output has a different identity
+/// and is refused until its resume contract can preserve batch composition.
+#[allow(clippy::too_many_arguments)]
+pub fn render_kept_plan(
+    engine: &mut dyn Engine,
+    chunks: &[PlannedChunk],
+    seeds: &dyn SeedSource,
+    judge: &mut dyn Judge,
+    opts: &RenderOptions,
+    obs: &mut Observers<'_>,
+    sink: &mut dyn FnMut(usize, KeptChunk) -> Result<(), String>,
+) -> Result<(), RenderError> {
+    if chunks.is_empty() {
+        return Err(RenderError::Empty);
+    }
+    if obs.events.level() > 0 || !obs.hooks.is_empty() || obs.codes.is_some() || obs.layer_stats.is_some() {
+        return Err(RenderError::Refused(crate::options::Refusal::new(
+            "observe",
+            "kept-chunk scheduling does not yet support observers",
+        )));
+    }
+    if opts.frame_streams() {
+        return Err(RenderError::Refused(crate::options::Refusal::new(
+            "render.stream_unit",
+            "kept chunks cannot stream provisional frames",
+        )));
+    }
+    if !matches!(opts.scheduler.as_str(), "auto" | "sequential" | "overlapped") {
+        return Err(RenderError::Refused(crate::options::Refusal::new(
+            "render.scheduler",
+            "kept-chunk resume supports exact schedulers only",
+        )));
+    }
+    engine
+        .capabilities()
+        .check_render(opts, obs.hooks.wants())
+        .map_err(RenderError::Refused)?;
+    check_layer_hooks(engine, obs)?;
+    let profile = *engine.profile();
+    let frame_next = std::cell::Cell::new(0usize);
+    let frame_active = std::cell::Cell::new(false);
+    let mut work = Work {
+        halves: Halves::of(engine),
+        profile,
+        chunks,
+        seeds,
+        judge,
+        opts,
+        obs,
+        stop_on_abort: true,
+        frame_out: None,
+        frame_next: &frame_next,
+        frame_active: &frame_active,
+        batches: Vec::new(),
+    };
+    let mut scheduler: Box<dyn Scheduler> = if opts.scheduler == "auto" {
+        if Auto::overlaps(&mut work) {
+            Box::new(Overlapped::default())
+        } else {
+            Box::new(Sequential)
+        }
+    } else {
+        scheduler_named(&opts.scheduler).expect("validated exact scheduler")
+    };
+    let ran = scheduler.resolve(&mut work);
+    if let Some(f) = work.obs.on_start.as_mut() {
+        f(ran);
+    }
+    scheduler.run(&mut work, &mut |_, index, kept| {
+        sink(index, kept).map_err(RenderError::Sink)
+    })
+}
+
 /// [`render_plan`] with the chunks run through `scheduler`. The join, the output and the level are the same for every
 /// scheduler; a scheduler decides only when each chunk's draws are generated and decoded ([`Scheduler`]).
 #[allow(clippy::too_many_arguments)]

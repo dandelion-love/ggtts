@@ -1485,3 +1485,82 @@ fn early_row_redraw_preserves_order_and_component_accounting() {
     assert_eq!(components.talker_steps, Some(3));
     assert_eq!(components.code_predictor_calls, Some(3));
 }
+
+#[test]
+fn kept_plan_overlaps_with_exact_ordered_draws() {
+    use ggtts_core::pipeline::render_kept_plan;
+    use ggtts_core::trace::NullEvents;
+    let paragraphs = &stories()[2];
+    let profile = *SplitFake::new(0).profile();
+    let plan = plan_story(&profile, paragraphs).unwrap();
+    let run_kept = |scheduler: &str| {
+        let mut engine = SplitFake::new(0);
+        let opts = opts_for(scheduler, 2);
+        let seeds = StorySeeds {
+            story_id: "kept",
+            salt: &opts.seed_salt,
+        };
+        let mut events = NullEvents;
+        let mut hooks = Hooks::new();
+        let mut obs = Observers::new(&mut events, &mut hooks);
+        let mut chunks = Vec::new();
+        render_kept_plan(
+            &mut engine,
+            &plan,
+            &seeds,
+            &mut DurationJudge,
+            &opts,
+            &mut obs,
+            &mut |i, kept| {
+                chunks.push((i, kept));
+                Ok(())
+            },
+        )
+        .unwrap();
+        chunks
+    };
+    let sequential = run_kept("sequential");
+    let overlapped = run_kept("overlapped");
+    assert_eq!(sequential.len(), plan.len());
+    for ((a, left), (b, right)) in sequential.iter().zip(&overlapped) {
+        assert_eq!(a, b);
+        assert_eq!(left.draws, right.draws);
+        assert_eq!(
+            left.samples.iter().map(|s| s.to_bits()).collect::<Vec<_>>(),
+            right.samples.iter().map(|s| s.to_bits()).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn kept_plan_stops_delivering_when_persistence_fails() {
+    use ggtts_core::pipeline::render_kept_plan;
+    use ggtts_core::trace::NullEvents;
+    let paragraphs = &stories()[2];
+    let mut engine = SplitFake::new(0);
+    let plan = plan_story(engine.profile(), paragraphs).unwrap();
+    let opts = opts_for("overlapped", 0);
+    let seeds = StorySeeds {
+        story_id: "kept",
+        salt: &opts.seed_salt,
+    };
+    let mut events = NullEvents;
+    let mut hooks = Hooks::new();
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let mut seen = Vec::new();
+    let result = render_kept_plan(
+        &mut engine,
+        &plan,
+        &seeds,
+        &mut DurationJudge,
+        &opts,
+        &mut obs,
+        &mut |i, _| {
+            seen.push(i);
+            Err("disk failed".into())
+        },
+    );
+    assert!(matches!(result, Err(RenderError::Sink(_))));
+    assert_eq!(seen, [0]);
+    assert!(!engine.lines().iter().any(|line| line.starts_with("gen 2 ")));
+}

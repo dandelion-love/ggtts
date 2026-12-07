@@ -466,6 +466,7 @@ void main() {
       await harness.waitText('Pause');
       harness.worker!.send('stopped');
       await harness.waitText('Read stopped.');
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
     } finally {
       await harness.close();
     }

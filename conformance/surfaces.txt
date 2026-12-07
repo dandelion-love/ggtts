@@ -24,6 +24,7 @@ c ggtts_cancel_signal: token
 c ggtts_cancel_free: token
 c ggtts_render_opts_cancellable: handle, text, options_json, token, on_piece, user
 c ggtts_render_opts_boundaries_cancellable: handle, text, options_json, token, callback, user
+c ggtts_adaptive_default_wait_ms:
 c ggtts_render_opts_adaptive_cancellable: handle, text, options_json, cancel_id, clock_id, opening_ceiling, callback, user
 c ggtts_book_render_offline_cancellable: handle, epub_path, out_dir, options_json, cancel_id
 c ggtts_book_export_cancellable: work_dir, output_path, cancel_id
@@ -77,6 +78,7 @@ dart prefetchSteer: url, cacheDir, offline
 dart modelCatalog:
 dart configure: options
 dart abiVersion:
+dart adaptiveDefaultWaitMs:
 dart libraryBuild:
 dart load: options
 dart loadWithProgress: options, notice, cancellationToken

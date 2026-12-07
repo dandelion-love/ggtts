@@ -3432,6 +3432,14 @@ class _ReadPageState extends State<ReadPage> {
           if (message is! Map) {
             throw StateError('Read worker exited unexpectedly: $message');
           }
+          if (const bool.fromEnvironment('GGTTS_TRACE_PIECE_TIMING') &&
+              message['adaptiveTrackTrace'] is Map &&
+              message['adaptiveReadId'] == _queueReadId) {
+            debugPrint(
+              'ggtts-track ${jsonEncode(message['adaptiveTrackTrace'])}',
+            );
+            continue;
+          }
           if (message['adaptiveFirstHandoffDirect'] == true) {
             final mono = message['monoUs'];
             final start = _readStartMonoUs;

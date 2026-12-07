@@ -46,6 +46,13 @@ const runId = String.fromEnvironment('FLOW_RUN_ID', defaultValue: 'local');
 const onlyFlows = String.fromEnvironment('FLOW_ONLY');
 const offlineEpub = String.fromEnvironment('FLOW_OFFLINE_EPUB');
 const offlineOutput = String.fromEnvironment('FLOW_OFFLINE_OUTPUT');
+const compareAdaptive = bool.fromEnvironment('FLOW_COMPARE_ADAPTIVE');
+const compareBaseline = bool.fromEnvironment('FLOW_COMPARE_BASELINE');
+const compareCeiling = int.fromEnvironment('FLOW_COMPARE_CEILING');
+const compareWait = int.fromEnvironment(
+  'FLOW_COMPARE_WAIT_MS',
+  defaultValue: 3000,
+);
 
 bool selected(String name) {
   // The export flows require host-supplied paths and are opt-in.
@@ -537,13 +544,38 @@ void main() {
     );
   });
 
-  flow('story-46s', (d) async {
-    await d.ready();
-    await d.enterText(storyText);
-    d.mustComplete(
-      await d.speak('whole story', limit: const Duration(minutes: 12)),
-    );
-  });
+  flow(
+    'story-46s',
+    (d) async {
+      await d.ready();
+      if (compareAdaptive || compareBaseline) {
+        d.record.notes.add(
+          'comparison adaptive=$compareAdaptive ceiling=$compareCeiling wait=$compareWait',
+        );
+      }
+      await d.enterText(storyText);
+      d.mustComplete(
+        await d.speak('whole story', limit: const Duration(minutes: 12)),
+      );
+    },
+    settings: compareAdaptive || compareBaseline
+        ? (s) {
+            final render =
+                Map<String, Object?>.from((s['render'] as Map?) ?? {})
+                  ..remove('first_chunk_ceiling')
+                  ..['split_at_sentence_end'] = true
+                  ..['stream_unit'] = 'chunk';
+            if (compareAdaptive) render['first_chunk_ceiling'] = 12;
+            if (compareCeiling > 0) render['chunk_ceiling'] = compareCeiling;
+            final output =
+                Map<String, Object?>.from((s['output'] as Map?) ?? {})
+                  ..remove('playback_prebuffer_ms')
+                  ..remove('adaptive_buffer_ms');
+            if (compareAdaptive) output['adaptive_buffer_ms'] = compareWait;
+            return {...s, 'render': render, 'output': output};
+          }
+        : null,
+  );
 
   // Chunks of about 20 s each: a chunk ceiling well past the default 45
   // characters makes every chunk longer than the 192-frame (16 s) signature,

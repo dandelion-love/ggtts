@@ -241,6 +241,19 @@ void adaptiveTrialMonitor(
         final int? value;
         if (audio.usesPresentationTracking) {
           final snapshot = audio.adaptiveTrackProgress();
+          if (const bool.fromEnvironment('GGTTS_TRACE_PIECE_TIMING') &&
+              ticks % 10 == 0 &&
+              snapshot[0] == 1) {
+            status.send({
+              'adaptiveReadId': args['readId'],
+              'adaptiveTrackTrace': {
+                'at_us': developer.Timeline.now,
+                'head': snapshot[1],
+                'submitted': snapshot[2],
+                'state': snapshot[4],
+              },
+            });
+          }
           if (snapshot[0] == 0) return;
           if (snapshot[0] == -2) {
             throw StateError('Adaptive audio output stopped unexpectedly.');

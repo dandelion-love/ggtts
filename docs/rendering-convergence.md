@@ -22,6 +22,8 @@ A first-chunk-only frame-streaming trial on the same longer passage handed off P
 
 With a 12-character opening and a fixed 4,000 ms startup reserve, one longer-story run handed off PCM at 3.2 s and reported zero missing software frames, but the output gate produced 91,920 gated-silence frames (3.83 s at 24 kHz) before release. Handoff precedes the gate opening and is not time to audible speech; this result does not establish a startup improvement over the default. Render-wall RTF was 0.67.
 
+With the short opening and explicitly sequential scheduling, one longer-story run handed off first audio at 1.8 s, but missed 81,600 software frames (3.4 s), with three UI empty observations and RTF 0.81. The existing overlapped scheduler can wait for later generation before delivering the first decoded chunk; investigate a fast-first policy without assuming that faster first delivery alone solves continuity.
+
 Before defaulting the path, test real Windows hardware across passages and longer reads, measure first audible speech and actual playback gaps as well as throughput, listen for phrasing changes, and verify stop, pause, resume, error recovery and text-following behavior. Compare against the current default using the same model and inputs. Determine the opening ceiling from evidence and model capabilities; do not interpret software queue counts as hardware underruns.
 
 ## Offline books

@@ -180,6 +180,12 @@ class AdaptiveTrialApi {
     if (rc != 0) throw StateError('Adaptive buffering $op failed ($rc).');
   }
 
+  bool get defaultBoundaryPrefetch =>
+      _library.lookupFunction<_AvailableC, _AvailableD>(
+        'ggtts_abi_version',
+      )() >=
+      19;
+
   void enableBoundaryPrefetch(int id) {
     try {
       final version = _library.lookupFunction<_AvailableC, _AvailableD>(

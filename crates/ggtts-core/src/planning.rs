@@ -175,6 +175,17 @@ pub struct AdaptivePlanning {
 }
 
 impl AdaptivePlanning {
+    /// A natural-boundary preference scaled to the configured model ceiling.
+    pub fn default_for(ceiling: usize) -> Result<Self, &'static str> {
+        if ceiling == 0 {
+            return Err("regular ceiling must be positive");
+        }
+        Ok(Self {
+            ceiling,
+            opening_ceiling: ceiling.div_ceil(4).min(ceiling - 1),
+        })
+    }
+
     pub fn new(ceiling: usize, opening_ceiling: usize) -> Result<Self, &'static str> {
         if ceiling == 0 || opening_ceiling == 0 || opening_ceiling >= ceiling {
             return Err("opening ceiling must be positive and below the regular ceiling");
@@ -190,7 +201,7 @@ impl AdaptivePlanning {
         let short = mode == PlanningMode::Playback && (first || low);
         PlanningChoice {
             ceiling: self.ceiling,
-            opening_ceiling: short.then_some(self.opening_ceiling),
+            opening_ceiling: (short && self.opening_ceiling > 0).then_some(self.opening_ceiling),
         }
     }
 }

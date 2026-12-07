@@ -9,6 +9,9 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+/// Initial maximum buffer wait for interactive playback.
+pub const DEFAULT_PLAYBACK_WAIT_MS: u32 = 7_000;
+
 /// Immutable bounds. Frames are mono samples at `rate_hz`.
 #[derive(Debug, Clone, Copy)]
 pub struct Config {

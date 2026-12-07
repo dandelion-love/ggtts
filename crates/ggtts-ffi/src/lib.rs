@@ -78,7 +78,8 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 16 adds cancellable offline book rendering.
 /// Version 17 adds cancellable, non-overwriting book export.
 /// Version 18 adds opt-in reserve-checked boundary prefetch.
-pub const GGTTS_ABI_VERSION: u32 = 18;
+/// Version 19 adds exact speech-end offsets and shared adaptive playback defaults.
+pub const GGTTS_ABI_VERSION: u32 = 19;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -1220,6 +1221,8 @@ pub struct BoundaryEvent {
     pub samples: *const f32,
     pub len: usize,
     pub rate: u32,
+    /// End of speech before any trailing gap; present since ABI 19.
+    pub speech_end: usize,
 }
 pub type BoundaryFn = extern "C" fn(user: *mut c_void, event: *const BoundaryEvent) -> i32;
 
@@ -1289,10 +1292,12 @@ fn dispatch_boundary(
             samples: samples.as_ptr(),
             len: samples.len(),
             rate: sample_rate,
+            speech_end: 0,
         },
         BoundaryStreamEvent::ChunkComplete {
             chunk,
             text,
+            speech_end,
             end,
             sentence_end,
             paragraph_end,
@@ -1307,15 +1312,22 @@ fn dispatch_boundary(
             samples: std::ptr::null(),
             len: 0,
             rate: 0,
+            speech_end,
         },
     };
     callback(user, &data) == 0
 }
 
-/// Stream one paragraph at a time using the shared playback-reserve policy.
+/// The shared default maximum wait for interactive playback, in milliseconds.
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_default_wait_ms() -> u32 {
+    ggtts_core::adaptive_buffer::DEFAULT_PLAYBACK_WAIT_MS
+}
+
+/// Stream bounded incremental work using the shared playback-reserve policy.
 /// The clock is created before rendering and becomes bound when the first PCM
 /// establishes the output sample rate. `opening_ceiling` is a text-unit limit,
-/// not a decoder frame size; it must be below the configured story ceiling.
+/// not a decoder frame size; zero selects the shared model-relative default.
 ///
 /// # Safety
 /// `text` and `options_json` are valid C strings (options may be NULL); the
@@ -1356,8 +1368,12 @@ pub unsafe extern "C" fn ggtts_render_opts_adaptive_cancellable(
                 o.render.instruction = instruction.map(String::from);
             }
             let normal = o.chunk_profile(engine.profile()).story_ceiling;
-            let policy = ggtts_core::planning::AdaptivePlanning::new(normal, opening_ceiling as usize)
-                .map_err(|message| (GGTTS_ERR_ARG, message.into()))?;
+            let policy = if opening_ceiling == 0 {
+                ggtts_core::planning::AdaptivePlanning::default_for(normal)
+            } else {
+                ggtts_core::planning::AdaptivePlanning::new(normal, opening_ceiling as usize)
+            }
+            .map_err(|message| (GGTTS_ERR_ARG, message.into()))?;
             let mut planning = ggtts_core::planning::AdaptivePlanningSession::new(policy);
             let mut failure: Option<Fail> = None;
             let mut choose = |_paragraph| match adaptive_buffer::clock_planning_reserve(clock_id) {
@@ -2610,6 +2626,7 @@ mod cancellation_ffi_tests {
     #[derive(Default)]
     struct Boundaries {
         records: Vec<(u32, u32, usize, usize, usize, Vec<u8>)>,
+        speech_ends: Vec<(usize, usize)>,
         samples: usize,
         audio: Vec<f32>,
         stop_on_pcm: bool,
@@ -2619,6 +2636,9 @@ mod cancellation_ffi_tests {
         let e = unsafe { &*e };
         let text = unsafe { std::slice::from_raw_parts(e.text, e.text_len) }.to_vec();
         c.records.push((e.kind, e.flags, e.chunk, e.start, e.len, text));
+        if e.kind == 1 {
+            c.speech_ends.push((e.speech_end, e.start));
+        }
         if e.kind == 0 {
             c.samples += e.len;
             c.audio
@@ -2682,6 +2702,9 @@ mod cancellation_ffi_tests {
             }
         }
         assert_eq!(offset, c.samples);
+        assert!(c.speech_ends.iter().all(|(speech_end, end)| speech_end <= end));
+        assert!(c.speech_ends.iter().any(|(speech_end, end)| speech_end < end));
+        assert_eq!(c.speech_ends.last().unwrap().0, c.speech_ends.last().unwrap().1);
         // FakeEngine keeps per-text state, so compare fresh equivalent engines.
         let (other_started, _other_waiting) = mpsc::channel();
         let other_handle = register(

@@ -175,6 +175,8 @@ final class _NativeBoundaryEvent extends Struct {
   external int len;
   @Uint32()
   external int rate;
+  @Size()
+  external int speechEnd;
 }
 
 typedef _BoundaryCallbackC = Int32 Function(
@@ -247,8 +249,12 @@ class PlannedAudioBoundary {
     required this.sentenceEnd,
     required this.paragraphEnd,
     required this.inputEnd,
+    this.speechEnd,
   });
   final int chunk, end;
+
+  /// Null when the loaded native library predates ABI 19.
+  final int? speechEnd;
   final String text;
   final bool sentenceEnd, paragraphEnd, inputEnd;
 }
@@ -403,6 +409,19 @@ class Ggtts {
   final _StringFreeD _stringFree;
 
   int abiVersion() => _abiVersion();
+
+  /// Null for older native libraries that do not provide shared defaults.
+  int? adaptiveDefaultWaitMs() {
+    if (_abiVersion() < 19) return null;
+    try {
+      final wait = _lib.lookupFunction<Uint32 Function(), int Function()>(
+        'ggtts_adaptive_default_wait_ms',
+      )();
+      return wait > 0 && wait <= 20000 ? wait : null;
+    } on ArgumentError {
+      return null;
+    }
+  }
 
   /// This library's build, `"<version> <commit>"` (ggtts_version, ABI 14),
   /// the value a configure report records as `ggtts_build` (#843); null from
@@ -850,7 +869,8 @@ class Ggtts {
     if (adaptiveClock != null &&
         (adaptiveRender == null ||
             openingCeiling == null ||
-            openingCeiling <= 0)) {
+            openingCeiling < 0 ||
+            (openingCeiling == 0 && _abiVersion() < 19))) {
       throw UnsupportedError(
         'Native adaptive planning requires ABI 15 and a valid opening ceiling.',
       );
@@ -862,6 +882,7 @@ class Ggtts {
     StackTrace? callbackStack;
     var expectedChunk = 0;
     var expectedEnd = 0;
+    var expectedChunkStart = 0;
     int? expectedRate;
     String? expectedText;
     var ended = false;
@@ -920,6 +941,11 @@ class Ggtts {
           if (accepted) onEventExit?.call();
           return accepted ? 0 : 1;
         }
+        final speechEnd = _abiVersion() >= 19 ? e.speechEnd : null;
+        if (speechEnd != null &&
+            (speechEnd < expectedChunkStart || speechEnd > expectedEnd)) {
+          throw StateError('Invalid native speech boundary.');
+        }
         final marker = PlannedAudioBoundary(
           e.chunk,
           chunkText,
@@ -927,7 +953,9 @@ class Ggtts {
           sentenceEnd: e.flags & 2 != 0,
           paragraphEnd: e.flags & 4 != 0,
           inputEnd: e.flags & 8 != 0,
+          speechEnd: speechEnd,
         );
+        expectedChunkStart = expectedEnd;
         expectedChunk++;
         expectedText = null;
         ended = marker.inputEnd;

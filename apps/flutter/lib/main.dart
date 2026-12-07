@@ -308,6 +308,7 @@ Future<void> renderWithSession(
   var audioAttached = false;
   var audioReady = false;
   int? sampleRate;
+  var adaptiveFollowStart = 0;
   PcmQueue? queue;
   PendingRead? pending;
   // Sink-owned policy, validated before dispatch. The trial override remains
@@ -567,6 +568,40 @@ Future<void> renderWithSession(
           onBoundary: request['boundaryEvents'] == true
               ? (boundary) {
                   adaptiveProducer?.boundary(boundary);
+                  if (request['adaptiveTrial'] == true &&
+                      (followEvidence || evidenceIndex != null)) {
+                    final speechEnd = boundary.speechEnd;
+                    if (speechEnd == null || sampleRate == null) {
+                      evidenceIndex?.invalidate();
+                      if (followEvidence) port.send({'followInvalid': true});
+                    } else {
+                      try {
+                        evidenceIndex?.add(
+                          chunk: boundary.chunk,
+                          text: boundary.text,
+                          start: adaptiveFollowStart,
+                          speechEnd: speechEnd,
+                          end: boundary.end,
+                          rate: sampleRate!,
+                        );
+                      } catch (_) {
+                        evidenceIndex?.invalidate();
+                      }
+                      if (followEvidence) {
+                        port.send({
+                          'followChunk': {
+                            'chunk': boundary.chunk,
+                            'text': boundary.text,
+                            'start': adaptiveFollowStart,
+                            'speechEnd': speechEnd,
+                            'end': boundary.end,
+                            'rate': sampleRate,
+                          },
+                        });
+                      }
+                      adaptiveFollowStart = boundary.end;
+                    }
+                  }
                   port.send({
                     'boundary': {
                       'chunk': boundary.chunk,
@@ -1314,10 +1349,52 @@ class _ReadPageState extends State<ReadPage> {
       widget.followRecoveryOverride ?? experimentalRouteRecovery;
   late final ResidentWorkerClient _resident;
   final _queue = QueueController();
+  bool _nativeAdaptiveChecked = false;
+  int? _nativeAdaptiveWait;
+
+  int? get _sharedAdaptiveWait {
+    if (!_nativeAdaptiveChecked) {
+      _nativeAdaptiveChecked = true;
+      try {
+        final library = openGgtts();
+        final engine = Ggtts(library);
+        final wait = engine.adaptiveDefaultWaitMs();
+        if (wait != null &&
+            engine.supportsBoundaryEvents &&
+            engine.supportsAdaptivePlanning) {
+          AdaptiveTrialApi(library);
+          _nativeAdaptiveWait = wait;
+        }
+      } catch (_) {
+        _nativeAdaptiveWait = null;
+      }
+    }
+    return _nativeAdaptiveWait;
+  }
+
   bool get _adaptiveTrial {
     final output = _settings['output'];
     final wait = output is Map ? output['adaptive_buffer_ms'] : null;
-    return widget.adaptiveTrialOverride ?? (wait is int && wait > 0);
+    if (widget.adaptiveTrialOverride != null)
+      return widget.adaptiveTrialOverride!;
+    if (wait != null) return wait is int && wait > 0;
+    if (widget.controlEntry != null ||
+        widget.renderEntry != renderWorker ||
+        widget.prepare != null ||
+        widget.prepareWithProgress != null)
+      return false;
+    return useSharedAdaptiveByDefault(
+      settings: _settings,
+      nativeAvailable: _sharedAdaptiveWait != null,
+      cancellable: _caps?['cancellable'] == true,
+      frameStreaming: _frameSelected,
+    );
+  }
+
+  int? get _adaptiveOpening {
+    const override = int.fromEnvironment('GGTTS_ADAPTIVE_OPENING_CEILING');
+    if (override > 0) return override;
+    return _sharedAdaptiveWait == null ? null : 0;
   }
 
   int _queueReadId = 0;
@@ -3102,10 +3179,10 @@ class _ReadPageState extends State<ReadPage> {
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
         _supportsEvidence &&
-        !_adaptiveTrial &&
         !_frameSelected &&
         (widget.followPlaybackOverride ??
-            (Platform.isAndroid && experimentalAndroidPlayback));
+            (Platform.isAndroid &&
+                (_adaptiveTrial || experimentalAndroidPlayback)));
     final followHandoff =
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
@@ -3121,7 +3198,6 @@ class _ReadPageState extends State<ReadPage> {
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
         _supportsEvidence &&
-        !_adaptiveTrial &&
         !_frameSelected &&
         !followAudio &&
         !followHandoff &&
@@ -3159,7 +3235,11 @@ class _ReadPageState extends State<ReadPage> {
           'A session could not be safely closed. Restart the app.',
         );
       }
-      final adaptiveWait = adaptiveBufferWait(_settings);
+      final adaptiveWait =
+          adaptiveBufferWait(_settings) ??
+          (_adaptiveTrial
+              ? (widget.adaptiveConfig?['waitMs'] ?? _sharedAdaptiveWait)
+              : null);
       if ((adaptiveWait ?? 0) > 0 && !_adaptiveTrial) {
         throw UnsupportedError(
           'Adaptive software buffering is unavailable in this reader. Turn it off to continue.',
@@ -3197,6 +3277,12 @@ class _ReadPageState extends State<ReadPage> {
         'playback_prebuffer_ms': prebufferMs,
         if (adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
+        if (_adaptiveTrial && _adaptiveOpening != null)
+          'planning_policy': {
+            'kind': 'adaptive-v1',
+            'opening_ceiling': _adaptiveOpening,
+            'wait_ms': adaptiveWait,
+          },
       };
       if (benchmarkText != null) {
         final rawLoad = load['load'] as Map;
@@ -3230,13 +3316,13 @@ class _ReadPageState extends State<ReadPage> {
           if (_adaptiveTrial)
             'adaptive_buffer_ms':
                 adaptiveWait ?? widget.adaptiveConfig?['waitMs'],
+          if (_adaptiveTrial && _adaptiveOpening != null)
+            'adaptive_opening_ceiling': _adaptiveOpening,
           if (_adaptiveTrial &&
-              const int.fromEnvironment('GGTTS_ADAPTIVE_OPENING_CEILING') > 0)
-            'adaptive_opening_ceiling': const int.fromEnvironment(
-              'GGTTS_ADAPTIVE_OPENING_CEILING',
-            ),
-          if (_adaptiveTrial &&
-              const bool.fromEnvironment('GGTTS_ADAPTIVE_BOUNDARY_PREFETCH'))
+              (_sharedAdaptiveWait != null ||
+                  const bool.fromEnvironment(
+                    'GGTTS_ADAPTIVE_BOUNDARY_PREFETCH',
+                  )))
             'adaptive_boundary_prefetch': true,
           if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS'))
             'software_buffer_diagnostics': true,
@@ -3274,7 +3360,12 @@ class _ReadPageState extends State<ReadPage> {
         key = null;
       }
       if (key != null) options[replayKeyOption] = key;
-      if (key != null && !renderAgain && !observeEvidence && !_adaptiveTrial) {
+      if (key != null &&
+          mayReplayRead(
+            renderAgain: renderAgain,
+            observeEvidence: observeEvidence,
+            followsBook: follower != null,
+          )) {
         final saved = await findReplay(library, key);
         if (!mounted) return;
         if (saved != null) {
@@ -3400,11 +3491,8 @@ class _ReadPageState extends State<ReadPage> {
             'followEvidence': true,
           'boundaryEvents': _adaptiveTrial,
           'adaptiveTrial': _adaptiveTrial,
-          if (_adaptiveTrial &&
-              const int.fromEnvironment('GGTTS_ADAPTIVE_OPENING_CEILING') > 0)
-            'adaptivePlanningOpening': const int.fromEnvironment(
-              'GGTTS_ADAPTIVE_OPENING_CEILING',
-            ),
+          if (_adaptiveTrial && _adaptiveOpening != null)
+            'adaptivePlanningOpening': _adaptiveOpening,
           if (_adaptiveTrial)
             'adaptiveWaitMs': adaptiveWait ?? widget.adaptiveConfig?['waitMs'],
           'adaptiveReadId': queueReadId,
@@ -3575,6 +3663,39 @@ class _ReadPageState extends State<ReadPage> {
               _adaptiveTarget = value['target'] as int?;
               _adaptiveMetricsAtUs = observedAt;
             });
+            continue;
+          }
+          if (followAudio &&
+              _adaptiveTrial &&
+              follower != null &&
+              message['adaptiveReadId'] == queueReadId &&
+              message['adaptivePresentation'] is Map &&
+              !_gate.stopRequested &&
+              !_gate.terminal) {
+            final position = message['adaptivePresentation'] as Map;
+            final observedAt = position['observedAtUs'];
+            final now = Timeline.now;
+            if (observedAt is int &&
+                observedAt <= now &&
+                now - observedAt <= 1000000 &&
+                position['head'] is int &&
+                position['submitted'] is int &&
+                position['rate'] is int) {
+              follower.observe(
+                head: position['head'] as int,
+                submitted: position['submitted'] as int,
+                rate: position['rate'] as int,
+              );
+              _followObservationFresh = follower.valid;
+              followExpiry?.cancel();
+              followExpiry = Timer(const Duration(seconds: 2), () {
+                if (mounted && identical(_follower, follower)) {
+                  _followObservationFresh = false;
+                  _updateFollowing(book, follower);
+                }
+              });
+              _updateFollowing(book, follower);
+            }
             continue;
           }
           if (message['monitorCloseRequested'] is SendPort) {

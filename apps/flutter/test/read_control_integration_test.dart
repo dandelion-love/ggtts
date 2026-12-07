@@ -419,6 +419,58 @@ void main() {
       await harness.close();
     }
   });
+  testWidgets('adaptive EPUB following respects speech gaps and stale output', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      book: true,
+      follow: true,
+      adaptive: true,
+    );
+    try {
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('start_follow');
+      harness.worker!.send('adaptive-first');
+      await harness.waitText('1 / 2 · One');
+      for (
+        var i = 0;
+        i < 30 &&
+            find.byKey(const Key('active_spoken_text')).evaluate().isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      harness.worker!.send('adaptive-gap');
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
+      harness.worker!.send('adaptive-stale-second');
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
+      expect(find.text('1 / 2 · One'), findsOneWidget);
+      harness.worker!.send('adaptive-second');
+      await harness.waitText('2 / 2 · Two');
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      await harness.tap('Pause');
+      await harness.waitText('Resume');
+      expect(find.text('2 / 2 · Two'), findsOneWidget);
+      await harness.tap('Resume');
+      await harness.waitText('Pause');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets('desktop follows generated text with an explicit timing label', (
     tester,
   ) async {
@@ -1166,6 +1218,7 @@ class Harness {
     int? playbackPrebufferMs,
     bool book = false,
     bool follow = false,
+    bool adaptive = false,
     bool followGeneration = false,
     bool followHandoff = false,
     bool recovery = false,
@@ -1305,6 +1358,9 @@ class Harness {
               : null,
           controlEntry: fakeControl,
           renderEntry: fakeRender,
+          adaptiveTrialOverride: adaptive ? true : null,
+          adaptiveConfig: adaptive ? const {'waitMs': 7000} : null,
+          allowMissingAdaptiveClockForTesting: adaptive,
           followPlaybackOverride: follow,
           followHandoffOverride: followHandoff,
           followRecoveryOverride: recovery,
@@ -1497,6 +1553,24 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
           });
           parent.send({'audioReady': true, 'rate': 10});
           parent.send({'audioHandedOff': true, 'rate': 10});
+        case 'adaptive-first':
+        case 'adaptive-gap':
+        case 'adaptive-stale-second':
+        case 'adaptive-second':
+          final head = command == 'adaptive-first'
+              ? 2
+              : (command == 'adaptive-gap' ? 5 : 6);
+          parent.send({
+            'adaptiveReadId': request['adaptiveReadId'],
+            'adaptivePresentation': {
+              'observedAtUs':
+                  developer.Timeline.now -
+                  (command == 'adaptive-stale-second' ? 2000000 : 0),
+              'head': head,
+              'submitted': 10,
+              'rate': 10,
+            },
+          });
         case 'adaptive-safe-failure':
           parent.send({'adaptiveSafe': true});
           parent.send({'error': 'safe pre-allocation refusal'});
@@ -1588,6 +1662,8 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
         case 'bufferedAudio':
           parent.send({'audioReady': true, 'buffered': true});
         case 'stopped':
+          if (request['adaptiveTrial'] == true)
+            parent.send({'adaptiveSafe': true});
           parent.send({'stopped': true});
           commands.close();
         case 'done':

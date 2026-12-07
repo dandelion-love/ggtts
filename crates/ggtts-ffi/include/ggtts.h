@@ -37,7 +37,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 18
+#define GGTTS_ABI_VERSION 19
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -181,12 +181,16 @@ typedef struct ggtts_boundary_event {
     const float *samples;
     size_t len;
     uint32_t rate;
+    size_t speech_end; /* ABI 19: end of speech before trailing gap on completion */
 } ggtts_boundary_event;
 typedef int32_t (*ggtts_boundary_fn)(void *user, const ggtts_boundary_event *event);
 int32_t ggtts_render_opts_boundaries_cancellable(uint64_t handle, const char *text,
     const char *options_json, uint64_t token, ggtts_boundary_fn callback, void *user);
-/* Incremental raw playback using reserve from an adaptive clock. The opening
- * ceiling must be positive and smaller than the configured story ceiling. */
+/* Shared maximum startup/rebuffer wait for interactive playback, in ms. */
+uint32_t ggtts_adaptive_default_wait_ms(void);
+/* Incremental raw playback using reserve from an adaptive clock. Zero selects
+ * the shared model-relative opening ceiling; positive values must be smaller
+ * than the configured story ceiling. */
 int32_t ggtts_render_opts_adaptive_cancellable(uint64_t handle, const char *text,
     const char *options_json, uint64_t cancel_id, uint64_t clock_id,
     uint32_t opening_ceiling, ggtts_boundary_fn callback, void *user);

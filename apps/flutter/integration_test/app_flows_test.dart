@@ -849,8 +849,17 @@ void main() {
     final read = await d.speak(
       'chapter 1 start',
       whilePlaying: () async {
-        for (var i = 0; i < 25; i++) {
-          await d.pump();
+        if (Platform.isWindows) {
+          await d.waitAny(
+            [find.byKey(const Key('active_spoken_text'))],
+            const Duration(seconds: 30),
+            what: 'active EPUB text following',
+          );
+          d.record.notes.add('active EPUB text followed');
+        } else {
+          for (var i = 0; i < 25; i++) {
+            await d.pump();
+          }
         }
         await d.tap(find.text('Stop'));
       },

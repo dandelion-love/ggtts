@@ -392,6 +392,7 @@ pub enum BoundaryStreamEvent<'a> {
     ChunkComplete {
         chunk: usize,
         text: &'a str,
+        speech_end: usize,
         end: usize,
         sentence_end: bool,
         paragraph_end: bool,
@@ -1540,7 +1541,7 @@ pub(crate) fn render_plan_with_offset(
             s.complete(
                 i,
                 &c.text,
-                samples.len(),
+                (span.1, samples.len()),
                 boundary.sentence_end,
                 boundary.paragraph_end,
                 i + 1 == n,
@@ -1696,7 +1697,7 @@ impl<'a> Streamer<'a> {
         &mut self,
         chunk: usize,
         text: &str,
-        end: usize,
+        (speech_end, end): (usize, usize),
         sentence_end: bool,
         paragraph_end: bool,
         end_of_input: bool,
@@ -1705,6 +1706,7 @@ impl<'a> Streamer<'a> {
             sink(BoundaryStreamEvent::ChunkComplete {
                 chunk,
                 text,
+                speech_end,
                 end,
                 sentence_end,
                 paragraph_end,

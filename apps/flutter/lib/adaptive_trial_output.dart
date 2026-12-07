@@ -166,6 +166,7 @@ void adaptiveTrialMonitor(
 }) {
   final report = args['report'] as SendPort;
   int? id = args['id'] as int?;
+  int? rate = args['rate'] as int?;
   final clock = args['clock'] as int?;
   final commands = ReceivePort();
   Timer? timer;
@@ -240,7 +241,8 @@ void adaptiveTrialMonitor(
         }
         final int? value;
         if (audio.usesPresentationTracking) {
-          final snapshot = audio.adaptiveTrackProgress();
+          final observation = timedAdaptiveMetrics(audio.adaptiveTrackProgress);
+          final snapshot = observation.value;
           if (const bool.fromEnvironment('GGTTS_TRACE_PIECE_TIMING') &&
               ticks % 10 == 0 &&
               snapshot[0] == 1) {
@@ -265,6 +267,17 @@ void adaptiveTrialMonitor(
             submitted: snapshot[2],
             revision: snapshot[3],
           );
+          if (ticks % 10 == 0 && rate != null && rate! > 0) {
+            status.send({
+              'adaptiveReadId': args['readId'],
+              'adaptivePresentation': {
+                'observedAtUs': observation.observedAtUs,
+                'head': snapshot[1],
+                'submitted': snapshot[2],
+                'rate': rate,
+              },
+            });
+          }
         } else {
           value = progress.observeQueued(audio.queuedFrames());
         }
@@ -296,6 +309,7 @@ void adaptiveTrialMonitor(
           if (id != null)
             throw StateError('Adaptive monitor already activated.');
           id = message['activate'] as int;
+          rate = message['rate'] as int?;
         } else if (message['submitted'] is int) {
           progress.submittedThrough(message['submitted'] as int);
         } else if (message['shutdown'] is SendPort) {
@@ -440,6 +454,7 @@ class AdaptiveTrialOutput {
       if (id != null) onCreated?.call(id);
       result._monitor = await Isolate.spawn(monitorEntry, {
         'id': id,
+        'rate': rate,
         'clock': clock,
         'audio': audio,
         'report': events.sendPort,
@@ -598,7 +613,8 @@ class AdaptiveTrialOutput {
       rateStaleMs: c['rateStaleMs']!,
     );
     try {
-      if (const bool.fromEnvironment('GGTTS_ADAPTIVE_BOUNDARY_PREFETCH')) {
+      if (api.defaultBoundaryPrefetch ||
+          const bool.fromEnvironment('GGTTS_ADAPTIVE_BOUNDARY_PREFETCH')) {
         api.enableBoundaryPrefetch(next);
       }
       api.clockBind(clock!, next);
@@ -609,7 +625,7 @@ class AdaptiveTrialOutput {
     _id = next;
     _rate = rate;
     _onCreated?.call(next);
-    _monitorPort!.send({'activate': next});
+    _monitorPort!.send({'activate': next, 'rate': rate});
     _consumerActivation!.send({'id': next, 'rate': rate});
     return next;
   }

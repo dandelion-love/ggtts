@@ -706,10 +706,9 @@ pub fn render_document_evidence(
     render_document_inner(engine, text, options, None, Some(sink), None, None)
 }
 
-/// Incremental raw story rendering with a caller-supplied paragraph ceiling.
-/// The caller may read live playback feedback when the ceiling is requested.
-/// Only a paragraph's plan and audio are retained at once; output may already
-/// have been delivered if a later paragraph is invalid.
+/// Incremental raw story rendering with a caller-supplied planning choice.
+/// The caller may read live playback feedback as work is admitted. Output may
+/// already have been delivered if later input is invalid.
 pub fn render_document_incremental(
     engine: &mut dyn Engine,
     text: &str,
@@ -739,6 +738,9 @@ pub fn render_document_incremental(
         .options;
     crate::resolve_steer(&mut checked, &mut |_| {}).map_err(refusal_err)?;
     checked.read_steering().map_err(refusal_err)?;
+    // Interactive playback needs early sentence-sized work. Preserve an
+    // explicit caller choice and the engine's own sentence-mark vocabulary.
+    checked.render.split_at_sentence_end.get_or_insert(true);
     let profile = checked.chunk_profile(engine.profile());
     let opts = checked.render_options(engine.profile()).map_err(refusal_err)?;
     let seeds = StorySeeds {
@@ -1475,6 +1477,37 @@ mod planted {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn incremental_playback_defaults_to_sentence_boundaries_but_honors_override() {
+        use ggtts_core::pipeline::BoundaryStreamEvent;
+        let run = |split: Option<bool>| {
+            let mut engine = ggtts_fake::FakeEngine::default();
+            let mut opts = ggtts_core::options::Options::from_render_json(r#"{"output":{"stream":"raw"}}"#).unwrap();
+            opts.render.split_at_sentence_end = split;
+            let mut chunks = Vec::new();
+            super::render_document_incremental(
+                &mut engine,
+                "甲。乙。",
+                &opts,
+                None,
+                &mut |_| ggtts_core::planning::PlanningChoice {
+                    ceiling: 45,
+                    opening_ceiling: None,
+                },
+                &mut |event| {
+                    if let BoundaryStreamEvent::ChunkComplete { text, .. } = event {
+                        chunks.push(text.to_owned());
+                    }
+                    true
+                },
+            )
+            .unwrap();
+            chunks
+        };
+        assert_eq!(run(None), ["甲。", "乙。"]);
+        assert_eq!(run(Some(false)), ["甲。乙。"]);
+    }
+
     #[test]
     fn incremental_binding_refuses_unsupported_observation() {
         let mut engine = ggtts_fake::FakeEngine::default();

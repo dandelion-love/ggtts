@@ -145,3 +145,17 @@ fn playback_reserve_selects_a_natural_opening_but_offline_keeps_context() {
     );
     assert_eq!(policy.choose(PlanningMode::Offline, true, low).opening_ceiling, None);
 }
+
+#[test]
+fn shared_playback_default_scales_to_the_configured_ceiling() {
+    use ggtts_core::planning::{AdaptivePlanning, PlanningMode};
+    for (ceiling, opening) in [(45, Some(12)), (80, Some(20)), (2, Some(1)), (1, None)] {
+        let policy = AdaptivePlanning::default_for(ceiling).unwrap();
+        assert_eq!(
+            policy.choose(PlanningMode::Playback, true, None).opening_ceiling,
+            opening
+        );
+        assert_eq!(policy.choose(PlanningMode::Offline, true, None).opening_ceiling, None);
+    }
+    assert!(AdaptivePlanning::default_for(0).is_err());
+}

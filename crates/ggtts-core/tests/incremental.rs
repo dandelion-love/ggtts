@@ -37,6 +37,7 @@ fn incremental_matches_existing_raw_audio_and_global_boundaries() {
     .unwrap();
     let mut actual = Vec::new();
     let mut boundaries = Vec::new();
+    let mut speech_ranges = Vec::new();
     let mut generated = engine();
     let mut hooks = Hooks::new();
     let mut events = NullEvents;
@@ -62,11 +63,14 @@ fn incremental_matches_existing_raw_audio_and_global_boundaries() {
                 }
                 BoundaryStreamEvent::ChunkComplete {
                     chunk,
+                    speech_end,
                     end,
                     end_of_input,
                     ..
                 } => {
                     assert_eq!(end, actual.len());
+                    assert!(speech_end <= end);
+                    speech_ranges.push((speech_end, end));
                     boundaries.push((chunk, end_of_input));
                 }
             }
@@ -86,6 +90,11 @@ fn incremental_matches_existing_raw_audio_and_global_boundaries() {
     );
     assert_eq!(boundaries.iter().filter(|x| x.1).count(), 1);
     assert!(boundaries.last().unwrap().1);
+    assert!(
+        speech_ranges.iter().any(|(speech_end, end)| speech_end < end),
+        "the test must include a trailing gap"
+    );
+    assert_eq!(speech_ranges.last().unwrap().0, speech_ranges.last().unwrap().1);
 }
 
 #[test]

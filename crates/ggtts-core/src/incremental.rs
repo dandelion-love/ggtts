@@ -119,6 +119,7 @@ pub fn render_incremental(
             .checked_add(kept.samples.len())
             .and_then(|n| n.checked_add(gap))
             .ok_or_else(|| RenderError::Engine(EngineError("stream sample offset overflow".into())))?;
+        let speech_end = report.samples + kept.samples.len();
         let mut samples = kept.samples;
         samples.resize(samples.len() + gap, 0.0);
         sink(BoundaryStreamEvent::Pcm {
@@ -137,6 +138,7 @@ pub fn render_incremental(
         sink(BoundaryStreamEvent::ChunkComplete {
             chunk: report.chunks,
             text: &chunk.text,
+            speech_end,
             end,
             sentence_end: boundary.sentence_end,
             paragraph_end: boundary.paragraph_end,
@@ -271,6 +273,7 @@ fn render_batched_incremental(
                 BoundaryStreamEvent::ChunkComplete {
                     chunk,
                     text,
+                    speech_end,
                     end,
                     sentence_end,
                     paragraph_end,
@@ -298,6 +301,9 @@ fn render_batched_incremental(
                     sink(BoundaryStreamEvent::ChunkComplete {
                         chunk: base_chunk + chunk,
                         text,
+                        speech_end: base_sample
+                            .checked_add(speech_end)
+                            .ok_or("stream sample offset overflow")?,
                         end: base_sample
                             .checked_add(end)
                             .and_then(|n| n.checked_add(extra_gap))

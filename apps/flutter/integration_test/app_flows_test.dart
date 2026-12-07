@@ -246,7 +246,7 @@ class Driver {
   }) async {
     final clock = Stopwatch()..start();
     await tap(find.text(button));
-    var underruns = 0;
+    var uiEmptyTransitions = 0;
     var empty = false;
     var heard = false;
     double? firstAudioWall;
@@ -257,7 +257,7 @@ class Driver {
         firstAudioWall = clock.elapsedMilliseconds / 1000;
       }
       final nowEmpty = shown(find.text('Buffer empty'));
-      if (heard && nowEmpty && !empty) underruns++;
+      if (heard && nowEmpty && !empty) uiEmptyTransitions++;
       empty = nowEmpty;
     }
 
@@ -311,7 +311,7 @@ class Driver {
           ? null
           : double.parse(firstAudio.group(1)!),
       'first_audio_wall_s': firstAudioWall,
-      'underruns': underruns,
+      'ui_empty_transitions': uiEmptyTransitions,
       'decoder': text(find.byKey(const Key('active_codec_runtime'))),
       'wall_s': clock.elapsedMilliseconds / 1000,
     };
@@ -566,8 +566,9 @@ void main() {
                   ..remove('first_chunk_ceiling')
                   ..['split_at_sentence_end'] = true
                   ..['stream_unit'] = 'chunk';
-            if (compareScheduler.isNotEmpty)
+            if (compareScheduler.isNotEmpty) {
               render['scheduler'] = compareScheduler;
+            }
             if (compareAdaptive) render['first_chunk_ceiling'] = 12;
             if (compareCeiling > 0) render['chunk_ceiling'] = compareCeiling;
             final output =

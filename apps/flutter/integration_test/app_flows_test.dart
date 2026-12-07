@@ -44,9 +44,17 @@ int get longCeiling => (_texts['long_ceiling'] as int?) ?? 120;
 String get epubName => (_texts['epub'] as String?) ?? '';
 const runId = String.fromEnvironment('FLOW_RUN_ID', defaultValue: 'local');
 const onlyFlows = String.fromEnvironment('FLOW_ONLY');
+const offlineEpub = String.fromEnvironment('FLOW_OFFLINE_EPUB');
+const offlineOutput = String.fromEnvironment('FLOW_OFFLINE_OUTPUT');
 
-bool selected(String name) =>
-    onlyFlows.isEmpty || onlyFlows.split(',').contains(name);
+bool selected(String name) {
+  // The export flows require host-supplied paths and are opt-in.
+  if ((name == 'offline-export' || name == 'offline-cancel-resume') &&
+      (offlineEpub.isEmpty || offlineOutput.isEmpty)) {
+    return false;
+  }
+  return onlyFlows.isEmpty || onlyFlows.split(',').contains(name);
+}
 
 /// What one flow saw. Lines are the app's own text, as a person reads them.
 class FlowRecord {
@@ -106,7 +114,18 @@ class Driver {
 
   Future<void> start() async {
     await tester.pumpWidget(
-      RepaintBoundary(key: boundary, child: const ReadApp()),
+      RepaintBoundary(
+        key: boundary,
+        child: offlineEpub.isEmpty
+            ? const ReadApp()
+            : MaterialApp(
+                home: ReadPage(
+                  offlineExportEnabledOverride: true,
+                  offlineBookPicker: () async => offlineEpub,
+                  offlineSavePicker: () async => offlineOutput,
+                ),
+              ),
+      ),
     );
     await tester.pump(const Duration(milliseconds: 500));
   }
@@ -276,6 +295,9 @@ class Driver {
       'status': statusLine(),
       'error': end == 2 ? errorLine() : null,
       'rtf_line': rtf,
+      'software_output_counters': text(
+        find.textContaining('Software callbacks:'),
+      ),
       'timing_line': timing,
       'first_audio_s': firstAudio == null
           ? null
@@ -485,10 +507,11 @@ void main() {
         .whereType<File>()
         .where((f) => f.path.endsWith('.json') && !before.contains(f.path))
         .toList();
-    if (files.length != 1)
+    if (files.length != 1) {
       throw StateError(
         'Expected one new benchmark report, got ${files.length}',
       );
+    }
     final report = jsonDecode(await files.single.readAsString()) as Map;
     final runs = report['runs'] as List;
     if (report['format'] != 'ggtts-app-benchmark/1' ||
@@ -497,7 +520,7 @@ void main() {
           (run) =>
               run['status'] != 'complete' || run['render_wall_rtf'] == null,
         ) ||
-        report['device'] == null) {
+        (Platform.isAndroid && report['device'] == null)) {
       throw StateError('Benchmark report is incomplete: ${jsonEncode(report)}');
     }
     d.record.notes.add('benchmark ${jsonEncode(report)}');
@@ -697,6 +720,83 @@ void main() {
         );
       }
     });
+  });
+
+  // Uses the real Windows UI and native model, substituting only the OS pickers.
+  flow('offline-export', (d) async {
+    if (offlineEpub.isEmpty || offlineOutput.isEmpty) {
+      throw StateError(
+        'FLOW_OFFLINE_EPUB and FLOW_OFFLINE_OUTPUT are required',
+      );
+    }
+    await d.ready();
+    await d.tap(find.byKey(const Key('export_book')));
+    await d.waitAny(
+      [find.text('Audiobook exported.')],
+      const Duration(minutes: 20),
+      what: 'offline export',
+    );
+    final output = File(offlineOutput);
+    if (!await output.exists() || await output.length() == 0) {
+      throw StateError('Offline export did not create audio');
+    }
+    d.record.notes.add('exported ${await output.length()} bytes');
+  });
+
+  flow('offline-cancel-resume', (d) async {
+    if (offlineEpub.isEmpty || offlineOutput.isEmpty) {
+      throw StateError(
+        'FLOW_OFFLINE_EPUB and FLOW_OFFLINE_OUTPUT are required',
+      );
+    }
+    await d.ready();
+    await d.tap(find.byKey(const Key('export_book')));
+    await d.waitAny(
+      [find.text('Stop export')],
+      const Duration(minutes: 2),
+      what: 'export cancellation control',
+    );
+    final work = Directory('$offlineOutput.ggtts-work');
+    final watch = Stopwatch()..start();
+    while (!await work.exists() ||
+        !work
+            .listSync(recursive: true)
+            .any(
+              (f) =>
+                  f is File &&
+                  f.uri.pathSegments.last.startsWith('chunk-') &&
+                  f.path.endsWith('.flac'),
+            )) {
+      if (watch.elapsed > const Duration(minutes: 5)) {
+        throw StateError('No completed chunk was saved before timeout');
+      }
+      if (d.shown(find.byKey(const Key('error')))) {
+        throw StateError('Export failed: ${d.errorLine()}');
+      }
+      if (!d.shown(find.text('Stop export'))) {
+        throw StateError('Export finished before cancellation could be tested');
+      }
+      await d.pump();
+    }
+    await d.tap(find.text('Stop export'));
+    await d.waitAny(
+      [find.text('Export stopped. Progress is kept for resuming.')],
+      const Duration(minutes: 2),
+      what: 'cancelled export',
+    );
+    if (await File(offlineOutput).exists()) {
+      throw StateError('Cancelled export published an output');
+    }
+    await d.tap(find.byKey(const Key('export_book')));
+    await d.waitAny(
+      [find.text('Audiobook exported.')],
+      const Duration(minutes: 20),
+      what: 'resumed export',
+    );
+    if (!await File(offlineOutput).exists()) {
+      throw StateError('Resumed export did not publish audio');
+    }
+    d.record.notes.add('cancelled after a completed chunk and resumed');
   });
 
   // The runner pushes a small EPUB made from the public story fixture into

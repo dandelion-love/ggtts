@@ -73,6 +73,7 @@ pub struct AdaptiveBuffer {
     acknowledged: u64,
     in_flight: usize,
     waiting_boundary: bool,
+    prefetch_at_boundary: bool,
     // Latest boundary reset or final ACK: earlier wait time is ineligible.
     wait_clock_floor: Option<std::time::Instant>,
     eof: bool,
@@ -121,6 +122,7 @@ impl AdaptiveBuffer {
             acknowledged: 0,
             in_flight: 0,
             waiting_boundary: false,
+            prefetch_at_boundary: false,
             wait_clock_floor: None,
             eof: false,
             stopped: false,
@@ -143,6 +145,17 @@ impl AdaptiveBuffer {
             stall_last_ack: 0,
             stall_pause_epoch: 0,
         })
+    }
+
+    /// Permit crossing a sentence boundary while earlier output remains in
+    /// flight, but only if the next queued reserve meets the current target or
+    /// input has ended. Must be enabled before the producer writes any PCM.
+    pub fn enable_boundary_prefetch(&mut self) -> Result<(), &'static str> {
+        if self.written != 0 || self.eof || self.stopped || self.failure.is_some() {
+            return Err("boundary prefetch must be enabled before output starts");
+        }
+        self.prefetch_at_boundary = true;
+        Ok(())
     }
 
     pub fn queued_frames(&self) -> usize {
@@ -358,6 +371,13 @@ impl AdaptiveBuffer {
             return State::Paused;
         }
         if self.waiting_boundary && self.in_flight > 0 {
+            if self.prefetch_at_boundary && !self.pcm.is_empty() && (self.eof || self.pcm.len() >= self.target) {
+                self.waiting_boundary = false;
+                self.playing = true;
+                self.release_reason = ReleaseReason::EstimatedReserve;
+                self.waiting = Duration::ZERO;
+                return State::Ready(self.release_reason);
+            }
             return State::Waiting;
         }
         if self.eof && self.pcm.is_empty() && self.in_flight == 0 {

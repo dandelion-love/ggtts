@@ -164,3 +164,37 @@ fn actual_condvar_wait_excludes_pre_ack_interval() {
 fn negative_control_reproduces_pre_ack_credit() {
     actual_wait_loop(true);
 }
+
+#[test]
+fn optional_prefetch_crosses_only_with_reserve_or_end_of_input() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.enable_boundary_prefetch().unwrap();
+    b.push(&[1., 2.]).unwrap();
+    b.sentence_end().unwrap();
+    b.push(&[3.; 19]).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::Sentence));
+    assert_eq!(b.take(2), [1., 2.]);
+    assert_eq!(b.state(), State::Waiting);
+    b.push(&[3.]).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::EstimatedReserve));
+    assert_eq!(b.take(20), vec![3.; 20]);
+    b.acknowledge_through(22).unwrap();
+    assert!(b.enable_boundary_prefetch().is_err());
+}
+
+#[test]
+fn optional_prefetch_can_flush_a_short_final_tail() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.enable_boundary_prefetch().unwrap();
+    b.push(&[1., 2.]).unwrap();
+    b.sentence_end().unwrap();
+    b.push(&[3.]).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::Sentence));
+    assert_eq!(b.take(2), [1., 2.]);
+    assert_eq!(b.state(), State::Waiting);
+    b.end_input().unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::EstimatedReserve));
+    assert_eq!(b.take(1), [3.]);
+    b.acknowledge_through(3).unwrap();
+    assert_eq!(b.state(), State::Finished);
+}

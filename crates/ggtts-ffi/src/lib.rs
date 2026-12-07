@@ -77,7 +77,8 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 15 adds incremental playback planning using the adaptive output clock.
 /// Version 16 adds cancellable offline book rendering.
 /// Version 17 adds cancellable, non-overwriting book export.
-pub const GGTTS_ABI_VERSION: u32 = 17;
+/// Version 18 adds opt-in reserve-checked boundary prefetch.
+pub const GGTTS_ABI_VERSION: u32 = 18;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header

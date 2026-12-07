@@ -585,6 +585,9 @@ class AdaptiveTrialOutput {
       rateStaleMs: c['rateStaleMs']!,
     );
     try {
+      if (const bool.fromEnvironment('GGTTS_ADAPTIVE_BOUNDARY_PREFETCH')) {
+        api.enableBoundaryPrefetch(next);
+      }
       api.clockBind(clock!, next);
     } catch (_) {
       api.free(next);

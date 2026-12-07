@@ -126,6 +126,26 @@ pub unsafe extern "C" fn ggtts_adaptive_new(config: *const AdaptiveConfig, out: 
         Ok(())
     })
 }
+/// Allow buffered output to cross a sentence boundary when the next reserve is
+/// sufficient. This opt-in must happen before the first PCM is submitted.
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_enable_boundary_prefetch(id: u64) -> i32 {
+    guard(|| {
+        let entry = get(id)?;
+        let _life = entry
+            .lifecycle
+            .lock()
+            .map_err(|_| (GGTTS_ERR_ENGINE, "buffer lifecycle poisoned".into()))?;
+        if entry.retired.load(Ordering::Acquire) {
+            return Err((GGTTS_ERR_HANDLE, "adaptive buffer was freed".into()));
+        }
+        entry
+            .buffer
+            .enable_boundary_prefetch()
+            .map_err(|message| (GGTTS_ERR_ARG, message.into()))
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn ggtts_adaptive_push(id: u64, data: *const f32, len: usize, rate_hz: u32) -> i32 {
     guard(|| {
@@ -867,6 +887,18 @@ mod tests {
         assert!(!super::super::loaded_identity()
             .get_or_insert_with(HashMap::new)
             .contains_key(&handle));
+    }
+
+    #[test]
+    fn boundary_prefetch_must_be_selected_before_audio() {
+        let mut id = 0;
+        assert_eq!(unsafe { ggtts_adaptive_new(&config(), &mut id) }, 0);
+        assert_eq!(ggtts_adaptive_enable_boundary_prefetch(id), 0);
+        let pcm = [1.0f32];
+        assert_eq!(unsafe { ggtts_adaptive_push(id, pcm.as_ptr(), 1, 24000) }, 0);
+        assert_eq!(ggtts_adaptive_enable_boundary_prefetch(id), GGTTS_ERR_ARG);
+        assert_eq!(ggtts_adaptive_free(id), 0);
+        assert_eq!(ggtts_adaptive_enable_boundary_prefetch(id), GGTTS_ERR_HANDLE);
     }
 
     #[test]

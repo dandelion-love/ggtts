@@ -3210,6 +3210,19 @@ class _ReadPageState extends State<ReadPage> {
           'load_non_file_settings': loadFields,
           'render_document': benchmarkSafeDocument(render),
           'playback_prebuffer_ms': prebufferMs,
+          if (_adaptiveTrial)
+            'adaptive_buffer_ms':
+                adaptiveWait ?? widget.adaptiveConfig?['waitMs'],
+          if (_adaptiveTrial &&
+              const int.fromEnvironment('GGTTS_ADAPTIVE_OPENING_CEILING') > 0)
+            'adaptive_opening_ceiling': const int.fromEnvironment(
+              'GGTTS_ADAPTIVE_OPENING_CEILING',
+            ),
+          if (_adaptiveTrial &&
+              const bool.fromEnvironment('GGTTS_ADAPTIVE_BOUNDARY_PREFETCH'))
+            'adaptive_boundary_prefetch': true,
+          if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS'))
+            'software_buffer_diagnostics': true,
           'shared_install_pins': _sharedModelPins,
           'selected_model': _selectedPublishedModel?.id,
           'device_profile':
@@ -4161,7 +4174,7 @@ class _ReadPageState extends State<ReadPage> {
       'planned_warmups': 1,
       'planned_measured_runs': repetitions,
       'options': null,
-      'limits': 'Render wall includes callbacks and output backpressure; delivered duration is rounded per piece. First output is a software handoff, not audible latency. Read through drain includes playback and cleanup. No quality or thermal assessment.',
+      'limits': 'Render wall includes callbacks and output backpressure; delivered duration is rounded per piece. First output is a software handoff, not audible latency. Read through drain includes playback and cleanup. Software output counters, when present, do not measure audible or hardware underruns. No quality or thermal assessment.',
       'runs': runs,
     };
     File? reportFile;
@@ -4221,8 +4234,8 @@ class _ReadPageState extends State<ReadPage> {
           0,
           (sum, d) => sum + d.audioMs,
         );
-        runs.add(
-          benchmarkRun(
+        runs.add({
+          ...benchmarkRun(
             index: i,
             warmup: i == 0,
             completed: _readCompleted,
@@ -4237,7 +4250,17 @@ class _ReadPageState extends State<ReadPage> {
             truncated: _deliveryTimings.length >= maxDeliveries,
             error: _errorDetails ?? _error,
           ),
-        );
+          if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS') &&
+              _bufferSnapshot != null)
+            'software_output_counters': {
+              'sample_rate': _bufferRate,
+              'gate_entries': _bufferSnapshot!.entries,
+              'gate_releases': _bufferSnapshot!.releases,
+              'gated_silence_frames': _bufferSnapshot!.gatedFrames,
+              'missing_frames': _bufferSnapshot!.missingFrames,
+              'saturation_flags': _bufferSnapshot!.flags,
+            },
+        });
         final generated = _pendingToken;
         if (generated != null &&
             generated != previousPending &&

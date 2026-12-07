@@ -25,7 +25,8 @@
  *  14  ggtts_version
  *  15  ggtts_render_opts_adaptive_cancellable
  *  16  ggtts_book_render_offline_cancellable
- *  17  ggtts_book_export_cancellable */
+ *  17  ggtts_book_export_cancellable
+ *  18  ggtts_adaptive_enable_boundary_prefetch */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -36,7 +37,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 17
+#define GGTTS_ABI_VERSION 18
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -295,6 +296,9 @@ typedef struct ggtts_adaptive_snapshot {
 } ggtts_adaptive_snapshot;
 uint32_t ggtts_adaptive_available(void);
 int32_t ggtts_adaptive_new(const ggtts_adaptive_config *config, uint64_t *out);
+/* Must be enabled before the first PCM; release the next sentence early only
+ * when enough reserve is queued or input has ended. */
+int32_t ggtts_adaptive_enable_boundary_prefetch(uint64_t id);
 int32_t ggtts_adaptive_push(uint64_t id, const float *pcm, size_t len, uint32_t rate_hz);
 int32_t ggtts_adaptive_take(uint64_t id, size_t limit, float **out, size_t *len);
 int32_t ggtts_adaptive_boundary(uint64_t id, uint64_t offset);

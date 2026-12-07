@@ -18,6 +18,8 @@ A separate exploratory three-paragraph Windows CPU UI read exposed a continuity 
 
 A fourth single run used the existing renderer with a 20-character first-chunk ceiling: first handoff 7.1 s, RTF 0.68, and zero missing software frames. On this passage the larger ceiling retained continuity but did not improve startup over the default. These exploratory runs do not establish a general threshold.
 
+A first-chunk-only frame-streaming trial on the same longer passage handed off PCM at 1.1 s but missed 105,360 software frames (4.39 s) and had one UI empty observation, with RTF 0.67. This is one exploratory run. The opening is untrimmed and the handoff may be silence; first audible speech and hardware playback were not measured. This path therefore cannot be selected as a continuity fix from the handoff time.
+
 Before defaulting the path, test real Windows hardware across passages and longer reads, measure first audible speech and actual playback gaps as well as throughput, listen for phrasing changes, and verify stop, pause, resume, error recovery and text-following behavior. Compare against the current default using the same model and inputs. Determine the opening ceiling from evidence and model capabilities; do not interpret software queue counts as hardware underruns.
 
 ## Offline books

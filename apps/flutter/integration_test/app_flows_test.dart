@@ -121,6 +121,7 @@ class Driver {
             : MaterialApp(
                 home: ReadPage(
                   offlineBookPicker: () async => offlineEpub,
+                  epubPicker: () async => offlineEpub,
                   offlineSavePicker: () async => offlineOutput,
                 ),
               ),

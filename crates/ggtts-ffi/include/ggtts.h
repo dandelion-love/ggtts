@@ -248,7 +248,7 @@ const char *ggtts_options_schema(void);
  * checkpoint takes no instruction, when instruction is false. A freed or unknown handle is GGTTS_ERR_HANDLE, an
  * engine that is rendering GGTTS_ERR_BUSY; *json is NULL on any error. */
 int32_t ggtts_capabilities(uint64_t handle, char **json);
-/* EPUB inspect: qwen3-tts default profile and seed, matching ggtts-book inspect.
+/* EPUB inspect: qwen3-tts default profile and seed.
  * Input <= 32 MiB; inflated data and output <= 16 MiB; at most 10,000 blocks.
  * Retain the private regular-file snapshot until return; free success using ggtts_string_free.
  * Output is NULL on failure; read ggtts_last_error on the calling thread.

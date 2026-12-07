@@ -1,8 +1,6 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
 import 'android_epub_inspection.dart' show inspectEpubNative;
 import 'ggtts.dart' show CancellationApi, openGgtts;
@@ -12,16 +10,12 @@ class EpubImportLimits {
   const EpubImportLimits({
     this.inputBytes = 32 * 1024 * 1024,
     this.outputBytes = 16 * 1024 * 1024,
-    this.errorBytes = 64 * 1024,
     this.textCodeUnits = 4000000,
   });
   final int inputBytes;
   final int outputBytes;
-  final int errorBytes;
   final int textCodeUnits;
 }
-
-typedef InspectorStarter = Future<Process> Function(String, List<String>);
 
 /// Read EPUBs with the existing ggtts-book parser, preserving chapter order.
 class ImportedBook {
@@ -173,28 +167,17 @@ class ChapterTextMetrics {
 Future<ImportedBook> inspectEpub(
   String file, {
   EpubImportLimits limits = const EpubImportLimits(),
-  InspectorStarter? start,
-  String? helperPath,
   Future<String> Function(String)? nativeInspector,
 }) async {
-  if (!Platform.isWindows && start == null && nativeInspector == null) {
+  if (!Platform.isWindows && nativeInspector == null) {
     throw UnsupportedError('EPUB import is available on Windows');
-  }
-  final helper = File(
-    helperPath ??
-        '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}ggtts-book.exe',
-  );
-  if (start != null && !await helper.exists()) {
-    throw StateError('The EPUB reader is missing from this Windows build');
   }
   final source = File(file);
   if (await source.length() > limits.inputBytes) {
     throw const FormatException('EPUB file exceeds the app limit');
   }
-  // Give the helper a bounded snapshot: an input that grows after the length
-  // check cannot make it read an unbounded file, and the original stays intact.
+  // Inspect a bounded snapshot so a growing input cannot bypass the limit.
   final temp = await Directory.systemTemp.createTemp('ggtts-epub-');
-  Process? process;
   try {
     final snapshot = File('${temp.path}${Platform.pathSeparator}book.epub');
     final sink = snapshot.openWrite();
@@ -210,55 +193,15 @@ Future<ImportedBook> inspectEpub(
     } finally {
       await sink.close();
     }
-    if (start == null) {
-      final inspect = nativeInspector ?? _inspectEpubOnWorker;
-      final json = await inspect(snapshot.path);
-      if (utf8.encode(json).length > limits.outputBytes) {
-        throw const FormatException(
-          'EPUB inspector output exceeds the app limit',
-        );
-      }
-      return ImportedBook.fromJson(
-        json,
-        maxTextCodeUnits: limits.textCodeUnits,
+    final inspect = nativeInspector ?? _inspectEpubOnWorker;
+    final json = await inspect(snapshot.path);
+    if (utf8.encode(json).length > limits.outputBytes) {
+      throw const FormatException(
+        'EPUB inspector output exceeds the app limit',
       );
     }
-    process = await start(helper.path, ['inspect', snapshot.path]);
-    final child = process;
-    Future<Uint8List> collect(Stream<List<int>> stream, int limit) async {
-      final buffer = BytesBuilder(copy: false);
-      var size = 0;
-      try {
-        await for (final bytes in stream) {
-          size += bytes.length;
-          if (size > limit) {
-            throw const FormatException(
-              'EPUB inspector output exceeds the app limit',
-            );
-          }
-          buffer.add(bytes);
-        }
-      } catch (_) {
-        child.kill();
-        rethrow;
-      }
-      return buffer.takeBytes();
-    }
-
-    final output = await Future.wait<Object>([
-      collect(child.stdout, limits.outputBytes),
-      collect(child.stderr, limits.errorBytes),
-      child.exitCode,
-    ]);
-    if (output[2] != 0) {
-      throw const FormatException('This EPUB could not be opened');
-    }
-    return ImportedBook.fromJson(
-      utf8.decode(output[0] as Uint8List),
-      maxTextCodeUnits: limits.textCodeUnits,
-    );
+    return ImportedBook.fromJson(json, maxTextCodeUnits: limits.textCodeUnits);
   } finally {
-    process?.kill();
     await temp.delete(recursive: true);
   }
 }

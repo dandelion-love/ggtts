@@ -509,7 +509,7 @@ jobs:
 
   flutter-windows:
     name: build (flutter-windows-x64, the Flutter app)
-    # The Windows Flutter app with the engine library and ggtts-book, zipped (apps/flutter/tool/release_windows.ps1,
+    # The Windows Flutter app with the engine library, zipped (apps/flutter/tool/release_windows.ps1,
     # which refuses a bundle without the app, the library or Flutter's runtime). ci.yml's flutter-packaging runs the same
     # script on pull requests that touch the Flutter build.
     runs-on: windows-latest

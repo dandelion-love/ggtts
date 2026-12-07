@@ -8,10 +8,6 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
-[[bin]]
-name = "ggtts-book"
-path = "src/bin/ggtts-book.rs"
-
 [dependencies]
 ggtts-core.workspace = true
 # Only for the engine profile the chunk plan is made with: its default build links no ggml.

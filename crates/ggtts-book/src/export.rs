@@ -231,7 +231,7 @@ fn export_with_cancel(
     let format = Format::for_path(out)?;
     let marker = std::fs::read_to_string(dir.join(BOOK_MARKER)).map_err(|_| {
         format!(
-            "{} has no {BOOK_MARKER}: not a directory ggtts-book render wrote",
+            "{} has no {BOOK_MARKER}: not a directory a book render wrote",
             dir.display()
         )
     })?;

@@ -1199,6 +1199,7 @@ class ReadPage extends StatefulWidget {
     this.allowMissingAdaptiveClockForTesting = false,
     this.offlineExportEnabledOverride,
     this.offlineBookPicker,
+    this.epubPicker,
     this.offlineSavePicker,
     this.offlineExportFactory,
   });
@@ -1267,6 +1268,8 @@ class ReadPage extends StatefulWidget {
   final bool? offlineExportEnabledOverride;
   @visibleForTesting
   final Future<String?> Function()? offlineBookPicker;
+  @visibleForTesting
+  final Future<String?> Function()? epubPicker;
   @visibleForTesting
   final Future<String?> Function()? offlineSavePicker;
   @visibleForTesting
@@ -2678,12 +2681,14 @@ class _ReadPageState extends State<ReadPage> {
         _epubOperation = operation;
         book = await operation.run();
       } else {
-        final file = await openFile(
-          acceptedTypeGroups: [
-            const XTypeGroup(label: 'EPUB', extensions: ['epub']),
-          ],
-        );
-        if (file != null) book = await inspectEpub(file.path);
+        final path = widget.epubPicker == null
+            ? (await openFile(
+                acceptedTypeGroups: [
+                  const XTypeGroup(label: 'EPUB', extensions: ['epub']),
+                ],
+              ))?.path
+            : await widget.epubPicker!();
+        if (path != null) book = await inspectEpub(path);
       }
       if (book != null && mounted && !_epubCancelled) {
         setState(() {

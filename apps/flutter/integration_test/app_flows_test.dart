@@ -8,13 +8,18 @@
 // got. A failed flow also writes an app-only PNG of the screen beside it.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/android_epub_import.dart';
+import 'package:ggtts_app/android_epub_inspection.dart';
+import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
 // Texts come from the runner (FLOW_TEXTS: base64 of a JSON object, so newlines
@@ -130,6 +135,47 @@ class Driver {
                 home: ReadPage(
                   offlineBookPicker: () async => offlineEpub,
                   epubPicker: () async => offlineEpub,
+                  androidEpubImport: Platform.isAndroid
+                      ? () => AndroidEpubImport(
+                          pick: () async {
+                            try {
+                              final cache = await getTemporaryDirectory();
+                              final dir = await cache.createTemp(
+                                'ggtts-ui-epub-',
+                              );
+                              final snapshot = await File(offlineEpub)
+                                  .copy('${dir.path}/fixture.epub');
+                              return {
+                                'handle': dir.path,
+                                'path': snapshot.path,
+                              };
+                            } catch (error) {
+                              debugPrint('ggtts fixture copy failed: $error');
+                              rethrow;
+                            }
+                          },
+                          inspector: () => AndroidEpubInspection.withCallbacks(
+                            CancellationApi(openGgtts()),
+                            (path, token) async {
+                              try {
+                                return await Isolate.run(
+                                  () => inspectEpubNative(path, token),
+                                );
+                              } catch (error) {
+                                debugPrint(
+                                  'ggtts fixture inspection failed: $error',
+                                );
+                                rethrow;
+                              }
+                            },
+                          ),
+                          release: (handle) async {
+                            await Directory(handle).delete(recursive: true);
+                            return true;
+                          },
+                          cancelPicker: () async {},
+                        )
+                      : null,
                   offlineSavePicker: () async => offlineOutput,
                 ),
               ),
@@ -840,16 +886,30 @@ void main() {
   flow('epub-chapter', (d) async {
     await d.ready();
     await d.tap(find.byTooltip('Open EPUB'));
-    await d.waitAny(
-      [find.byKey(const Key('chapter'))],
-      const Duration(minutes: 2),
-      what: 'the opened book ($epubName)',
-    );
+    try {
+      await d.waitAny(
+        [find.byKey(const Key('chapter'))],
+        const Duration(minutes: 2),
+        what: 'the opened book ($epubName)',
+      );
+    } catch (error) {
+      if (d.shown(find.text('Show technical details'))) {
+        await d.tap(find.text('Show technical details'));
+        final detail = find.byType(SelectableText);
+        if (d.shown(detail)) {
+          d.record.notes.add(
+            'EPUB import: ${d.tester.widget<SelectableText>(detail.last).data}',
+          );
+        }
+      }
+      rethrow;
+    }
     d.record.notes.add('chapter ${d.text(find.byKey(const Key('chapter')))}');
     final read = await d.speak(
       'chapter 1 start',
       whilePlaying: () async {
-        if (Platform.isWindows) {
+        if (Platform.isWindows ||
+            (Platform.isAndroid && offlineEpub.isNotEmpty)) {
           await d.waitAny(
             [find.byKey(const Key('active_spoken_text'))],
             const Duration(seconds: 30),

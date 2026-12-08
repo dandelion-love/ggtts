@@ -2,7 +2,8 @@
 <!-- Model files live in the app's own storage, and an imported file comes through the system picker, so no storage
      permission. The foreground-service permissions keep a read going off screen. POST_NOTIFICATIONS shows the read's
      notification (with Stop) on Android 13 and later; the app asks for it at the first Speak pressed on its screen. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Rendering queued reads with the screen off (RenderService): mediaProcessing on Android 15+, dataSync below.
@@ -55,25 +56,10 @@
             android:name=".RenderService"
             android:exported="false"
             android:foregroundServiceType="mediaProcessing|dataSync" />
-        <!-- ggtts as a system TTS engine (Android's TextToSpeech API). Only the system may bind it. -->
-        <service
-            android:name=".GgttsTtsService"
-            android:exported="true"
-            android:label="ggtts Text-to-Speech"
-            android:permission="android.permission.BIND_TEXT_TO_SPEECH_SERVICE">
-            <intent-filter>
-                <action android:name="android.intent.action.TTS_SERVICE" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <meta-data
-                android:name="android.speech.tts"
-                android:resource="@xml/tts_engine" />
-        </service>
+        <!-- Android's system text-to-speech engine is hosted by the Flutter app (apps/flutter), not this demo. The demo
+             still links :system for the binding and the engine cache, so the settings activities that library's
+             manifest carries are removed here: the demo registers no engine and answers no engine intent. -->
+        <activity android:name="ggtts.system.SampleTextActivity" tools:node="remove" />
+        <activity android:name="ggtts.system.CheckVoiceDataActivity" tools:node="remove" />
     </application>
-    <!-- To find and bind TTS engines (its own included) from the "Speak through Android" check on Android 11+. -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.TTS_SERVICE" />
-        </intent>
-    </queries>
 </manifest>

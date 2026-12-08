@@ -72,7 +72,7 @@ class QueueWorker(
     /** What one [step] did. */
     sealed class Outcome {
         object Idle : Outcome()
-        /** The engine is reading for the screen or the system engine; try again later. The entry waits. */
+        /** The engine is reading for the screen; try again later. The entry waits. */
         object Busy : Outcome()
         /** A stop arrived between entries, before another entry was taken. */
         data class Halted(val reason: RenderStops.Reason) : Outcome()

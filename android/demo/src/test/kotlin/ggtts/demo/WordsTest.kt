@@ -157,15 +157,14 @@ class WordsTest {
         /**
          * Literals in MainActivity that are not words on the screen: intent-extra keys (the debug build's adb extras),
          * engine ids, directory and file names, WAV chunk tags, the language identifiers Voices uses, the language
-         * badge, a TextToSpeech utterance id, and the English sample voice's spoken line (content to read, like the
-         * Cantonese one). A new literal is either added here, with the reason being one of these, or moved into the
-         * string resources.
+         * badge, and the English sample voice's spoken line (content to read, like the Cantonese one). A new literal is
+         * either added here, with the reason being one of these, or moved into the string resources.
          */
         val ALLOWED = setOf(
             "ggtts-demo", "qwen3-tts", "kitten-tts-2", "Hello from ggtts, running on this phone.",
-            "Cantonese", "English", "EN", "models", "ggtts-check", "\\n", "unnamed", "read", "\$engine.wav",
+            "Cantonese", "English", "EN", "models", "\\n", "unnamed", "read", "\$engine.wav",
             "RIFF", "WAVEfmt ", "data",
-            "model", "codec", "voice", "engine", "speaker", "threads", "stop", "speak_system", "text", "speak",
+            "model", "codec", "voice", "engine", "speaker", "threads", "stop", "text", "speak",
             // The saved-state keys and the cache file that carry the card's text across a re-creation.
             "ggtts.demo.text", "ggtts.demo.text-file", "card-text.txt",
         )

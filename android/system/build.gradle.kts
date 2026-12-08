@@ -1,7 +1,8 @@
 // The Android system text-to-speech engine, shared by every app that hosts it: which engine speaks which language,
 // the saved voice, the one loaded engine an app shares with it, synthesis into the platform's callback, and the
 // settings sample sentence. An app adds its own TextToSpeechService that resolves model files its way and calls
-// SynthesisSession; the demo's GgttsTtsService is one. No AndroidX: the binding in :ggtts is its only dependency.
+// SynthesisSession; the Flutter app's AppTtsService is the one host. No AndroidX: the binding in :ggtts is its only
+// dependency.
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")

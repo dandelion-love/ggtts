@@ -52,8 +52,26 @@ class AboutTest {
         val screen = File("src/main/kotlin/ggtts/demo/MainActivity.kt").readText()
         assertTrue("the header's subtitle is not the tagline", "subtitle = About.tagline(tr)" in screen)
         assertTrue("the empty text box does not show the other-apps hint", "About.emptyTextHint(tr)" in screen)
-        assertTrue("text-to-speech engine" in About.EMPTY_TEXT_HINT)
-        assertTrue(About.PURPOSE.any { "text-to-speech engine" in it })
+        assertTrue("Read aloud" in About.EMPTY_TEXT_HINT)
+        assertTrue(About.PURPOSE.any { "Read aloud" in it })
+    }
+
+    /**
+     * Android's text-to-speech engine is the Flutter app's, so the demo registers none: no TTS_SERVICE, and the
+     * settings activities that the :system library's manifest carries are removed, so it answers no engine intent.
+     * Nothing on its screen may then say other apps can choose it as an engine.
+     */
+    @Test
+    fun theDemoIsNotATextToSpeechEngine() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertFalse("the demo declares a TTS service", "android.intent.action.TTS_SERVICE" in manifest)
+        assertFalse("BIND_TEXT_TO_SPEECH_SERVICE" in manifest)
+        for (activity in listOf("ggtts.system.SampleTextActivity", "ggtts.system.CheckVoiceDataActivity")) {
+            assertTrue("$activity is not removed from the merged manifest",
+                "<activity android:name=\"$activity\" tools:node=\"remove\" />" in manifest)
+        }
+        val words = About.PURPOSE + About.EMPTY_TEXT_HINT
+        assertFalse("the screen still offers the demo as an engine", words.any { "text-to-speech engine" in it })
     }
 
     @Test

@@ -10,7 +10,7 @@
     <string name="change">更改</string>
     <string name="text_hint">要讀嘅內容</string>
     <string name="text_placeholder">輸入或貼上要朗讀嘅文字</string>
-    <string name="empty_text_hint">其他應用程式都可以用佢朗讀：喺 Android 設定入面揀 ggtts 做文字轉語音引擎就得。</string>
+    <string name="empty_text_hint">其他應用程式都可以傳文字過嚟：分享畀 ggtts，或者揀選文字之後撳 Read aloud。</string>
     <string name="paste">貼上</string>
     <string name="clear">清除</string>
     <string name="characters">%1$d 個字</string>
@@ -58,7 +58,7 @@
     <string name="hide_advanced">收埋「進階」</string>
     <string name="purpose_1">輸入或貼上一段文字，聽佢用自然嘅聲音讀出嚟。你輸入嘅嘢唔會離開呢部手機：呢個應用程式冇使用互聯網嘅權限。</string>
     <string name="purpose_2">佢比較慢。用廣東話聲音，第一下出聲要 %1$s 秒；用英文聲音要 %2$s 秒。所以適合聽一段你揀好嘅文字，唔適合一路睇一路讀出畫面。</string>
-    <string name="purpose_3">其他應用程式都用得：佢係 Android 設定入面嘅一個文字轉語音引擎。</string>
+    <string name="purpose_3">其他應用程式可以傳文字畀佢讀：分享畀佢，或者喺選取選單撳 Read aloud。</string>
     <string name="models_read_from">呢個應用程式冇附帶模型。模型檔案從呢度讀取：\n%1$s</string>
     <string name="engine_label">引擎</string>
     <string name="model_label">模型（Qwen3-TTS talker，或者 Kitten-TTS 2 LM）</string>
@@ -70,7 +70,6 @@
     <string name="threads_choice">%1$d 條線程</string>
     <string name="none_choice">（無）</string>
     <string name="import_model_file">匯入模型檔案…</string>
-    <string name="speak_through_android">經 Android 文字轉語音朗讀（用 ggtts 做引擎）</string>
     <string name="engine_costs">需要 %1$.1f GB 模型檔案，同大約 %2$.1f GB 記憶體。喺%3$s上，第一下出聲要 %4$s 秒，之後每秒語音要 %5$s 秒去生成。唔適合讀屏軟件或者任何即時互動嘅用途。</string>
     <string name="measured_on">Galaxy Z Fold5（Snapdragon 8 Gen 2，4 條線程）</string>
     <string name="seconds_range">%1$d 至 %2$d</string>
@@ -100,14 +99,6 @@
     <string name="saved_to">已儲存到 %1$s（喺「檔案」應用程式，或者經 USB 都睇到）。</string>
     <string name="save_failed">儲存唔到呢段朗讀：%1$s</string>
     <string name="refused_extras">拒絕咗 %1$s：指令提供嘅模型檔案一定要係模型資料夾入面嘅檔案名，唔可以係路徑。乜都冇套用。</string>
-
-    <!-- Speaking through Android's TextToSpeech -->
-    <string name="tts_asking">向 Android 文字轉語音要求引擎 %1$s…</string>
-    <string name="tts_could_not_start">Android 文字轉語音啟動唔到 ggtts 引擎（狀態 %1$d）</string>
-    <string name="tts_speaking">Android 文字轉語音經 ggtts 朗讀緊（%1$d 秒後開始）…</string>
-    <string name="tts_spoke">Android 文字轉語音經 ggtts 讀完，用咗 %1$d 秒。</string>
-    <string name="tts_no_model">ggtts 仲未有 %1$s 嘅模型檔案（代碼 %2$d）：請先用 %3$s 撳一次朗讀。</string>
-    <string name="tts_error">Android 文字轉語音報告 ggtts 出錯（%1$d）。</string>
 
     <!-- Licences and privacy -->
     <string name="menu_licences">授權及私隱</string>

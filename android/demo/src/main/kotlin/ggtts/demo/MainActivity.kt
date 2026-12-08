@@ -30,8 +30,6 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.provider.OpenableColumns
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import android.view.MenuItem
 import android.view.View
@@ -118,8 +116,6 @@ class MainActivity : AppCompatActivity(), DemoView {
     private val savedReads by lazy {
         SavedReadsSheet(this, ReadsLibrary(this)) { startActivityForResult(ReadsLibrary.pickIntent(), PICK_READS_FOLDER) }
     }
-    private lateinit var systemSpeak: MaterialButton
-    private var platformTts: TextToSpeech? = null
     private var askedForNotifications = false
     private lateinit var importButton: MaterialButton
     private lateinit var status: TextView
@@ -220,53 +216,7 @@ class MainActivity : AppCompatActivity(), DemoView {
         applyIntent(intent)
     }
 
-    /**
-     * Speak the line the way another app would: through Android's TextToSpeech API, naming ggtts as the engine (so no
-     * system setting changes). The system engine uses the model files of this engine's last finished Speak.
-     */
-    private fun speakThroughAndroid() {
-        val engine = ENGINES[engines.checkedRadioButtonId - 100]
-        val locale = SystemVoices.ALL.first { it.third == engine }.second
-        val line = text.text.toString()
-        val t0 = System.nanoTime()
-        fun ms() = (System.nanoTime() - t0) / 1_000_000
-        showStatus(getString(R.string.tts_asking, packageName))
-        platformTts?.shutdown()
-        lateinit var tts: TextToSpeech
-        tts = TextToSpeech(this, { status ->
-            if (status != TextToSpeech.SUCCESS) {
-                showError(getString(R.string.tts_could_not_start, status))
-                return@TextToSpeech
-            }
-            val lang = tts.setLanguage(locale)
-            Log.i(TAG, "platform_tts outcome=language_selected")
-            if (lang < TextToSpeech.LANG_AVAILABLE) {
-                showError(getString(R.string.tts_no_model, locale.toString(), lang, engine))
-                return@TextToSpeech
-            }
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) {
-                    Log.i(TAG, "platform tts: utterance started after ${ms()} ms")
-                    handler.post { showStatus(getString(R.string.tts_speaking, (ms() / 1000).toInt())) }
-                }
-                override fun onDone(id: String?) {
-                    Log.i(TAG, "platform tts: utterance done after ${ms()} ms")
-                    handler.post { showStatus(getString(R.string.tts_spoke, (ms() / 1000).toInt())) }
-                }
-                @Deprecated("Deprecated in Java")
-                override fun onError(id: String?) = onError(id, TextToSpeech.ERROR)
-                override fun onError(id: String?, code: Int) {
-                    Log.w(TAG, "platform tts: utterance error $code after ${ms()} ms")
-                    handler.post { showError(getString(R.string.tts_error, code)) }
-                }
-            })
-            tts.speak(line, TextToSpeech.QUEUE_FLUSH, null, "ggtts-check")
-        }, packageName)
-        platformTts = tts
-    }
-
     override fun onDestroy() {
-        platformTts?.shutdown()
         sample?.release()
         // The read and the loaded engine stay with the process (see Reader); only this screen goes.
         if (Reader.screen === this) Reader.screen = null
@@ -506,11 +456,6 @@ class MainActivity : AppCompatActivity(), DemoView {
             text = getString(R.string.import_model_file); setOnClickListener { pickFile() }
         }
         adv.addView(importButton, lp(top = pad / 2))
-        systemSpeak = MaterialButton(this, null, M.attr.materialButtonOutlinedStyle).apply {
-            text = getString(R.string.speak_through_android)
-        }
-        systemSpeak.setOnClickListener { speakThroughAndroid() }
-        adv.addView(systemSpeak)
         col.addView(about)
         col.addView(adv)
 
@@ -895,8 +840,8 @@ class MainActivity : AppCompatActivity(), DemoView {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         val extras = intent?.extras ?: return
         // Only file names inside the models directory: another app can send this exported activity extras too, and a
-        // path it chose would be loaded and then saved as the system engine's model. One refused name refuses the whole
-        // intent, Speak included, so the error stays on screen and nothing speaks with the previous selection.
+        // path it chose would be loaded. One refused name refuses the whole intent, Speak included, so the error stays on
+        // screen and nothing speaks with the previous selection.
         val refused = ModelImport.refusedNames(listOf("model", "codec", "voice").map { extras.getString(it) })
         if (refused.isNotEmpty()) {
             Log.w(TAG, "adb_extras outcome=refused")
@@ -912,7 +857,6 @@ class MainActivity : AppCompatActivity(), DemoView {
             THREADS.indexOf(extras.getInt("threads")).takeIf { it >= 0 }?.let { threads.setSelection(it) }
         }
         if (extras.getBoolean("stop", false)) controller.stop()
-        if (extras.getBoolean("speak_system", false)) speakThroughAndroid()
         extras.getString("text")?.let { text.setText(it) }
         if (extras.getBoolean("speak", false)) speakNow()
     }

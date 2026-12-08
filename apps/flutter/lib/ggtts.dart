@@ -175,6 +175,8 @@ final class _NativeBoundaryEvent extends Struct {
   external int len;
   @Uint32()
   external int rate;
+  @Size()
+  external int speechEnd;
 }
 
 typedef _BoundaryCallbackC = Int32 Function(
@@ -198,6 +200,45 @@ typedef _BoundaryRenderD = int Function(
   Pointer<Void>,
 );
 
+typedef _AdaptiveBoundaryRenderC = Int32 Function(
+  Uint64,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Uint64,
+  Uint64,
+  Uint32,
+  Pointer<NativeFunction<_BoundaryCallbackC>>,
+  Pointer<Void>,
+);
+typedef _AdaptiveBoundaryRenderD = int Function(
+  int,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  int,
+  int,
+  int,
+  Pointer<NativeFunction<_BoundaryCallbackC>>,
+  Pointer<Void>,
+);
+
+typedef _BookOfflineC = Int32 Function(
+  Uint64,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Uint64,
+);
+typedef _BookOfflineD = int Function(
+  int,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  int,
+);
+
+typedef _BookExportC = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Uint64);
+typedef _BookExportD = int Function(Pointer<Utf8>, Pointer<Utf8>, int);
+
 /// A committed planned-chunk boundary; sample end includes any trailing gap.
 /// The whole read is provisional until the render returns successfully.
 class PlannedAudioBoundary {
@@ -208,8 +249,12 @@ class PlannedAudioBoundary {
     required this.sentenceEnd,
     required this.paragraphEnd,
     required this.inputEnd,
+    this.speechEnd,
   });
   final int chunk, end;
+
+  /// Null when the loaded native library predates ABI 19.
+  final int? speechEnd;
   final String text;
   final bool sentenceEnd, paragraphEnd, inputEnd;
 }
@@ -364,6 +409,19 @@ class Ggtts {
   final _StringFreeD _stringFree;
 
   int abiVersion() => _abiVersion();
+
+  /// Null for older native libraries that do not provide shared defaults.
+  int? adaptiveDefaultWaitMs() {
+    if (_abiVersion() < 19) return null;
+    try {
+      final wait = _lib.lookupFunction<Uint32 Function(), int Function()>(
+        'ggtts_adaptive_default_wait_ms',
+      )();
+      return wait > 0 && wait <= 20000 ? wait : null;
+    } on ArgumentError {
+      return null;
+    }
+  }
 
   /// This library's build, `"<version> <commit>"` (ggtts_version, ABI 14),
   /// the value a configure report records as `ggtts_build` (#843); null from
@@ -751,8 +809,9 @@ class Ggtts {
                 callback.nativeFunction,
                 nullptr,
               );
-        if (callbackError != null)
+        if (callbackError != null) {
           Error.throwWithStackTrace(callbackError!, callbackStack!);
+        }
         _check(rc);
       });
     } finally {
@@ -773,6 +832,20 @@ class Ggtts {
 
   bool get supportsBoundaryEvents => _boundaryRender != null;
 
+  _AdaptiveBoundaryRenderD? get _adaptiveBoundaryRender {
+    if (_abiVersion() < 15) return null;
+    try {
+      return _lib
+          .lookupFunction<_AdaptiveBoundaryRenderC, _AdaptiveBoundaryRenderD>(
+            'ggtts_render_opts_adaptive_cancellable',
+          );
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  bool get supportsAdaptivePlanning => _adaptiveBoundaryRender != null;
+
   /// Calls the optional raw ABI-9 stream synchronously on this isolate.
   void renderBoundaryStream(
     int handle,
@@ -781,6 +854,8 @@ class Ggtts {
     bool Function(Pcm, bool provisional) onPiece,
     bool Function(PlannedAudioBoundary) onBoundary, {
     required int cancellationToken,
+    int? adaptiveClock,
+    int? openingCeiling,
     void Function(int frames, int? rate)? onEventEntry,
     void Function()? onEventExit,
   }) {
@@ -788,10 +863,26 @@ class Ggtts {
     if (render == null) {
       throw UnsupportedError('Native boundary events require ABI 9.');
     }
+    final adaptiveRender = adaptiveClock == null
+        ? null
+        : _adaptiveBoundaryRender;
+    if (adaptiveClock != null &&
+        (adaptiveRender == null ||
+            openingCeiling == null ||
+            openingCeiling < 0 ||
+            (openingCeiling == 0 && _abiVersion() < 19))) {
+      throw UnsupportedError(
+        'Native adaptive planning requires ABI 15 and a valid opening ceiling.',
+      );
+    }
+    if (adaptiveClock == null && openingCeiling != null) {
+      throw ArgumentError('An opening ceiling requires an adaptive clock.');
+    }
     Object? callbackError;
     StackTrace? callbackStack;
     var expectedChunk = 0;
     var expectedEnd = 0;
+    var expectedChunkStart = 0;
     int? expectedRate;
     String? expectedText;
     var ended = false;
@@ -850,6 +941,11 @@ class Ggtts {
           if (accepted) onEventExit?.call();
           return accepted ? 0 : 1;
         }
+        final speechEnd = _abiVersion() >= 19 ? e.speechEnd : null;
+        if (speechEnd != null &&
+            (speechEnd < expectedChunkStart || speechEnd > expectedEnd)) {
+          throw StateError('Invalid native speech boundary.');
+        }
         final marker = PlannedAudioBoundary(
           e.chunk,
           chunkText,
@@ -857,7 +953,9 @@ class Ggtts {
           sentenceEnd: e.flags & 2 != 0,
           paragraphEnd: e.flags & 4 != 0,
           inputEnd: e.flags & 8 != 0,
+          speechEnd: speechEnd,
         );
+        expectedChunkStart = expectedEnd;
         expectedChunk++;
         expectedText = null;
         ended = marker.inputEnd;
@@ -876,14 +974,25 @@ class Ggtts {
         final doc = options == null
             ? nullptr.cast<Utf8>()
             : jsonEncode(options).toNativeUtf8(allocator: arena);
-        final rc = render(
-          handle,
-          t,
-          doc,
-          cancellationToken,
-          callback.nativeFunction,
-          nullptr,
-        );
+        final rc = adaptiveRender == null
+            ? render(
+                handle,
+                t,
+                doc,
+                cancellationToken,
+                callback.nativeFunction,
+                nullptr,
+              )
+            : adaptiveRender(
+                handle,
+                t,
+                doc,
+                cancellationToken,
+                adaptiveClock!,
+                openingCeiling!,
+                callback.nativeFunction,
+                nullptr,
+              );
         if (callbackError != null) {
           Error.throwWithStackTrace(callbackError!, callbackStack!);
         }
@@ -897,6 +1006,61 @@ class Ggtts {
     } finally {
       callback.close();
     }
+  }
+
+  /// Render an EPUB into resumable chapter files without playback pacing.
+  /// Call on a worker isolate; Stop must signal [cancellationToken] separately.
+  void renderBookOffline(
+    int handle,
+    String epubPath,
+    String outputDirectory,
+    Map<String, Object?>? options, {
+    required int cancellationToken,
+  }) {
+    if (_abiVersion() < 16) {
+      throw UnsupportedError('Offline book rendering requires native ABI 16.');
+    }
+    late final _BookOfflineD render;
+    try {
+      render = _lib.lookupFunction<_BookOfflineC, _BookOfflineD>(
+        'ggtts_book_render_offline_cancellable',
+      );
+    } on ArgumentError {
+      throw UnsupportedError('Offline book rendering is unavailable.');
+    }
+    using((arena) {
+      final input = epubPath.toNativeUtf8(allocator: arena);
+      final output = outputDirectory.toNativeUtf8(allocator: arena);
+      final doc = options == null
+          ? nullptr.cast<Utf8>()
+          : jsonEncode(options).toNativeUtf8(allocator: arena);
+      _check(render(handle, input, output, doc, cancellationToken));
+    });
+  }
+
+  /// Publish a completed offline render as a new lossless book file.
+  /// Existing destination files are never replaced.
+  void exportBookOffline(
+    String workDirectory,
+    String outputPath, {
+    required int cancellationToken,
+  }) {
+    if (_abiVersion() < 17) {
+      throw UnsupportedError('Offline book export requires native ABI 17.');
+    }
+    late final _BookExportD export;
+    try {
+      export = _lib.lookupFunction<_BookExportC, _BookExportD>(
+        'ggtts_book_export_cancellable',
+      );
+    } on ArgumentError {
+      throw UnsupportedError('Offline book export is unavailable.');
+    }
+    using((arena) {
+      final work = workDirectory.toNativeUtf8(allocator: arena);
+      final output = outputPath.toNativeUtf8(allocator: arena);
+      _check(export(work, output, cancellationToken));
+    });
   }
 
   void free(int handle) => _check(_free(handle));

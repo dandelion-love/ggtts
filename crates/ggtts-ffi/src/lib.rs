@@ -74,7 +74,12 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 12 combines the evidence, boundary-stream, catalog, steering and adaptive-clock APIs.
 /// Version 13 adds [`ggtts_configure`]: a person sets the install up for the device once (#830).
 /// Version 14 adds [`ggtts_version`], this library's build, so a host can tell a saved report from another build (#843).
-pub const GGTTS_ABI_VERSION: u32 = 14;
+/// Version 15 adds incremental playback planning using the adaptive output clock.
+/// Version 16 adds cancellable offline book rendering.
+/// Version 17 adds cancellable, non-overwriting book export.
+/// Version 18 adds opt-in reserve-checked boundary prefetch.
+/// Version 19 adds exact speech-end offsets and shared adaptive playback defaults.
+pub const GGTTS_ABI_VERSION: u32 = 19;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -163,6 +168,18 @@ fn defaults() -> MutexGuard<'static, Option<HashMap<u64, Options>>> {
 /// steering URL with them.
 static LOAD_CACHE: Mutex<Option<HashMap<u64, binding::LoadCache>>> = Mutex::new(None);
 
+/// Model files and speaker retained from the actual load. Offline manifests
+/// need this identity to avoid resuming chunks from a different model.
+#[derive(Clone)]
+struct LoadedIdentity {
+    files: Vec<ggtts_models::ModelFile>,
+    speaker: Option<String>,
+}
+static LOADED_IDENTITY: Mutex<Option<HashMap<u64, LoadedIdentity>>> = Mutex::new(None);
+fn loaded_identity() -> MutexGuard<'static, Option<HashMap<u64, LoadedIdentity>>> {
+    LOADED_IDENTITY.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 fn load_cache() -> MutexGuard<'static, Option<HashMap<u64, binding::LoadCache>>> {
     LOAD_CACHE.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -215,6 +232,7 @@ fn with_engine<T>(
         // The registry is never locked while an engine's lock is waited on, so taking it here cannot deadlock.
         || {
             registry().get_or_insert_with(HashMap::new).remove(&handle);
+            loaded_identity().get_or_insert_with(HashMap::new).remove(&handle);
         },
         f,
     )
@@ -432,7 +450,7 @@ fn open_engine(
     threads: i32,
     settings: Settings<'_>,
     reporting: LoadReporting<'_>,
-) -> Result<Held, Fail> {
+) -> Result<binding::Opened, Fail> {
     let LoadReporting {
         wording,
         notice,
@@ -468,7 +486,7 @@ fn open_engine(
         wording,
         notice,
     )?;
-    Ok(opened.held)
+    Ok(opened)
 }
 
 /// Load an engine and write its handle.
@@ -569,7 +587,7 @@ unsafe fn load(
 /// otherwise only a speaker or instruction the engine does not take is refused first, as the struct loads always have.
 fn load_options(o: &Options, default_files: bool, document: bool) -> Result<u64, Fail> {
     let e = open_options(o, default_files, document, &mut |_| {}, None)?;
-    Ok(register(o, e))
+    Ok(register_opened(o, e))
 }
 
 /// The engine a load document names, with the document checked whole against that engine's capabilities: the one
@@ -598,7 +616,7 @@ fn open_options(
     document: bool,
     notice: &mut dyn FnMut(&str),
     signal: Option<&ggtts_core::cancel::CancelSignal>,
-) -> Result<Held, Fail> {
+) -> Result<binding::Opened, Fail> {
     let path = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
     let (model, codec, voice) = (path(&o.load.model), path(&o.load.codec), path(&o.load.voice));
     // "auto" is a document's engine only: a struct load names its engine, and "auto" is no engine there.
@@ -664,6 +682,16 @@ fn register(o: &Options, e: Held) -> u64 {
     id
 }
 
+fn register_opened(o: &Options, opened: binding::Opened) -> u64 {
+    let identity = LoadedIdentity {
+        files: opened.files,
+        speaker: opened.speaker,
+    };
+    let id = register(o, opened.held);
+    loaded_identity().get_or_insert_with(HashMap::new).insert(id, identity);
+    id
+}
+
 /// Load an engine from an options document (C-ABI version 4): the `load` section, and `render` defaults every render
 /// on the handle starts from. A document with no model loads the engine's default files, downloading a missing one
 /// unless `load.offline` is true. A malformed document, an unknown key, a wrong type, an option a load does not take
@@ -705,7 +733,7 @@ pub unsafe extern "C" fn ggtts_load_opts_with_progress(
         binding::check_document(&o, true)?;
         let mut notice = |message: &str| forward_load_notice(callback, context, message);
         let e = open_options(&o, true, true, &mut notice, None)?;
-        unsafe { *handle = register_document(&o, e) };
+        unsafe { *handle = register_document_opened(&o, e) };
         Ok(())
     })
 }
@@ -745,7 +773,7 @@ pub unsafe extern "C" fn ggtts_load_opts_cancellable(
             return Err((GGTTS_ERR_STOPPED, "model preparation stopped".into()));
         }
         let e = opened?;
-        unsafe { *handle = register_document(&o, e) };
+        unsafe { *handle = register_document_opened(&o, e) };
         Ok(())
     })
 }
@@ -766,7 +794,7 @@ fn forward_load_notice(
 /// [`ggtts_load_opts`], which the Kotlin binding's document load calls too.
 fn load_document(o: &Options) -> Result<u64, Fail> {
     let e = open_options(o, true, true, &mut |_| {}, None)?;
-    Ok(register_document(o, e))
+    Ok(register_document_opened(o, e))
 }
 
 /// An opened engine registered as a document load: [`register`], and the document's render defaults kept with the
@@ -776,6 +804,16 @@ fn register_document(o: &Options, e: Held) -> u64 {
     defaults()
         .get_or_insert_with(HashMap::new)
         .insert(id, binding::render_defaults(o));
+    id
+}
+
+fn register_document_opened(o: &Options, opened: binding::Opened) -> u64 {
+    let identity = LoadedIdentity {
+        files: opened.files,
+        speaker: opened.speaker,
+    };
+    let id = register_document(o, opened.held);
+    loaded_identity().get_or_insert_with(HashMap::new).insert(id, identity);
     id
 }
 
@@ -1183,6 +1221,8 @@ pub struct BoundaryEvent {
     pub samples: *const f32,
     pub len: usize,
     pub rate: u32,
+    /// End of speech before any trailing gap; present since ABI 19.
+    pub speech_end: usize,
 }
 pub type BoundaryFn = extern "C" fn(user: *mut c_void, event: *const BoundaryEvent) -> i32;
 
@@ -1221,52 +1261,299 @@ pub unsafe extern "C" fn ggtts_render_opts_boundaries_cancellable(
             if o.render.instruction.is_none() {
                 o.render.instruction = instruction.map(String::from);
             }
-            let mut sink = |event: ggtts_core::pipeline::BoundaryStreamEvent<'_>| {
-                use ggtts_core::pipeline::BoundaryStreamEvent;
-                let data = match event {
-                    BoundaryStreamEvent::Pcm {
-                        chunk,
-                        text,
-                        start,
-                        samples,
-                        sample_rate,
-                        provisional,
-                    } => BoundaryEvent {
-                        kind: 0,
-                        flags: u32::from(provisional),
-                        chunk,
-                        text: text.as_ptr(),
-                        text_len: text.len(),
-                        start,
-                        samples: samples.as_ptr(),
-                        len: samples.len(),
-                        rate: sample_rate,
-                    },
-                    BoundaryStreamEvent::ChunkComplete {
-                        chunk,
-                        text,
-                        end,
-                        sentence_end,
-                        paragraph_end,
-                        end_of_input,
-                    } => BoundaryEvent {
-                        kind: 1,
-                        flags: (u32::from(sentence_end) << 1)
-                            | (u32::from(paragraph_end) << 2)
-                            | (u32::from(end_of_input) << 3),
-                        chunk,
-                        text: text.as_ptr(),
-                        text_len: text.len(),
-                        start: end,
-                        samples: std::ptr::null(),
-                        len: 0,
-                        rate: 0,
-                    },
-                };
-                callback(user, &data) == 0
-            };
+            let mut sink =
+                |event: ggtts_core::pipeline::BoundaryStreamEvent<'_>| dispatch_boundary(event, callback, user);
             binding::render_document_boundaries_cancellable(engine, text, &o, &mut sink, &signal).map(|_| ())
         })
+    })
+}
+
+fn dispatch_boundary(
+    event: ggtts_core::pipeline::BoundaryStreamEvent<'_>,
+    callback: BoundaryFn,
+    user: *mut c_void,
+) -> bool {
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let data = match event {
+        BoundaryStreamEvent::Pcm {
+            chunk,
+            text,
+            start,
+            samples,
+            sample_rate,
+            provisional,
+        } => BoundaryEvent {
+            kind: 0,
+            flags: u32::from(provisional),
+            chunk,
+            text: text.as_ptr(),
+            text_len: text.len(),
+            start,
+            samples: samples.as_ptr(),
+            len: samples.len(),
+            rate: sample_rate,
+            speech_end: 0,
+        },
+        BoundaryStreamEvent::ChunkComplete {
+            chunk,
+            text,
+            speech_end,
+            end,
+            sentence_end,
+            paragraph_end,
+            end_of_input,
+        } => BoundaryEvent {
+            kind: 1,
+            flags: (u32::from(sentence_end) << 1) | (u32::from(paragraph_end) << 2) | (u32::from(end_of_input) << 3),
+            chunk,
+            text: text.as_ptr(),
+            text_len: text.len(),
+            start: end,
+            samples: std::ptr::null(),
+            len: 0,
+            rate: 0,
+            speech_end,
+        },
+    };
+    callback(user, &data) == 0
+}
+
+/// The shared default maximum wait for interactive playback, in milliseconds.
+#[no_mangle]
+pub extern "C" fn ggtts_adaptive_default_wait_ms() -> u32 {
+    ggtts_core::adaptive_buffer::DEFAULT_PLAYBACK_WAIT_MS
+}
+
+/// Stream bounded incremental work using the shared playback-reserve policy.
+/// The clock is created before rendering and becomes bound when the first PCM
+/// establishes the output sample rate. `opening_ceiling` is a text-unit limit,
+/// not a decoder frame size; zero selects the shared model-relative default.
+///
+/// # Safety
+/// `text` and `options_json` are valid C strings (options may be NULL); the
+/// callback and its user pointer remain valid throughout the call.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_render_opts_adaptive_cancellable(
+    handle: u64,
+    text: *const c_char,
+    options_json: *const c_char,
+    cancel_id: u64,
+    clock_id: u64,
+    opening_ceiling: u32,
+    callback: Option<BoundaryFn>,
+    user: *mut c_void,
+) -> i32 {
+    guard(|| {
+        let signal = cancel_registry()
+            .get(cancel_id)
+            .ok_or((GGTTS_ERR_HANDLE, "unknown cancellation token".into()))?;
+        adaptive_buffer::clock_planning_reserve(clock_id)?;
+        let text = unsafe { arg(text, "text") }?;
+        let doc = match unsafe { opt_arg(options_json, "options_json") }? {
+            None => Options::default(),
+            Some(json) => Options::from_render_json(json).map_err(refused)?,
+        };
+        binding::check_document(&doc, false)?;
+        let callback = callback.ok_or((GGTTS_ERR_ARG, "event callback is NULL".into()))?;
+        let base = defaults().get_or_insert_with(HashMap::new).get(&handle).cloned();
+        let mut o = match base {
+            Some(base) => binding::layer_render(&base, doc)?,
+            None => doc,
+        };
+        if let Some(cache) = load_cache().get_or_insert_with(HashMap::new).get(&handle) {
+            cache.apply(&mut o);
+        }
+        with_engine(handle, |engine, instruction| {
+            if o.render.instruction.is_none() {
+                o.render.instruction = instruction.map(String::from);
+            }
+            let normal = o.chunk_profile(engine.profile()).story_ceiling;
+            let policy = if opening_ceiling == 0 {
+                ggtts_core::planning::AdaptivePlanning::default_for(normal)
+            } else {
+                ggtts_core::planning::AdaptivePlanning::new(normal, opening_ceiling as usize)
+            }
+            .map_err(|message| (GGTTS_ERR_ARG, message.into()))?;
+            let mut planning = ggtts_core::planning::AdaptivePlanningSession::new(policy);
+            let mut failure: Option<Fail> = None;
+            let mut choose = |_paragraph| match adaptive_buffer::clock_planning_reserve(clock_id) {
+                Ok(reserve) => planning.choose(ggtts_core::planning::PlanningMode::Playback, reserve),
+                Err(error) => {
+                    failure = Some(error);
+                    signal.cancel();
+                    planning.choose(ggtts_core::planning::PlanningMode::Offline, None)
+                }
+            };
+            let mut sink =
+                |event: ggtts_core::pipeline::BoundaryStreamEvent<'_>| dispatch_boundary(event, callback, user);
+            let result = binding::render_document_incremental(engine, text, &o, Some(&signal), &mut choose, &mut sink);
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            result.map(|_| ())
+        })
+    })
+}
+
+/// Render an EPUB without playback pacing, preserving completed chunks for resume.
+/// Model file hashes and the selected speaker are pinned into chapter manifests.
+///
+/// # Safety
+/// `epub_path` and `out_dir` are NUL-terminated paths. `options_json` is NULL
+/// or a NUL-terminated render document. The cancellation token is one-shot.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_book_render_offline_cancellable(
+    handle: u64,
+    epub_path: *const c_char,
+    out_dir: *const c_char,
+    options_json: *const c_char,
+    cancel_id: u64,
+) -> i32 {
+    guard(|| {
+        let signal = cancel_registry()
+            .get(cancel_id)
+            .ok_or((GGTTS_ERR_HANDLE, "unknown cancellation token".into()))?;
+        if signal.is_cancelled() {
+            return Err((GGTTS_ERR_STOPPED, "offline render cancelled".into()));
+        }
+        let path = unsafe { arg(epub_path, "epub_path") }?;
+        let out = PathBuf::from(unsafe { arg(out_dir, "out_dir") }?);
+        if out.as_os_str().is_empty() {
+            return Err((GGTTS_ERR_ARG, "out_dir is empty".into()));
+        }
+        let doc = match unsafe { opt_arg(options_json, "options_json") }? {
+            None => Options::default(),
+            Some(json) => Options::from_render_json(json).map_err(refused)?,
+        };
+        binding::check_document(&doc, false)?;
+        if doc.render.seed.is_some() || doc.output.stream.is_some() || doc.output.stream_raw {
+            return Err((
+                GGTTS_ERR_ARG,
+                "offline book rendering needs story options without a stream".into(),
+            ));
+        }
+        if doc.observe != Default::default() {
+            return Err((GGTTS_ERR_ARG, "offline book observation is not supported".into()));
+        }
+        let base = defaults().get_or_insert_with(HashMap::new).get(&handle).cloned();
+        let mut options = match base {
+            Some(base) => binding::layer_render(&base, doc)?,
+            None => doc,
+        };
+        if let Some(cache) = load_cache().get_or_insert_with(HashMap::new).get(&handle) {
+            cache.apply(&mut options);
+        }
+        let mut identity = loaded_identity()
+            .get_or_insert_with(HashMap::new)
+            .get(&handle)
+            .cloned()
+            .ok_or_else(|| (GGTTS_ERR_HANDLE, "loaded model identity is unavailable".into()))?;
+        let mut input =
+            open_book_snapshot(path).map_err(|e| (GGTTS_ERR_ARG, format!("could not open EPUB snapshot: {e}")))?;
+        let bytes = read_book_input(&mut input, &signal)?;
+        let limits = ggtts_book::Limits {
+            entry_bytes: 16 * 1024 * 1024,
+            book_bytes: 16 * 1024 * 1024,
+            ..Default::default()
+        };
+        let book = ggtts_book::Book::read_with_limits(bytes, limits)
+            .map_err(|e| (GGTTS_ERR_ARG, format!("could not inspect EPUB: {e}")))?;
+        let mut hashes = Vec::with_capacity(identity.files.len());
+        for file in &mut identity.files {
+            if signal.is_cancelled() {
+                return Err((GGTTS_ERR_STOPPED, "offline render cancelled".into()));
+            }
+            file.ensure_sha256()
+                .map_err(|e| (GGTTS_ERR_ENGINE, format!("could not identify model file: {e}")))?;
+            hashes.push((file.role.clone(), file.sha256.clone().expect("successful hash")));
+        }
+        with_engine(handle, |engine, instruction| {
+            if signal.is_cancelled() {
+                return Err((GGTTS_ERR_STOPPED, "offline render cancelled".into()));
+            }
+            if hashes.is_empty() && engine.info().family != "fake" {
+                return Err((
+                    GGTTS_ERR_ENGINE,
+                    "loaded model files have no verifiable identity".into(),
+                ));
+            }
+            if options.render.instruction.is_none() {
+                options.render.instruction = instruction.map(String::from);
+            }
+            let mut checked = ggtts_core::options::check(&options, &engine.capabilities())
+                .map_err(refused)?
+                .options;
+            ggtts_load::resolve_steer(&mut checked, &mut |_| {}).map_err(refused)?;
+            checked.read_steering().map_err(refused)?;
+            let profile = checked.chunk_profile(engine.profile());
+            let opts = checked.render_options(engine.profile()).map_err(refused)?;
+            if opts.frame_streams() {
+                return Err((GGTTS_ERR_ARG, "offline book rendering requires chunk delivery".into()));
+            }
+            if !matches!(opts.scheduler.as_str(), "auto" | "sequential" | "overlapped") {
+                return Err((
+                    GGTTS_ERR_ARG,
+                    "offline book rendering currently supports only exact schedulers".into(),
+                ));
+            }
+            let source = ggtts_book::render::provenance(engine, &hashes, identity.speaker.as_deref());
+            let render_identity = ggtts_book::render::render_identity(&checked, engine.info());
+            let settings = ggtts_book::render::BookRender {
+                include_skippable: false,
+                opts,
+            };
+            let result = ggtts_book::render::render_book_lazy_cancellable(
+                engine,
+                &book,
+                &profile,
+                &source,
+                &render_identity,
+                &out,
+                &settings,
+                &mut ggtts_core::pipeline::DurationJudge,
+                &mut ggtts_core::trace::NullEvents,
+                Some(&signal),
+            );
+            if signal.is_cancelled() {
+                return Err((
+                    GGTTS_ERR_STOPPED,
+                    "offline render cancelled; completed chunks can be resumed".into(),
+                ));
+            }
+            result.map(|_| ()).map_err(|e| (GGTTS_ERR_ENGINE, e))
+        })
+    })
+}
+
+/// Publish a completed offline book as a new lossless FLAC or M4B file.
+/// Existing destinations are never replaced. Cancellation before publication
+/// removes the temporary output; a completed publication is success.
+///
+/// # Safety
+/// `work_dir` and `output_path` are valid NUL-terminated UTF-8 paths.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_book_export_cancellable(
+    work_dir: *const c_char,
+    output_path: *const c_char,
+    cancel_id: u64,
+) -> i32 {
+    guard(|| {
+        let signal = cancel_registry()
+            .get(cancel_id)
+            .ok_or((GGTTS_ERR_HANDLE, "unknown cancellation token".into()))?;
+        if signal.is_cancelled() {
+            return Err((GGTTS_ERR_STOPPED, "offline export cancelled".into()));
+        }
+        let work = PathBuf::from(unsafe { arg(work_dir, "work_dir") }?);
+        let output = PathBuf::from(unsafe { arg(output_path, "output_path") }?);
+        if work.as_os_str().is_empty() || output.as_os_str().is_empty() {
+            return Err((GGTTS_ERR_ARG, "export paths must not be empty".into()));
+        }
+        match ggtts_book::export::export_new_file_cancellable(&work, &output, Some(&signal)) {
+            Ok(_) => Ok(()),
+            Err(_) if signal.is_cancelled() => Err((GGTTS_ERR_STOPPED, "offline export cancelled".into())),
+            Err(error) => Err((GGTTS_ERR_ENGINE, error)),
+        }
     })
 }
 
@@ -1291,6 +1578,7 @@ pub extern "C" fn ggtts_free(handle: u64) -> i32 {
         let slot = registry().get_or_insert_with(HashMap::new).remove(&handle);
         defaults().get_or_insert_with(HashMap::new).remove(&handle);
         load_cache().get_or_insert_with(HashMap::new).remove(&handle);
+        loaded_identity().get_or_insert_with(HashMap::new).remove(&handle);
         slot.map(drop).ok_or_else(|| no_engine(handle))
     })
 }
@@ -1638,6 +1926,10 @@ pub fn backend_of(handle: u64) -> Result<String, String> {
 pub fn last_error() -> String {
     LAST_ERROR.with(|e| e.borrow().to_string_lossy().into_owned())
 }
+
+#[cfg(test)]
+#[path = "../../ggtts-book/tests/common/mod.rs"]
+mod shared_book_fixtures;
 
 #[cfg(test)]
 mod chunk_input_tests {
@@ -2334,6 +2626,7 @@ mod cancellation_ffi_tests {
     #[derive(Default)]
     struct Boundaries {
         records: Vec<(u32, u32, usize, usize, usize, Vec<u8>)>,
+        speech_ends: Vec<(usize, usize)>,
         samples: usize,
         audio: Vec<f32>,
         stop_on_pcm: bool,
@@ -2343,6 +2636,9 @@ mod cancellation_ffi_tests {
         let e = unsafe { &*e };
         let text = unsafe { std::slice::from_raw_parts(e.text, e.text_len) }.to_vec();
         c.records.push((e.kind, e.flags, e.chunk, e.start, e.len, text));
+        if e.kind == 1 {
+            c.speech_ends.push((e.speech_end, e.start));
+        }
         if e.kind == 0 {
             c.samples += e.len;
             c.audio
@@ -2406,6 +2702,9 @@ mod cancellation_ffi_tests {
             }
         }
         assert_eq!(offset, c.samples);
+        assert!(c.speech_ends.iter().all(|(speech_end, end)| speech_end <= end));
+        assert!(c.speech_ends.iter().any(|(speech_end, end)| speech_end < end));
+        assert_eq!(c.speech_ends.last().unwrap().0, c.speech_ends.last().unwrap().1);
         // FakeEngine keeps per-text state, so compare fresh equivalent engines.
         let (other_started, _other_waiting) = mpsc::channel();
         let other_handle = register(

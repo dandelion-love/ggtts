@@ -1485,3 +1485,533 @@ fn early_row_redraw_preserves_order_and_component_accounting() {
     assert_eq!(components.talker_steps, Some(3));
     assert_eq!(components.code_predictor_calls, Some(3));
 }
+
+#[test]
+fn kept_plan_overlaps_with_exact_ordered_draws() {
+    use ggtts_core::pipeline::render_kept_plan;
+    use ggtts_core::trace::NullEvents;
+    let paragraphs = &stories()[2];
+    let profile = *SplitFake::new(0).profile();
+    let plan = plan_story(&profile, paragraphs).unwrap();
+    let run_kept = |scheduler: &str| {
+        let mut engine = SplitFake::new(0);
+        let opts = opts_for(scheduler, 2);
+        let seeds = StorySeeds {
+            story_id: "kept",
+            salt: &opts.seed_salt,
+        };
+        let mut events = NullEvents;
+        let mut hooks = Hooks::new();
+        let mut obs = Observers::new(&mut events, &mut hooks);
+        let mut chunks = Vec::new();
+        render_kept_plan(
+            &mut engine,
+            &plan,
+            &seeds,
+            &mut DurationJudge,
+            &opts,
+            &mut obs,
+            &mut |i, kept| {
+                chunks.push((i, kept));
+                Ok(())
+            },
+        )
+        .unwrap();
+        chunks
+    };
+    let sequential = run_kept("sequential");
+    let overlapped = run_kept("overlapped");
+    assert_eq!(sequential.len(), plan.len());
+    for ((a, left), (b, right)) in sequential.iter().zip(&overlapped) {
+        assert_eq!(a, b);
+        assert_eq!(left.draws, right.draws);
+        assert_eq!(
+            left.samples.iter().map(|s| s.to_bits()).collect::<Vec<_>>(),
+            right.samples.iter().map(|s| s.to_bits()).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn kept_plan_stops_delivering_when_persistence_fails() {
+    use ggtts_core::pipeline::render_kept_plan;
+    use ggtts_core::trace::NullEvents;
+    let paragraphs = &stories()[2];
+    let mut engine = SplitFake::new(0);
+    let plan = plan_story(engine.profile(), paragraphs).unwrap();
+    let opts = opts_for("overlapped", 0);
+    let seeds = StorySeeds {
+        story_id: "kept",
+        salt: &opts.seed_salt,
+    };
+    let mut events = NullEvents;
+    let mut hooks = Hooks::new();
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let mut seen = Vec::new();
+    let result = render_kept_plan(
+        &mut engine,
+        &plan,
+        &seeds,
+        &mut DurationJudge,
+        &opts,
+        &mut obs,
+        &mut |i, _| {
+            seen.push(i);
+            Err("disk failed".into())
+        },
+    );
+    assert!(matches!(result, Err(RenderError::Sink(_))));
+    assert_eq!(seen, [0]);
+    assert!(!engine.lines().iter().any(|line| line.starts_with("gen 2 ")));
+}
+
+#[test]
+fn batched_incremental_keeps_global_seeds_offsets_and_paragraph_gaps() {
+    use ggtts_core::incremental::render_incremental;
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    use ggtts_core::planning::PlanningChoice;
+    use ggtts_core::trace::NullEvents;
+
+    let text = "One, two, three, four, five.\nSix, seven, eight, nine, ten.";
+    let run = |scheduler: &str| {
+        let mut engine = SplitFake::new(0);
+        engine.gen.rows = 3;
+        let mut opts = RenderOptions::for_profile(engine.profile());
+        opts.scheduler = scheduler.into();
+        opts.redraw = 0;
+        let seeds = StorySeeds {
+            story_id: "incremental-batch",
+            salt: &opts.seed_salt,
+        };
+        let mut hooks = Hooks::new();
+        let mut events = NullEvents;
+        let mut obs = Observers::new(&mut events, &mut hooks);
+        let mut samples = Vec::new();
+        let mut boundaries = Vec::new();
+        let report = render_incremental(
+            &mut engine,
+            text,
+            &ggtts_qwen3_tts::PROFILE,
+            &seeds,
+            &mut DurationJudge,
+            &opts,
+            &mut obs,
+            &mut |_| PlanningChoice {
+                ceiling: 8,
+                opening_ceiling: None,
+            },
+            &mut |event| {
+                match event {
+                    BoundaryStreamEvent::Pcm {
+                        start, samples: piece, ..
+                    } => {
+                        assert_eq!(start, samples.len());
+                        samples.extend_from_slice(piece);
+                    }
+                    BoundaryStreamEvent::ChunkComplete {
+                        chunk,
+                        end,
+                        end_of_input,
+                        ..
+                    } => {
+                        assert_eq!(end, samples.len());
+                        boundaries.push((chunk, end_of_input));
+                    }
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        let lines = engine.lines();
+        let batched = lines.iter().any(|line| line.starts_with("batch "));
+        let solo_first = lines.iter().filter(|line| *line == "gen 0 0").count();
+        (
+            samples.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            boundaries,
+            report,
+            batched,
+            solo_first,
+        )
+    };
+    let (expected, expected_boundaries, expected_report, _, _) = run("sequential");
+    let (actual, boundaries, report, batched, solo_first) = run("batched");
+    assert!(batched, "the test must exercise a batched generation");
+    assert_eq!(
+        solo_first, 1,
+        "only the first window should begin with a solo first draw"
+    );
+    assert_eq!(actual, expected);
+    assert_eq!(boundaries, expected_boundaries);
+    assert_eq!(report, expected_report);
+    assert_eq!(boundaries.iter().filter(|(_, end)| *end).count(), 1);
+}
+
+#[test]
+fn batched_incremental_stop_after_audio_emits_no_boundary() {
+    use ggtts_core::incremental::render_incremental;
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    use ggtts_core::planning::PlanningChoice;
+    use ggtts_core::trace::NullEvents;
+    let mut engine = SplitFake::new(0);
+    engine.gen.rows = 3;
+    let mut opts = RenderOptions::for_profile(engine.profile());
+    opts.scheduler = "batched".into();
+    let seeds = StorySeeds {
+        story_id: "stop",
+        salt: &opts.seed_salt,
+    };
+    let signal = CancelSignal::new();
+    let mut hooks = Hooks::new();
+    let mut events = NullEvents;
+    let mut obs = Observers::new(&mut events, &mut hooks).with_cancel(&signal);
+    let mut planned = Vec::new();
+    let mut boundaries = 0;
+    let result = render_incremental(
+        &mut engine,
+        "First, second, third.\nAnother paragraph.",
+        &ggtts_qwen3_tts::PROFILE,
+        &seeds,
+        &mut DurationJudge,
+        &opts,
+        &mut obs,
+        &mut |p| {
+            planned.push(p);
+            PlanningChoice {
+                ceiling: 8,
+                opening_ceiling: None,
+            }
+        },
+        &mut |event| {
+            match event {
+                BoundaryStreamEvent::Pcm { .. } => signal.cancel(),
+                BoundaryStreamEvent::ChunkComplete { .. } => boundaries += 1,
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(result, Err(RenderError::Stopped)));
+    assert_eq!(planned, vec![0, 0, 0, 1, 1, 1]);
+    assert_eq!(boundaries, 0);
+}
+
+#[test]
+fn batched_incremental_cancellation_during_paragraph_gap_stops_before_boundary() {
+    use ggtts_core::incremental::render_incremental;
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    use ggtts_core::planning::PlanningChoice;
+    use ggtts_core::trace::NullEvents;
+    let mut engine = SplitFake::new(0);
+    engine.gen.rows = 3;
+    let mut opts = RenderOptions::for_profile(engine.profile());
+    opts.scheduler = "batched".into();
+    let seeds = StorySeeds {
+        story_id: "stop-gap",
+        salt: &opts.seed_salt,
+    };
+    let signal = CancelSignal::new();
+    let mut hooks = Hooks::new();
+    let mut events = NullEvents;
+    let mut obs = Observers::new(&mut events, &mut hooks).with_cancel(&signal);
+    let mut saw_gap = false;
+    let mut boundaries = 0;
+    let result = render_incremental(
+        &mut engine,
+        "One.\nTwo.\nThree.\nFour.\nFive.\nSix.\nSeven.\nEight.\nNine.\nTen.",
+        &ggtts_qwen3_tts::PROFILE,
+        &seeds,
+        &mut DurationJudge,
+        &opts,
+        &mut obs,
+        &mut |_| PlanningChoice {
+            ceiling: 8,
+            opening_ceiling: None,
+        },
+        &mut |event| {
+            match event {
+                BoundaryStreamEvent::Pcm { samples, .. }
+                    if !samples.is_empty() && samples.iter().all(|x| *x == 0.0) =>
+                {
+                    saw_gap = true;
+                    signal.cancel();
+                }
+                BoundaryStreamEvent::ChunkComplete {
+                    paragraph_end: true, ..
+                } => boundaries += 1,
+                _ => {}
+            }
+            Ok(())
+        },
+    );
+    assert!(saw_gap, "the test must cancel in the inserted paragraph gap");
+    assert!(matches!(result, Err(RenderError::Stopped)));
+    assert_eq!(boundaries, 8);
+}
+
+#[test]
+fn incremental_batch_crosses_paragraphs_with_ordered_gaps_and_flags() {
+    use ggtts_core::incremental::render_incremental;
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    use ggtts_core::planning::PlanningChoice;
+    use ggtts_core::trace::NullEvents;
+    let run = |scheduler: &str| {
+        let mut engine = SplitFake::new(0);
+        engine.gen.rows = 3;
+        let mut opts = RenderOptions::for_profile(engine.profile());
+        opts.scheduler = scheduler.into();
+        opts.redraw = 0;
+        let seeds = StorySeeds {
+            story_id: "cross-para",
+            salt: &opts.seed_salt,
+        };
+        let mut hooks = Hooks::new();
+        let mut events = NullEvents;
+        let mut obs = Observers::new(&mut events, &mut hooks);
+        let mut samples = Vec::new();
+        let mut flags = Vec::new();
+        render_incremental(
+            &mut engine,
+            "One.\nTwo.\nThree.\nFour.\nFive.\nSix.",
+            &ggtts_qwen3_tts::PROFILE,
+            &seeds,
+            &mut DurationJudge,
+            &opts,
+            &mut obs,
+            &mut |_| PlanningChoice {
+                ceiling: 45,
+                opening_ceiling: None,
+            },
+            &mut |event| {
+                match event {
+                    BoundaryStreamEvent::Pcm {
+                        start, samples: piece, ..
+                    } => {
+                        assert_eq!(start, samples.len());
+                        samples.extend_from_slice(piece);
+                    }
+                    BoundaryStreamEvent::ChunkComplete {
+                        chunk,
+                        end,
+                        sentence_end,
+                        paragraph_end,
+                        end_of_input,
+                        ..
+                    } => {
+                        assert_eq!(end, samples.len());
+                        flags.push((chunk, sentence_end, paragraph_end, end_of_input));
+                    }
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        let lines = engine.lines();
+        (samples.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), flags, lines)
+    };
+    let (expected, expected_flags, _) = run("sequential");
+    let (actual, flags, lines) = run("batched");
+    assert!(
+        lines.iter().any(|line| line.starts_with("batch 1/0 2/0 3/0")),
+        "batch must cross paragraphs: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line.starts_with("batch 4/0 5/0")),
+        "later windows must use global engine IDs: {lines:?}"
+    );
+    assert_eq!(actual, expected);
+    assert_eq!(flags, expected_flags);
+    assert!(flags.iter().all(|(_, _, paragraph, _)| *paragraph));
+}
+
+#[test]
+fn incremental_batch_limits_completed_chunks_per_window() {
+    use ggtts_core::incremental::render_incremental;
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    use ggtts_core::planning::PlanningChoice;
+    use ggtts_core::trace::NullEvents;
+    use std::cell::{Cell, RefCell};
+    let mut engine = SplitFake::new(0);
+    engine.gen.rows = 3;
+    let mut opts = RenderOptions::for_profile(engine.profile());
+    opts.scheduler = "batched".into();
+    opts.redraw = 0;
+    let seeds = StorySeeds {
+        story_id: "window-bound",
+        salt: &opts.seed_salt,
+    };
+    let mut hooks = Hooks::new();
+    let mut events = NullEvents;
+    let current = Cell::new(0usize);
+    let counts = RefCell::new(Vec::<usize>::new());
+    let mut on_start = |_| {
+        let mut c = counts.borrow_mut();
+        c.push(0);
+        current.set(c.len() - 1);
+    };
+    let mut obs = Observers::new(&mut events, &mut hooks).with_on_start(&mut on_start);
+    let mut actual = 0;
+    let report = render_incremental(
+        &mut engine,
+        "One, two, three, four, five, six, seven, eight, nine, ten.",
+        &ggtts_qwen3_tts::PROFILE,
+        &seeds,
+        &mut DurationJudge,
+        &opts,
+        &mut obs,
+        &mut |_| PlanningChoice {
+            ceiling: 5,
+            opening_ceiling: None,
+        },
+        &mut |event| {
+            if matches!(event, BoundaryStreamEvent::ChunkComplete { .. }) {
+                counts.borrow_mut()[current.get()] += 1;
+                actual += 1;
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    let counts = counts.into_inner();
+    assert!(counts.len() > 1, "the test must exercise multiple windows");
+    assert!(counts.iter().all(|n| *n > 0 && *n <= 9), "{counts:?}");
+    assert_eq!(actual, report.chunks);
+}
+
+#[test]
+fn rolling_batch_uses_global_ids_for_later_solo_and_redraw_requests() {
+    use ggtts_core::incremental::render_incremental;
+    use ggtts_core::planning::PlanningChoice;
+    use ggtts_core::trace::NullEvents;
+    let run = |text: &str, redraw: u32| {
+        let mut engine = SplitFake::new(0);
+        engine.gen.rows = 3;
+        let mut opts = RenderOptions::for_profile(engine.profile());
+        opts.scheduler = "batched".into();
+        opts.redraw = redraw;
+        let seeds = |_: usize, _: &str, draw: u32| draw;
+        let mut hooks = Hooks::new();
+        let mut events = NullEvents;
+        let mut obs = Observers::new(&mut events, &mut hooks);
+        render_incremental(
+            &mut engine,
+            text,
+            &ggtts_qwen3_tts::PROFILE,
+            &seeds,
+            &mut DurationJudge,
+            &opts,
+            &mut obs,
+            &mut |_| PlanningChoice {
+                ceiling: 45,
+                opening_ceiling: None,
+            },
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        engine.lines()
+    };
+    let solo = run("One.\nTwo.\nThree.\nFour.\nFive.\nSix.\nSeven.\nEight.\nNine.\nTen.", 0);
+    assert!(
+        solo.iter().any(|line| line == "gen 9 0"),
+        "later solo request must use global ID: {solo:?}"
+    );
+    let redraw = run(
+        "One.\nTwo.\nThree.\nFour.\nFive.\nSix.\nSeven.\nEight.\nNine.\nTen.\nEleven.",
+        1,
+    );
+    assert!(
+        redraw.iter().any(|line| line == "gen 9 1"),
+        "later redraw request must use global ID: {redraw:?}"
+    );
+}
+
+#[test]
+fn rolling_batch_replans_unadmitted_work_after_feedback_changes() {
+    use ggtts_core::incremental::render_incremental;
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    use ggtts_core::planning::PlanningChoice;
+    use ggtts_core::trace::NullEvents;
+    use std::cell::Cell;
+    let mut engine = SplitFake::new(0);
+    engine.gen.rows = 3;
+    let mut opts = RenderOptions::for_profile(engine.profile());
+    opts.scheduler = "batched".into();
+    opts.redraw = 0;
+    let seeds = StorySeeds {
+        story_id: "adaptive",
+        salt: &opts.seed_salt,
+    };
+    let mut hooks = Hooks::new();
+    let mut events = NullEvents;
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let played = Cell::new(false);
+    let mut texts = Vec::new();
+    render_incremental(
+        &mut engine,
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        &ggtts_qwen3_tts::PROFILE,
+        &seeds,
+        &mut DurationJudge,
+        &opts,
+        &mut obs,
+        &mut |_| PlanningChoice {
+            ceiling: if played.get() { 3 } else { 8 },
+            opening_ceiling: None,
+        },
+        &mut |event| {
+            if let BoundaryStreamEvent::ChunkComplete { text, .. } = event {
+                texts.push(text.to_string());
+                played.set(true);
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(texts.concat(), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    assert_eq!(
+        texts.iter().take(9).map(|t| t.chars().count()).collect::<Vec<_>>(),
+        [8; 9]
+    );
+    assert!(texts.iter().skip(9).all(|t| t.chars().count() <= 3));
+}
+
+#[test]
+fn adaptive_auto_batches_only_when_the_engine_can_and_asks() {
+    use ggtts_core::incremental::render_incremental;
+    use ggtts_core::planning::PlanningChoice;
+    use ggtts_core::trace::NullEvents;
+    let run = |asks: bool, sendable: bool, rows: usize| {
+        let mut engine = SplitFake::new(0);
+        engine.gen.rows = rows;
+        engine.gen.auto_batches = asks;
+        engine.dec.sendable = sendable;
+        let mut opts = RenderOptions::for_profile(engine.profile());
+        opts.scheduler = "auto".into();
+        opts.redraw = 0;
+        let seeds = StorySeeds {
+            story_id: "adaptive-auto",
+            salt: &opts.seed_salt,
+        };
+        let mut hooks = Hooks::new();
+        let mut events = NullEvents;
+        let mut obs = Observers::new(&mut events, &mut hooks);
+        render_incremental(
+            &mut engine,
+            "One.\nTwo.\nThree.\nFour.",
+            &ggtts_qwen3_tts::PROFILE,
+            &seeds,
+            &mut DurationJudge,
+            &opts,
+            &mut obs,
+            &mut |_| PlanningChoice {
+                ceiling: 45,
+                opening_ceiling: None,
+            },
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        engine.lines().iter().any(|line| line.starts_with("batch "))
+    };
+    assert!(run(true, true, 3));
+    assert!(!run(false, true, 3));
+    assert!(!run(true, false, 3));
+    assert!(!run(true, true, 1));
+}

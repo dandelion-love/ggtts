@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Tag,
     [Parameter(Mandatory = $true)][string]$Out
 )
-# The Windows Flutter app of a release: build_windows.ps1 (the engine library, ggtts-book and the app, CPU), then the
+# The Windows Flutter app of a release: build_windows.ps1 (the engine library and the app, CPU), then the
 # runner's Release bundle zipped as ggtts-<Tag>-flutter-windows-x64.zip in $Out. Refuses a bundle without the app,
 # the engine library or Flutter's runtime, so a release never ships an app that cannot start. release.yml runs it on
 # the tagged commit and ci.yml on pull requests that touch the Flutter build.

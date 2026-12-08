@@ -4,6 +4,8 @@ Status: adopted by the owner on 2026-11-12, ahead of the work that implements it
 ([#263](https://github.com/dandelion-love/ggtts/issues/263)). It applies to every epic and story from now on, not
 only to that epic.
 
+For the rendering optimization mental model and the boundaries between planning, scheduling, decoding and playback, see [rendering-architecture.md](rendering-architecture.md).
+
 ## The rule
 
 A capability is defined once, as data with a schema, on one shared surface. Front ends pass that value through; they

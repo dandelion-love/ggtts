@@ -3,6 +3,7 @@ import 'package:ggtts_app/android_shared_model_storage.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/shared_model_binding.dart';
+import 'package:ggtts_app/retired_decoder_cleanup.dart';
 
 class _Lease implements SharedModelLeaseHandle {
   _Lease(this.paths, this.pins);
@@ -134,6 +135,18 @@ void main() {
       adopt: (_) {},
     );
     expect((chosen['load'] as Map)['codec_litert'], '/chosen.tflite');
+    expect(
+      replacementDecoderIsEffective(chosen, held().paths, {
+        'codec_litert': 'c' * 64,
+      }, 'c' * 64),
+      isFalse,
+    );
+    expect(
+      replacementDecoderIsEffective(bound, held().paths, {
+        'codec_litert': 'c' * 64,
+      }, 'c' * 64),
+      isTrue,
+    );
     // Installed without the optional export: it still binds, on ggml.
     final without = await bindSharedModelLease(
       model: litert,

@@ -40,6 +40,7 @@ import 'model_catalog.dart';
 import 'shared_model_binding.dart';
 import 'shared_model_install.dart';
 import 'shared_model_inventory.dart';
+import 'retired_decoder_cleanup.dart';
 import 'verified_model_transfer.dart';
 
 import 'package:path_provider/path_provider.dart';
@@ -1465,6 +1466,9 @@ class _ReadPageState extends State<ReadPage> {
   /// The SHA-256 of each shared model file the prepared load reads through a
   /// descriptor, by load role: the replay key names files by these.
   Map<String, String>? _sharedModelPins, _boundSharedPins;
+  (SharedModelInventoryStore, Uri, PublishedModel, PublishedModelFile)?
+  _cleanupDecoder;
+  bool _replacementDecoderEffective = false;
 
   /// Playing a finished read's saved audio instead of rendering it (#862).
   AudioPlayer? _replayPlayer;
@@ -2081,6 +2085,13 @@ class _ReadPageState extends State<ReadPage> {
     }
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final installTree = tree;
+    // Capture the recovery target before install can record a replacement.
+    final decoderFiles = model.files!.where(
+      (file) => file.role == 'codec_litert',
+    );
+    _cleanupDecoder = decoderFiles.length == 1
+        ? (store, tree, model, decoderFiles.single)
+        : null;
     final done = await installForProfile(
       inventory: inventory,
       tree: tree,
@@ -2142,6 +2153,7 @@ class _ReadPageState extends State<ReadPage> {
     try {
       lease = await AndroidSharedModelLease.open(tree: tree, files: files);
     } catch (error) {
+      await _settleDecoder(DecoderPrepareEnd.replacementUnavailable);
       throw SharedModelUnavailable(tree, model.id, error);
     }
     if (_prepareStopped || !mounted) {
@@ -2151,12 +2163,82 @@ class _ReadPageState extends State<ReadPage> {
     _boundSharedPins = {
       for (final pin in lease.pins.entries) pin.key: pin.value.sha256,
     };
-    return bindSharedModelLease(
+    final bound = await bindSharedModelLease(
       model: model,
       lease: lease,
       document: document,
       adopt: adopt,
     );
+    _replacementDecoderEffective = replacementDecoderIsEffective(
+      bound,
+      lease.paths,
+      _boundSharedPins!,
+      _cleanupDecoder?.$4.sha256,
+    );
+    return bound;
+  }
+
+  /// Roll back an installed replacement only when it could not be opened;
+  /// see [restoresPreviousDecoder]. Never throws.
+  Future<void> _settleDecoder(DecoderPrepareEnd end) async {
+    final target = _cleanupDecoder;
+    if (target == null) return;
+    try {
+      await settleReplacementDecoder(
+        store: target.$1,
+        tree: target.$2,
+        model: target.$3.id,
+        replacement: target.$4,
+        end: end,
+      );
+    } catch (error) {
+      debugPrint('ggtts: decoder recovery deferred: $error');
+    }
+  }
+
+  /// Cleanup is best-effort and never changes a successful model preparation.
+  Future<void> _cleanRetiredDecoder(Map settings) async {
+    final target = _cleanupDecoder;
+    if (target == null ||
+        _boundSharedPins?['codec_litert'] != target.$4.sha256 ||
+        !_replacementDecoderEffective ||
+        !(_activeCodecRuntime?.startsWith('litert-gpu') ?? false))
+      return;
+    final protected = <Uri>{};
+    void collect(Object? value) {
+      if (value is String) {
+        final uri = Uri.tryParse(value);
+        if (uri?.scheme == 'content') protected.add(uri!);
+      } else if (value is Map) {
+        for (final child in value.values) {
+          collect(child);
+        }
+      } else if (value is Iterable) {
+        for (final child in value) {
+          collect(child);
+        }
+      }
+    }
+
+    collect(settings);
+    try {
+      await cleanupRetiredDecoder(
+        store: target.$1,
+        tree: target.$2,
+        model: target.$3.id,
+        replacement: target.$4,
+        protected: protected,
+        remove: (candidate) async =>
+            await const MethodChannel('ggtts/shared_model_storage')
+                .invokeMethod<bool>('deleteRetiredDecoder', {
+                  'tree': candidate.tree.toString(),
+                  'uri': candidate.uri.toString(),
+                }) ==
+            true,
+      );
+    } catch (error) {
+      debugPrint('ggtts: decoder cleanup deferred: $error');
+    }
   }
 
   Future<Map<String, Object?>> _bindAndroidDocuments(
@@ -2316,6 +2398,8 @@ class _ReadPageState extends State<ReadPage> {
           ? 'Preparing model from selected and cached files...'
           : 'Preparing model. Download may take several minutes...';
     });
+    _cleanupDecoder = null;
+    _replacementDecoderEffective = false;
     var sharedAdopted = false;
     var sharedReady = false;
     try {
@@ -2467,7 +2551,22 @@ class _ReadPageState extends State<ReadPage> {
         _status = 'Model ready.';
         debugPrint('ggtts-read: model ready');
       });
+      if (sharedReady && !_prepareStopped) {
+        final backend = caps['backend'];
+        if (backend is String &&
+            backend.contains('+litert-gpu') &&
+            _replacementDecoderEffective &&
+            (_activeCodecRuntime?.startsWith('litert-gpu') ?? false)) {
+          // Best effort: hashing the retired file must not delay Speak.
+          unawaited(_cleanRetiredDecoder(settings));
+        } else {
+          await _settleDecoder(DecoderPrepareEnd.loadedElsewhere);
+        }
+      }
     } catch (error) {
+      // An unopenable replacement was already rolled back where the lease
+      // failed; any other failure keeps the verified replacement installed.
+      await _settleDecoder(DecoderPrepareEnd.failed);
       if (mounted) {
         setState(() {
           if (error is ModelTransferCleanupFailure) {

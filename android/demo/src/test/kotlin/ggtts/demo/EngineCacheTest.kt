@@ -1,4 +1,4 @@
-// One loaded engine for the screen and the system engine, kept between reads, and given back only when Android asks
+// One loaded engine for the screen, kept between reads, and given back only when Android asks
 // for memory while nothing is being read.
 package ggtts.demo
 
@@ -36,33 +36,12 @@ class EngineCacheTest {
         override fun stop() {}
         override fun save(samples: FloatArray, rate: Int, engine: String) = "/x.wav"
     }
-    private val out = object : SynthesisOut {
-        override val maxBytes = 4096
-        val events = mutableListOf<String>()
-        override fun start(sampleRate: Int) { events += "start" }
-        override fun audio(pcm16: ByteArray, offset: Int, length: Int) {}
-        override fun done() { events += "done" }
-        override fun error(code: Int) { events += "error $code" }
-    }
-
     @Test
-    fun theScreenAndTheSystemEngineShareOneLoad() {
+    fun anotherEngineReplacesTheFirstAndClosesIt() {
         val cache = EngineCache(binding)
-        val voices = VoiceStore(object : KeyValue {
-            val m = mutableMapOf<String, String>()
-            override fun get(key: String) = m[key]
-            override fun put(key: String, value: String) { m[key] = value }
-        })
-        val screen = DemoController(binding, view, audio, { it.run() }, { it.run() },
-            onSpoke = { voices.save(it) }, cache = cache)
-        val system = SynthesisSession(binding, voices, cache = cache)
-
+        val screen = DemoController(binding, view, audio, { it.run() }, { it.run() }, cache = cache)
         screen.speak(qwen, "今日天氣好好。", Ggtts.DEFAULT_SEED)
-        system.synthesize("yue", "HKG", "今日天氣好好。", Ggtts.DEFAULT_SEED, out)
-        assertEquals("loaded once for both", 1, loads.size)
-        assertEquals(listOf("start", "done"), out.events)
-
-        // Another engine replaces it, and the first is closed.
+        assertEquals(1, loads.size)
         screen.speak(qwen.withThreads(8), "x", Ggtts.DEFAULT_SEED)
         assertEquals(2, loads.size)
         assertTrue(engines[0].closed)

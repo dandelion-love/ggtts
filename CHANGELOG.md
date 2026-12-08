@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Changed
+
+- **The demo app no longer provides Android's text-to-speech engine** ([#941](https://github.com/dandelion-love/ggtts/issues/941)). The Flutter app is the only host, so the phone's text-to-speech settings list one "ggtts" engine, from the app you install. The demo's "Speak through Android's TTS" button is gone with it, and its screen now says other apps can send it text (share, or Read aloud in the selection menu) instead of offering it as an engine. The Flutter app's engine is unchanged.
+
 ## v1.0.7 (2026-12-08)
 
 ### Added

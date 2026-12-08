@@ -169,7 +169,6 @@ object Reader {
                 (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
                 info.availMem to info.lowMemory
             },
-            onSpoke = { VoiceStore(GgttsTtsService.prefs(app)).save(it) },
             cache = shared(app),
             evidenceStore = FileSavedEvidenceStore(),
         )
@@ -177,15 +176,15 @@ object Reader {
         return c
     }
 
-    /** The engine cache the screen and the system engine share. */
+    /** The engine cache the screen, the reading service and the render queue share. */
     fun shared(context: Context): EngineCache {
         val app = context.applicationContext
         return SharedEngines.get { EngineCache(GgttsBinding(File(app.filesDir, "ggtts-cache").path, ContentPaths(app))) { Log.i(MainActivity.TAG, it) } }
     }
 
     /**
-     * Android asks for memory back: release the loaded engine if nothing is being read, by this screen or by the
-     * system engine (the shared engine's own busy flag, which a system read sets too).
+     * Android asks for memory back: release the loaded engine if nothing is being read: neither this controller
+     * nor the shared engine's own busy flag says a read holds it.
      */
     fun trim(context: Context, level: Int) {
         if (TrimPolicy.trim(level, busy, shared(context))) {

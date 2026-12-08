@@ -186,6 +186,17 @@ class SystemEngineTest {
     }
 
     @Test
+    fun aFailedReadClosesTheCachedEngineSoTheNextLoadsAfresh() {
+        val cache = EngineCache(TtsBinding { Engine { throw GgttsException(-5, "planted") } })
+        voices.save(qwen)
+        val out = Out()
+        SynthesisSession(TtsBinding { error("unused") }, voices, cache = cache).synthesize("yue", "HKG", "x", 1, out)
+        assertEquals(listOf("error ${TtsCodes.ERROR_SYNTHESIS}"), out.events)
+        assertFalse("closed after the failure", cache.holds(qwen))
+        assertFalse("and not left marked busy", cache.busy)
+    }
+
+    @Test
     fun anUnsupportedLanguageIsAnInvalidRequest() {
         val out = Out()
         SynthesisSession({ Engine() }, voices).synthesize("fra", "FRA", "Bonjour", Ggtts.DEFAULT_SEED, out)

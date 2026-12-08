@@ -33,7 +33,7 @@ class ModelImport(
         /**
          * Whether [name] names a file directly inside the models directory: not empty, no path separator, not `.` or
          * `..`, no NUL. The adb extras take only such names, so another app can only choose among models the user
-         * has already put there, never point the demo (and through it the system engine) at a file elsewhere.
+         * has already put there, never point the demo at a file elsewhere.
          */
         fun isPlainName(name: String): Boolean =
             name.isNotEmpty() && name != "." && name != ".." && name.none { it == '/' || it == '\\' || it == '\u0000' }

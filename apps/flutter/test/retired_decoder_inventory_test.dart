@@ -168,43 +168,79 @@ void main() {
       isFalse,
     );
   });
+  test('only an unopenable replacement rolls back to the previous decoder', () {
+    expect(DecoderPrepareEnd.values.where(restoresPreviousDecoder), [
+      DecoderPrepareEnd.replacementUnavailable,
+    ]);
+  });
   test(
-    'interruption at installation or binding restores the previous record',
+    'a stop, a failure or a non-GPU load keeps the replacement tracked',
     () async {
-      final dir = await Directory.systemTemp.createTemp('retired-cancel-');
+      final dir = await Directory.systemTemp.createTemp('retired-settle-');
       addTearDown(() => dir.delete(recursive: true));
       final store = SharedModelInventoryStore(
         File('${dir.path}/inventory.json'),
       );
-      for (final boundary in ['after install', 'after binding']) {
-        final staged = SharedModelInventory.empty()
-            .record(tree, model('m', old), old, oldUri)
-            .record(tree, model('m', replacement), replacement, newUri);
-        await store.save(staged);
-        var recovered = 0;
-        final interrupted = await recoverInterruptedDecoder(true, () async {
-          recovered++;
-          await restoreRetiredDecoder(store, tree, 'm', replacement);
-        });
-        expect(interrupted, isTrue, reason: boundary);
-        expect(recovered, 1, reason: boundary);
+      for (final end in [
+        DecoderPrepareEnd.stopped,
+        DecoderPrepareEnd.failed,
+        DecoderPrepareEnd.loadedElsewhere,
+        DecoderPrepareEnd.loadedOnGpu,
+      ]) {
+        await store.save(
+          SharedModelInventory.empty()
+              .record(tree, model('m', old), old, oldUri)
+              .record(tree, model('m', replacement), replacement, newUri),
+        );
+        await settleReplacementDecoder(
+          store: store,
+          tree: tree,
+          model: 'm',
+          replacement: replacement,
+          end: end,
+        );
+        final after = SharedModelInventory.fromJson(
+          (await store.load()).toJson(),
+        );
         final files =
-            (((await store.load()).toJson()['installs'] as List).single
-                    as Map)['files']
+            ((after.toJson()['installs'] as List).single as Map)['files']
                 as List;
+        expect((files.single as Map)['uri'], newUri.toString(), reason: '$end');
+        // Nothing is offered for download again.
         expect(
-          (files.single as Map)['uri'],
-          oldUri.toString(),
-          reason: boundary,
+          after.missingFilesFor(tree, model('m', replacement)),
+          isEmpty,
+          reason: '$end',
+        );
+        // The previous decoder stays recorded for a later GPU load to remove.
+        expect(
+          after.retiredForCleanup(tree, 'm', replacement, {}).single.uri,
+          oldUri,
+          reason: '$end',
         );
       }
-      expect(
-        await recoverInterruptedDecoder(
-          false,
-          () async => fail('unexpected restore'),
-        ),
-        isFalse,
-      );
     },
   );
+  test('an unopenable replacement restores the previous record', () async {
+    final dir = await Directory.systemTemp.createTemp('retired-restore-');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = SharedModelInventoryStore(File('${dir.path}/inventory.json'));
+    await store.save(
+      SharedModelInventory.empty()
+          .record(tree, model('m', old), old, oldUri)
+          .record(tree, model('m', replacement), replacement, newUri),
+    );
+    await settleReplacementDecoder(
+      store: store,
+      tree: tree,
+      model: 'm',
+      replacement: replacement,
+      end: DecoderPrepareEnd.replacementUnavailable,
+    );
+    final files =
+        (((await store.load()).toJson()['installs'] as List).single
+                as Map)['files']
+            as List;
+    expect((files.single as Map)['uri'], oldUri.toString());
+  });
 }

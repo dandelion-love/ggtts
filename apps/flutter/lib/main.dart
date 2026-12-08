@@ -2140,12 +2140,7 @@ class _ReadPageState extends State<ReadPage> {
     );
     if (done.needsDownload) throw const _SharedModelMissing(hasFolder: true);
     inventory = done.inventory;
-    if (await recoverInterruptedDecoder(
-      _prepareStopped || !mounted,
-      _restorePreviousDecoder,
-    )) {
-      throw const ModelTransferCancelled();
-    }
+    if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final files = inventory.documentsFor(tree, model, load: load);
     if (files == null) throw const _SharedModelMissing(hasFolder: true);
     if (mounted) {
@@ -2158,24 +2153,11 @@ class _ReadPageState extends State<ReadPage> {
     try {
       lease = await AndroidSharedModelLease.open(tree: tree, files: files);
     } catch (error) {
-      final candidates = model.files!.where(
-        (file) => file.role == 'codec_litert',
-      );
-      if (candidates.length == 1) {
-        try {
-          final latest = await store.load();
-          await store.save(
-            latest.restoreRetired(tree, model.id, candidates.single),
-          );
-        } catch (_) {
-          /* Preserve the original lease error. */
-        }
-      }
+      await _settleDecoder(DecoderPrepareEnd.replacementUnavailable);
       throw SharedModelUnavailable(tree, model.id, error);
     }
     if (_prepareStopped || !mounted) {
       await lease.release();
-      await recoverInterruptedDecoder(true, _restorePreviousDecoder);
       throw const ModelTransferCancelled();
     }
     _boundSharedPins = {
@@ -2196,15 +2178,18 @@ class _ReadPageState extends State<ReadPage> {
     return bound;
   }
 
-  Future<void> _restorePreviousDecoder() async {
+  /// Roll back an installed replacement only when it could not be opened;
+  /// see [restoresPreviousDecoder]. Never throws.
+  Future<void> _settleDecoder(DecoderPrepareEnd end) async {
     final target = _cleanupDecoder;
     if (target == null) return;
     try {
-      await restoreRetiredDecoder(
-        target.$1,
-        target.$2,
-        target.$3.id,
-        target.$4,
+      await settleReplacementDecoder(
+        store: target.$1,
+        tree: target.$2,
+        model: target.$3.id,
+        replacement: target.$4,
+        end: end,
       );
     } catch (error) {
       debugPrint('ggtts: decoder recovery deferred: $error');
@@ -2503,12 +2488,7 @@ class _ReadPageState extends State<ReadPage> {
         if (sharedAdopted && mounted) {
           setState(() => _modelLocation = 'Selected model files');
         }
-        if (await recoverInterruptedDecoder(
-          _prepareStopped || !mounted,
-          _restorePreviousDecoder,
-        )) {
-          return;
-        }
+        if (_prepareStopped || !mounted) return;
       }
       late final Map<String, Object?> result;
       if (widget.prepare != null) {
@@ -2528,12 +2508,8 @@ class _ReadPageState extends State<ReadPage> {
           _prepareCancellation!.token,
         );
       }
-      if (!mounted) {
-        await _restorePreviousDecoder();
-        return;
-      }
+      if (!mounted) return;
       if (_prepareStopped) {
-        await _restorePreviousDecoder();
         setState(() => _status = 'Model preparation stopped.');
         return;
       }
@@ -2581,13 +2557,16 @@ class _ReadPageState extends State<ReadPage> {
             backend.contains('+litert-gpu') &&
             _replacementDecoderEffective &&
             (_activeCodecRuntime?.startsWith('litert-gpu') ?? false)) {
-          await _cleanRetiredDecoder(settings);
+          // Best effort: hashing the retired file must not delay Speak.
+          unawaited(_cleanRetiredDecoder(settings));
         } else {
-          await _restorePreviousDecoder();
+          await _settleDecoder(DecoderPrepareEnd.loadedElsewhere);
         }
       }
     } catch (error) {
-      await _restorePreviousDecoder();
+      // An unopenable replacement was already rolled back where the lease
+      // failed; any other failure keeps the verified replacement installed.
+      await _settleDecoder(DecoderPrepareEnd.failed);
       if (mounted) {
         setState(() {
           if (error is ModelTransferCleanupFailure) {

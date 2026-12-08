@@ -15,6 +15,7 @@ void main() {
     );
   });
 
+  // Guards the precedence rules for a later re-enable of the adaptive default.
   test('adaptive default, when enabled, respects explicit output and compatibility', () {
     bool choose(
       Map<String, Object?> settings, {

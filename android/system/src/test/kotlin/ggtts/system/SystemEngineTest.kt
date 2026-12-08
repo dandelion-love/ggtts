@@ -111,6 +111,27 @@ class SystemEngineTest {
     }
 
     @Test
+    fun theCantoneseVoiceIsListedUnderCantoneseAndUnderChineseHongKong() {
+        val cantonese = SystemVoices.ALL.filter { it.third == "qwen3-tts" }
+        assertEquals(listOf("yue-hk-ggtts-qwen3", "zh-hk-ggtts-qwen3"), cantonese.map { it.first })
+        assertEquals(listOf("yue", "zh"), cantonese.map { it.second.language })
+        assertTrue(cantonese.all { it.second.country == "HK" })
+        // Each listed locale is one the engine answers, with the voice's own engine.
+        for ((_, locale, engine) in SystemVoices.ALL) {
+            assertEquals(engine, Languages.engineFor(locale.isO3Language, locale.isO3Country))
+        }
+        voices.save(qwen)
+        assertTrue(SystemVoices.usable("zh-hk-ggtts-qwen3", voices))
+    }
+
+    @Test
+    fun noVoiceIsListedForMandarin() {
+        assertTrue(SystemVoices.ALL.none { it.second.language == "zh" && it.second.country in setOf("CN", "TW") })
+        assertNull(Languages.engineFor("zho", "CHN"))
+        assertNull(Languages.engineFor("zho", "TWN"))
+    }
+
+    @Test
     fun aVoiceIsValidOnlyWhenItsFilesAreKnown() {
         val hk = "yue-hk-ggtts-qwen3"
         assertFalse("listed nowhere yet, so not loadable", SystemVoices.usable(hk, voices))

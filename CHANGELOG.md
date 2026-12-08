@@ -13,6 +13,7 @@ that a merge places under a released heading is caught.
 
 ### Changed
 
+- **The Android system engine also lists its Cantonese voice under Chinese (Hong Kong)** ([#944](https://github.com/dandelion-love/ggtts/issues/944)). A reading app that picks voices by locale, such as ReadEra in its default multilingual mode, offers only voices with a Chinese locale for Chinese text, and so never offered ggtts. The voice is now listed as `yue-HK` and as `zh-HK`, both the same model. No voice is listed for `zh-CN` or `zh-TW`.
 - **The Flutter app's Android build carries the Kotlin binding and the shared system engine** ([#939](https://github.com/dandelion-love/ggtts/issues/939)). Its native library is built with the JNI entry points, so one `libggtts_ffi.so` serves Dart and Kotlin, and `check_android_apk.py` refuses an APK without them. The app compiles `android/ggtts` and `android/system` from their own sources. This prepares the app to host the Android system text-to-speech engine (#940); it registers no engine yet.
 
 ## v1.0.7 (2026-12-08)

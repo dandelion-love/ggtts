@@ -287,7 +287,10 @@ voice, synthesis into the platform callback, and the settings sample sentence wi
 library's manifest merges into the app. The demo's `GgttsTtsService` adapts it to Android and resolves model files the
 demo's way. Another app hosts the same engine by depending on the library and adding its own service.
 
-- **Voices:** Cantonese (Hong Kong), `yue-HK`, from Qwen3-TTS, and English (US) from Kitten-TTS 2. Each voice uses
+- **Voices:** Cantonese (Hong Kong) from Qwen3-TTS, and English (US) from Kitten-TTS 2. The Cantonese voice is
+  listed twice, as `yue-HK` and as `zh-HK`, both the same model: a reading app that offers only voices with a Chinese
+  locale for Chinese text (ReadEra's multilingual mode) then offers it. No voice is listed for `zh-CN` or `zh-TW`, so
+  Mandarin is not answered in Cantonese. Each voice uses
   the model files of that engine's last finished Speak in the demo. Until there has been one, the engine reports the
   language as missing data, and a request gets `ERROR_NOT_INSTALLED_YET`. A voice is saved as its whole options
   document (the files, the speaker, the threads, and any other option the request carries). A saved voice the

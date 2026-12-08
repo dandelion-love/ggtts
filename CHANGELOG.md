@@ -11,7 +11,7 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-## v1.0.7 (2026-12-07)
+## v1.0.7 (2026-12-08)
 
 ### Added
 

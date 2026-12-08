@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -10,7 +12,9 @@ import 'android_shared_model_storage.dart';
 class SystemEngine {
   SystemEngine({MethodChannel? channel, bool? android})
     : _channel = channel ?? const MethodChannel('ggtts/system_engine'),
-      _android = android ?? defaultTargetPlatform == TargetPlatform.android;
+      // The host the app runs on, not defaultTargetPlatform, which widget
+      // tests set to Android on any host.
+      _android = android ?? (!kIsWeb && Platform.isAndroid);
 
   final MethodChannel _channel;
   final bool _android;
@@ -44,6 +48,29 @@ class SystemEngine {
     try {
       await _channel.invokeMethod<void>('readEnded');
     } on MissingPluginException catch (_) {}
+  }
+}
+
+/// The voice a model load hands to Android's text-to-speech, held until the
+/// load succeeds: [stage] when the load's files are bound, [commit] once it
+/// returned its capabilities, [discard] when a new load starts. A load that
+/// fails or is stopped never commits, so the system engine keeps the voice it
+/// had.
+class SystemVoiceHandoff {
+  Map<String, Object?>? _staged;
+
+  /// The voice the load in progress would hand over.
+  Map<String, Object?>? get staged => _staged;
+
+  void stage(Map<String, Object?> voice) => _staged = voice;
+
+  void discard() => _staged = null;
+
+  /// Hand the staged voice over, at most once.
+  void commit(SystemEngine engine) {
+    final voice = _staged;
+    _staged = null;
+    if (voice != null) unawaited(engine.publishVoice(voice));
   }
 }
 

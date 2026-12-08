@@ -105,4 +105,34 @@ void main() {
     expect(await engine.readStarted(), isTrue);
     expect(await SystemEngine(android: false).readStarted(), isTrue);
   });
+  test('a staged voice is handed over only when the load commits it, once; '
+      'a failed or stopped load discards it', () async {
+    final published = <Object?>[];
+    final engine = _RecordingEngine(published);
+    final handoff = SystemVoiceHandoff();
+    final voice = <String, Object?>{
+      'load': {'engine': 'qwen3-tts', 'model': 'content://t/m'},
+    };
+    // A load that fails or is stopped: the next load starts with discard().
+    handoff.stage(voice);
+    handoff.discard();
+    handoff.commit(engine);
+    await Future<void>.delayed(Duration.zero);
+    expect(published, isEmpty);
+    // A load that succeeds commits exactly once.
+    handoff.stage(voice);
+    handoff.commit(engine);
+    handoff.commit(engine);
+    await Future<void>.delayed(Duration.zero);
+    expect(published, [voice]);
+    expect(handoff.staged, isNull);
+  });
+}
+
+class _RecordingEngine extends SystemEngine {
+  _RecordingEngine(this.published) : super(android: false);
+  final List<Object?> published;
+  @override
+  Future<void> publishVoice(Map<String, Object?> document) async =>
+      published.add(document);
 }

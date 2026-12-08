@@ -53,8 +53,6 @@
                 android:name="android.speech.tts"
                 android:resource="@xml/tts_engine" />
         </service>
-        <!-- Settings' "Listen to an example" asks the engine for its sample sentence (android/system's activity; the
-             app compiles that library from source, so its manifest is not merged and the entry is declared here). -->
         <!-- Settings' voice-data check: which languages have a saved voice. It fills the Language list from this and
              fetches the sample sentence only after it passes. -->
         <activity
@@ -66,6 +64,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- Settings' "Listen to an example" asks the engine for its sample sentence (android/system's activity; the
+             app compiles that library from source, so its manifest is not merged and the entry is declared here). -->
         <activity
             android:name="ggtts.system.SampleTextActivity"
             android:exported="true"

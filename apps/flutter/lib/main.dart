@@ -1238,6 +1238,7 @@ class ReadPage extends StatefulWidget {
     this.epubPicker,
     this.offlineSavePicker,
     this.offlineExportFactory,
+    this.systemEngine,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -1310,6 +1311,10 @@ class ReadPage extends StatefulWidget {
   final Future<String?> Function()? offlineSavePicker;
   @visibleForTesting
   final OfflineBookExport Function()? offlineExportFactory;
+
+  /// Android's text-to-speech side of the app; a test passes its own.
+  @visibleForTesting
+  final SystemEngine? systemEngine;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -1415,7 +1420,10 @@ class _ReadPageState extends State<ReadPage> {
   bool _paused = false;
   bool _controlPending = false;
   bool _busy = false;
-  final _systemEngine = SystemEngine();
+  late final SystemEngine _systemEngine = widget.systemEngine ?? SystemEngine();
+  // The voice a load in progress will hand to Android's text-to-speech once
+  // the load succeeds (#940): a failed or stopped load hands over nothing.
+  final _systemVoice = SystemVoiceHandoff();
   OfflineBookExport? _offlineExport;
   bool _offlineExportStopRequested = false;
   bool _epubImporting = false;
@@ -2164,8 +2172,9 @@ class _ReadPageState extends State<ReadPage> {
       document: document,
       adopt: adopt,
     );
-    // Android's text-to-speech speaks with the voice the app last loaded.
-    unawaited(_systemEngine.publishVoice(systemVoice));
+    // Android's text-to-speech speaks with the voice the app last loaded
+    // successfully, so it is handed over only when the load succeeds.
+    _systemVoice.stage(systemVoice);
     return bound;
   }
 
@@ -2292,7 +2301,28 @@ class _ReadPageState extends State<ReadPage> {
     return _prepare(offline: false);
   }
 
+  /// A model load, taking its turn with Android's text-to-speech like a read
+  /// does: while that one reads with ggtts in this process, the app does not
+  /// load a second model beside it.
   Future<void> _prepare({bool offline = true}) async {
+    if (!await _systemEngine.readStarted()) {
+      if (mounted) {
+        setState(
+          () => _status =
+              "Android's text-to-speech is reading with ggtts. Prepare the model when it ends.",
+        );
+      }
+      return;
+    }
+    try {
+      await _prepareTurn(offline: offline);
+    } finally {
+      await _systemEngine.readEnded();
+    }
+  }
+
+  Future<void> _prepareTurn({bool offline = true}) async {
+    _systemVoice.discard();
     _epubGeneration++;
     if (ResidentWorkerClient.requiresRestart) {
       if (mounted)
@@ -2446,6 +2476,7 @@ class _ReadPageState extends State<ReadPage> {
         _sharedModelPins = _boundSharedPins;
         sharedReady = true;
       }
+      _systemVoice.commit(_systemEngine);
       final loaded = document['load'];
       final runtime = loaded is Map ? loaded['codec_runtime'] : null;
       setState(() {

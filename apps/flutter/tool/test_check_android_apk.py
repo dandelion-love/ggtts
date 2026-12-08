@@ -44,7 +44,7 @@ class GateTest(unittest.TestCase):
                 self.contents[f"lib/{abi}/{name}"] = litert
         for name in gate.LITERT_NOTICES:
             self.contents[name] = b"notice"
-        self.exports = set(gate.REQUIRED)
+        self.exports = set(gate.REQUIRED) | set(gate.REQUIRED_JNI)
 
     def run_gate(self, entries=None):
         apk = self.root / "test.apk"
@@ -96,6 +96,16 @@ class GateTest(unittest.TestCase):
     def test_missing_export_refused(self):
         self.exports.remove("ggtts_render_opts")
         with self.assertRaisesRegex(ValueError, "ggtts_render_opts"):
+            self.run_gate()
+
+    def test_missing_jni_export_refused(self):
+        self.exports.remove("Java_ggtts_Native_renderStreamOpts")
+        with self.assertRaisesRegex(ValueError, "JNI exports: Java_ggtts_Native_renderStreamOpts"):
+            self.run_gate()
+
+    def test_library_without_any_jni_export_refused(self):
+        self.exports -= set(gate.REQUIRED_JNI)
+        with self.assertRaisesRegex(ValueError, "missing defined JNI exports"):
             self.run_gate()
 
     def test_missing_load_progress_export_refused(self):

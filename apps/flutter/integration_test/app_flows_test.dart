@@ -883,51 +883,64 @@ void main() {
 
   // The runner pushes a small EPUB made from the public story fixture into
   // the test folder and picks it in the system document picker.
-  flow('epub-chapter', (d) async {
-    await d.ready();
-    await d.tap(find.byTooltip('Open EPUB'));
-    try {
-      await d.waitAny(
-        [find.byKey(const Key('chapter'))],
-        const Duration(minutes: 2),
-        what: 'the opened book ($epubName)',
-      );
-    } catch (error) {
-      if (d.shown(find.text('Show technical details'))) {
-        await d.tap(find.text('Show technical details'));
-        final detail = find.byType(SelectableText);
-        if (d.shown(detail)) {
-          d.record.notes.add(
-            'EPUB import: ${d.tester.widget<SelectableText>(detail.last).data}',
-          );
-        }
-      }
-      rethrow;
-    }
-    d.record.notes.add('chapter ${d.text(find.byKey(const Key('chapter')))}');
-    final read = await d.speak(
-      'chapter 1 start',
-      whilePlaying: () async {
-        if (Platform.isWindows ||
-            (Platform.isAndroid && offlineEpub.isNotEmpty)) {
-          await d.waitAny(
-            [find.byKey(const Key('active_spoken_text'))],
-            const Duration(seconds: 30),
-            what: 'active EPUB text following',
-          );
-          d.record.notes.add('active EPUB text followed');
-        } else {
-          for (var i = 0; i < 25; i++) {
-            await d.pump();
+  flow(
+    'epub-chapter',
+    (d) async {
+      await d.ready();
+      await d.tap(find.byTooltip('Open EPUB'));
+      try {
+        await d.waitAny(
+          [find.byKey(const Key('chapter'))],
+          const Duration(minutes: 2),
+          what: 'the opened book ($epubName)',
+        );
+      } catch (error) {
+        if (d.shown(find.text('Show technical details'))) {
+          await d.tap(find.text('Show technical details'));
+          final detail = find.byType(SelectableText);
+          if (d.shown(detail)) {
+            d.record.notes.add(
+              'EPUB import: ${d.tester.widget<SelectableText>(detail.last).data}',
+            );
           }
         }
-        await d.tap(find.text('Stop'));
-      },
-    );
-    if (read['ended'] != 'stopped' || read['first_audio_s'] == null) {
-      throw StateError(
-        'The chapter did not start playing: ${read['ended']}, ${read['status']}',
+        rethrow;
+      }
+      d.record.notes.add('chapter ${d.text(find.byKey(const Key('chapter')))}');
+      final read = await d.speak(
+        'chapter 1 start',
+        whilePlaying: () async {
+          if (Platform.isWindows ||
+              (Platform.isAndroid && offlineEpub.isNotEmpty)) {
+            await d.waitAny(
+              [find.byKey(const Key('active_spoken_text'))],
+              const Duration(seconds: 30),
+              what: 'active EPUB text following',
+            );
+            d.record.notes.add('active EPUB text followed');
+          } else {
+            for (var i = 0; i < 25; i++) {
+              await d.pump();
+            }
+          }
+          await d.tap(find.text('Stop'));
+        },
       );
-    }
-  });
+      if (read['ended'] != 'stopped' || read['first_audio_s'] == null) {
+        throw StateError(
+          'The chapter did not start playing: ${read['ended']}, ${read['status']}',
+        );
+      }
+    },
+    // EPUB follow-along on Android needs shared adaptive playback, which is
+    // off by default; opt in so this flow still checks the highlighting.
+    settings: Platform.isAndroid
+        ? (s) {
+            final output = Map<String, Object?>.from(
+              (s['output'] as Map?)?.cast<String, Object?>() ?? {},
+            )..['adaptive_buffer_ms'] = compareWait;
+            return {...s, 'output': output};
+          }
+        : null,
+  );
 }

@@ -2,7 +2,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/read_options.dart';
 
 void main() {
-  test('adaptive default respects explicit output and compatibility', () {
+  test('shared adaptive playback is not the default', () {
+    expect(sharedAdaptiveIsDefault, isFalse);
+    expect(
+      useSharedAdaptiveByDefault(
+        settings: {},
+        nativeAvailable: true,
+        cancellable: true,
+        frameStreaming: false,
+      ),
+      isFalse,
+    );
+  });
+
+  // Guards the precedence rules for a later re-enable of the adaptive default.
+  test('adaptive default, when enabled, respects explicit output and compatibility', () {
     bool choose(
       Map<String, Object?> settings, {
       bool native = true,
@@ -13,6 +27,7 @@ void main() {
       nativeAvailable: native,
       cancellable: cancellable,
       frameStreaming: frame,
+      enabled: true,
     );
     expect(choose({}), isTrue);
     expect(choose({}, native: false), isFalse);

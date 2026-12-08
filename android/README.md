@@ -290,7 +290,8 @@ demo's way. Another app hosts the same engine by depending on the library and ad
 - **Voices:** Cantonese (Hong Kong) from Qwen3-TTS, and English (US) from Kitten-TTS 2. The Cantonese voice is
   listed twice, as `yue-HK` and as `zh-HK`, both the same model: a reading app that offers only voices with a Chinese
   locale for Chinese text (ReadEra's multilingual mode) then offers it. No voice is listed for `zh-CN` or `zh-TW`, so
-  Mandarin is not answered in Cantonese. Each voice uses
+  Mandarin is not answered in Cantonese. Asked for a language's default voice, the engine names the one listed under
+  that language: `zh-HK` for Chinese, `yue-HK` for Cantonese. Each voice uses
   the model files of that engine's last finished Speak in the demo. Until there has been one, the engine reports the
   language as missing data, and a request gets `ERROR_NOT_INSTALLED_YET`. A voice is saved as its whole options
   document (the files, the speaker, the threads, and any other option the request carries). A saved voice the
@@ -299,6 +300,11 @@ demo's way. Another app hosts the same engine by depending on the library and ad
 - **Chinese with no region** (`zho`, as a reading app asks for a Chinese book) is read with the Cantonese voice, so
   the app does not fall back to another engine. Chinese for a named region other than Hong Kong (`zho-CN`, `zho-TW`)
   asks for Mandarin and is refused.
+- **ReadEra's multilingual mode** files every Chinese-script sentence under "Chinese" (`zh`), even in a book whose
+  language is set to Cantonese, and reads it with the voice chosen for Chinese. With no voice chosen for Chinese it
+  reads with Google's engine, whatever the system default is, and never asks ggtts. So choose ggtts under Chinese:
+  in ReadEra's read-aloud voice settings for a book whose languages include Chinese, pick "ggtts", Chinese (Hong
+  Kong). The voice chosen for Cantonese is used only with multilingual mode off.
 - **"Listen to an example"** in the phone's text-to-speech settings plays a sample sentence the engine supplies
   (`android.speech.tts.engine.GET_SAMPLE_TEXT`): one in Cantonese, one in English.
 - **Speech rate and pitch** are not available: ggtts has no option for either. A request at a rate or pitch other than

@@ -171,6 +171,19 @@ object SystemVoices {
         Triple("en-us-ggtts-kitten", Locale.US, "kitten-tts-2"),
     )
 
+    /**
+     * The voice that answers [lang]/[country] as `onGetDefaultVoiceNameFor` is asked (three-letter codes, as Android
+     * passes them), or null when ggtts does not speak it. Chinese gets the voice listed under Chinese (zh-HK) and
+     * Cantonese the one listed under Cantonese (yue-HK): a client that sets a Chinese language on ggtts then holds a voice
+     * whose locale is the language it asked for. Mandarin (zho-CHN, zho-TWN) gets none.
+     */
+    fun defaultFor(lang: String, country: String): String? {
+        val engine = Languages.engineFor(lang, country) ?: return null
+        val asked = lang.lowercase()
+        return (ALL.firstOrNull { it.third == engine && it.second.isO3Language == asked }
+            ?: ALL.firstOrNull { it.third == engine })?.first
+    }
+
     /** A voice is usable when its engine's model files are known: the rule onGetVoices lists voices by. */
     fun usable(name: String?, voices: VoiceStore): Boolean {
         val v = ALL.firstOrNull { it.first == name } ?: return false

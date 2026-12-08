@@ -7,18 +7,37 @@ import 'shared_model_legacy.dart';
 
 /// Durable metadata only. Provider documents remain in the selected shared folder;
 /// process-local descriptors are acquired afresh whenever a model is loaded.
+class RetiredDecoder {
+  const RetiredDecoder(
+    this.tree,
+    this.model,
+    this.uri,
+    this.size,
+    this.sha256,
+    this.replacement,
+  );
+  final Uri tree;
+  final String model;
+  final Uri uri;
+  final int size;
+  final String sha256;
+  final String replacement;
+}
+
 class SharedModelInventory {
-  SharedModelInventory._(this.preferredTree, this._installs);
-  factory SharedModelInventory.empty() => SharedModelInventory._(null, {});
+  SharedModelInventory._(this.preferredTree, this._installs, this._retired);
+  factory SharedModelInventory.empty() =>
+      SharedModelInventory._(null, {}, const []);
 
   final Uri? preferredTree;
   final Map<String, _Install> _installs;
+  final List<RetiredDecoder> _retired;
   static String _key(Uri tree, String model) =>
       '${tree.toString()}\u0000$model';
 
   SharedModelInventory prefer(Uri tree) {
     _checkUri(tree);
-    return SharedModelInventory._(tree, Map.of(_installs));
+    return SharedModelInventory._(tree, Map.of(_installs), List.of(_retired));
   }
 
   /// Forget an installation after the provider reports that its documents are
@@ -26,7 +45,7 @@ class SharedModelInventory {
   SharedModelInventory forget(Uri tree, String modelId) {
     final installs = Map<String, _Install>.of(_installs);
     installs.remove(_key(tree, modelId));
-    return SharedModelInventory._(preferredTree, installs);
+    return SharedModelInventory._(preferredTree, installs, List.of(_retired));
   }
 
   /// Record each committed document immediately so an interrupted download can
@@ -53,12 +72,31 @@ class SharedModelInventory {
     final key = _key(tree, model.id);
     final old = _installs[key];
     final entries = <String, _Entry>{...?old?.files};
+    final retired = List<RetiredDecoder>.of(_retired);
+    final previous = entries[file.role];
+    if (previous != null &&
+        previous.uri != document &&
+        legacyDecoderFile(file, previous.size, previous.sha256) != null &&
+        !retired.any(
+          (r) => r.tree == tree && r.model == model.id && r.uri == previous.uri,
+        )) {
+      retired.add(
+        RetiredDecoder(
+          tree,
+          model.id,
+          previous.uri,
+          previous.size,
+          previous.sha256,
+          file.sha256,
+        ),
+      );
+    }
     entries[file.role] = _Entry(document, file.sizeBytes, file.sha256);
     final installs = Map<String, _Install>.of(_installs);
     installs[key] = _Install(tree, model.id, entries);
     // Validate the entire updated inventory before returning it.
     return SharedModelInventory.fromJson(
-      SharedModelInventory._(preferredTree, installs).toJson(),
+      SharedModelInventory._(preferredTree, installs, retired).toJson(),
     );
   }
 
@@ -128,9 +166,91 @@ class SharedModelInventory {
     );
   }
 
+  /// Retired app-installed decoders remain recorded until the replacement is
+  /// active and no current install or saved manual selection refers to them.
+  List<RetiredDecoder> retiredForCleanup(
+    Uri tree,
+    String model,
+    PublishedModelFile activeFile,
+    Set<Uri> protected,
+  ) {
+    return List.unmodifiable(
+      _retired.where((r) {
+        final install = _installs[_key(tree, model)];
+        final current = install?.files['codec_litert'];
+        return r.tree == tree &&
+            r.model == model &&
+            r.replacement == activeFile.sha256 &&
+            current?.sha256 == activeFile.sha256 &&
+            legacyDecoderFile(activeFile, r.size, r.sha256) != null &&
+            !protected.contains(r.uri) &&
+            !_installs.values.any(
+              (i) => i.files.values.any((f) => f.uri == r.uri),
+            );
+      }),
+    );
+  }
+
+  /// Restore the previous decoder if opening its replacement failed. Its bytes
+  /// are still verified by the normal lease path before any use.
+  SharedModelInventory restoreRetired(
+    Uri tree,
+    String model,
+    PublishedModelFile replacement,
+  ) {
+    final key = _key(tree, model);
+    final install = _installs[key];
+    final current = install?.files['codec_litert'];
+    if (install == null || current?.sha256 != replacement.sha256) return this;
+    final matches = _retired
+        .where(
+          (r) =>
+              r.tree == tree &&
+              r.model == model &&
+              r.replacement == replacement.sha256 &&
+              legacyDecoderFile(replacement, r.size, r.sha256) != null,
+        )
+        .toList();
+    if (matches.length != 1) return this;
+    final previous = matches.single;
+    final files = Map<String, _Entry>.of(install.files);
+    files['codec_litert'] = _Entry(
+      previous.uri,
+      previous.size,
+      previous.sha256,
+    );
+    final installs = Map<String, _Install>.of(_installs);
+    installs[key] = _Install(tree, model, files);
+    return SharedModelInventory._(
+      preferredTree,
+      installs,
+      _retired.where((r) => !identical(r, previous)).toList(),
+    );
+  }
+
+  /// After a confirmed delete (or confirmed absence), remove all matching
+  /// retirement entries. A failed delete leaves them for a later retry.
+  SharedModelInventory forgetRetired(Uri tree, Uri uri) =>
+      SharedModelInventory._(
+        preferredTree,
+        Map.of(_installs),
+        _retired.where((r) => r.tree != tree || r.uri != uri).toList(),
+      );
+
   Map<String, Object?> toJson() => {
     'format': 'ggtts-shared-models/1',
     'preferred_tree': preferredTree?.toString(),
+    'retired_decoders': [
+      for (final r in _retired)
+        {
+          'tree': r.tree.toString(),
+          'model': r.model,
+          'uri': r.uri.toString(),
+          'size_bytes': r.size,
+          'sha256': r.sha256,
+          'replacement': r.replacement,
+        },
+    ],
     'installs': [
       for (final install in _installs.values)
         {
@@ -201,7 +321,38 @@ class SharedModelInventory {
       }
       installs[key] = _Install(tree, model, entries);
     }
-    return SharedModelInventory._(preferred, installs);
+    final rawRetired = value['retired_decoders'] ?? const [];
+    if (rawRetired is! List || rawRetired.length > 1000) {
+      throw const FormatException('Invalid retired decoder list.');
+    }
+    final retired = <RetiredDecoder>[];
+    final sha = RegExp(r'^[0-9a-f]{64}$');
+    for (final row in rawRetired) {
+      if (row is! Map ||
+          row['model'] is! String ||
+          !name.hasMatch(row['model'] as String) ||
+          row['size_bytes'] is! int ||
+          (row['size_bytes'] as int) <= 0 ||
+          row['sha256'] is! String ||
+          !sha.hasMatch(row['sha256'] as String) ||
+          row['replacement'] is! String ||
+          !sha.hasMatch(row['replacement'] as String)) {
+        throw const FormatException('Invalid retired decoder.');
+      }
+      final tree = _parseUri(row['tree']);
+      final uri = _parseUri(row['uri'], authority: tree.authority);
+      retired.add(
+        RetiredDecoder(
+          tree,
+          row['model'] as String,
+          uri,
+          row['size_bytes'] as int,
+          row['sha256'] as String,
+          row['replacement'] as String,
+        ),
+      );
+    }
+    return SharedModelInventory._(preferred, installs, retired);
   }
 }
 

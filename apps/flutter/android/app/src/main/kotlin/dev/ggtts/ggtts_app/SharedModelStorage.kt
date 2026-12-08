@@ -23,7 +23,7 @@ internal class SharedModelStorage(private val resolver: ContentResolver, private
     init { ProcessSharedModelLeases.configure(resolver); ProcessManualModelLeases.configure(resolver) }
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method !in setOf("begin", "write", "commit", "abort", "openLease", "claimLease", "releaseLease", "openManualLease", "claimManualLease", "releaseManualLease", "deleteDiagnosticDocument")) {
+        if (call.method !in setOf("begin", "write", "commit", "abort", "openLease", "claimLease", "releaseLease", "openManualLease", "claimManualLease", "releaseManualLease", "deleteDiagnosticDocument", "deleteRetiredDecoder")) {
             result.notImplemented(); return
         }
         if (closed) { result.error("closed", "Shared storage is unavailable.", null); return }
@@ -66,6 +66,10 @@ internal class SharedModelStorage(private val resolver: ContentResolver, private
                         }
                         "claimManualLease" -> { manualLeases.claim(requireNotNull(call.argument<String>("token"))); null }
                         "releaseManualLease" -> { manualLeases.release(requireNotNull(call.argument<String>("token"))); null }
+                        "deleteRetiredDecoder" -> deleteRetiredDecoder(
+                            requireNotNull(call.argument<String>("tree")),
+                            requireNotNull(call.argument<String>("uri")),
+                        )
                         else -> {
                             val uri = requireNotNull(call.argument<String>("uri"))
                             check(diagnostics && uri in diagnosticDocuments)
@@ -88,6 +92,8 @@ internal class SharedModelStorage(private val resolver: ContentResolver, private
             result.error("closed", "Shared storage is unavailable.", null)
         }
     }
+
+    internal fun storageResolver(): ContentResolver = resolver
 
     fun close() {
         if (closed) return

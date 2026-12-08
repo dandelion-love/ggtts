@@ -156,10 +156,18 @@ object SampleText {
         }
 }
 
-/** The system engine's voices: name, locale, and the engine that speaks it. */
+/**
+ * The system engine's voices: name, locale, and the engine that speaks it.
+ *
+ * The Cantonese voice is listed twice, under Cantonese (yue-HK) and under Chinese (zh-HK): a reading app that detects
+ * Chinese text and offers only voices with a Chinese locale (ReadEra's multilingual mode) never asks the engine, so a
+ * voice listed only as yue-HK is never offered for it. Both entries select the same engine and model. No voice is
+ * listed for zh-CN or zh-TW, so Mandarin is not answered with the Cantonese voice.
+ */
 object SystemVoices {
     val ALL = listOf(
         Triple("yue-hk-ggtts-qwen3", Locale("yue", "HK"), "qwen3-tts"),
+        Triple("zh-hk-ggtts-qwen3", Locale("zh", "HK"), "qwen3-tts"),
         Triple("en-us-ggtts-kitten", Locale.US, "kitten-tts-2"),
     )
 

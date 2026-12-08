@@ -1,7 +1,7 @@
 // ggtts as Android's system TTS engine, apart from Android: which engine speaks which language, which model files
 // each uses (the ones its last successful Speak in the demo used), and one synthesis streamed to the platform's
 // callback chunk by chunk. GgttsTtsService adapts this to TextToSpeechService; the tests drive it directly.
-package ggtts.demo
+package ggtts.system
 
 import ggtts.Ggtts
 import ggtts.GgttsException
@@ -81,7 +81,10 @@ object Languages {
     /** [iso3] is a three-letter language code as Android passes it (yue, zho, eng); [country] may be empty. */
     fun engineFor(iso3: String, country: String): String? = when (iso3.lowercase()) {
         "yue" -> "qwen3-tts"
-        "zho", "chi" -> if (country.uppercase() in setOf("HK", "HKG")) "qwen3-tts" else null
+        // Chinese with no region is what a reading app asks for a Chinese book; ggtts answers it with the Cantonese
+        // voice rather than refusing, so the app does not fall back to another engine. A named region other than Hong
+        // Kong (CN, TW) asks for Mandarin, which ggtts does not speak, so it stays refused.
+        "zho", "chi" -> if (country.isEmpty() || country.uppercase() in setOf("HK", "HKG")) "qwen3-tts" else null
         "eng" -> "kitten-tts-2"
         else -> null
     }
@@ -92,6 +95,40 @@ object Languages {
         "kitten-tts-2" -> setOf("US", "USA")
         else -> emptySet()
     }
+}
+
+/**
+ * The sentence Settings plays for "Listen to an example", which asks the engine through
+ * `android.speech.tts.engine.GET_SAMPLE_TEXT` (see [SampleTextActivity]). The platform has no Cantonese sample of its
+ * own, so without this answer Play makes no sound.
+ */
+object SampleText {
+    const val CANTONESE = "你好，我係 ggtts，而家用廣東話讀出呢段文字。"
+    const val ENGLISH = "Hello, this is ggtts, reading this sentence aloud."
+
+    /**
+     * The sample for [language]/[country] as the request carries them: Settings sends a two-letter code (zh, en),
+     * other callers may send three (yue, zho, eng). Null when ggtts does not speak the language.
+     */
+    fun forRequest(language: String?, country: String?): String? {
+        val lang = iso3Language(language ?: "")
+        return when (Languages.engineFor(lang, country ?: "")) {
+            "qwen3-tts" -> CANTONESE
+            "kitten-tts-2" -> ENGLISH
+            else -> null
+        }
+    }
+
+    private fun iso3Language(code: String): String =
+        if (code.length == 2) {
+            try {
+                Locale(code).isO3Language
+            } catch (e: java.util.MissingResourceException) {
+                code
+            }
+        } else {
+            code
+        }
 }
 
 /** The system engine's voices: name, locale, and the engine that speaks it. */

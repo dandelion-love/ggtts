@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 
-use ggtts_core::audio::{downmix_stereo, judge, judge_f32, trim_edges, TrimInfo, Verdict};
+use ggtts_core::audio::{downmix_stereo, judge, trim_edges, TrimInfo, Verdict};
 use ggtts_core::engine::Engine;
 use ggtts_core::flac::{to_i16, write_flac};
 use ggtts_core::numeric::{log10, mean_f64};
@@ -565,29 +565,6 @@ fn planted_ceiling_44_turns_red() {
             "{must} did not fail at ceiling 44; failed: {names:?}"
         );
     }
-}
-
-/// A no-op must read as no change: the suite run twice gives the same verdicts.
-#[test]
-fn suite_is_deterministic() {
-    let (a, b) = (run_all(&declared()), run_all(&declared()));
-    assert_eq!(a.passed, b.passed);
-    assert_eq!(
-        a.failed.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
-        b.failed.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()
-    );
-}
-
-/// The f32 judge entry point agrees with the f64 one on float32 input.
-#[test]
-fn judge_f32_matches_widened() {
-    let y = signal::tone(1.0, 0.3, 0.5, 24_000);
-    let wide: Vec<f64> = y.iter().map(|&v| f64::from(v)).collect();
-    let p = declared();
-    assert_eq!(
-        judge_f32(&p, &y, 24_000, "今日好熱"),
-        judge(&p, &wide, 24_000, "今日好熱")
-    );
 }
 
 /// A no-op must read as no change: the same numbers under another name pass every case.

@@ -146,6 +146,18 @@ pub fn operation_parameter(surface: Surface, item: &str, name: &str) -> bool {
         (Surface::Dart, "prefetchSteer") => ["url", "cacheDir", "offline"].contains(&name),
         // `ggtts_configure` (#830) takes an options document and hands back its report.
         (Surface::C, "ggtts_configure") => name == "report",
+        // Experimental adaptive planning takes an operation-scoped clock and
+        // opening preference, not a shared render-document option yet.
+        (Surface::C, "ggtts_render_opts_adaptive_cancellable") => {
+            ["cancel_id", "clock_id", "opening_ceiling"].contains(&name)
+        }
+        (Surface::Dart, "renderBoundaryStream") => ["adaptiveClock", "openingCeiling"].contains(&name),
+        // Book paths and cancellation handles identify this operation's inputs and output.
+        (Surface::C, "ggtts_book_render_offline_cancellable") => ["epub_path", "out_dir", "cancel_id"].contains(&name),
+        (Surface::C, "ggtts_book_export_cancellable") => ["work_dir", "output_path", "cancel_id"].contains(&name),
+        (Surface::Dart, "renderBookOffline") => ["epubPath", "outputDirectory"].contains(&name),
+        (Surface::Dart, "exportBookOffline") => ["workDirectory", "outputPath"].contains(&name),
+        (Surface::C, "ggtts_adaptive_enable_boundary_prefetch") => name == "id",
         _ => false,
     }
 }
@@ -159,6 +171,18 @@ fn prefetch_exemptions_do_not_hide_other_parameters() {
     assert!(!operation_parameter(Surface::C, "ggtts_render_opts", "url"));
     assert!(operation_parameter(Surface::C, "ggtts_configure", "report"));
     assert!(!operation_parameter(Surface::C, "ggtts_configure", "threads"));
+    assert!(operation_parameter(
+        Surface::C,
+        "ggtts_render_opts_adaptive_cancellable",
+        "opening_ceiling"
+    ));
+    assert!(!operation_parameter(
+        Surface::C,
+        "ggtts_render_opts_cancellable",
+        "opening_ceiling"
+    ));
+    assert!(operation_parameter(Surface::Dart, "renderBookOffline", "epubPath"));
+    assert!(!operation_parameter(Surface::Dart, "renderBookOffline", "newOption"));
 }
 
 /// The spellings in `found` that no row of `table` has and that are not listed as not options.

@@ -4,6 +4,7 @@
 // errors are checked on a device (android/README.md).
 package ggtts.demo
 
+import ggtts.system.*
 import ggtts.Ggtts
 import ggtts.GgttsException
 import ggtts.Pcm

@@ -34,8 +34,3 @@ internal class BridgeDiagnosticLimiter {
         if (first) event.finish(if (ok) DiagnosticOutcome.OK else DiagnosticOutcome.FAILURE)
     }
 }
-
-/** An injected logging callback must never alter the operation being logged. */
-internal fun bestEffortLog(sink: (String) -> Unit): (String) -> Unit = { message ->
-    try { sink(message) } catch (_: Throwable) {}
-}

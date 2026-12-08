@@ -39,6 +39,7 @@ abstract interface class EvidenceModelApi {
 /// Optional shared native stream; existing model APIs remain compatible.
 abstract interface class SharedBoundaryModelApi {
   bool get supportsBoundaryEvents;
+  bool get supportsAdaptivePlanning;
   void renderBoundaries(
     int handle,
     String text,
@@ -46,6 +47,8 @@ abstract interface class SharedBoundaryModelApi {
     bool Function(Pcm, bool provisional) onPiece,
     bool Function(PlannedAudioBoundary) onBoundary,
     int token, {
+    int? adaptiveClock,
+    int? openingCeiling,
     void Function(int frames, int? rate)? onEventEntry,
     void Function()? onEventExit,
   });
@@ -100,6 +103,8 @@ class GgttsModelApi
   @override
   bool get supportsBoundaryEvents => engine.supportsBoundaryEvents;
   @override
+  bool get supportsAdaptivePlanning => engine.supportsAdaptivePlanning;
+  @override
   void renderBoundaries(
     int handle,
     String text,
@@ -107,6 +112,8 @@ class GgttsModelApi
     bool Function(Pcm, bool provisional) onPiece,
     bool Function(PlannedAudioBoundary) onBoundary,
     int token, {
+    int? adaptiveClock,
+    int? openingCeiling,
     void Function(int frames, int? rate)? onEventEntry,
     void Function()? onEventExit,
   }) => engine.renderBoundaryStream(
@@ -116,6 +123,8 @@ class GgttsModelApi
     onPiece,
     onBoundary,
     cancellationToken: token,
+    adaptiveClock: adaptiveClock,
+    openingCeiling: openingCeiling,
     onEventEntry: onEventEntry,
     onEventExit: onEventExit,
   );
@@ -174,6 +183,8 @@ class SharedEngineSession {
     void Function(int frames, int? rate)? onBoundaryEventEntry,
     void Function()? onBoundaryEventExit,
     bool requireBoundaries = false,
+    int? adaptivePlanningClock,
+    int? adaptiveOpeningCeiling,
   }) {
     var callbackFailed = false;
     var renderEntered = false;
@@ -210,6 +221,12 @@ class SharedEngineSession {
               boundaryApi is SharedBoundaryModelApi &&
               (boundaryApi as SharedBoundaryModelApi).supportsBoundaryEvents;
           onBoundaryAvailability?.call(available);
+          if (adaptivePlanningClock != null &&
+              (!available ||
+                  !(boundaryApi as SharedBoundaryModelApi)
+                      .supportsAdaptivePlanning)) {
+            throw UnsupportedError('Shared adaptive planning is unavailable.');
+          }
           if (requireBoundaries && !available) {
             throw UnsupportedError(
               'Natural-boundary buffering is unavailable for this library or output mode.',
@@ -240,6 +257,8 @@ class SharedEngineSession {
                 }
               },
               cancellationToken,
+              adaptiveClock: adaptivePlanningClock,
+              openingCeiling: adaptiveOpeningCeiling,
               onEventEntry: (frames, rate) {
                 try {
                   onBoundaryEventEntry?.call(frames, rate);

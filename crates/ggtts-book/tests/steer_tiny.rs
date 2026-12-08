@@ -63,6 +63,10 @@ fn render(book: &Path, out: &Path, extra: &[String]) -> Result<serde_json::Value
         "--codec".into(),
         codec.to_string_lossy().into_owned(),
         "--offline".into(),
+        // The one-layer fixture does not terminate; keep this short text at
+        // the same 120-frame cap used by the other tiny-model checks.
+        "--max-frames".into(),
+        "120".into(),
     ];
     args.extend(extra.iter().cloned());
     let (path, options) = ggtts_book::options::parse("render", &args, &|_| None)?;

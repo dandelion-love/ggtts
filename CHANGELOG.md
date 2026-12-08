@@ -11,6 +11,28 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.7 (2026-12-08)
+
+### Added
+
+- **Export EPUB books offline on Windows.** Render an audiobook at full speed into FLAC or M4B, with cancellation and resumable output. EPUB support is shared with the app; the standalone book executable has been retired.
+
+### Changed
+
+- **Adaptive planning and buffering are the default for compatible app playback.** The shared planner starts with a shorter opening and adapts later chunks to available playback reserve. Explicit choices and older native libraries retain their compatible paths. On Android, EPUB following uses playback progress and speech boundaries to highlight verified text.
+
+- **The Android system engine is now its own library, `android/system`, ready for a second app to host** ([#764](https://github.com/dandelion-love/ggtts/issues/764)). It holds the language rules, the saved voice, the shared loaded engine, synthesis into the platform callback, and the settings sample sentence with its activity. The demo builds on it and behaves as before. The Flutter app will host the same engine next ([#939](https://github.com/dandelion-love/ggtts/issues/939), [#940](https://github.com/dandelion-love/ggtts/issues/940)), so there is one engine and no second copy.
+- **Batched reads deliver finished rows while the batch keeps generating** ([#918](https://github.com/dandelion-love/ggtts/issues/918)). With row refill, a finished row was decoded early but held until every row finished. It is now queued for the sink in plan order as soon as it is decoded. Ordering, redraw, refusal and the batch timing report are unchanged. On one Galaxy Z Fold5 story (single runs): first audio 3.0 s, full RTF 0.56, the second piece's callback gap 23.3 s instead of 39.7 s, one underrun. The remaining pause is still large, and the callback wait is not a direct measure of audible silence.
+
+### Fixed
+
+- **Reading apps reach ggtts for a Chinese book** ([#932](https://github.com/dandelion-love/ggtts/issues/932)). The Android system engine now reads Chinese asked with no region (`zho`, as a reading app asks for a Chinese book) with the Cantonese voice. Before, it answered "not supported", and the app fell back to another installed engine, which read the text in Mandarin even with ggtts as the default engine. Chinese for a named region other than Hong Kong (`zho-CN`, `zho-TW`) asks for Mandarin and is still refused.
+- **"Listen to an example" plays with ggtts selected** ([#933](https://github.com/dandelion-love/ggtts/issues/933)). The phone's text-to-speech settings ask the engine for a sample sentence, and the platform has no Cantonese one of its own, so Play made no sound. The demo now answers that request with a sentence in Cantonese or English.
+
+## v1.0.6 (2026-12-06)
+
+**On Android the default decoder now carries context between GPU blocks: on a Galaxy Z Fold5 a 76 s story rendered in 51 s instead of 70 s.** All four runs generated identical codec codes.
+
 ### Changed
 
 - **The default Android LiteRT decoder carries context between fixed-size GPU blocks** ([#820](https://github.com/dandelion-love/ggtts/issues/820)). Long chunks no longer need a larger decoder window or a CPU fallback, and the default decoder file has no unused whole-window graphs. The new file is downloaded and verified like the previous default. On one Galaxy Z Fold5, two batched runs of the same 76.44-second story rendered in 50.92–51.14 seconds versus 69.58–70.72 seconds with the earlier decoder; all four generated identical codec codes. Decoder outputs are not bit-identical. A listener found one stateful FP16 clip acceptable and heard the same pronunciation errors on both decoders; this is not a broad quality verdict. Explicit decoder files still work, and a file without carried state retains the existing long-chunk fallback.

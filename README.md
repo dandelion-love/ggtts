@@ -2,7 +2,31 @@
 
 A rendering tool dedicated to getting the data that improves text-to-speech training. It renders speech, lets a person hear it and mark what is wrong, and stores those marks where training can use them.
 
-> **Status: release candidate.** Qwen3-TTS and Kitten-TTS 2 render with ggml on CPU and, in the Linux CUDA build, on supported NVIDIA GPUs. Release archives include `ggtts-render`, `ggtts-measure` and the C library with `ggtts.h`; model files are separate.
+> **Status: stable, v1.0.x.** Qwen3-TTS and Kitten-TTS 2 render with ggml on CPU and, in the Linux CUDA build, on supported NVIDIA GPUs. Each [release](https://github.com/dandelion-love/ggtts/releases/latest) carries `ggtts-render`, `ggtts-measure` and the C library with `ggtts.h` for Linux and Windows, Python wheels, an Android AAR, and the app for Android (APK) and Windows (zip). Model files are separate and download on first use.
+
+## Speed
+
+RTF is generation time over audio length, model load excluded; below 1 is faster than real time. Story text, default settings, default 1.7B model (4-bit talker) unless named.
+
+| Device | Where | RTF | Since |
+|---|---|---|---|
+| RTX 3080 Ti | Windows app, CUDA | 0.47 | [v1.0.1](CHANGELOG.md#v101-2026-12-05) |
+| i9-12900K | Windows app, CPU | 0.61 | [v1.0.1](CHANGELOG.md#v101-2026-12-05) |
+| Galaxy Z Fold5 | Android, 1.7B | 0.98 | [v1.0.5](CHANGELOG.md#v105-2026-12-05) |
+| Galaxy Z Fold5 | Android, 0.6B (8-bit talker) | 0.57 | [v1.0.3](CHANGELOG.md#v103-2026-12-05) |
+
+How each figure was measured is in its CHANGELOG entry.
+
+<table>
+<tr>
+<td><img src="docs/images/app-fold5.png" alt="The ggtts Android app after a story read on a Galaxy Z Fold5, RTF 0.69" width="300"></td>
+<td><img src="docs/images/app-s9.png" alt="The ggtts Android app after a story read on a Galaxy Tab S9, RTF 1.08" width="300"></td>
+</tr>
+<tr>
+<td>Galaxy Z Fold5, 1.7B (default), story read: RTF 0.69, first audio after 3.1 s.</td>
+<td>Galaxy Tab S9, 1.7B (default), story read: RTF 1.08.</td>
+</tr>
+</table>
 
 ## The loop
 

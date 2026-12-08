@@ -21,12 +21,12 @@ use ggtts_core::engine::{Engine, EngineInfo};
 use ggtts_core::flac::encode_flac;
 use ggtts_core::hooks::Hooks;
 use ggtts_core::options::Options;
-use ggtts_core::pipeline::{gap_samples, level, DurationJudge, Judge, Observers, RenderOptions};
+use ggtts_core::pipeline::{level, DurationJudge, Judge, Observers, RenderOptions};
 use ggtts_core::profile::Profile;
 use ggtts_core::trace::{emit_header, Events, Header, JsonlEvents, NullEvents};
 
 use crate::book::{Book, Chapter};
-use crate::manifest::{chunk_file, run_chapter, ChunkOutput, Draws, Resume, RunError};
+use crate::manifest::{run_chapter, ChunkOutput, Draws, Resume, RunError};
 use crate::plan::{ChapterPlan, DEFAULT_SEED_ROOT};
 
 /// What happened to one chapter.
@@ -103,6 +103,10 @@ pub fn render_chunk_judged(
     let seeds = |i: usize, _: &str, draw: u32| plan.seed_at(i, draw);
     let kept = ggtts_core::pipeline::render_chunk(engine, &plan.chunks[index].text, index, &seeds, judge, opts, obs)
         .map_err(|e| e.to_string())?;
+    chunk_output(kept)
+}
+
+fn chunk_output(kept: ggtts_core::pipeline::KeptChunk) -> Result<ChunkOutput, String> {
     let pcm: Vec<i16> = kept.samples.iter().map(|&x| to_i16(x)).collect();
     let bytes = encode_flac(&pcm, kept.sample_rate).map_err(|e| e.to_string())?;
     let last = kept.kept();
@@ -133,6 +137,86 @@ fn to_i16(x: f32) -> i16 {
     (f64::from(x).clamp(-1.0, 1.0) * 32767.0).round() as i16
 }
 
+/// Render only outstanding chunks with an exact scheduler and persist every
+/// kept draw before accepting the next. Original indices determine seeds even
+/// when the resumed work is sparse.
+#[allow(clippy::too_many_arguments)]
+fn run_chapter_scheduled(
+    engine: &mut dyn Engine,
+    dir: &Path,
+    plan: &ChapterPlan,
+    opts: &RenderOptions,
+    judge: &mut dyn Judge,
+    events: &mut dyn Events,
+    hooks: &mut Hooks,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    rendered: &mut Vec<usize>,
+) -> Result<Resume, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let start = crate::manifest::resume(dir, plan);
+    let mut manifest = start.manifest.clone();
+    manifest.save(dir).map_err(|e| e.to_string())?;
+    if start.todo.is_empty() {
+        return Ok(start);
+    }
+    // A sparse resume must keep the engine's original chunk indices, not
+    // merely their seeds. Until the scheduler accepts an index map, render
+    // outstanding chunks directly and reuse the completed files.
+    if start.todo.len() != plan.chunks.len() {
+        for &index in &start.todo {
+            if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                return Err("offline render cancelled; completed chunks can be resumed".into());
+            }
+            let mut obs = Observers::new(&mut *events, &mut *hooks);
+            if let Some(signal) = cancel {
+                obs = obs.with_cancel(signal);
+            }
+            let started = std::time::Instant::now();
+            let output = render_chunk_judged(engine, plan, index, opts, judge, &mut obs)?;
+            crate::manifest::save_chunk(
+                dir,
+                &mut manifest,
+                index,
+                output,
+                Some(started.elapsed().as_millis() as u64),
+            )
+            .map_err(|e| e.to_string())?;
+            rendered.push(index);
+        }
+        return Ok(start);
+    }
+    let chunks: Vec<ggtts_core::text::PlannedChunk> = start
+        .todo
+        .iter()
+        .map(|&i| {
+            let c = &plan.chunks[i];
+            ggtts_core::text::PlannedChunk {
+                para: c.paragraph,
+                text: c.text.clone(),
+                punct: c.punct.clone(),
+                last_in_para: c.last_in_para,
+            }
+        })
+        .collect();
+    let seeds = |i: usize, _: &str, draw: u32| plan.seed_at(start.todo[i], draw);
+    let mut obs = Observers::new(events, hooks);
+    if let Some(signal) = cancel {
+        obs = obs.with_cancel(signal);
+    }
+    ggtts_core::pipeline::render_kept_plan(engine, &chunks, &seeds, judge, opts, &mut obs, &mut |local, kept| {
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err("offline render cancelled".into());
+        }
+        let index = start.todo[local];
+        let output = chunk_output(kept)?;
+        crate::manifest::save_chunk(dir, &mut manifest, index, output, None).map_err(|e| e.to_string())?;
+        rendered.push(index);
+        Ok(())
+    })
+    .map_err(|e| format!("render stopped: {e}; completed chunks can be resumed"))?;
+    Ok(start)
+}
+
 /// The directory a chapter's chunks and manifest live in, and the chapter's FLAC beside it: `NNN-<id>`.
 pub fn chapter_stem(index: usize, chapter: &Chapter) -> String {
     let id: String = chapter
@@ -158,7 +242,7 @@ pub fn join_chapter(
     out: &Path,
     tags: &[(String, String)],
 ) -> Result<PathBuf, String> {
-    join_chapter_with_spans(profile, dir, plan, out, tags).map(|result| result.0)
+    join_chapter_with_spans(profile, dir, plan, out, tags, None).map(|result| result.0)
 }
 
 /// The final level step changes values, not sample positions; gaps are excluded from each span.
@@ -168,45 +252,9 @@ fn join_chapter_with_spans(
     plan: &ChapterPlan,
     out: &Path,
     tags: &[(String, String)],
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
 ) -> Result<(PathBuf, u32, u64, Vec<crate::manifest::SampleSpan>), String> {
-    let mut read: Vec<f32> = Vec::new();
-    let mut rate = None;
-    let mut spans = Vec::with_capacity(plan.chunks.len());
-    for (i, chunk) in plan.chunks.iter().enumerate() {
-        let start = read.len() as u64;
-        let path = dir.join(chunk_file(i));
-        let mut reader = claxon::FlacReader::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let sr = reader.streaminfo().sample_rate;
-        if *rate.get_or_insert(sr) != sr {
-            return Err(format!(
-                "{}: sample rate {sr}, not {}",
-                path.display(),
-                rate.unwrap_or(sr)
-            ));
-        }
-        for s in reader.samples() {
-            let s = s.map_err(|e| format!("{}: {e}", path.display()))?;
-            read.push(s as f32 / 32768.0);
-        }
-        let end = read.len() as u64;
-        if end == start {
-            return Err(format!("{}: empty chunk audio", path.display()));
-        }
-        spans.push(crate::manifest::SampleSpan { start, end });
-        if i + 1 < plan.chunks.len() {
-            read.extend(std::iter::repeat_n(
-                0.0,
-                gap_samples(profile, &chunk.punct, chunk.last_in_para, sr),
-            ));
-        }
-    }
-    let rate = rate.ok_or_else(|| format!("chapter {} has no chunks", plan.chapter_id))?;
-    level(profile, &mut read);
-    let pcm: Vec<i16> = read.iter().map(|&x| ggtts_core::flac::to_i16(x)).collect();
-    let flac = encode_flac(&pcm, rate).map_err(|e| format!("{}: {e}", out.display()))?;
-    let tagged = crate::flac::with_tags(&flac, tags).map_err(|e| format!("{}: {e}", out.display()))?;
-    crate::manifest::write_atomic(out, &tagged).map_err(|e| format!("{}: {e}", out.display()))?;
-    Ok((out.to_path_buf(), rate, pcm.len() as u64, spans))
+    crate::chapter_join::join(profile, dir, plan, out, tags, cancel)
 }
 
 /// The tags a chapter FLAC carries: TITLE (the chapter), ALBUM (the book), one ARTIST per author, TRACKNUMBER (its
@@ -248,14 +296,16 @@ fn claim_output(out: &Path, book_id: &str) -> Result<(), String> {
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let has_entries = std::fs::read_dir(out).map_err(|e| e.to_string())?.next().is_some();
+            let has_entries = std::fs::read_dir(out)
+                .map_err(|e| e.to_string())?
+                .any(|entry| entry.map_or(true, |e| e.file_name() != crate::work_lock::LOCK_NAME));
             if has_entries {
                 return Err(format!(
                     "{} is not empty and holds no {BOOK_MARKER}: render into an empty directory or one this tool wrote",
                     out.display()
                 ));
             }
-            write_marker(out, book_id, &[])
+            write_marker(out, book_id, &[], false)
         }
         Err(e) => Err(format!("{}: {e}", marker.display())),
     }
@@ -265,9 +315,11 @@ fn claim_output(out: &Path, book_id: &str) -> Result<(), String> {
 pub const MARKER_FORMAT: &str = "ggtts-book-output/1";
 
 /// Write `book.json`: the book rendered into `out`, and the chapter directories its latest render planned, in order.
-fn write_marker(out: &Path, book_id: &str, chapters: &[String]) -> Result<(), String> {
+fn write_marker(out: &Path, book_id: &str, chapters: &[String], complete: bool) -> Result<(), String> {
     let marker = out.join(BOOK_MARKER);
-    let text = serde_json::json!({"format": MARKER_FORMAT, "book_id": book_id, "chapters": chapters}).to_string();
+    let text =
+        serde_json::json!({"format": MARKER_FORMAT, "book_id": book_id, "chapters": chapters, "complete": complete})
+            .to_string();
     crate::manifest::write_atomic(&marker, text.as_bytes()).map_err(|e| format!("{}: {e}", marker.display()))
 }
 
@@ -435,7 +487,10 @@ pub fn render_command_options(
     // The output is claimed before the trace file is created, so a render refused for another book's --out leaves an
     // existing trace file as it was.
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    claim_output(out, &book.book_id())?;
+    {
+        let _work_lock = crate::work_lock::acquire(out)?;
+        claim_output(out, &book.book_id())?;
+    }
     let trace_level = options.observe.trace_level.unwrap_or(1);
     let mut trace = match &options.observe.trace {
         Some(path) => Some(
@@ -818,33 +873,141 @@ pub fn render_book_judged(
     judge: &mut dyn Judge,
     events: &mut dyn Events,
 ) -> Result<Vec<ChapterReport>, String> {
-    let include_skippable = settings.include_skippable;
-    let mut hooks = Hooks::new();
-    // A chapter's manifest records the redraws its chunks were rendered with, whoever planned it.
-    let plans: Vec<ChapterPlan> = plans
-        .iter()
-        .map(|p| ChapterPlan {
-            redraw: settings.opts.redraw,
-            ..p.clone()
-        })
-        .collect();
-    let plans = &plans[..];
-    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    claim_output(out, &book.book_id())?;
-    // Record which chapters this render plans, before rendering any: `export` takes exactly these, so a directory a
-    // render with other options left behind is never exported, and a planned chapter that is missing is refused.
+    render_book_judged_cancellable(engine, book, plans, out, settings, judge, events, None)
+}
+
+/// Render without playback pacing. A cancellation
+/// signal, when supplied, stops generation and leaves completed chunks resumable.
+#[allow(clippy::too_many_arguments)]
+pub fn render_book_judged_cancellable(
+    engine: &mut dyn Engine,
+    book: &Book,
+    plans: &[ChapterPlan],
+    out: &Path,
+    settings: &BookRender,
+    judge: &mut dyn Judge,
+    events: &mut dyn Events,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+) -> Result<Vec<ChapterReport>, String> {
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline render cancelled".into());
+    }
     let planned: Vec<String> = book
         .chapters
         .iter()
         .zip(plans)
         .enumerate()
-        .filter(|(_, (c, p))| (include_skippable || !c.skippable) && !p.chunks.is_empty())
+        .filter(|(_, (c, p))| (settings.include_skippable || !c.skippable) && !p.chunks.is_empty())
         .map(|(i, (c, _))| chapter_stem(i, c))
         .collect();
-    write_marker(out, &book.book_id(), &planned)?;
+    render_book_from_planner(
+        engine,
+        book,
+        out,
+        settings,
+        judge,
+        events,
+        cancel,
+        &planned,
+        plans.len(),
+        false,
+        &mut |i, _| Ok(plans[i].clone()),
+    )
+}
+
+/// Render an EPUB without planning every chapter in advance. The book marker
+/// names all speakable chapters before output begins, so incomplete work is
+/// never mistaken for a finished export. A later planning failure can occur
+/// after earlier chapters have been saved and can be resumed.
+#[allow(clippy::too_many_arguments)]
+pub fn render_book_lazy_cancellable(
+    engine: &mut dyn Engine,
+    book: &Book,
+    profile: &Profile,
+    engine_identity: &serde_json::Value,
+    render_identity: &serde_json::Value,
+    out: &Path,
+    settings: &BookRender,
+    judge: &mut dyn Judge,
+    events: &mut dyn Events,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+) -> Result<Vec<ChapterReport>, String> {
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline render cancelled".into());
+    }
+    if events.level() > 0 {
+        return Err("offline kept-chunk scheduling does not yet support tracing".into());
+    }
+    if settings.opts.frame_streams() {
+        return Err("offline kept-chunk scheduling requires chunk delivery".into());
+    }
+    if !matches!(settings.opts.scheduler.as_str(), "auto" | "sequential" | "overlapped") {
+        return Err("offline kept-chunk scheduling supports exact schedulers only".into());
+    }
+    let book_id = book.book_id();
+    let planned: Vec<String> = book
+        .chapters
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            (settings.include_skippable || !c.skippable)
+                && c.blocks
+                    .iter()
+                    .any(|b| ggtts_core::text::validate_speech(b.text()).is_ok())
+        })
+        .map(|(i, c)| chapter_stem(i, c))
+        .collect();
+    render_book_from_planner(
+        engine,
+        book,
+        out,
+        settings,
+        judge,
+        events,
+        cancel,
+        &planned,
+        book.chapters.len(),
+        true,
+        &mut |_, chapter| {
+            let mut plan = crate::plan::plan_chapter(profile, &book_id, chapter, DEFAULT_SEED_ROOT)?;
+            plan.engine = engine_identity.clone();
+            plan.render = render_identity.clone();
+            Ok(plan)
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_book_from_planner(
+    engine: &mut dyn Engine,
+    book: &Book,
+    out: &Path,
+    settings: &BookRender,
+    judge: &mut dyn Judge,
+    events: &mut dyn Events,
+    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    planned: &[String],
+    count: usize,
+    scheduled: bool,
+    make_plan: &mut dyn FnMut(usize, &Chapter) -> Result<ChapterPlan, String>,
+) -> Result<Vec<ChapterReport>, String> {
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline render cancelled".into());
+    }
+    let include_skippable = settings.include_skippable;
+    let mut hooks = Hooks::new();
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let _work_lock = crate::work_lock::acquire(out)?;
+    claim_output(out, &book.book_id())?;
+    write_marker(out, &book.book_id(), planned, false)?;
     let mut reports = Vec::new();
     let mut track = 0;
-    for (i, (chapter, plan)) in book.chapters.iter().zip(plans).enumerate() {
+    for (i, chapter) in book.chapters.iter().take(count).enumerate() {
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err("offline render cancelled; completed chunks can be resumed".into());
+        }
+        let mut plan = make_plan(i, chapter)?;
+        plan.redraw = settings.opts.redraw;
         if let Some(reason) = chapter
             .skip_reason
             .clone()
@@ -867,36 +1030,53 @@ pub fn render_book_judged(
         let stem = chapter_stem(i, chapter);
         let dir = out.join(&stem);
         let mut rendered = Vec::new();
-        let start: Resume = run_chapter(&dir, plan, |p, index| {
-            rendered.push(index);
-            render_chunk_judged(
+        let start: Resume = if scheduled {
+            run_chapter_scheduled(
                 engine,
-                p,
-                index,
+                &dir,
+                &plan,
                 &settings.opts,
-                &mut *judge,
-                &mut Observers::new(&mut *events, &mut hooks),
+                judge,
+                events,
+                &mut hooks,
+                cancel,
+                &mut rendered,
             )
-        })
-        .map_err(|e| match e {
-            RunError::Render { index, reason } => format!(
-                "render stopped at chapter {}, chunk {index}: {reason}; what was finished is kept, run again with the \
-                 same --out to resume",
-                chapter.id
-            ),
-            RunError::Io(e) => format!("chapter {}: {e}", chapter.id),
-        })?;
+            .map_err(|e| format!("chapter {}: {e}", chapter.id))?
+        } else {
+            run_chapter(&dir, &plan, |p, index| {
+                if cancel.is_some_and(|signal| signal.is_cancelled()) {
+                    return Err("offline render cancelled".into());
+                }
+                rendered.push(index);
+                let mut obs = Observers::new(&mut *events, &mut hooks);
+                if let Some(signal) = cancel {
+                    obs = obs.with_cancel(signal);
+                }
+                render_chunk_judged(engine, p, index, &settings.opts, &mut *judge, &mut obs)
+            })
+            .map_err(|e| match e {
+                RunError::Render { index, reason } => format!(
+                    "render stopped at chapter {}, chunk {index}: {reason}; completed chunks can be resumed",
+                    chapter.id
+                ),
+                RunError::Io(e) => format!("chapter {}: {e}", chapter.id),
+            })?
+        };
+        if cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err("offline render cancelled; completed chunks can be resumed".into());
+        }
         let profile = *engine.profile();
         track += 1;
-        let tags = chapter_tags(book, chapter, track, plan);
+        let tags = chapter_tags(book, chapter, track, &plan);
         let (file, sample_rate, sample_count, spans) =
-            join_chapter_with_spans(&profile, &dir, plan, &out.join(format!("{stem}.flac")), &tags)?;
-        let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        crate::manifest::Manifest::record_chapter_with_spans(
+            join_chapter_with_spans(&profile, &dir, &plan, &out.join(format!("{stem}.flac")), &tags, cancel)?;
+        let hash = crate::chapter_join::hash_file(&file, cancel)?;
+        crate::manifest::Manifest::record_chapter_with_spans_hash(
             &dir,
-            plan,
+            &plan,
             &format!("{stem}.flac"),
-            &bytes,
+            &hash,
             sample_rate,
             sample_count,
             spans,
@@ -913,6 +1093,10 @@ pub fn render_book_judged(
             },
         });
     }
+    if cancel.is_some_and(|signal| signal.is_cancelled()) {
+        return Err("offline render cancelled; completed chunks can be resumed".into());
+    }
+    write_marker(out, &book.book_id(), planned, true)?;
     Ok(reports)
 }
 

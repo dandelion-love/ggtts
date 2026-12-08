@@ -4,6 +4,7 @@
 // one loaded engine while either reads.
 package ggtts.demo
 
+import ggtts.system.*
 import ggtts.Ggtts
 import ggtts.GgttsException
 import ggtts.Pcm

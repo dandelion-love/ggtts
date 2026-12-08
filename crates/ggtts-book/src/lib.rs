@@ -13,6 +13,7 @@
 
 mod archive;
 mod book;
+mod chapter_join;
 mod dom;
 mod error;
 pub mod export;
@@ -33,5 +34,7 @@ pub use error::BookError;
 pub use toc::TocSource;
 pub use xhtml::Block;
 
-/// The `format` of the chapter model JSON `ggtts-book inspect` prints. A reader checks it before trusting the rest.
+/// The `format` of the chapter model JSON returned by EPUB inspection. A reader checks it before trusting the rest.
 pub const CHAPTERS_FORMAT: &str = "ggtts-book-chapters/1";
+
+mod work_lock;

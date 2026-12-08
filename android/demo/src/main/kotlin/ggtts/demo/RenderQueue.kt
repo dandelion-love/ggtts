@@ -8,6 +8,8 @@
 // hold for an unknown provider result.
 package ggtts.demo
 
+import ggtts.system.*
+
 /** Where the queue is kept: a file in app storage on a phone, a string in a test. */
 interface QueueStore {
     fun read(): String?

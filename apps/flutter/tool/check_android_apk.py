@@ -18,6 +18,12 @@ REQUIRED = frozenset({
     "ggtts_free", "ggtts_last_error", "ggtts_options_schema", "ggtts_capabilities",
     "ggtts_string_free",
 })
+# The JNI entry points of ggtts.Native (android/ggtts), which the app's Android system TTS engine calls from Kotlin:
+# the native build adds `jni`, so the library the app ships answers both dart:ffi and the Kotlin binding.
+REQUIRED_JNI = frozenset("Java_ggtts_Native_" + name for name in (
+    "capabilities", "configure", "free", "load", "loadOpts", "loadWith", "loadWithModels", "optionsSchema",
+    "render", "renderOpts", "renderStream", "renderStreamEvidence", "renderStreamOpts",
+))
 
 
 def check_elf(data, machine):
@@ -64,6 +70,9 @@ def verify(apk, native_dir, nm, strip):
             missing = REQUIRED - exported
             if missing:
                 raise ValueError(f"{abi} missing defined C exports: {', '.join(sorted(missing))}")
+            missing_jni = REQUIRED_JNI - exported
+            if missing_jni:
+                raise ValueError(f"{abi} missing defined JNI exports: {', '.join(sorted(missing_jni))}")
             fresh = pathlib.Path(native_dir) / abi / "libggtts_ffi.so"
             check_elf(fresh.read_bytes(), ABIS[abi])
             stripped = pathlib.Path(temp) / (abi + "-fresh.so")
@@ -71,7 +80,7 @@ def verify(apk, native_dir, nm, strip):
                            check=True, capture_output=True)
             if stripped.read_bytes() != data:
                 raise ValueError(f"{abi} APK library does not match fresh native build")
-            print(f"{abi}: ELF64, 16 KB LOAD alignment, required exports and fresh stripped bytes verified")
+            print(f"{abi}: ELF64, 16 KB LOAD alignment, required C and JNI exports and fresh stripped bytes verified")
             # ggml's shared libraries and CPU variants, where the native build has them (arm64): each must be in
             # the APK, as an aligned ELF of its ABI, or the library fails to load on the phone.
             ggml = sorted(p.name for p in (pathlib.Path(native_dir) / abi).glob("libggml*.so"))

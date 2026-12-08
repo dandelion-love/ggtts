@@ -95,7 +95,8 @@ typedef _PcmFreeD = void Function(Pointer<Float>, int);
 /// Each isolate attaches to the same opaque, non-reused native id.
 class AdaptiveTrialApi {
   AdaptiveTrialApi._(DynamicLibrary lib)
-    : _available = lib.lookupFunction<_AvailableC, _AvailableD>(
+    : _library = lib,
+      _available = lib.lookupFunction<_AvailableC, _AvailableD>(
         'ggtts_adaptive_available',
       ),
       _new = lib.lookupFunction<_NewC, _NewD>('ggtts_adaptive_new'),
@@ -158,6 +159,7 @@ class AdaptiveTrialApi {
       );
     }
   }
+  final DynamicLibrary _library;
   final _AvailableD _available;
   final _NewD _new;
   final _PushD _push;
@@ -176,6 +178,28 @@ class AdaptiveTrialApi {
   void _check(int rc, String op) {
     if (rc == -5) throw ReadStopped();
     if (rc != 0) throw StateError('Adaptive buffering $op failed ($rc).');
+  }
+
+  bool get defaultBoundaryPrefetch =>
+      _library.lookupFunction<_AvailableC, _AvailableD>(
+        'ggtts_abi_version',
+      )() >=
+      19;
+
+  void enableBoundaryPrefetch(int id) {
+    try {
+      final version = _library.lookupFunction<_AvailableC, _AvailableD>(
+        'ggtts_abi_version',
+      )();
+      if (version < 18)
+        throw UnsupportedError('Boundary prefetch requires native ABI 18.');
+      final enable = _library.lookupFunction<_IdC, _IdD>(
+        'ggtts_adaptive_enable_boundary_prefetch',
+      );
+      _check(enable(id), 'boundary prefetch');
+    } on ArgumentError {
+      throw UnsupportedError('Boundary prefetch is unavailable.');
+    }
   }
 
   int create({

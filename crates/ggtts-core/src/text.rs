@@ -8,7 +8,7 @@ use crate::profile::Profile;
 use unicode_general_category::{get_general_category, GeneralCategory};
 
 /// True when a character has Unicode punctuation category (P*).
-fn punctuation(ch: char) -> bool {
+pub(crate) fn punctuation(ch: char) -> bool {
     matches!(
         get_general_category(ch),
         GeneralCategory::ConnectorPunctuation
@@ -229,22 +229,14 @@ impl PlannedChunk {
 /// paragraph's first chunk closes early when the profile sets a [`first_chunk_ceiling`](Profile::first_chunk_ceiling)
 /// ([`first_chunks`]).
 pub fn plan(profile: &Profile, paragraphs: &[String], ceiling: usize) -> Result<Vec<PlannedChunk>, &'static str> {
+    // Preserve the empty-input behavior even when no ceiling is needed.
+    if paragraphs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut planner = crate::planning::ParagraphPlanner::new(*profile, ceiling);
     let mut out = Vec::new();
-    for (para, text) in paragraphs.iter().enumerate() {
-        let chunks = if para == 0 {
-            first_chunks(profile, text, ceiling)?
-        } else {
-            chunk(profile, text, ceiling)?
-        };
-        let n = chunks.len();
-        for (ci, (body, punct)) in chunks.into_iter().enumerate() {
-            out.push(PlannedChunk {
-                para,
-                text: format!("{body}{punct}"),
-                punct,
-                last_in_para: ci + 1 == n,
-            });
-        }
+    for paragraph in paragraphs {
+        out.extend(planner.plan_next(paragraph)?);
     }
     Ok(out)
 }

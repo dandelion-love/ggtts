@@ -6,6 +6,7 @@
 // the rest with a fake binding; this is the one place the app's documents meet the library.
 package ggtts.demo
 
+import ggtts.system.*
 import ggtts.Ggtts
 import ggtts.GgttsException
 import java.security.MessageDigest

@@ -10,6 +10,7 @@ app's default settings on a connected Android phone:
 | `fresh-install` | No model yet: Download model, choose the folder in the system picker, the model installs, a short line plays to the end |
 | `short-line` | The app's default line plays to the end |
 | `story-154` | Paragraphs 1 to 3 of the story fixture (154 characters), whose read failed v1.0.0's release build, play to the end |
+| `ui-benchmark` | Launches the fixed-passage benchmark from the reader, checks all four runs and report provenance |
 | `story-46s` | The whole story, about 46 s of audio, plays to the end |
 | `long-chunks` | The story as one paragraph with `render.chunk_ceiling` 120: every chunk is about 20 s, longer than the default LiteRT decoder file's 192-frame (16 s) signature, and the read plays to the end |
 | `stop-and-speak-again` | Stop mid-story: the status says the read stopped and the RTF line says "so far"; then a new read plays to the end |
@@ -38,7 +39,8 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
   packed (`native`: they are built outside git), and per
   flow: passed or not, the error, and per read how it ended, the timing panel's RTF line, the first-audio time
   ("First audio handed to output after X s"), and how many times the output buffer showed "Buffer empty" after the
-  first audio (a read whose generation falls behind playback). A failed flow adds an app-only PNG, and a failed run
+  first audio. This is a UI observation, not an audio underrun or a measurement of audible gaps; it may miss an empty
+  output track. A failed flow adds an app-only PNG, and a failed run
   a whole-screen capture. `DIR/flutter-test.log` is the test's own log.
 * `scripts/rc_gate.py` takes this report (`--device-report`), runs it on an attached phone (`--device-serial`), or
   records a waiver (`--device-waiver`): see CONTRIBUTING.md, "The app on a phone".

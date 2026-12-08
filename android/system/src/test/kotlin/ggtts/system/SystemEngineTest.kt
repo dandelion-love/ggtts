@@ -1,7 +1,7 @@
 // The system engine's logic on the host JVM, with a fake binding: which engine speaks a language, the model files it
 // remembers, the stream into the platform callback (start, then audio in pieces no larger than the callback takes,
 // then done), Stop, and the codes Android gets for each failure.
-package ggtts.demo
+package ggtts.system
 
 import ggtts.Ggtts
 import ggtts.GgttsException
@@ -57,6 +57,9 @@ class SystemEngineTest {
         assertEquals("qwen3-tts", Languages.engineFor("yue", ""))
         assertEquals("qwen3-tts", Languages.engineFor("zho", "HKG"))
         assertNull("Mandarin is not offered", Languages.engineFor("zho", "CHN"))
+        assertNull("Taiwan Mandarin is not offered", Languages.engineFor("zho", "TWN"))
+        assertEquals("Chinese with no region is the Cantonese voice", "qwen3-tts", Languages.engineFor("zho", ""))
+        assertEquals("qwen3-tts", Languages.engineFor("chi", ""))
         assertEquals("kitten-tts-2", Languages.engineFor("eng", "USA"))
         assertNull(Languages.engineFor("fra", "FRA"))
     }
@@ -88,6 +91,44 @@ class SystemEngineTest {
         assertEquals(TtsCodes.LANG_COUNTRY_AVAILABLE, s.availability("eng", "USA"))
         assertEquals("British English is English, not the US voice", TtsCodes.LANG_AVAILABLE, s.availability("eng", "GBR"))
         assertEquals(TtsCodes.LANG_NOT_SUPPORTED, s.availability("zho", "CHN"))
+        assertEquals(TtsCodes.LANG_NOT_SUPPORTED, s.availability("zho", "TWN"))
+        assertEquals("a reading app's Chinese book, no region", TtsCodes.LANG_AVAILABLE, s.availability("zho", ""))
+        assertEquals(TtsCodes.LANG_COUNTRY_AVAILABLE, s.availability("zho", "HKG"))
+    }
+
+    @Test
+    fun settingsGetsASampleSentenceForEachSpokenLanguage() {
+        assertEquals(SampleText.CANTONESE, SampleText.forRequest("yue", "HK"))
+        assertEquals(SampleText.CANTONESE, SampleText.forRequest("zh", "HK"))
+        assertEquals("Chinese with no region", SampleText.CANTONESE, SampleText.forRequest("zh", ""))
+        assertEquals(SampleText.CANTONESE, SampleText.forRequest("zho", null))
+        assertEquals(SampleText.ENGLISH, SampleText.forRequest("en", "US"))
+        assertEquals(SampleText.ENGLISH, SampleText.forRequest("eng", "GBR"))
+        assertNull("Mandarin is not offered", SampleText.forRequest("zh", "CN"))
+        assertNull("Mandarin is not offered", SampleText.forRequest("zh", "TW"))
+        assertNull(SampleText.forRequest("fr", "FR"))
+        assertNull(SampleText.forRequest(null, null))
+    }
+
+    @Test
+    fun theCantoneseVoiceIsListedUnderCantoneseAndUnderChineseHongKong() {
+        val cantonese = SystemVoices.ALL.filter { it.third == "qwen3-tts" }
+        assertEquals(listOf("yue-hk-ggtts-qwen3", "zh-hk-ggtts-qwen3"), cantonese.map { it.first })
+        assertEquals(listOf("yue", "zh"), cantonese.map { it.second.language })
+        assertTrue(cantonese.all { it.second.country == "HK" })
+        // Each listed locale is one the engine answers, with the voice's own engine.
+        for ((_, locale, engine) in SystemVoices.ALL) {
+            assertEquals(engine, Languages.engineFor(locale.isO3Language, locale.isO3Country))
+        }
+        voices.save(qwen)
+        assertTrue(SystemVoices.usable("zh-hk-ggtts-qwen3", voices))
+    }
+
+    @Test
+    fun noVoiceIsListedForMandarin() {
+        assertTrue(SystemVoices.ALL.none { it.second.language == "zh" && it.second.country in setOf("CN", "TW") })
+        assertNull(Languages.engineFor("zho", "CHN"))
+        assertNull(Languages.engineFor("zho", "TWN"))
     }
 
     @Test
@@ -149,30 +190,6 @@ class SystemEngineTest {
         val out = Out()
         SynthesisSession({ Engine() }, voices).synthesize("fra", "FRA", "Bonjour", Ggtts.DEFAULT_SEED, out)
         assertEquals(listOf("error ${TtsCodes.ERROR_INVALID_REQUEST}"), out.events)
-    }
-
-    @Test
-    fun theDemoRemembersTheFilesOfAFinishedRead() {
-        val saved = mutableListOf<LoadRequest>()
-        val view = object : DemoView {
-            override fun setBusy(busy: Boolean) {}
-            override fun showStatus(text: String) {}
-            override fun showError(text: String) {}
-        }
-        val audio = object : AudioOut {
-            override fun begin(rate: Int) {}
-            override fun play(samples: FloatArray) {}
-            override fun finish() {}
-            override fun stop() {}
-            override fun save(samples: FloatArray, rate: Int, engine: String) = "/x.wav"
-        }
-        val c = DemoController({ Engine() }, view, audio, { it.run() }, { it.run() }, onSpoke = { saved += it })
-        c.speak(qwen, "今日天氣好好。", Ggtts.DEFAULT_SEED)
-        assertEquals(listOf(qwen), saved)
-        val failing = DemoController({ throw GgttsException(Ggtts.ERR_ENGINE, "no") }, view, audio, { it.run() },
-            { it.run() }, onSpoke = { saved += it })
-        failing.speak(qwen, "x", Ggtts.DEFAULT_SEED)
-        assertFalse("a failed read is not remembered", saved.size > 1)
     }
 
     /** #282 AC2: a voice saved before the document, as the positional list, loads as the same request. */

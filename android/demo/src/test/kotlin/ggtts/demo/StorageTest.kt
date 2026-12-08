@@ -3,6 +3,7 @@
 // samples still go to Music/ggtts/, and that the voices are read through the same opener whichever place a file is in.
 package ggtts.demo
 
+import ggtts.system.*
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File

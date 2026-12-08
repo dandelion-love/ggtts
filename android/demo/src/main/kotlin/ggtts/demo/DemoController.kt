@@ -6,6 +6,7 @@
 // playing anything multiplies that by the number of chunks.
 package ggtts.demo
 
+import ggtts.system.*
 import ggtts.GgttsException
 
 /** The screen, as the controller sees it. Called on the main thread only. */

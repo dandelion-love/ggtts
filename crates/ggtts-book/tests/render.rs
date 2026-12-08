@@ -268,3 +268,153 @@ fn a_chunk_rendered_alone_equals_it_in_a_full_run() {
     }
     std::fs::remove_dir_all(&clean).ok();
 }
+
+#[test]
+fn cancelled_offline_render_resumes_completed_chunks() {
+    use ggtts_book::render::{render_book_judged_cancellable, BookRender};
+    use ggtts_core::cancel::{CancelOutcome, CancelSignal};
+    use ggtts_core::pipeline::DurationJudge;
+    use ggtts_core::trace::NullEvents;
+    struct CancelAfterOne {
+        inner: Counting,
+        calls: usize,
+    }
+    impl Engine for CancelAfterOne {
+        fn info(&self) -> &EngineInfo {
+            self.inner.info()
+        }
+        fn profile(&self) -> &Profile {
+            self.inner.profile()
+        }
+        fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+            self.inner.generate(req)
+        }
+        fn supports_cancellation(&self) -> bool {
+            true
+        }
+        fn generate_cancellable(
+            &mut self,
+            req: &ChunkRequest<'_>,
+            signal: &CancelSignal,
+        ) -> Result<CancelOutcome<Generated>, EngineError> {
+            if self.calls == 1 {
+                signal.cancel();
+                return Ok(CancelOutcome::Stopped);
+            }
+            self.calls += 1;
+            self.inner.generate(req).map(CancelOutcome::Completed)
+        }
+        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+            self.inner.decode(codes)
+        }
+    }
+    let out = dir("cancellable-resume");
+    let book = Book::read(nested().bytes()).unwrap();
+    let plans = plan_book(&PROFILE, &book, DEFAULT_SEED_ROOT).unwrap();
+    let signal = CancelSignal::new();
+    let mut engine = CancelAfterOne {
+        inner: Counting::new(None),
+        calls: 0,
+    };
+    let settings = BookRender::for_profile(&PROFILE);
+    let stopped = render_book_judged_cancellable(
+        &mut engine,
+        &book,
+        &plans,
+        &out,
+        &settings,
+        &mut DurationJudge,
+        &mut NullEvents,
+        Some(&signal),
+    );
+    assert!(stopped.is_err());
+    assert!(signal.is_cancelled());
+    let resumed = render_book(&mut Counting::new(None), &book, &plans, &out).unwrap();
+    assert!(resumed
+        .iter()
+        .any(|r| matches!(&r.outcome, ChapterOutcome::Written { resumed, .. } if *resumed > 0)));
+    std::fs::remove_dir_all(out).unwrap();
+}
+
+#[test]
+fn lazy_chapter_planning_preserves_audio_and_resume() {
+    use ggtts_book::render::{render_book_lazy_cancellable, BookRender};
+    use ggtts_core::pipeline::DurationJudge;
+    use ggtts_core::trace::NullEvents;
+    let book = Book::read(nested().bytes()).unwrap();
+    let eager_dir = dir("lazy-eager");
+    let lazy_dir = dir("lazy-resume");
+    let eager = render(&mut Counting::new(None), &eager_dir).unwrap();
+    let settings = BookRender::for_profile(&PROFILE);
+    let run = |engine: &mut Counting| {
+        render_book_lazy_cancellable(
+            engine,
+            &book,
+            &PROFILE,
+            &serde_json::Value::Null,
+            &serde_json::Value::Null,
+            &lazy_dir,
+            &settings,
+            &mut DurationJudge,
+            &mut NullEvents,
+            None,
+        )
+    };
+    assert!(run(&mut Counting::new(Some(1))).is_err());
+    // The marker names the whole intended book even when an early chapter fails.
+    assert!(ggtts_book::export::export(&lazy_dir, &lazy_dir.join("partial.flac")).is_err());
+    let resumed = run(&mut Counting::new(None)).unwrap();
+    assert!(resumed.iter().any(|r| matches!(&r.outcome,
+        ChapterOutcome::Written { resumed, .. } if *resumed > 0)));
+    assert_eq!(chapter_files(&eager), chapter_files(&resumed));
+    std::fs::remove_dir_all(eager_dir).unwrap();
+    std::fs::remove_dir_all(lazy_dir).unwrap();
+}
+
+#[test]
+fn lazy_render_refuses_tracing_before_creating_output() {
+    use ggtts_book::render::{render_book_lazy_cancellable, BookRender};
+    use ggtts_core::pipeline::DurationJudge;
+    use ggtts_core::trace::Recorder;
+    let book = Book::read(nested().bytes()).unwrap();
+    let out = dir("lazy-trace-refusal");
+    let result = render_book_lazy_cancellable(
+        &mut Counting::new(None),
+        &book,
+        &PROFILE,
+        &serde_json::Value::Null,
+        &serde_json::Value::Null,
+        &out,
+        &BookRender::for_profile(&PROFILE),
+        &mut DurationJudge,
+        &mut Recorder::new(1),
+        None,
+    );
+    assert!(result.unwrap_err().contains("tracing"));
+    assert!(!out.exists());
+}
+
+#[test]
+fn lazy_render_refuses_inexact_scheduler_before_creating_output() {
+    use ggtts_book::render::{render_book_lazy_cancellable, BookRender};
+    use ggtts_core::pipeline::DurationJudge;
+    use ggtts_core::trace::NullEvents;
+    let book = Book::read(nested().bytes()).unwrap();
+    let out = dir("lazy-batch-refusal");
+    let mut settings = BookRender::for_profile(&PROFILE);
+    settings.opts.scheduler = "batched".into();
+    let result = render_book_lazy_cancellable(
+        &mut Counting::new(None),
+        &book,
+        &PROFILE,
+        &serde_json::Value::Null,
+        &serde_json::Value::Null,
+        &out,
+        &settings,
+        &mut DurationJudge,
+        &mut NullEvents,
+        None,
+    );
+    assert!(result.unwrap_err().contains("exact schedulers"));
+    assert!(!out.exists());
+}

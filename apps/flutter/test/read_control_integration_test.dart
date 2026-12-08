@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
 import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/offline_book_export.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/android_epub_import.dart';
@@ -27,6 +28,109 @@ class MemoryReaderSettings extends SettingsStore {
 }
 
 void main() {
+  testWidgets('offline export can be stopped and keeps resumable work', (
+    tester,
+  ) async {
+    final temp = Directory.systemTemp.createTempSync('ggtts-export-ui-');
+    final finished = Completer<void>();
+    final calls = <String>[];
+    Map<String, Object?>? capturedRender;
+    final job = OfflineBookExport.forTesting(
+      () => 7,
+      (token) {
+        calls.add('stop:$token');
+        finished.completeError(GgttsException(-5, 'stopped'));
+      },
+      (token) => calls.add('free:$token'),
+      (_, render, input, work, output, token) {
+        capturedRender = render;
+        calls.add('run:$input:$work:$output:$token');
+        return finished.future;
+      },
+    );
+    final target = '${temp.path}${Platform.pathSeparator}book.flac';
+    final harness = await Harness.start(
+      tester,
+      offlineExportEnabled: true,
+      offlineBookPicker: () async =>
+          '${temp.path}${Platform.pathSeparator}book.epub',
+      offlineSavePicker: () async => target,
+      offlineExportFactory: () => job,
+    );
+    try {
+      await tester.ensureVisible(find.byKey(const Key('export_book')));
+      await tester.tap(find.byKey(const Key('export_book')));
+      for (var i = 0; i < 100 && calls.isEmpty; i++) {
+        await harness.tick();
+      }
+      expect(
+        calls,
+        isNotEmpty,
+        reason: find
+            .byKey(const Key('error'))
+            .evaluate()
+            .map((e) => (e.widget as Text).data)
+            .toList()
+            .toString(),
+      );
+      await harness.waitText(
+        'Exporting audiobook. Progress is kept beside the output.',
+      );
+      expect(capturedRender!['output'], isNull);
+      expect((capturedRender!['render'] as Map)['first_chunk_ceiling'], 0);
+      expect(calls.single, contains('$target.ggtts-work'));
+      await harness.tap('Stop export');
+      await harness.waitText('Export stopped. Progress is kept for resuming.');
+      expect(calls, contains('stop:7'));
+      expect(calls, contains('free:7'));
+    } finally {
+      await harness.close();
+      temp.deleteSync(recursive: true);
+    }
+  });
+  testWidgets(
+    'offline export refuses an existing destination before starting',
+    (tester) async {
+      final temp = Directory.systemTemp.createTempSync(
+        'ggtts-export-existing-',
+      );
+      final target = File('${temp.path}${Platform.pathSeparator}book.flac');
+      target.writeAsStringSync('existing');
+      var started = false;
+      final harness = await Harness.start(
+        tester,
+        offlineExportEnabled: true,
+        offlineBookPicker: () async =>
+            '${temp.path}${Platform.pathSeparator}book.epub',
+        offlineSavePicker: () async => target.path,
+        offlineExportFactory: () {
+          started = true;
+          throw StateError('should not start');
+        },
+      );
+      try {
+        await tester.ensureVisible(find.byKey(const Key('export_book')));
+        await tester.tap(find.byKey(const Key('export_book')));
+        for (
+          var i = 0;
+          i < 100 && find.byKey(const Key('error')).evaluate().isEmpty;
+          i++
+        ) {
+          await harness.tick();
+        }
+        expect(
+          find.textContaining('existing files are not replaced'),
+          findsOneWidget,
+        );
+        expect(started, isFalse);
+        expect(target.readAsStringSync(), 'existing');
+      } finally {
+        await harness.close();
+        temp.deleteSync(recursive: true);
+      }
+    },
+  );
+
   // The engine is prepared online (the cache lacked a file, so the person chose
   // to download). A plain read must send that same offline value, or the
   // resident engine sees a changed document and reloads (a LiteRT GPU decoder
@@ -315,6 +419,59 @@ void main() {
       await harness.close();
     }
   });
+  testWidgets('adaptive EPUB following respects speech gaps and stale output', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      book: true,
+      follow: true,
+      adaptive: true,
+    );
+    try {
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('start_follow');
+      harness.worker!.send('adaptive-first');
+      await harness.waitText('1 / 2 · One');
+      for (
+        var i = 0;
+        i < 30 &&
+            find.byKey(const Key('active_spoken_text')).evaluate().isEmpty;
+        i++
+      ) {
+        await harness.tick();
+      }
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      harness.worker!.send('adaptive-gap');
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
+      harness.worker!.send('adaptive-stale-second');
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
+      expect(find.text('1 / 2 · One'), findsOneWidget);
+      harness.worker!.send('adaptive-second');
+      await harness.waitText('2 / 2 · Two');
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      await harness.tap('Pause');
+      await harness.waitText('Resume');
+      expect(find.text('2 / 2 · Two'), findsOneWidget);
+      await harness.tap('Resume');
+      await harness.waitText('Pause');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+      expect(find.byKey(const Key('active_spoken_text')), findsNothing);
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets('desktop follows generated text with an explicit timing label', (
     tester,
   ) async {
@@ -1062,6 +1219,7 @@ class Harness {
     int? playbackPrebufferMs,
     bool book = false,
     bool follow = false,
+    bool adaptive = false,
     bool followGeneration = false,
     bool followHandoff = false,
     bool recovery = false,
@@ -1069,6 +1227,10 @@ class Harness {
     bool steering = false,
     Future<bool> Function(String, String?)? prefetchSteering,
     bool downloadFirst = false,
+    bool? offlineExportEnabled,
+    Future<String?> Function()? offlineBookPicker,
+    Future<String?> Function()? offlineSavePicker,
+    OfflineBookExport Function()? offlineExportFactory,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -1135,6 +1297,10 @@ class Harness {
               )
             : null,
         home: ReadPage(
+          offlineExportEnabledOverride: offlineExportEnabled,
+          offlineBookPicker: offlineBookPicker,
+          offlineSavePicker: offlineSavePicker,
+          offlineExportFactory: offlineExportFactory,
           prepare: (doc) async =>
               downloadFirst && (doc['load'] as Map)['offline'] == true
               ? throw StateError(
@@ -1193,6 +1359,9 @@ class Harness {
               : null,
           controlEntry: fakeControl,
           renderEntry: fakeRender,
+          adaptiveTrialOverride: adaptive ? true : null,
+          adaptiveConfig: adaptive ? const {'waitMs': 7000} : null,
+          allowMissingAdaptiveClockForTesting: adaptive,
           followPlaybackOverride: follow,
           followHandoffOverride: followHandoff,
           followRecoveryOverride: recovery,
@@ -1385,6 +1554,24 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
           });
           parent.send({'audioReady': true, 'rate': 10});
           parent.send({'audioHandedOff': true, 'rate': 10});
+        case 'adaptive-first':
+        case 'adaptive-gap':
+        case 'adaptive-stale-second':
+        case 'adaptive-second':
+          final head = command == 'adaptive-first'
+              ? 2
+              : (command == 'adaptive-gap' ? 5 : 6);
+          parent.send({
+            'adaptiveReadId': request['adaptiveReadId'],
+            'adaptivePresentation': {
+              'observedAtUs':
+                  developer.Timeline.now -
+                  (command == 'adaptive-stale-second' ? 2000000 : 0),
+              'head': head,
+              'submitted': 10,
+              'rate': 10,
+            },
+          });
         case 'adaptive-safe-failure':
           parent.send({'adaptiveSafe': true});
           parent.send({'error': 'safe pre-allocation refusal'});
@@ -1476,6 +1663,8 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
         case 'bufferedAudio':
           parent.send({'audioReady': true, 'buffered': true});
         case 'stopped':
+          if (request['adaptiveTrial'] == true)
+            parent.send({'adaptiveSafe': true});
           parent.send({'stopped': true});
           commands.close();
         case 'done':

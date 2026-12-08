@@ -338,3 +338,55 @@ fn rejected_first_draw_keeps_second_seed_and_feedback_audio() {
     }
     std::fs::remove_dir_all(book_path.parent().unwrap()).ok();
 }
+
+#[test]
+fn streamed_join_matches_previous_whole_file_across_gaps_and_silence() {
+    let (dir, plan, file) = fixture("join-byte-parity");
+    let chapter_dir = dir.join(file.file_stem().unwrap());
+    let tags = vec![("TITLE".to_string(), "Parity fixture".to_string())];
+    for (case, floor) in [
+        ("mixed", PROFILE.level_floor),
+        ("silent", PROFILE.level_floor),
+        ("negative-floor", -0.1),
+    ] {
+        let mut profile = PROFILE;
+        profile.level_floor = floor;
+        let mut joined = Vec::new();
+        for (i, chunk) in plan.chunks.iter().enumerate() {
+            let source: Vec<i16> = (0..(4003 + i * 37))
+                .map(|n| {
+                    if case == "silent" {
+                        0
+                    } else {
+                        match n % 7 {
+                            0 => 0,
+                            1 => 1,
+                            2 => -12,
+                            3 => 32767,
+                            4 => -32768,
+                            5 => 237,
+                            _ => -14620,
+                        }
+                    }
+                })
+                .collect();
+            let encoded = ggtts_core::flac::encode_flac(&source, 24_000).unwrap();
+            std::fs::write(chapter_dir.join(chunk_file(i)), encoded).unwrap();
+            joined.extend(source.iter().map(|&x| x as f32 / 32768.0));
+            if i + 1 < plan.chunks.len() {
+                joined.resize(
+                    joined.len() + gap_samples(&profile, &chunk.punct, chunk.last_in_para, 24_000),
+                    0.0,
+                );
+            }
+        }
+        level(&profile, &mut joined);
+        let samples: Vec<i16> = joined.into_iter().map(to_i16).collect();
+        let original =
+            ggtts_book::flac::with_tags(&ggtts_core::flac::encode_flac(&samples, 24_000).unwrap(), &tags).unwrap();
+        let output = dir.join(format!("{case}.flac"));
+        ggtts_book::render::join_chapter(&profile, &chapter_dir, &plan, &output, &tags).unwrap();
+        assert_eq!(std::fs::read(output).unwrap(), original, "{case}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}

@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Changed
+
+- **The Flutter app's Android build carries the Kotlin binding and the shared system engine** ([#939](https://github.com/dandelion-love/ggtts/issues/939)). Its native library is built with the JNI entry points, so one `libggtts_ffi.so` serves Dart and Kotlin, and `check_android_apk.py` refuses an APK without them. The app compiles `android/ggtts` and `android/system` from their own sources. This prepares the app to host the Android system text-to-speech engine (#940); it registers no engine yet.
+
 ## v1.0.7 (2026-12-08)
 
 ### Added

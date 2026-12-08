@@ -29,6 +29,15 @@ android {
         versionName = flutter.versionName
     }
 
+    // The Kotlin binding (android/ggtts) and the shared Android system TTS engine (android/system), compiled from
+    // their own sources: no copies, and no AAR whose jniLibs would add a second libggtts_ffi.so. The binding loads
+    // the app's own libggtts_ffi.so, which tool/build_native.sh builds with the JNI entry points.
+    val sharedAndroid = rootProject.projectDir.parentFile.parentFile.parentFile.resolve("android")
+    sourceSets["main"].java.srcDirs(
+        sharedAndroid.resolve("ggtts/src/main/kotlin"),
+        sharedAndroid.resolve("system/src/main/kotlin"),
+    )
+
     testOptions.unitTests.all {
         it.systemProperty("ggtts.repoRoot", rootProject.projectDir.parentFile.parentFile.parentFile.absolutePath)
     }
@@ -45,6 +54,8 @@ android {
             }
         }
         release {
+            // The binding's JNI entry points are named after ggtts.Native and its callback interface: keep them.
+            proguardFiles(rootProject.projectDir.parentFile.parentFile.parentFile.resolve("android/ggtts/consumer-rules.pro"))
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")

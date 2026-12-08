@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ggtts as a system TTS engine: its settings are the app's own screen (load a model there, and Android's
+     text-to-speech speaks with it). -->
+<tts-engine xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="dev.ggtts.ggtts_app.MainActivity" />

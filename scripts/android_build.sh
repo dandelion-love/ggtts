@@ -507,7 +507,7 @@ app() { # OUT_DIR
     # The library's release AAR, the demo's debug APK (debug-signed, so it installs with adb), and the demo's JVM tests
     # (its error path, against a fake binding).
     "$gradle" --no-daemon --console=plain -p "$root/android" -Pggtts.jniLibs="$jni" -Pggtts.meta="$meta" \
-        :ggtts:assembleRelease :demo:assembleDebug :demo:testDebugUnitTest
+        :ggtts:assembleRelease :demo:assembleDebug :system:testDebugUnitTest :demo:testDebugUnitTest
     cp "$root/android/ggtts/build/outputs/aar/ggtts-release.aar" "$out/ggtts.aar"
     cp "$root/android/demo/build/outputs/apk/debug/demo-debug.apk" "$out/ggtts-demo-debug.apk"
     check_aar "$out/ggtts.aar"

@@ -2,7 +2,7 @@
 // the options schema names them (Ggtts.optionsSchema()). The app never checks a key itself: the binding refuses one it
 // does not take, by its key, so an option the binding gains reaches the app's requests and saved voices with no new
 // field here. Plain Kotlin, no Android and no JSON library, so the JVM tests and the host binding test run it as is.
-package ggtts.demo
+package ggtts.system
 
 /**
  * An options document: section name to key to value. A value is a String, a Long, a Double, a Boolean or a List of

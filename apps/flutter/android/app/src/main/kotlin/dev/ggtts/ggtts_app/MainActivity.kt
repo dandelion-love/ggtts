@@ -77,6 +77,18 @@ class MainActivity : FlutterActivity() {
                     result.success(token?.takeIf { it.matches(Regex("[0-9a-f]{64}")) })
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/benchmark_device")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "info") result.notImplemented() else result.success(mapOf(
+                    "manufacturer" to android.os.Build.MANUFACTURER,
+                    "model" to android.os.Build.MODEL,
+                    "device" to android.os.Build.DEVICE,
+                    "android_sdk" to android.os.Build.VERSION.SDK_INT,
+                    "soc_model" to if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else null,
+                    "debuggable" to (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0),
+                    "app_version" to runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
+                ))
+            }
         sharedTextChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_text").also { channel ->
             channel.setMethodCallHandler { call, result ->
                 if (call.method == "take") result.success(sharedText.take()) else result.notImplemented()
@@ -111,6 +123,8 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SystemEngineChannel.NAME)
+            .setMethodCallHandler { call, result -> SystemEngineChannel.handle(applicationContext, call, result) }
         AndroidPlaybackBridge.configure(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_feedback")
             .setMethodCallHandler { call, result ->

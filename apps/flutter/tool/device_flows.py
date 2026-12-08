@@ -52,6 +52,7 @@ LONG_CEILING = 120
 FLOWS = [
     "fresh-install",
     "short-line",
+    "ui-benchmark",
     "story-154",
     "story-46s",
     "long-chunks",
@@ -468,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     for f in flows:
         reads = "; ".join(
             f"{r.get('label')}: {r.get('ended')}, {r.get('rtf_line')}, first audio {r.get('first_audio_s')} s, "
-            f"underruns {r.get('underruns')}"
+            f"UI empty transitions {r.get('ui_empty_transitions')}"
             for r in f.get("reads", [])
         )
         say(f"{'PASS' if f.get('passed') else 'FAIL'} {f.get('name')} ({f.get('seconds')} s) {reads} {f.get('error') or ''}")

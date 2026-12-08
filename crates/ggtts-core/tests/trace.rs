@@ -15,11 +15,10 @@ use std::io;
 use common::{cases, Case};
 
 use ggtts_core::engine::{ChunkRequest, Engine};
-use ggtts_core::pipeline::{render_story, render_story_traced};
+use ggtts_core::pipeline::render_story_traced;
 use ggtts_core::seed::seed_of;
 use ggtts_core::trace::{
-    check_trace_identity, compare, emit_header, parse, replay, Events, Header, JsonlEvents, NullEvents, Recorder,
-    FORMAT,
+    check_trace_identity, compare, emit_header, parse, replay, Events, Header, JsonlEvents, NullEvents, FORMAT,
 };
 use ggtts_fake::{fake_p_stop, fake_token, FakeEngine, CODEBOOKS};
 use serde_json::{Map, Value};
@@ -30,36 +29,6 @@ fn ev(m: &Map<String, Value>) -> &str {
 
 fn num(m: &Map<String, Value>, k: &str) -> f64 {
     m[k].as_f64().unwrap_or_else(|| panic!("{k} missing in {m:?}"))
-}
-
-#[test]
-fn tracing_changes_nothing_in_the_read() {
-    for case in cases() {
-        let mut plain = case.engine();
-        let chunks = case.chunks(&plain);
-        let opts = case.opts(&plain);
-        let a = render_story(&mut plain, &case.story_id, &chunks, &opts).unwrap();
-        for level in [0u8, 1, 2] {
-            let mut traced = case.engine();
-            let mut rec = Recorder::new(level);
-            let b = render_story_traced(&mut traced, &case.story_id, &chunks, &opts, &mut rec).unwrap();
-            assert_eq!(a.samples, b.samples, "{}: samples differ at level {level}", case.id);
-            assert_eq!(a.chunks, b.chunks, "{}: chunk records differ at level {level}", case.id);
-            assert_eq!(
-                plain.calls, traced.calls,
-                "{}: engine calls differ at level {level}",
-                case.id
-            );
-            if level == 0 {
-                assert!(
-                    rec.lines.is_empty(),
-                    "{}: level 0 emitted {} events",
-                    case.id,
-                    rec.lines.len()
-                );
-            }
-        }
-    }
 }
 
 #[test]

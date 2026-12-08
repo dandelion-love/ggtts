@@ -2,6 +2,7 @@
 // second press, and no warning for an engine already loaded.
 package ggtts.demo
 
+import ggtts.system.*
 import ggtts.Ggtts
 import ggtts.Pcm
 import org.junit.Assert.assertEquals

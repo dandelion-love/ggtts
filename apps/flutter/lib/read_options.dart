@@ -34,6 +34,35 @@ int? adaptiveBufferWait(Map<String, Object?> saved) {
   return value;
 }
 
+/// Whether shared adaptive playback is chosen when nothing is saved. Off: on a
+/// Galaxy Z Fold5 the default planning reached a story's first audio in 2.5 s
+/// at RTF 0.60, against 10.2 s at RTF 0.73 with shared adaptive planning.
+/// Opt in with a positive `output.adaptive_buffer_ms`.
+const bool sharedAdaptiveIsDefault = false;
+
+/// Select the shared adaptive policy only when it is the default ([enabled])
+/// and no explicit output policy or unsupported stream mode takes precedence.
+bool useSharedAdaptiveByDefault({
+  required Map<String, Object?> settings,
+  required bool nativeAvailable,
+  required bool cancellable,
+  required bool frameStreaming,
+  bool enabled = sharedAdaptiveIsDefault,
+}) {
+  if (!enabled) return false;
+  final output = settings['output'];
+  if (output is Map && output.containsKey('adaptive_buffer_ms')) return false;
+  final render = settings['render'];
+  final observe = settings['observe'];
+  if (render is Map && render['seed'] != null) return false;
+  if (observe is Map && observe.isNotEmpty) return false;
+  return nativeAvailable &&
+      cancellable &&
+      !frameStreaming &&
+      supportsAllFrameOutput(settings) &&
+      playbackPrebufferMs(settings) == 0;
+}
+
 /// A saved value, including explicit zero, wins over a diagnostic override.
 int effectivePlaybackPrebufferMs(
   Map<String, Object?> saved, {

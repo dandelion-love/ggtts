@@ -9,6 +9,9 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+/// Initial maximum buffer wait for interactive playback.
+pub const DEFAULT_PLAYBACK_WAIT_MS: u32 = 7_000;
+
 /// Immutable bounds. Frames are mono samples at `rate_hz`.
 #[derive(Debug, Clone, Copy)]
 pub struct Config {
@@ -45,6 +48,8 @@ pub enum ReleaseReason {
     Sentence,
     EndOfInput,
     EstimatedReserve,
+    /// Downstream reserve is low and queued audio can prevent a gap.
+    DownstreamLow,
     Deadline,
     Capacity,
 }
@@ -73,6 +78,9 @@ pub struct AdaptiveBuffer {
     acknowledged: u64,
     in_flight: usize,
     waiting_boundary: bool,
+    /// A prefetch boundary drained before queued audio became available.
+    urgent_boundary: bool,
+    prefetch_at_boundary: bool,
     // Latest boundary reset or final ACK: earlier wait time is ineligible.
     wait_clock_floor: Option<std::time::Instant>,
     eof: bool,
@@ -121,6 +129,8 @@ impl AdaptiveBuffer {
             acknowledged: 0,
             in_flight: 0,
             waiting_boundary: false,
+            urgent_boundary: false,
+            prefetch_at_boundary: false,
             wait_clock_floor: None,
             eof: false,
             stopped: false,
@@ -143,6 +153,18 @@ impl AdaptiveBuffer {
             stall_last_ack: 0,
             stall_pause_epoch: 0,
         })
+    }
+
+    /// Permit crossing a sentence boundary while earlier output remains in
+    /// flight when the next reserve meets the target, input has ended, or
+    /// downstream reserve is low enough that withholding PCM risks a gap.
+    /// Must be enabled before the producer writes any PCM.
+    pub fn enable_boundary_prefetch(&mut self) -> Result<(), &'static str> {
+        if self.written != 0 || self.eof || self.stopped || self.failure.is_some() {
+            return Err("boundary prefetch must be enabled before output starts");
+        }
+        self.prefetch_at_boundary = true;
+        Ok(())
     }
 
     pub fn queued_frames(&self) -> usize {
@@ -231,6 +253,11 @@ impl AdaptiveBuffer {
             .len()
             .min(self.cfg.capacity_frames - self.pcm.len() - self.in_flight);
         let next = self.written.checked_add(n as u64).ok_or("sample offset overflow")?;
+        if self.written == 0 && n > 0 {
+            // Startup reserve can only accumulate after the first PCM arrives.
+            // Do not charge a consumer wait that began during model inference.
+            self.wait_clock_floor = Some(std::time::Instant::now());
+        }
         self.pcm.extend(input[..n].iter().copied());
         self.written = next;
         Ok(n)
@@ -246,6 +273,9 @@ impl AdaptiveBuffer {
         if self.stopped || self.eof || self.failure.is_some() {
             return Err("buffer closed");
         }
+        if self.written == 0 {
+            return Err("sentence boundary before audio");
+        }
         if self.written == self.consumed {
             // A marker may arrive just after the consumer submitted the last
             // sample. Re-gate future output; it is not an error or a new sample.
@@ -253,6 +283,7 @@ impl AdaptiveBuffer {
             self.waiting_boundary = self.in_flight > 0;
             self.waiting = Duration::ZERO;
             if !self.waiting_boundary {
+                self.urgent_boundary = self.prefetch_at_boundary;
                 self.wait_clock_floor = Some(now);
             }
             return Ok(());
@@ -328,6 +359,7 @@ impl AdaptiveBuffer {
         self.acknowledged = offset;
         if self.in_flight == 0 && self.waiting_boundary {
             self.waiting_boundary = false;
+            self.urgent_boundary = self.prefetch_at_boundary;
             self.wait_clock_floor = Some(now);
         }
         Ok(())
@@ -336,7 +368,7 @@ impl AdaptiveBuffer {
     /// Advance only the controller's waiting time; callers exclude user pause.
     /// The deadline is a policy target, not a bound on blocked native graphs.
     pub fn advance_wait(&mut self, elapsed: Duration) {
-        if !self.paused && !self.playing && !self.stopped && !self.waiting_boundary {
+        if self.written > 0 && !self.paused && !self.playing && !self.stopped && !self.waiting_boundary {
             self.waiting = self.waiting.saturating_add(elapsed);
         }
     }
@@ -358,6 +390,22 @@ impl AdaptiveBuffer {
             return State::Paused;
         }
         if self.waiting_boundary && self.in_flight > 0 {
+            if self.prefetch_at_boundary && !self.pcm.is_empty() {
+                let reason = if self.eof || self.pcm.len() >= self.target {
+                    Some(ReleaseReason::EstimatedReserve)
+                } else if self.in_flight <= self.cfg.min_frames {
+                    Some(ReleaseReason::DownstreamLow)
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    self.waiting_boundary = false;
+                    self.playing = true;
+                    self.release_reason = reason;
+                    self.waiting = Duration::ZERO;
+                    return State::Ready(reason);
+                }
+            }
             return State::Waiting;
         }
         if self.eof && self.pcm.is_empty() && self.in_flight == 0 {
@@ -368,6 +416,25 @@ impl AdaptiveBuffer {
             return State::Waiting;
         }
         if self.playing {
+            return State::Ready(self.release_reason);
+        }
+        // An unmarked chunk can drain the software queue without entering
+        // `waiting_boundary`. Once playback has started, do not hold the next
+        // queued audio while the downstream reserve is already low.
+        if self.prefetch_at_boundary && self.consumed > 0 && self.in_flight <= self.cfg.min_frames {
+            self.urgent_boundary = false;
+            self.playing = true;
+            self.release_reason = ReleaseReason::DownstreamLow;
+            self.waiting = Duration::ZERO;
+            self.wait_clock_floor = None;
+            return State::Ready(self.release_reason);
+        }
+        if self.urgent_boundary {
+            self.urgent_boundary = false;
+            self.playing = true;
+            self.release_reason = ReleaseReason::DownstreamLow;
+            self.waiting = Duration::ZERO;
+            self.wait_clock_floor = None;
             return State::Ready(self.release_reason);
         }
         let reason = if !self.sentence_ends.is_empty() {
@@ -387,6 +454,7 @@ impl AdaptiveBuffer {
             self.playing = true;
             self.release_reason = why;
             self.waiting = Duration::ZERO;
+            self.wait_clock_floor = None;
             State::Ready(why)
         } else {
             State::Waiting

@@ -164,3 +164,205 @@ fn actual_condvar_wait_excludes_pre_ack_interval() {
 fn negative_control_reproduces_pre_ack_credit() {
     actual_wait_loop(true);
 }
+
+#[test]
+fn optional_prefetch_crosses_with_reserve_or_low_downstream() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.enable_boundary_prefetch().unwrap();
+    b.push(&[1.; 20]).unwrap();
+    b.sentence_end().unwrap();
+    b.push(&[3.; 19]).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::Sentence));
+    assert_eq!(b.take(20), vec![1.; 20]);
+    assert_eq!(b.state(), State::Waiting);
+    b.acknowledge_through(10).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::DownstreamLow));
+    assert_eq!(b.take(19), vec![3.; 19]);
+    b.acknowledge_through(39).unwrap();
+    assert!(b.enable_boundary_prefetch().is_err());
+}
+
+#[test]
+fn optional_prefetch_crosses_when_reserve_target_is_met() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.enable_boundary_prefetch().unwrap();
+    b.push(&[1.; 20]).unwrap();
+    b.sentence_end().unwrap();
+    b.push(&[3.; 19]).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::Sentence));
+    assert_eq!(b.take(20), vec![1.; 20]);
+    assert_eq!(b.state(), State::Waiting);
+    b.push(&[3.]).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::EstimatedReserve));
+    assert_eq!(b.take(20), vec![3.; 20]);
+}
+
+#[test]
+fn optional_prefetch_can_flush_a_short_final_tail() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.enable_boundary_prefetch().unwrap();
+    b.push(&[1.; 20]).unwrap();
+    b.sentence_end().unwrap();
+    b.push(&[3.]).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::Sentence));
+    assert_eq!(b.take(20), vec![1.; 20]);
+    assert_eq!(b.state(), State::Waiting);
+    b.end_input().unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::EstimatedReserve));
+    assert_eq!(b.take(1), [3.]);
+    b.acknowledge_through(21).unwrap();
+    assert_eq!(b.state(), State::Finished);
+}
+
+#[test]
+fn low_downstream_does_not_emit_missing_audio_or_bypass_pause() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.enable_boundary_prefetch().unwrap();
+    b.push(&[1.; 20]).unwrap();
+    b.sentence_end().unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::Sentence));
+    assert_eq!(b.take(20), vec![1.; 20]);
+    b.acknowledge_through(10).unwrap();
+    assert_eq!(b.state(), State::Waiting);
+    b.set_paused(true);
+    b.push(&[2.]).unwrap();
+    assert_eq!(b.state(), State::Paused);
+    b.set_paused(false);
+    assert_eq!(b.state(), State::Ready(ReleaseReason::DownstreamLow));
+    assert_eq!(b.take(1), [2.]);
+}
+
+#[test]
+fn full_ack_releases_queued_or_later_arriving_pcm_without_deadline() {
+    for queued_before_ack in [true, false] {
+        let mut b = AdaptiveBuffer::new(config()).unwrap();
+        b.enable_boundary_prefetch().unwrap();
+        b.push(&[1.; 20]).unwrap();
+        b.sentence_end().unwrap();
+        assert_eq!(b.state(), State::Ready(ReleaseReason::Sentence));
+        assert_eq!(b.take(20), vec![1.; 20]);
+        if queued_before_ack {
+            b.push(&[2.]).unwrap();
+        }
+        assert_eq!(b.state(), State::Waiting);
+        b.acknowledge_through(20).unwrap();
+        if !queued_before_ack {
+            assert_eq!(b.state(), State::Waiting);
+            b.push(&[2.]).unwrap();
+        }
+        assert_eq!(b.state(), State::Ready(ReleaseReason::DownstreamLow));
+        assert_eq!(b.take(1), [2.]);
+    }
+}
+
+#[test]
+fn full_ack_without_prefetch_keeps_the_sentence_fence() {
+    let mut b = fenced();
+    b.acknowledge_through(2).unwrap();
+    assert_eq!(b.state(), State::Waiting);
+    b.advance_wait(Duration::from_millis(100));
+    assert_eq!(b.state(), State::Ready(ReleaseReason::Deadline));
+}
+
+#[test]
+fn late_boundary_after_full_ack_keeps_urgent_delivery() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.enable_boundary_prefetch().unwrap();
+    b.push(&[1.; 20]).unwrap();
+    b.advance_wait(Duration::from_millis(100));
+    assert!(matches!(b.state(), State::Ready(_)));
+    assert_eq!(b.take(20), vec![1.; 20]);
+    b.acknowledge_through(20).unwrap();
+    b.sentence_end().unwrap();
+    b.push(&[2.]).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::DownstreamLow));
+    assert_eq!(b.take(1), [2.]);
+}
+
+#[test]
+fn shared_consumer_wakes_after_a_full_downstream_ack() {
+    use std::sync::{mpsc, Arc};
+    let b = Arc::new(SharedAdaptiveBuffer::new(config()).unwrap());
+    b.enable_boundary_prefetch().unwrap();
+    b.push_all(&[1.; 20]).unwrap();
+    b.sentence_end().unwrap();
+    b.push_all(&[2.]).unwrap();
+    assert_eq!(b.take_blocking(20).unwrap().unwrap(), vec![1.; 20]);
+    let (tx, rx) = mpsc::channel();
+    let (waiting_tx, waiting_rx) = mpsc::channel();
+    let other = Arc::clone(&b);
+    let worker = std::thread::spawn(move || {
+        tx.send(other.take_inner_with_clock(1, Instant::now, Some(&waiting_tx), false))
+            .unwrap()
+    });
+    waiting_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    b.acknowledge_through(20).unwrap();
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap(),
+        TakeResult::Frames(vec![2.])
+    );
+    worker.join().unwrap();
+}
+
+#[test]
+fn empty_boundary_cannot_bypass_initial_buffering() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.enable_boundary_prefetch().unwrap();
+    assert!(b.sentence_end().is_err());
+    b.push(&[1.]).unwrap();
+    assert_eq!(b.state(), State::Waiting);
+}
+
+#[test]
+fn startup_arrival_excludes_consumer_wait_started_before_first_pcm() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    let before_arrival = Instant::now() - Duration::from_secs(5);
+    b.push(&[1.]).unwrap();
+    b.advance_wait_since(before_arrival, Instant::now());
+    assert!(b.waiting < Duration::from_secs(1));
+    assert_eq!(b.state(), State::Waiting);
+}
+
+#[test]
+fn low_downstream_reserve_releases_audio_after_unmarked_queue_exhaustion() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.enable_boundary_prefetch().unwrap();
+    b.push(&[1.0; 20]).unwrap();
+    b.advance_wait(Duration::from_millis(100));
+    assert_eq!(b.state(), State::Ready(ReleaseReason::Deadline));
+    assert_eq!(b.take(20).len(), 20);
+    b.push(&[2.0; 2]).unwrap();
+    assert_eq!(b.state(), State::Waiting, "healthy downstream reserve still waits");
+    b.acknowledge_through_at(11, Instant::now()).unwrap();
+    assert_eq!(b.state(), State::Ready(ReleaseReason::DownstreamLow));
+    assert_eq!(b.take(2), [2.0, 2.0]);
+}
+
+#[test]
+fn unmarked_exhaustion_respects_prefetch_pause_and_stop() {
+    for prefetch in [false, true] {
+        let mut b = AdaptiveBuffer::new(config()).unwrap();
+        if prefetch {
+            b.enable_boundary_prefetch().unwrap();
+        }
+        b.push(&[1.0; 20]).unwrap();
+        b.advance_wait(Duration::from_millis(100));
+        assert_eq!(b.state(), State::Ready(ReleaseReason::Deadline));
+        assert_eq!(b.take(20).len(), 20);
+        b.acknowledge_through_at(20, Instant::now()).unwrap();
+        b.push(&[2.0; 2]).unwrap();
+        b.set_paused(true);
+        assert_eq!(b.state(), State::Paused);
+        b.set_paused(false);
+        assert_eq!(
+            b.state(),
+            if prefetch {
+                State::Ready(ReleaseReason::DownstreamLow)
+            } else {
+                State::Waiting
+            }
+        );
+        b.stop();
+        assert_eq!(b.state(), State::Stopped);
+    }
+}

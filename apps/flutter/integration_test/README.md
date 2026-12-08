@@ -39,7 +39,8 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
   packed (`native`: they are built outside git), and per
   flow: passed or not, the error, and per read how it ended, the timing panel's RTF line, the first-audio time
   ("First audio handed to output after X s"), and how many times the output buffer showed "Buffer empty" after the
-  first audio (a read whose generation falls behind playback). A failed flow adds an app-only PNG, and a failed run
+  first audio. This is a UI observation, not an audio underrun or a measurement of audible gaps; it may miss an empty
+  output track. A failed flow adds an app-only PNG, and a failed run
   a whole-screen capture. `DIR/flutter-test.log` is the test's own log.
 * `scripts/rc_gate.py` takes this report (`--device-report`), runs it on an attached phone (`--device-serial`), or
   records a waiver (`--device-waiver`): see CONTRIBUTING.md, "The app on a phone".

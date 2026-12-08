@@ -143,6 +143,7 @@ pub(super) fn overlapped<'o>(
                 obs,
                 stop_on_abort,
                 acc,
+                None,
             )
             .map(|(draw, _)| draw)
         };

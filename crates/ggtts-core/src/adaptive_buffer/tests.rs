@@ -559,3 +559,16 @@ fn simulations_fast_slow_bursty_and_rate_changes_preserve_samples() {
         assert_eq!(run.output, (0..1000).map(|v| v as f32).collect::<Vec<_>>());
     }
 }
+
+#[test]
+fn startup_wait_begins_with_first_pcm_not_inference() {
+    let mut b = AdaptiveBuffer::new(config()).unwrap();
+    b.advance_wait(Duration::from_secs(30));
+    assert_eq!(b.state(), State::Waiting);
+    b.push(&[1.]).unwrap();
+    assert_eq!(b.state(), State::Waiting);
+    b.advance_wait(Duration::from_secs(2));
+    assert_eq!(b.state(), State::Waiting);
+    b.advance_wait(Duration::from_secs(1));
+    assert_eq!(b.state(), State::Ready(ReleaseReason::Deadline));
+}

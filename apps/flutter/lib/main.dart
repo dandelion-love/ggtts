@@ -67,6 +67,7 @@ import 'saved_reads.dart';
 import 'saved_reads_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
+import 'offline_book_export.dart';
 import 'android_epub_import.dart';
 import 'system_engine.dart';
 import 'android_epub_inspection.dart'
@@ -308,6 +309,7 @@ Future<void> renderWithSession(
   var audioAttached = false;
   var audioReady = false;
   int? sampleRate;
+  var adaptiveFollowStart = 0;
   PcmQueue? queue;
   PendingRead? pending;
   // Sink-owned policy, validated before dispatch. The trial override remains
@@ -422,11 +424,23 @@ Future<void> renderWithSession(
       Object? renderFailure;
       StackTrace? renderFailureStack;
       try {
+        final pieceTiming = Stopwatch()..start();
+        var pieceIndex = 0;
         await session.render(
           Map<String, Object?>.from(request['load'] as Map),
           request['text'] as String,
           Map<String, Object?>.from(request['render'] as Map),
           (piece) {
+            if (const bool.fromEnvironment('GGTTS_TRACE_PIECE_TIMING')) {
+              port.send({
+                'pieceTiming': {
+                  'index': pieceIndex++,
+                  'elapsed_us': pieceTiming.elapsedMicroseconds,
+                  'frames': piece.samples.length,
+                  'rate': piece.rate,
+                },
+              });
+            }
             adaptiveProducer?.beginPiece(piece);
             final deferEmpty =
                 request['adaptiveTrial'] == true &&
@@ -517,6 +531,10 @@ Future<void> renderWithSession(
             return true;
           },
           cancellationToken: cancellable ? request['token'] as int : null,
+          adaptivePlanningClock: request['adaptivePlanningOpening'] is int
+              ? request['adaptiveClock'] as int
+              : null,
+          adaptiveOpeningCeiling: request['adaptivePlanningOpening'] as int?,
           onEvidence: evidenceIndex == null && !followEvidence
               ? null
               : (piece) {
@@ -551,6 +569,40 @@ Future<void> renderWithSession(
           onBoundary: request['boundaryEvents'] == true
               ? (boundary) {
                   adaptiveProducer?.boundary(boundary);
+                  if (request['adaptiveTrial'] == true &&
+                      (followEvidence || evidenceIndex != null)) {
+                    final speechEnd = boundary.speechEnd;
+                    if (speechEnd == null || sampleRate == null) {
+                      evidenceIndex?.invalidate();
+                      if (followEvidence) port.send({'followInvalid': true});
+                    } else {
+                      try {
+                        evidenceIndex?.add(
+                          chunk: boundary.chunk,
+                          text: boundary.text,
+                          start: adaptiveFollowStart,
+                          speechEnd: speechEnd,
+                          end: boundary.end,
+                          rate: sampleRate!,
+                        );
+                      } catch (_) {
+                        evidenceIndex?.invalidate();
+                      }
+                      if (followEvidence) {
+                        port.send({
+                          'followChunk': {
+                            'chunk': boundary.chunk,
+                            'text': boundary.text,
+                            'start': adaptiveFollowStart,
+                            'speechEnd': speechEnd,
+                            'end': boundary.end,
+                            'rate': sampleRate,
+                          },
+                        });
+                      }
+                      adaptiveFollowStart = boundary.end;
+                    }
+                  }
                   port.send({
                     'boundary': {
                       'chunk': boundary.chunk,
@@ -1181,6 +1233,11 @@ class ReadPage extends StatefulWidget {
     this.adaptiveTrialOverride,
     this.adaptiveConfig,
     this.allowMissingAdaptiveClockForTesting = false,
+    this.offlineExportEnabledOverride,
+    this.offlineBookPicker,
+    this.epubPicker,
+    this.offlineSavePicker,
+    this.offlineExportFactory,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -1243,6 +1300,16 @@ class ReadPage extends StatefulWidget {
   final Map<String, int>? adaptiveConfig;
   @visibleForTesting
   final bool allowMissingAdaptiveClockForTesting;
+  @visibleForTesting
+  final bool? offlineExportEnabledOverride;
+  @visibleForTesting
+  final Future<String?> Function()? offlineBookPicker;
+  @visibleForTesting
+  final Future<String?> Function()? epubPicker;
+  @visibleForTesting
+  final Future<String?> Function()? offlineSavePicker;
+  @visibleForTesting
+  final OfflineBookExport Function()? offlineExportFactory;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -1283,10 +1350,52 @@ class _ReadPageState extends State<ReadPage> {
       widget.followRecoveryOverride ?? experimentalRouteRecovery;
   late final ResidentWorkerClient _resident;
   final _queue = QueueController();
+  bool _nativeAdaptiveChecked = false;
+  int? _nativeAdaptiveWait;
+
+  int? get _sharedAdaptiveWait {
+    if (!_nativeAdaptiveChecked) {
+      _nativeAdaptiveChecked = true;
+      try {
+        final library = openGgtts();
+        final engine = Ggtts(library);
+        final wait = engine.adaptiveDefaultWaitMs();
+        if (wait != null &&
+            engine.supportsBoundaryEvents &&
+            engine.supportsAdaptivePlanning) {
+          AdaptiveTrialApi(library);
+          _nativeAdaptiveWait = wait;
+        }
+      } catch (_) {
+        _nativeAdaptiveWait = null;
+      }
+    }
+    return _nativeAdaptiveWait;
+  }
+
   bool get _adaptiveTrial {
     final output = _settings['output'];
     final wait = output is Map ? output['adaptive_buffer_ms'] : null;
-    return widget.adaptiveTrialOverride ?? (wait is int && wait > 0);
+    if (widget.adaptiveTrialOverride != null)
+      return widget.adaptiveTrialOverride!;
+    if (wait != null) return wait is int && wait > 0;
+    if (widget.controlEntry != null ||
+        widget.renderEntry != renderWorker ||
+        widget.prepare != null ||
+        widget.prepareWithProgress != null)
+      return false;
+    return useSharedAdaptiveByDefault(
+      settings: _settings,
+      nativeAvailable: _sharedAdaptiveWait != null,
+      cancellable: _caps?['cancellable'] == true,
+      frameStreaming: _frameSelected,
+    );
+  }
+
+  int? get _adaptiveOpening {
+    const override = int.fromEnvironment('GGTTS_ADAPTIVE_OPENING_CEILING');
+    if (override > 0) return override;
+    return _sharedAdaptiveWait == null ? null : 0;
   }
 
   int _queueReadId = 0;
@@ -1307,6 +1416,8 @@ class _ReadPageState extends State<ReadPage> {
   bool _controlPending = false;
   bool _busy = false;
   final _systemEngine = SystemEngine();
+  OfflineBookExport? _offlineExport;
+  bool _offlineExportStopRequested = false;
   bool _epubImporting = false;
   int _epubGeneration = 0;
   bool _epubCancelled = false;
@@ -2523,6 +2634,121 @@ class _ReadPageState extends State<ReadPage> {
     }
   }
 
+  Future<void> _exportOfflineBook() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _status = 'Choose an EPUB to export.';
+    });
+    try {
+      final bookPath = widget.offlineBookPicker == null
+          ? (await openFile(
+              acceptedTypeGroups: [
+                const XTypeGroup(label: 'EPUB', extensions: ['epub']),
+              ],
+            ))?.path
+          : await widget.offlineBookPicker!();
+      if (bookPath == null || !mounted) return;
+      final selected = widget.offlineSavePicker == null
+          ? (await getSaveLocation(
+              suggestedName: 'audiobook.flac',
+              acceptedTypeGroups: [
+                const XTypeGroup(
+                  label: 'Lossless audiobook',
+                  extensions: ['flac', 'm4b'],
+                ),
+              ],
+            ))?.path
+          : await widget.offlineSavePicker!();
+      if (selected == null || !mounted) return;
+      final output =
+          selected.toLowerCase().endsWith('.flac') ||
+              selected.toLowerCase().endsWith('.m4b')
+          ? selected
+          : '$selected.flac';
+      if (await File(output).exists()) {
+        throw StateError(
+          'Choose a new file name; existing files are not replaced.',
+        );
+      }
+      final cache = await _cacheDir();
+      if (!mounted) return;
+      final load = composeLoadDocument(
+        _settings,
+        cache,
+        speaker: _speaker,
+        offline: true,
+      );
+      final shared = _sharedModelLoad;
+      if (shared != null) {
+        applySharedModelForRead(load, shared, speaker: _speaker);
+      } else if (_speaker == null) {
+        (load['load'] as Map).remove('speaker');
+      }
+      final render = renderOptions(
+        saved: _settings,
+        steering: _steering.text,
+        steeringPreset: _steeringPreset,
+        streamUnit: 'chunk',
+        supportsStreamUnit:
+            _schema != null &&
+            hasSchemaOption(_schema!, 'render', 'stream_unit'),
+      );
+      render.remove('output');
+      (render['render'] as Map)['first_chunk_ceiling'] = 0;
+      matchPreparedOffline(load, render, _preparedOffline);
+      // Release the resident reader before loading a second model for export.
+      await _resident.invalidate();
+      if (!mounted) return;
+      final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
+      setState(() {
+        _offlineExport = job;
+        _offlineExportStopRequested = false;
+        _status = 'Exporting audiobook. Progress is kept beside the output.';
+      });
+      await job.run(
+        loadDocument: load,
+        renderDocument: render,
+        epubPath: bookPath,
+        workDirectory: '$output.ggtts-work',
+        outputPath: output,
+      );
+      if (mounted) setState(() => _status = 'Audiobook exported.');
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          if (_offlineExportStopRequested &&
+              error is GgttsException &&
+              error.code == -5) {
+            _status = 'Export stopped. Progress is kept for resuming.';
+          } else {
+            _error = error.toString();
+          }
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _offlineExport = null;
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  void _stopOfflineExport() {
+    try {
+      _offlineExport?.cancel();
+      setState(() {
+        _offlineExportStopRequested = true;
+        _status = 'Stopping export…';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = 'Could not stop export: $error');
+    }
+  }
+
   Future<void> _openEpub() async {
     setState(() {
       _busy = true;
@@ -2542,12 +2768,14 @@ class _ReadPageState extends State<ReadPage> {
         _epubOperation = operation;
         book = await operation.run();
       } else {
-        final file = await openFile(
-          acceptedTypeGroups: [
-            const XTypeGroup(label: 'EPUB', extensions: ['epub']),
-          ],
-        );
-        if (file != null) book = await inspectEpub(file.path);
+        final path = widget.epubPicker == null
+            ? (await openFile(
+                acceptedTypeGroups: [
+                  const XTypeGroup(label: 'EPUB', extensions: ['epub']),
+                ],
+              ))?.path
+            : await widget.epubPicker!();
+        if (path != null) book = await inspectEpub(path);
       }
       if (book != null && mounted && !_epubCancelled) {
         setState(() {
@@ -2988,10 +3216,10 @@ class _ReadPageState extends State<ReadPage> {
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
         _supportsEvidence &&
-        !_adaptiveTrial &&
         !_frameSelected &&
         (widget.followPlaybackOverride ??
-            (Platform.isAndroid && experimentalAndroidPlayback));
+            (Platform.isAndroid &&
+                (_adaptiveTrial || experimentalAndroidPlayback)));
     final followHandoff =
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
@@ -3007,7 +3235,6 @@ class _ReadPageState extends State<ReadPage> {
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
         _supportsEvidence &&
-        !_adaptiveTrial &&
         !_frameSelected &&
         !followAudio &&
         !followHandoff &&
@@ -3045,7 +3272,11 @@ class _ReadPageState extends State<ReadPage> {
           'A session could not be safely closed. Restart the app.',
         );
       }
-      final adaptiveWait = adaptiveBufferWait(_settings);
+      final adaptiveWait =
+          adaptiveBufferWait(_settings) ??
+          (_adaptiveTrial
+              ? (widget.adaptiveConfig?['waitMs'] ?? _sharedAdaptiveWait)
+              : null);
       if ((adaptiveWait ?? 0) > 0 && !_adaptiveTrial) {
         throw UnsupportedError(
           'Adaptive software buffering is unavailable in this reader. Turn it off to continue.',
@@ -3083,6 +3314,12 @@ class _ReadPageState extends State<ReadPage> {
         'playback_prebuffer_ms': prebufferMs,
         if (adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
+        if (_adaptiveTrial && _adaptiveOpening != null)
+          'planning_policy': {
+            'kind': 'adaptive-v1',
+            'opening_ceiling': _adaptiveOpening,
+            'wait_ms': adaptiveWait,
+          },
       };
       if (benchmarkText != null) {
         final rawLoad = load['load'] as Map;
@@ -3113,6 +3350,19 @@ class _ReadPageState extends State<ReadPage> {
           'load_non_file_settings': loadFields,
           'render_document': benchmarkSafeDocument(render),
           'playback_prebuffer_ms': prebufferMs,
+          if (_adaptiveTrial)
+            'adaptive_buffer_ms':
+                adaptiveWait ?? widget.adaptiveConfig?['waitMs'],
+          if (_adaptiveTrial && _adaptiveOpening != null)
+            'adaptive_opening_ceiling': _adaptiveOpening,
+          if (_adaptiveTrial &&
+              (_sharedAdaptiveWait != null ||
+                  const bool.fromEnvironment(
+                    'GGTTS_ADAPTIVE_BOUNDARY_PREFETCH',
+                  )))
+            'adaptive_boundary_prefetch': true,
+          if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS'))
+            'software_buffer_diagnostics': true,
           'shared_install_pins': _sharedModelPins,
           'selected_model': _selectedPublishedModel?.id,
           'device_profile':
@@ -3147,7 +3397,12 @@ class _ReadPageState extends State<ReadPage> {
         key = null;
       }
       if (key != null) options[replayKeyOption] = key;
-      if (key != null && !renderAgain && !observeEvidence && !_adaptiveTrial) {
+      if (key != null &&
+          mayReplayRead(
+            renderAgain: renderAgain,
+            observeEvidence: observeEvidence,
+            followsBook: follower != null,
+          )) {
         final saved = await findReplay(library, key);
         if (!mounted) return;
         if (saved != null) {
@@ -3273,6 +3528,8 @@ class _ReadPageState extends State<ReadPage> {
             'followEvidence': true,
           'boundaryEvents': _adaptiveTrial,
           'adaptiveTrial': _adaptiveTrial,
+          if (_adaptiveTrial && _adaptiveOpening != null)
+            'adaptivePlanningOpening': _adaptiveOpening,
           if (_adaptiveTrial)
             'adaptiveWaitMs': adaptiveWait ?? widget.adaptiveConfig?['waitMs'],
           'adaptiveReadId': queueReadId,
@@ -3299,6 +3556,14 @@ class _ReadPageState extends State<ReadPage> {
         await for (final dynamic message in port) {
           if (message is! Map) {
             throw StateError('Read worker exited unexpectedly: $message');
+          }
+          if (const bool.fromEnvironment('GGTTS_TRACE_PIECE_TIMING') &&
+              message['adaptiveTrackTrace'] is Map &&
+              message['adaptiveReadId'] == _queueReadId) {
+            debugPrint(
+              'ggtts-track ${jsonEncode(message['adaptiveTrackTrace'])}',
+            );
+            continue;
           }
           if (message['adaptiveFirstHandoffDirect'] == true) {
             final mono = message['monoUs'];
@@ -3435,6 +3700,39 @@ class _ReadPageState extends State<ReadPage> {
               _adaptiveTarget = value['target'] as int?;
               _adaptiveMetricsAtUs = observedAt;
             });
+            continue;
+          }
+          if (followAudio &&
+              _adaptiveTrial &&
+              follower != null &&
+              message['adaptiveReadId'] == queueReadId &&
+              message['adaptivePresentation'] is Map &&
+              !_gate.stopRequested &&
+              !_gate.terminal) {
+            final position = message['adaptivePresentation'] as Map;
+            final observedAt = position['observedAtUs'];
+            final now = Timeline.now;
+            if (observedAt is int &&
+                observedAt <= now &&
+                now - observedAt <= 1000000 &&
+                position['head'] is int &&
+                position['submitted'] is int &&
+                position['rate'] is int) {
+              follower.observe(
+                head: position['head'] as int,
+                submitted: position['submitted'] as int,
+                rate: position['rate'] as int,
+              );
+              _followObservationFresh = follower.valid;
+              followExpiry?.cancel();
+              followExpiry = Timer(const Duration(seconds: 2), () {
+                if (mounted && identical(_follower, follower)) {
+                  _followObservationFresh = false;
+                  _updateFollowing(book, follower);
+                }
+              });
+              _updateFollowing(book, follower);
+            }
             continue;
           }
           if (message['monitorCloseRequested'] is SendPort) {
@@ -3692,6 +3990,11 @@ class _ReadPageState extends State<ReadPage> {
                 }
               });
             }
+            continue;
+          }
+          if (const bool.fromEnvironment('GGTTS_TRACE_PIECE_TIMING') &&
+              message['pieceTiming'] is Map) {
+            debugPrint('ggtts-piece ${jsonEncode(message['pieceTiming'])}');
             continue;
           }
           if (message['audioReady'] == true) {
@@ -4059,7 +4362,7 @@ class _ReadPageState extends State<ReadPage> {
       'planned_warmups': 1,
       'planned_measured_runs': repetitions,
       'options': null,
-      'limits': 'Render wall includes callbacks and output backpressure; delivered duration is rounded per piece. First output is a software handoff, not audible latency. Read through drain includes playback and cleanup. No quality or thermal assessment.',
+      'limits': 'Render wall includes callbacks and output backpressure; delivered duration is rounded per piece. First output is a software handoff, not audible latency. Read through drain includes playback and cleanup. Software output counters, when present, do not measure audible or hardware underruns. No quality or thermal assessment.',
       'runs': runs,
     };
     File? reportFile;
@@ -4119,8 +4422,8 @@ class _ReadPageState extends State<ReadPage> {
           0,
           (sum, d) => sum + d.audioMs,
         );
-        runs.add(
-          benchmarkRun(
+        runs.add({
+          ...benchmarkRun(
             index: i,
             warmup: i == 0,
             completed: _readCompleted,
@@ -4135,7 +4438,17 @@ class _ReadPageState extends State<ReadPage> {
             truncated: _deliveryTimings.length >= maxDeliveries,
             error: _errorDetails ?? _error,
           ),
-        );
+          if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS') &&
+              _bufferSnapshot != null)
+            'software_output_counters': {
+              'sample_rate': _bufferRate,
+              'gate_entries': _bufferSnapshot!.entries,
+              'gate_releases': _bufferSnapshot!.releases,
+              'gated_silence_frames': _bufferSnapshot!.gatedFrames,
+              'missing_frames': _bufferSnapshot!.missingFrames,
+              'saturation_flags': _bufferSnapshot!.flags,
+            },
+        });
         final generated = _pendingToken;
         if (generated != null &&
             generated != previousPending &&
@@ -4610,6 +4923,11 @@ class _ReadPageState extends State<ReadPage> {
     _cancelEpubImport(updateUi: false);
     _stopPreparation(updateUi: false);
     _stopRead(updateUi: false);
+    try {
+      _offlineExport?.cancel();
+    } catch (error) {
+      debugPrint('offline export stop failed: $error');
+    }
     _stopReplay();
     _queue.dispose();
     unawaited(
@@ -4826,6 +5144,13 @@ class _ReadPageState extends State<ReadPage> {
                                     : null,
                                 icon: const Icon(Icons.play_arrow),
                                 label: const Text('Speak'),
+                              ),
+                            if (_offlineExport != null)
+                              TextButton(
+                                onPressed: _offlineExportStopRequested
+                                    ? null
+                                    : _stopOfflineExport,
+                                child: const Text('Stop export'),
                               ),
                             if (_preparing)
                               TextButton(
@@ -5289,6 +5614,15 @@ class _ReadPageState extends State<ReadPage> {
                       );
                     },
                   ),
+                  if (widget.offlineExportEnabledOverride ?? Platform.isWindows)
+                    OutlinedButton.icon(
+                      key: const Key('export_book'),
+                      onPressed: !_busy && _caps?['cancellable'] == true
+                          ? _exportOfflineBook
+                          : null,
+                      icon: const Icon(Icons.download_outlined),
+                      label: const Text('Export audiobook'),
+                    ),
                   const SizedBox(height: 12),
                   if (_importedBook != null &&
                       _importedBook!.chapterOffsets.length ==

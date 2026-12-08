@@ -22,7 +22,11 @@
  *  11  ggtts_prefetch_steer
  *  12  combined evidence, boundary streaming, catalog, steering and adaptive clock APIs
  *  13  ggtts_configure
- *  14  ggtts_version */
+ *  14  ggtts_version
+ *  15  ggtts_render_opts_adaptive_cancellable
+ *  16  ggtts_book_render_offline_cancellable
+ *  17  ggtts_book_export_cancellable
+ *  18  ggtts_adaptive_enable_boundary_prefetch */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -33,7 +37,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 14
+#define GGTTS_ABI_VERSION 19
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -177,10 +181,24 @@ typedef struct ggtts_boundary_event {
     const float *samples;
     size_t len;
     uint32_t rate;
+    size_t speech_end; /* ABI 19: end of speech before trailing gap on completion */
 } ggtts_boundary_event;
 typedef int32_t (*ggtts_boundary_fn)(void *user, const ggtts_boundary_event *event);
 int32_t ggtts_render_opts_boundaries_cancellable(uint64_t handle, const char *text,
     const char *options_json, uint64_t token, ggtts_boundary_fn callback, void *user);
+/* Shared maximum startup/rebuffer wait for interactive playback, in ms. */
+uint32_t ggtts_adaptive_default_wait_ms(void);
+/* Incremental raw playback using reserve from an adaptive clock. Zero selects
+ * the shared model-relative opening ceiling; positive values must be smaller
+ * than the configured story ceiling. */
+int32_t ggtts_render_opts_adaptive_cancellable(uint64_t handle, const char *text,
+    const char *options_json, uint64_t cancel_id, uint64_t clock_id,
+    uint32_t opening_ceiling, ggtts_boundary_fn callback, void *user);
+/* Render an EPUB without playback pacing, with cancellable resumable chunks. */
+int32_t ggtts_book_render_offline_cancellable(uint64_t handle, const char *epub_path,
+    const char *out_dir, const char *options_json, uint64_t cancel_id);
+/* Publish a completed book to a new .flac or .m4b without replacing a file. */
+int32_t ggtts_book_export_cancellable(const char *work_dir, const char *output_path, uint64_t cancel_id);
 void ggtts_pcm_free(float *pcm, size_t len);
 int32_t ggtts_free(uint64_t handle);
 const char *ggtts_last_error(void);
@@ -234,7 +252,7 @@ const char *ggtts_options_schema(void);
  * checkpoint takes no instruction, when instruction is false. A freed or unknown handle is GGTTS_ERR_HANDLE, an
  * engine that is rendering GGTTS_ERR_BUSY; *json is NULL on any error. */
 int32_t ggtts_capabilities(uint64_t handle, char **json);
-/* EPUB inspect: qwen3-tts default profile and seed, matching ggtts-book inspect.
+/* EPUB inspect: qwen3-tts default profile and seed.
  * Input <= 32 MiB; inflated data and output <= 16 MiB; at most 10,000 blocks.
  * Retain the private regular-file snapshot until return; free success using ggtts_string_free.
  * Output is NULL on failure; read ggtts_last_error on the calling thread.
@@ -282,6 +300,9 @@ typedef struct ggtts_adaptive_snapshot {
 } ggtts_adaptive_snapshot;
 uint32_t ggtts_adaptive_available(void);
 int32_t ggtts_adaptive_new(const ggtts_adaptive_config *config, uint64_t *out);
+/* Must be enabled before the first PCM; release the next sentence early only
+ * when enough reserve is queued or input has ended. */
+int32_t ggtts_adaptive_enable_boundary_prefetch(uint64_t id);
 int32_t ggtts_adaptive_push(uint64_t id, const float *pcm, size_t len, uint32_t rate_hz);
 int32_t ggtts_adaptive_take(uint64_t id, size_t limit, float **out, size_t *len);
 int32_t ggtts_adaptive_boundary(uint64_t id, uint64_t offset);

@@ -8,7 +8,7 @@ use crate::profile::Profile;
 use unicode_general_category::{get_general_category, GeneralCategory};
 
 /// True when a character has Unicode punctuation category (P*).
-fn punctuation(ch: char) -> bool {
+pub(crate) fn punctuation(ch: char) -> bool {
     matches!(
         get_general_category(ch),
         GeneralCategory::ConnectorPunctuation

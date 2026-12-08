@@ -30,8 +30,15 @@ Map<String, Object?> options({
   'playback_prebuffer_ms': prebuffer,
 };
 
-Future<String?> key(String text, Map<String, Object?> o, [Map<String, String>? p]) =>
-    replayKey(text: text, options: o, pins: p ?? {'model': pin, 'codec': otherPin});
+Future<String?> key(
+  String text,
+  Map<String, Object?> o, [
+  Map<String, String>? p,
+]) => replayKey(
+  text: text,
+  options: o,
+  pins: p ?? {'model': pin, 'codec': otherPin},
+);
 
 /// A stage as the render worker leaves it: pending.json, audio.flac and,
 /// only for a whole read, the ready marker.
@@ -42,7 +49,8 @@ Future<String> stage(
   bool ready = true,
   DateTime? at,
 }) async {
-  final dir = Directory('${root.path}/.$token.tmp')..createSync(recursive: true);
+  final dir = Directory('${root.path}/.$token.tmp')
+    ..createSync(recursive: true);
   File('${dir.path}/pending.json').writeAsStringSync(
     jsonEncode({'version': 1, 'id': token, 'text': 't', 'options': options}),
   );
@@ -57,7 +65,61 @@ Future<String> stage(
 String token(int n) => n.toRadixString(16).padLeft(32, '0');
 
 void main() {
+  test('replay preserves active book following and evidence requests', () {
+    expect(
+      mayReplayRead(
+        renderAgain: false,
+        observeEvidence: false,
+        followsBook: false,
+      ),
+      isTrue,
+    );
+    expect(
+      mayReplayRead(
+        renderAgain: false,
+        observeEvidence: false,
+        followsBook: true,
+      ),
+      isFalse,
+    );
+    expect(
+      mayReplayRead(
+        renderAgain: false,
+        observeEvidence: true,
+        followsBook: false,
+      ),
+      isFalse,
+    );
+    expect(
+      mayReplayRead(
+        renderAgain: true,
+        observeEvidence: false,
+        followsBook: false,
+      ),
+      isFalse,
+    );
+  });
+
   group('replayKey', () {
+    test('adaptive planning changes the replay identity', () async {
+      final normal = options();
+      final adaptive = options()
+        ..['planning_policy'] = {
+          'kind': 'adaptive-v1',
+          'opening_ceiling': 0,
+          'wait_ms': 7000,
+        };
+      final other = options()
+        ..['planning_policy'] = {
+          'kind': 'adaptive-v1',
+          'opening_ceiling': 0,
+          'wait_ms': 5000,
+        };
+      expect(await key('text', adaptive), await key('text', adaptive));
+      expect(await key('text', adaptive), isNot(await key('text', normal)));
+      expect(await key('text', adaptive), isNot(await key('text', other)));
+    });
+
     test('the same text and options give the same key', () async {
       expect(await key('一', options()), await key('一', options()));
     });
@@ -124,9 +186,15 @@ void main() {
     tearDown(() => root.deleteSync(recursive: true));
 
     test('finds the newest whole read with the key', () async {
-      await stage(root, token(1), {replayKeyOption: 'k'}, at: DateTime.utc(2026, 1, 1));
-      await stage(root, token(2), {replayKeyOption: 'k'}, at: DateTime.utc(2026, 1, 3));
-      await stage(root, token(3), {replayKeyOption: 'other'}, at: DateTime.utc(2026, 1, 4));
+      await stage(root, token(1), {
+        replayKeyOption: 'k',
+      }, at: DateTime.utc(2026, 1, 1));
+      await stage(root, token(2), {
+        replayKeyOption: 'k',
+      }, at: DateTime.utc(2026, 1, 3));
+      await stage(root, token(3), {
+        replayKeyOption: 'other',
+      }, at: DateTime.utc(2026, 1, 4));
       final found = await findReplay(library, 'k');
       expect(found?.token, token(2));
       expect(found!.audioPath, endsWith('audio.flac'));
@@ -160,7 +228,9 @@ void main() {
       Directory('${root.path}/${token(8)}').createSync();
       final removed = await pruneCompleted(library, keep: 2, protect: token(1));
       expect(removed.toSet(), {token(2), token(3)});
-      final left = (await library.completedPending()).map((r) => r.token).toSet();
+      final left = (await library.completedPending())
+          .map((r) => r.token)
+          .toSet();
       expect(left, {token(1), token(4), token(5)});
       expect(Directory('${root.path}/.${token(9)}.tmp').existsSync(), isTrue);
       expect(Directory('${root.path}/${token(8)}').existsSync(), isTrue);

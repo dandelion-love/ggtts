@@ -34,6 +34,27 @@ int? adaptiveBufferWait(Map<String, Object?> saved) {
   return value;
 }
 
+/// Select the shared adaptive policy only when no explicit output policy or
+/// unsupported stream mode takes precedence.
+bool useSharedAdaptiveByDefault({
+  required Map<String, Object?> settings,
+  required bool nativeAvailable,
+  required bool cancellable,
+  required bool frameStreaming,
+}) {
+  final output = settings['output'];
+  if (output is Map && output.containsKey('adaptive_buffer_ms')) return false;
+  final render = settings['render'];
+  final observe = settings['observe'];
+  if (render is Map && render['seed'] != null) return false;
+  if (observe is Map && observe.isNotEmpty) return false;
+  return nativeAvailable &&
+      cancellable &&
+      !frameStreaming &&
+      supportsAllFrameOutput(settings) &&
+      playbackPrebufferMs(settings) == 0;
+}
+
 /// A saved value, including explicit zero, wins over a diagnostic override.
 int effectivePlaybackPrebufferMs(
   Map<String, Object?> saved, {

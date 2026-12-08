@@ -83,4 +83,7 @@ object SharedEngines {
 
     fun get(create: () -> EngineCache): EngineCache =
         cache ?: synchronized(this) { cache ?: create().also { cache = it } }
+
+    /** The cache if one was created, without creating it. */
+    fun peek(): EngineCache? = cache
 }

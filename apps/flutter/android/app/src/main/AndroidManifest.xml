@@ -39,6 +39,42 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
+        <!-- ggtts as Android's system text-to-speech engine (AppTtsService). Only the system may bind it. -->
+        <service
+            android:name="dev.ggtts.ggtts_app.AppTtsService"
+            android:exported="true"
+            android:label="ggtts"
+            android:permission="android.permission.BIND_TEXT_TO_SPEECH_SERVICE">
+            <intent-filter>
+                <action android:name="android.intent.action.TTS_SERVICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech.tts"
+                android:resource="@xml/tts_engine" />
+        </service>
+        <!-- Settings' voice-data check: which languages have a saved voice. It fills the Language list from this and
+             fetches the sample sentence only after it passes. -->
+        <activity
+            android:name="ggtts.system.CheckVoiceDataActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.speech.tts.engine.CHECK_TTS_DATA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- Settings' "Listen to an example" asks the engine for its sample sentence (android/system's activity; the
+             app compiles that library from source, so its manifest is not merged and the entry is declared here). -->
+        <activity
+            android:name="ggtts.system.SampleTextActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.speech.tts.engine.GET_SAMPLE_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

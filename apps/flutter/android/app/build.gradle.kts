@@ -52,6 +52,11 @@ android {
             if (System.getenv("GGTTS_UI_FLOWS") == "1") {
                 applicationIdSuffix = ".uiflows"
             }
+            // A device check of one change installs as its own app the same way, under a suffix it names, such as
+            // GGTTS_APPLICATION_ID_SUFFIX=.systts: the installed app, its data and its signing key are left alone.
+            System.getenv("GGTTS_APPLICATION_ID_SUFFIX")?.takeIf { it.matches(Regex("\\.[a-z0-9]+")) }?.let {
+                applicationIdSuffix = it
+            }
         }
         release {
             // The binding's JNI entry points are named after ggtts.Native and its callback interface: keep them.

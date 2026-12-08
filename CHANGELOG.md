@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Changed
+
+- **The Android system engine also lists its Cantonese voice under Chinese (Hong Kong)** ([#944](https://github.com/dandelion-love/ggtts/issues/944)). A reading app that picks voices by locale, such as ReadEra in its default multilingual mode, offers only voices with a Chinese locale for Chinese text, and so never offered ggtts. The voice is now listed as `yue-HK` and as `zh-HK`, both the same model. No voice is listed for `zh-CN` or `zh-TW`.
+
 ## v1.0.7 (2026-12-08)
 
 ### Added
@@ -26,7 +30,6 @@ that a merge places under a released heading is caught.
 
 ### Fixed
 
-- **The Android system engine also lists its Cantonese voice under Chinese (Hong Kong)** ([#944](https://github.com/dandelion-love/ggtts/issues/944)). A reading app that picks voices by locale, such as ReadEra in its default multilingual mode, offers only voices with a Chinese locale for Chinese text, and so never offered ggtts. The voice is now listed as `yue-HK` and as `zh-HK`, both the same model. No voice is listed for `zh-CN` or `zh-TW`.
 - **Reading apps reach ggtts for a Chinese book** ([#932](https://github.com/dandelion-love/ggtts/issues/932)). The Android system engine now reads Chinese asked with no region (`zho`, as a reading app asks for a Chinese book) with the Cantonese voice. Before, it answered "not supported", and the app fell back to another installed engine, which read the text in Mandarin even with ggtts as the default engine. Chinese for a named region other than Hong Kong (`zho-CN`, `zho-TW`) asks for Mandarin and is still refused.
 - **"Listen to an example" plays with ggtts selected** ([#933](https://github.com/dandelion-love/ggtts/issues/933)). The phone's text-to-speech settings ask the engine for a sample sentence, and the platform has no Cantonese one of its own, so Play made no sound. The demo now answers that request with a sentence in Cantonese or English.
 

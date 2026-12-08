@@ -14,6 +14,7 @@ that a merge places under a released heading is caught.
 ### Changed
 
 - **The demo app no longer provides Android's text-to-speech engine** ([#941](https://github.com/dandelion-love/ggtts/issues/941)). The Flutter app is the only host, so the phone's text-to-speech settings list one "ggtts" engine, from the app you install. The demo's "Speak through Android's TTS" button is gone with it, and its screen now says other apps can send it text (share, or Read aloud in the selection menu) instead of offering it as an engine. The Flutter app's engine is unchanged.
+- **Android's system engine names the Chinese voice as the default for Chinese** ([#944](https://github.com/dandelion-love/ggtts/issues/944)). An app that sets Chinese (`zh`, or `zh-HK`) on ggtts now holds the voice listed under Chinese, `zh-hk-ggtts-qwen3`, rather than the Cantonese-listed one; both are the same Cantonese voice, and Mandarin (`zh-CN`, `zh-TW`) still has none. android/README.md now says how to make ReadEra's multilingual mode read Chinese text with ggtts: it files Chinese-script text under Chinese, and with no voice chosen there it reads with Google's engine without asking ggtts, so ggtts must be chosen under Chinese.
 
 ## v1.0.7 (2026-12-08)
 

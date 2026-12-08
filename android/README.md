@@ -295,12 +295,18 @@ that.
 - **Voices:** Cantonese (Hong Kong) from Qwen3-TTS, and English (US) from Kitten-TTS 2. The Cantonese voice is listed twice, as `yue-HK` and as `zh-HK`,
   both the same model: a reading app that offers only voices with a Chinese locale for Chinese text (ReadEra's
   multilingual mode) then offers it. No voice is listed for `zh-CN` or `zh-TW`, so Mandarin is not answered in
-  Cantonese. Each language is spoken with the voice the app last loaded for it. Until it has loaded one, the engine reports the
+  Cantonese. Asked for a language's default voice, the engine names the one listed under
+  that language: `zh-HK` for Chinese, `yue-HK` for Cantonese. Each language is spoken with the voice the app last loaded for it. Until it has loaded one, the engine reports the
   language as missing data, and a request gets `ERROR_NOT_INSTALLED_YET`; so does a request after the folder's access
   is revoked or a file has moved.
 - **Chinese with no region** (`zho`, as a reading app asks for a Chinese book) is read with the Cantonese voice, so
   the reading app does not fall back to another engine. Chinese for a named region other than Hong Kong (`zho-CN`,
   `zho-TW`) asks for Mandarin and is refused.
+- **ReadEra's multilingual mode** files every Chinese-script sentence under "Chinese" (`zh`), even in a book whose
+  language is set to Cantonese, and reads it with the voice chosen for Chinese. With no voice chosen for Chinese it
+  reads with Google's engine, whatever the system default is, and never asks ggtts. So choose ggtts under Chinese:
+  in ReadEra's read-aloud voice settings for a book whose languages include Chinese, pick "ggtts", Chinese (Hong
+  Kong). The voice chosen for Cantonese is used only with multilingual mode off.
 - **"Listen to an example"** in the phone's text-to-speech settings plays a sample sentence the engine supplies
   (`android.speech.tts.engine.GET_SAMPLE_TEXT`): one in Cantonese, one in English.
 - **One read at a time.** The app's own reads and the engine take turns: a system read is refused while the app reads,

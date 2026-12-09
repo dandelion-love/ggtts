@@ -39,6 +39,19 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
+        <!-- The Board screen's sign-in returns here (ggtts#725): the board server sends the browser back to
+             ggtts://board-signin with a one-time code, which flutter_web_auth_2 hands to the app. -->
+        <activity
+            android:name="com.linusu.flutter_web_auth_2.CallbackActivity"
+            android:exported="true"
+            android:taskAffinity="">
+            <intent-filter android:label="flutter_web_auth_2">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ggtts" android:host="board-signin" />
+            </intent-filter>
+        </activity>
         <!-- ggtts as Android's system text-to-speech engine (AppTtsService). Only the system may bind it. -->
         <service
             android:name="dev.ggtts.ggtts_app.AppTtsService"

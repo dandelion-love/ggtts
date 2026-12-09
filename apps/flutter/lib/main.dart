@@ -66,6 +66,7 @@ import 'shared_text.dart';
 import 'settings_store.dart';
 import 'saved_reads.dart';
 import 'saved_reads_page.dart';
+import 'board/board_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
 import 'offline_book_export.dart';
@@ -5199,6 +5200,15 @@ class _ReadPageState extends State<ReadPage> {
                     MaterialPageRoute(builder: (_) => const ListeningPage()),
                   ),
             icon: const Icon(Icons.headphones),
+          ),
+          IconButton(
+            tooltip: 'Board',
+            onPressed: _busy
+                ? null
+                : () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const BoardPage()),
+                  ),
+            icon: const Icon(Icons.view_kanban),
           ),
           IconButton(
             tooltip: 'Saved reads',

@@ -233,7 +233,8 @@ pub fn plan(profile: &Profile, paragraphs: &[String], ceiling: usize) -> Result<
     if paragraphs.is_empty() {
         return Ok(Vec::new());
     }
-    let mut planner = crate::planning::ParagraphPlanner::new(*profile, ceiling);
+    let mut planner =
+        crate::planning::ParagraphPlanner::for_read(*profile, ceiling, paragraphs.iter().map(String::as_str));
     let mut out = Vec::new();
     for paragraph in paragraphs {
         out.extend(planner.plan_next(paragraph)?);

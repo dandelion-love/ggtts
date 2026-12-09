@@ -105,6 +105,24 @@ pub const fn default_cp_threads(android: bool) -> Option<i32> {
     }
 }
 
+/// The opening chunk's ceiling a plan balanced for the batch uses (#971): a first clause of up to this many characters
+/// is drawn alone and heard early, the rest in batched passes.
+pub const BATCH_OPENING: usize = 12;
+
+/// `profile` with the batch's planning when `voice` batches under `auto` (#885, #971): the plan is balanced to
+/// [`BATCH_ROWS`](crate::talker::BATCH_ROWS) rows ([`Profile::balance_rows`]) with a [`BATCH_OPENING`] opener. A voice
+/// that does not batch (a desktop profile, or speculative codebooks, which run one row) keeps the profile as it is.
+pub fn batch_planning(profile: Profile, voice: &Voice) -> Profile {
+    if !voice.auto_batches || voice.speculate > 1 {
+        return profile;
+    }
+    Profile {
+        balance_rows: crate::talker::BATCH_ROWS,
+        balance_opening: BATCH_OPENING,
+        ..profile
+    }
+}
+
 /// Whether a batched read refills a stopped chunk's row with the next chunk (#811), from `GGTTS_BATCH_REFILL`: on
 /// unless it is `0`. Off, the batched scheduler draws batches of [`BATCH_ROWS`](crate::talker::BATCH_ROWS) chunks,
 /// each as long as its longest. A chunk's tokens are the same either way.
@@ -255,7 +273,7 @@ impl Qwen3Tts {
         // The runtime that loaded, so the backend and every report name it rather than "auto".
         voice.codec_runtime = runtime.to_string();
         Ok(Self {
-            profile: crate::profile_for(talker.model_size()),
+            profile: batch_planning(crate::profile_for(talker.model_size()), &voice),
             info: EngineInfo {
                 family: "qwen3-tts".into(),
                 backend: match (voice.device.is_cuda(), voice.codec_runtime.as_str()) {
@@ -1217,4 +1235,40 @@ mod tests {
     fn the_default_sampling_passes() {
         assert!(Sampling::default().check().is_ok());
     }
+}
+
+#[cfg(test)]
+mod batch_planning_tests {
+    use super::{batch_planning, Voice, BATCH_OPENING};
+
+    /// #971: a voice that batches under `auto` plans for its rows with a short opener; one that does not, or one
+    /// drawn a row at a time (speculative codebooks), keeps the protocol profile as it is.
+    #[test]
+    fn only_a_batching_voice_balances_its_plan() {
+        let base = crate::PROFILE;
+        assert_eq!(batch_planning(base, &Voice::default()), base);
+        let batching = Voice {
+            auto_batches: true,
+            ..Voice::default()
+        };
+        let p = batch_planning(base, &batching);
+        assert_eq!(p.balance_rows, crate::talker::BATCH_ROWS);
+        assert_eq!(p.balance_opening, BATCH_OPENING);
+        assert_eq!(
+            Profile {
+                balance_rows: 0,
+                balance_opening: 0,
+                ..p
+            },
+            base,
+            "nothing else changes"
+        );
+        let speculating = Voice {
+            speculate: 2,
+            ..batching
+        };
+        assert_eq!(batch_planning(base, &speculating), base);
+    }
+
+    use ggtts_core::profile::Profile;
 }

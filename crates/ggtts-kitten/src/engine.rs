@@ -41,6 +41,8 @@ pub const PROFILE: Profile = Profile {
     split_at_sentence_end: false,
     sentence_end_marks: &['。', '！', '？', '.', '!', '?'],
     first_chunk_ceiling: 0,
+    balance_rows: 0,
+    balance_opening: 0,
     redraw: 0,
     edge_s: 0.12,
     top_db: 40.0,

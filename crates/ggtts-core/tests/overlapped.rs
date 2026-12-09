@@ -1180,7 +1180,7 @@ fn batched_records_its_batches_and_every_component() {
     }
 }
 
-/// #885: `auto` runs `batched` only for an engine whose device profile asks for it, on a read of at least three chunks
+/// #885: `auto` runs `batched` only for an engine whose device profile asks for it, on a read of at least two chunks (#971)
 /// that `batched` can run; anything else runs as before (overlapped), never refused. The record then names `batched`,
 /// picked by `auto`. On this exact fake the samples are `sequential`'s either way.
 #[test]
@@ -1222,6 +1222,34 @@ fn auto_batches_only_where_the_profile_asks_and_the_read_allows() {
     let mut record = serde_json::json!({"scheduler": {"name": "overlapped", "identity": "exact"}});
     ggtts_core::options::record_ran(&mut record, &[]);
     assert_eq!(record["scheduler"]["name"], "overlapped");
+}
+
+/// #971: under `auto`, a read one pass holds (two to four chunks at four rows) is drawn in that pass, its first chunk
+/// included, since one row of generation is slower than real time on a phone; a longer read still draws its first
+/// chunk alone, heard early, then the rest. On this exact fake the samples are `sequential`'s either way.
+#[test]
+fn auto_draws_a_read_one_pass_holds_in_that_pass() {
+    let three = &stories()[1];
+    let two: Vec<String> = three[..2].to_vec();
+    for (why, paragraphs, want) in [
+        ("two chunks", two, vec![vec![0, 1]]),
+        ("three chunks", three.clone(), vec![vec![0, 1, 2]]),
+        ("six chunks", stories()[2].clone(), vec![vec![1, 2, 3, 4]]),
+    ] {
+        let seq = run_untraced(&mut batching(4), &paragraphs, &opts_for("sequential", 0))
+            .read
+            .unwrap();
+        let mut e = batching(4);
+        e.gen.auto_batches = true;
+        let r = run_untraced(&mut e, &paragraphs, &opts_for("auto", 0));
+        assert_eq!(r.started, Some("batched"), "{why}");
+        let read = r.read.expect("auto never refuses");
+        assert_eq!(read.batches, want, "{why}");
+        assert_eq!(bits(&read.samples), bits(&seq.samples), "{why}: sequential's samples");
+    }
+    // A named `batched` keeps its lone first chunk, as before.
+    let r = run_untraced(&mut batching(4), &stories()[1], &opts_for("batched", 0));
+    assert_eq!(r.read.unwrap().batches, vec![vec![1, 2]], "named batched");
 }
 
 /// #899: the scheduler `auto` names before the run is the one it runs, from the same decision ([`Scheduler::resolve`]):

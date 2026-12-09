@@ -2177,8 +2177,8 @@ fn incremental_auto_draws_a_short_read_in_one_pass() {
     };
     let two = run("One two, three four.");
     assert!(
-        two.iter().any(|l| l == "batch 0/0 1/0"),
-        "two chunks in one pass: {two:?}"
+        two.iter().filter(|l| l.starts_with("batch 0/0 1/0")).count() == 1,
+        "the short read in one pass: {two:?}"
     );
     assert!(!two.iter().any(|l| l.starts_with("gen ")), "no lone draw: {two:?}");
     let long = run("One, two, three, four, five, six.");

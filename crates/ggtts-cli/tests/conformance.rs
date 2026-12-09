@@ -104,7 +104,7 @@ const STREAM: &[&str] = &[
 const BOOK: &[&str] = &["book.seed_root", "book.include_skippable"];
 /// The scheduler variant (#609): every front end carries it through the options value to the engine's capabilities,
 /// which refuse a value the engine does not run before anything is drawn.
-const SCHEDULER: &[&str] = &["render.scheduler"];
+const SCHEDULER: &[&str] = &["render.scheduler", "render.batch_decode"];
 /// The stream unit variant (#626): carried to the engine's capabilities as the scheduler is; the fake engine every
 /// probe loads refuses `frame` in their words.
 const STREAM_UNIT: &[&str] = &["render.stream_unit"];

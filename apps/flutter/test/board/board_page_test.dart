@@ -143,4 +143,37 @@ void main() {
     await pump(tester, [sample()]);
     expect(find.byKey(const Key('board-server-field')), findsOneWidget);
   });
+
+  testWidgets('sign-out clears the board and the token', (tester) async {
+    await pump(tester, [sample()]);
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await frames(tester);
+    await tester.tap(find.text('Sign out'));
+    await frames(tester);
+    expect(find.text('Sign in with GitHub'), findsOneWidget);
+    expect(find.text('Speed up the first load'), findsNothing);
+    expect(tokens.value, isNull);
+  });
+
+  testWidgets('a new board server forgets the old token', (tester) async {
+    await pump(tester, [sample()]);
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await frames(tester);
+    await tester.tap(find.text('Change board server'));
+    await frames(tester);
+    await tester.enterText(find.byKey(const Key('board-server-field')), 'https://other.example.org');
+    await tester.tap(find.text('Save'));
+    await frames(tester);
+    expect(servers.value, 'https://other.example.org');
+    expect(tokens.value, isNull);
+    expect(find.text('Sign in with GitHub'), findsOneWidget);
+  });
+
+  testWidgets('an item link that is not http(s) is never opened', (tester) async {
+    final board = sample();
+    ((board['columns'] as Map)['waiting'] as List).first['url'] = 'intent://evil';
+    await pump(tester, [board]);
+    await tester.tap(find.byKey(const Key('waiting-sample-org/app#12')));
+    expect(opened, isEmpty);
+  });
 }

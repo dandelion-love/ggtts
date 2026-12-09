@@ -56,7 +56,22 @@ class BoardClient {
   final Random _random;
   static const _timeout = Duration(seconds: 20);
 
-  Future<bool> get signedIn async => (await tokens.read())?.isNotEmpty == true;
+  Future<bool> get signedIn async => (await _token())?.isNotEmpty == true;
+
+  /// The stored token, or null when secure storage cannot read it (a Keystore failure, or data restored
+  /// from a backup on another device): then it is deleted and the person signs in again.
+  Future<String?> _token() async {
+    try {
+      return await tokens.read();
+    } on Object {
+      try {
+        await tokens.delete();
+      } on Object {
+        // nothing more to do
+      }
+      return null;
+    }
+  }
 
   String _randomText(int bytes) =>
       base64Url.encode(List<int>.generate(bytes, (_) => _random.nextInt(256))).replaceAll('=', '');
@@ -80,7 +95,12 @@ class BoardClient {
     } on Exception {
       throw BoardServerError('Sign-in was cancelled.');
     }
-    final query = Uri.parse(back).queryParameters;
+    final Map<String, String> query;
+    try {
+      query = Uri.parse(back).queryParameters;
+    } on FormatException {
+      throw BoardServerError('Sign-in failed: the reply could not be read. Try again.');
+    }
     if (query['state'] != state) throw BoardServerError('Sign-in failed: the reply did not match. Try again.');
     final code = query['code'];
     if (code == null || code.isEmpty) {
@@ -90,10 +110,21 @@ class BoardClient {
         headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
         body: jsonEncode({'code': code, 'code_verifier': verifier, 'redirect': redirectUri})));
     if (out.statusCode != 200) throw BoardServerError(_reason(out, 'Sign-in failed'));
-    final token = (jsonDecode(out.body) as Map)['access_token'];
+    Object? token;
+    try {
+      final data = jsonDecode(out.body);
+      token = data is Map ? data['access_token'] : null;
+    } on FormatException {
+      token = null; // never show the body: it may hold the token
+    }
     if (token is! String || token.isEmpty) throw BoardServerError('Sign-in failed: no token came back.');
     await tokens.write(token);
-    return whoami();
+    try {
+      return await whoami();
+    } on Object {
+      await tokens.delete(); // a sign-in that cannot be used leaves nothing behind
+      rethrow;
+    }
   }
 
   /// The signed-in person's name, from the server's `whoami`.
@@ -109,8 +140,12 @@ class BoardClient {
 
   /// Revoke the token on the server (best effort) and delete it here.
   Future<void> signOut() async {
-    final token = await tokens.read();
-    await tokens.delete();
+    final token = await _token();
+    try {
+      await tokens.delete();
+    } on Object {
+      // the token cannot be read back either; revoke it on the server below
+    }
     if (token == null || token.isEmpty) return;
     try {
       await _http
@@ -123,7 +158,7 @@ class BoardClient {
 
   /// Call one MCP tool and return its structured result.
   Future<Map<String, dynamic>> callTool(String name, [Map<String, dynamic> arguments = const {}]) async {
-    final token = await tokens.read();
+    final token = await _token();
     if (token == null || token.isEmpty) throw BoardSignedOut('Sign in to see your board.');
     final out = await _send(() => _http.post(Uri.parse('$server/mcp'),
         headers: {

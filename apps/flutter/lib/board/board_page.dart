@@ -70,10 +70,12 @@ class _BoardPageState extends State<BoardPage> {
   }
 
   Future<void> _start() async {
-    _server = await (await _deps.servers).read();
-    _serverField.text = _server;
-    if (_server.isEmpty) return _go(_Stage.needServer);
-    _client = _deps.client(_server, _deps.tokens);
+    final server = await (await _deps.servers).read();
+    if (!mounted) return;
+    _server = server;
+    _serverField.text = server;
+    if (server.isEmpty) return _go(_Stage.needServer);
+    _client = _deps.client(server, _deps.tokens);
     if (!await _client!.signedIn) return _go(_Stage.needSignIn);
     _go(_Stage.board);
     await _load(firstLoad: true);
@@ -88,15 +90,26 @@ class _BoardPageState extends State<BoardPage> {
   }
 
   Future<void> _saveServer() async {
+    final String next;
     try {
-      final saved = await (await _deps.servers).write(_serverField.text);
-      if (saved != _server) await _deps.tokens.delete(); // a token belongs to one server
+      next = BoardServerStore.normalise(_serverField.text);
+    } on FormatException catch (e) {
+      return _go(_Stage.needServer, message: e.message);
+    }
+    try {
+      // A token belongs to one server: forget it before pointing anywhere else.
+      if (next != _server) {
+        _client = null;
+        await _deps.tokens.delete();
+      }
+      final saved = await (await _deps.servers).write(next);
       _server = saved;
       _client = saved.isEmpty ? null : _deps.client(saved, _deps.tokens);
       _view = null;
+      _who = null;
       _go(saved.isEmpty ? _Stage.needServer : _Stage.needSignIn);
-    } on FormatException catch (e) {
-      _go(_Stage.needServer, message: e.message);
+    } on Object {
+      _go(_Stage.needServer, message: 'The board server could not be saved. Try again.');
     }
   }
 
@@ -117,33 +130,40 @@ class _BoardPageState extends State<BoardPage> {
     }
   }
 
+  /// The client changed (sign-out, another server) while [client] was loading: drop its answer.
+  bool _stale(BoardClient client) => !mounted || !identical(client, _client) || _stage != _Stage.board;
+
   Future<void> _signOut() async {
-    await _client?.signOut();
+    final client = _client;
     _view = null;
     _who = null;
     _go(_Stage.needSignIn, message: 'Signed out.');
+    await client?.signOut();
   }
 
   Future<void> _load({bool firstLoad = false}) async {
     final client = _client;
     if (client == null) return;
     try {
-      _who ??= await client.whoami();
+      final who = _who ?? await client.whoami();
       final view = BoardView.fromJson(await client.appBoard());
-      if (!mounted) return;
+      if (_stale(client)) return;
       setState(() {
+        _who = who;
         _view = view;
         _loadedAt = _deps.now();
         _offline = false;
         _message = null;
       });
     } on BoardSignedOut catch (e) {
+      if (!identical(client, _client)) return;
       _view = null;
+      _who = null;
       _go(_Stage.needSignIn, message: e.reason);
     } on BoardOffline {
-      if (mounted) setState(() => _offline = true);
+      if (!_stale(client)) setState(() => _offline = true);
     } on BoardServerError catch (e) {
-      if (mounted) setState(() => _message = e.reason);
+      if (!_stale(client)) setState(() => _message = e.reason);
     }
   }
 

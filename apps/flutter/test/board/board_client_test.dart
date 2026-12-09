@@ -23,6 +23,16 @@ class MemoryTokens implements TokenStore {
   Future<void> delete() async => value = null;
 }
 
+class BrokenTokens implements TokenStore {
+  bool deleted = false;
+  @override
+  Future<String?> read() async => throw StateError('keystore unavailable');
+  @override
+  Future<void> write(String token) async {}
+  @override
+  Future<void> delete() async => deleted = true;
+}
+
 String sampleBoard() => File('test/board/sample_board.json').readAsStringSync();
 
 /// An MCP answer as the server sends it: an event stream with one JSON-RPC message.
@@ -151,6 +161,33 @@ void main() {
     final c = client((r) async => throw http.ClientException('no route'));
     await expectLater(c.appBoard(), throwsA(isA<BoardOffline>()));
     expect(tokens.value, token);
+  });
+
+  test('a token answer that is not JSON shows no part of the body', () async {
+    final c = client((r) async => http.Response('access_token=$token oops', 200));
+    final err = await c
+        .signIn((url, s) async => '$redirectUri?code=c&state=${url.queryParameters['state']}')
+        .then<Object>((_) => fail('expected a refusal'), onError: (Object e) => e);
+    expect(err, isA<BoardServerError>());
+    expect('$err', isNot(contains(token)));
+    expect(tokens.value, isNull);
+  });
+
+  test('a sign-in whose whoami is refused leaves no token behind', () async {
+    final c = client((r) async => r.url.path == '/person/token'
+        ? http.Response(jsonEncode({'access_token': token}), 200)
+        : http.Response('', 401));
+    await expectLater(c.signIn((url, s) async => '$redirectUri?code=c&state=${url.queryParameters['state']}'),
+        throwsA(isA<BoardSignedOut>()));
+    expect(tokens.value, isNull);
+  });
+
+  test('a token secure storage cannot read counts as signed out and is deleted', () async {
+    final broken = BrokenTokens();
+    final c = BoardClient(server: server, tokens: broken, httpClient: MockClient((r) async => fail('no call')));
+    expect(await c.signedIn, isFalse);
+    expect(broken.deleted, isTrue);
+    await expectLater(c.appBoard(), throwsA(isA<BoardSignedOut>()));
   });
 
   group('AC1: the Board server setting', () {

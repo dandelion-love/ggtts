@@ -104,11 +104,13 @@ const STREAM: &[&str] = &[
 const BOOK: &[&str] = &["book.seed_root", "book.include_skippable"];
 /// The scheduler variant (#609): every front end carries it through the options value to the engine's capabilities,
 /// which refuse a value the engine does not run before anything is drawn.
-const SCHEDULER: &[&str] = &["render.scheduler", "render.batch_decode"];
+const SCHEDULER: &[&str] = &["render.scheduler"];
+const BATCH_DECODE: &[&str] = &["render.batch_decode"];
 /// The stream unit variant (#626): carried to the engine's capabilities as the scheduler is; the fake engine every
 /// probe loads refuses `frame` in their words.
 const STREAM_UNIT: &[&str] = &["render.stream_unit"];
 
+const BOOK_BATCH_DECODE: &str = "a book's batched chapters decode whole, so a resumed chapter draws the same samples";
 const NOT_A_BOOK: &str = "ggtts-book's own options: ggtts-render renders a text or a story, not a book";
 const ONE_OF: &str = "--text and --story are one or the other";
 const TEXT_SALT: &str = "a one-chunk plan renders at --seed: there is no story seed to salt";
@@ -189,6 +191,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (STREAM, Carried),
             (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (BATCH_DECODE, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
         ],
@@ -235,6 +238,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["output.stream_level_seconds"], Refused(TEXT_HOLD)),
             (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (BATCH_DECODE, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_A_BOOK)),
         ],
@@ -273,6 +277,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (STREAM, Refused(BOOK_STREAM)),
             (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (BATCH_DECODE, Refused(BOOK_BATCH_DECODE)),
             (STREAM_UNIT, Refused(BOOK_STREAM)),
             (BOOK, Carried),
         ],
@@ -313,6 +318,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (STREAM_LEVEL, Carried),
             (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (BATCH_DECODE, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
@@ -366,6 +372,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (STREAM_LEVEL, Carried),
             (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (BATCH_DECODE, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
@@ -424,6 +431,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (STREAM_LEVEL, Carried),
             (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (BATCH_DECODE, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
@@ -486,6 +494,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (STREAM_LEVEL, Carried),
             (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Carried),
+            (BATCH_DECODE, Carried),
             (STREAM_UNIT, Carried),
             (BOOK, Refused(NOT_BOOK_FRONT)),
         ],
@@ -526,6 +535,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (STREAM, Refused(PARITY_TOOL)),
             (PLAYBACK_POLICY, Refused(NO_PLAYBACK_POLICY)),
             (SCHEDULER, Refused(PARITY_TOOL)),
+            (BATCH_DECODE, Refused(PARITY_TOOL)),
             (STREAM_UNIT, Refused(PARITY_TOOL)),
             (BOOK, Refused(PARITY_TOOL)),
         ],

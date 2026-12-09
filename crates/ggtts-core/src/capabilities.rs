@@ -177,7 +177,8 @@ impl Capabilities {
                 ),
             },
             "render.batch_decode" => format!(
-                "the {family} engine cannot decode batched chunks in carried-state blocks: that needs a codec decoder \n                 with carried-state blocks, which only the qwen3-tts engine has; it decodes whole or auto"
+                "the {family} engine cannot decode batched chunks in carried-state blocks: that needs a codec decoder \
+                 with carried-state blocks, which only the qwen3-tts engine has; it decodes whole or auto"
             ),
             other => format!("the {family} engine has no {other}"),
         };

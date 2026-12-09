@@ -41,7 +41,6 @@ problem before the run.
 from __future__ import annotations
 
 import argparse
-import base64
 import datetime as dt
 import hashlib
 import json
@@ -286,6 +285,20 @@ def ladder(short: str, start: str, story: str, body: str) -> list[dict[str, obje
         text = fixed.get(size) or cut_at_punctuation(body, size)
         rungs.append({"size": size, "characters": characters(text), "text": text})
     return rungs
+
+
+TEXTS_FILE = "flow_texts.json"  # in the app's external files folder; the test reads it (FLOW_TEXTS_FILE)
+DEFINES_LIMIT = 1000  # characters of dart-define values, all of which Gradle gets on its command line
+
+
+def flow_defines(run_id: str, chosen: list[str]) -> dict[str, str]:
+    """The dart-defines the flows run with: short values only, since Flutter passes each to Gradle on its command
+    line, and a Windows command line holds about 8,000 characters. The texts travel as a file (TEXTS_FILE)."""
+    defines = {"FLOW_TEXTS_FILE": TEXTS_FILE, "FLOW_RUN_ID": run_id, "FLOW_ONLY": ",".join(chosen)}
+    size = sum(len(k) + len(v) for k, v in defines.items())
+    if size > DEFINES_LIMIT:
+        raise SystemExit(f"device_flows: dart-defines are {size} characters, over {DEFINES_LIMIT}")
+    return defines
 
 
 def texts() -> dict[str, object]:
@@ -671,18 +684,15 @@ def main(argv: list[str] | None = None) -> int:
             f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{docs}/{EPUB}",
             check=False,
         )
+        # The texts go to the app's external files folder as a file, not as a dart-define: Flutter hands every
+        # define to Gradle on its command line, and the size ladder made that line too long for Windows.
+        texts_file = Path(tmp) / TEXTS_FILE
+        texts_file.write_text(json.dumps(texts(), ensure_ascii=False), encoding="utf-8")
+        app_files = f"/sdcard/Android/data/{PACKAGE}/files"
+        adb.shell(f"mkdir -p {app_files}")
+        adb.run("push", str(texts_file), f"{app_files}/{TEXTS_FILE}")
         defines = Path(tmp) / "flows.json"
-        defines.write_text(
-            json.dumps(
-                {
-                    # One ASCII value: a newline or CJK text in a define does not survive a Windows command line.
-                    "FLOW_TEXTS": base64.b64encode(json.dumps(texts(), ensure_ascii=False).encode()).decode(),
-                    "FLOW_RUN_ID": run_id,
-                    "FLOW_ONLY": ",".join(chosen),
-                }
-            ),
-            encoding="utf-8",
-        )
+        defines.write_text(json.dumps(flow_defines(run_id, chosen)), encoding="utf-8")
         # Kotlin's incremental caches fail to close on a Windows build whose pub cache is on another drive; the flows
         # build is a one-off, so it compiles without them.
         opts = os.environ.get("GRADLE_OPTS", "")

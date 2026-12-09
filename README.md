@@ -137,7 +137,7 @@ cargo run -p ggtts-cli --bin ggtts-render -- --version
 
 ## Contributing
 
-Open an issue before a large change. The nground rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md): parity is the contract, every test must be able to fail, instruments never change output, and audio output is FLAC.
+Open an issue before a large change. The ground rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md): parity is the contract, every test must be able to fail, instruments never change output, and audio output is FLAC.
 
 ## 參與貢獻
 

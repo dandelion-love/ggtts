@@ -675,7 +675,12 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--batch-decode"],
-        help: "How the batched scheduler decodes a batch's chunks (#977). whole: each chunk at once when it stops, as                every render did before. carried (qwen3-tts on LiteRT): each chunk block by block as its frames are                generated, through the decoder's carried-state signature, so the decode runs beside generation instead                of after it; the codes are the same, the samples are the carried stream's, not the whole decode's.                auto, unset: carried where the decoder has a carried-state signature, else whole. Other schedulers                decode whole.",
+        help: "How the batched scheduler decodes a batch's chunks (#977). whole: each chunk at once when it stops, as \
+               every render did before. carried (qwen3-tts on LiteRT): each chunk block by block as its frames are \
+               generated, through the decoder's carried-state signature, so the decode runs beside generation instead \
+               of after it. The codes are the same; on the default LiteRT decoder file the samples are too, since its \
+               whole decode of a long chunk is the same carried stream. auto, unset: carried where the decoder has a \
+               carried-state signature, else whole. Other schedulers decode whole.",
         ..row("batch_decode", SR, R, Kind::Choice(BATCH_DECODES), "null")
     },
     // ── observe ──

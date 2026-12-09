@@ -176,8 +176,11 @@ How a batched chunk is decoded is `render.batch_decode` ([#977](https://github.c
 of the decoder's carried-state window (16 frames on qwen3-tts's LiteRT decoder) as they are generated, so the decode
 runs beside generation; when the row stops only its last partial block is left. The worker keeps each draw's carried
 state between blocks and checks that the draw's final codes begin with the frames it decoded; a block that fails, or
-codes that do not match, fall back to a whole decode. The codes are unchanged; the samples are the carried stream's,
-not the whole decode's (class unmeasured, as `frame`'s). `auto`, the default, is `carried` where the decoder offers
+codes that do not match, fall back to a whole decode. The codes are unchanged. On the default Android LiteRT decoder
+file a whole decode of a chunk longer than its whole windows is itself that carried stream, from position 0 in the
+same blocks, so `carried` gives the whole decode's samples bit for bit: measured on a Galaxy Z Fold5, the 15-character
+line and the 154-character story start were byte-identical FLACs under both. On a decoder whose whole windows hold the
+chunk the samples are the carried stream's, not the whole decode's (class unmeasured, as `frame`'s). `auto`, the default, is `carried` where the decoder offers
 carried-state blocks (`ChunkDecoder::carried_block_frames`) and `whole` elsewhere; `carried` on a decoder without them
 is refused before any draw. A redrawn or lone chunk is decoded whole. A book decodes whole, so a resumed chapter draws
 the same samples. Pinned on the fake engine by `a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read`.

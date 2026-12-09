@@ -149,7 +149,10 @@ impl Scheduler for RollingBatched {
         "batched"
     }
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
-        let result = batched(work, keep, !self.started);
+        // The read's first window starts alone as `auto` does (#971): only when it is longer than one pass. A short
+        // read the first window holds (a 15-character line planned as two chunks) is drawn in one pass, not as two
+        // passes of one row each.
+        let result = batched(work, keep, !self.started && Auto::starts_alone(work));
         if result.is_ok() {
             self.started = true;
         }

@@ -13,6 +13,7 @@ app's default settings on a connected Android phone:
 | `ui-benchmark` | Launches the fixed-passage benchmark from the reader, checks all four runs and report provenance |
 | `story-46s` | The whole story, about 46 s of audio, plays to the end |
 | `long-chunks` | The story as one paragraph with `render.chunk_ceiling` 120: every chunk is about 20 s, longer than the default LiteRT decoder file's 192-frame (16 s) signature, and the read plays to the end |
+| `size-ladder` | One read per clip size, at the default settings: the short line (15 characters), the story's opening cut at the punctuation mark nearest 30, 60 and 100 characters, `story-154`'s text and the whole story (about 243). Every read plays to the end, and every size of 15 or more characters must read under RTF 1.0 (see "Speed" below) |
 | `stop-and-speak-again` | Stop mid-story: the status says the read stopped and the RTF line says "so far"; then a new read plays to the end |
 | `voice-and-decoder` | Another voice on the page and the ggml decoder in Settings: the page shows `Decoder: ggml`, and the next read's options carry both |
 | `epub-chapter` | Open a two-chapter EPUB made from the story fixture in the system picker; the first chapter starts playing |
@@ -42,6 +43,24 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
   first audio. This is a UI observation, not an audio underrun or a measurement of audible gaps; it may miss an empty
   output track. A failed flow adds an app-only PNG, and a failed run
   a whole-screen capture. `DIR/flutter-test.log` is the test's own log.
+* **Speed.** The report's `ladder` lists each size and its character count, and `speed_check` gives the verdict, the
+  bars applied, each size's RTF (from the timing panel's RTF line) and first audio, and each read compared with the
+  baseline. The bars live in one place, `device_flows.py`:
+  * `RTF_BAR` (1.0): a `size-ladder` read of `MIN_GATED_CHARS` (15) or more characters fails at or above it.
+  * Against the phone's stored baseline, every read of every flow, keyed by flow and read label (the `ui-benchmark`
+    flow counts as one read, `benchmark median`, the median of its measured runs): a read fails when its RTF rises
+    by more than `RTF_RISE_ABS` (0.10) or `RTF_RISE_REL` (15%) of the baseline, whichever is larger, or its first
+    audio by more than `FIRST_AUDIO_SLACK_S` (1.5 s). A stopped read or a replay is compared only with its own
+    baseline, and a read that ended another way than its baseline is listed as not compared.
+  * Each failure names the flow, the read, the baseline number and the new one, for example
+    `story-46s / whole story: RTF 0.64 -> 0.75 (+0.11, allowed +0.10) against the SM-F946W v1.0.7 baseline`.
+
+  Baselines are `apps/flutter/tool/device_baselines.json`, keyed by the report's `phone.model`, and hold only the
+  release, its commit and the numbers. A phone with no entry is held to the RTF bar only. A failed check fails the run
+  (exit 1). Check a report with `device_flows.py --check-speed REPORT`; store a release's report, every flow passed and
+  from a clean checkout, as its phone's baseline with `device_flows.py --record-baseline REPORT --release vX.Y.Z`.
+  The stored Fold5 baseline is v1.0.7's, slow sizes included: the baseline is the floor the next release must not
+  fall below, and the RTF bar is the absolute one.
 * `scripts/rc_gate.py` takes this report (`--device-report`), runs it on an attached phone (`--device-serial`), or
   records a waiver (`--device-waiver`): see CONTRIBUTING.md, "The app on a phone".
 * On Windows the runner compiles Kotlin without incremental caches

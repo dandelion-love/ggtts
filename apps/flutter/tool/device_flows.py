@@ -20,16 +20,19 @@ The texts are the repository's public story fixture (crates/ggtts-qwen3-tts/fixt
   size-ladder  one read per clip size in LADDER: the short line (15), the story's opening cut at the punctuation
                mark nearest 30, 60 and 100 characters, story-154 and the whole story (about 243)
 
-Every size of MIN_GATED_CHARS or more must read under RTF_BAR, and its first audio must not grow by more than
-FIRST_AUDIO_SLACK_S over the phone's stored baseline (BASELINES), when one exists. check_sizes() is the one
-implementation: this runner writes its verdict into the report as size_check, and scripts/rc_gate.py loads this
-file from the gated commit and calls it again rather than trusting that field.
+Every size of MIN_GATED_CHARS or more must read under RTF_BAR. Every read of every flow is also compared with the
+phone model's stored baseline (BASELINES) for the same flow and read label: it fails when its RTF rises by more than
+RTF_RISE_ABS or RTF_RISE_REL of the baseline, whichever is larger, or its first audio by more than
+FIRST_AUDIO_SLACK_S. check_speed() is the one implementation: this runner writes its verdict into the report as
+speed_check, and scripts/rc_gate.py loads this file from the gated commit and calls it again rather than trusting
+that field.
 
-    python apps/flutter/tool/device_flows.py --check-sizes REPORT
+    python apps/flutter/tool/device_flows.py --check-speed REPORT
     python apps/flutter/tool/device_flows.py --record-baseline REPORT --release vX.Y.Z
 
---check-sizes prints the size table and the verdict for a report (exit 0 pass, 1 fail, 2 not measured).
---record-baseline stores a passing report's first audio per size as the baseline for its phone model.
+--check-speed prints the per-size and per-read table and the verdict for a report (exit 0 pass, 1 fail, 2 not
+measured).
+--record-baseline stores a report's RTF and first audio for every read as the baseline for its phone model.
 
 Exit status: 0 when every selected flow passed, 1 when any failed or the report is missing, 2 on a usage or device
 problem before the run.
@@ -83,9 +86,13 @@ LADDER = [15, 30, 60, 100, 156, 243]
 # loads them from this file at the gated commit.
 RTF_BAR = 1.0  # a read of MIN_GATED_CHARS or more fails at RTF_BAR or above (slower than playback)
 MIN_GATED_CHARS = 15
-FIRST_AUDIO_SLACK_S = 1.5  # first audio may grow by at most this much over the phone's stored baseline
+# Against the phone's stored baseline, every read in every flow, keyed by flow and read label:
+RTF_RISE_ABS = 0.10  # RTF may rise by this much, or by RTF_RISE_REL of the baseline, whichever is larger
+RTF_RISE_REL = 0.15
+FIRST_AUDIO_SLACK_S = 1.5  # first audio may rise by at most this much
 BASELINES = APP / "tool" / "device_baselines.json"
 BASELINES_SCHEMA = "ggtts-device-baselines/1"
+BENCHMARK_LABEL = "benchmark median"  # the ui-benchmark flow's measured runs, as one read
 CUT = "，。！？、；：,.!?;:"
 SENTENCE_END = "。！？.!?"
 
@@ -339,14 +346,99 @@ def load_baselines(path: Path = BASELINES) -> dict:
     return data
 
 
-def check_sizes(report: dict, baselines: dict | None = None) -> dict[str, object]:
-    """The clip-size verdict for a device report: `fail` when a read of MIN_GATED_CHARS or more is at RTF_BAR or above,
-    or its first audio grew more than FIRST_AUDIO_SLACK_S over the phone's baseline; `incomplete` when a gated size
-    was not measured; else `pass`. Each problem names the size and the number."""
+def _median(values: list[float]) -> float | None:
+    values = sorted(v for v in values if isinstance(v, (int, float)))
+    if not values:
+        return None
+    mid = len(values) // 2
+    return values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+
+
+def benchmark_read(flow: dict) -> dict[str, object] | None:
+    """The ui-benchmark flow's measured runs as one read: the median render-wall RTF and first software output of the
+    runs that are not warm-up, from the benchmark report the flow keeps in its notes."""
+    for note in flow.get("notes") or []:
+        if isinstance(note, str) and note.startswith("benchmark "):
+            try:
+                bench = json.loads(note[len("benchmark "):])
+            except ValueError:
+                return None
+            runs = [r for r in bench.get("runs", []) if isinstance(r, dict) and not r.get("warmup")
+                    and r.get("status") == "complete"]
+            first = _median([r.get("first_software_output_ms") for r in runs])
+            rtf = _median([r.get("render_wall_rtf") for r in runs])
+            return {"label": BENCHMARK_LABEL, "ended": "completed" if runs else None,
+                    "rtf": None if rtf is None else round(rtf, 3),
+                    "first_audio_s": None if first is None else round(first / 1000, 2)}
+    return None
+
+
+def flow_reads(report: dict) -> dict[tuple[str, str], dict[str, object]]:
+    """Every read in a device report, keyed by (flow, read label): how it ended, its RTF and its first audio. A label
+    repeated inside one flow gets " #2", " #3"; the ui-benchmark flow contributes its median as one read."""
+    out: dict[tuple[str, str], dict[str, object]] = {}
+    for flow in report.get("flows", []):
+        if not isinstance(flow, dict) or not flow.get("name"):
+            continue
+        reads = [r for r in flow.get("reads") or [] if isinstance(r, dict)]
+        rows = [{"label": r.get("label"), "ended": r.get("ended"), "rtf": parse_rtf(r.get("rtf_line")),
+                 "first_audio_s": r.get("first_audio_s")} for r in reads]
+        bench = benchmark_read(flow)
+        if bench:
+            rows.append(bench)
+        for row in rows:
+            label, n = str(row["label"]), 2
+            while (flow["name"], label) in out:
+                label, n = f"{row['label']} #{n}", n + 1
+            out[(flow["name"], label)] = {k: row[k] for k in ("ended", "rtf", "first_audio_s")}
+    return out
+
+
+def rtf_allowance(base: float) -> float:
+    """How far a read's RTF may rise over its baseline: RTF_RISE_ABS or RTF_RISE_REL of the baseline, the larger."""
+    return max(RTF_RISE_ABS, RTF_RISE_REL * base)
+
+
+def check_regressions(report: dict, baselines: dict | None = None) -> dict[str, object]:
+    """Each read compared with the same phone model's baseline for the same flow and read label. A read fails when its
+    RTF rises by more than rtf_allowance() or its first audio by more than FIRST_AUDIO_SLACK_S. Stopped reads and
+    replays are compared only with their own baselines, and only when they ended the same way."""
     baselines = baselines if baselines is not None else load_baselines()
     model = (report.get("phone") or {}).get("model")
     base = (baselines.get("devices") or {}).get(model) if model else None
-    base_first = {int(k): v for k, v in ((base or {}).get("first_audio_s") or {}).items()}
+    stored = (base or {}).get("reads") or {}
+    failures, compared, unmatched = [], [], []
+    for (flow, label), now in flow_reads(report).items():
+        was = (stored.get(flow) or {}).get(label)
+        if not isinstance(was, dict):
+            unmatched.append(f"{flow} / {label}: no baseline")
+            continue
+        if was.get("ended") != now["ended"]:
+            unmatched.append(f"{flow} / {label}: ended {now['ended']}, baseline ended {was.get('ended')}")
+            continue
+        row = {"flow": flow, "read": label, "ended": now["ended"], "rtf": now["rtf"], "rtf_baseline": was.get("rtf"),
+               "first_audio_s": now["first_audio_s"], "first_audio_baseline_s": was.get("first_audio_s")}
+        compared.append(row)
+        old, new = was.get("rtf"), now["rtf"]
+        if isinstance(old, (int, float)) and isinstance(new, (int, float)) and round(new - old, 6) > round(rtf_allowance(old), 6):
+            failures.append(f"{flow} / {label}: RTF {old:.2f} -> {new:.2f} (+{new - old:.2f}, allowed "
+                            f"+{rtf_allowance(old):.2f}) against the {model} {base.get('release')} baseline")
+        old, new = was.get("first_audio_s"), now["first_audio_s"]
+        if isinstance(old, (int, float)) and isinstance(new, (int, float)) and round(new - old, 6) > FIRST_AUDIO_SLACK_S:
+            failures.append(f"{flow} / {label}: first audio {old:.2f} s -> {new:.2f} s (+{new - old:.2f} s, allowed "
+                            f"+{FIRST_AUDIO_SLACK_S:.1f} s) against the {model} {base.get('release')} baseline")
+    return {
+        "status": "fail" if failures else "pass",
+        "baseline": {"model": model, "release": base.get("release"), "commit": base.get("commit")} if base else None,
+        "problems": failures,
+        "compared": compared,
+        "not_compared": unmatched,
+    }
+
+
+def check_sizes(report: dict) -> dict[str, object]:
+    """The clip-size bar: `fail` when a ladder read of MIN_GATED_CHARS or more is at RTF_BAR or above, `incomplete`
+    when a gated size was not measured, else `pass`. Each problem names the size and the number."""
     rows = size_rows(report)
     failures, unmeasured = [], []
     for row in rows:
@@ -357,53 +449,66 @@ def check_sizes(report: dict, baselines: dict | None = None) -> dict[str, object
         rtf = row["rtf"]
         if row["ended"] != "completed" or rtf is None:
             unmeasured.append(f"{name}: not measured (ended {row['ended']}, RTF line {row['rtf_line']!r})")
-            continue
-        if rtf >= RTF_BAR:
+        elif rtf >= RTF_BAR:
             failures.append(f"{name}: RTF {rtf:.2f}, at or above the bar {RTF_BAR:.2f}")
-        first, was = row["first_audio_s"], base_first.get(size)
-        if isinstance(first, (int, float)) and isinstance(was, (int, float)) and first - was > FIRST_AUDIO_SLACK_S:
-            failures.append(f"{name}: first audio {first:.2f} s, {first - was:.2f} s over the {model} baseline "
-                            f"{was:.2f} s (allowed {FIRST_AUDIO_SLACK_S:.1f} s)")
-    status = "fail" if failures else "incomplete" if unmeasured else "pass"
+    return {"status": "fail" if failures else "incomplete" if unmeasured else "pass",
+            "problems": failures + unmeasured, "sizes": rows}
+
+
+def check_speed(report: dict, baselines: dict | None = None, sizes: bool = True) -> dict[str, object]:
+    """The device report's speed verdict, the one implementation the runner and the release gate share: the clip-size
+    bar (when `sizes`) and the comparison with the stored baseline. `fail` beats `incomplete` beats `pass`."""
+    size_part = check_sizes(report) if sizes else None
+    regress = check_regressions(report, baselines)
+    states = [regress["status"]] + ([size_part["status"]] if size_part else [])
+    status = "fail" if "fail" in states else "incomplete" if "incomplete" in states else "pass"
     return {
         "status": status,
-        "rtf_bar": RTF_BAR,
-        "min_gated_chars": MIN_GATED_CHARS,
-        "first_audio_slack_s": FIRST_AUDIO_SLACK_S,
-        "baseline": {"model": model, "release": base.get("release")} if base else None,
-        "problems": failures + unmeasured,
-        "sizes": rows,
+        "bars": {"rtf_bar": RTF_BAR, "min_gated_chars": MIN_GATED_CHARS, "rtf_rise_abs": RTF_RISE_ABS,
+                 "rtf_rise_rel": RTF_RISE_REL, "first_audio_rise_s": FIRST_AUDIO_SLACK_S},
+        "problems": (size_part["problems"] if size_part else []) + regress["problems"],
+        "sizes": size_part["sizes"] if size_part else None,
+        "regressions": regress,
     }
 
 
-def size_table(verdict: dict) -> str:
-    lines = [f"clip sizes: {verdict['status']} (bar: RTF under {verdict['rtf_bar']:.2f} for "
-             f"{verdict['min_gated_chars']}+ characters; first audio within {verdict['first_audio_slack_s']:.1f} s "
-             f"of the baseline: {verdict['baseline'] or 'none stored for this phone'})"]
-    for r in verdict["sizes"]:
+def speed_table(verdict: dict) -> str:
+    b, base = verdict["bars"], verdict["regressions"]["baseline"]
+    lines = [f"speed: {verdict['status']} (RTF under {b['rtf_bar']:.2f} for {b['min_gated_chars']}+ characters; "
+             f"against the baseline, RTF may rise by {b['rtf_rise_abs']:.2f} or {b['rtf_rise_rel']:.0%}, the larger, "
+             f"and first audio by {b['first_audio_rise_s']:.1f} s; baseline: {base or 'none stored for this phone'})"]
+    for r in verdict["sizes"] or []:
         lines.append(f"  size {r['size']:>3} ({r['characters']} chars): RTF {r['rtf']}, first audio "
                      f"{r['first_audio_s']} s, {r['ended']}")
+    for r in verdict["regressions"]["compared"]:
+        lines.append(f"  {r['flow']} / {r['read']}: RTF {r['rtf_baseline']} -> {r['rtf']}, first audio "
+                     f"{r['first_audio_baseline_s']} -> {r['first_audio_s']} s")
     lines += [f"  {p}" for p in verdict["problems"]]
     return "\n".join(lines)
 
 
+def baseline_entry(report: dict, release: str) -> dict[str, object]:
+    """The numbers a baseline keeps for one report: per flow and read label, how it ended, its RTF and first audio.
+    Nothing else: no serial, path or text."""
+    reads: dict[str, dict[str, object]] = {}
+    for (flow, label), row in sorted(flow_reads(report).items()):
+        reads.setdefault(flow, {})[label] = row
+    return {"release": release, "commit": report.get("commit"), "reads": reads}
+
+
 def record_baseline(report_path: Path, release: str, path: Path = BASELINES) -> int:
-    """Stores a passing report's first audio per ladder size as its phone model's baseline."""
+    """Stores a report's numbers as the baseline for its phone model. The report must be from a clean checkout, with
+    every flow passed; its speed is recorded as it was, so a slow release is the bar the next one must not fall below."""
     report = json.loads(Path(report_path).read_text(encoding="utf-8"))
-    verdict = check_sizes(report, {"schema": BASELINES_SCHEMA, "devices": {}})
     model = (report.get("phone") or {}).get("model")
-    if verdict["status"] != "pass" or not model:
-        say(f"not a baseline: clip sizes {verdict['status']}, phone model {model!r}")
+    flows = [f for f in report.get("flows", []) if isinstance(f, dict)]
+    if not model or report.get("dirty") is not False or not flows or not all(f.get("passed") is True for f in flows):
+        say(f"not a baseline: phone model {model!r}, dirty {report.get('dirty')!r}, "
+            f"flows passed {[f.get('name') for f in flows if f.get('passed') is True]}")
         return 1
     data = load_baselines(path)
-    data.setdefault("devices", {})[model] = {
-        "release": release,
-        "run_id": report.get("run_id"),
-        "commit": report.get("commit"),
-        "first_audio_s": {str(r["size"]): r["first_audio_s"] for r in verdict["sizes"]},
-        "rtf": {str(r["size"]): r["rtf"] for r in verdict["sizes"]},
-    }
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    data.setdefault("devices", {})[model] = baseline_entry(report, release)
+    Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     say(f"baseline for {model} from {release}: {path}")
     return 0
 
@@ -482,19 +587,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--flutter", default=shutil.which("flutter") or "flutter")
     ap.add_argument("--adb", default=shutil.which("adb") or "adb")
     ap.add_argument("--timeout-min", type=float, default=180, help="whole-run limit")
-    ap.add_argument("--check-sizes", type=Path, metavar="REPORT", help="print the clip-size verdict for a report")
+    ap.add_argument("--check-speed", type=Path, metavar="REPORT",
+                    help="print the speed verdict for a report: the clip-size bar and the baseline comparison")
     ap.add_argument("--record-baseline", type=Path, metavar="REPORT",
-                    help="store a passing report's first audio per size as its phone's baseline (needs --release)")
+                    help="store a report's RTF and first audio per read as its phone's baseline (needs --release)")
     ap.add_argument("--release", help="the release the baseline was measured on")
     if argv is None:
         argv = sys.argv[1:]
-    if "--check-sizes" in argv or "--record-baseline" in argv:
+    if "--check-speed" in argv or "--record-baseline" in argv:
         for action in ap._actions:
             action.required = False
     args = ap.parse_args(argv)
-    if args.check_sizes:
-        verdict = check_sizes(json.loads(args.check_sizes.read_text(encoding="utf-8")))
-        print(size_table(verdict))
+    if args.check_speed:
+        report = json.loads(args.check_speed.read_text(encoding="utf-8"))
+        ran = {f.get("name") for f in report.get("flows", []) if isinstance(f, dict)}
+        verdict = check_speed(report, sizes="size-ladder" in ran)
+        print(speed_table(verdict))
         return {"pass": 0, "fail": 1}.get(verdict["status"], 2)
     if args.record_baseline:
         if not args.release:
@@ -647,10 +755,10 @@ def main(argv: list[str] | None = None) -> int:
         "picker_steps": helper.log,
         "log": log_path.name,
     }
-    sizes = check_sizes(report) if "size-ladder" in chosen else None
-    report["size_check"] = sizes
+    speed = check_speed(report, sizes="size-ladder" in chosen)
+    report["speed_check"] = speed
     report["passed"] = (code == 0 and not missing and all(f.get("passed") for f in flows)
-                        and (sizes is None or sizes["status"] == "pass"))
+                        and speed["status"] == "pass")
     passed = report["passed"]
     (args.out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     for f in flows:
@@ -660,8 +768,7 @@ def main(argv: list[str] | None = None) -> int:
             for r in f.get("reads", [])
         )
         say(f"{'PASS' if f.get('passed') else 'FAIL'} {f.get('name')} ({f.get('seconds')} s) {reads} {f.get('error') or ''}")
-    if sizes is not None:
-        say(size_table(sizes))
+    say(speed_table(speed))
     for m in missing:
         say(f"MISSING {m}: no entry in the app's report (see {log_path})")
     say(f"{'passed' if passed else 'FAILED'}: {args.out / 'report.json'}")

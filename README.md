@@ -52,6 +52,21 @@ RTF 是生成時間除以音訊長度（不含模型載入時間）；低於 1 �
 - Galaxy Z Fold5，1.7B（預設），朗讀故事：RTF 0.69，3.1 秒後出現首段音訊。
 - Galaxy Tab S9，1.7B（預設），朗讀故事：RTF 1.08。
 
+## Android's text-to-speech engine
+
+The Android app is also a system text-to-speech engine, so apps that speak through Android's `TextToSpeech` API (reading apps, Settings' "Listen to an example") can read Cantonese with it, without the app open. Load a voice in the app, then pick "ggtts" as the preferred engine in the phone's text-to-speech settings. It speaks with the voice the app last loaded. It is slow to start (the first audio takes several seconds), so it does not suit screen readers. [android/README.md](android/README.md#androids-text-to-speech-engine) has the details and the limits.
+
+<table>
+<tr>
+<td><img src="docs/images/systts-engine.png" alt="Preferred engine list in Android's settings with ggtts selected" width="300"></td>
+<td><img src="docs/images/systts-settings.png" alt="Text-to-speech settings with ggtts as the preferred engine and Cantonese (Hong Kong) as the language" width="300"></td>
+</tr>
+<tr>
+<td>ggtts chosen as the preferred engine (Galaxy Z Fold5).</td>
+<td>The engine set to Cantonese (Hong Kong).</td>
+</tr>
+</table>
+
 ## The loop
 
 ![The loop: render, listen, mark, store, feed back](docs/images/loop.svg)

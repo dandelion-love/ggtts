@@ -1,6 +1,6 @@
 // ggtts as Android's system TTS engine, apart from Android: which engine speaks which language, which model files
-// each uses (the ones its last successful Speak in the demo used), and one synthesis streamed to the platform's
-// callback chunk by chunk. GgttsTtsService adapts this to TextToSpeechService; the tests drive it directly.
+// each uses (the voice its host app last saved), and one synthesis streamed to the platform's callback chunk by chunk.
+// The host's service (the Flutter app's AppTtsService) adapts this to TextToSpeechService; the tests drive it directly.
 package ggtts.system
 
 import ggtts.Ggtts
@@ -170,6 +170,19 @@ object SystemVoices {
         Triple("zh-hk-ggtts-qwen3", Locale("zh", "HK"), "qwen3-tts"),
         Triple("en-us-ggtts-kitten", Locale.US, "kitten-tts-2"),
     )
+
+    /**
+     * The voice that answers [lang]/[country] as `onGetDefaultVoiceNameFor` is asked (three-letter codes, as Android
+     * passes them), or null when ggtts does not speak it. Chinese gets the voice listed under Chinese (zh-HK) and
+     * Cantonese the one listed under Cantonese (yue-HK): a client that sets a Chinese language on ggtts then holds a voice
+     * whose locale is the language it asked for. Mandarin (zho-CHN, zho-TWN) gets none.
+     */
+    fun defaultFor(lang: String, country: String): String? {
+        val engine = Languages.engineFor(lang, country) ?: return null
+        val asked = lang.lowercase()
+        return (ALL.firstOrNull { it.third == engine && it.second.isO3Language == asked }
+            ?: ALL.firstOrNull { it.third == engine })?.first
+    }
 
     /** A voice is usable when its engine's model files are known: the rule onGetVoices lists voices by. */
     fun usable(name: String?, voices: VoiceStore): Boolean {

@@ -1768,6 +1768,10 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     if !caps.stream_units.contains(&o.render.stream_unit.as_str()) {
         out.push("render.stream_unit");
     }
+    // `carried` names the qwen3-tts decoder's carried-state blocks (#977); every other engine decodes whole.
+    if o.render.batch_decode.as_deref() == Some("carried") && caps.family != "qwen3-tts" {
+        out.push("render.batch_decode");
+    }
     out
 }
 
@@ -1882,6 +1886,7 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
                 "load.codec_runtime" => options.load.codec_runtime.as_deref(),
                 "render.scheduler" => Some(options.render.scheduler.as_str()),
                 "render.stream_unit" => Some(options.render.stream_unit.as_str()),
+                "render.batch_decode" => options.render.batch_decode.as_deref(),
                 _ => None,
             };
             return Err(caps.refusal(key, value));

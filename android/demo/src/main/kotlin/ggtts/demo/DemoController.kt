@@ -62,9 +62,7 @@ class DemoController(
     private val clock: () -> Long = System::nanoTime,
     /** Available memory in bytes, and whether the system reports memory is low; tests pass their own. */
     private val memory: () -> Pair<Long, Boolean> = { Long.MAX_VALUE to false },
-    /** Told the request of every read that finished, so the system engine can speak with the same files. */
-    private val onSpoke: (LoadRequest) -> Unit = {},
-    /** Where engines are loaded and held; the app passes the one it shares with the system engine. */
+    /** Where engines are loaded and held; the app passes its one shared cache (the screen and the render queue). */
     private val cache: EngineCache = EngineCache(binding, log),
     /** What it reports, in the phone's language on a phone ([ResourceWords]); English by default. */
     private val words: Words = EnglishWords,
@@ -161,7 +159,7 @@ class DemoController(
         view.showStatus(words.get("playing_on"))
     }
 
-    /** Release the loaded engine, if any, unless a read (this screen's or the system engine's) is using it. */
+    /** Release the loaded engine, if any, unless a read is using it. */
     fun close() {
         if (!busy) cache.release()
     }
@@ -245,8 +243,6 @@ class DemoController(
         log(
             "render outcome=ok samples=${all.size} rate=$rate elapsed_ms=$renderMs first_audio_ms=$firstMs chunks=${pieces.size}",
         )
-        // The files rendered: remember them now (the system engine can use them while this read still plays).
-        onSpoke(request)
         var playbackConfirmed = false
         val playbackEvent = diagnostics.start(DiagnosticStage.PLAYBACK)
         try {

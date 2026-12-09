@@ -1,12 +1,14 @@
 # ggtts on Android: the library and the demo app
 
-Two Gradle modules:
+Three Gradle modules:
 
 * **`ggtts`**, the Android library (AAR): the Kotlin binding [`Ggtts.kt`](ggtts/src/main/kotlin/ggtts/Ggtts.kt) and
   `libggtts_ffi.so` for `arm64-v8a` (the C-ABI with its JNI entry points, over ggml), with the NDK's
   `libc++_shared.so` beside it. How to call it: [ggtts from Kotlin and Android](../docs/bindings/kotlin-android.md).
 * **`demo`**, the app "ggtts Text-to-Speech": a one-screen app (package `ggtts.demo`) that loads the model files you pick and speaks one line with
   Qwen3-TTS or Kitten-TTS 2, through the library.
+* **`system`**, the library behind Android's system text-to-speech engine (`ggtts.system`), which the Flutter app
+  hosts ([below](#androids-text-to-speech-engine)). The demo uses only its binding and engine cache.
 
 **No model ships with the app.** The APK holds code only; you bring the model files. The build refuses an APK that
 carries a weights file, by name (`.gguf`, `.safetensors`, `.bin`, `.pt`, `.onnx`) or by content (any entry starting
@@ -18,10 +20,11 @@ with GGUF's magic bytes), and checks both refusals on planted APKs every time it
 in a neural voice; nothing you type leaves the phone, because the app has no permission to use the internet. It is
 slow: on a Galaxy Z Fold5 the first sound takes 30 to 50 seconds with a Cantonese voice and 45 to 60 with an English
 one, so it suits listening to a passage you have chosen, not reading the screen as you go, and it is not for screen
-readers. Other apps can use it as a text-to-speech engine in Android's settings.
+readers. Other apps can send it text to read, by sharing it or with Read aloud in the selection menu. The demo is not
+Android's text-to-speech engine: the Flutter app is (see [below](#androids-text-to-speech-engine)).
 
 The reading screen opens with the first line as its subtitle, the wait on the player ("First sound in about…"), and,
-while the text box is empty, a hint that other apps can use it; the rest is under ⋮ › About this app, with the steps
+while the text box is empty, a hint that other apps can send it text; the rest is under ⋮ › About this app, with the steps
 still ahead when no model files are present yet. They live in `About.kt`, and `AboutTest` holds them to the app:
 adding the `INTERNET` permission, or a measured wait in `EngineCosts` that About does not state, fails the test until
 the words change too.
@@ -118,8 +121,7 @@ voice's sample is `<voice name>.sample.wav` beside the files, and the Sample but
 plays it. `scripts/android_voice_samples.sh` makes one for each voice with the app itself, over adb, so a sample is
 what that voice sounds like from those files on that phone.
 
-A voice's language is the one its engine reads as Android's text-to-speech engine (Cantonese for Qwen3-TTS, English
-for Kitten-TTS 2): no model file here declares a language, so a Kitten-TTS 2 voice made for Cantonese is still listed
+A voice's language is the one its engine reads (Cantonese for Qwen3-TTS, English for Kitten-TTS 2): no model file here declares a language, so a Kitten-TTS 2 voice made for Cantonese is still listed
 as English.
 
 "Advanced" (in the ⋮ menu, closed by default) holds what a voice sets: the engine, the three file lists, the speaker and the CPU
@@ -188,8 +190,8 @@ to first audio, how long the render took, and its real-time factor.
 without playing it. Each finished read is saved to `Music/ggtts/` as FLAC, titled with the passage's first words (in
 the file's TITLE tag and in Android's media library), where the Files app, a music player and USB see it. The queue
 is kept in the app's storage: it goes on with the screen left, and a render cut off by the app being closed starts
-again the next time the app opens. One entry renders at a time, sharing the one loaded engine with Read aloud and the
-system engine, and waits while either reads. An entry that cannot render (a model file gone, storage full) is marked
+again the next time the app opens. One entry renders at a time, sharing the one loaded engine with Read aloud, and
+waits while Read aloud reads. An entry that cannot render (a model file gone, storage full) is marked
 failed with the reason, saves nothing, and the queue moves on.
 
 It runs as a foreground service of type `mediaProcessing` on Android 15 and later (`dataSync` below). Android 15
@@ -245,7 +247,7 @@ The read publishes a media session, so the lock screen, a headset or Bluetooth p
 `adb shell cmd media_session dispatch pause` (or `play`) control it too. Pause holds what is still to play:
 rendering goes on while paused, and Play plays on from where it stopped, nothing skipped. Stop ends the read as
 before. No permission is added for this. The loaded model stays
-loaded between reads, shared with the system engine below, and is released when Android asks for memory back while
+loaded between reads and is released when Android asks for memory back while
 nothing is being read.
 
 - **Off screen it is much slower.** On the phone this was measured on, Android moved the app to its `moderate`
@@ -255,9 +257,9 @@ nothing is being read.
   Speak. If you refuse, the read still runs, but the notification and its Stop are hidden until you allow
   notifications for the app in its settings. A Speak driven by adb extras never asks; grant it there with
   `adb shell pm grant ggtts.demo android.permission.POST_NOTIFICATIONS`.
-- **One read at a time.** The screen and the system engine share one loaded engine, and one of them reads with it at
-  a time. While one reads, the other is refused with a message (the screen) or `ERROR_SERVICE` (the system engine)
-  rather than load a second model beside it. Android's memory trims never release the engine during either read.
+- **One read at a time.** Read aloud and the render queue share one loaded engine, and one of them reads with it at a
+  time: the other waits, or is refused with a message, rather than load a second model beside it. Android's memory
+  trims never release the engine during a read.
 
 ## Text from other apps
 
@@ -275,39 +277,45 @@ is anything that is not plain text. The text is taken once: if the screen is re-
 language changed), or the app is opened again from Recents, it keeps what you have in the card rather than taking the
 shared text again.
 
-## ggtts as Android's text-to-speech engine
+## Android's text-to-speech engine
 
-The demo app also provides a system TTS engine, a `TextToSpeechService` listed in the phone's settings as "ggtts Text-to-Speech",
-the app's own name. It is slow: its voices declare very high latency, and the first audio takes tens of seconds. Any app
-that speaks through Android's `TextToSpeech` API can use it, either by naming the engine (`ggtts.demo`) or after the
-user picks it in the phone's text-to-speech settings. The app does not change that setting itself.
+**The Flutter app ([`apps/flutter`](../apps/flutter/README.md)) is Android's system text-to-speech engine; this demo is
+not.** The app registers a `TextToSpeechService` listed in the phone's text-to-speech settings as "ggtts". Any app that
+speaks through Android's `TextToSpeech` API can use it, either by naming the engine (`dev.ggtts.ggtts_app`) or after
+the user picks it as the preferred engine in the phone's text-to-speech settings. The app does not change that setting
+itself. It is slow: its voices declare very high latency, and the first audio takes tens of seconds.
 
 The engine's logic lives in the library `android/system` (`ggtts.system`): which engine speaks which language, the saved
-voice, synthesis into the platform callback, and the settings sample sentence with its `SampleTextActivity`, which the
-library's manifest merges into the app. The demo's `GgttsTtsService` adapts it to Android and resolves model files the
-demo's way. Another app hosts the same engine by depending on the library and adding its own service.
+voice, synthesis into the platform callback, the settings sample sentence and the voice-data check, with their
+activities, which the library's manifest merges into the app. The app's `AppTtsService` adapts it to Android and opens
+the model files from the app's shared model folder. The demo links the same library for the binding and the shared
+engine cache, but registers no engine: its manifest removes the library's two activities, and `AboutTest` holds it to
+that.
 
-- **Voices:** Cantonese (Hong Kong) from Qwen3-TTS, and English (US) from Kitten-TTS 2. The Cantonese voice is
-  listed twice, as `yue-HK` and as `zh-HK`, both the same model: a reading app that offers only voices with a Chinese
-  locale for Chinese text (ReadEra's multilingual mode) then offers it. No voice is listed for `zh-CN` or `zh-TW`, so
-  Mandarin is not answered in Cantonese. Each voice uses
-  the model files of that engine's last finished Speak in the demo. Until there has been one, the engine reports the
-  language as missing data, and a request gets `ERROR_NOT_INSTALLED_YET`. A voice is saved as its whole options
-  document (the files, the speaker, the threads, and any other option the request carries). A saved voice the
-  binding refuses (a key it does not take, say) is reported unusable with the binding's message. It is not listed,
-  and a request gets `ERROR_INVALID_REQUEST` until the next finished Speak saves the voice again.
+- **Voices:** Cantonese (Hong Kong) from Qwen3-TTS, and English (US) from Kitten-TTS 2. The Cantonese voice is listed twice, as `yue-HK` and as `zh-HK`,
+  both the same model: a reading app that offers only voices with a Chinese locale for Chinese text (ReadEra's
+  multilingual mode) then offers it. No voice is listed for `zh-CN` or `zh-TW`, so Mandarin is not answered in
+  Cantonese. Asked for a language's default voice, the engine names the one listed under
+  that language: `zh-HK` for Chinese, `yue-HK` for Cantonese. Each language is spoken with the voice the app last loaded for it. Until it has loaded one, the engine reports the
+  language as missing data, and a request gets `ERROR_NOT_INSTALLED_YET`; so does a request after the folder's access
+  is revoked or a file has moved.
 - **Chinese with no region** (`zho`, as a reading app asks for a Chinese book) is read with the Cantonese voice, so
-  the app does not fall back to another engine. Chinese for a named region other than Hong Kong (`zho-CN`, `zho-TW`)
-  asks for Mandarin and is refused.
+  the reading app does not fall back to another engine. Chinese for a named region other than Hong Kong (`zho-CN`,
+  `zho-TW`) asks for Mandarin and is refused.
+- **ReadEra's multilingual mode** files every Chinese-script sentence under "Chinese" (`zh`), even in a book whose
+  language is set to Cantonese, and reads it with the voice chosen for Chinese. With no voice chosen for Chinese it
+  reads with Google's engine, whatever the system default is, and never asks ggtts. So choose ggtts under Chinese:
+  in ReadEra's read-aloud voice settings for a book whose languages include Chinese, pick "ggtts", Chinese (Hong
+  Kong). The voice chosen for Cantonese is used only with multilingual mode off.
 - **"Listen to an example"** in the phone's text-to-speech settings plays a sample sentence the engine supplies
   (`android.speech.tts.engine.GET_SAMPLE_TEXT`): one in Cantonese, one in English.
+- **One read at a time.** The app's own reads and the engine take turns: a system read is refused while the app reads,
+  and the app says so while a system read runs.
 - **Speech rate and pitch** are not available: ggtts has no option for either. A request at a rate or pitch other than
-  normal is spoken at normal, and the app logs one line naming what it ignored.
+  normal is spoken at normal, and the engine logs one line naming what it ignored.
 - **Latency:** every voice is declared `LATENCY_VERY_HIGH`, so a client that reads voice latency can see it before
-  choosing it. It streams like the demo: the platform gets each chunk as it is rendered.
+  choosing it. The platform gets each chunk as it is rendered.
 - **Not for screen readers.** The first audio takes tens of seconds.
-- **"Speak through Android's TTS"** on the demo's screen speaks the line the way another app would: through
-  `TextToSpeech`, with `ggtts.demo` named as the engine.
 
 ## Driving the demo from adb
 
@@ -315,8 +323,7 @@ For a scripted check, a **debug build** of the activity takes its settings as ex
 `model`, `codec` and `voice` extras are file names in the models directory (put the files there first, with Import or
 `adb push`); a path, or a name with `/` or `..`, is refused with a message. The activity is exported (it is the
 launcher), so any app on the phone could send it these extras: limiting them to files already in the models
-directory means another app cannot point the demo, or the system engine that remembers its files, at a file of its
-own. One refused name refuses the whole intent, `speak` included. A release build ignores the extras. One gap remains
+directory means another app cannot point the demo at a file of its own. One refused name refuses the whole intent, `speak` included. A release build ignores the extras. One gap remains
 on Android 7 to 10: an app holding the legacy storage permission can write into the demo's models directory
 (`Android/data/ggtts.demo/files/models`) and then name the file it planted, in a debug build only.
 
@@ -329,7 +336,6 @@ adb shell am start --activity-single-top -n ggtts.demo/.MainActivity --es engine
     --es model qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf --es codec qwen-tokenizer-12hz-q8_0.gguf \
     --es speaker hk_voice_343 --ei threads 4 --ez speak true
 adb shell am start --activity-single-top -n ggtts.demo/.MainActivity --ez stop true   # presses Stop
-adb shell am start --activity-single-top -n ggtts.demo/.MainActivity --ez speak_system true   # through Android's TTS
 adb logcat -s ggtts-demo
 adb pull /sdcard/Android/data/ggtts.demo/files/out/qwen3-tts.wav
 ```

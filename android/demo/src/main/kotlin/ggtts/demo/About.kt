@@ -15,7 +15,7 @@ object About {
      * ("First sound in about…", from [EngineCosts]), and the full sentences stay under About ([PURPOSE]).
      */
     const val EMPTY_TEXT_HINT =
-        "Other apps can read aloud with it too: choose ggtts as the text-to-speech engine in Android's settings."
+        "Other apps can send it text too: share text to ggtts, or select text and pick Read aloud."
 
     /**
      * What a person gets, what it costs them, and what it is not for. Every claim here is checked: "no internet

@@ -92,10 +92,8 @@ abstract class SystemTtsService : TextToSpeechService() {
         return TextToSpeech.SUCCESS
     }
 
-    override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String? {
-        val engine = Languages.engineFor(lang ?: "", country ?: "") ?: return null
-        return SystemVoices.ALL.firstOrNull { it.third == engine }?.first
-    }
+    override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String? =
+        SystemVoices.defaultFor(lang ?: "", country ?: "")
 
     companion object {
         /** The store the system engine's voices live in: the host's own SharedPreferences, readable with no UI. */

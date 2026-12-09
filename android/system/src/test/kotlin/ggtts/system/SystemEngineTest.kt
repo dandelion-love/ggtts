@@ -125,6 +125,31 @@ class SystemEngineTest {
     }
 
     @Test
+    fun aReaderThatKeysVoicesByLanguageFindsTheCantoneseVoiceUnderChinese() {
+        // A reading app that detects Chinese script files the sentence under "zh" and looks up the voice it keeps for
+        // that key, grouping each engine's voices by Locale.getLanguage(). Only a voice whose language is "zh" can be
+        // picked for it; without one the app reads with an engine of its own choosing and never asks ggtts.
+        val byLanguage = SystemVoices.ALL.groupBy({ it.second.language }, { it.first })
+        assertEquals(listOf("zh-hk-ggtts-qwen3"), byLanguage["zh"])
+        assertEquals(listOf("yue-hk-ggtts-qwen3"), byLanguage["yue"])
+        // Picking it sets the voice by name and locale; the engine accepts it as the Cantonese voice.
+        val zh = SystemVoices.ALL.first { it.first == "zh-hk-ggtts-qwen3" }
+        assertEquals("qwen3-tts", Languages.engineFor(zh.second.isO3Language, zh.second.isO3Country))
+    }
+
+    @Test
+    fun theDefaultVoiceForALanguageIsTheOneListedUnderIt() {
+        assertEquals("zh-hk-ggtts-qwen3", SystemVoices.defaultFor("zho", "HKG"))
+        assertEquals("Chinese with no region", "zh-hk-ggtts-qwen3", SystemVoices.defaultFor("zho", ""))
+        assertEquals("yue-hk-ggtts-qwen3", SystemVoices.defaultFor("yue", "HKG"))
+        assertEquals("yue-hk-ggtts-qwen3", SystemVoices.defaultFor("yue", ""))
+        assertEquals("en-us-ggtts-kitten", SystemVoices.defaultFor("eng", "USA"))
+        assertNull("Mandarin is not offered", SystemVoices.defaultFor("zho", "CHN"))
+        assertNull("Taiwan Mandarin is not offered", SystemVoices.defaultFor("zho", "TWN"))
+        assertNull(SystemVoices.defaultFor("fra", "FRA"))
+    }
+
+    @Test
     fun noVoiceIsListedForMandarin() {
         assertTrue(SystemVoices.ALL.none { it.second.language == "zh" && it.second.country in setOf("CN", "TW") })
         assertNull(Languages.engineFor("zho", "CHN"))
@@ -183,6 +208,17 @@ class SystemEngineTest {
         SynthesisSession({ Engine { throw GgttsException(Ggtts.ERR_ARG, "nothing to say") } }, voices)
             .synthesize("yue", "HKG", "？", Ggtts.DEFAULT_SEED, renderFails)
         assertEquals(listOf("error ${TtsCodes.ERROR_SYNTHESIS}"), renderFails.events)
+    }
+
+    @Test
+    fun aFailedReadClosesTheCachedEngineSoTheNextLoadsAfresh() {
+        val cache = EngineCache(TtsBinding { Engine { throw GgttsException(-5, "planted") } })
+        voices.save(qwen)
+        val out = Out()
+        SynthesisSession(TtsBinding { error("unused") }, voices, cache = cache).synthesize("yue", "HKG", "x", 1, out)
+        assertEquals(listOf("error ${TtsCodes.ERROR_SYNTHESIS}"), out.events)
+        assertFalse("closed after the failure", cache.holds(qwen))
+        assertFalse("and not left marked busy", cache.busy)
     }
 
     @Test

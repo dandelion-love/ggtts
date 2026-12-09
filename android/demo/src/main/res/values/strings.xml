@@ -11,7 +11,7 @@
     <string name="change">Change</string>
     <string name="text_hint">What to read</string>
     <string name="text_placeholder">Type or paste what to read aloud</string>
-    <string name="empty_text_hint">Other apps can read aloud with it too: choose ggtts as the text-to-speech engine in Android\'s settings.</string>
+    <string name="empty_text_hint">Other apps can send it text too: share text to ggtts, or select text and pick Read aloud.</string>
     <string name="paste">Paste</string>
     <string name="clear">Clear</string>
     <string name="characters">%1$d characters</string>
@@ -60,7 +60,7 @@
     <string name="hide_advanced">Hide Advanced</string>
     <string name="purpose_1">Type or paste a passage and listen to it read in a natural voice. Nothing you type leaves the phone: the app has no permission to use the internet.</string>
     <string name="purpose_2">It is slow. The first sound takes %1$s seconds with a Cantonese voice and %2$s with an English one, so it suits listening to a passage you have chosen, not reading the screen as you go.</string>
-    <string name="purpose_3">Other apps can use it too: it is a text-to-speech engine in Android\'s settings.</string>
+    <string name="purpose_3">Other apps can send it text to read: share it, or pick Read aloud in the selection menu.</string>
     <string name="models_read_from">No model ships with this app. Model files are read from:\n%1$s</string>
     <string name="engine_label">Engine</string>
     <string name="model_label">Model (Qwen3-TTS talker, or Kitten-TTS 2 LM)</string>
@@ -72,7 +72,6 @@
     <string name="threads_choice">%1$d threads</string>
     <string name="none_choice">(none)</string>
     <string name="import_model_file">Import a model file...</string>
-    <string name="speak_through_android">Speak through Android\'s TTS (ggtts as the engine)</string>
     <string name="engine_costs">Needs %1$.1f GB of model files and about %2$.1f GB of memory. On %3$s, the first audio takes %4$s s, then each second of speech takes %5$s s to render. Not suitable for screen readers or anything interactive.</string>
     <string name="measured_on">a Galaxy Z Fold5 (Snapdragon 8 Gen 2), 4 threads</string>
     <string name="seconds_range">%1$d to %2$d</string>
@@ -102,14 +101,6 @@
     <string name="saved_to">Saved to %1$s (the Files app, and over USB).</string>
     <string name="save_failed">Could not save the read: %1$s</string>
     <string name="refused_extras">Refused %1$s: scripted model files must be names in the models directory, not paths. Nothing was applied.</string>
-
-    <!-- Speaking through Android's TextToSpeech -->
-    <string name="tts_asking">Asking Android\'s TextToSpeech for engine %1$s...</string>
-    <string name="tts_could_not_start">Android\'s TextToSpeech could not start the ggtts engine (status %1$d)</string>
-    <string name="tts_speaking">Android\'s TTS is speaking through ggtts (started after %1$d s)...</string>
-    <string name="tts_spoke">Android\'s TTS spoke the line through ggtts in %1$d s.</string>
-    <string name="tts_no_model">ggtts has no model files for %1$s yet (code %2$d): press Speak with %3$s first.</string>
-    <string name="tts_error">Android\'s TTS reported error %1$d from ggtts.</string>
 
     <!-- Licences and privacy -->
     <string name="menu_licences">Licences and privacy</string>

@@ -81,11 +81,11 @@ The Android app is also a system text-to-speech engine, so apps that speak throu
 
 （圖示見上方英文部分：渲染、聆聽、標記、儲存、回饋。）
 
-1. **渲染。** 把一本書的一章轉成語音，種子固定，渲染結果可完全重現。
-2. **聆聽。** 在桌面或手機上聆聽。
-3. **標記。** 說出錯處及位置：語調錯誤、讀音錯誤、漏字。每次標記只需點一下，邊聽邊標記。
-4. **儲存。** 每段樂器錄音均存入一項記錄。
-5. **回饋。** 標記會回饋到訓練之中。
+1. **渲染。** 把文字或書本章節轉成語音，並使用固定種子，令渲染結果可以精確重現。
+2. **聆聽。** 在桌面電腦或手機上均可。
+3. **標記。** 指出哪裡出錯及出錯的位置：聲調錯誤、讀音錯誤、漏讀字詞。每個標記只需點一下，在你聆聽的位置即可完成。
+4. **儲存。** 每段音訊的所有儀器讀數，都寫入同一條記錄。
+5. **回饋。** 標記會回到訓練之中。
 
 ## Quick start
 
@@ -141,7 +141,7 @@ Open an issue before a large change. The ground rules are in [`CONTRIBUTING.md`]
 
 ## 參與貢獻
 
-在進行大型變更前請先開一個 issue。基本規則見 [`CONTRIBUTING.md`](CONTRIBUTING.md)：對等性是合約，每個測試都必須能夠失敗，樂器永不改變輸出，而音訊輸出為 FLAC。
+進行大型改動前，請先開 issue。基本規則載於 [`CONTRIBUTING.md`](CONTRIBUTING.md)：一致性（parity）就是合約、每個測試都必須有可能失敗、儀器絕不改變輸出，以及音訊輸出一律為 FLAC。
 
 ## Licence
 
@@ -149,4 +149,4 @@ MIT. Third-party sources and what is taken from each are listed in [`THIRD_PARTY
 
 ## 授權
 
-MIT。第三方來源及各自取用的內容列於 [`THIRD_PARTY.md`](THIRD_PARTY.md).
+MIT。第三方來源及從各來源取用的內容，列於 [`THIRD_PARTY.md`](THIRD_PARTY.md)。

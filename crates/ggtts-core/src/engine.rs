@@ -332,7 +332,24 @@ pub trait ChunkDecoder {
     fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {
         None
     }
+    /// The frames in one carried-state block and the samples' rate, if this decoder can decode several draws block
+    /// by block as they are generated, each draw's state held by the caller (`render.batch_decode` `carried`,
+    /// #977). `None`, the default: it decodes each draw whole.
+    fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
+        None
+    }
+    /// Decode `codes` (at most [`carried_block_frames`](Self::carried_block_frames) frames) at frame `pos` of a draw
+    /// whose carried state is `state`: empty at the draw's start, updated after every full block. A short block is the
+    /// draw's last. The default refuses.
+    fn carried_block(&mut self, state: &mut CarriedState, codes: &Codes, pos: usize) -> Result<Vec<f32>, EngineError> {
+        let _ = (state, codes, pos);
+        Err(EngineError("this decoder has no carried-state blocks".into()))
+    }
 }
+
+/// One draw's carried decoder state between [`ChunkDecoder::carried_block`] calls, opaque to the caller; empty before
+/// the first block.
+pub type CarriedState = Vec<Vec<f32>>;
 
 /// One draw's frames in as they are generated, samples out as they are ready ([`ChunkDecoder::frame_stream`]). The
 /// concatenation of every [`push`](Self::push) and the [`finish`](Self::finish) result is the draw's audio.

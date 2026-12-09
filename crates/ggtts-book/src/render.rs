@@ -472,9 +472,13 @@ pub fn render_command_options(
     options.load = checked.options.load;
     options.marks = checked.options.marks;
     let profile = *engine.profile();
+    let mut opts = options.render_options(&profile).map_err(|e| e.to_string())?;
+    // A book's batched chapters decode whole (#977): its resume manifest records the scheduler, not the decode, so a
+    // resumed chapter must draw the samples the first pass drew.
+    opts.batch_decode = "whole".into();
     let settings = BookRender {
         include_skippable: options.book.include_skippable,
-        opts: options.render_options(&profile).map_err(|e| e.to_string())?,
+        opts,
     };
     let mut plans = crate::plan::plan_book(&profile, &book, seed_root)?;
     let engine_record = provenance(engine.as_ref(), &files, speaker.as_deref());

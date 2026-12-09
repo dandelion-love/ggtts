@@ -12,7 +12,7 @@ use std::thread::JoinHandle;
 
 use ggtts_core::engine::{EngineError, Pcm};
 
-use crate::codec::{CodecDecoder, Config};
+use crate::codec::{CarriedState, CodecDecoder, Config};
 use crate::stream::{Context, FrameDecoder};
 
 enum Req {
@@ -27,6 +27,14 @@ enum Req {
     Finish,
     /// A stream dropped before its finish: end it without decoding the rest.
     Close,
+    /// [`CodecDecoder::carried_block_frames`].
+    CarriedFrames,
+    /// [`CodecDecoder::carried_block`]: the state goes to the thread and comes back with the samples.
+    CarriedBlock {
+        state: CarriedState,
+        codes: Vec<i32>,
+        pos: usize,
+    },
 }
 
 enum Resp {
@@ -34,6 +42,8 @@ enum Resp {
     Opened(Result<(), EngineError>),
     Pushed(Result<Option<Vec<f32>>, EngineError>),
     Finished(Result<Vec<f32>, EngineError>),
+    CarriedFrames(Option<usize>),
+    Block(CarriedState, Result<Vec<f32>, EngineError>),
 }
 
 /// A [`CodecDecoder`] that runs on its own thread ([module docs](self)).
@@ -140,6 +150,11 @@ fn serve(decoder: &mut dyn CodecDecoder, reqs: &Receiver<Req>, resps: &Sender<Re
     while let Ok(req) = reqs.recv() {
         let answer = match req {
             Req::Decode(codes) => Resp::Pcm(decoder.decode(&codes)),
+            Req::CarriedFrames => Resp::CarriedFrames(decoder.carried_block_frames()),
+            Req::CarriedBlock { mut state, codes, pos } => {
+                let r = decoder.carried_block(&mut state, &codes, pos);
+                Resp::Block(state, r)
+            }
             Req::Open { every, hold, context } => {
                 let stream = match context {
                     None => Ok(decoder.stream(every, hold)),
@@ -227,6 +242,28 @@ impl CodecDecoder for DecoderThread {
             frames: 0,
             open: true,
         }))
+    }
+
+    fn carried_block_frames(&mut self) -> Option<usize> {
+        match self.call(Req::CarriedFrames) {
+            Ok(Resp::CarriedFrames(n)) => n,
+            _ => None,
+        }
+    }
+
+    fn carried_block(&mut self, state: &mut CarriedState, codes: &[i32], pos: usize) -> Result<Vec<f32>, EngineError> {
+        let req = Req::CarriedBlock {
+            state: std::mem::take(state),
+            codes: codes.to_vec(),
+            pos,
+        };
+        match self.call(req)? {
+            Resp::Block(back, r) => {
+                *state = back;
+                r
+            }
+            _ => Err(protocol()),
+        }
     }
 }
 

@@ -962,6 +962,29 @@ impl ChunkDecoder for QwenDecoder {
         self.decoder.decode(&c)
     }
 
+    /// The LiteRT decoder's carried-state signature, for `render.batch_decode` `carried` (#977); the ggml decoder
+    /// has none.
+    fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
+        let rate = self.decoder.config().sample_rate as u32;
+        self.decoder.carried_block_frames().map(|n| (n, rate))
+    }
+
+    fn carried_block(
+        &mut self,
+        state: &mut ggtts_core::engine::CarriedState,
+        codes: &Codes,
+        pos: usize,
+    ) -> Result<Vec<f32>, EngineError> {
+        if codes.codebooks != 16 {
+            return Err(EngineError(format!(
+                "{} codebooks; the codec needs 16",
+                codes.codebooks
+            )));
+        }
+        let c: Vec<i32> = codes.frames.iter().map(|&x| i32::from(x)).collect();
+        self.decoder.carried_block(state, &c, pos)
+    }
+
     /// The carried-state frame decoder ([`Context::Carried`], #597) in blocks of
     /// [`DEFAULT_EVERY`](crate::stream::DEFAULT_EVERY) frames (about a second), for `render.stream_unit` `frame`. A
     /// decoder that cannot carry state (the LiteRT decoder) streams by the exact prefix instead (#863), which

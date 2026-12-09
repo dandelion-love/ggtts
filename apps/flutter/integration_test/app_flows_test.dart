@@ -22,20 +22,33 @@ import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
-// Texts come from the runner (FLOW_TEXTS: base64 of a JSON object, so newlines
-// and CJK survive every host's command line), which reads them from the
-// repository's public fixtures; this file holds no copy of them.
-final Map<String, Object?> _texts =
-    const String.fromEnvironment('FLOW_TEXTS').isEmpty
-    ? const {}
-    : (jsonDecode(
-        utf8.decode(base64.decode(const String.fromEnvironment('FLOW_TEXTS'))),
-      ) as Map).cast<String, Object?>();
+// Texts come from the runner, which reads them from the repository's public
+// fixtures and pushes them as JSON to this app's external files folder
+// (FLOW_TEXTS_FILE names the file); this file holds no copy of them. A file, not
+// a dart-define: Flutter hands every define to Gradle on its command line, and
+// the size ladder made that line too long for Windows.
+const _textsFile = String.fromEnvironment('FLOW_TEXTS_FILE');
+Map<String, Object?> _texts = const {};
+
+/// Reads the runner's texts once, before any flow.
+Future<void> _loadTexts() async {
+  if (_textsFile.isEmpty) return;
+  final dir = await getExternalStorageDirectory();
+  if (dir == null) {
+    throw StateError(
+      'FLOW_TEXTS_FILE is set but there is no external files folder',
+    );
+  }
+  final file = File('${dir.path}/$_textsFile');
+  _texts = (jsonDecode(await file.readAsString()) as Map)
+      .cast<String, Object?>();
+}
+
 String _text(String key) {
   final v = _texts[key];
   if (v is! String || v.isEmpty) {
     throw StateError(
-      'FLOW_TEXTS has no $key: run through tool/device_flows.py',
+      'the flow texts have no $key: run through tool/device_flows.py',
     );
   }
   return v;
@@ -292,9 +305,40 @@ class Driver {
     });
   }
 
+  /// Types [value] into the text box, waiting for the box to be enabled: a
+  /// discarded read shows "Read discarded." while the app is still busy, and a
+  /// disabled box ignores the typing. Fails if the box does not then hold
+  /// [value], so a read never speaks the previous text under a new label.
   Future<void> enterText(String value) async {
-    await tester.enterText(find.byKey(const Key('text')), value);
+    final box = find.byKey(const Key('text'));
+    final clock = Stopwatch()..start();
+    while (!(tester.widget<TextField>(box).enabled ?? true)) {
+      if (clock.elapsed > const Duration(seconds: 30)) {
+        throw StateError('the text box stayed disabled for 30 s');
+      }
+      await pump();
+    }
+    await tester.tap(box);
     await pump();
+    await tester.enterText(box, value);
+    await pump();
+    final field = tester.widget<TextField>(box);
+    if (field.controller != null && field.controller!.text != value) {
+      // After a read, the device's text input can drop the typed value: set
+      // it as typing would, then check it below.
+      field.controller!.value = TextEditingValue(
+        text: value,
+        selection: TextSelection.collapsed(offset: value.length),
+      );
+      field.onChanged?.call(value);
+      await pump();
+    }
+    final held = tester.widget<TextField>(box).controller?.text;
+    if (held != value) {
+      throw StateError(
+        'the text box holds ${held?.length ?? 0} characters, not the ${value.length} typed',
+      );
+    }
   }
 
   /// Speaks the text in the box and waits for the read to end. Returns what
@@ -502,6 +546,7 @@ Future<void> withSettings(
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(_loadTexts);
 
   // A fresh install has no model: Download model opens the system folder
   // picker (the runner chooses the test folder in it), installs the default

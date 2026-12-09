@@ -51,7 +51,10 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
     flow counts as one read, `benchmark median`, the median of its measured runs): a read fails when its RTF rises
     by more than `RTF_RISE_ABS` (0.10) or `RTF_RISE_REL` (15%) of the baseline, whichever is larger, or its first
     audio by more than `FIRST_AUDIO_SLACK_S` (1.5 s). A stopped read or a replay is compared only with its own
-    baseline, and a read that ended another way than its baseline is listed as not compared.
+    baseline, and a read that ended another way than its baseline is listed as not compared. A stopped read is
+    judged on first audio only (`UNJUDGED_RTF`): its RTF depends on when the stop lands, so it is reported and not
+    judged. A baselined number the read does not give, such as an RTF line that does not parse, is listed as not
+    compared rather than skipped.
   * Each failure names the flow, the read, the baseline number and the new one, for example
     `story-46s / whole story: RTF 0.64 -> 0.75 (+0.11, allowed +0.10) against the SM-F946W v1.0.7 baseline`.
 

@@ -92,7 +92,8 @@ RTF_RISE_REL = 0.15
 FIRST_AUDIO_SLACK_S = 1.5  # first audio may rise by at most this much
 BASELINES = APP / "tool" / "device_baselines.json"
 BASELINES_SCHEMA = "ggtts-device-baselines/1"
-BENCHMARK_LABEL = "benchmark median"  # the ui-benchmark flow's measured runs, as one read
+BENCHMARK_LABEL = "benchmark median"
+UNJUDGED_RTF = ("stopped",)  # a stopped read's RTF depends on when the stop lands: reported, compared on first audio only  # the ui-benchmark flow's measured runs, as one read
 CUT = "，。！？、；：,.!?;:"
 SENTENCE_END = "。！？.!?"
 
@@ -382,7 +383,7 @@ def flow_reads(report: dict) -> dict[tuple[str, str], dict[str, object]]:
             continue
         reads = [r for r in flow.get("reads") or [] if isinstance(r, dict)]
         rows = [{"label": r.get("label"), "ended": r.get("ended"), "rtf": parse_rtf(r.get("rtf_line")),
-                 "first_audio_s": r.get("first_audio_s")} for r in reads]
+                 "first_audio_s": r.get("first_audio_s"), "rtf_line": r.get("rtf_line")} for r in reads]
         bench = benchmark_read(flow)
         if bench:
             rows.append(bench)
@@ -390,7 +391,7 @@ def flow_reads(report: dict) -> dict[tuple[str, str], dict[str, object]]:
             label, n = str(row["label"]), 2
             while (flow["name"], label) in out:
                 label, n = f"{row['label']} #{n}", n + 1
-            out[(flow["name"], label)] = {k: row[k] for k in ("ended", "rtf", "first_audio_s")}
+            out[(flow["name"], label)] = {k: row.get(k) for k in ("ended", "rtf", "first_audio_s", "rtf_line")}
     return out
 
 
@@ -402,7 +403,10 @@ def rtf_allowance(base: float) -> float:
 def check_regressions(report: dict, baselines: dict | None = None) -> dict[str, object]:
     """Each read compared with the same phone model's baseline for the same flow and read label. A read fails when its
     RTF rises by more than rtf_allowance() or its first audio by more than FIRST_AUDIO_SLACK_S. Stopped reads and
-    replays are compared only with their own baselines, and only when they ended the same way."""
+    replays are compared only with their own baselines, and only when they ended the same way. A stopped read is
+    judged on first audio only: its RTF depends on when the stop lands, so it is reported and never judged. A
+    baselined number the current read does not give (an RTF line that does not parse, a missing first audio) is
+    listed under not_compared, never skipped silently."""
     baselines = baselines if baselines is not None else load_baselines()
     model = (report.get("phone") or {}).get("model")
     base = (baselines.get("devices") or {}).get(model) if model else None
@@ -416,11 +420,20 @@ def check_regressions(report: dict, baselines: dict | None = None) -> dict[str, 
         if was.get("ended") != now["ended"]:
             unmatched.append(f"{flow} / {label}: ended {now['ended']}, baseline ended {was.get('ended')}")
             continue
+        judge_rtf = now["ended"] not in UNJUDGED_RTF
         row = {"flow": flow, "read": label, "ended": now["ended"], "rtf": now["rtf"], "rtf_baseline": was.get("rtf"),
-               "first_audio_s": now["first_audio_s"], "first_audio_baseline_s": was.get("first_audio_s")}
+               "rtf_judged": judge_rtf, "first_audio_s": now["first_audio_s"],
+               "first_audio_baseline_s": was.get("first_audio_s")}
         compared.append(row)
         old, new = was.get("rtf"), now["rtf"]
-        if isinstance(old, (int, float)) and isinstance(new, (int, float)) and round(new - old, 6) > round(rtf_allowance(old), 6):
+        number = (int, float)
+        if isinstance(old, number) and not isinstance(new, number):
+            unmatched.append(f"{flow} / {label}: RTF not compared, the RTF line {now.get('rtf_line')!r} does not "
+                             f"parse (baseline RTF {old:.2f})")
+        if isinstance(was.get("first_audio_s"), number) and not isinstance(now["first_audio_s"], number):
+            unmatched.append(f"{flow} / {label}: first audio not compared, none recorded (baseline "
+                             f"{was['first_audio_s']:.2f} s)")
+        if judge_rtf and isinstance(old, number) and isinstance(new, number)                 and round(new - old, 6) > round(rtf_allowance(old), 6):
             failures.append(f"{flow} / {label}: RTF {old:.2f} -> {new:.2f} (+{new - old:.2f}, allowed "
                             f"+{rtf_allowance(old):.2f}) against the {model} {base.get('release')} baseline")
         old, new = was.get("first_audio_s"), now["first_audio_s"]
@@ -481,8 +494,10 @@ def speed_table(verdict: dict) -> str:
         lines.append(f"  size {r['size']:>3} ({r['characters']} chars): RTF {r['rtf']}, first audio "
                      f"{r['first_audio_s']} s, {r['ended']}")
     for r in verdict["regressions"]["compared"]:
-        lines.append(f"  {r['flow']} / {r['read']}: RTF {r['rtf_baseline']} -> {r['rtf']}, first audio "
+        lines.append(f"  {r['flow']} / {r['read']}: RTF {r['rtf_baseline']} -> {r['rtf']}"
+                     f"{'' if r['rtf_judged'] else ' (stopped: not judged)'}, first audio "
                      f"{r['first_audio_baseline_s']} -> {r['first_audio_s']} s")
+    lines += [f"  not compared: {n}" for n in verdict["regressions"]["not_compared"] if "no baseline" not in n]
     lines += [f"  {p}" for p in verdict["problems"]]
     return "\n".join(lines)
 
@@ -492,7 +507,7 @@ def baseline_entry(report: dict, release: str) -> dict[str, object]:
     Nothing else: no serial, path or text."""
     reads: dict[str, dict[str, object]] = {}
     for (flow, label), row in sorted(flow_reads(report).items()):
-        reads.setdefault(flow, {})[label] = row
+        reads.setdefault(flow, {})[label] = {k: row[k] for k in ("ended", "rtf", "first_audio_s")}
     return {"release": release, "commit": report.get("commit"), "reads": reads}
 
 

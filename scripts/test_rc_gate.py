@@ -202,10 +202,10 @@ class GateTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         speed = gate.device_speed_check(root)
         # A stopped read and a replay that slow down fail against their own baselines.
-        path, flows, _ = self.regression_report(root, {("stop-and-speak-again", "stopped story"): (1.70, 2.6),
+        path, flows, _ = self.regression_report(root, {("stop-and-speak-again", "stopped story"): (1.70, 4.2),
                                                       ("replay", "story start, spoken again"): (None, 2.5)})
         reason = gate.check_device_report(path, "abc", flows, speed)["reason"]
-        self.assertIn("stop-and-speak-again / stopped story: RTF 1.37 -> 1.70", reason)
+        self.assertIn("stop-and-speak-again / stopped story: first audio 2.60 s -> 4.20 s", reason)
         self.assertIn("replay / story start, spoken again: first audio 0.50 s -> 2.50 s", reason)
         # A read that ended another way than its baseline is not compared with it.
         path, flows, _ = self.regression_report(root, {("epub-chapter", "chapter 1 start"): (3.21, 6.2)},
@@ -214,6 +214,40 @@ class GateTest(unittest.TestCase):
         self.assertEqual(entry["status"], "pass", entry.get("reason"))
         self.assertIn("epub-chapter / chapter 1 start: ended completed, baseline ended stopped",
                       entry["speed"]["regressions"]["not_compared"])
+
+    def test_a_stopped_read_is_judged_on_first_audio_only(self):
+        root = Path(__file__).resolve().parents[1]
+        speed = gate.device_speed_check(root)
+        read = ("epub-chapter", "chapter 1 start")  # stopped in the v1.0.7 baseline: RTF 0.90, first audio 5.9 s
+        # RTF 3.2 with first audio unchanged: the stop landed earlier, nothing regressed. Reported, not judged.
+        path, flows, _ = self.regression_report(root, {read: (3.2, 5.9)})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        row = next(r for r in entry["speed"]["regressions"]["compared"] if (r["flow"], r["read"]) == read)
+        self.assertEqual((row["rtf"], row["rtf_judged"]), (3.2, False))
+        # The same read with first audio 1.6 s later fails, naming the numbers.
+        path, flows, _ = self.regression_report(root, {read: (3.2, 7.5)})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("epub-chapter / chapter 1 start: first audio 5.90 s -> 7.50 s (+1.60 s", entry["reason"])
+        self.assertNotIn("chapter 1 start: RTF", entry["reason"])
+        # A completed read's RTF is still judged.
+        path, flows, _ = self.regression_report(root, {("story-46s", "whole story"): (0.75, 2.6)})
+        self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "fail")
+
+    def test_an_rtf_line_that_does_not_parse_is_reported_as_not_compared(self):
+        root = Path(__file__).resolve().parents[1]
+        path, flows, _ = self.regression_report(root)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        read = next(r for f in data["flows"] if f["name"] == "story-46s" for r in f["reads"])
+        read["rtf_line"] = "Real-time factor unavailable"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        entry = gate.check_device_report(path, "abc", flows, gate.device_speed_check(root))
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        self.assertIn("story-46s / whole story: RTF not compared, the RTF line 'Real-time factor unavailable' does "
+                      "not parse (baseline RTF 0.64)", entry["speed"]["regressions"]["not_compared"])
+        # A replay has no RTF in its baseline either: nothing to report there.
+        self.assertFalse([n for n in entry["speed"]["regressions"]["not_compared"] if "spoken again" in n])
 
     def test_the_device_stage_applies_the_speed_bars_from_the_gated_commit(self):
         root = Path(__file__).resolve().parents[1]

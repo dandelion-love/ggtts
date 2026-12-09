@@ -58,6 +58,8 @@ struct Gen {
     /// What [`ChunkGenerator::batch_refills`] answers: a batch takes every chunk left (#811).
     refills: bool,
     reverse_ends: bool,
+    /// After the batch's first step, wait for a carried block to be decoded (#977, see [`wait_for`]).
+    await_block: bool,
 }
 
 struct Dec {
@@ -112,6 +114,7 @@ impl SplitFake {
                 row_ends: true,
                 refills: false,
                 reverse_ends: false,
+                await_block: false,
             },
             dec: Dec {
                 log,
@@ -212,6 +215,9 @@ impl ChunkGenerator for Gen {
                         .push(format!("row end {}", reqs[i].chunk));
                     on_row_end(i, g);
                 }
+            }
+            if self.await_block && step == 0 {
+                wait_for(&self.log, "carried block");
             }
         }
         self.log.lock().unwrap().lines.push("end of batch".into());
@@ -2085,6 +2091,8 @@ fn a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read() {
     let three = &stories()[1];
     let run_with = |mode: &str, carried: Option<usize>| {
         let mut e = batching(4);
+        e.gen.reverse_ends = true;
+        e.gen.await_block = mode != "whole" && carried.is_some();
         e.dec.carried = carried;
         let mut opts = opts_for("batched", 0);
         opts.batch_decode = mode.into();
@@ -2102,10 +2110,13 @@ fn a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read() {
         let (r, log) = run_with(mode, Some(1));
         let read = r.read.unwrap();
         assert_eq!(bits(&read.samples), bits(&whole.samples), "{mode}: the same read");
-        let end = log.iter().position(|l| l == "end of batch").expect("a batch ran");
+        // No row ends at the first step (`reverse_ends`), so a block decoded then came from generation, not a
+        // row's end; the generator waited for it.
+        assert!(!log.iter().any(|l| l.starts_with("timeout")), "{mode}: no block during generation: {log:?}");
+        let first_end = log.iter().position(|l| l.starts_with("row end")).expect("rows end");
         assert!(
-            log[..end].iter().any(|l| l.starts_with("carried block")),
-            "{mode}: a block decoded before the batch ended: {log:?}"
+            log[..first_end].iter().any(|l| l.starts_with("carried block")),
+            "{mode}: a block decoded before any row ended: {log:?}"
         );
     }
     let (r, log) = run_with("auto", None);

@@ -47,6 +47,22 @@ String get storyText => _text('story');
 String get longText => _text('long');
 int get longCeiling => (_texts['long_ceiling'] as int?) ?? 120;
 String get epubName => (_texts['epub'] as String?) ?? '';
+
+/// The clip-size ladder (tool/device_flows.py's LADDER): one text per size,
+/// read one after another by the size-ladder flow.
+List<({int size, String text})> get sizeLadder {
+  final rungs = _texts['ladder'];
+  if (rungs is! List || rungs.isEmpty) {
+    throw StateError(
+      'FLOW_TEXTS has no ladder: run through tool/device_flows.py',
+    );
+  }
+  return [
+    for (final r in rungs.cast<Map>())
+      (size: r['size'] as int, text: r['text'] as String),
+  ];
+}
+
 const runId = String.fromEnvironment('FLOW_RUN_ID', defaultValue: 'local');
 const onlyFlows = String.fromEnvironment('FLOW_ONLY');
 const offlineEpub = String.fromEnvironment('FLOW_OFFLINE_EPUB');
@@ -652,6 +668,32 @@ void main() {
       return {...s, 'render': render};
     },
   );
+
+  // One read per clip size, 15 to about 243 characters, at the app's default
+  // settings. Each read's RTF and first audio go into the report under the
+  // label "size N"; tool/device_flows.py holds every size of 15 or more
+  // characters under its RTF bar, and the release gate checks it again.
+  flow('size-ladder', (d) async {
+    await d.ready();
+    for (final rung in sizeLadder) {
+      await d.enterText(rung.text);
+      final read = await d.speak(
+        'size ${rung.size}',
+        limit: const Duration(minutes: 12),
+      );
+      d.mustComplete(read);
+      if ('${read['timing_line']}'.contains('replayed')) {
+        throw StateError(
+          'Size ${rung.size} replayed saved audio: ${read['timing_line']}',
+        );
+      }
+      d.record.notes.add(
+        'size ${rung.size}: ${read['rtf_line']}, '
+        'first audio ${read['first_audio_s']} s',
+      );
+      await d.discard();
+    }
+  }, timeout: const Duration(minutes: 40));
 
   // A finished read spoken again plays its saved audio: no load, no render,
   // first audio under 1 s. Render again renders it anew.

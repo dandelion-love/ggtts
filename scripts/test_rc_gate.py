@@ -86,6 +86,197 @@ class GateTest(unittest.TestCase):
         self.assertEqual(gate.check_device_report(Path(tempfile.mkdtemp()) / "none.json", "abc", flows)["status"],
                          "incomplete")
 
+    def size_report(self, root, rtf=None, first=None, model="SM-F946B"):
+        """A device report whose size-ladder reads all complete at RTF 0.60 and first audio 3.0 s, except the sizes
+        named in `rtf` and `first`. The model has no stored baseline unless a test gives one."""
+        df = gate.device_speed_check(root).__globals__
+        rtf, first = rtf or {}, first or {}
+        reads = [{"label": df["ladder_label"](n), "ended": "completed", "first_audio_s": first.get(n, 3.0),
+                  "rtf_line": f"RTF {rtf.get(n, 0.60):.2f}: generation time 6.0 s for 10.0 s of audio"}
+                 for n in df["LADDER"]]
+        flows = [{"name": n, "passed": True, **({"reads": reads} if n == "size-ladder" else {})}
+                 for n in gate.device_flow_names(root)]
+        return self.device_report(root, flows=flows, phone={"model": model},
+                                  ladder=[{"size": n, "characters": n} for n in df["LADDER"]])
+
+    def test_a_clip_size_at_rtf_1_or_more_fails_the_device_stage(self):
+        root = Path(__file__).resolve().parents[1]
+        speed = gate.device_speed_check(root)
+        path, flows = self.size_report(root)
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        self.assertEqual(entry["speed"]["bars"]["rtf_bar"], 1.0)
+        # The plant: one size at RTF 1.05. The stage fails and the reason names the size and the number.
+        path, flows = self.size_report(root, rtf={30: 1.05})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 30 (30 characters): RTF 1.05", entry["reason"])
+        self.assertNotIn("size 60", entry["reason"])
+        # The bar is 1.0 itself, not just above it; the shortest gated size (15) is held to it too.
+        path, flows = self.size_report(root, rtf={15: 1.00})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 15 (15 characters): RTF 1.00", entry["reason"])
+        path, flows = self.size_report(root, rtf={243: 0.99})
+        self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "pass")
+        # A gated size the ladder never measured is not a pass.
+        path, flows = self.size_report(root)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        ladder = next(f for f in data["flows"] if f["name"] == "size-ladder")
+        ladder["reads"] = ladder["reads"][:-1]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("size 243", entry["reason"])
+
+    def regression_report(self, root, changes=None, ended=None):
+        """A report reading exactly the committed baseline's numbers for its first phone, every flow passed and the
+        ladder under the bar, with (flow, label) -> (rtf, first audio) overrides in `changes`."""
+        df = gate.device_speed_check(root).__globals__
+        model, base = next(iter(df["load_baselines"]()["devices"].items()))
+        changes, ended = changes or {}, ended or {}
+        path, flows = self.size_report(root, model=model)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for flow in data["flows"]:
+            for label, was in (base["reads"].get(flow["name"]) or {}).items():
+                rtf, first = changes.get((flow["name"], label), (was["rtf"], was["first_audio_s"]))
+                if label == df["BENCHMARK_LABEL"]:
+                    flow["notes"] = ["benchmark " + json.dumps({"runs": [
+                        {"warmup": False, "status": "complete", "render_wall_rtf": rtf,
+                         "first_software_output_ms": first * 1000}]})]
+                    continue
+                flow.setdefault("reads", []).append({
+                    "label": label, "ended": ended.get((flow["name"], label), was["ended"]), "first_audio_s": first,
+                    "rtf_line": None if rtf is None else f"RTF {rtf:.2f}: generation time 1.0 s for 1.0 s of audio"})
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path, flows, model
+
+    def test_the_committed_baseline_is_seeded_and_holds_only_numbers(self):
+        root = Path(__file__).resolve().parents[1]
+        df = gate.device_speed_check(root).__globals__
+        data = df["load_baselines"]()
+        self.assertIn("SM-F946W", data["devices"])
+        entry = data["devices"]["SM-F946W"]
+        self.assertEqual(entry["release"], "v1.0.7")
+        self.assertEqual(set(entry), {"release", "commit", "reads"})
+        for flow, reads in entry["reads"].items():
+            for label, row in reads.items():
+                self.assertEqual(set(row), {"ended", "rtf", "first_audio_s"}, (flow, label))
+        self.assertEqual(entry["reads"]["long-chunks"]["long chunks (ceiling 120)"]["rtf"], 1.26)
+
+    def test_an_unchanged_report_passes_the_baseline_comparison(self):
+        root = Path(__file__).resolve().parents[1]
+        path, flows, _ = self.regression_report(root)
+        entry = gate.check_device_report(path, "abc", flows, gate.device_speed_check(root))
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        self.assertGreater(len(entry["speed"]["regressions"]["compared"]), 10)
+        self.assertEqual(entry["speed"]["regressions"]["baseline"]["release"], "v1.0.7")
+
+    def test_a_regression_under_rtf_1_fails_naming_flow_read_and_numbers(self):
+        root = Path(__file__).resolve().parents[1]
+        speed = gate.device_speed_check(root)
+        # Planted: the whole story 0.64 -> 0.75 (+0.11, over the allowed +0.10), still well under RTF 1.
+        path, flows, model = self.regression_report(root, {("story-46s", "whole story"): (0.75, 2.6)})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn(f"story-46s / whole story: RTF 0.64 -> 0.75 (+0.11, allowed +0.10) against the {model} "
+                      "v1.0.7 baseline", entry["reason"])
+        # Within the allowance: +0.10 exactly passes; above 1 the allowance is 15%: 1.26 -> 1.44 (+0.18) passes.
+        for change in ({("story-46s", "whole story"): (0.74, 2.6)},
+                       {("long-chunks", "long chunks (ceiling 120)"): (1.44, 80.6)}):
+            path, flows, _ = self.regression_report(root, change)
+            self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "pass", change)
+        path, flows, _ = self.regression_report(root, {("long-chunks", "long chunks (ceiling 120)"): (1.46, 80.6)})
+        self.assertIn("long-chunks / long chunks (ceiling 120): RTF 1.26 -> 1.46 (+0.20, allowed +0.19)",
+                      gate.check_device_report(path, "abc", flows, speed)["reason"])
+        # First audio: +1.5 s passes, more fails; the ui-benchmark median is compared like a read.
+        path, flows, _ = self.regression_report(root, {("long-chunks", "long chunks (ceiling 120)"): (1.26, 82.1)})
+        self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "pass")
+        path, flows, _ = self.regression_report(root, {("long-chunks", "long chunks (ceiling 120)"): (1.26, 88.4),
+                                                      ("ui-benchmark", "benchmark median"): (1.70, 15.2)})
+        reason = gate.check_device_report(path, "abc", flows, speed)["reason"]
+        self.assertIn("long-chunks / long chunks (ceiling 120): first audio 80.60 s -> 88.40 s (+7.80 s", reason)
+        self.assertIn("ui-benchmark / benchmark median: RTF 1.44 -> 1.70", reason)
+
+    def test_stopped_reads_and_replays_are_compared_only_with_their_own_baselines(self):
+        root = Path(__file__).resolve().parents[1]
+        speed = gate.device_speed_check(root)
+        # A stopped read and a replay that slow down fail against their own baselines.
+        path, flows, _ = self.regression_report(root, {("stop-and-speak-again", "stopped story"): (1.70, 4.2),
+                                                      ("replay", "story start, spoken again"): (None, 2.5)})
+        reason = gate.check_device_report(path, "abc", flows, speed)["reason"]
+        self.assertIn("stop-and-speak-again / stopped story: first audio 2.60 s -> 4.20 s", reason)
+        self.assertIn("replay / story start, spoken again: first audio 0.50 s -> 2.50 s", reason)
+        # A read that ended another way than its baseline is not compared with it.
+        path, flows, _ = self.regression_report(root, {("epub-chapter", "chapter 1 start"): (3.21, 6.2)},
+                                                ended={("epub-chapter", "chapter 1 start"): "completed"})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        self.assertIn("epub-chapter / chapter 1 start: ended completed, baseline ended stopped",
+                      entry["speed"]["regressions"]["not_compared"])
+
+    def test_a_stopped_read_is_judged_on_first_audio_only(self):
+        root = Path(__file__).resolve().parents[1]
+        speed = gate.device_speed_check(root)
+        read = ("epub-chapter", "chapter 1 start")  # stopped in the v1.0.7 baseline: RTF 0.90, first audio 5.9 s
+        # RTF 3.2 with first audio unchanged: the stop landed earlier, nothing regressed. Reported, not judged.
+        path, flows, _ = self.regression_report(root, {read: (3.2, 5.9)})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        row = next(r for r in entry["speed"]["regressions"]["compared"] if (r["flow"], r["read"]) == read)
+        self.assertEqual((row["rtf"], row["rtf_judged"]), (3.2, False))
+        # The same read with first audio 1.6 s later fails, naming the numbers.
+        path, flows, _ = self.regression_report(root, {read: (3.2, 7.5)})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("epub-chapter / chapter 1 start: first audio 5.90 s -> 7.50 s (+1.60 s", entry["reason"])
+        self.assertNotIn("chapter 1 start: RTF", entry["reason"])
+        # A completed read's RTF is still judged.
+        path, flows, _ = self.regression_report(root, {("story-46s", "whole story"): (0.75, 2.6)})
+        self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "fail")
+
+    def test_an_rtf_line_that_does_not_parse_is_reported_as_not_compared(self):
+        root = Path(__file__).resolve().parents[1]
+        path, flows, _ = self.regression_report(root)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        read = next(r for f in data["flows"] if f["name"] == "story-46s" for r in f["reads"])
+        read["rtf_line"] = "Real-time factor unavailable"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        entry = gate.check_device_report(path, "abc", flows, gate.device_speed_check(root))
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        self.assertIn("story-46s / whole story: RTF not compared, the RTF line 'Real-time factor unavailable' does "
+                      "not parse (baseline RTF 0.64)", entry["speed"]["regressions"]["not_compared"])
+        # A replay has no RTF in its baseline either: nothing to report there.
+        self.assertFalse([n for n in entry["speed"]["regressions"]["not_compared"] if "spoken again" in n])
+
+    def test_the_device_stage_applies_the_speed_bars_from_the_gated_commit(self):
+        root = Path(__file__).resolve().parents[1]
+        path, _ = self.size_report(root, rtf={100: 1.05})
+        args = type("A", (), {"device_serial": None, "device_report": str(path), "device_waiver": None})()
+        entry = gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 100 (100 characters): RTF 1.05", entry["reason"])
+        path, _ = self.size_report(root)
+        args.device_report = str(path)
+        self.assertEqual(gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")["status"], "pass")
+        path, _, _ = self.regression_report(root, {("story-46s", "whole story"): (0.75, 2.6)})
+        args.device_report = str(path)
+        entry = gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("story-46s / whole story: RTF 0.64 -> 0.75", entry["reason"])
+
+    def test_the_ladder_is_cut_from_the_flow_texts_at_punctuation(self):
+        root = Path(__file__).resolve().parents[1]
+        df = gate.device_speed_check(root).__globals__
+        rungs = df["texts"]()["ladder"]
+        self.assertEqual([r["size"] for r in rungs], [15, 30, 60, 100, 156, 243])
+        for r in rungs:
+            self.assertIn(r["text"][-1], df["CUT"], r["size"])
+            self.assertLess(abs(r["characters"] - r["size"]), 8, r["size"])
+        self.assertEqual(rungs[0]["text"], df["SHORT"])
+        self.assertEqual(rungs[4]["text"], df["texts"]()["story_start"])
+        self.assertEqual(rungs[5]["text"], df["texts"]()["story"])
+
     def test_a_waiver_is_recorded_beside_what_the_device_stage_found(self):
         root = Path(__file__).resolve().parents[1]
         path, flows = self.device_report(root, commit="other")

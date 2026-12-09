@@ -2112,7 +2112,10 @@ fn a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read() {
         assert_eq!(bits(&read.samples), bits(&whole.samples), "{mode}: the same read");
         // No row ends at the first step (`reverse_ends`), so a block decoded then came from generation, not a
         // row's end; the generator waited for it.
-        assert!(!log.iter().any(|l| l.starts_with("timeout")), "{mode}: no block during generation: {log:?}");
+        assert!(
+            !log.iter().any(|l| l.starts_with("timeout")),
+            "{mode}: no block during generation: {log:?}"
+        );
         let first_end = log.iter().position(|l| l.starts_with("row end")).expect("rows end");
         assert!(
             log[..first_end].iter().any(|l| l.starts_with("carried block")),
@@ -2120,7 +2123,11 @@ fn a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read() {
         );
     }
     let (r, log) = run_with("auto", None);
-    assert_eq!(bits(&r.read.unwrap().samples), bits(&whole.samples), "auto without blocks decodes whole");
+    assert_eq!(
+        bits(&r.read.unwrap().samples),
+        bits(&whole.samples),
+        "auto without blocks decodes whole"
+    );
     assert!(!log.iter().any(|l| l.starts_with("carried block")));
     let (r, _) = run_with("carried", None);
     match r.read {

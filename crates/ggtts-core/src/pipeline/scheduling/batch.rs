@@ -379,7 +379,8 @@ pub(super) fn batched<'o>(
                     frames: Vec::new(),
                 },
             );
-            jobs.send(Job::Decode((draw.chunk, draw.draw), codes)).map_err(|_| batch_lost())
+            jobs.send(Job::Decode((draw.chunk, draw.draw), codes))
+                .map_err(|_| batch_lost())
         };
         let mut waiting: std::collections::VecDeque<Waiting> = std::collections::VecDeque::new();
         let mut got: Decoded = Decoded::new();
@@ -460,7 +461,8 @@ pub(super) fn batched<'o>(
                         };
                         let mut failed: Option<RenderError> = None;
                         // Each row's frames not yet sent as a block, and the frame its next block starts at (#977).
-                        let mut pending: Vec<(Vec<u16>, usize)> = vec![(Vec::new(), 0); if block > 0 { take } else { 0 }];
+                        let mut pending: Vec<(Vec<u16>, usize)> =
+                            vec![(Vec::new(), 0); if block > 0 { take } else { 0 }];
                         let mut on_step = |i: usize, frame: &[u16]| {
                             if let Some((buf, pos)) = pending.get_mut(i) {
                                 buf.extend_from_slice(frame);

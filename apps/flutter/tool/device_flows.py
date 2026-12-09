@@ -17,6 +17,19 @@ The texts are the repository's public story fixture (crates/ggtts-qwen3-tts/fixt
   story-46s    the whole story, about 46 s of audio
   long-chunks  the story as one paragraph with render.chunk_ceiling 120, so every chunk is about 20 s, past the
                default LiteRT decoder file's 192-frame (16 s) signature
+  size-ladder  one read per clip size in LADDER: the short line (15), the story's opening cut at the punctuation
+               mark nearest 30, 60 and 100 characters, story-154 and the whole story (about 243)
+
+Every size of MIN_GATED_CHARS or more must read under RTF_BAR, and its first audio must not grow by more than
+FIRST_AUDIO_SLACK_S over the phone's stored baseline (BASELINES), when one exists. check_sizes() is the one
+implementation: this runner writes its verdict into the report as size_check, and scripts/rc_gate.py loads this
+file from the gated commit and calls it again rather than trusting that field.
+
+    python apps/flutter/tool/device_flows.py --check-sizes REPORT
+    python apps/flutter/tool/device_flows.py --record-baseline REPORT --release vX.Y.Z
+
+--check-sizes prints the size table and the verdict for a report (exit 0 pass, 1 fail, 2 not measured).
+--record-baseline stores a passing report's first audio per size as the baseline for its phone model.
 
 Exit status: 0 when every selected flow passed, 1 when any failed or the report is missing, 2 on a usage or device
 problem before the run.
@@ -56,12 +69,25 @@ FLOWS = [
     "story-154",
     "story-46s",
     "long-chunks",
+    "size-ladder",
     "replay",
     "stop-and-speak-again",
     "voice-and-decoder",
     "epub-chapter",
 ]
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
+
+# The clip-size ladder (#972): the target sizes, in characters, that the size-ladder flow reads one after another.
+LADDER = [15, 30, 60, 100, 156, 243]
+# The bars every ladder read is held to. They live here and nowhere else: the report states them, and the release gate
+# loads them from this file at the gated commit.
+RTF_BAR = 1.0  # a read of MIN_GATED_CHARS or more fails at RTF_BAR or above (slower than playback)
+MIN_GATED_CHARS = 15
+FIRST_AUDIO_SLACK_S = 1.5  # first audio may grow by at most this much over the phone's stored baseline
+BASELINES = APP / "tool" / "device_baselines.json"
+BASELINES_SCHEMA = "ggtts-device-baselines/1"
+CUT = "，。！？、；：,.!?;:"
+SENTENCE_END = "。！？.!?"
 
 
 def say(msg: str) -> None:
@@ -229,21 +255,157 @@ def native_libs() -> dict[str, str]:
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(libs.glob("*.so"))}
 
 
+def characters(text: str) -> int:
+    """A text's size as the ladder counts it: every character but line breaks."""
+    return len(text.replace("\n", ""))
+
+
+def cut_at_punctuation(text: str, target: int) -> str:
+    """The prefix of `text` ending at the punctuation mark nearest `target` characters; a sentence end wins a tie."""
+    ends = [i + 1 for i, c in enumerate(text) if c in CUT]
+    if not ends:
+        raise SystemExit(f"device_flows: no punctuation to cut at near {target} characters")
+    best = min(ends, key=lambda e: (abs(e - target), text[e - 1] not in SENTENCE_END))
+    return text[:best]
+
+
+def ladder(short: str, start: str, story: str, body: str) -> list[dict[str, object]]:
+    """One text per LADDER size, from the flows' own texts: the short line, cuts of the story's opening, story-154 and
+    the whole story."""
+    fixed = {15: short, 156: start, 243: story}
+    rungs = []
+    for size in LADDER:
+        text = fixed.get(size) or cut_at_punctuation(body, size)
+        rungs.append({"size": size, "characters": characters(text), "text": text})
+    return rungs
+
+
 def texts() -> dict[str, object]:
     lines = STORY.read_text(encoding="utf-8").strip().split("\n")
     body = [l for l in lines[1:] if l.strip()]
     start = "\n".join(body[:3])
-    count = len(start.replace("\n", ""))
+    count = characters(start)
     if count != 154:
         raise SystemExit(f"device_flows: {STORY} paragraphs 1 to 3 are {count} characters, not 154")
+    story = "\n".join(lines)
     return {
         "short": SHORT,
         "story_start": start,
-        "story": "\n".join(lines),
+        "story": story,
         "long": "".join(body),
         "long_ceiling": LONG_CEILING,
         "epub": EPUB,
+        "ladder": ladder(SHORT, start, story, "".join(body)),
     }
+
+
+def ladder_label(size: int) -> str:
+    """The read label the size-ladder flow gives each size (app_flows_test.dart builds the same string)."""
+    return f"size {size}"
+
+
+def parse_rtf(line: object) -> float | None:
+    """The read's RTF from the timing panel's line ("RTF 0.62: generation time ...")."""
+    m = re.match(r"RTF ([0-9]+(?:\.[0-9]+)?)\b", str(line or ""))
+    return float(m.group(1)) if m else None
+
+
+def size_rows(report: dict) -> list[dict[str, object]]:
+    """RTF and first audio per ladder size, from the size-ladder flow's reads in a device report."""
+    flow = next((f for f in report.get("flows", []) if isinstance(f, dict) and f.get("name") == "size-ladder"), None)
+    reads = {r.get("label"): r for r in (flow or {}).get("reads", []) if isinstance(r, dict)}
+    declared = {r.get("size"): r for r in report.get("ladder", []) if isinstance(r, dict)}
+    rows = []
+    for size in LADDER:
+        read = reads.get(ladder_label(size), {})
+        rows.append({
+            "size": size,
+            "characters": declared.get(size, {}).get("characters"),
+            "ended": read.get("ended"),
+            "rtf": parse_rtf(read.get("rtf_line")),
+            "first_audio_s": read.get("first_audio_s"),
+            "rtf_line": read.get("rtf_line"),
+        })
+    return rows
+
+
+def load_baselines(path: Path = BASELINES) -> dict:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"schema": BASELINES_SCHEMA, "devices": {}}
+    if data.get("schema") != BASELINES_SCHEMA:
+        raise ValueError(f"{path}: schema {data.get('schema')!r}, not {BASELINES_SCHEMA}")
+    return data
+
+
+def check_sizes(report: dict, baselines: dict | None = None) -> dict[str, object]:
+    """The clip-size verdict for a device report: `fail` when a read of MIN_GATED_CHARS or more is at RTF_BAR or above,
+    or its first audio grew more than FIRST_AUDIO_SLACK_S over the phone's baseline; `incomplete` when a gated size
+    was not measured; else `pass`. Each problem names the size and the number."""
+    baselines = baselines if baselines is not None else load_baselines()
+    model = (report.get("phone") or {}).get("model")
+    base = (baselines.get("devices") or {}).get(model) if model else None
+    base_first = {int(k): v for k, v in ((base or {}).get("first_audio_s") or {}).items()}
+    rows = size_rows(report)
+    failures, unmeasured = [], []
+    for row in rows:
+        size, chars = row["size"], row["characters"]
+        if size < MIN_GATED_CHARS:  # the ladder's own size, never a count the report supplies
+            continue
+        name = f"size {size}" + (f" ({chars} characters)" if isinstance(chars, int) else "")
+        rtf = row["rtf"]
+        if row["ended"] != "completed" or rtf is None:
+            unmeasured.append(f"{name}: not measured (ended {row['ended']}, RTF line {row['rtf_line']!r})")
+            continue
+        if rtf >= RTF_BAR:
+            failures.append(f"{name}: RTF {rtf:.2f}, at or above the bar {RTF_BAR:.2f}")
+        first, was = row["first_audio_s"], base_first.get(size)
+        if isinstance(first, (int, float)) and isinstance(was, (int, float)) and first - was > FIRST_AUDIO_SLACK_S:
+            failures.append(f"{name}: first audio {first:.2f} s, {first - was:.2f} s over the {model} baseline "
+                            f"{was:.2f} s (allowed {FIRST_AUDIO_SLACK_S:.1f} s)")
+    status = "fail" if failures else "incomplete" if unmeasured else "pass"
+    return {
+        "status": status,
+        "rtf_bar": RTF_BAR,
+        "min_gated_chars": MIN_GATED_CHARS,
+        "first_audio_slack_s": FIRST_AUDIO_SLACK_S,
+        "baseline": {"model": model, "release": base.get("release")} if base else None,
+        "problems": failures + unmeasured,
+        "sizes": rows,
+    }
+
+
+def size_table(verdict: dict) -> str:
+    lines = [f"clip sizes: {verdict['status']} (bar: RTF under {verdict['rtf_bar']:.2f} for "
+             f"{verdict['min_gated_chars']}+ characters; first audio within {verdict['first_audio_slack_s']:.1f} s "
+             f"of the baseline: {verdict['baseline'] or 'none stored for this phone'})"]
+    for r in verdict["sizes"]:
+        lines.append(f"  size {r['size']:>3} ({r['characters']} chars): RTF {r['rtf']}, first audio "
+                     f"{r['first_audio_s']} s, {r['ended']}")
+    lines += [f"  {p}" for p in verdict["problems"]]
+    return "\n".join(lines)
+
+
+def record_baseline(report_path: Path, release: str, path: Path = BASELINES) -> int:
+    """Stores a passing report's first audio per ladder size as its phone model's baseline."""
+    report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+    verdict = check_sizes(report, {"schema": BASELINES_SCHEMA, "devices": {}})
+    model = (report.get("phone") or {}).get("model")
+    if verdict["status"] != "pass" or not model:
+        say(f"not a baseline: clip sizes {verdict['status']}, phone model {model!r}")
+        return 1
+    data = load_baselines(path)
+    data.setdefault("devices", {})[model] = {
+        "release": release,
+        "run_id": report.get("run_id"),
+        "commit": report.get("commit"),
+        "first_audio_s": {str(r["size"]): r["first_audio_s"] for r in verdict["sizes"]},
+        "rtf": {str(r["size"]): r["rtf"] for r in verdict["sizes"]},
+    }
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    say(f"baseline for {model} from {release}: {path}")
+    return 0
 
 
 def make_epub(path: Path) -> None:
@@ -320,7 +482,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--flutter", default=shutil.which("flutter") or "flutter")
     ap.add_argument("--adb", default=shutil.which("adb") or "adb")
     ap.add_argument("--timeout-min", type=float, default=180, help="whole-run limit")
+    ap.add_argument("--check-sizes", type=Path, metavar="REPORT", help="print the clip-size verdict for a report")
+    ap.add_argument("--record-baseline", type=Path, metavar="REPORT",
+                    help="store a passing report's first audio per size as its phone's baseline (needs --release)")
+    ap.add_argument("--release", help="the release the baseline was measured on")
+    if argv is None:
+        argv = sys.argv[1:]
+    if "--check-sizes" in argv or "--record-baseline" in argv:
+        for action in ap._actions:
+            action.required = False
     args = ap.parse_args(argv)
+    if args.check_sizes:
+        verdict = check_sizes(json.loads(args.check_sizes.read_text(encoding="utf-8")))
+        print(size_table(verdict))
+        return {"pass": 0, "fail": 1}.get(verdict["status"], 2)
+    if args.record_baseline:
+        if not args.release:
+            say("--record-baseline needs --release")
+            return 2
+        return record_baseline(args.record_baseline, args.release)
+    if not args.serial or not args.out:
+        ap.error("--serial and --out are required")
 
     chosen = [f for f in (args.flows.split(",") if args.flows else FLOWS) if f]
     unknown = sorted(set(chosen) - set(FLOWS))
@@ -444,11 +626,10 @@ def main(argv: list[str] | None = None) -> int:
             start = data.find(bytes([0x89]) + b"PNG")
             (args.out / name).write_bytes(data[start:] if start >= 0 else data)
     missing = [f for f in chosen if f not in {x.get("name") for x in flows}]
-    passed = code == 0 and not missing and all(f.get("passed") for f in flows)
     report = {
         "schema": "ggtts-device-flows/1",
         "run_id": run_id,
-        "passed": passed,
+        "passed": None,  # set below, once the clip sizes are checked
         "commit": git_head(),
         "dirty": git_dirty(),
         # The native libraries are built outside git (tool/build_native.sh), so the commit alone does not say
@@ -461,10 +642,16 @@ def main(argv: list[str] | None = None) -> int:
         "missing": missing,
         "flutter_exit": code,
         "seconds": seconds,
+        "ladder": [{k: r[k] for k in ("size", "characters")} for r in texts()["ladder"]],
         "flows": flows,
         "picker_steps": helper.log,
         "log": log_path.name,
     }
+    sizes = check_sizes(report) if "size-ladder" in chosen else None
+    report["size_check"] = sizes
+    report["passed"] = (code == 0 and not missing and all(f.get("passed") for f in flows)
+                        and (sizes is None or sizes["status"] == "pass"))
+    passed = report["passed"]
     (args.out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     for f in flows:
         reads = "; ".join(
@@ -473,6 +660,8 @@ def main(argv: list[str] | None = None) -> int:
             for r in f.get("reads", [])
         )
         say(f"{'PASS' if f.get('passed') else 'FAIL'} {f.get('name')} ({f.get('seconds')} s) {reads} {f.get('error') or ''}")
+    if sizes is not None:
+        say(size_table(sizes))
     for m in missing:
         say(f"MISSING {m}: no entry in the app's report (see {log_path})")
     say(f"{'passed' if passed else 'FAILED'}: {args.out / 'report.json'}")

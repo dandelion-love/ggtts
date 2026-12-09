@@ -140,7 +140,12 @@ gate one of:
   `waived`, with the reason, who gave it, when, and whatever the device stage found without it.
 
 With none of them, or a report from another commit, a checkout with changes, or with a flow missing, the stage is
-incomplete; a failed flow fails it. A waiver is the only way past a failed or absent device report, and it is written
+incomplete; a failed flow fails it. The gate also holds the `size-ladder` flow's reads (15, about 30, 60, 100, 156 and 243
+characters) to the bars in `apps/flutter/tool/device_flows.py`, loaded from the gated commit and recomputed from the
+reads rather than taken from the report's own verdict: any size of 15 or more characters at RTF 1.0 or above fails the
+stage, and so does first audio more than 1.5 s later than the phone's stored baseline
+(`apps/flutter/tool/device_baselines.json`), when one exists. The reason names the size and the number, for example
+`size 60 (59 characters): RTF 1.05, at or above the bar 1.00`; `rc-gate.json`'s `device.sizes` states the bars. A waiver is the only way past a failed or absent device report, and it is written
 into `rc-gate.json`, which the promotion pull request carries.
 
 **What a gate run may take from earlier evidence.** Two stages need not rerun on every release candidate:

@@ -173,8 +173,19 @@ def device_flow_names(work):
     return re.findall(r'"([a-z0-9-]+)"', block.group(1))
 
 
-def check_device_report(path, commit, flows):
-    """The device entry for a device_flows.py report: pass only for a passing run of every flow on `commit`."""
+def device_size_check(work):
+    """device_flows.check_sizes from the gated commit: the clip-size bars (RTF under 1.0 for every ladder size of 15 or
+    more characters, first audio within 1.5 s of the phone's stored baseline) live in that file and nowhere else."""
+    spec = importlib.util.spec_from_file_location("device_flows_gated", Path(work) / DEVICE_FLOWS_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.check_sizes
+
+
+def check_device_report(path, commit, flows, check_sizes=None):
+    """The device entry for a device_flows.py report: pass only for a passing run of every flow on `commit` whose
+    clip sizes all meet `check_sizes` (device_flows.check_sizes at the gated commit), recomputed here from the reads
+    rather than taken from the report's own size_check."""
     entry = {"status": "fail", "report": str(path)}
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -197,12 +208,21 @@ def check_device_report(path, commit, flows):
     if failed:
         problems.append("flows failed: " + ", ".join(failed))
     entry["flows"] = {n: ("pass" if seen[n].get("passed") is True else "fail") for n in flows if n in seen}
+    slow = False
+    if check_sizes is not None and "size-ladder" in seen:
+        sizes = check_sizes(data)
+        entry["sizes"] = sizes
+        slow = sizes["status"] == "fail"
+        if sizes["status"] != "pass":
+            # Named first: "size 30 (33 characters): RTF 1.05, at or above the bar 1.00".
+            problems.insert(0, "clip sizes " + sizes["status"] + ": " + "; ".join(sizes["problems"]))
     if not problems and data.get("passed") is not True:
         problems.append("the report does not say passed")
     if problems:
         entry["reason"] = "; ".join(problems)
         # Another commit or a partial run is not evidence either way.
-        if not failed and (missing or data.get("commit") != commit or data.get("dirty")):
+        if not failed and not slow and (missing or data.get("commit") != commit or data.get("dirty")
+                                        or entry.get("sizes", {}).get("status") == "incomplete"):
             entry["status"] = "incomplete"
         return entry
     entry["status"] = "pass"
@@ -213,7 +233,8 @@ def device_stage(args, work, scratch, commit):
     """Runs or reads the device flows, or records the waiver. A waiver is recorded beside whatever ran."""
     try:
         flows = device_flow_names(work)
-    except (OSError, ValueError) as exc:
+        sizes = device_size_check(work)
+    except (OSError, ValueError, AttributeError, SyntaxError) as exc:
         return {"status": "incomplete", "reason": str(exc)}
     entry = {"status": "incomplete", "reason": "no device report: give --device-serial, --device-report or "
                                                "--device-waiver"}
@@ -226,10 +247,10 @@ def device_stage(args, work, scratch, commit):
         else:
             cmd = [sys.executable, DEVICE_FLOWS_SCRIPT, "--serial", args.device_serial, "--out", str(out), "--fresh"]
             command(cmd, work, scratch / "device-flows.log")
-            entry = check_device_report(out / "report.json", commit, flows)
+            entry = check_device_report(out / "report.json", commit, flows, sizes)
             entry["command"] = cmd
     elif args.device_report:
-        entry = check_device_report(Path(args.device_report).resolve(), commit, flows)
+        entry = check_device_report(Path(args.device_report).resolve(), commit, flows, sizes)
     if args.device_waiver:
         entry = {"status": "waived", "waiver": args.device_waiver, "by": os.environ.get("USER")
                  or os.environ.get("USERNAME"), "at": now(), "without_waiver": entry}

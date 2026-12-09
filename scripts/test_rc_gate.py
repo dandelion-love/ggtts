@@ -86,6 +86,89 @@ class GateTest(unittest.TestCase):
         self.assertEqual(gate.check_device_report(Path(tempfile.mkdtemp()) / "none.json", "abc", flows)["status"],
                          "incomplete")
 
+    def size_report(self, root, rtf=None, first=None, model="SM-F946B"):
+        """A device report whose size-ladder reads all complete at RTF 0.60 and first audio 3.0 s, except the sizes
+        named in `rtf` and `first`."""
+        df = gate.device_size_check(root).__globals__
+        rtf, first = rtf or {}, first or {}
+        reads = [{"label": df["ladder_label"](n), "ended": "completed", "first_audio_s": first.get(n, 3.0),
+                  "rtf_line": f"RTF {rtf.get(n, 0.60):.2f}: generation time 6.0 s for 10.0 s of audio"}
+                 for n in df["LADDER"]]
+        flows = [{"name": n, "passed": True, **({"reads": reads} if n == "size-ladder" else {})}
+                 for n in gate.device_flow_names(root)]
+        return self.device_report(root, flows=flows, phone={"model": model},
+                                  ladder=[{"size": n, "characters": n} for n in df["LADDER"]])
+
+    def test_a_clip_size_at_rtf_1_or_more_fails_the_device_stage(self):
+        root = Path(__file__).resolve().parents[1]
+        sizes = gate.device_size_check(root)
+        path, flows = self.size_report(root)
+        entry = gate.check_device_report(path, "abc", flows, sizes)
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        self.assertEqual(entry["sizes"]["rtf_bar"], 1.0)
+        # The plant: one size at RTF 1.05. The stage fails and the reason names the size and the number.
+        path, flows = self.size_report(root, rtf={30: 1.05})
+        entry = gate.check_device_report(path, "abc", flows, sizes)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 30 (30 characters): RTF 1.05", entry["reason"])
+        self.assertNotIn("size 60", entry["reason"])
+        # The bar is 1.0 itself, not just above it; the shortest gated size (15) is held to it too.
+        path, flows = self.size_report(root, rtf={15: 1.00})
+        entry = gate.check_device_report(path, "abc", flows, sizes)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 15 (15 characters): RTF 1.00", entry["reason"])
+        path, flows = self.size_report(root, rtf={243: 0.99})
+        self.assertEqual(gate.check_device_report(path, "abc", flows, sizes)["status"], "pass")
+        # A gated size the ladder never measured is not a pass.
+        path, flows = self.size_report(root)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        ladder = next(f for f in data["flows"] if f["name"] == "size-ladder")
+        ladder["reads"] = ladder["reads"][:-1]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        entry = gate.check_device_report(path, "abc", flows, sizes)
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("size 243", entry["reason"])
+
+    def test_first_audio_growth_over_the_stored_baseline_fails(self):
+        root = Path(__file__).resolve().parents[1]
+        check = gate.device_size_check(root)
+        base = {"schema": "ggtts-device-baselines/1",
+                "devices": {"SM-F946B": {"release": "v9.9.9", "first_audio_s": {"156": 3.0, "15": 1.0}}}}
+        sizes = lambda report: check(report, base)
+        path, flows = self.size_report(root, first={156: 4.4, 15: 1.0})
+        self.assertEqual(gate.check_device_report(path, "abc", flows, sizes)["status"], "pass")
+        path, flows = self.size_report(root, first={156: 4.6, 15: 1.0})
+        entry = gate.check_device_report(path, "abc", flows, sizes)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 156 (156 characters): first audio 4.60 s, 1.60 s over the SM-F946B baseline 3.00 s",
+                      entry["reason"])
+        # Another phone has no baseline: only the RTF bar applies.
+        path, flows = self.size_report(root, first={156: 4.6, 15: 1.0}, model="SM-X710")
+        self.assertEqual(gate.check_device_report(path, "abc", flows, sizes)["status"], "pass")
+
+    def test_the_device_stage_applies_the_size_bars_from_the_gated_commit(self):
+        root = Path(__file__).resolve().parents[1]
+        path, _ = self.size_report(root, rtf={100: 1.05})
+        args = type("A", (), {"device_serial": None, "device_report": str(path), "device_waiver": None})()
+        entry = gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 100 (100 characters): RTF 1.05", entry["reason"])
+        path, _ = self.size_report(root)
+        args.device_report = str(path)
+        self.assertEqual(gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")["status"], "pass")
+
+    def test_the_ladder_is_cut_from_the_flow_texts_at_punctuation(self):
+        root = Path(__file__).resolve().parents[1]
+        df = gate.device_size_check(root).__globals__
+        rungs = df["texts"]()["ladder"]
+        self.assertEqual([r["size"] for r in rungs], [15, 30, 60, 100, 156, 243])
+        for r in rungs:
+            self.assertIn(r["text"][-1], df["CUT"], r["size"])
+            self.assertLess(abs(r["characters"] - r["size"]), 8, r["size"])
+        self.assertEqual(rungs[0]["text"], df["SHORT"])
+        self.assertEqual(rungs[4]["text"], df["texts"]()["story_start"])
+        self.assertEqual(rungs[5]["text"], df["texts"]()["story"])
+
     def test_a_waiver_is_recorded_beside_what_the_device_stage_found(self):
         root = Path(__file__).resolve().parents[1]
         path, flows = self.device_report(root, commit="other")

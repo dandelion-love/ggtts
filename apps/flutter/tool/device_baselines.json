@@ -1,0 +1,5 @@
+{
+  "schema": "ggtts-device-baselines/1",
+  "about": "First audio per clip size, per phone model (the report's phone.model), from the last release's device flows. The release gate fails a size whose first audio grows more than device_flows.FIRST_AUDIO_SLACK_S over this. Write entries with device_flows.py --record-baseline REPORT --release vX.Y.Z; a phone with no entry is checked against the RTF bar only.",
+  "devices": {}
+}

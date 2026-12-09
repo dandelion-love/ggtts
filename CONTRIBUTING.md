@@ -146,7 +146,9 @@ from the gated commit and recomputed from the reads rather than taken from the r
 * every read of every flow is compared with the phone's stored baseline (`apps/flutter/tool/device_baselines.json`,
   by phone model, flow and read label), and fails the stage when its RTF rises by more than 0.10 or 15% of the
   baseline, whichever is larger, or its first audio by more than 1.5 s. Stopped reads and replays are compared only
-  with their own baselines.
+  with their own baselines. A stopped read is judged on first audio only; its RTF depends on when the stop lands, so
+  it is reported, not judged. A baselined number a read does not give (an RTF line that does not parse) is listed in
+  `device.speed.regressions.not_compared`.
 
 The reason names what failed and the numbers, for example `size 60 (59 characters): RTF 1.05, at or above the bar
 1.00` or `long-chunks / long chunks (ceiling 120): first audio 80.60 s -> 88.40 s (+7.80 s, allowed +1.5 s) against

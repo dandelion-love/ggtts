@@ -2111,7 +2111,11 @@ fn a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read() {
         let (r, log) = run_with(mode, Some(1));
         let read = r.read.unwrap();
         assert_eq!(bits(&read.samples), bits(&whole.samples), "{mode}: the same read");
-        assert_eq!(read.batch_decode, Some("carried"), "{mode}: the read names the decode that ran");
+        assert_eq!(
+            read.batch_decode,
+            Some("carried"),
+            "{mode}: the read names the decode that ran"
+        );
         // A draw that sent no blocks (here the opener, drawn alone) is decoded whole, as before.
         let lone = read.chunks.len() - read.batches.iter().map(Vec::len).sum::<usize>();
         assert!(lone > 0, "{mode}: the story has a chunk drawn alone");
@@ -2134,8 +2138,16 @@ fn a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read() {
     }
     let (r, log) = run_with("auto", None);
     let read = r.read.unwrap();
-    assert_eq!(bits(&read.samples), bits(&whole.samples), "auto without blocks decodes whole");
-    assert_eq!(read.batch_decode, Some("whole"), "auto without blocks is recorded as whole");
+    assert_eq!(
+        bits(&read.samples),
+        bits(&whole.samples),
+        "auto without blocks decodes whole"
+    );
+    assert_eq!(
+        read.batch_decode,
+        Some("whole"),
+        "auto without blocks is recorded as whole"
+    );
     assert!(!log.iter().any(|l| l.starts_with("carried block")));
     let (r, _) = run_with("carried", None);
     match r.read {

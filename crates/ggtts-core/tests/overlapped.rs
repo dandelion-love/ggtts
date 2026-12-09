@@ -66,6 +66,9 @@ struct Dec {
     sendable: bool,
     /// Chunk 0's decode waits for chunk 1's first draw to start (see [`wait_for`]).
     rendezvous: bool,
+    /// Carried-state blocks of this many values (#977): each block's values are held in the caller's state, and the
+    /// draw's samples come out whole with its last block, as [`ChunkDecoder::decode`] gives them.
+    carried: Option<usize>,
 }
 
 /// Wait up to 5 s for a line starting `prefix`; a wait that runs out is logged as `timeout <prefix>`. Each half of
@@ -115,6 +118,7 @@ impl SplitFake {
                 delay,
                 sendable: true,
                 rendezvous: false,
+                carried: None,
             },
             split: true,
         }
@@ -271,6 +275,34 @@ impl ChunkDecoder for Dec {
         } else {
             None
         }
+    }
+    fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
+        self.carried.map(|n| (n, RATE))
+    }
+    fn carried_block(
+        &mut self,
+        state: &mut ggtts_core::engine::CarriedState,
+        codes: &Codes,
+        pos: usize,
+    ) -> Result<Vec<f32>, EngineError> {
+        self.log
+            .lock()
+            .unwrap()
+            .lines
+            .push(format!("carried block at {pos} of {}", codes.frames.len()));
+        if state.is_empty() {
+            state.push(Vec::new());
+        }
+        state[0].extend(codes.frames.iter().map(|&c| f32::from(c)));
+        // The fake's draw is one 3-value frame: its samples come with the block that completes it.
+        if state[0].len() < 3 {
+            return Ok(Vec::new());
+        }
+        let whole = Codes {
+            codebooks: 3,
+            frames: state[0].iter().map(|&c| c as u16).collect(),
+        };
+        Ok(self.decode(&whole)?.samples)
     }
 }
 
@@ -2042,4 +2074,46 @@ fn adaptive_auto_batches_only_when_the_engine_can_and_asks() {
     assert!(!run(false, true, 3));
     assert!(!run(true, false, 3));
     assert!(!run(true, true, 1));
+}
+
+/// #977: `render.batch_decode` `carried` decodes each batched draw block by block as its frames are generated, on a
+/// decoder that has carried-state blocks, and keeps what the whole decode keeps; `whole` never asks for a block, and
+/// `auto` takes blocks where the decoder has them. `carried` on a decoder without them is refused before anything is
+/// drawn.
+#[test]
+fn a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read() {
+    let three = &stories()[1];
+    let run_with = |mode: &str, carried: Option<usize>| {
+        let mut e = batching(4);
+        e.dec.carried = carried;
+        let mut opts = opts_for("batched", 0);
+        opts.batch_decode = mode.into();
+        let r = run_untraced(&mut e, three, &opts);
+        let lines = e.dec.log.lock().unwrap().lines.clone();
+        (r, lines)
+    };
+    let (whole, whole_log) = run_with("whole", Some(1));
+    let whole = whole.read.unwrap();
+    assert!(
+        !whole_log.iter().any(|l| l.starts_with("carried block")),
+        "whole asks for no block"
+    );
+    for mode in ["carried", "auto"] {
+        let (r, log) = run_with(mode, Some(1));
+        let read = r.read.unwrap();
+        assert_eq!(bits(&read.samples), bits(&whole.samples), "{mode}: the same read");
+        let end = log.iter().position(|l| l == "end of batch").expect("a batch ran");
+        assert!(
+            log[..end].iter().any(|l| l.starts_with("carried block")),
+            "{mode}: a block decoded before the batch ended: {log:?}"
+        );
+    }
+    let (r, log) = run_with("auto", None);
+    assert_eq!(bits(&r.read.unwrap().samples), bits(&whole.samples), "auto without blocks decodes whole");
+    assert!(!log.iter().any(|l| l.starts_with("carried block")));
+    let (r, _) = run_with("carried", None);
+    match r.read {
+        Err(ggtts_core::pipeline::RenderError::Refused(refusal)) => assert_eq!(refusal.key, "render.batch_decode"),
+        other => panic!("carried without blocks must refuse, got {other:?}"),
+    }
 }

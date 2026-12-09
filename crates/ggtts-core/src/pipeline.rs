@@ -60,6 +60,9 @@ pub struct RenderOptions {
     /// and untrimmed (contract C6 in `docs/render-pipeline.md`). An engine that does not stream by frame refuses it
     /// before anything is drawn.
     pub stream_unit: String,
+    /// How the batched scheduler decodes, by its `render.batch_decode` value (`auto`, `whole` or `carried`, #977):
+    /// `carried` (and `auto` where the decoder can) decodes each batched chunk block by block as it is generated.
+    pub batch_decode: String,
 }
 
 impl RenderOptions {
@@ -77,6 +80,7 @@ impl RenderOptions {
             level: true,
             scheduler: crate::variants::DEFAULT_SCHEDULER.into(),
             stream_unit: crate::variants::DEFAULT_STREAM_UNIT.into(),
+            batch_decode: "auto".into(),
         }
     }
 

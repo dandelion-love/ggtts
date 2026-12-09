@@ -125,6 +125,19 @@ impl CodecDecoder for LongChunks {
         }
         Ok(Box::new(IncrementalDecoder::with_context(self, every, hold, context)))
     }
+
+    fn carried_block_frames(&mut self) -> Option<usize> {
+        self.inner.carried_block_frames()
+    }
+
+    fn carried_block(
+        &mut self,
+        state: &mut crate::codec::CarriedState,
+        codes: &[i32],
+        pos: usize,
+    ) -> Result<Vec<f32>, EngineError> {
+        self.inner.carried_block(state, codes, pos)
+    }
 }
 
 #[cfg(test)]

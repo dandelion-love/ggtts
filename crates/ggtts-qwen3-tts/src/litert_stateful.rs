@@ -302,6 +302,70 @@ impl StatefulWindow {
         }
     }
 
+    /// The state tensors' values: what the next block reads (#977).
+    unsafe fn save(&self, dec: &LiteRtDecoder) -> Result<Vec<Vec<f32>>, EngineError> {
+        let a = &dec.api;
+        let mut out = Vec::with_capacity(self.inputs.len().saturating_sub(2));
+        for i in 2..self.inputs.len() {
+            let t = find(&self.inputs, &format!("args_{i}"));
+            unsafe {
+                let p = lock_nonnull(a, t.buffer, LOCK_READ)?;
+                out.push(std::slice::from_raw_parts(p.cast::<f32>(), t.elements).to_vec());
+                check((a.unlock)(t.buffer), "UnlockTensorBuffer")?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Set the state tensors to `state` ([`save`](Self::save)'s values), or to zeros (an utterance's start) when
+    /// `state` is empty.
+    unsafe fn load(&self, dec: &LiteRtDecoder, state: &[Vec<f32>]) -> Result<(), EngineError> {
+        if state.is_empty() {
+            return unsafe { self.reset(dec) };
+        }
+        let a = &dec.api;
+        if state.len() + 2 != self.inputs.len() {
+            return Err(err("carried state does not match the decoder's state tensors"));
+        }
+        for (k, values) in state.iter().enumerate() {
+            let t = find(&self.inputs, &format!("args_{}", k + 2));
+            if values.len() != t.elements {
+                return Err(err("carried state tensor has the wrong size"));
+            }
+            unsafe {
+                let p = lock_nonnull(a, t.buffer, LOCK_WRITE)?;
+                std::slice::from_raw_parts_mut(p.cast::<f32>(), t.elements).copy_from_slice(values);
+                check((a.unlock)(t.buffer), "UnlockTensorBuffer")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One block of an utterance whose state the caller holds (#977): load `state`, run the block at `pos`, and
+    /// after a full block save the carried state back into `state`. The same blocks as [`decode`](Self::decode),
+    /// so the same samples, whichever other utterances ran between them.
+    pub(super) unsafe fn carried_block(
+        &self,
+        dec: &LiteRtDecoder,
+        state: &mut Vec<Vec<f32>>,
+        codes: &[i32],
+        pos: usize,
+    ) -> Result<Vec<f32>, EngineError> {
+        if pos > 0 && state.is_empty() {
+            return Err(err("a carried block past the start needs its state"));
+        }
+        let nq = dec.config.n_codebooks as usize;
+        let full = codes.len() / nq.max(1) == self.frames;
+        unsafe {
+            self.load(dec, state)?;
+            let samples = self.block(dec, codes, pos)?;
+            if full {
+                *state = self.save(dec)?;
+            }
+            Ok(samples)
+        }
+    }
+
     pub(super) unsafe fn decode(&self, dec: &LiteRtDecoder, codes: &[i32]) -> Result<Pcm, EngineError> {
         unsafe {
             self.reset(dec)?;

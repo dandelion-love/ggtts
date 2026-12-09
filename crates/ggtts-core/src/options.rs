@@ -193,6 +193,9 @@ pub const SAMPLER: [&str; 17] = [
     "load.codec_litert",
 ];
 
+/// `render.batch_decode`'s values (#977).
+pub const BATCH_DECODES: &[&str] = &["auto", "whole", "carried"];
+
 const fn row(name: &'static str, section: Section, phase: Phase, kind: Kind, default: &'static str) -> Descriptor {
     Descriptor {
         name,
@@ -670,6 +673,11 @@ pub const TABLE: &[Descriptor] = &[
                record names the one that ran, with its identity class.",
         ..row("stream_unit", SR, R, Kind::Choice(STREAM_UNIT_NAMES), "\"chunk\"")
     },
+    Descriptor {
+        flags: &["--batch-decode"],
+        help: "How the batched scheduler decodes a batch's chunks (#977). whole: each chunk at once when it stops, as                every render did before. carried (qwen3-tts on LiteRT): each chunk block by block as its frames are                generated, through the decoder's carried-state signature, so the decode runs beside generation instead                of after it; the codes are the same, the samples are the carried stream's, not the whole decode's.                auto, unset: carried where the decoder has a carried-state signature, else whole. Other schedulers                decode whole.",
+        ..row("batch_decode", SR, R, Kind::Choice(BATCH_DECODES), "null")
+    },
     // ── observe ──
     Descriptor {
         flags: &["--trace"],
@@ -1116,6 +1124,9 @@ pub struct Render {
     /// The stream unit variant ([`crate::variants::STREAM_UNITS`]); [`DEFAULT_STREAM_UNIT`] when not given. Always
     /// written, as the scheduler is.
     pub stream_unit: String,
+    /// How the batched scheduler decodes ([`BATCH_DECODES`], #977); unset is `auto`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_decode: Option<String>,
     /// The steering read from [`steer`](Self::steer) by [`Options::read_steering`]; never in a document.
     #[serde(skip)]
     pub steering: Option<Steering>,
@@ -1142,6 +1153,7 @@ impl Default for Render {
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
             stream_unit: DEFAULT_STREAM_UNIT.into(),
+            batch_decode: None,
             steering: None,
         }
     }
@@ -1701,6 +1713,7 @@ impl Options {
         o.steer.clone_from(&r.steering);
         o.scheduler.clone_from(&r.scheduler);
         o.stream_unit.clone_from(&r.stream_unit);
+        o.batch_decode = r.batch_decode.clone().unwrap_or_else(|| "auto".into());
         Ok(o)
     }
 }

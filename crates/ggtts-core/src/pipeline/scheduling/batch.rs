@@ -107,6 +107,71 @@ type DecodeResult = (Codes, Result<Pcm, EngineError>, std::time::Duration);
 /// A decode tagged with the (chunk, draw) it belongs to.
 type TaggedDecode = ((u32, u32), Codes, Result<Pcm, EngineError>, std::time::Duration);
 
+/// Work for the decode worker: a whole draw's codes, or (`render.batch_decode` `carried`, #977) one block of a
+/// batched draw's frames as they are generated, at its frame position.
+enum Job {
+    Decode((u32, u32), Codes),
+    Block((u32, u32), Codes, usize),
+}
+
+/// One draw's carried decode on the worker (#977): its state between blocks, the samples so far, the frames they
+/// cover (and the codes, so the draw's final codes can be checked to begin with them), and the time spent.
+#[derive(Default)]
+struct Carry {
+    state: crate::engine::CarriedState,
+    samples: Vec<f32>,
+    frames: usize,
+    sent: Vec<u16>,
+    spent: std::time::Duration,
+    failed: bool,
+}
+
+impl Carry {
+    /// Decode `codes` (a draw's frames from `self.frames` on) block by block, `block` frames each.
+    fn blocks(
+        &mut self,
+        decoder: &mut (dyn crate::engine::ChunkDecoder + Send),
+        codes: &Codes,
+        block: usize,
+    ) -> Result<(), EngineError> {
+        let nq = usize::from(codes.codebooks);
+        for part in codes.frames.chunks(block * nq.max(1)) {
+            let c = Codes {
+                codebooks: codes.codebooks,
+                frames: part.to_vec(),
+            };
+            let samples = decoder.carried_block(&mut self.state, &c, self.frames)?;
+            self.samples.extend(samples);
+            self.frames += c.n_frames();
+            self.sent.extend_from_slice(part);
+        }
+        Ok(())
+    }
+
+    /// The draw's samples: its blocks so far, then the rest of `codes` (the whole draw's), block by block. `None`
+    /// when the blocks failed or the codes do not begin with them: the caller then decodes the draw whole.
+    fn finish(
+        mut self,
+        decoder: &mut (dyn crate::engine::ChunkDecoder + Send),
+        codes: &Codes,
+        block: usize,
+        sample_rate: u32,
+    ) -> Option<Pcm> {
+        if self.failed || !codes.frames.starts_with(&self.sent) {
+            return None;
+        }
+        let rest = Codes {
+            codebooks: codes.codebooks,
+            frames: codes.frames[self.sent.len()..].to_vec(),
+        };
+        self.blocks(decoder, &rest, block).ok()?;
+        Some(Pcm {
+            samples: self.samples,
+            sample_rate,
+        })
+    }
+}
+
 /// Decodes back from the worker, by (chunk, draw), until the chunk they belong to is judged.
 type Decoded = std::collections::HashMap<(u32, u32), DecodeResult>;
 
@@ -254,14 +319,55 @@ pub(super) fn batched<'o>(
     std::thread::scope(|scope| -> Result<(), RenderError> {
         // Every drawn chunk's codes go to the worker at once, tagged with (chunk, draw); each comes back with its
         // samples and the decode's wall time, in the order sent.
-        let (jobs, inbox) = std::sync::mpsc::channel::<((u32, u32), Codes)>();
+        let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
         let (done, results) = std::sync::mpsc::channel::<TaggedDecode>();
+        // `render.batch_decode` `carried` (and `auto` where the decoder can, #977): each batched draw's frames go to
+        // the worker in blocks as they are generated, so its decode runs beside generation.
+        let carried = match opts.batch_decode.as_str() {
+            "whole" => None,
+            _ => decoder.carried_block_frames(),
+        };
+        if opts.batch_decode == "carried" && carried.is_none() {
+            return Err(RenderError::Refused(crate::options::Refusal::new(
+                "render.batch_decode",
+                "carried needs a decoder with carried-state blocks (qwen3-tts on LiteRT with a carried-state \
+                 signature); render with whole or auto",
+            )));
+        }
+        let block = carried.map_or(0, |(frames, _)| frames.max(1));
         scope.spawn(move || {
-            for (key, codes) in inbox {
-                let start = std::time::Instant::now();
-                let pcm = decoder.decode(&codes);
-                if done.send((key, codes, pcm, start.elapsed())).is_err() {
-                    break;
+            let mut open: std::collections::HashMap<(u32, u32), Carry> = std::collections::HashMap::new();
+            for job in inbox {
+                match job {
+                    Job::Block(key, codes, pos) => {
+                        let c = open.entry(key).or_default();
+                        if c.failed || pos != c.frames {
+                            c.failed = true;
+                            continue;
+                        }
+                        let start = std::time::Instant::now();
+                        if c.blocks(&mut *decoder, &codes, block).is_err() {
+                            c.failed = true;
+                        }
+                        c.spent += start.elapsed();
+                    }
+                    Job::Decode(key, codes) => {
+                        let start = std::time::Instant::now();
+                        let (pcm, spent) = match (carried, open.remove(&key)) {
+                            (Some((_, rate)), carry) => {
+                                let carry = carry.unwrap_or_default();
+                                let spent = carry.spent;
+                                match carry.finish(&mut *decoder, &codes, block, rate) {
+                                    Some(pcm) => (Ok(pcm), spent),
+                                    None => (decoder.decode(&codes), spent),
+                                }
+                            }
+                            (None, _) => (decoder.decode(&codes), std::time::Duration::ZERO),
+                        };
+                        if done.send((key, codes, pcm, start.elapsed() + spent)).is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         });
@@ -273,7 +379,7 @@ pub(super) fn batched<'o>(
                     frames: Vec::new(),
                 },
             );
-            jobs.send(((draw.chunk, draw.draw), codes)).map_err(|_| batch_lost())
+            jobs.send(Job::Decode((draw.chunk, draw.draw), codes)).map_err(|_| batch_lost())
         };
         let mut waiting: std::collections::VecDeque<Waiting> = std::collections::VecDeque::new();
         let mut got: Decoded = Decoded::new();
@@ -342,7 +448,9 @@ pub(super) fn batched<'o>(
                         let mut on_row_end = |r: usize, generated: &Generated| {
                             if r < take
                                 && !sent_early[r]
-                                && jobs.send((((next + r) as u32, 0), generated.codes.clone())).is_ok()
+                                && jobs
+                                    .send(Job::Decode(((next + r) as u32, 0), generated.codes.clone()))
+                                    .is_ok()
                             {
                                 sent_early[r] = true;
                                 if r + 1 < take {
@@ -351,7 +459,21 @@ pub(super) fn batched<'o>(
                             }
                         };
                         let mut failed: Option<RenderError> = None;
-                        let mut on_step = |_: usize, _: &[u16]| {
+                        // Each row's frames not yet sent as a block, and the frame its next block starts at (#977).
+                        let mut pending: Vec<(Vec<u16>, usize)> = vec![(Vec::new(), 0); if block > 0 { take } else { 0 }];
+                        let mut on_step = |i: usize, frame: &[u16]| {
+                            if let Some((buf, pos)) = pending.get_mut(i) {
+                                buf.extend_from_slice(frame);
+                                if buf.len() == block * frame.len() {
+                                    let codes = Codes {
+                                        codebooks: frame.len() as u16,
+                                        frames: std::mem::take(buf),
+                                    };
+                                    let at = *pos;
+                                    *pos += block;
+                                    let _ = jobs.send(Job::Block(((next + i) as u32, 0), codes, at));
+                                }
+                            }
                             if failed.is_some() || stalled.is_some() {
                                 return;
                             }

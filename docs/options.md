@@ -326,6 +326,14 @@ An engine states the units it runs (`Capabilities::stream_units`, `stream_units`
 and the fake engine run `chunk` only and refuse frame modes under `render.stream_unit` before anything is drawn, as does a
 stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
 
+`render.batch_decode` ([#977](https://github.com/dandelion-love/ggtts/issues/977)): type enum `auto`, `whole`,
+`carried`; unset is `auto`; phase render, flag `--batch-decode`, document key `render.batch_decode`. It says how the
+batched scheduler decodes its chunks: `whole` each at once when it stops, `carried` block by block through the decoder's
+carried-state signature as it is generated (qwen3-tts on LiteRT), `auto` carried where the decoder can. Other schedulers
+decode whole. Front ends: `ggtts-render`, the C ABI, Python, Kotlin and the Android app carry it as they carry
+`render.scheduler`; `ggtts-book` refuses it (a book decodes whole, so a resumed chapter draws the same samples); the
+Kitten parity tool refuses it with the scheduler. See [render-pipeline.md](render-pipeline.md).
+
 The test-only `plant` feature adds one planted scheduler, which the tests select as data; it is never in the table or
 the schema. `GGTTS_CPU_VARIANT` is not a variant option: it is machine configuration
 ([architecture-direction.md](architecture-direction.md#environment-variables)).

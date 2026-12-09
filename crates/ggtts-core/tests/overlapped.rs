@@ -308,6 +308,9 @@ impl ChunkDecoder for Dec {
             codebooks: 3,
             frames: state[0].iter().map(|&c| c as u16).collect(),
         };
+        // The completing block decodes through `decode`, which logs a `decode start` of its own: say so first, so a
+        // test can tell a block's decode from a whole one.
+        self.log.lock().unwrap().lines.push("carried decode".into());
         Ok(self.decode(&whole)?.samples)
     }
 }
@@ -2119,10 +2122,16 @@ fn a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read() {
         // A draw that sent no blocks (here the opener, drawn alone) is decoded whole, as before.
         let lone = read.chunks.len() - read.batches.iter().map(Vec::len).sum::<usize>();
         assert!(lone > 0, "{mode}: the story has a chunk drawn alone");
+        let count = |prefix: &str| log.iter().filter(|l| l.starts_with(prefix)).count();
         assert_eq!(
-            log.iter().filter(|l| l.starts_with("decode start")).count(),
+            count("decode start") - count("carried decode"),
             lone,
             "{mode}: only the lone draws decode whole: {log:?}"
+        );
+        assert_eq!(
+            count("carried decode"),
+            read.batches.iter().map(Vec::len).sum::<usize>(),
+            "{mode}: every batched draw decodes in blocks: {log:?}"
         );
         // No row ends at the first step (`reverse_ends`), so a block decoded then came from generation, not a
         // row's end; the generator waited for it.

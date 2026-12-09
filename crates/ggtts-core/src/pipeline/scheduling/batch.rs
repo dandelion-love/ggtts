@@ -301,6 +301,7 @@ pub(super) fn batched<'o>(
         obs,
         stop_on_abort,
         batches,
+        batch_decode,
         ..
     } = work;
     let (profile, chunks, seeds, opts, stop_on_abort, index_offset) =
@@ -334,6 +335,8 @@ pub(super) fn batched<'o>(
                  signature); render with whole or auto",
             )));
         }
+        // The record names the decode that ran, `auto` resolved (#977).
+        *batch_decode = Some(if carried.is_some() { "carried" } else { "whole" });
         let block = carried.map_or(0, |(frames, _)| frames.max(1));
         scope.spawn(move || {
             let mut open: std::collections::HashMap<(u32, u32), Carry> = std::collections::HashMap::new();
@@ -341,6 +344,11 @@ pub(super) fn batched<'o>(
                 match job {
                     Job::Block(key, codes, pos) => {
                         let c = open.entry(key).or_default();
+                        // A block at position 0 starts the draw afresh: a carry left by an abandoned batch of the
+                        // same key is dropped rather than failing the new one.
+                        if pos == 0 {
+                            *c = Carry::default();
+                        }
                         if c.failed || pos != c.frames {
                             c.failed = true;
                             continue;
@@ -354,8 +362,9 @@ pub(super) fn batched<'o>(
                     Job::Decode(key, codes) => {
                         let start = std::time::Instant::now();
                         let (pcm, spent) = match (carried, open.remove(&key)) {
-                            (Some((_, rate)), carry) => {
-                                let carry = carry.unwrap_or_default();
+                            // A draw that sent no blocks (a lone chunk, an opener or a redraw) is decoded whole.
+                            (Some(_), None) => (decoder.decode(&codes), std::time::Duration::ZERO),
+                            (Some((_, rate)), Some(carry)) => {
                                 let spent = carry.spent;
                                 match carry.finish(&mut *decoder, &codes, block, rate) {
                                     Some(pcm) => (Ok(pcm), spent),

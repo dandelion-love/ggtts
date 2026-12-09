@@ -1194,7 +1194,7 @@ fn batched_records_its_batches_and_every_component() {
         assert_eq!(read.batches, want, "{scheduler}: batches");
         // The record every report writes carries them, and only when batching ran.
         let mut record = serde_json::json!({});
-        ggtts_core::options::record_ran(&mut record, &read.batches);
+        ggtts_core::options::record_ran(&mut record, &read.batches, read.batch_decode);
         let reported = ggtts_core::options::reported(&record);
         assert_eq!(
             reported.get("batches").cloned(),
@@ -1242,7 +1242,7 @@ fn auto_batches_only_where_the_profile_asks_and_the_read_allows() {
     assert_eq!(bits(&asked.samples), bits(&seq.samples), "asked: sequential's samples");
     // The record names what ran.
     let mut record = serde_json::json!({"scheduler": {"name": "overlapped", "identity": "exact"}});
-    ggtts_core::options::record_ran(&mut record, &asked.batches);
+    ggtts_core::options::record_ran(&mut record, &asked.batches, asked.batch_decode);
     assert_eq!(record["scheduler"]["name"], "batched");
     assert_eq!(record["scheduler"]["identity"], "distribution");
     assert_eq!(record["scheduler"]["picked_by"], "auto");
@@ -1258,7 +1258,7 @@ fn auto_batches_only_where_the_profile_asks_and_the_read_allows() {
     }
     // A record with no batches keeps the scheduler it had.
     let mut record = serde_json::json!({"scheduler": {"name": "overlapped", "identity": "exact"}});
-    ggtts_core::options::record_ran(&mut record, &[]);
+    ggtts_core::options::record_ran(&mut record, &[], None);
     assert_eq!(record["scheduler"]["name"], "overlapped");
 }
 
@@ -2106,10 +2106,20 @@ fn a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read() {
         !whole_log.iter().any(|l| l.starts_with("carried block")),
         "whole asks for no block"
     );
+    assert_eq!(whole.batch_decode, Some("whole"), "the read names the decode that ran");
     for mode in ["carried", "auto"] {
         let (r, log) = run_with(mode, Some(1));
         let read = r.read.unwrap();
         assert_eq!(bits(&read.samples), bits(&whole.samples), "{mode}: the same read");
+        assert_eq!(read.batch_decode, Some("carried"), "{mode}: the read names the decode that ran");
+        // A draw that sent no blocks (here the opener, drawn alone) is decoded whole, as before.
+        let lone = read.chunks.len() - read.batches.iter().map(Vec::len).sum::<usize>();
+        assert!(lone > 0, "{mode}: the story has a chunk drawn alone");
+        assert_eq!(
+            log.iter().filter(|l| l.starts_with("decode start")).count(),
+            lone,
+            "{mode}: only the lone draws decode whole: {log:?}"
+        );
         // No row ends at the first step (`reverse_ends`), so a block decoded then came from generation, not a
         // row's end; the generator waited for it.
         assert!(
@@ -2123,11 +2133,9 @@ fn a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read() {
         );
     }
     let (r, log) = run_with("auto", None);
-    assert_eq!(
-        bits(&r.read.unwrap().samples),
-        bits(&whole.samples),
-        "auto without blocks decodes whole"
-    );
+    let read = r.read.unwrap();
+    assert_eq!(bits(&read.samples), bits(&whole.samples), "auto without blocks decodes whole");
+    assert_eq!(read.batch_decode, Some("whole"), "auto without blocks is recorded as whole");
     assert!(!log.iter().any(|l| l.starts_with("carried block")));
     let (r, _) = run_with("carried", None);
     match r.read {

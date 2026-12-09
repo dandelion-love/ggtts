@@ -1430,6 +1430,30 @@ fn stream_unit_refusal() -> String {
         .to_string()
 }
 
+/// The fake engine's refusal of `render.batch_decode` `carried`, as every front end shows it: carried-state blocks
+/// are the qwen3-tts decoder's (#977).
+fn batch_decode_refusal() -> String {
+    ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal("render.batch_decode", Some("carried"))
+        .to_string()
+}
+
+/// A render document that decodes batched chunks in carried-state blocks.
+const BATCH_DECODE_DOCUMENT: &str = r#"{"render": {"batch_decode": "carried"}}"#;
+
+/// A binding render of [`BATCH_DECODE_DOCUMENT`] on the fake engine: carried when the engine's capabilities refuse it
+/// by its key in exactly their words, refused when the binding refuses the key itself, dropped when the render goes
+/// ahead.
+fn batch_decode_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
+    match r {
+        Err(((_, msg), Some(k))) if k == "render.batch_decode" && msg == batch_decode_refusal() => Seen::Carried,
+        Err(((_, _), Some(k))) if k == "render.batch_decode" => Seen::Refused,
+        Err(e) => panic!("{fe}: render.batch_decode gave {e:?}"),
+        Ok(_) => Seen::Dropped,
+    }
+}
+
 /// A render document that streams by frame.
 const STREAM_UNIT_DOCUMENT: &str = r#"{"render": {"stream_unit": "frame"}}"#;
 
@@ -1766,6 +1790,9 @@ fn render_probes() -> Vec<Probe> {
         // Frame streaming reaches the fake engine's capabilities, which refuse it in their words.
         let r = render(&p("stream-unit"), mode, &["--stream-unit", "frame"]);
         push("render.stream_unit", by_engine_refusal(&r, &stream_unit_refusal()));
+        // Carried-state batch decoding reaches the fake engine's capabilities, which refuse it in their words.
+        let r = render(&p("batch-decode"), mode, &["--batch-decode", "carried"]);
+        push("render.batch_decode", by_engine_refusal(&r, &batch_decode_refusal()));
         let r = render(&p("kitten-head"), mode, &["--kitten-full-head"]);
         push("load.kitten_full_head", by_engine_refusal(&r, "load.kitten_full_head"));
         // The sampler settings, frame cap and language reach the fake engine's capabilities, which refuse each by name.
@@ -2136,6 +2163,15 @@ fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
             (code, _) => panic!("c-abi: the stream unit gave {code}: {}", last_error()),
         },
     );
+    push(
+        "render.batch_decode",
+        match render(BATCH_DECODE_DOCUMENT) {
+            (GGTTS_ERR_ARG, _) if last_error() == batch_decode_refusal() => Seen::Carried,
+            (GGTTS_ERR_ARG, _) if last_error().starts_with("render.batch_decode: ") => Seen::Refused,
+            (GGTTS_OK, _) => Seen::Dropped,
+            (code, _) => panic!("c-abi: the batch decode gave {code}: {}", last_error()),
+        },
+    );
     // The edge kept at each chunk changes the read's length.
     let (code, n) = render(r#"{"render": {"edge_s": 1.5}}"#);
     assert_eq!(code, GGTTS_OK, "{}", last_error());
@@ -2309,6 +2345,10 @@ fn python_probes() -> Vec<Probe> {
     push(
         "render.stream_unit",
         stream_unit_seen("python", render(STREAM_UNIT_DOCUMENT)),
+    );
+    push(
+        "render.batch_decode",
+        batch_decode_seen("python", render(BATCH_DECODE_DOCUMENT)),
     );
     // The edge kept at each chunk, given in a render document, changes the read's length.
     let edged = render(r#"{"render": {"edge_s": 1.5}}"#).unwrap().0;
@@ -2657,6 +2697,10 @@ fn kotlin_probes() -> Vec<Probe> {
     push(
         "render.stream_unit",
         stream_unit_seen("kotlin", render(STREAM_UNIT_DOCUMENT)),
+    );
+    push(
+        "render.batch_decode",
+        batch_decode_seen("kotlin", render(BATCH_DECODE_DOCUMENT)),
     );
     let edged = render(r#"{"render": {"edge_s": 1.5}}"#).unwrap().0;
     push(

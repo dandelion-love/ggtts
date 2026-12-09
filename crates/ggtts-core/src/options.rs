@@ -2011,13 +2011,24 @@ pub fn record_scheduler(record: &mut Value, ran: &str) {
 /// The fields of a [`record`] that `ggtts-render`'s timing and duration reports and its trace header carry beside the
 /// model files: what the render was asked to do differently. An instrument's inputs take only `instruction` and
 /// `steer` of them.
-pub const REPORTED: [&str; 5] = ["instruction", "steer", "kitten_full_head", "sampling", "batches"];
+pub const REPORTED: [&str; 6] = [
+    "instruction",
+    "steer",
+    "kitten_full_head",
+    "sampling",
+    "batches",
+    "batch_decode",
+];
 
 /// Adds what the render did to `record`, once it has run: `batches`, the chunks each batched pass drew together
 /// (`render.scheduler` `batched`, #814), when there was one, and `scheduler` as `batched` (`picked_by` `auto`) when
 /// `auto` ran it (#885). The timing and duration reports then carry it with the
 /// other [`REPORTED`] fields. A batched render has no trace (it refuses one), and instruments are not given it.
-pub fn record_ran(record: &mut Value, batches: &[Vec<usize>]) {
+/// `batch_decode` is how the batched scheduler decoded (`whole` or `carried`, `auto` resolved, #977), when it ran.
+pub fn record_ran(record: &mut Value, batches: &[Vec<usize>], batch_decode: Option<&str>) {
+    if let (Some(m), Some(decode)) = (record.as_object_mut(), batch_decode) {
+        m.insert("batch_decode".into(), decode.into());
+    }
     if let (Some(m), false) = (record.as_object_mut(), batches.is_empty()) {
         m.insert("batches".into(), json!(batches));
         // `auto` ran `batched` for an engine whose device profile asks for it (#885): the record names the scheduler

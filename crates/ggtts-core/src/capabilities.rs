@@ -176,6 +176,9 @@ impl Capabilities {
                     self.stream_units.join(" or ")
                 ),
             },
+            "render.batch_decode" => format!(
+                "the {family} engine cannot decode batched chunks in carried-state blocks: that needs a codec decoder                  with carried-state blocks, which only the qwen3-tts engine has; it decodes whole or auto"
+            ),
             other => format!("the {family} engine has no {other}"),
         };
         Refusal {
@@ -216,6 +219,10 @@ impl Capabilities {
     pub fn check_render(&self, opts: &RenderOptions, wants: Wants) -> Result<(), Refusal> {
         self.check_scheduler(&opts.scheduler)?;
         self.check_stream_unit(&opts.stream_unit)?;
+        // `carried` names the qwen3-tts decoder's carried-state blocks (#977); every other engine decodes whole.
+        if opts.batch_decode == "carried" && self.family != "qwen3-tts" {
+            return Err(self.refusal("render.batch_decode", Some("carried")));
+        }
         self.check_instruction(opts.instruction.as_deref())?;
         if opts.steer.is_some() && !self.steering {
             return Err(self.refusal("render.steer", None));

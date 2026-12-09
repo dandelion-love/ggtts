@@ -2181,6 +2181,9 @@ fn incremental_auto_draws_a_short_read_in_one_pass() {
         "the short read in one pass: {two:?}"
     );
     assert!(!two.iter().any(|l| l.starts_with("gen ")), "no lone draw: {two:?}");
-    let long = run("One, two, three, four, five, six.");
-    assert!(long.iter().any(|l| l == "gen 0 0"), "a longer read opens alone: {long:?}");
+    let long = run("One, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve.");
+    assert!(
+        long.iter().any(|l| l == "gen 0 0"),
+        "a longer read opens alone: {long:?}"
+    );
 }

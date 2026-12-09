@@ -268,8 +268,16 @@ rounds, same build) refilling cut generation from 86.6 to 54.8 s and RTF from 1.
 audio; more of the read's decoding then waits at the end (15 to 20 s against 2 s), which
 [#818](https://github.com/dandelion-love/ggtts/issues/818) addresses. Each chunk keeps its own seed, but a batched row is summed in another order, so its tokens are
 the same distribution as `sequential`'s, not the same draw. `auto` runs it only under a device profile that asks for it
-(`android-gpu` and `android-cpu`, [#885](https://github.com/dandelion-love/ggtts/issues/885)), on a read of three or
-more chunks with nothing that `batched` refuses; elsewhere `auto` is as above. On a Galaxy Z Fold5 (story reads,
+(`android-gpu` and `android-cpu`, [#885](https://github.com/dandelion-love/ggtts/issues/885)), on a read of two or
+more chunks with nothing that `batched` refuses; elsewhere `auto` is as above. Under `auto` a read that one pass holds
+(at most `batch_rows` chunks) is drawn in that one pass, its first chunk included; a longer read draws its first chunk
+alone, then the rest ([#971](https://github.com/dandelion-love/ggtts/issues/971)). Under such a profile the read is also
+planned for the batch: each paragraph is chunked toward the read's length over the batch's four rows, never above the
+story ceiling, never below the paragraph's longest clause or 8 characters, and the first paragraph opens at the last
+clause mark within 12 characters. So a short line is split at its clause marks and drawn as one pass of several rows,
+since one row of generation is slower than real time on a phone. A read the story ceiling already fills (the 243-character
+story fixture) keeps the plan it had. A nonzero `render.first_chunk_ceiling` sets the opener instead; `render.chunk_ceiling`, a
+scheduler other than `auto` or `batched`, steering, a trace, layer statistics and `frame_all` each turn this planning off. On a Galaxy Z Fold5 (story reads,
 median of three) batched read the 1.7B q4_0 at RTF 1.13 against overlapped's 1.49, and the 0.6B q8_0 at 0.57
 against 1.01. Its audio matched overlapped's byte for byte on 10 of 11 renders; on the eleventh (a 0.6B q4_0) one
 chunk was a different draw, as the distribution class allows. A rejected chunk is redrawn

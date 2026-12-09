@@ -1648,10 +1648,23 @@ impl Options {
     /// story ceiling, `render.split_at_sentence_end` as its sentence-end rule and `render.first_chunk_ceiling` as its
     /// first chunk's ceiling, where given. Every front end that
     /// plans a story plans with this, so the two options mean the same on each.
+    ///
+    /// A plan balanced for the batch ([`Profile::balance_rows`], #971) is kept only where the read can batch: it is
+    /// turned off by an explicit `render.chunk_ceiling`, a `render.scheduler` other than `auto` or `batched`, steering,
+    /// a trace, layer statistics or `render.stream_unit` `frame_all`, each of which runs the read one chunk at a time.
     pub fn chunk_profile(&self, base: &Profile) -> Profile {
         let mut p = *base;
         if let Some(c) = self.render.chunk_ceiling {
             p.story_ceiling = c as usize;
+        }
+        let batches = matches!(self.render.scheduler.as_str(), "auto" | "batched")
+            && self.render.chunk_ceiling.is_none()
+            && self.render.steer.is_none()
+            && self.observe.trace.is_none()
+            && self.observe.layer_stats.is_none()
+            && self.render.stream_unit != "frame_all";
+        if !batches {
+            p.balance_rows = 0;
         }
         if let Some(s) = self.render.split_at_sentence_end {
             p.split_at_sentence_end = s;

@@ -157,8 +157,12 @@ empty while a chunk waits (`a_refilling_engine_gets_every_chunk_left_in_one_batc
 in order on the calling thread; a rejected chunk is redrawn alone, ahead of the chunks behind it, and a lone last chunk
 is drawn alone. Every seed comes from the plan, but a batched row is summed in another order, so its identity class is
 distribution, not exact, and `auto` runs it only for an engine whose device profile asks for it
-(`ChunkGenerator::auto_batches`, set from the Android profiles, #885) on a read of three or more chunks it can batch
-(`Auto::batches`); the record then names `batched` with `picked_by` `auto`. It stays a distribution-class choice:
+(`ChunkGenerator::auto_batches`, set from the Android profiles, #885) on a read of two or more chunks it can batch
+(`Auto::batches`, #971); the record then names `batched` with `picked_by` `auto`. Under `auto` the first chunk is drawn
+alone only when the plan is longer than one pass (`Auto::starts_alone`); a plan one pass holds is drawn in it
+(`auto_draws_a_read_one_pass_holds_in_that_pass`). Such an engine's profile also balances the plan for its rows
+(`Profile::balance_rows`, applied by `ParagraphPlanner::for_read`, so by `StoryPlanner` and `text::plan` alike;
+`crates/ggtts-core/tests/balanced_plan.rs`). It stays a distribution-class choice:
 on the phones measured its audio usually matches overlapped's byte for byte, but not always. C1 and C2 hold at batch granularity: a sink that refuses piece k
 stops the render once the batch in flight has run to its end (a batch is not cut short; refilled, that is the rest of the read), and piece k reaches the sink before the batch after the one
 in flight begins. C3 holds: the signal is polled at every step

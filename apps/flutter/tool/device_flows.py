@@ -545,32 +545,65 @@ def silences(pieces: list[dict[str, object]]) -> list[float] | None:
     return gaps
 
 
-def attach_engine(flows: list[dict], reads: list[dict[str, object]], slack_s: float = 1.0) -> int:
-    """Gives each app read the engine read that started inside its window (`started_epoch_ms` to `ended_epoch_ms`,
-    which app_flows_test.dart records on the phone's clock): its chunk plan, piece count, the silence after each
-    piece and its per-frame step times, under `engine`. A read the engine did not render (a replay) gets none. Returns
-    how many reads got one."""
+# How far before the app's tap an engine read may start and still be that read's (the two times come from one clock;
+# this covers rounding only). There is no slack at the end: an engine read that starts after the app read ended is a
+# later read's.
+ENGINE_LEAD_S = 0.2
+# How far the chunk plan's character total may differ from the app's count before the pairing is refused: the app
+# counts every rune and the plan counts what the engine reads, so whitespace and line breaks may differ.
+PLAN_CHARS_SLACK = 2
+PLAN_CHARS_SLACK_REL = 0.05
+
+
+def read_chars(read: dict) -> int | None:
+    """The app's character count for a read ("238 characters", or a number), or None."""
+    value = read.get("characters")
+    if isinstance(value, int):
+        return value
+    m = re.match(r"\s*(\d+)", value) if isinstance(value, str) else None
+    return int(m.group(1)) if m else None
+
+
+def attach_engine(flows: list[dict], reads: list[dict[str, object]]) -> int:
+    """Gives each app read the engine read that started inside its window (from ENGINE_LEAD_S before its
+    `started_epoch_ms` to its `ended_epoch_ms`, both on the phone's clock, as app_flows_test.dart records them): its chunk
+    plan, piece count, the silence after each piece and its per-frame step times, under `engine`. App reads are taken in
+    the order they started, and each engine read goes to one app read at most, the first whose window holds it. A read
+    the engine did not render (a replay) holds no engine start, so it gets none. When the plan's character total does
+    not match the app's count, the pairing is refused: the read gets `engine.mismatch` and no gaps, so its silence reads
+    as not measured rather than as another read's. Returns how many reads got an engine record they can be judged on."""
+    app = sorted((read for flow in flows for read in flow.get("reads") or []
+                  if isinstance(read.get("started_epoch_ms"), (int, float))
+                  and isinstance(read.get("ended_epoch_ms"), (int, float))),
+                 key=lambda read: read["started_epoch_ms"])
+    used: set[int] = set()
     attached = 0
-    for flow in flows:
-        for read in flow.get("reads") or []:
-            a, b = read.get("started_epoch_ms"), read.get("ended_epoch_ms")
-            if not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
-                continue
-            hits = [r for r in reads if a / 1000 - slack_s <= r["start_epoch_s"] <= b / 1000 + slack_s]
-            if not hits:
-                continue
-            r = hits[-1]
-            end = r["end"] or {}
-            read["engine"] = {
-                "chunk_chars": r["chunk_chars"],
-                "pieces": len(r["pieces"]),
-                "piece_wall_s": [p["wall_s"] for p in r["pieces"]],
-                "piece_audio_s": [p["audio_s"] for p in r["pieces"]],
-                "silences_s": silences(r["pieces"]),
-                "rtf": end.get("rtf"),
-                "steps": end.get("steps"),
-            }
-            attached += 1
+    for read in app:
+        a, b = read["started_epoch_ms"] / 1000, read["ended_epoch_ms"] / 1000
+        k = next((k for k, r in enumerate(reads) if k not in used and a - ENGINE_LEAD_S <= r["start_epoch_s"] <= b),
+                 None)
+        if k is None:
+            continue
+        used.add(k)
+        r = reads[k]
+        chars, plan = read_chars(read), r["chunk_chars"]
+        total = sum(plan) if plan else None
+        if chars is not None and (total is None
+                                  or abs(total - chars) > max(PLAN_CHARS_SLACK, PLAN_CHARS_SLACK_REL * chars)):
+            read["engine"] = {"mismatch": f"the engine read in this window planned {total} characters, the app counted "
+                                          f"{chars}", "chunk_chars": plan, "silences_s": None, "steps": None}
+            continue
+        end = r["end"] or {}
+        read["engine"] = {
+            "chunk_chars": plan,
+            "pieces": len(r["pieces"]),
+            "piece_wall_s": [p["wall_s"] for p in r["pieces"]],
+            "piece_audio_s": [p["audio_s"] for p in r["pieces"]],
+            "silences_s": silences(r["pieces"]),
+            "rtf": end.get("rtf"),
+            "steps": end.get("steps"),
+        }
+        attached += 1
     return attached
 
 
@@ -665,7 +698,7 @@ def check_gaps(rows: list[dict[str, object]]) -> dict[str, object]:
         name = f"size {row['size']}"
         if row["silence_measured"] < row["measured"]:
             unmeasured.append(f"{name}: silence not measured on {row['measured'] - row['silence_measured']} of "
-                              f"{row['measured']} reads (no engine log)")
+                              f"{row['measured']} reads (no engine log, or a plan that does not match the read)")
         elif row["silence_s"] > GAP_BAR_S:
             each = ", ".join(f"{i['silence_s']:.1f}" for i in row["items"] if i["silence_s"] is not None)
             failures.append(f"{name}: median silence after first audio {row['silence_s']:.1f} s, over the bar "

@@ -266,13 +266,54 @@ class GateTest(unittest.TestCase):
         self.assertEqual(reads[0]["chunk_chars"], [19, 40, 36])
         self.assertEqual(df["silences"](reads[0]["pieces"]), [2.0, 0.0])
         flows = [{"name": "size-ladder", "reads": [
-            {"label": "a", "started_epoch_ms": (start - 0.5) * 1000, "ended_epoch_ms": (start + 30) * 1000},
+            {"label": "a", "characters": "95 characters", "started_epoch_ms": (start - 0.1) * 1000,
+             "ended_epoch_ms": (start + 30) * 1000},
             {"label": "replayed", "started_epoch_ms": (start + 60) * 1000, "ended_epoch_ms": (start + 61) * 1000}]}]
         self.assertEqual(df["attach_engine"](flows, reads), 1)
         got = flows[0]["reads"][0]["engine"]
         self.assertEqual((got["silences_s"], got["steps"], got["pieces"]), ([2.0, 0.0], steps, 3))
         self.assertNotIn("engine", flows[0]["reads"][1])
         self.assertEqual(df["silence_s"](flows[0]["reads"][0]), 2.0)
+        # Two adjacent reads under 1 s apart: the second read's engine log never goes to the first, which ended before
+        # it started, and each engine read goes to one app read.
+        second = [line(30.6, "read start: scheduler batched, stream unit chunk, backend ggml-cpu, 1 chunks of [15] "
+                             'characterscomponent="render"event="start"fields_json={}'),
+                  line(33.0, 'piece 1: 3.00 s of audio, handed over after 2.40 s of engine time'
+                             'component="render"event="piece"fields_json={"index":1,"audio_s":3.0,"at_s":2.4}'),
+                  line(33.1, 'read done: 1 pieces, 3.00 s of audio in 2.50 s of engine time (RTF 0.833; 2.50 s wall)'
+                             'component="render"event="end"fields_json={"rtf":0.833}')]
+        reads = df["engine_reads"](log[:-1] + second)
+        self.assertEqual(len(reads), 2)
+        flows = [{"name": "size-ladder", "reads": [
+            {"label": "first", "characters": 95, "started_epoch_ms": start * 1000, "ended_epoch_ms": (start + 30) * 1000},
+            {"label": "second", "characters": 15, "started_epoch_ms": (start + 30.5) * 1000,
+             "ended_epoch_ms": (start + 36) * 1000}]}]
+        self.assertEqual(df["attach_engine"](flows, reads), 2)
+        self.assertEqual(flows[0]["reads"][0]["engine"]["chunk_chars"], [19, 40, 36])
+        self.assertEqual(flows[0]["reads"][1]["engine"]["chunk_chars"], [15])
+        # The first read alone (the second read's app record lost): it still keeps its own log, not the later one.
+        flows = [{"name": "size-ladder", "reads": [
+            {"label": "first", "characters": 95, "started_epoch_ms": start * 1000,
+             "ended_epoch_ms": (start + 30) * 1000}]}]
+        df["attach_engine"](flows, reads)
+        self.assertEqual(flows[0]["reads"][0]["engine"]["chunk_chars"], [19, 40, 36])
+        # A replay (no engine read of its own) beside a rendered read: the replay gets nothing, and the rendered read
+        # that follows gets its own log even though the replay ended 0.4 s before it started.
+        flows = [{"name": "replay-saved", "reads": [
+            {"label": "replay", "characters": 95, "started_epoch_ms": (start - 5) * 1000,
+             "ended_epoch_ms": (start - 0.4) * 1000},
+            {"label": "rendered", "characters": 95, "started_epoch_ms": start * 1000,
+             "ended_epoch_ms": (start + 30) * 1000}]}]
+        self.assertEqual(df["attach_engine"](flows, reads[:1]), 1)
+        self.assertNotIn("engine", flows[0]["reads"][0])
+        self.assertEqual(flows[0]["reads"][1]["engine"]["silences_s"], [2.0, 0.0])
+        # A plan whose character total is not the read's: refused, and the read's silence is not measured.
+        flows = [{"name": "size-ladder", "reads": [
+            {"label": "other text", "characters": "60 characters", "started_epoch_ms": start * 1000,
+             "ended_epoch_ms": (start + 30) * 1000}]}]
+        self.assertEqual(df["attach_engine"](flows, reads[:1]), 0)
+        self.assertIn("planned 95 characters, the app counted 60", flows[0]["reads"][0]["engine"]["mismatch"])
+        self.assertIsNone(df["silence_s"](flows[0]["reads"][0]))
         # A late piece after the read had caught up counts again: silence before pieces 2 and 3.
         self.assertEqual(df["silences"]([{"wall_s": 0, "audio_s": 1}, {"wall_s": 3, "audio_s": 1},
                                          {"wall_s": 6, "audio_s": 1}]), [2.0, 2.0])

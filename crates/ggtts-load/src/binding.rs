@@ -864,6 +864,8 @@ fn render_document_inner(
         &engine.info().backend,
         &chunks,
     ));
+    // A logged read measures its step times for the end event (#991): the timers are a clock read per component call.
+    opts.measure_timings |= log.borrow().is_on();
     let mut on_start = |ran: &'static str| log.borrow_mut().started(ran);
     let mut hooks = Hooks::new();
     let mut obs = Observers::new(events, &mut hooks).with_on_start(&mut on_start);
@@ -955,6 +957,7 @@ fn render_document_inner(
             .end("cancelled", Some((read.samples.len(), read.sample_rate)));
         return Err((ERR_STOPPED, "render cancelled".into()));
     }
+    log.borrow_mut().steps(read.timings.as_ref());
     log.borrow_mut()
         .end("done", Some((read.samples.len(), read.sample_rate)));
     if let Some(w) = trace {

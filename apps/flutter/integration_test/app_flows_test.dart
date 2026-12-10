@@ -61,9 +61,10 @@ String get longText => _text('long');
 int get longCeiling => (_texts['long_ceiling'] as int?) ?? 120;
 String get epubName => (_texts['epub'] as String?) ?? '';
 
-/// The clip-size ladder (tool/device_flows.py's LADDER): one text per size,
-/// read one after another by the size-ladder flow.
-List<({int size, String text})> get sizeLadder {
+/// The clip-size ladder (tool/device_flows.py's ladder()): every text of the
+/// clip-size fixture, three per size, in the order the runner shuffled them,
+/// each with the label its read is reported under.
+List<({int size, String label, String text})> get sizeLadder {
   final rungs = _texts['ladder'];
   if (rungs is! List || rungs.isEmpty) {
     throw StateError(
@@ -72,7 +73,11 @@ List<({int size, String text})> get sizeLadder {
   }
   return [
     for (final r in rungs.cast<Map>())
-      (size: r['size'] as int, text: r['text'] as String),
+      (
+        size: r['size'] as int,
+        label: (r['label'] as String?) ?? 'size ${r['size']}',
+        text: r['text'] as String,
+      ),
   ];
 }
 
@@ -351,6 +356,9 @@ class Driver {
     String button = 'Speak',
   }) async {
     final clock = Stopwatch()..start();
+    // On the phone's clock, so tool/device_flows.py can match the engine's own
+    // log (logcat) to this read: its gaps and per-frame step times.
+    final startedEpochMs = DateTime.now().millisecondsSinceEpoch;
     await tap(find.text(button));
     var uiEmptyTransitions = 0;
     var empty = false;
@@ -420,6 +428,8 @@ class Driver {
       'ui_empty_transitions': uiEmptyTransitions,
       'decoder': text(find.byKey(const Key('active_codec_runtime'))),
       'wall_s': clock.elapsedMilliseconds / 1000,
+      'started_epoch_ms': startedEpochMs,
+      'ended_epoch_ms': DateTime.now().millisecondsSinceEpoch,
     };
     record.reads.add(read);
     return read;
@@ -714,31 +724,33 @@ void main() {
     },
   );
 
-  // One read per clip size, 15 to about 243 characters, at the app's default
-  // settings. Each read's RTF and first audio go into the report under the
-  // label "size N"; tool/device_flows.py holds every size of 15 or more
-  // characters under its RTF bar, and the release gate checks it again.
+  // Every text of the clip-size fixture, three at each size from 15 to 240
+  // characters, in a shuffled order, at the app's default settings. Each
+  // read's RTF and first audio go into the report under its label ("size 60
+  // hk-060-b"); tool/device_flows.py holds each size's median under its RTF
+  // bar and measures the silence after first audio, and the release gate
+  // checks both again.
   flow('size-ladder', (d) async {
     await d.ready();
     for (final rung in sizeLadder) {
       await d.enterText(rung.text);
       final read = await d.speak(
-        'size ${rung.size}',
+        rung.label,
         limit: const Duration(minutes: 12),
       );
       d.mustComplete(read);
       if ('${read['timing_line']}'.contains('replayed')) {
         throw StateError(
-          'Size ${rung.size} replayed saved audio: ${read['timing_line']}',
+          '${rung.label} replayed saved audio: ${read['timing_line']}',
         );
       }
       d.record.notes.add(
-        'size ${rung.size}: ${read['rtf_line']}, '
+        '${rung.label}: ${read['rtf_line']}, '
         'first audio ${read['first_audio_s']} s',
       );
       await d.discard();
     }
-  }, timeout: const Duration(minutes: 40));
+  }, timeout: const Duration(minutes: 75));
 
   // A finished read spoken again plays its saved audio: no load, no render,
   // first audio under 1 s. Render again renders it anew.

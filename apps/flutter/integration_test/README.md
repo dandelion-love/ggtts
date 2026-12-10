@@ -13,7 +13,7 @@ app's default settings on a connected Android phone:
 | `ui-benchmark` | Launches the fixed-passage benchmark from the reader, checks all four runs and report provenance |
 | `story-46s` | The whole story, about 46 s of audio, plays to the end |
 | `long-chunks` | The story as one paragraph with `render.chunk_ceiling` 120: every chunk is about 20 s, longer than the default LiteRT decoder file's 192-frame (16 s) signature, and the read plays to the end |
-| `size-ladder` | One read per clip size, at the default settings: the short line (15 characters), the story's opening cut at the punctuation mark nearest 30, 60 and 100 characters, `story-154`'s text and the whole story (about 243). Every read plays to the end, and every size of 15 or more characters must read under RTF 1.0 (see "Speed" below) |
+| `size-ladder` | Every text of the clip-size fixture (`crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, three at each of 15, 20, 25, 30, 60, 100, 150 and 240 characters) at the default settings, in an order shuffled per run, each read labelled by size and item ("size 60 hk-060-b"). Every read plays to the end, each size's median must read under its RTF bar, and the silence after first audio is measured (see "Speed" below) |
 | `stop-and-speak-again` | Stop mid-story: the status says the read stopped and the RTF line says "so far"; then a new read plays to the end |
 | `voice-and-decoder` | Another voice on the page and the ggml decoder in Settings: the page shows `Decoder: ggml`, and the next read's options carry both |
 | `epub-chapter` | Open a two-chapter EPUB made from the story fixture in the system picker; the first chapter starts playing |
@@ -46,8 +46,17 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
 * **Speed.** The report's `ladder` lists each size and its character count, and `speed_check` gives the verdict, the
   bars applied, each size's RTF (from the timing panel's RTF line) and first audio, and each read compared with the
   baseline. The bars live in one place, `device_flows.py`:
-  * `RTF_BAR` (1.0): a `size-ladder` read of `SHORT_READ_CHARS` (20) or more characters fails at or above it, and
-    `SHORT_RTF_BAR` (1.15) holds the shorter gated reads, from `MIN_GATED_CHARS` (15) characters ([#971](https://github.com/dandelion-love/ggtts/issues/971)).
+  * `RTF_BAR` (1.0): a `size-ladder` size of `SHORT_READ_CHARS` (20) or more characters fails when the median of its
+    three reads is at or above it, and `SHORT_RTF_BAR` (1.15) holds the shorter gated sizes, from `MIN_GATED_CHARS`
+    (15) characters ([#971](https://github.com/dandelion-love/ggtts/issues/971)). A ladder whose sizes all come from one
+    source text is refused ([#991](https://github.com/dandelion-love/ggtts/issues/991)).
+  * `GAP_BAR_S` (1.0 s): the silence after first audio, summed over every gap in a read, from the engine's log
+    (`adb logcat`, tag `ggtts`, captured during the run as `engine-log.txt` beside the report). A size whose median is
+    over it is a gap problem, reported under `gaps` and failing the run only when `GAPS_BLOCK` is `True`. It is
+    `False` until a default plan passes it ([#991](https://github.com/dandelion-love/ggtts/issues/991)). Each read's
+    `engine` record also carries its chunk plan, its pieces and the step times per spoken frame (talker step, code
+    predictor, decode, in ms), so a speed change can be told apart as per step or per plan. The report also gives the
+    rank correlation between a read's place in the shuffled order and its speed, to show that order does not matter.
   * Against the phone's stored baseline, every read of every flow, keyed by flow and read label (the `ui-benchmark`
     flow counts as one read, `benchmark median`, the median of its measured runs): a read fails when its RTF rises
     by more than `RTF_RISE_ABS` (0.10) or `RTF_RISE_REL` (15%) of the baseline, whichever is larger, or its first

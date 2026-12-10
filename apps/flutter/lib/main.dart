@@ -23,6 +23,7 @@ import 'playback_session.dart';
 import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
+import 'read_chart.dart';
 import 'queue_controller.dart';
 import 'replay.dart';
 import 'queue_monitor.dart';
@@ -2389,8 +2390,7 @@ class _ReadPageState extends State<ReadPage> {
     if (!await _systemEngine.readStarted()) {
       if (mounted) {
         setState(
-          () => _status =
-              "Android's text-to-speech is reading with ggtts. Prepare the model when it ends.",
+          () => _status = "Android's text-to-speech is reading with ggtts. Prepare the model when it ends.",
         );
       }
       return;
@@ -2992,6 +2992,15 @@ class _ReadPageState extends State<ReadPage> {
     _readClock?.stop();
   }
 
+  /// A read is running: its queue is shown and the page is busy with it.
+  bool get _readLive => _busy && _queue.running && !_preparing;
+
+  ReadChartSnapshot _readChartSnapshot() => ReadChartSnapshot(
+    deliveries: _deliveryTimings,
+    live: mounted && _readLive && !_paused,
+    partial: !_readCompleted,
+  );
+
   static String _seconds(Duration d) =>
       '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
 
@@ -3250,8 +3259,7 @@ class _ReadPageState extends State<ReadPage> {
     if (!await _systemEngine.readStarted()) {
       if (mounted) {
         setState(
-          () => _error =
-              "Android's text-to-speech is reading with ggtts. Try again when it ends.",
+          () => _error = "Android's text-to-speech is reading with ggtts. Try again when it ends.",
         );
       }
       return;
@@ -5436,7 +5444,15 @@ class _ReadPageState extends State<ReadPage> {
                       ),
                       if (_error == null &&
                           (_status != 'Model ready.' || _queue.visible)) ...[
-                        if (_busy && !_paused) ...[
+                        // A read shows its chart (#1005), which replaces the
+                        // indeterminate bar; other work keeps the bar, and a
+                        // model download keeps its determinate one.
+                        if (_readLive ||
+                            (_showEngineDetails &&
+                                _deliveryTimings.isNotEmpty)) ...[
+                          const SizedBox(height: 10),
+                          ReadChart(snapshot: _readChartSnapshot),
+                        ] else if (_busy && !_paused) ...[
                           const SizedBox(height: 10),
                           LinearProgressIndicator(
                             key: const Key('activity_progress'),

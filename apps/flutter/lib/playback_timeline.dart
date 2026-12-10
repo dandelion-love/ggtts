@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import 'pcm_spectrum.dart';
@@ -13,10 +11,19 @@ List<int>? validateSpectrum(Object? value) {
 }
 
 class DeliveryTiming {
-  const DeliveryTiming(this.waitMs, this.audioMs, {this.spectrum});
+  const DeliveryTiming(
+    this.waitMs,
+    this.audioMs, {
+    this.spectrum,
+    this.holdMs = 0,
+  });
   final int waitMs;
   final int audioMs;
   final List<int>? spectrum;
+
+  /// A planned pause before this piece (a hold at punctuation), which the read
+  /// chart marks apart from waits. 0 until playback carries planned holds.
+  final int holdMs;
 }
 
 /// The read's real-time factor (#850), as the CHANGELOG defines RTF:
@@ -59,7 +66,9 @@ String? realTimeSummary(
 /// The pieces the page keeps for this panel.
 const maxDeliveries = 128;
 
-/// Callback gaps and software output durations, not playback position.
+/// The read's timing details under the read chart: what the timings mean, the
+/// RTF summary, and the latest piece's sampled spectrum. The pieces themselves
+/// are on the chart ([ReadChart]).
 class PlaybackTimeline extends StatelessWidget {
   const PlaybackTimeline({
     super.key,
@@ -74,22 +83,9 @@ class PlaybackTimeline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (deliveries.isEmpty) return const SizedBox.shrink();
-    final first = math.max(0, deliveries.length - 3);
-    final recent = deliveries.sublist(first);
-    var scale = 1;
-    for (final item in recent) {
-      scale = math.max(scale, math.max(item.waitMs, item.audioMs));
-    }
-    String seconds(int ms) {
-      final whole = ms ~/ 1000;
-      final fraction = (ms % 1000)
-          .toString()
-          .padLeft(3, '0')
-          .replaceFirst(RegExp(r'0+$'), '');
-      return fraction.isEmpty ? '${whole}s' : '$whole.${fraction}s';
-    }
-
     final summary = realTimeSummary(deliveries, partial: partial);
+    final last = deliveries.length;
+    final spectrum = deliveries.last.spectrum;
     return Column(
       key: const Key('playback_timeline'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -108,8 +104,10 @@ class PlaybackTimeline extends StatelessWidget {
                   context: context,
                   builder: (context) => AlertDialog(
                     title: const Text('About audio timings'),
-                    content: const Text(
-                      'Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Orange shows wait; blue shows audio accepted into software output. Bars compare durations, not playback order. The grid shows sparse fixed-frequency samples of delivered audio on a fixed -80 to 0 dB full-scale color range, not pitch or continuous sound. Device playback is not measured. RTF is generation time over audio length, so below 1 the read generates faster than it plays. Generation time is the sum of the waits: model loading is over before the first wait starts, and callback processing is left out, so it is not stopwatch time. "After first audio" leaves out the first wait, the time to first audio.',
+                    content: const SingleChildScrollView(
+                      child: Text(
+                        'The read chart runs from stream start (after the model load) across, with seconds of audio up. The light band is audio generated, handed to software output; the solid band is audio played, estimated by starting playback with the first piece and playing each later piece once it has arrived and the one before it has ended. The gap between them is audio ready ahead. Orange marks a wait: playback had run out of audio. A marked band is a planned pause. Each tick is a piece. Tap the chart to see it full screen with every piece listed. Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Device playback is not measured. The grid shows sparse fixed-frequency samples of the latest piece on a fixed -80 to 0 dB full-scale color range, not pitch or continuous sound. RTF is generation time over audio length, so below 1 the read generates faster than it plays. Generation time is the sum of the waits: model loading is over before the first wait starts, and callback processing is left out, so it is not stopwatch time. "After first audio" leaves out the first wait, the time to first audio.',
+                      ),
                     ),
                     actions: [
                       TextButton(
@@ -129,50 +127,21 @@ class PlaybackTimeline extends StatelessWidget {
             key: const Key('real_time_summary'),
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
-        for (var i = 0; i < recent.length; i++) ...[
+        if (spectrum != null) ...[
           Text(
-            '${first + i + 1}: ${seconds(recent[i].waitMs)} wait · ${seconds(recent[i].audioMs)} audio',
+            'Frequency samples: 4k · 2k · 500 · 125 Hz (piece $last)',
+            style: const TextStyle(fontSize: 11),
           ),
-          const SizedBox(height: 2),
-          ExcludeSemantics(
-            child: LayoutBuilder(
-              builder: (context, constraints) => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    key: Key('wait_bar_${first + i + 1}'),
-                    width: constraints.maxWidth * recent[i].waitMs / scale,
-                    height: 5,
-                    color: Colors.orange,
-                  ),
-                  const SizedBox(height: 2),
-                  Container(
-                    key: Key('audio_bar_${first + i + 1}'),
-                    width: constraints.maxWidth * recent[i].audioMs / scale,
-                    height: 5,
-                    color: Colors.blue,
-                  ),
-                ],
+          Semantics(
+            label: 'Sparse frequency samples of delivered audio; four fixed frequencies, eight points',
+            child: ExcludeSemantics(
+              child: CustomPaint(
+                key: Key('spectrum_$last'),
+                size: const Size(double.infinity, 24),
+                painter: _SpectrumPainter(spectrum),
               ),
             ),
           ),
-          if (recent[i].spectrum != null) ...[
-            const Text(
-              'Frequency samples: 4k · 2k · 500 · 125 Hz',
-              style: TextStyle(fontSize: 11),
-            ),
-            Semantics(
-              label: 'Sparse frequency samples of delivered audio; four fixed frequencies, eight points',
-              child: ExcludeSemantics(
-                child: CustomPaint(
-                  key: Key('spectrum_${first + i + 1}'),
-                  size: const Size(double.infinity, 24),
-                  painter: _SpectrumPainter(recent[i].spectrum!),
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 4),
         ],
         if (deliveries.length >= maxDeliveries)
           const Text('Showing up to the first 128 deliveries.'),

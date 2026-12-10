@@ -642,6 +642,11 @@ pub const TABLE: &[Descriptor] = &[
         ..row("split_at_sentence_end", SR, R, Kind::Bool, "null")
     },
     Descriptor {
+        flags: &["--live-plan"],
+        help: "Plan a read heard as it is made (a sink, --stream) against the engine's cost model: pieces sized so                queued audio covers the predicted wait for the next, its first chunks drawn alone where that is                predicted to help (#672). Off by default: a live read keeps the balanced plan, as a file does. A read                written whole ignores it.",
+        ..row("live_plan", SR, R, Kind::Bool, "false")
+    },
+    Descriptor {
         help: "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",
         ..row("measure_timings", SR, R, Kind::Bool, "false")
     },
@@ -1121,6 +1126,10 @@ pub struct Render {
     /// The story's first chunk ceiling (#863); unset is the model's profile ([`Options::chunk_profile`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_chunk_ceiling: Option<u32>,
+    /// Whether a read heard as it is made is planned against the engine's cost model (#672); off is the balanced
+    /// plan ([`Options::chunk_profile_for`]).
+    #[serde(skip_serializing_if = "is_false")]
+    pub live_plan: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub measure_timings: bool,
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
@@ -1155,6 +1164,7 @@ impl Default for Render {
             chunk_ceiling: None,
             split_at_sentence_end: None,
             first_chunk_ceiling: None,
+            live_plan: false,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
             stream_unit: DEFAULT_STREAM_UNIT.into(),
@@ -1695,12 +1705,13 @@ impl Options {
     }
 
     /// [`chunk_profile`](Self::chunk_profile) for a read in `mode`. Under
-    /// [`Playback`](crate::planning::PlanningMode::Playback) the engine's [`stream_rate`](Profile::stream_rate) is
-    /// kept where the read can batch, an explicit `render.chunk_ceiling` included (as the most a chunk may hold), so
+    /// [`Playback`](crate::planning::PlanningMode::Playback) with `render.live_plan` on, the engine's
+    /// [`stream_rate`](Profile::stream_rate) is kept where the read can batch, an explicit `render.chunk_ceiling` included (as the most a chunk may hold), so
     /// the read is planned with
     /// [`playback_plan`](crate::planning::playback_plan): pieces sized so the audio already queued covers the predicted
     /// wait for the next one, split only at real clause marks. Under
-    /// [`Offline`](crate::planning::PlanningMode::Offline), and wherever the read cannot batch, it is cleared.
+    /// [`Offline`](crate::planning::PlanningMode::Offline), with `render.live_plan` off (the default), and wherever
+    /// the read cannot batch, it is cleared, so the read keeps the balanced plan.
     pub fn chunk_profile_for(&self, base: &Profile, mode: crate::planning::PlanningMode) -> Profile {
         let mut p = *base;
         if let Some(c) = self.render.chunk_ceiling {
@@ -1711,9 +1722,13 @@ impl Options {
             && self.observe.trace.is_none()
             && self.observe.layer_stats.is_none()
             && self.render.stream_unit != "frame_all";
-        // A read someone hears as it is made is planned against the engine's cost model (#672), with a chunk ceiling
-        // set or not: the ceiling is then the most a chunk may hold, not the size every chunk takes.
-        let live = batching && mode == crate::planning::PlanningMode::Playback && p.stream_rate.is_known();
+        // A read someone hears as it is made is planned against the engine's cost model (#672) when
+        // `render.live_plan` asks, with a chunk ceiling set or not: the ceiling is then the most a chunk may hold, not
+        // the size every chunk takes. Off by default: on a Galaxy Z Fold5 it started later than the balanced plan.
+        let live = self.render.live_plan
+            && batching
+            && mode == crate::planning::PlanningMode::Playback
+            && p.stream_rate.is_known();
         let balanced = batching && self.render.chunk_ceiling.is_none();
         if !(balanced || live) {
             p.balance_rows = 0;

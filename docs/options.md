@@ -326,6 +326,16 @@ An engine states the units it runs (`Capabilities::stream_units`, `stream_units`
 and the fake engine run `chunk` only and refuse frame modes under `render.stream_unit` before anything is drawn, as does a
 stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
 
+`render.live_plan` ([#672](https://github.com/dandelion-love/ggtts/issues/672)): type bool; unset is `false`; phase
+render, flag `--live-plan`, document key `render.live_plan`. When on, a read heard as it is made (handed to a sink, or
+`--stream`) and able to batch is planned against the engine's cost model (`Profile::stream_rate`) rather than balanced:
+pieces sized so queued audio covers the predicted wait for the next, its first chunks drawn alone where that is predicted
+to help. Off, the default, a live read keeps the balanced plan, as a file does; on a Galaxy Z Fold5 the live plan
+started later than the balanced one ([cost-model.md](android/knowledge/research/cost-model.md)). A read written whole
+ignores it. Front ends: `ggtts-render` (`--story` and `--text`, where one chunk leaves nothing to plan), the C ABI,
+Python, Kotlin and the Android app carry it through the render document; `ggtts-book` refuses it with the other chunking
+options; the Kitten parity tool refuses it.
+
 `render.batch_decode` ([#977](https://github.com/dandelion-love/ggtts/issues/977)): type enum `auto`, `whole`,
 `carried`; unset is `auto`; phase render, flag `--batch-decode`, document key `render.batch_decode`. It says how the
 batched scheduler decodes its chunks: `whole` each at once when it stops, `carried` block by block through the decoder's

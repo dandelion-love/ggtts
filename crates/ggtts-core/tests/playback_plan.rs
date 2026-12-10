@@ -40,6 +40,13 @@ const LIVE: Profile = Profile {
     ..PROFILE
 };
 
+/// The default options with the live plan asked for (`render.live_plan`, opt-in since the Fold5 round of #672).
+fn live_opts() -> Options {
+    let mut o = Options::default();
+    o.render.live_plan = true;
+    o
+}
+
 /// The public story fixture: its title, then five paragraphs.
 fn story() -> Vec<String> {
     include_str!("../../ggtts-qwen3-tts/fixtures/story/outing.txt")
@@ -84,7 +91,7 @@ fn ladder() -> Vec<(&'static str, Vec<String>)> {
 
 /// The plan a front end makes for `paragraphs` in `mode`, with the default options.
 fn plan_for(paragraphs: &[String], mode: PlanningMode) -> Vec<PlannedChunk> {
-    let profile = Options::default().chunk_profile_for(&LIVE, mode);
+    let profile = live_opts().chunk_profile_for(&LIVE, mode);
     plan(&profile, paragraphs, profile.story_ceiling).unwrap()
 }
 
@@ -213,14 +220,21 @@ fn the_gap_predicate_fails_on_the_offline_plan() {
 
 #[test]
 fn the_goal_comes_from_the_path_the_read_takes() {
-    let o = Options::default();
+    // The live plan is opt-in: by default a live read keeps the balanced plan, as v1.0.8 did.
+    assert_eq!(
+        Options::default()
+            .chunk_profile_for(&LIVE, PlanningMode::Playback)
+            .stream_rate,
+        StreamRate::UNKNOWN
+    );
+    let o = live_opts();
     assert_eq!(
         o.planning_mode(false),
         PlanningMode::Offline,
         "returned or written whole"
     );
     assert_eq!(o.planning_mode(true), PlanningMode::Playback, "handed to a sink");
-    let mut streamed = Options::default();
+    let mut streamed = live_opts();
     streamed.output.stream = Some("-".into());
     assert_eq!(streamed.planning_mode(false), PlanningMode::Playback, "--stream");
 
@@ -245,7 +259,7 @@ fn the_goal_comes_from_the_path_the_read_takes() {
         "the offline plan is the balanced plan"
     );
     // A chunk ceiling turns the balance off but not the live plan: it is then the most a chunk may hold.
-    let mut capped = Options::default();
+    let mut capped = live_opts();
     capped.render.chunk_ceiling = Some(45);
     assert_eq!(
         capped.chunk_profile_for(&LIVE, PlanningMode::Playback).stream_rate,
@@ -257,7 +271,7 @@ fn the_goal_comes_from_the_path_the_read_takes() {
         |o: &mut Options| o.render.scheduler = "overlapped".into(),
         |o: &mut Options| o.render.stream_unit = "frame_all".into(),
     ] {
-        let mut o = Options::default();
+        let mut o = live_opts();
         f(&mut o);
         assert_eq!(
             o.chunk_profile_for(&LIVE, PlanningMode::Playback).stream_rate,
@@ -267,7 +281,7 @@ fn the_goal_comes_from_the_path_the_read_takes() {
     // A profile without a rate plans a live read as before.
     assert_eq!(
         plan(
-            &Options::default().chunk_profile_for(&balanced, PlanningMode::Playback),
+            &live_opts().chunk_profile_for(&balanced, PlanningMode::Playback),
             &story,
             45
         )
@@ -812,7 +826,7 @@ fn the_live_plan_lands_near_the_fold5_sweet_spot_and_shifts_with_the_rate() {
         row_step_s: BATCH_STREAM_RATE.row_step_s / speed,
         ..BATCH_STREAM_RATE
     };
-    let opts = Options::default();
+    let opts = live_opts();
     let (mut pieces, mut changed) = ([0usize; 3], false);
     let mut first = [0usize; 3];
     for (label, paragraphs) in ladder().into_iter().filter(|(l, _)| *l != "whole") {
@@ -862,7 +876,7 @@ fn the_live_plan_lands_near_the_fold5_sweet_spot_and_shifts_with_the_rate() {
 fn a_high_user_ceiling_is_a_maximum_and_first_audio_stays_short() {
     let s = story();
     let body = vec![s[1..].concat()];
-    let mut opts = Options::default();
+    let mut opts = live_opts();
     opts.render.chunk_ceiling = Some(120);
     let offline = opts.chunk_profile_for(&LIVE, PlanningMode::Offline);
     let whole = plan(&offline, &body, offline.story_ceiling).unwrap();
@@ -916,7 +930,7 @@ fn on_the_independent_size_fixture_the_live_plan_waits_less_and_plays_without_ga
     let texts: Vec<SizeText> =
         serde_json::from_str(include_str!("../../ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json")).unwrap();
     assert_eq!(texts.len(), 24);
-    let opts = Options::default();
+    let opts = live_opts();
     eprintln!("text      | chars | balanced: first audio, silence, RTF | live: plan, first audio, silence, RTF");
     let (mut gaps_before, mut gaps_after) = (0.0, 0.0);
     let mut late = Vec::new();
@@ -1046,15 +1060,15 @@ fn every_read_starts_within_a_second_of_today_or_no_plan_can_without_a_gap() {
     const SILENCE: f64 = 1.0;
     let mut reads: Vec<(String, Vec<String>, Options)> = ladder()
         .into_iter()
-        .map(|(l, p)| (l.to_string(), p, Options::default()))
+        .map(|(l, p)| (l.to_string(), p, live_opts()))
         .collect();
-    let mut ceiling = Options::default();
+    let mut ceiling = live_opts();
     ceiling.render.chunk_ceiling = Some(120);
     reads.push(("ceiling 120".into(), vec![story()[1..].concat()], ceiling));
     let texts: Vec<SizeText> =
         serde_json::from_str(include_str!("../../ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json")).unwrap();
     for t in texts {
-        reads.push((t.id, vec![t.text], Options::default()));
+        reads.push((t.id, vec![t.text], live_opts()));
     }
     eprintln!("read        | today: first audio, silence | live: first audio, silence | targets");
     let (mut met, mut cannot, mut missed) = (0, Vec::new(), Vec::new());
@@ -1110,7 +1124,7 @@ fn a_book_length_read_plans_quickly() {
     let s = story();
     let paragraphs: Vec<String> = (0..40).flat_map(|_| s[1..].iter().cloned()).collect();
     let chars: usize = paragraphs.iter().map(|p| p.chars().count()).sum();
-    let profile = Options::default().chunk_profile_for(&LIVE, PlanningMode::Playback);
+    let profile = live_opts().chunk_profile_for(&LIVE, PlanningMode::Playback);
     let t = std::time::Instant::now();
     let chunks = plan(&profile, &paragraphs, profile.story_ceiling).unwrap();
     let took = t.elapsed().as_secs_f64();

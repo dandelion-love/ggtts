@@ -43,6 +43,7 @@ pub const PROFILE: Profile = Profile {
     first_chunk_ceiling: 0,
     balance_rows: 0,
     balance_opening: 0,
+    stream_rate: ggtts_core::planning::StreamRate::UNKNOWN,
     redraw: 0,
     edge_s: 0.12,
     top_db: 40.0,

@@ -52,6 +52,13 @@ pub struct Profile {
     /// The first chunk's ceiling under [`balance_rows`](Self::balance_rows), as
     /// [`first_chunk_ceiling`](Self::first_chunk_ceiling) means it, used when that is 0.
     pub balance_opening: usize,
+    /// How fast the engine that loaded this profile generates on its device, for planning a read someone hears as it
+    /// is made (#672, [`crate::planning::playback_plan`]). Known, with [`balance_rows`](Self::balance_rows) set, a live
+    /// read is planned so the audio already queued covers the predicted wait for the next piece, at real clause marks
+    /// only; [`StreamRate::UNKNOWN`](crate::planning::StreamRate::UNKNOWN) leaves every read to the balanced plan. Not a
+    /// protocol number: the engine sets it from its load, and `Options::chunk_profile` clears it for a read nobody hears
+    /// live (a file, a book export).
+    pub stream_rate: crate::planning::StreamRate,
 
     // ── redraw, trim and judge (sections 4 to 6) ──
     /// Redraws of a chunk the judge rejects, by default.

@@ -37,6 +37,21 @@ pub mod talker;
 pub mod timers;
 pub mod tokenizer;
 
+/// The cost model a live batched read is planned against (#672,
+/// [`Profile::stream_rate`](ggtts_core::profile::Profile::stream_rate)), fitted to a Galaxy Z Fold5 running the 1.7B
+/// model at the default settings (`docs/android/knowledge/research/cost-model.md`). A faster device or model only
+/// finds the plan cautious: its early pieces are shorter than it needs.
+pub const BATCH_STREAM_RATE: ggtts_core::planning::StreamRate = ggtts_core::planning::StreamRate {
+    edge_frames: 16.0,
+    frames_per_char: 3.5,
+    frame_s: 0.08,
+    kept_edge_s: 0.48,
+    chunk_s: 0.0,
+    solo_step_s: 0.061,
+    pass_step_s: 0.11,
+    row_step_s: 0.008,
+};
+
 /// `story-v1/qwen3-tts`: the story path's numbers for Qwen3-TTS (render spec sections 1 to 7).
 ///
 /// Every number is part of the protocol. Changing one is a new protocol version, with a changed set of pipeline
@@ -56,6 +71,7 @@ pub const PROFILE: Profile = Profile {
     first_chunk_ceiling: 0,
     balance_rows: 0,
     balance_opening: 0,
+    stream_rate: ggtts_core::planning::StreamRate::UNKNOWN,
     // Zero: every chunk is its first draw, defects and all.
     redraw: 0,
     edge_s: 0.12,

@@ -540,6 +540,10 @@ pub struct Work<'w, 'o> {
     batches: Vec<Vec<usize>>,
     /// How the batched scheduler decoded, for [`Read::batch_decode`].
     batch_decode: Option<&'static str>,
+    /// Whether someone hears the read as it is made: the output streams to a sink ([`Output`] other than
+    /// [`Output::Whole`]). A live batched read chooses whether its opener is drawn alone from the predicted playback
+    /// (#672, [`crate::planning::playback_starts_alone`]); a whole read keeps the full-speed rule.
+    live: bool,
 }
 
 /// Where a frame-streamed draw's samples go as they are decoded, with their rate ([`RenderOptions::frame_streams`]).
@@ -1291,6 +1295,7 @@ pub fn render_kept_plan(
         frame_active: &frame_active,
         batches: Vec::new(),
         batch_decode: None,
+        live: false,
     };
     let mut scheduler: Box<dyn Scheduler> = if opts.scheduler == "auto" {
         if Auto::overlaps(&mut work) {
@@ -1456,6 +1461,7 @@ pub(crate) fn render_plan_with_offset(
         frame_active: &frame_active,
         batches: Vec::new(),
         batch_decode: None,
+        live: stream.borrow().is_some(),
     };
     // Join as each chunk is kept, in plan order, whatever order the scheduler draws in.
     let mut keep = |obs: &mut Observers<'_>, i: usize, kept: KeptChunk| -> Result<(), RenderError> {

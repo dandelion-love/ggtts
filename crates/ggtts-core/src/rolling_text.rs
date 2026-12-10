@@ -452,6 +452,7 @@ mod cancellation_tests {
             first_chunk_ceiling: 0,
             balance_rows: 0,
             balance_opening: 0,
+            stream_rate: crate::planning::StreamRate::UNKNOWN,
             redraw: 0,
             edge_s: 0.0,
             top_db: 40.0,

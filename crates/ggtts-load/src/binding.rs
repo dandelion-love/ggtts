@@ -818,7 +818,15 @@ fn render_document_inner(
             refuse_with_exact_seed(options)?;
             ggtts_core::pipeline::exact::chunks(text).map_err(refusal_err)?
         }
-        None => plan_with(&options.chunk_profile(engine.profile()), text)?,
+        // A read handed to a sink piece by piece is heard as it is made, so it is planned to play without gaps;
+        // a read returned whole keeps the full-speed plan (#672).
+        None => {
+            let live = on_piece.is_some() || evidence.is_some() || boundaries.is_some();
+            plan_with(
+                &options.chunk_profile_for(engine.profile(), options.planning_mode(live)),
+                text,
+            )?
+        }
     };
     let mut o = options::check(options, &engine.capabilities())
         .map_err(refusal_err)?

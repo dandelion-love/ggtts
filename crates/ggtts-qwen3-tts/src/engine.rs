@@ -125,6 +125,7 @@ pub fn batch_planning(profile: Profile, voice: &Voice) -> Profile {
     Profile {
         balance_rows: crate::talker::BATCH_ROWS,
         balance_opening: BATCH_OPENING,
+        stream_rate: crate::BATCH_STREAM_RATE,
         ..profile
     }
 }
@@ -1286,10 +1287,12 @@ mod batch_planning_tests {
         let p = batch_planning(base, &batching);
         assert_eq!(p.balance_rows, crate::talker::BATCH_ROWS);
         assert_eq!(p.balance_opening, BATCH_OPENING);
+        assert_eq!(p.stream_rate, crate::BATCH_STREAM_RATE);
         assert_eq!(
             Profile {
                 balance_rows: 0,
                 balance_opening: 0,
+                stream_rate: ggtts_core::planning::StreamRate::UNKNOWN,
                 ..p
             },
             base,

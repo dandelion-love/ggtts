@@ -886,6 +886,28 @@ impl CodecDecoder for LiteRtDecoder {
         }
         Ok(Box::new(IncrementalDecoder::with_context(self, every, hold, context)))
     }
+
+    fn carried_block_frames(&mut self) -> Option<usize> {
+        self.stateful.as_ref().map(|s| s.frames)
+    }
+
+    fn carried_block(
+        &mut self,
+        state: &mut crate::codec::CarriedState,
+        codes: &[i32],
+        pos: usize,
+    ) -> Result<Vec<f32>, EngineError> {
+        let accel = self.accel;
+        let Some(window) = self.stateful.as_ref() else {
+            return Err(accel.reword(err("this LiteRT decoder file has no carried-state signature")));
+        };
+        let nq = self.config.n_codebooks as usize;
+        if pos.saturating_add(codes.len() / nq.max(1)) > window.position_limit(&self.config) {
+            return Err(accel.reword(err("carried block position exceeds its limit")));
+        }
+        // SAFETY: the window's buffers belong to this decoder, as in its stream.
+        unsafe { window.carried_block(self, state, codes, pos) }.map_err(|e| accel.reword(e))
+    }
 }
 
 #[cfg(test)]

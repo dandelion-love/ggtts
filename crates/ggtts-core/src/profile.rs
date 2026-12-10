@@ -40,6 +40,18 @@ pub struct Profile {
     /// not under the ceiling) leaves the first chunk to the ceiling. A first clause longer than this is read whole, as
     /// without it. `render.first_chunk_ceiling` overrides it per render.
     pub first_chunk_ceiling: usize,
+    /// The rows a batched pass draws together, when the engine that loaded this profile draws a read in batches
+    /// (`render.scheduler` `auto` under a device profile that batches, #885); 0 or 1 leaves the plan to the ceilings
+    /// above. Set, a whole read is planned for the batch (#971): each paragraph is chunked at the read's length over
+    /// this many rows, never above [`story_ceiling`](Self::story_ceiling), never below its own longest clause (so no
+    /// clause is hard-cut that the story ceiling would keep whole) nor [`BALANCE_FLOOR`](crate::planning::BALANCE_FLOOR),
+    /// and the first paragraph opens at [`balance_opening`](Self::balance_opening). So a short read is several chunks
+    /// one pass draws together instead of one chunk drawn alone, which one row of generation cannot draw in real time on
+    /// a phone. Not a protocol number: the engine sets it from its load, and `render.chunk_ceiling` turns it off.
+    pub balance_rows: usize,
+    /// The first chunk's ceiling under [`balance_rows`](Self::balance_rows), as
+    /// [`first_chunk_ceiling`](Self::first_chunk_ceiling) means it, used when that is 0.
+    pub balance_opening: usize,
 
     // ── redraw, trim and judge (sections 4 to 6) ──
     /// Redraws of a chunk the judge rejects, by default.

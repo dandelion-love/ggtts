@@ -193,6 +193,9 @@ pub const SAMPLER: [&str; 17] = [
     "load.codec_litert",
 ];
 
+/// `render.batch_decode`'s values (#977).
+pub const BATCH_DECODES: &[&str] = &["auto", "whole", "carried"];
+
 const fn row(name: &'static str, section: Section, phase: Phase, kind: Kind, default: &'static str) -> Descriptor {
     Descriptor {
         name,
@@ -410,10 +413,10 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--subtalker-threads"],
-        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is 1 on Android and load.threads elsewhere. Its \
-               step is about 190 small nodes, so on a phone one thread can beat four, where each node's barrier \
-               across cores of different speeds costs more than the work (#585). Applies to the default predictor; \
-               the talker step and the decoder keep load.threads.",
+        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is 2 on Android and load.threads elsewhere. Its \
+               step is about 190 small nodes, so on a phone a few threads beat four, where each node's barrier \
+               across cores of different speeds costs more than the work (#585); on Android's persistent pool two \
+               beat one (#984). Applies to the default predictor; the talker step and the decoder keep load.threads.",
         ..row(
             "subtalker_threads",
             SL,
@@ -444,7 +447,7 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--cpu-threadpool"],
         variants: Some(crate::variants::CPU_THREADPOOLS),
-        help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). per_compute (unset) is ggml's default, a disposable pool started for every compute, sixteen a frame; \
+        help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). Unset is persistent on Android (#984) and per_compute elsewhere. per_compute is ggml's default, a disposable pool started for every compute, sixteen a frame; \
                persistent keeps one pool per CPU backend (talker and code predictor, and ggml's codec decoder) \
                for the engine's lifetime, sized to its threads, and never grows it. The codes and samples do not depend on it (identity class exact).",
         ..row(
@@ -669,6 +672,16 @@ pub const TABLE: &[Descriptor] = &[
                provisional until the chunk completes. Neither frame mode supports the legacy evidence stream. A variant: the \
                record names the one that ran, with its identity class.",
         ..row("stream_unit", SR, R, Kind::Choice(STREAM_UNIT_NAMES), "\"chunk\"")
+    },
+    Descriptor {
+        flags: &["--batch-decode"],
+        help: "How the batched scheduler decodes a batch's chunks (#977). whole: each chunk at once when it stops, as \
+               every render did before. carried (qwen3-tts on LiteRT): each chunk block by block as its frames are \
+               generated, through the decoder's carried-state signature, so the decode runs beside generation instead \
+               of after it. The codes are the same; on the default LiteRT decoder file the samples are too, since its \
+               whole decode of a long chunk is the same carried stream. auto, unset: carried where the decoder has a \
+               carried-state signature, else whole. Other schedulers decode whole.",
+        ..row("batch_decode", SR, R, Kind::Choice(BATCH_DECODES), "null")
     },
     // ── observe ──
     Descriptor {
@@ -1116,6 +1129,9 @@ pub struct Render {
     /// The stream unit variant ([`crate::variants::STREAM_UNITS`]); [`DEFAULT_STREAM_UNIT`] when not given. Always
     /// written, as the scheduler is.
     pub stream_unit: String,
+    /// How the batched scheduler decodes ([`BATCH_DECODES`], #977); unset is `auto`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_decode: Option<String>,
     /// The steering read from [`steer`](Self::steer) by [`Options::read_steering`]; never in a document.
     #[serde(skip)]
     pub steering: Option<Steering>,
@@ -1142,6 +1158,7 @@ impl Default for Render {
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
             stream_unit: DEFAULT_STREAM_UNIT.into(),
+            batch_decode: None,
             steering: None,
         }
     }
@@ -1648,10 +1665,23 @@ impl Options {
     /// story ceiling, `render.split_at_sentence_end` as its sentence-end rule and `render.first_chunk_ceiling` as its
     /// first chunk's ceiling, where given. Every front end that
     /// plans a story plans with this, so the two options mean the same on each.
+    ///
+    /// A plan balanced for the batch ([`Profile::balance_rows`], #971) is kept only where the read can batch: it is
+    /// turned off by an explicit `render.chunk_ceiling`, a `render.scheduler` other than `auto` or `batched`, steering,
+    /// a trace, layer statistics or `render.stream_unit` `frame_all`, each of which runs the read one chunk at a time.
     pub fn chunk_profile(&self, base: &Profile) -> Profile {
         let mut p = *base;
         if let Some(c) = self.render.chunk_ceiling {
             p.story_ceiling = c as usize;
+        }
+        let batches = matches!(self.render.scheduler.as_str(), "auto" | "batched")
+            && self.render.chunk_ceiling.is_none()
+            && self.render.steer.is_none()
+            && self.observe.trace.is_none()
+            && self.observe.layer_stats.is_none()
+            && self.render.stream_unit != "frame_all";
+        if !batches {
+            p.balance_rows = 0;
         }
         if let Some(s) = self.render.split_at_sentence_end {
             p.split_at_sentence_end = s;
@@ -1688,6 +1718,7 @@ impl Options {
         o.steer.clone_from(&r.steering);
         o.scheduler.clone_from(&r.scheduler);
         o.stream_unit.clone_from(&r.stream_unit);
+        o.batch_decode = r.batch_decode.clone().unwrap_or_else(|| "auto".into());
         Ok(o)
     }
 }
@@ -1736,6 +1767,10 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     }
     if !caps.stream_units.contains(&o.render.stream_unit.as_str()) {
         out.push("render.stream_unit");
+    }
+    // `carried` names the qwen3-tts decoder's carried-state blocks (#977); every other engine decodes whole.
+    if o.render.batch_decode.as_deref() == Some("carried") && caps.family != "qwen3-tts" {
+        out.push("render.batch_decode");
     }
     out
 }
@@ -1851,6 +1886,7 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
                 "load.codec_runtime" => options.load.codec_runtime.as_deref(),
                 "render.scheduler" => Some(options.render.scheduler.as_str()),
                 "render.stream_unit" => Some(options.render.stream_unit.as_str()),
+                "render.batch_decode" => options.render.batch_decode.as_deref(),
                 _ => None,
             };
             return Err(caps.refusal(key, value));
@@ -1980,13 +2016,24 @@ pub fn record_scheduler(record: &mut Value, ran: &str) {
 /// The fields of a [`record`] that `ggtts-render`'s timing and duration reports and its trace header carry beside the
 /// model files: what the render was asked to do differently. An instrument's inputs take only `instruction` and
 /// `steer` of them.
-pub const REPORTED: [&str; 5] = ["instruction", "steer", "kitten_full_head", "sampling", "batches"];
+pub const REPORTED: [&str; 6] = [
+    "instruction",
+    "steer",
+    "kitten_full_head",
+    "sampling",
+    "batches",
+    "batch_decode",
+];
 
 /// Adds what the render did to `record`, once it has run: `batches`, the chunks each batched pass drew together
 /// (`render.scheduler` `batched`, #814), when there was one, and `scheduler` as `batched` (`picked_by` `auto`) when
 /// `auto` ran it (#885). The timing and duration reports then carry it with the
 /// other [`REPORTED`] fields. A batched render has no trace (it refuses one), and instruments are not given it.
-pub fn record_ran(record: &mut Value, batches: &[Vec<usize>]) {
+/// `batch_decode` is how the batched scheduler decoded (`whole` or `carried`, `auto` resolved, #977), when it ran.
+pub fn record_ran(record: &mut Value, batches: &[Vec<usize>], batch_decode: Option<&str>) {
+    if let (Some(m), Some(decode)) = (record.as_object_mut(), batch_decode) {
+        m.insert("batch_decode".into(), decode.into());
+    }
     if let (Some(m), false) = (record.as_object_mut(), batches.is_empty()) {
         m.insert("batches".into(), json!(batches));
         // `auto` ran `batched` for an engine whose device profile asks for it (#885): the record names the scheduler

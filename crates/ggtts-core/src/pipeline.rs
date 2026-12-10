@@ -60,6 +60,9 @@ pub struct RenderOptions {
     /// and untrimmed (contract C6 in `docs/render-pipeline.md`). An engine that does not stream by frame refuses it
     /// before anything is drawn.
     pub stream_unit: String,
+    /// How the batched scheduler decodes, by its `render.batch_decode` value (`auto`, `whole` or `carried`, #977):
+    /// `carried` (and `auto` where the decoder can) decodes each batched chunk block by block as it is generated.
+    pub batch_decode: String,
 }
 
 impl RenderOptions {
@@ -77,6 +80,7 @@ impl RenderOptions {
             level: true,
             scheduler: crate::variants::DEFAULT_SCHEDULER.into(),
             stream_unit: crate::variants::DEFAULT_STREAM_UNIT.into(),
+            batch_decode: "auto".into(),
         }
     }
 
@@ -169,6 +173,8 @@ pub struct Read {
     /// The chunks each batched pass drew together, in the order drawn; empty unless `render.scheduler` `batched`
     /// ran (#814). A chunk drawn alone (the first, a lone last one, a redraw) is in no batch.
     pub batches: Vec<Vec<usize>>,
+    /// How the batched scheduler decoded (`whole` or `carried`, `auto` resolved, #977); `None` unless it ran.
+    pub batch_decode: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -532,6 +538,8 @@ pub struct Work<'w, 'o> {
     frame_active: &'w std::cell::Cell<bool>,
     /// The chunks each batched pass drew together, for [`Read::batches`].
     batches: Vec<Vec<usize>>,
+    /// How the batched scheduler decoded, for [`Read::batch_decode`].
+    batch_decode: Option<&'static str>,
 }
 
 /// Where a frame-streamed draw's samples go as they are decoded, with their rate ([`RenderOptions::frame_streams`]).
@@ -1282,6 +1290,7 @@ pub fn render_kept_plan(
         frame_next: &frame_next,
         frame_active: &frame_active,
         batches: Vec::new(),
+        batch_decode: None,
     };
     let mut scheduler: Box<dyn Scheduler> = if opts.scheduler == "auto" {
         if Auto::overlaps(&mut work) {
@@ -1446,6 +1455,7 @@ pub(crate) fn render_plan_with_offset(
         frame_next: &frame_next,
         frame_active: &frame_active,
         batches: Vec::new(),
+        batch_decode: None,
     };
     // Join as each chunk is kept, in plan order, whatever order the scheduler draws in.
     let mut keep = |obs: &mut Observers<'_>, i: usize, kept: KeptChunk| -> Result<(), RenderError> {
@@ -1581,6 +1591,7 @@ pub(crate) fn render_plan_with_offset(
     }
     scheduler.run(&mut work, &mut keep)?;
     let batches = std::mem::take(&mut work.batches);
+    let batch_decode = work.batch_decode;
     if opts.all_frame_streams() && (frame_active.get() || frame_next.get() != n) {
         return Err(RenderError::Engine(EngineError(
             "frame_all scheduler did not complete every chunk".into(),
@@ -1620,6 +1631,7 @@ pub(crate) fn render_plan_with_offset(
         timings,
         stream,
         batches,
+        batch_decode,
     })
 }
 

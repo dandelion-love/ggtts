@@ -157,8 +157,12 @@ empty while a chunk waits (`a_refilling_engine_gets_every_chunk_left_in_one_batc
 in order on the calling thread; a rejected chunk is redrawn alone, ahead of the chunks behind it, and a lone last chunk
 is drawn alone. Every seed comes from the plan, but a batched row is summed in another order, so its identity class is
 distribution, not exact, and `auto` runs it only for an engine whose device profile asks for it
-(`ChunkGenerator::auto_batches`, set from the Android profiles, #885) on a read of three or more chunks it can batch
-(`Auto::batches`); the record then names `batched` with `picked_by` `auto`. It stays a distribution-class choice:
+(`ChunkGenerator::auto_batches`, set from the Android profiles, #885) on a read of two or more chunks it can batch
+(`Auto::batches`, #971); the record then names `batched` with `picked_by` `auto`. Under `auto` the first chunk is drawn
+alone only when the plan is longer than one pass (`Auto::starts_alone`); a plan one pass holds is drawn in it
+(`auto_draws_a_read_one_pass_holds_in_that_pass`). Such an engine's profile also balances the plan for its rows
+(`Profile::balance_rows`, applied by `ParagraphPlanner::for_read`, so by `StoryPlanner` and `text::plan` alike;
+`crates/ggtts-core/tests/balanced_plan.rs`). It stays a distribution-class choice:
 on the phones measured its audio usually matches overlapped's byte for byte, but not always. C1 and C2 hold at batch granularity: a sink that refuses piece k
 stops the render once the batch in flight has run to its end (a batch is not cut short; refilled, that is the rest of the read), and piece k reaches the sink before the batch after the one
 in flight begins. C3 holds: the signal is polled at every step
@@ -166,6 +170,20 @@ in flight begins. C3 holds: the signal is polled at every step
 steering, layer statistics and `frame_all` before any draw
 (`batched_refuses_what_it_cannot_run_before_any_draw`). On a fake whose batch is exact it keeps what `Sequential`
 keeps, redraws included (`batched_keeps_what_sequential_keeps_on_an_exact_batch`).
+
+How a batched chunk is decoded is `render.batch_decode` ([#977](https://github.com/dandelion-love/ggtts/issues/977)).
+`whole` decodes each chunk at once when its row stops. `carried` sends each row's frames to the decode worker in blocks
+of the decoder's carried-state window (16 frames on qwen3-tts's LiteRT decoder) as they are generated, so the decode
+runs beside generation; when the row stops only its last partial block is left. The worker keeps each draw's carried
+state between blocks and checks that the draw's final codes begin with the frames it decoded; a block that fails, or
+codes that do not match, fall back to a whole decode. The codes are unchanged. On the default Android LiteRT decoder
+file a whole decode of a chunk longer than its whole windows is itself that carried stream, from position 0 in the
+same blocks, so `carried` gives the whole decode's samples bit for bit: measured on a Galaxy Z Fold5, the 15-character
+line and the 154-character story start were byte-identical FLACs under both. On a decoder whose whole windows hold the
+chunk the samples are the carried stream's, not the whole decode's (class unmeasured, as `frame`'s). `auto`, the default, is `carried` where the decoder offers
+carried-state blocks (`ChunkDecoder::carried_block_frames`) and `whole` elsewhere; `carried` on a decoder without them
+is refused before any draw. A redrawn or lone chunk is decoded whole. A book decodes whole, so a resumed chapter draws
+the same samples. Pinned on the fake engine by `a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read`.
 
 | # | Contract | Pinned by | State |
 |---|---|---|---|

@@ -35,15 +35,28 @@ pub struct Auto;
 
 impl Auto {
     /// Whether `work` runs [`Batched`] under this scheduler (#885): the engine asks for it
-    /// ([`crate::engine::ChunkGenerator::auto_batches`], from the device profile), the plan has at least three chunks, so at least one
-    /// pass draws two or more together, and nothing in the read refuses `batched`. A read that
-    /// cannot batch runs as it did before: overlapped where it can, else sequential.
+    /// ([`crate::engine::ChunkGenerator::auto_batches`], from the device profile), the plan has at least two chunks, so
+    /// a pass draws two or more together, and nothing in the read refuses `batched`. A read that cannot batch runs as it
+    /// did before: overlapped where it can, else sequential. Two chunks are enough (#971): one row of generation is
+    /// slower than real time on a phone, so a short read split at its clause mark and drawn as one pass of two rows
+    /// finishes sooner than either schedule of one row.
     pub fn batches(work: &mut Work<'_, '_>) -> bool {
-        let asks = match &work.halves {
-            Halves::Split(split) => split.generator.auto_batches() && split.generator.batch_rows() > 1,
-            Halves::Joined(_) => false,
-        };
-        asks && work.len() >= 3 && batch_refused(work).is_none()
+        Self::batch_rows(work) > 1 && work.len() >= 2 && batch_refused(work).is_none()
+    }
+
+    /// The rows the engine batches under `auto`: 0 when its device profile does not ask for batching.
+    fn batch_rows(work: &Work<'_, '_>) -> usize {
+        match &work.halves {
+            Halves::Split(split) if split.generator.auto_batches() => split.generator.batch_rows(),
+            _ => 0,
+        }
+    }
+
+    /// Whether `auto`'s batched read draws its first chunk alone before the rest (#971): only when the plan is longer
+    /// than one pass, where a short opener heard early is worth a pass of one row. A plan one pass holds is drawn in that
+    /// pass, and its first chunk is heard when its row stops.
+    pub fn starts_alone(work: &Work<'_, '_>) -> bool {
+        work.len() > Self::batch_rows(work)
     }
 
     /// Whether `work` runs overlapped under this scheduler.
@@ -76,7 +89,10 @@ impl Scheduler for Auto {
     /// runs come from one decision (#899).
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
         match self.resolve(work) {
-            "batched" => batched(work, keep, true),
+            "batched" => {
+                let alone = Self::starts_alone(work);
+                batched(work, keep, alone)
+            }
             "overlapped" => overlapped(work, keep, false),
             _ => in_order(work, keep),
         }

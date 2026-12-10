@@ -63,8 +63,9 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
   release, its commit and the numbers. A phone with no entry is held to the RTF bar only. A failed check fails the run
   (exit 1). Check a report with `device_flows.py --check-speed REPORT`; store a release's report, every flow passed and
   from a clean checkout, as its phone's baseline with `device_flows.py --record-baseline REPORT --release vX.Y.Z`.
-  The stored Fold5 baseline is v1.0.7's, slow sizes included: the baseline is the floor the next release must not
-  fall below, and the RTF bar is the absolute one.
+  The stored Fold5 baseline is v1.0.8's (it has no `fresh-install` read; that stage was not run for v1.0.8): the
+  baseline is the floor the next release must not fall below, and the RTF bar is the absolute one. The gate's tests use
+  a frozen v1.0.7 copy (`scripts/tests/fixtures/device_baselines_v1.0.7.json`), so re-recording never touches them.
 * `scripts/rc_gate.py` takes this report (`--device-report`), runs it on an attached phone (`--device-serial`), or
   records a waiver (`--device-waiver`): see CONTRIBUTING.md, "The app on a phone".
 * On Windows the runner compiles Kotlin without incremental caches

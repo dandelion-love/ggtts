@@ -154,7 +154,8 @@ from the gated commit and recomputed from the reads rather than taken from the r
 The reason names what failed and the numbers, for example `size 60 (59 characters): RTF 1.05, at or above the bar
 1.00` or `long-chunks / long chunks (ceiling 120): first audio 80.60 s -> 88.40 s (+7.80 s, allowed +1.5 s) against
 the SM-F946W v1.0.7 baseline`; `rc-gate.json`'s `device.speed` states the bars. When a release is published, record
-its device report as the new baseline (`device_flows.py --record-baseline REPORT --release vX.Y.Z`) in a pull request. A waiver is the only way past a failed or absent device report, and it is written
+its device report as the new baseline (`device_flows.py --record-baseline REPORT --release vX.Y.Z`) in a pull request; the gate's tests read a frozen copy
+under `scripts/tests/fixtures/`, not the committed baseline, so that pull request needs no test change. A waiver is the only way past a failed or absent device report, and it is written
 into `rc-gate.json`, which the promotion pull request carries.
 
 **What a gate run may take from earlier evidence.** Two stages need not rerun on every release candidate:

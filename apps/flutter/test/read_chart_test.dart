@@ -128,6 +128,64 @@ void main() {
     },
   );
 
+  testWidgets('a chart built empty anchors on the first piece', (tester) async {
+    var clock = 0;
+    final deliveries = <DeliveryTiming>[];
+    ReadChartSnapshot snap() =>
+        ReadChartSnapshot(deliveries: deliveries, live: true, partial: true);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReadChart(snapshot: snap, clockMs: () => clock),
+        ),
+      ),
+    );
+    // Seven seconds of model load and first wait, then the first piece: a 2 s
+    // wait (the engine's time to first audio) and 6 s of audio.
+    for (var i = 0; i < 7; i++) {
+      clock += 1000;
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.text('Waiting for first audio · 7.0 s'), findsOneWidget);
+    deliveries.add(const DeliveryTiming(2000, 6000));
+    await tester.pump(const Duration(milliseconds: 16));
+    final p = _painter(tester);
+    expect((p.nowMs, p.playedMs, p.generatedMs), (2000, 0, 6000));
+    expect(
+      find.text('1 piece · 0.0 s of 6.0 s played · 6.0 s ready ahead'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the playhead never moves back when the read finishes', (
+    tester,
+  ) async {
+    var clock = 0;
+    var live = true;
+    const deliveries = [DeliveryTiming(2000, 3000), DeliveryTiming(500, 1000)];
+    ReadChartSnapshot snap() =>
+        ReadChartSnapshot(deliveries: deliveries, live: live, partial: live);
+    Widget chart() => MaterialApp(
+      home: Scaffold(
+        body: ReadChart(snapshot: snap, clockMs: () => clock),
+      ),
+    );
+    await tester.pumpWidget(chart());
+    // Anchored at the last arrival (2.5 s); playback of 4 s ends at 6 s, and
+    // the read reports done a little later.
+    for (var i = 0; i < 50; i++) {
+      clock += 100;
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final before = _painter(tester).nowMs;
+    expect(before, 7500);
+    live = false;
+    await tester.pumpWidget(chart());
+    final after = _painter(tester);
+    expect(after.nowMs, greaterThanOrEqualTo(before));
+    expect(after.playedMs, 4000);
+  });
+
   testWidgets('a finished read shows its whole course', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

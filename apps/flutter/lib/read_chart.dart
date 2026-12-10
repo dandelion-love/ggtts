@@ -196,7 +196,10 @@ class _ReadChartState extends State<ReadChart>
         // Re-anchor on the newest piece, never moving the clock back: waits
         // leave out callback time, so model time runs slightly slow.
         final current = _anchorModelMs + clock - _anchorClockMs;
-        _anchorModelMs = _pieces < 0
+        // The first piece anchors the clock at its arrival, also when the
+        // chart was built empty: the time before it includes the model load,
+        // which the waits do not.
+        _anchorModelMs = _pieces <= 0
             ? _model.lastArrivalMs
             : math.max(_model.lastArrivalMs, current);
         _anchorClockMs = clock;
@@ -211,7 +214,7 @@ class _ReadChartState extends State<ReadChart>
       // A finished read shows its whole course; a stopped one where it stopped.
       _nowMs = _snap.partial
           ? math.max(_nowMs, _model.lastArrivalMs)
-          : math.max(_model.lastArrivalMs, _model.playEndMs);
+          : math.max(_nowMs, math.max(_model.lastArrivalMs, _model.playEndMs));
       _anchorModelMs = _nowMs;
       _anchorClockMs = clock;
     }

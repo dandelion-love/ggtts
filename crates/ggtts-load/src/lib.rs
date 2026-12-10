@@ -697,7 +697,10 @@ mod tuning_tests {
         );
         assert!(!voice(&["--cpu-threadpool", "per_compute"]).persistent_pool);
         assert!(voice(&["--cpu-threadpool", "persistent"]).persistent_pool);
-        let args: Vec<String> = ["--cpu-threadpool", "per_compute"].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = ["--cpu-threadpool", "per_compute"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let o = Options::from_args(&args).unwrap();
         let mut v = Voice {
             persistent_pool: true,

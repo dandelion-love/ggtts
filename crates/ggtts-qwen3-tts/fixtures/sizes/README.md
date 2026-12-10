@@ -5,11 +5,12 @@ each of eight target lengths: 15, 20, 25, 30, 60, 100, 150 and 240 characters. T
 (RTF, first audio) by clip size on a phone or desktop.
 
 - **Counting.** `chars` counts every character, punctuation included, and is within 2 of `target`.
-- **Independent items.** No two items share an opening, a clause or a repeated phrase, so a run over several sizes
-  cannot reuse one item's work for another, and the sizes can run in any order.
+- **Independent items.** No two items share an opening of three or more characters, and no item is a cut of
+  another, so a run over several sizes cannot reuse one item's work for another and the sizes can run in any order.
+  Short everyday phrases (such as 返到屋企) do recur inside items.
 - **Natural breaks only.** Every pause is a real full-width punctuation mark (，。？！、). No item is cut at an
   arbitrary point to hit its length.
-- **Content.** Everyday topics, written fresh for this set: no real people, brands, lyrics or quoted text. No English,
+- **Content.** Everyday topics, written fresh for this set: no real people, brand slogans, lyrics or quoted text (everyday names such as 八達通 appear). No English,
   and numbers are written as characters.
 - **Fields.** `id` (`hk-<target>-<a|b|c>`), `target`, `chars`, `text`, and `jyutping` (one tone-numbered syllable per
   non-punctuation character).

@@ -1714,7 +1714,8 @@ impl Options {
         // A read someone hears as it is made is planned against the engine's cost model (#672), with a chunk ceiling
         // set or not: the ceiling is then the most a chunk may hold, not the size every chunk takes.
         let live = batching && mode == crate::planning::PlanningMode::Playback && p.stream_rate.is_known();
-        if !(batching && self.render.chunk_ceiling.is_none()) && !live {
+        let balanced = batching && self.render.chunk_ceiling.is_none();
+        if !(balanced || live) {
             p.balance_rows = 0;
         }
         if !live {

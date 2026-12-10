@@ -17,6 +17,7 @@ bundle. Plans and work items are GitHub issues, not concepts here. Each decision
 
 ## Research
 
+* [The cost model a live read is planned against](/research/cost-model.md) - edge frames per chunk, frames per character, a solo step and a batched step that grows with live rows; fitted on a Fold5 it predicts the app ladder's RTF within 10%, and the live planner uses it to play without gaps
 * [Where a Kitten-TTS 2 generation step goes](/research/kitten-step-profile.md) - products, head and V-cache copying each about a third or a fifth; TQ1_0 is slow on the phone from its kernel, not its padding; a head for 6,571 rows is exact on 44 lines and about 1.2x faster
 * [ggml's ARM dot-product and matrix features on a phone](/research/arm-features-on-the-phone.md) - built for armv8.6-a, the released TQ1_0 LM is 1.23x faster with identical audio; needs run-time variants to ship
 * [Kitten-TTS 2's memory, and the released TQ1_0 model on a phone](/research/kitten-memory-and-tq1.md) - TQ1_0 saves 195 MB and is 24 to 35% slower; the 3.78 GB peak is a load-time spike

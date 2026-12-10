@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-10
+
+- Wrote the cost model a live read is planned against (#672) and fitted it to the Fold5 ladder: frames within 8%,
+  RTF within 10% on every rung (mean 4.5%). On the 24 independent size texts the live plan cuts predicted silence
+  from 102 s to 1.7 s; 8 of the 24 start at 6.3 to 8.2 s to avoid a gap.
+
 ## 2026-12-03
 
 - Timed the same int8 one-call K=4 pass on a Tab S9 (#756). Parity passes on the NPU (worst 0.99994) and on LiteRT's

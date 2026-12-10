@@ -404,10 +404,11 @@ impl StreamRate {
         self.frames_per_char * chars as f64 * self.frame_s + self.kept_edge_s
     }
 
-    /// Seconds per step with `width` of `rows` rows live: [`solo_step_s`](Self::solo_step_s) for one row, else
-    /// [`pass_step_s`](Self::pass_step_s) + `width` · [`row_step_s`](Self::row_step_s).
+    /// Seconds per step with `width` of a graph's `rows` rows live: [`solo_step_s`](Self::solo_step_s) on a graph of
+    /// one row, else [`pass_step_s`](Self::pass_step_s) + `width` · [`row_step_s`](Self::row_step_s). A padded graph
+    /// steps every row, so one live row on a graph of four still costs a pass, not one row's step.
     pub fn step_s(&self, width: usize, rows: usize) -> f64 {
-        if rows <= 1 || width <= 1 {
+        if rows <= 1 {
             return self.solo_step_s;
         }
         self.pass_step_s + self.row_step_s * width.clamp(1, rows) as f64
@@ -649,7 +650,10 @@ pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone:
         if live.is_empty() {
             break;
         }
-        let step = rate.step_s(live.len(), rows);
+        // The batched scheduler draws a lone chunk left after those drawn alone by itself, on one row; any more go
+        // to one call on the padded graph of `rows` rows, which steps every row.
+        let graph = if n - alone <= 1 { 1 } else { rows };
+        let step = rate.step_s(live.len(), graph);
         let least = live.iter().map(|(_, left)| *left).fold(f64::INFINITY, f64::min);
         t += least * step;
         for (_, left) in live.iter_mut() {

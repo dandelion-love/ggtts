@@ -1,6 +1,6 @@
 {
   "format": "ggtts-chunk-frames/1",
-  "about": "Frames each chunk of the 24 hk-sizes.json texts took in one CLI render, a held-out check on the cost model's frame term (crates/ggtts-core/tests/cost_model.rs). Frames depend on the model, voice and seed, not the device.",
+  "about": "Frames each chunk of the 24 hk-sizes.json texts took in one CLI render, a held-out check on the cost model's frame term (crates/ggtts-core/tests/cost_model_fit.rs). Frames depend on the model, voice and seed, not the device.",
   "render": "ggtts-render --offline --device cpu --profile desktop-cpu --speaker hk_voice_343 --model qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf --codec qwen-tokenizer-12hz-q8_0.gguf --story <the 24 texts, one paragraph each> --codes codes.jsonl --trace trace.jsonl",
   "model_sha256": "4eb27e5a3434d15ca818814b8e4f0f1941716654afb8543866732b62f9227041",
   "codec_sha256": "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",

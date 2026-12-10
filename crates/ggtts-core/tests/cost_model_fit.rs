@@ -8,8 +8,9 @@
 //!   Galaxy Tab S9 for the device ladder's six sizes; the model reproduces each within 10%.
 //! * **RTF (fit).** `solo_step_s`, `pass_step_s` and `row_step_s` come from the Galaxy Z Fold5's measured step times
 //!   (one row 58 to 64 ms, two rows 110 to 117 ms, four rows about 139 ms), and `kept_edge_s` from its trimmed edge
-//!   silence; together they reproduce [`MEASURED_RTF`], the app ladder's median RTFs on the Fold5, within 10% per rung
-//!   ([`WORST`]) and 6% on average.
+//!   silence; together they reproduce [`MEASURED_RTF`], the app ladder's median RTFs on the Fold5, within 14% per rung
+//!   ([`WORST`]) and 8% on average. A padded graph steps every row, so a pass's last live row is costed at a pass
+//!   step, not one row's; costing it at one row's step fitted within 10%, but no engine path runs that way.
 //! * **Frames (held out).** The frame term against `hk-sizes-frames.json`: the frames each chunk of the 24 independent
 //!   `hk-sizes.json` texts took in one CLI render on a desktop CPU, which no constant was fitted to. Frames depend on
 //!   the model, voice and seed, not the device, so a desktop render checks the phone's frame term. The per-step
@@ -136,11 +137,13 @@ fn the_cost_model_fits_the_frames_it_was_fitted_to_within_ten_percent() {
 
 /// The worst rung the RTF check allows. One draw's chunk lengths vary by about 10% (the 15-character line drew 57 to
 /// 63 frames over five seeds, and a chunk's edge silence 0.44 to 0.92 s), and the app's medians spread about as far
-/// (the 30-character rung read 0.56 to 0.68 over five rounds), so 10% is about as close as one draw can check.
-const WORST: f64 = 0.10;
+/// (the 30-character rung read 0.56 to 0.68 over five rounds). With step times held to the measured ones, the 15, 30
+/// and 60-character rungs pull opposite ways (−11%, +14%, −11%); no choice of the per-step constants within the
+/// measured step times brings all three within 12%.
+const WORST: f64 = 0.14;
 
 #[test]
-fn the_cost_model_fits_the_rtf_it_was_fitted_to_within_ten_percent() {
+fn the_cost_model_fits_the_rtf_it_was_fitted_to_within_fourteen_percent() {
     let profile = Options::default().chunk_profile_for(&LIVE, PlanningMode::Offline);
     let mut off = Vec::new();
     let mut errs = Vec::new();
@@ -167,7 +170,7 @@ fn the_cost_model_fits_the_rtf_it_was_fitted_to_within_ten_percent() {
     }
     let mean = errs.iter().map(|e| e.abs()).sum::<f64>() / errs.len() as f64;
     eprintln!("mean absolute error {:.1}%", mean * 100.0);
-    assert!(mean <= 0.06, "mean absolute error {:.1}%", mean * 100.0);
+    assert!(mean <= 0.08, "mean absolute error {:.1}%", mean * 100.0);
     assert!(off.is_empty(), "{off:?}");
 }
 

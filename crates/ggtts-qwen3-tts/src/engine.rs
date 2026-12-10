@@ -764,7 +764,9 @@ impl ChunkGenerator for QwenGenerator {
 
     /// [`Talker::generate_refilled`] at [`BATCH_ROWS`](crate::talker::BATCH_ROWS) rows: any number of requests, each
     /// later one taking the row of the first to stop (#811); with no more requests than rows it is
-    /// [`Talker::generate_batch`]. Steering and the voice's own trace are refused: neither has a batched path.
+    /// [`Talker::generate_batch`]. A single request runs on a graph of one row, so it steps at the cost of one row
+    /// rather than of four padded ones (#672: a live read draws its first chunks alone as passes of one row).
+    /// Steering and the voice's own trace are refused: neither has a batched path.
     fn generate_batch(
         &mut self,
         reqs: &[ChunkRequest<'_>],
@@ -813,7 +815,7 @@ impl ChunkGenerator for QwenGenerator {
             self.language_id,
             self.voice.max_frames,
             self.voice.sampling,
-            crate::talker::BATCH_ROWS,
+            crate::batch_graph_rows(reqs.len(), crate::talker::BATCH_ROWS),
             &mut hook,
             &mut end,
             cancel,

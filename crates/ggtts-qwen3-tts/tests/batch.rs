@@ -514,3 +514,40 @@ fn a_speculative_voice_is_not_batched() {
     println!("{}", err.0);
     assert!(err.0.contains("speculative codebooks"), "{}", err.0);
 }
+
+/// A single request runs on a graph of one row (#672: a live read draws its first chunks alone as passes of one row,
+/// costed at one row's step). On the tiny model its codes on one row are the same as the chunk's in row 0 of the
+/// padded four-row graph and as the plain one-chunk draw (`Talker::generate`).
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER (scripts/tiny_fixture.sh)"]
+fn a_single_request_runs_on_one_row() {
+    assert_eq!(ggtts_qwen3_tts::batch_graph_rows(1, BATCH_ROWS), 1);
+    assert_eq!(ggtts_qwen3_tts::batch_graph_rows(2, BATCH_ROWS), BATCH_ROWS);
+    let path = tiny();
+    let texts = texts();
+    let all = chunks(&texts);
+    for chunk in &all {
+        let (one, _) = run(&mut Talker::load(&path, 4).unwrap(), std::slice::from_ref(chunk), 1);
+        let (padded, _) = run(
+            &mut Talker::load(&path, 4).unwrap(),
+            std::slice::from_ref(chunk),
+            BATCH_ROWS,
+        );
+        let mut t = Talker::load(&path, 4).unwrap();
+        let speaker = t.default_speaker().unwrap();
+        let solo = t
+            .generate(
+                chunk.text,
+                None,
+                &speaker,
+                language_id("chinese").unwrap(),
+                chunk.seed,
+                FRAMES,
+                Sampling::default(),
+            )
+            .unwrap();
+        assert!(!one[0].codes.is_empty());
+        assert_eq!(one[0], padded[0], "one row against row 0 of the padded graph");
+        assert_eq!(one[0].codes, solo.codes, "one row against the plain one-chunk draw");
+    }
+}

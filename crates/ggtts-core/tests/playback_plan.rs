@@ -465,12 +465,13 @@ const RATE: u32 = 1000;
 type Clock = Arc<Mutex<f64>>;
 
 /// A generator that takes [`BATCH_STREAM_RATE`]'s time: each chunk is `frames(chars)` frames, a chunk drawn alone
-/// steps every `solo_step_s` and a batched pass at `step_s` for its live rows, each chunk adding `chunk_s` once, on the
-/// virtual clock. It refills rows as the real
-/// engine does, and reports each row's end as it stops.
+/// steps every `solo_step_s` and a batched pass at `step_s` for its live rows on a graph of `graph(requests)` rows,
+/// each chunk adding `chunk_s` once, on the virtual clock. The step cost follows the graph's rows, not the requests:
+/// a padded graph steps every row. It refills rows as the real engine does, and reports each row's end as it stops.
 struct RateGen {
     clock: Clock,
     rate: StreamRate,
+    graph: fn(usize) -> usize,
 }
 
 fn frames_of(rate: &StreamRate, text: &str) -> usize {
@@ -523,7 +524,7 @@ impl ChunkGenerator for RateGen {
             // A little real time per step, so the decode worker and the settle loop keep pace with the virtual clock.
             std::thread::sleep(std::time::Duration::from_millis(2));
             let width = rows.iter().filter(|r| r.is_some()).count();
-            *self.clock.lock().unwrap() += self.rate.step_s(width, 4);
+            *self.clock.lock().unwrap() += self.rate.step_s(width, (self.graph)(reqs.len()));
             for row in rows.iter_mut() {
                 let Some((i, done)) = row.as_mut() else { continue };
                 on_frame(*i, &out[*i].codes.frames[*done..*done + 1]);
@@ -605,6 +606,11 @@ impl Judge for KeepAll {
 /// Render `chunks` on the virtual-clock fake, streamed to a listener, and give each piece's virtual arrival time and
 /// length in seconds.
 fn render_live(chunks: &[PlannedChunk]) -> Vec<(f64, f64)> {
+    render_live_on(chunks, |n| ggtts_qwen3_tts::batch_graph_rows(n, 4))
+}
+
+/// [`render_live`] on an engine whose batch of `n` requests steps a graph of `graph(n)` rows.
+fn render_live_on(chunks: &[PlannedChunk], graph: fn(usize) -> usize) -> Vec<(f64, f64)> {
     let clock = Clock::default();
     let mut engine = RateFake {
         info: EngineInfo {
@@ -615,6 +621,7 @@ fn render_live(chunks: &[PlannedChunk]) -> Vec<(f64, f64)> {
         gen: RateGen {
             clock: clock.clone(),
             rate: BATCH_STREAM_RATE,
+            graph,
         },
         dec: ToneDec {
             rate: BATCH_STREAM_RATE,
@@ -701,6 +708,33 @@ fn the_scheduler_on_a_fold5_rate_fake_shows_the_gap_on_the_balanced_plan_and_non
             PlanningMode::Playback => assert!(silence < 1.0, "no gap after first audio: {gaps:?}"),
         }
     }
+}
+
+/// The planted control for the graph's rows: an engine that runs a single request on the padded four-row graph steps
+/// it at a pass's cost, so chunks drawn alone after the opener arrive later than predicted, and the arrival check
+/// above fails. With the real engine's graph (one row for one request) they arrive on time. The story's balanced plan,
+/// read live, draws its first two chunks alone.
+#[test]
+fn a_single_request_on_four_padded_rows_misses_the_prediction() {
+    let chunks = plan_for(&story(), PlanningMode::Offline);
+    let p = best_playback(&plan_pieces(&chunks), &BATCH_STREAM_RATE, 4);
+    assert!(
+        p.alone >= 2,
+        "the live plan draws chunks alone after the opener: {}",
+        p.alone
+    );
+    let late = |pieces: &[(f64, f64)]| {
+        pieces
+            .iter()
+            .zip(&p.ready_s)
+            .map(|((at, _), want)| at - want)
+            .fold(0.0, f64::max)
+    };
+    let honest = late(&render_live_on(&chunks, |n| ggtts_qwen3_tts::batch_graph_rows(n, 4)));
+    let padded = late(&render_live_on(&chunks, |_| 4));
+    eprintln!("latest arrival against the prediction: one-row graph {honest:.2} s, padded graph {padded:.2} s");
+    assert!(honest < 0.75);
+    assert!(padded >= 0.75, "a padded single request must miss the prediction");
 }
 
 /// One rate model drives the plan and the start hold: holding the first piece for [`PlaybackPrediction::hold_s`] makes

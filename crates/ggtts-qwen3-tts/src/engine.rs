@@ -63,7 +63,7 @@ pub struct Voice {
     pub decoder_threads: Option<i32>,
     /// Run the talker, the code predictor and ggml's codec decoder on persistent CPU threadpools, one per backend,
     /// rather than on a disposable pool per compute (#593, `load.cpu_threadpool` `persistent`). Exact: the codes and
-    /// samples do not depend on it. Off by default.
+    /// samples do not depend on it. Defaults to [`DEFAULT_PERSISTENT_POOL`]: on for Android, off elsewhere.
     pub persistent_pool: bool,
     /// Whether `render.scheduler` `auto` batches this engine's reads (#885): set by the load from the device profile
     /// (`load.profile`'s `auto_batches`); `false` keeps `auto` overlapped.
@@ -89,17 +89,23 @@ pub const AUTO_RUNTIME: &str = "auto";
 /// and the process then crashed at exit (#823). Named, `litert-cpu` still runs.
 pub const AUTO_ORDER: [&str; 2] = ["litert-gpu-fp16", "litert-gpu"];
 
-/// The code predictor's threads when `load.subtalker_threads` is not given (#585). On Android, 1: the predictor's
-/// step is about 190 small nodes, and a barrier per node across a phone's cores of different speeds costs more than
-/// the work. A 1.7B q8_0 render took 2.19 s per second of audio against 2.40 on a Galaxy Tab S9, and the predictor's
-/// frame 57 ms against 67 on a Galaxy Z Fold5, with byte-identical audio. Elsewhere, the load's threads: on a desktop
-/// x86 CPU (i9-12900K) one thread made the predictor 3x slower (127 ms a frame against 41.5).
+/// The code predictor's threads when `load.subtalker_threads` is not given (#585, #984). On Android, 2, on the
+/// persistent threadpool ([`DEFAULT_PERSISTENT_POOL`]). The predictor's step is about 190 small nodes. On ggml's
+/// pool per compute a barrier per node across a phone's cores of different speeds cost more than the work, so it ran
+/// on 1 (#782). With the pool kept between computes, 2 threads took the 1.7B q4_0 predictor on a Galaxy Z Fold5 from
+/// 38-41 to 29-32 ms a frame, with identical codes (#984). Elsewhere, the load's threads: on a desktop x86 CPU
+/// (i9-12900K) one thread made the predictor 3x slower (127 ms a frame against 41.5).
 pub const DEFAULT_CP_THREADS: Option<i32> = default_cp_threads(cfg!(target_os = "android"));
+
+/// Whether CPU computes run on persistent threadpools when `load.cpu_threadpool` is not given (#984): on Android, so
+/// the code predictor's two threads ([`DEFAULT_CP_THREADS`]) are not started and joined for every compute. Off
+/// elsewhere, as before. Exact either way.
+pub const DEFAULT_PERSISTENT_POOL: bool = cfg!(target_os = "android");
 
 /// [`DEFAULT_CP_THREADS`] for a target, Android or not, so a host test can check both branches (#782).
 pub const fn default_cp_threads(android: bool) -> Option<i32> {
     if android {
-        Some(1)
+        Some(2)
     } else {
         None
     }
@@ -144,7 +150,7 @@ impl Default for Voice {
             draft_tree: None,
             cp_threads: DEFAULT_CP_THREADS,
             decoder_threads: None,
-            persistent_pool: false,
+            persistent_pool: DEFAULT_PERSISTENT_POOL,
             auto_batches: false,
             codec_runtime: AUTO_RUNTIME.into(),
             codec_litert: None,
@@ -1157,28 +1163,31 @@ mod auto_runtime_tests {
 mod tests {
     use super::*;
 
-    /// #782: Android runs the code predictor on one thread when `load.subtalker_threads` is unset; other targets run it
-    /// on the load's threads (none).
+    /// #782, #984: Android runs the code predictor on two threads when `load.subtalker_threads` is unset; other
+    /// targets run it on the load's threads (none).
     #[test]
-    fn the_code_predictor_defaults_to_one_thread_on_android_only() {
-        assert_eq!(default_cp_threads(true), Some(1));
+    fn the_code_predictor_defaults_to_two_threads_on_android_only() {
+        assert_eq!(default_cp_threads(true), Some(2));
         assert_eq!(default_cp_threads(false), None);
         assert_eq!(DEFAULT_CP_THREADS, default_cp_threads(cfg!(target_os = "android")));
         assert_eq!(Voice::default().cp_threads, DEFAULT_CP_THREADS);
+        assert_eq!(Voice::default().persistent_pool, DEFAULT_PERSISTENT_POOL);
     }
 
-    /// #782: the build for Android carries the one-thread default (runs in the Android test build only).
+    /// #782, #984: the build for Android carries the two-thread, persistent-pool default (Android test build only).
     #[cfg(target_os = "android")]
     #[test]
-    fn an_android_build_defaults_the_code_predictor_to_one_thread() {
-        assert_eq!(DEFAULT_CP_THREADS, Some(1));
+    fn an_android_build_defaults_the_code_predictor_to_two_threads_on_a_persistent_pool() {
+        assert_eq!(DEFAULT_CP_THREADS, Some(2));
+        assert!(DEFAULT_PERSISTENT_POOL);
     }
 
-    /// #782: every other build leaves the code predictor on the load's threads.
+    /// #782, #984: every other build leaves the code predictor on the load's threads and ggml's pool per compute.
     #[cfg(not(target_os = "android"))]
     #[test]
     fn a_non_android_build_leaves_the_code_predictor_on_the_load_threads() {
         assert_eq!(DEFAULT_CP_THREADS, None);
+        assert!(!DEFAULT_PERSISTENT_POOL);
     }
 
     /// #351 AC4: a greedy sub-talker is refused at load too, with the reason.

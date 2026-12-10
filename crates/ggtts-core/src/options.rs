@@ -413,10 +413,10 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--subtalker-threads"],
-        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is 1 on Android and load.threads elsewhere. Its \
-               step is about 190 small nodes, so on a phone one thread can beat four, where each node's barrier \
-               across cores of different speeds costs more than the work (#585). Applies to the default predictor; \
-               the talker step and the decoder keep load.threads.",
+        help: "Qwen3-TTS only: CPU threads for the code predictor, at most load.threads; unset is 2 on Android and load.threads elsewhere. Its \
+               step is about 190 small nodes, so on a phone a few threads beat four, where each node's barrier \
+               across cores of different speeds costs more than the work (#585); on Android's persistent pool two \
+               beat one (#984). Applies to the default predictor; the talker step and the decoder keep load.threads.",
         ..row(
             "subtalker_threads",
             SL,
@@ -447,7 +447,7 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--cpu-threadpool"],
         variants: Some(crate::variants::CPU_THREADPOOLS),
-        help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). per_compute (unset) is ggml's default, a disposable pool started for every compute, sixteen a frame; \
+        help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). Unset is persistent on Android (#984) and per_compute elsewhere. per_compute is ggml's default, a disposable pool started for every compute, sixteen a frame; \
                persistent keeps one pool per CPU backend (talker and code predictor, and ggml's codec decoder) \
                for the engine's lifetime, sized to its threads, and never grows it. The codes and samples do not depend on it (identity class exact).",
         ..row(

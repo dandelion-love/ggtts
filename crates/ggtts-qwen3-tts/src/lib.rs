@@ -37,6 +37,44 @@ pub mod talker;
 pub mod timers;
 pub mod tokenizer;
 
+/// The cost model a live batched read is planned against (#672,
+/// [`Profile::stream_rate`](ggtts_core::profile::Profile::stream_rate)), fitted to a Galaxy Z Fold5 running the 1.7B
+/// model at the default settings (`docs/android/knowledge/research/cost-model.md`). A faster device or model only
+/// finds the plan cautious: its early pieces are shorter than it needs.
+///
+/// What each constant was fitted from; `crates/ggtts-core/tests/cost_model_fit.rs` checks the fit, and the frame terms
+/// against 24 held-out texts.
+pub const BATCH_STREAM_RATE: ggtts_core::planning::StreamRate = ggtts_core::planning::StreamRate {
+    // CLI frame counts of the device ladder's six sizes on a Galaxy Tab S9 (frames follow the model and seed, not the
+    // device).
+    edge_frames: 16.0,
+    frames_per_char: 3.5,
+    // The codec's frame: 12.5 frames a second.
+    frame_s: 0.08,
+    // The 15-character line split into one and two chunks over five seeds on the Fold5: the edge silence the trim
+    // keeps.
+    kept_edge_s: 0.48,
+    // Folded into the edge frames.
+    chunk_s: 0.0,
+    // Fold5 CLI step times: one row 58 to 64 ms, two rows 110 to 117 ms, four rows about 139 ms. A pass is costed
+    // 90 + 12 ms a live row (114 ms at two, 138 ms at four), and a padded graph's last live row at 102 ms: a padded
+    // graph steps every row.
+    solo_step_s: 0.061,
+    pass_step_s: 0.090,
+    row_step_s: 0.012,
+};
+
+/// The rows of the graph a batch of `requests` steps on, for an engine whose batches have `rows` rows: one for a single
+/// request, so it costs one row's step, else `rows` (#672). A padded graph steps every row, so a single request on
+/// four rows would cost a pass. Batches of two or three keep the padded graph, so their codes are unchanged.
+pub fn batch_graph_rows(requests: usize, rows: usize) -> usize {
+    if requests == 1 {
+        1
+    } else {
+        rows
+    }
+}
+
 /// `story-v1/qwen3-tts`: the story path's numbers for Qwen3-TTS (render spec sections 1 to 7).
 ///
 /// Every number is part of the protocol. Changing one is a new protocol version, with a changed set of pipeline
@@ -56,6 +94,7 @@ pub const PROFILE: Profile = Profile {
     first_chunk_ceiling: 0,
     balance_rows: 0,
     balance_opening: 0,
+    stream_rate: ggtts_core::planning::StreamRate::UNKNOWN,
     // Zero: every chunk is its first draw, defects and all.
     redraw: 0,
     edge_s: 0.12,

@@ -979,7 +979,9 @@ fn render_with_models(
             "kitten-tts-2" => ggtts_kitten::engine::PROFILE,
             _ => return Err(format!("no available profile for architecture {name:?}")),
         };
-        let profile = a.chunk_profile(&base);
+        // A read streamed to a listener (`--stream`) is planned so it plays without gaps; one written to a file only
+        // keeps the full-speed plan (#672).
+        let profile = a.chunk_profile_for(&base, a.planning_mode(false));
         let chunks = plan_story(&profile, &paragraphs).map_err(|e| e.to_string())?;
         if chunks.is_empty() {
             return Err("the story has no chunk to render".into());
@@ -1048,7 +1050,7 @@ fn render_with_models(
         None => {
             let (title, chunks, paragraphs, planned_with) = preplanned.expect("a story was planned before loading");
             // The loaded model's own chunking wins over the one guessed before loading (a model downloaded by name).
-            let profile = a.chunk_profile(engine.profile());
+            let profile = a.chunk_profile_for(engine.profile(), a.planning_mode(false));
             if profile == planned_with {
                 (title, chunks)
             } else {

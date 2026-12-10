@@ -1669,19 +1669,57 @@ impl Options {
     /// A plan balanced for the batch ([`Profile::balance_rows`], #971) is kept only where the read can batch: it is
     /// turned off by an explicit `render.chunk_ceiling`, a `render.scheduler` other than `auto` or `batched`, steering,
     /// a trace, layer statistics or `render.stream_unit` `frame_all`, each of which runs the read one chunk at a time.
+    ///
+    /// This is the plan of a read nobody hears as it is made (a file, a book export): the engine's
+    /// [`stream_rate`](Profile::stream_rate) is cleared, so the read keeps the full-speed balanced plan. A read
+    /// someone hears live plans with [`chunk_profile_for`](Self::chunk_profile_for) and
+    /// [`PlanningMode::Playback`](crate::planning::PlanningMode::Playback).
     pub fn chunk_profile(&self, base: &Profile) -> Profile {
+        self.chunk_profile_for(base, crate::planning::PlanningMode::Offline)
+    }
+
+    /// Whether a read with these options is heard as it is made (#672): [`PlanningMode::Playback`] when the front end
+    /// hands its pieces to a sink as they are kept (`sink`: the app's reader, the Android TTS service, a binding's
+    /// stream) or the options stream it (`output.stream`, the CLI's `--stream`); [`PlanningMode::Offline`] when the
+    /// read is only returned or written whole (`output.out` alone, a book export). The goal comes from the path the
+    /// read takes, so no option names it.
+    ///
+    /// [`PlanningMode::Playback`]: crate::planning::PlanningMode::Playback
+    /// [`PlanningMode::Offline`]: crate::planning::PlanningMode::Offline
+    pub fn planning_mode(&self, sink: bool) -> crate::planning::PlanningMode {
+        if sink || self.output.stream.is_some() {
+            crate::planning::PlanningMode::Playback
+        } else {
+            crate::planning::PlanningMode::Offline
+        }
+    }
+
+    /// [`chunk_profile`](Self::chunk_profile) for a read in `mode`. Under
+    /// [`Playback`](crate::planning::PlanningMode::Playback) the engine's [`stream_rate`](Profile::stream_rate) is
+    /// kept where the read can batch, an explicit `render.chunk_ceiling` included (as the most a chunk may hold), so
+    /// the read is planned with
+    /// [`playback_plan`](crate::planning::playback_plan): pieces sized so the audio already queued covers the predicted
+    /// wait for the next one, split only at real clause marks. Under
+    /// [`Offline`](crate::planning::PlanningMode::Offline), and wherever the read cannot batch, it is cleared.
+    pub fn chunk_profile_for(&self, base: &Profile, mode: crate::planning::PlanningMode) -> Profile {
         let mut p = *base;
         if let Some(c) = self.render.chunk_ceiling {
             p.story_ceiling = c as usize;
         }
-        let batches = matches!(self.render.scheduler.as_str(), "auto" | "batched")
-            && self.render.chunk_ceiling.is_none()
+        let batching = matches!(self.render.scheduler.as_str(), "auto" | "batched")
             && self.render.steer.is_none()
             && self.observe.trace.is_none()
             && self.observe.layer_stats.is_none()
             && self.render.stream_unit != "frame_all";
-        if !batches {
+        // A read someone hears as it is made is planned against the engine's cost model (#672), with a chunk ceiling
+        // set or not: the ceiling is then the most a chunk may hold, not the size every chunk takes.
+        let live = batching && mode == crate::planning::PlanningMode::Playback && p.stream_rate.is_known();
+        let balanced = batching && self.render.chunk_ceiling.is_none();
+        if !(balanced || live) {
             p.balance_rows = 0;
+        }
+        if !live {
+            p.stream_rate = crate::planning::StreamRate::UNKNOWN;
         }
         if let Some(s) = self.render.split_at_sentence_end {
             p.split_at_sentence_end = s;

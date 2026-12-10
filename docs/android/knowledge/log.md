@@ -1,5 +1,16 @@
 # Log
 
+## 2026-12-10
+
+- Wrote the cost model a live read is planned against (#672). It fits the Fold5 ladder it was fitted to (frames
+  within 8%, RTF within 14% on every rung, mean 7.2%), and predicts the frames of the 24 held-out size texts, from one
+  desktop CLI render, within 0.4% in total. A first fit within 10% costed a pass's last live row at one row's step;
+  a padded graph steps every row, so it was retracted. The live plan now draws up to six of its first chunks alone
+  (or all of them), each on a graph of one row, and starts within about a second of today's first audio with under
+  a second of silence on 23 of 29 reads. It misses on 6: on 5 a bound shows no plan can, and on the whole story
+  none was found; all 6 stay gap-free. The planning search is bounded to 12 chunks ahead: a 9,400-character read
+  plans in about 22 ms.
+
 ## 2026-12-03
 
 - Timed the same int8 one-call K=4 pass on a Tab S9 (#756). Parity passes on the NPU (worst 0.99994) and on LiteRT's

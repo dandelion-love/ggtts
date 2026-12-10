@@ -16,3 +16,8 @@ each of eight target lengths: 15, 20, 25, 30, 60, 100, 150 and 240 characters. T
   non-punctuation character).
 
 The Jyutping and the colloquial usage have not been checked by a native reviewer.
+
+`hk-sizes-frames.json` holds the frames each chunk of these 24 texts took in one CLI render (the 1.7B q8_0 model on a
+desktop CPU, the default voice, first draws at the default seeds), with each chunk's text and seed. It is the held-out
+check on the cost model's frame term (`crates/ggtts-core/tests/cost_model_fit.rs`): no constant was fitted to it.
+Frames depend on the model, voice and seed, not the device.

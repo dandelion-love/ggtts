@@ -56,13 +56,23 @@ pub const BATCH_STREAM_RATE: ggtts_core::planning::StreamRate = ggtts_core::plan
     kept_edge_s: 0.48,
     // Folded into the edge frames.
     chunk_s: 0.0,
-    // Fold5 CLI step times: one row 58 to 64 ms, two rows 110 to 117 ms, four rows about 139 ms. A pass is costed
-    // 90 + 12 ms a live row (114 ms at two, 138 ms at four), and a padded graph's last live row at 102 ms: a padded
-    // graph steps every row.
-    solo_step_s: 0.061,
+    // One row: the whole frame (talker, code predictor and decode), refitted in #1003 from the Fold5's one-row bench
+    // (`bench1-phone-onerow`: about 85 ms a frame in a read's first round, 111 to 121 ms warm) and the app's one-chunk
+    // 19-character read at RTF 1.25. The earlier 61 ms was the talker step alone. 85 ms is the early figure; the warm
+    // one is what plans are also scored at (`ggtts_core::planning::PESSIMISM`, 1.4 times as long).
+    // Batched: Fold5 CLI step times, two rows 110 to 117 ms, four rows about 139 ms. A pass is costed 90 + 12 ms a
+    // live row (114 ms at two, 138 ms at four), and a padded graph's last live row at 102 ms: a padded graph steps
+    // every row.
+    solo_step_s: 0.085,
     pass_step_s: 0.090,
     row_step_s: 0.012,
 };
+
+/// A live batched read's most hold at a clause mark between its chunks, and at a sentence or paragraph end, on top of
+/// the pause, in seconds (#1003; [`Profile::hold_clause_s`](ggtts_core::profile::Profile::hold_clause_s)). A lone
+/// piece runs at about RTF 1.1 to 1.25 on a Galaxy Z Fold5, so a read owes some silence; these caps spend it where a
+/// listener expects a pause.
+pub const BATCH_HOLDS: (f64, f64) = (0.4, 0.8);
 
 /// The rows of the graph a batch of `requests` steps on, for an engine whose batches have `rows` rows: one for a single
 /// request, so it costs one row's step, else `rows` (#672). A padded graph steps every row, so a single request on
@@ -112,6 +122,9 @@ pub const PROFILE: Profile = Profile {
     ],
     default_pause_s: 0.18,
     para_extra_s: 0.45,
+    // Set with the stream rate where the voice batches ([`BATCH_HOLDS`]).
+    hold_clause_s: 0.0,
+    hold_sentence_s: 0.0,
     target_rms_db: -20.0,
     level_floor: 1e-3,
     clip: 0.999,

@@ -461,6 +461,8 @@ mod cancellation_tests {
             pauses: &[],
             default_pause_s: 0.0,
             para_extra_s: 0.0,
+            hold_clause_s: 0.0,
+            hold_sentence_s: 0.0,
             target_rms_db: -20.0,
             level_floor: 0.001,
             clip: 1.0,

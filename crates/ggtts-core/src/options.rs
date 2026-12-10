@@ -647,6 +647,12 @@ pub const TABLE: &[Descriptor] = &[
         ..row("live_plan", SR, R, Kind::Bool, "false")
     },
     Descriptor {
+        flags: &["--pause-holds", "--no-pause-holds"],
+        requires: Some("live_plan"),
+        help: "With the live plan, silence the read cannot avoid is held at the clause and sentence marks between its                chunks, up to the model profile's cap at each (about 0.4 s at a comma, 0.8 s at a full stop), and what                the marks cannot absorb is held before first audio, rather than left as a gap mid-read; the holds are                planned again as each piece arrives (#1003). Unset is on with the live plan; a read written whole never                holds.",
+        ..row("pause_holds", SR, R, Kind::Bool, "null")
+    },
+    Descriptor {
         help: "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",
         ..row("measure_timings", SR, R, Kind::Bool, "false")
     },
@@ -1130,6 +1136,10 @@ pub struct Render {
     /// plan ([`Options::chunk_profile_for`]).
     #[serde(skip_serializing_if = "is_false")]
     pub live_plan: bool,
+    /// Whether a live plan holds unavoidable silence at the marks between its chunks (#1003); unset is on with the
+    /// live plan ([`Options::chunk_profile_for`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pause_holds: Option<bool>,
     #[serde(skip_serializing_if = "is_false")]
     pub measure_timings: bool,
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
@@ -1165,6 +1175,7 @@ impl Default for Render {
             split_at_sentence_end: None,
             first_chunk_ceiling: None,
             live_plan: false,
+            pause_holds: None,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
             stream_unit: DEFAULT_STREAM_UNIT.into(),
@@ -1736,6 +1747,11 @@ impl Options {
         if !live {
             p.stream_rate = crate::planning::StreamRate::UNKNOWN;
         }
+        // Holds are the live plan's (#1003): a read written whole, or one that asks for none, holds nothing.
+        if !live || self.render.pause_holds == Some(false) {
+            p.hold_clause_s = 0.0;
+            p.hold_sentence_s = 0.0;
+        }
         if let Some(s) = self.render.split_at_sentence_end {
             p.split_at_sentence_end = s;
         }
@@ -1772,6 +1788,8 @@ impl Options {
         o.scheduler.clone_from(&r.scheduler);
         o.stream_unit.clone_from(&r.stream_unit);
         o.batch_decode = r.batch_decode.clone().unwrap_or_else(|| "auto".into());
+        o.live_plan = r.live_plan;
+        o.pause_holds = r.live_plan && r.pause_holds != Some(false);
         Ok(o)
     }
 }

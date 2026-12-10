@@ -52,6 +52,8 @@ pub const PROFILE: Profile = Profile {
     pauses: &[(".", 0.30), ("!", 0.30), ("?", 0.30)],
     default_pause_s: 0.2,
     para_extra_s: 0.4,
+    hold_clause_s: 0.0,
+    hold_sentence_s: 0.0,
     target_rms_db: -20.0,
     level_floor: 1e-3,
     clip: 0.999,

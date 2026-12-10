@@ -6,6 +6,25 @@ tags: [android, performance, planning]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-10T12:00:00-08:00 }
 ---
+# Status, 2026-12-10, later: the one-row cost is refitted, and the live plan holds at marks (#1003)
+
+`BATCH_STREAM_RATE.solo_step_s` is now **85 ms**, fitted from the Fold5's whole-frame one-row timings below: about 85
+ms a frame in a read's first round (`bench1-phone-onerow`, round 0 of each run: 83 to 94 ms) and the app's
+19-character read, drawn alone in one chunk at RTF 1.25. Warm, a frame takes 111 to 121 ms; rather than fit that into
+the expected rate, every plan is also scored at `PESSIMISM` (1.4) times the step times
+(`ggtts_core::planning::PlaybackPrediction::score_s`), so a plan whose pieces arrive just in time loses to one with slack.
+At 85 ms the balanced plan's first audio is predicted within 0.7 s of v1.0.8's on all eight ladder reads (15: 4.22 s
+against 4.8 measured; 19: 3.82 / 3.5; 24: 4.18 / 3.7; 33: 4.58 / 3.9; 59, 95, 154: 2.85 / 2.8, 2.5, 2.5; 238: 2.25 /
+1.9), checked by `the_refitted_rate_predicts_v1_0_8_first_audio_within_0_7_s`.
+
+A lone piece runs at about RTF 1.1 to 1.25, so a live read owes some silence. The live plan now spends it at the clause
+and sentence marks between its chunks (`render.pause_holds`, on with `render.live_plan`): one scheduler chooses the
+cut plan, at real clause marks only, and a hold at each mark, scored as first audio + 0.5 x the silence held at marks
+within their caps + 4 x the silence left as gaps (`HOLD_WEIGHT`, `GAP_WEIGHT`), at the expected and the pessimistic
+rate. The balanced plan is one of its candidates. What the caps cannot absorb is held before first audio. As each
+piece arrives, `LiveHolds` re-predicts the rest from how late it came and plans the remaining holds again. A read
+written whole holds nothing.
+
 # Status, 2026-12-10: the live plan is opt-in
 
 On a Galaxy Z Fold5 (one app round, phone at about 33 C) the live plan lost to v1.0.8's balanced plan:

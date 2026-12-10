@@ -56,7 +56,7 @@ impl Auto {
     /// plan is longer than one pass, where a short opener heard early is worth a pass of one row. A plan one pass holds
     /// is drawn in that pass, and its first chunk is heard when its row stops.
     ///
-    /// A live read (#672: the output streams to a sink) whose engine profile declares a
+    /// A live read (#672: the output streams to a sink) with `render.live_plan` on, whose engine profile declares a
     /// [`StreamRate`](crate::planning::StreamRate) chooses instead from the predicted playback: none, one or up to
     /// [`MAX_ALONE`](crate::planning::MAX_ALONE) chunks drawn alone, one after another, whichever
     /// [`playback_alone`](crate::planning::playback_alone) predicts serves the listener best. A read that streams its
@@ -65,7 +65,7 @@ impl Auto {
     pub fn alone(work: &Work<'_, '_>) -> usize {
         let rows = Self::batch_rows(work);
         let rate = work.profile.stream_rate;
-        if work.live && rate.is_known() && !work.opts.frame_streams() {
+        if work.live && work.opts.live_plan && rate.is_known() && !work.opts.frame_streams() {
             let pieces = crate::planning::Piece::of_plan(&work.profile, work.chunks);
             return crate::planning::playback_alone(&pieces, &rate, rows);
         }

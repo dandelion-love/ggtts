@@ -518,8 +518,8 @@ pub struct PlaybackPrediction {
     /// Silence held after each piece but the last, on top of its pause, within the piece's
     /// [`hold_cap_s`](Piece::hold_cap_s) (#1003). All 0 without holds.
     pub holds_s: Vec<f64>,
-    /// The weighted wait ([`wait_s`](Self::wait_s)) of the same plan at [`PESSIMISM`] times the step times, with the same
-    /// start hold and the holds planned again for the slower rate, as a live read re-plans them; `None` when not scored.
+    /// The weighted wait ([`wait_s`](Self::wait_s)) of the same plan at [`PESSIMISM`] times the step times, its start
+    /// hold and holds planned again for the slower rate, as a live read re-plans them; `None` when not scored.
     pub pessimistic_wait_s: Option<f64>,
     /// Each piece's predicted length in seconds, the pause after it included.
     pub audio_s: Vec<f64>,
@@ -870,11 +870,14 @@ fn schedule(
 /// Where the pieces allow holds ([`Piece::hold_cap_s`], a live read's, #1003), the silence the read cannot avoid is
 /// held at the marks between pieces, spread within each mark's cap, and what the caps cannot absorb is held before
 /// first audio ([`PlaybackPrediction::start_hold_s`]); at the rate, no gap is left. The plan is also scored at
-/// [`PESSIMISM`] times the step times with the same start hold and the holds planned again, as a live read re-plans
-/// them from each piece's measured arrival ([`LiveHolds`]); what the caps then cannot cover counts as gaps.
+/// [`PESSIMISM`] times the step times with its start hold and holds planned again, as a live read re-plans both from
+/// the first piece's measured arrival ([`LiveHolds`]); a plan whose pieces come just in time then pays a longer start
+/// hold, and a gap where the caps and the start hold cannot cover it.
 pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> PlaybackPrediction {
     let mut p = schedule(pieces, rate, rows, alone, None);
-    let slow = schedule(pieces, &rate.slower(PESSIMISM), rows, alone, Some(p.start_hold_s));
+    // The live loop sets the start hold when the first piece arrives, from how late it came ([`LiveHolds`]), so the
+    // slower rate plans its own start hold too.
+    let slow = schedule(pieces, &rate.slower(PESSIMISM), rows, alone, None);
     p.pessimistic_wait_s = Some(slow.wait_s());
     p
 }

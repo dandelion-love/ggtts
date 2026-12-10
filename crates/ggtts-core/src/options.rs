@@ -649,7 +649,12 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--pause-holds", "--no-pause-holds"],
         requires: Some("live_plan"),
-        help: "With the live plan, silence the read cannot avoid is held at the clause and sentence marks between its                chunks, up to the model profile's cap at each (about 0.4 s at a comma, 0.8 s at a full stop), and what                the marks cannot absorb is held before first audio, rather than left as a gap mid-read; the holds are                planned again as each piece arrives (#1003). Unset is on with the live plan; a read written whole never                holds.",
+        help: "With the live plan, silence the read cannot avoid is held at the clause and sentence marks between \
+               its chunks, up to the model profile's cap at each (about 0.4 s at a comma, 0.8 s at a full stop), \
+               and what the marks cannot absorb is held before first audio, rather than left as a gap mid-read; the \
+               holds are planned again as each piece arrives (#1003). It also changes the chunk plan, not only the \
+               silence: the live plan chooses its chunks knowing a mark may hold, so with holds it may cut the read \
+               differently. Unset is on with the live plan; a read written whole never holds.",
         ..row("pause_holds", SR, R, Kind::Bool, "null")
     },
     Descriptor {

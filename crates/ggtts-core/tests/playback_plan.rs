@@ -825,10 +825,12 @@ fn the_start_hold_comes_from_the_same_rate_and_closes_every_gap() {
     }
 }
 
-/// The characters drawn before first audio: the opener when it is drawn alone, else the whole first pass.
-fn first_batch_chars(chunks: &[PlannedChunk], p: &PlaybackPrediction) -> usize {
-    let n = if p.alone > 0 { 1 } else { 4.min(chunks.len()) };
-    chunks[..n].iter().map(|c| c.text.chars().count()).sum()
+/// The characters drawn before first audio: the opener's. Drawn alone, it plays when it is drawn; drawn in the first
+/// pass, it plays when its own row stops, while the pass's other rows go on drawing, so their characters do not delay
+/// it. (Until #1003 this counted the whole first pass, which first audio does not wait for.) What a pass costs the
+/// opener is its slower step, which [`PlaybackPrediction::first_audio_s`] carries.
+fn first_batch_chars(chunks: &[PlannedChunk], _p: &PlaybackPrediction) -> usize {
+    chunks[0].text.chars().count()
 }
 
 fn live_plan_at(paragraphs: &[String], rate: StreamRate, opts: &Options) -> (Vec<PlannedChunk>, PlaybackPrediction) {
@@ -848,9 +850,9 @@ fn lens(c: &[PlannedChunk]) -> Vec<usize> {
 
 /// A sanity check against the phone, not a constant in the code: on the Fold5 the 33-character read was the sweet spot
 /// (first audio 3.9 s, 0.1 s of silence after piece 1). At the refitted Fold5 rate (#1003) the live plan lands within
-/// 3 to 7 s on every rung with no gap: a 19-character opener drawn alone, or a first pass of short chunks with holds at
-/// its marks. The plan comes from the rate: on a device twice as fast it starts sooner; on one half as fast, where
-/// generation barely keeps up, it draws more before starting rather than stopping mid-read.
+/// 3 to 6 s on every rung with no gap: a 6-character opener in a first pass of short chunks, with holds at its marks.
+/// The plan comes from the rate: on a device twice as fast it starts sooner; on one half as fast, where generation
+/// barely keeps up, it opens with a longer chunk and starts later rather than stopping mid-read.
 #[test]
 fn the_live_plan_lands_near_the_fold5_sweet_spot_and_shifts_with_the_rate() {
     let at = |speed: f64| StreamRate {
@@ -862,6 +864,7 @@ fn the_live_plan_lands_near_the_fold5_sweet_spot_and_shifts_with_the_rate() {
     let opts = live_opts();
     let (mut pieces, mut changed) = ([0usize; 3], false);
     let mut first = [0usize; 3];
+    let mut alone = [0usize; 3];
     for (label, paragraphs) in ladder().into_iter().filter(|(l, _)| *l != "whole") {
         let plans: Vec<(Vec<PlannedChunk>, PlaybackPrediction)> = [0.5, 1.0, 2.0]
             .iter()
@@ -878,33 +881,40 @@ fn the_live_plan_lands_near_the_fold5_sweet_spot_and_shifts_with_the_rate() {
             );
         }
         let (fold5, p) = &plans[1];
-        // At the refitted one-row cost (#1003) the opener drawn alone is heard after about 6.4 s, as the Fold5's
-        // first live round measured (6.4 to 6.9 s); the old 3 to 5 s rested on a 61 ms frame the phone does not run.
+        // At the refitted one-row cost (#1003) a short opener in the first pass is heard after 5.2 to 5.5 s on the
+        // 59 to 154-character rungs; the old 3 to 5 s rested on a 61 ms frame the phone does not run.
         assert!(
-            (3.0..=7.0).contains(&p.first_audio_s()),
+            (3.0..=6.0).contains(&p.first_audio_s()),
             "{label}: first audio {:.2} s",
             p.first_audio_s()
         );
         assert!(p.underrun_s() < 0.5, "{label}: silence {:.2} s", p.underrun_s());
-        // A first pass of short chunks: at most a ceiling's worth before first audio.
-        assert!(first_batch_chars(fold5, p) <= 45, "{label}");
+        // A short opener, drawn alone or in the first pass: the plan never buys its start with a long first chunk.
+        assert!(first_batch_chars(fold5, p) <= 20, "{label}: {:?}", lens(fold5));
         assert!(plans[0].1.first_audio_s() > p.first_audio_s() && plans[2].1.first_audio_s() < p.first_audio_s());
-        for ((n, f), (c, p)) in pieces.iter_mut().zip(first.iter_mut()).zip(&plans) {
+        for (((n, f), a), (c, p)) in pieces
+            .iter_mut()
+            .zip(first.iter_mut())
+            .zip(alone.iter_mut())
+            .zip(&plans)
+        {
             *n += c.len();
             *f += first_batch_chars(c, p);
+            *a += p.alone;
         }
         changed |= lens(&plans[0].0) != lens(fold5) || lens(&plans[2].0) != lens(fold5);
     }
     eprintln!(
-        "over the rungs: pieces {pieces:?}, characters before first audio {first:?} (half as fast, Fold5, twice as fast)"
+        "over the rungs: pieces {pieces:?}, opener characters {first:?}, chunks drawn alone {alone:?} (half as fast, Fold5, twice as fast)"
     );
     assert!(changed, "the plan comes from the rate");
-    // Since the one-row refit (#1003) the characters drawn before first audio no longer fall with the speed: at twice
-    // the Fold5's speed a whole first pass keeps up, so the plan draws more before first audio and still starts
-    // sooner, as each rung's first audio above shows.
+    // Since the one-row refit (#1003) every rung opens with its first clause (6 characters) at every speed, so the
+    // opener's length no longer tracks the rate; what does is how the read is drawn behind it. On a device twice as
+    // fast a lone row keeps up, so chunks after the opener are drawn alone and heard sooner; at the Fold5's speed
+    // none are.
     assert!(
-        first[1] < first[0],
-        "a slower device draws more before first audio: {first:?}"
+        alone[2] > alone[1],
+        "a faster device draws chunks alone behind the opener: {alone:?}"
     );
 }
 
@@ -941,9 +951,10 @@ fn a_high_user_ceiling_is_a_maximum_and_first_audio_stays_short() {
         "the ceiling plan starts late: {:.2} s",
         wp.first_audio_s()
     );
-    // At the refitted one-row cost and scored also at 1.4 times the step times (#1003), the plan opens with a 19-character
-    // chunk and draws more before starting, rather than risk a gap: still a fraction of the ceiling plan's wait.
-    assert!(p.first_audio_s() < 12.0, "first audio {:.2} s", p.first_audio_s());
+    // At the refitted one-row cost and scored also at 1.4 times the step times (#1003), the plan opens with a
+    // 6-character chunk in a first pass of short chunks and is heard after about 5.5 s: an eighth of the ceiling plan's
+    // wait.
+    assert!(p.first_audio_s() < 6.0, "first audio {:.2} s", p.first_audio_s());
     assert!(p.underrun_s() < 1.0, "silence {:.2} s", p.underrun_s());
     assert!(
         lens(&live).iter().all(|&n| n <= 121),
@@ -1096,7 +1107,7 @@ fn least_silence_within(profile: &Profile, rate: &StreamRate, paragraphs: &[Stri
 /// and the 24 texts of the size fixture, at the Fold5 rate. Where a read misses the start target, the test shows no
 /// plan could meet both: every plan that starts in time leaves at least 1 s of silence after its opener
 /// ([`least_silence_within`]). Those reads stay gap-free instead, and are listed. Since the one-row refit and the
-/// pessimistic score (#1003) more than half of the reads meet both targets, not three quarters.
+/// pessimistic score (#1003) two thirds of the reads meet both targets, not three quarters.
 #[test]
 fn every_read_starts_within_a_second_of_today_or_no_plan_can_without_a_gap() {
     const START: f64 = 1.0;
@@ -1155,9 +1166,12 @@ fn every_read_starts_within_a_second_of_today_or_no_plan_can_without_a_gap() {
         "met on {met} of {} reads; no plan can on {cannot:?}; missed, kept gap-free, on {missed:?}",
         reads.len()
     );
-    // Since #1003 a plan is also scored at 1.4 times the step times, so where a start this soon would leave a gap on a
-    // warm phone, the plan starts later and stays gap-free; those reads are listed as missed. Most still meet both.
-    assert!(met * 2 > reads.len(), "met on {met} of {}", reads.len());
+    // Since #1003 a plan is also scored at 1.4 times the step times, with its start hold re-planned there. On the
+    // ladder's 59, 95, 154 and 238-character reads (and hk-150-b), starting within a second of the balanced plan's
+    // 2.25 to 2.85 s means a first pass whose later pieces come late on a warm phone; the plan starts at 3.7 to 5.5 s
+    // instead, gap-free at both rates. So 20 of 29 meet both targets and 4 more cannot: the floor is two thirds, not
+    // three quarters.
+    assert!(met * 3 >= reads.len() * 2, "met on {met} of {}", reads.len());
 }
 
 /// The search is bounded: openings are compared over the first

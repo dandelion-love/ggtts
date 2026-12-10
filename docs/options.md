@@ -343,7 +343,9 @@ at the existing clause and sentence marks between its chunks, up to the model pr
 (`Profile::hold_clause_s` and `hold_sentence_s`: 0.4 s and 0.8 s for a batching Qwen3-TTS voice), and what the marks
 cannot absorb is held before first audio, never as a gap inside a piece. The live plan chooses its chunks and its holds
 together, and the holds are planned again as each piece arrives, from how early or late it came. Off, a live read leaves
-an unavoidable wait as a gap. A read written whole (a file, a book) never holds, so its output is the same samples with
+an unavoidable wait as a gap. **It changes the chunk plan, not only the silence:** the live plan chooses its chunks
+knowing each mark may hold, and may grow a chunk to arrive up to the hold at the mark before it, so the same text can be
+cut differently with holds on and off (always at real clause marks). A read written whole (a file, a book) never holds, so its output is the same samples with
 the option on or off. Front ends: as `render.live_plan`.
 
 `render.batch_decode` ([#977](https://github.com/dandelion-love/ggtts/issues/977)): type enum `auto`, `whole`,

@@ -60,7 +60,11 @@ pub const BATCH_STREAM_RATE: ggtts_core::planning::StreamRate = ggtts_core::plan
     // (`bench1-phone-onerow`: about 85 ms a frame in a read's first round, 111 to 121 ms warm) and the app's one-chunk
     // 19-character read at RTF 1.25. The earlier 61 ms was the talker step alone. 85 ms is the early figure; the warm
     // one is what plans are also scored at (`ggtts_core::planning::PESSIMISM`, 1.4 times as long).
-    // Batched: Fold5 CLI step times, two rows 110 to 117 ms, four rows about 139 ms. A pass is costed 90 + 12 ms a
+    // Batched: Fold5 CLI step times, two rows 110 to 117 ms, four rows about 139 ms. Checked against whole-frame
+    // timings in #1003 and kept: `batch_bench` on the Fold5 times a four-row pass at 164 ms a step and a padded single
+    // at 156 ms in its first round, but costing passes at those (pass 153 ms + 2.7 ms a row) predicts the app ladder's
+    // RTF 11 to 47% high (mean 28%) and the 15-character line's first audio at 5.9 s against 4.8 s, where these
+    // constants fit the app within 14% (mean 8%, `cost_model_fit.rs`). The app's batched read runs faster than the bench. A pass is costed 90 + 12 ms a
     // live row (114 ms at two, 138 ms at four), and a padded graph's last live row at 102 ms: a padded graph steps
     // every row.
     solo_step_s: 0.085,

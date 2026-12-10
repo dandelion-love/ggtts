@@ -17,6 +17,12 @@ At 85 ms the balanced plan's first audio is predicted within 0.7 s of v1.0.8's o
 against 4.8 measured; 19: 3.82 / 3.5; 24: 4.18 / 3.7; 33: 4.58 / 3.9; 59, 95, 154: 2.85 / 2.8, 2.5, 2.5; 238: 2.25 /
 1.9), checked by `the_refitted_rate_predicts_v1_0_8_first_audio_within_0_7_s`.
 
+The batched terms were checked the same way and kept. On the Fold5, `batch_bench` (first round) times a four-row
+pass at 164 ms a step and a single request on the padded graph at 156 ms. Costing passes at those (153 ms + 2.7 ms a
+live row) predicts the app ladder's RTF 11 to 47% high (mean 28%) and the 15-character line's first audio at 5.9 s
+against 4.8 s measured. The current terms (90 ms + 12 ms a row) fit the app ladder within 14% (mean 8%). The app's
+batched read runs faster than the bench, so the bench's batched figures do not replace them.
+
 A lone piece runs at about RTF 1.1 to 1.25, so a live read owes some silence. The live plan now spends it at the clause
 and sentence marks between its chunks (`render.pause_holds`, on with `render.live_plan`): one scheduler chooses the
 cut plan, at real clause marks only, and a hold at each mark, scored as first audio + 0.5 x the silence held at marks

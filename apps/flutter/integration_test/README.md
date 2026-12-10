@@ -46,7 +46,8 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
 * **Speed.** The report's `ladder` lists each size and its character count, and `speed_check` gives the verdict, the
   bars applied, each size's RTF (from the timing panel's RTF line) and first audio, and each read compared with the
   baseline. The bars live in one place, `device_flows.py`:
-  * `RTF_BAR` (1.0): a `size-ladder` read of `MIN_GATED_CHARS` (15) or more characters fails at or above it.
+  * `RTF_BAR` (1.0): a `size-ladder` read of `SHORT_READ_CHARS` (20) or more characters fails at or above it, and
+    `SHORT_RTF_BAR` (1.15) holds the shorter gated reads, from `MIN_GATED_CHARS` (15) characters ([#971](https://github.com/dandelion-love/ggtts/issues/971)).
   * Against the phone's stored baseline, every read of every flow, keyed by flow and read label (the `ui-benchmark`
     flow counts as one read, `benchmark median`, the median of its measured runs): a read fails when its RTF rises
     by more than `RTF_RISE_ABS` (0.10) or `RTF_RISE_REL` (15%) of the baseline, whichever is larger, or its first

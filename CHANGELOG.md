@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.8 (2026-12-10)
+
 ### Changed
 
 - **The release gate holds reads under 20 characters to RTF 1.15** ([#971](https://github.com/dandelion-love/ggtts/issues/971)). A `size-ladder` read of 15 to 19 characters now fails at RTF 1.15 or above, and every read of 20 characters or more still fails at 1.0 (`SHORT_RTF_BAR` and `SHORT_READ_CHARS` in `apps/flutter/tool/device_flows.py`, reported in `speed_check.bars`). On a Galaxy Z Fold5 the 15-character read's median stayed about 1.07 after every cheap lever was measured: 2 predictor threads on a persistent pool, the carried decode and the worker placement. A read that short is mostly its fixed opener and first prefill. The bar is chosen by the ladder's own size, which the default ladder gives as 15, 30, 60, 100, 156 and 243.
@@ -27,6 +29,47 @@ that a merge places under a released heading is caught.
 - **Short and medium reads on a phone start sooner and run faster** ([#971](https://github.com/dandelion-love/ggtts/issues/971)). Under the Android device profiles the Qwen3-TTS engine plans a read for its 4 batch rows: a short opening chunk (up to 12 characters, cut at a clause mark), then the rest split evenly at clause marks, never below 8 characters or across a clause. The `auto` scheduler now batches plans of 2 chunks or more (it took 3 before), and draws the opener alone only when the plan is longer than one batch. On a Galaxy Z Fold5 the 97-character benchmark passage went from RTF 1.42-1.53 to 0.68-0.76 with first audio 3.6-4.2 s (was about 15-16.5 s), and a 156-character read from RTF 1.05 to 0.62. The plan of a read that batched before (a long story that opens with a short title) is unchanged. A set `render.chunk_ceiling`, another scheduler, steering, a trace, layer stats or `frame_all` streaming keep the old plan. The audio of an affected read changes, because its chunks change.
 - **The demo app no longer provides Android's text-to-speech engine** ([#941](https://github.com/dandelion-love/ggtts/issues/941)). The Flutter app is the only host, so the phone's text-to-speech settings list one "ggtts" engine, from the app you install. The demo's "Speak through Android's TTS" button is gone with it, and its screen now says other apps can send it text (share, or Read aloud in the selection menu) instead of offering it as an engine. The Flutter app's engine is unchanged.
 - **Android's system engine names the Chinese voice as the default for Chinese** ([#944](https://github.com/dandelion-love/ggtts/issues/944)). An app that sets Chinese (`zh`, or `zh-HK`) on ggtts now holds the voice listed under Chinese, `zh-hk-ggtts-qwen3`, rather than the Cantonese-listed one; both are the same Cantonese voice, and Mandarin (`zh-CN`, `zh-TW`) still has none. android/README.md now says how to make ReadEra's multilingual mode read Chinese text with ggtts: it files Chinese-script text under Chinese, and with no voice chosen there it reads with Google's engine without asking ggtts, so ggtts must be chosen under Chinese.
+
+### Measured speed
+
+Galaxy Z Fold5, default 1.7B model (4-bit talker), the app's default settings. RTF is generation time over the audio produced, with the model already loaded; below 1 is faster than real time. First audio is the time from Speak to the first piece handed to playback.
+
+| Read (characters) | RTF, median [range] | First audio, median | v1.0.7 | Rounds | Silence after the first piece |
+|---|---|---|---|---|---|
+| 15 | 1.07 [0.98–1.11] | 4.8 s | RTF 1.33, 5.9 s | 9 | none |
+| 19 | 1.02 [0.96–1.34] | 3.5 s | not measured | 9 | none |
+| 24 | 0.79 [0.74–0.85] | 3.7 s | not measured | 9 | none |
+| 33 | 0.58 [0.54–0.60] | 3.9 s | not measured | 9 | 0.1 s |
+| 59 | 0.64 [0.64–0.66] | 2.8 s | not measured | 3 | about 4.0 s |
+| 95 | 0.60 [0.58–0.62] | 2.5 s | not measured (97-character passage: RTF 1.44, 15.2 s) | 3 | about 8.3 s |
+| 154 | 0.51 [0.50–0.52] | 2.5 s | RTF 1.02, 17.3 s | 3 | about 16.8 s |
+| 238 (whole story) | 0.54 [0.54–0.55] | 1.9 s | RTF 0.64, 2.6 s | 3 | about 20.6 s |
+
+Command line on the same phone and build (`ggtts-render --story`, `hk_voice_343`, a fresh process per read), RTF median: 15 characters 1.24, 19 1.08, 24 0.86, 33 0.67, 59 0.57, 95 0.59, 154 0.44, 238 0.50.
+
+Every device flow against v1.0.7, same phone, one run each (release-gate device report at rc `72b5da87`):
+
+| Flow / read | v1.0.7 RTF, first audio | v1.0.8 RTF, first audio |
+|---|---|---|
+| short line (15 characters) | 1.33, 5.9 s | 1.04, 4.8 s |
+| UI benchmark passage (97 characters), median | 1.44, 15.2 s | 0.59, 3.1 s |
+| story start (154 characters) | 1.02, 17.3 s | 0.59, 4.0 s |
+| whole story (238 characters) | 0.64, 2.6 s | 0.55, 2.3 s |
+| long chunks (chunk ceiling 120, two chunks of about 33 s) | 1.26, 80.6 s | 0.89, 59.2 s |
+| replay: story start rendered / rendered again | 0.84 / 0.83, 13.9 / 13.2 s | 0.51 / 0.47, 2.8 / 2.4 s |
+| replay: spoken again from saved audio | first audio 0.5 s | first audio 0.3 s |
+| voice `hk_voice_777` on the ggml decoder | 3.72, 15.2 s | 2.95, 15.0 s |
+| EPUB chapter start (stopped) | 0.90, 5.9 s | 0.90, 6.1 s |
+| stop and speak again: the stopped read | 1.37, 2.6 s | 1.19, 2.2 s |
+| stop and speak again: speak again | 0.67, 2.4 s (not comparable) | 1.04, 4.4 s |
+
+The v1.0.7 "speak again" figure is not comparable: that release's flow typed into the text box before it was enabled, so it re-read the whole 243-character story (73.1 s of audio). [#982](https://github.com/dandelion-love/ggtts/issues/982) fixed the flow, so the read is now the 15-character line, and its RTF matches the short-line read.
+
+**Known issue: a pause after the first piece on medium and long reads.** From about 59 characters up, a read opens with a short first piece of about 2 s of audio. The next piece is the first row of a 4-row batch and plays only once that row is generated, so playback stops for 4 s (59 characters) to about 20 s (whole story). The read still finishes well under real time. Live reads will plan pieces against the measured generation rate in [#672](https://github.com/dandelion-love/ggtts/issues/672); the per-piece evidence is on [#918](https://github.com/dandelion-love/ggtts/issues/918). With a chunk ceiling of 120, first audio waits for the whole first chunk (59 s above).
+
+**Release gate.** CPU (fmt, clippy, build, test) and the Qwen GPU stage passed. Kitten's GPU stage is incomplete, as in earlier releases. The device report ran every flow except `fresh-install`, which was not run for this release, so the device stage is recorded as waived. Without the waiver the stage fails only on "speak again", against the non-comparable v1.0.7 figure above. Every size-ladder read is under its bar.
+
+**Method.** App: a debug build of the `uiflows` test package from rc `665674a6`, `apps/flutter/tool/device_flows.py`'s `size-ladder` flow, decoder `litert-gpu-fp16`, scheduler `batched`. Each round started at a battery of 33.0 °C or lower with saved reads cleared. Rounds at 15–33 characters include 2 order-control rounds, in which the 24-character read ran first and was no faster. On the command line every chunk was generated on its first draw: frames generated equal the frames written, and frames × 80 ms equals the decoded audio. Two rounds interrupted by another app's sign-in screen are excluded. Gaps are measured from the engine's per-piece hand-over times.
 
 ## v1.0.7 (2026-12-08)
 

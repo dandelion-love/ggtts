@@ -6,7 +6,37 @@ tags: [android, performance, planning]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-10T12:00:00-08:00 }
 ---
-# How we optimize
+# Status, 2026-12-10: the live plan is opt-in
+
+On a Galaxy Z Fold5 (one app round, phone at about 33 C) the live plan lost to v1.0.8's balanced plan:
+
+| Characters | First piece, live (v1.0.8) | RTF, live (v1.0.8) |
+|---|---|---|
+| 15 | 4.9 s (4.8 s) | 1.18 (1.07) |
+| 19 | 6.4 s (3.5 s) | 1.25 (1.02) |
+| 24 | 7.5 s (3.7 s) | 1.07 (0.79) |
+| 33 | 11.5 s (3.9 s) | 1.23 (0.58) |
+| 59 | 6.5 s (2.8 s) | 0.89 (0.64) |
+| 95 | 6.9 s (2.5 s) | 1.05 (0.60) |
+| 154 | 6.9 s (2.5 s) | 0.90 (0.51) |
+| 238 | 4.3 s (1.9 s) | 0.65 (0.54) |
+
+The only clear gain was the read with a chunk ceiling of 120, which heard its first audio after 6.7 s instead of
+59 s. So a live read keeps the balanced plan unless `render.live_plan` asks for it.
+
+The model below priced a step on a graph of one row at 61 ms. That number was never measured as a whole frame:
+
+- On the phone a whole frame takes about 85 ms on one row early in a read, counting the talker, the code predictor and
+  the prefill. The app's 19-character read drew about 75 frames (5.11 s of audio) in 6.39 s.
+- It takes 111 to 121 ms warm (`batch_bench --rows 1`, three runs, medians 111.0 to 117.2 ms for a single draw and
+  111.9 to 120.5 ms on a graph of one row).
+- At 80 ms of audio a frame, a chunk drawn alone therefore plays at an RTF of 1.1 to 1.5 before its edge frames, about
+  1.25 with them. It falls behind playback rather than building a queue.
+
+Re-predicted at 85 ms a frame, the balanced plan's first audio is within 0.7 s of v1.0.8's on all eight reads. No
+live plan starts by 3 s without a gap on the 59 to 154-character reads. A new plan goes back to the phone only if, at
+the refitted rate, it beats v1.0.8 on first audio and on silence together.
+
 
 1. **Define the objective per use first.** A live read means no gaps after first audio. A short line means fast
    first audio. Offline output means throughput. The metric follows from the use.

@@ -773,6 +773,15 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "live_plan": {
+          "default": false,
+          "description": "Plan a read heard as it is made (a sink, --stream) against the engine's cost model: pieces sized so                queued audio covers the predicted wait for the next, its first chunks drawn alone where that is                predicted to help (#672). Off by default: a live read keeps the balanced plan, as a file does. A read                written whole ignores it.",
+          "type": "boolean",
+          "x-ggtts-flags": [
+            "--live-plan"
+          ],
+          "x-ggtts-phase": "render"
+        },
         "measure_timings": {
           "default": false,
           "description": "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",

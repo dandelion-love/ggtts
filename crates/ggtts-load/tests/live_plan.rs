@@ -1,7 +1,8 @@
 //! #672: a binding plans a read from the path it takes. A read handed to a sink piece by piece (the app's reader, the
 //! Android TTS service, a Python `render_stream`) is heard as it is made, so it gets the plan that plays without gaps.
 //! A read returned whole gets the full-speed balanced plan. Every binding renders through `binding::render_document*`,
-//! so this is where the goal is decided for all of them.
+//! so this is where the goal is decided for all of them. The live plan is opt-in (`render.live_plan`): by default a
+//! read handed to a sink keeps the balanced plan, as v1.0.8 did.
 
 use ggtts_core::options::Options;
 use ggtts_core::planning::PlanningMode;
@@ -30,12 +31,19 @@ fn planned(mode: PlanningMode) -> Vec<String> {
         .filter(|l| !l.is_empty())
         .map(String::from)
         .collect();
-    let profile = Options::default().chunk_profile_for(&LIVE, mode);
+    let profile = live_opts().chunk_profile_for(&LIVE, mode);
     plan(&profile, &paragraphs, profile.story_ceiling)
         .unwrap()
         .into_iter()
         .map(|c| c.text)
         .collect()
+}
+
+/// The options with `render.live_plan` on.
+fn live_opts() -> Options {
+    let mut o = Options::default();
+    o.render.live_plan = true;
+    o
 }
 
 /// The chunk texts the engine was asked to read, first draws only.
@@ -50,7 +58,7 @@ fn drawn(engine: &FakeEngine) -> Vec<String> {
 }
 
 #[test]
-fn a_streamed_read_gets_the_live_plan_and_a_whole_read_the_balanced_plan() {
+fn with_live_plan_a_streamed_read_gets_the_live_plan_and_a_whole_read_the_balanced_plan() {
     let live = planned(PlanningMode::Playback);
     let balanced = planned(PlanningMode::Offline);
     assert_ne!(
@@ -64,7 +72,7 @@ fn a_streamed_read_gets_the_live_plan_and_a_whole_read_the_balanced_plan() {
         pieces += 1;
         true
     };
-    binding::render_document(&mut streamed, &story(), &Options::default(), Some(&mut sink)).unwrap();
+    binding::render_document(&mut streamed, &story(), &live_opts(), Some(&mut sink)).unwrap();
     assert_eq!(
         drawn(&streamed),
         live,
@@ -73,7 +81,7 @@ fn a_streamed_read_gets_the_live_plan_and_a_whole_read_the_balanced_plan() {
     assert_eq!(pieces, live.len());
 
     let mut whole = FakeEngine::with_profile(LIVE, Default::default(), Default::default());
-    binding::render_document(&mut whole, &story(), &Options::default(), None).unwrap();
+    binding::render_document(&mut whole, &story(), &live_opts(), None).unwrap();
     assert_eq!(
         drawn(&whole),
         balanced,
@@ -83,6 +91,23 @@ fn a_streamed_read_gets_the_live_plan_and_a_whole_read_the_balanced_plan() {
     // The evidence stream is live too.
     let mut evidence = FakeEngine::with_profile(LIVE, Default::default(), Default::default());
     let mut keep = |_: ggtts_core::pipeline::StreamEvidencePiece<'_>| true;
-    binding::render_document_evidence(&mut evidence, &story(), &Options::default(), &mut keep).unwrap();
+    binding::render_document_evidence(&mut evidence, &story(), &live_opts(), &mut keep).unwrap();
     assert_eq!(drawn(&evidence), live);
+}
+
+/// By default (`render.live_plan` unset) a read handed to a sink keeps the balanced plan: on a Galaxy Z Fold5 the live
+/// plan started later than the balanced one (#672).
+#[test]
+fn by_default_a_streamed_read_keeps_the_balanced_plan() {
+    let balanced = planned(PlanningMode::Offline);
+    let mut streamed = FakeEngine::with_profile(LIVE, Default::default(), Default::default());
+    let mut sink = |_: &[f32], _: u32| true;
+    binding::render_document(&mut streamed, &story(), &Options::default(), Some(&mut sink)).unwrap();
+    assert_eq!(drawn(&streamed), balanced);
+    let live_plan = planned(PlanningMode::Playback);
+    assert_ne!(
+        drawn(&streamed),
+        live_plan,
+        "the opt-in plan differs, so the test can tell them apart"
+    );
 }

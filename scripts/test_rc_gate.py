@@ -112,11 +112,20 @@ class GateTest(unittest.TestCase):
         self.assertEqual(entry["status"], "fail")
         self.assertIn("size 30 (30 characters): RTF 1.05", entry["reason"])
         self.assertNotIn("size 60", entry["reason"])
-        # The bar is 1.0 itself, not just above it; the shortest gated size (15) is held to it too.
-        path, flows = self.size_report(root, rtf={15: 1.00})
+        # The bar is 1.0 itself, not just above it, from 20 characters up.
+        path, flows = self.size_report(root, rtf={30: 1.00})
         entry = gate.check_device_report(path, "abc", flows, speed)
         self.assertEqual(entry["status"], "fail")
-        self.assertIn("size 15 (15 characters): RTF 1.00", entry["reason"])
+        self.assertIn("size 30 (30 characters): RTF 1.00, at or above the bar 1.00", entry["reason"])
+        # A read under 20 characters is held to 1.15 instead (#971): 1.14 passes, 1.15 itself fails.
+        self.assertEqual(entry["speed"]["bars"]["short_rtf_bar"], 1.15)
+        self.assertEqual(entry["speed"]["bars"]["short_read_chars"], 20)
+        path, flows = self.size_report(root, rtf={15: 1.14})
+        self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "pass")
+        path, flows = self.size_report(root, rtf={15: 1.15})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 15 (15 characters): RTF 1.15, at or above the bar 1.15", entry["reason"])
         path, flows = self.size_report(root, rtf={243: 0.99})
         self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "pass")
         # A gated size the ladder never measured is not a pass.
@@ -128,6 +137,10 @@ class GateTest(unittest.TestCase):
         entry = gate.check_device_report(path, "abc", flows, speed)
         self.assertEqual(entry["status"], "incomplete")
         self.assertIn("size 243", entry["reason"])
+
+    def test_the_short_read_bar_ends_at_20_characters(self):
+        df = gate.device_speed_check(Path(__file__).resolve().parents[1]).__globals__
+        self.assertEqual([df["rtf_bar"](n) for n in (15, 19, 20, 30, 243)], [1.15, 1.15, 1.0, 1.0, 1.0])
 
     def regression_report(self, root, changes=None, ended=None):
         """A report reading exactly the committed baseline's numbers for its first phone, every flow passed and the

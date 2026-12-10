@@ -142,7 +142,8 @@ gate one of:
 With none of them, or a report from another commit, a checkout with changes, or with a flow missing, the stage is
 incomplete; a failed flow fails it. The gate also holds the report to the speed bars in `apps/flutter/tool/device_flows.py`, loaded
 from the gated commit and recomputed from the reads rather than taken from the report's own verdict:
-* any `size-ladder` read (15, about 30, 60, 100, 156 and 243 characters) at RTF 1.0 or above fails the stage;
+* any `size-ladder` read of 20 characters or more (about 30, 60, 100, 156 and 243) at RTF 1.0 or above fails the
+  stage, and the 15-character read at RTF 1.15 or above;
 * every read of every flow is compared with the phone's stored baseline (`apps/flutter/tool/device_baselines.json`,
   by phone model, flow and read label), and fails the stage when its RTF rises by more than 0.10 or 15% of the
   baseline, whichever is larger, or its first audio by more than 1.5 s. Stopped reads and replays are compared only

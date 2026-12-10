@@ -576,7 +576,7 @@ impl Talker {
         cancel: Option<&ggtts_core::cancel::CancelSignal>,
     ) -> Result<ggtts_core::cancel::CancelOutcome<Vec<Generation>>, EngineError> {
         use ggtts_core::cancel::CancelOutcome;
-        crate::cpu::log_placement();
+        self.place_cpu_workers();
         let stopped = || cancel.is_some_and(|s| s.is_cancelled());
         if stopped() {
             return Ok(CancelOutcome::Stopped);

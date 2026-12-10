@@ -1267,6 +1267,12 @@ impl Talker {
         )
     }
 
+    /// Place the talker pool's workers for the CPUs the process may use now, before a read (#986,
+    /// [`Cpu::place_workers`](crate::cpu::Cpu::place_workers)).
+    pub(crate) fn place_cpu_workers(&mut self) {
+        self.model.cpu.place_workers();
+    }
+
     /// Every generate entry point's body: layer outputs, step and frame hooks, and a cancel signal, all optional.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn generate_steered_inner(
@@ -1285,7 +1291,7 @@ impl Talker {
         mut on_frame: Option<&mut FrameHook<'_>>,
         cancel: Option<&ggtts_core::cancel::CancelSignal>,
     ) -> Result<ggtts_core::cancel::CancelOutcome<Generation>, EngineError> {
-        crate::cpu::log_placement();
+        self.place_cpu_workers();
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Ok(ggtts_core::cancel::CancelOutcome::Stopped);
         }

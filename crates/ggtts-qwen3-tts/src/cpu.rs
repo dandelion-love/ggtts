@@ -7,34 +7,25 @@ use std::ptr;
 use ggtts_core::engine::EngineError;
 use ggtts_ggml_sys as g;
 
-/// Where the talker's pool put its workers ([`worker_cpus`]), once per process, for the first read's log: the load
-/// itself runs before a host's logger is installed.
-pub static PLACEMENT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// Log [`PLACEMENT`] once per process, at the first read after it is set.
-pub fn log_placement() {
-    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if let Some(p) = PLACEMENT.get() {
-        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            tracing::info!(target: "ggtts", component = "cpu", event = "pool_pinned", "{p}");
-        }
-    }
-}
-
-/// The CPUs a pool of `threads` threads keeps its `threads - 1` workers on (#986): the allowed CPUs whose capacity is
-/// above the smallest and below the largest, the middle cluster of a phone's CPU. The computing thread, left to the
+/// The CPUs a pool of `threads` threads keeps its `threads - 1` workers on (#986): the CPUs whose capacity is above
+/// the smallest and below the largest, the middle cluster of a phone's CPU. [`Cpu::place_workers`] narrows it to the
+/// CPUs the process may use at the time. The computing thread, left to the
 /// scheduler, then has the biggest core to itself, and no worker lands on a little core. On a Galaxy Z Fold5 Android's
 /// scheduler sometimes kept two of the pool's threads on the one prime core. ggml's barrier spins, so each wait then
 /// lasted a scheduler slice, and the first prefill after load took 13-35 s instead of 0.4 s. Each worker gets the
 /// whole cluster, never one core: a thread held to a single core the CPU controller pauses has its affinity reset.
 /// Empty, so nothing is pinned, when the capacities cannot be read, when the middle cluster has fewer CPUs than the
-/// workers, for one thread, or with `GGTTS_CPU_PIN=0`.
+/// workers, for one thread, or with `GGTTS_CPU_PIN=0`. Every CPU the system has counts, not only those allowed now:
+/// a load in the background, held to the little cores, still finds the cluster for the reads after it.
 pub fn worker_cpus(threads: usize) -> Vec<usize> {
     if threads < 2 || std::env::var("GGTTS_CPU_PIN").is_ok_and(|v| v == "0") {
         return Vec::new();
     }
     let mut ranked: Vec<(u64, usize)> = Vec::new();
-    for cpu in allowed_cpu_list() {
+    for cpu in 0..CPU_LIMIT {
+        if !std::path::Path::new(&format!("/sys/devices/system/cpu/cpu{cpu}")).exists() {
+            break;
+        }
         let path = format!("/sys/devices/system/cpu/cpu{cpu}/cpu_capacity");
         match std::fs::read_to_string(&path)
             .ok()
@@ -45,6 +36,22 @@ pub fn worker_cpus(threads: usize) -> Vec<usize> {
         }
     }
     pick_worker_cpus(ranked, threads)
+}
+
+/// CPU numbers [`worker_cpus`] looks at, ggml's own limit.
+const CPU_LIMIT: usize = 512;
+
+/// Where the workers go, given the middle cluster `middle` and the CPUs `allowed` now: the cluster's allowed CPUs when
+/// they are at least `workers`, else every allowed CPU, which undoes the pin. Android narrows a thread's CPUs to its
+/// process's cpuset (on a Galaxy Z Fold5, `0-2` in the background, `0-6` in the foreground and `0-7` on top), so
+/// three workers kept to the one middle CPU a cpuset might leave would spin on one core, the stall the pin removes.
+pub fn worker_target(middle: &[usize], allowed: &[usize], workers: usize) -> Vec<usize> {
+    let kept: Vec<usize> = middle.iter().copied().filter(|c| allowed.contains(c)).collect();
+    if kept.len() >= workers.max(1) {
+        kept
+    } else {
+        allowed.to_vec()
+    }
 }
 
 /// [`worker_cpus`]' choice from `(capacity, cpu)` pairs: the CPUs strictly between the smallest and largest capacity,
@@ -206,9 +213,48 @@ pub struct Cpu {
     /// `persistent`); none makes ggml start a disposable one per compute. Declared last, so it is freed after the
     /// backends that use it ([`Drop`] frees those first).
     pool: Option<g::ThreadPool>,
+    /// The pool's worker threads, when they are placed (#986); empty when they are left to the scheduler.
+    workers: Vec<i32>,
+    /// The middle cluster the workers are kept to ([`worker_cpus`]).
+    middle: Vec<usize>,
+    /// The CPUs the workers were last logged on, so a read logs only a change.
+    logged: Option<Vec<usize>>,
 }
 
 impl Cpu {
+    /// Place the pool's workers for the CPUs this process may use now ([`worker_target`]), and log where they went
+    /// when that changed. Called before each read: Android rewrites a thread's CPUs when its process moves between
+    /// cpusets, so a placement made at load may be gone, or may no longer fit. Nothing when the workers are not placed.
+    pub fn place_workers(&mut self) {
+        if self.workers.is_empty() {
+            return;
+        }
+        let (target, pinned) = self.apply_placement();
+        if self.logged.as_ref() != Some(&target) {
+            let pin = if target.iter().all(|c| self.middle.contains(c)) {
+                "kept to"
+            } else {
+                "unpinned, on"
+            };
+            tracing::info!(
+                target: "ggtts",
+                component = "cpu",
+                event = "pool_placed",
+                "CPU pool: {pinned} of {} workers {pin} CPUs {target:?} (middle cluster {:?})",
+                self.workers.len(),
+                self.middle
+            );
+            self.logged = Some(target);
+        }
+    }
+
+    /// Set the workers' CPUs to [`worker_target`] for now; returns the CPUs and how many workers took them.
+    fn apply_placement(&self) -> (Vec<usize>, usize) {
+        let target = worker_target(&self.middle, &allowed_cpu_list(), self.workers.len());
+        let pinned = pin_threads(&self.workers, &target);
+        (target, pinned)
+    }
+
     /// Before a compute: the CPU backends get the configured threads, capped at the CPUs this process may use now,
     /// and at the persistent pool's threads when there is one. The last cap is ours, not ggml's: ggml caps a compute
     /// at its pool only when built without OpenMP, and with OpenMP a compute asking for more threads than the pool has
@@ -237,9 +283,10 @@ impl Cpu {
         self.set_persistent_pool_placed(persistent, false)
     }
 
-    /// As [`set_persistent_pool`](Self::set_persistent_pool); with `pin`, the pool's workers are pinned one to a core
-    /// ([`worker_cpus`], #986), and the computing thread is left to the scheduler. Pinning changes where the threads
-    /// run, never the samples.
+    /// As [`set_persistent_pool`](Self::set_persistent_pool); with `pin`, the pool's workers are kept to the middle
+    /// CPU cluster ([`worker_cpus`], #986), each allowed all of it, and the computing thread is left to the scheduler.
+    /// [`place_workers`](Self::place_workers) checks the placement again before each read. Pinning changes where the
+    /// threads run, never the samples.
     pub fn set_persistent_pool_placed(&mut self, persistent: bool, pin: bool) -> Result<(), EngineError> {
         if !persistent {
             // SAFETY: both handles are live or null; a null pool detaches.
@@ -248,6 +295,7 @@ impl Cpu {
                 g::detach_threadpool(self.fallback);
             }
             self.pool = None;
+            self.workers = Vec::new();
             return Ok(());
         }
         // Made once, at the threads of the first call: a later call, even after the threads change, keeps it, so the
@@ -260,6 +308,12 @@ impl Cpu {
             let threads = self.threads.max(1);
             let cpus = if pin { worker_cpus(threads as usize) } else { Vec::new() };
             // ggml's workers take the name of the thread that starts them, so a name of our own marks them.
+            // Workers of an earlier pool in this process carry the name too, so only new ones count.
+            let earlier = if cpus.is_empty() {
+                Vec::new()
+            } else {
+                named_tasks(WORKER_NAME)
+            };
             let renamed = if cpus.is_empty() {
                 None
             } else {
@@ -271,11 +325,12 @@ impl Cpu {
             }
             let pool = made.map_err(|e| EngineError(format!("load.cpu_threadpool persistent: {e}")))?;
             if !cpus.is_empty() {
-                let workers = named_tasks(WORKER_NAME);
-                let pinned = pin_threads(&workers, &cpus);
-                let _ = PLACEMENT.set(format!(
-                    "CPU pool of {threads} threads: {pinned} workers kept to CPUs {cpus:?}"
-                ));
+                self.workers = named_tasks(WORKER_NAME)
+                    .into_iter()
+                    .filter(|t| !earlier.contains(t))
+                    .collect();
+                self.middle = cpus;
+                self.apply_placement();
             }
             let mut attached = false;
             for b in [self.backend, self.fallback] {
@@ -336,6 +391,9 @@ impl Cpu {
                 threads,
                 beside: None,
                 pool: None,
+                workers: Vec::new(),
+                middle: Vec::new(),
+                logged: None,
             })
         }
     }
@@ -401,6 +459,20 @@ mod pin_tests {
         assert_eq!(pick_worker_cpus(sd8g2(), 4), vec![3, 4, 5, 6]);
         assert_eq!(pick_worker_cpus(sd8g2(), 5), vec![3, 4, 5, 6]);
         assert_eq!(pick_worker_cpus(sd8g2(), 2), vec![3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn a_cpuset_that_leaves_too_few_middle_cpus_undoes_the_pin() {
+        use super::worker_target;
+        let middle = [3, 4, 5, 6];
+        // Top app (0-7) and foreground (0-6): the whole cluster.
+        assert_eq!(worker_target(&middle, &[0, 1, 2, 3, 4, 5, 6, 7], 3), vec![3, 4, 5, 6]);
+        assert_eq!(worker_target(&middle, &[0, 1, 2, 3, 4, 5, 6], 3), vec![3, 4, 5, 6]);
+        // Background on a Fold5 (0-2): no middle CPU, so every allowed CPU.
+        assert_eq!(worker_target(&middle, &[0, 1, 2], 3), vec![0, 1, 2]);
+        // A cpuset of the little cores and one middle core: three workers would share CPU 3, so they get all four.
+        assert_eq!(worker_target(&middle, &[0, 1, 2, 3], 3), vec![0, 1, 2, 3]);
+        assert_eq!(worker_target(&middle, &[0, 1, 2, 3, 4], 2), vec![3, 4]);
     }
 
     #[test]

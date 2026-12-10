@@ -23,6 +23,11 @@ FIXTURE_BASELINES = Path(__file__).with_name("tests") / "fixtures" / "device_bas
 GATED_SPEED_CHECK = gate.device_speed_check
 
 
+def df_last_size(report):
+    """The size of the last rung of a report's ladder (the read a test drops)."""
+    return report["ladder"][-1]["size"]
+
+
 def fixture_speed(root):
     """device_flows.check_speed from `root`, comparing with the fixture baseline."""
     check = GATED_SPEED_CHECK(root)
@@ -101,18 +106,26 @@ class GateTest(unittest.TestCase):
         self.assertEqual(gate.check_device_report(Path(tempfile.mkdtemp()) / "none.json", "abc", flows)["status"],
                          "incomplete")
 
-    def size_report(self, root, rtf=None, first=None, model="SM-F946B"):
-        """A device report whose size-ladder reads all complete at RTF 0.60 and first audio 3.0 s, except the sizes
-        named in `rtf` and `first`. The model has no stored baseline unless a test gives one."""
+    def size_report(self, root, rtf=None, first=None, model="SM-F946B", silence=None):
+        """A device report whose size-ladder reads (every text of the clip-size fixture, three per size) all complete
+        at RTF 0.60, first audio 3.0 s and no silence after first audio, except where `rtf`, `first` or `silence`
+        name a size (every text at that size) or a read label. `silence` gives the gaps after each piece, as the
+        engine log yields them. The model has no stored baseline unless a test gives one."""
         df = GATED_SPEED_CHECK(root).__globals__
-        rtf, first = rtf or {}, first or {}
-        reads = [{"label": df["ladder_label"](n), "ended": "completed", "first_audio_s": first.get(n, 3.0),
-                  "rtf_line": f"RTF {rtf.get(n, 0.60):.2f}: generation time 6.0 s for 10.0 s of audio"}
-                 for n in df["LADDER"]]
+        rtf, first, silence = rtf or {}, first or {}, silence or {}
+
+        def pick(table, rung, default):
+            return table.get(rung["label"], table.get(rung["size"], default))
+
+        rungs = df["ladder"]("test")
+        reads = [{"label": r["label"], "ended": "completed", "first_audio_s": pick(first, r, 3.0),
+                  "rtf_line": f"RTF {pick(rtf, r, 0.60):.2f}: generation time 6.0 s for 10.0 s of audio",
+                  "engine": {"silences_s": pick(silence, r, [0.0, 0.0])}}
+                 for r in rungs]
         flows = [{"name": n, "passed": True, **({"reads": reads} if n == "size-ladder" else {})}
                  for n in gate.device_flow_names(root)]
-        return self.device_report(root, flows=flows, phone={"model": model},
-                                  ladder=[{"size": n, "characters": n} for n in df["LADDER"]])
+        ladder = [{k: r[k] for k in ("size", "id", "label", "source", "characters", "position")} for r in rungs]
+        return self.device_report(root, flows=flows, phone={"model": model}, ladder=ladder)
 
     def test_a_clip_size_at_rtf_1_or_more_fails_the_device_stage(self):
         root = Path(__file__).resolve().parents[1]
@@ -125,13 +138,14 @@ class GateTest(unittest.TestCase):
         path, flows = self.size_report(root, rtf={30: 1.05})
         entry = gate.check_device_report(path, "abc", flows, speed)
         self.assertEqual(entry["status"], "fail")
-        self.assertIn("size 30 (30 characters): RTF 1.05", entry["reason"])
+        self.assertIn("size 30 (29-30 characters): RTF 1.05", entry["reason"])
+        self.assertIn("median of 3", entry["reason"])
         self.assertNotIn("size 60", entry["reason"])
         # The bar is 1.0 itself, not just above it, from 20 characters up.
         path, flows = self.size_report(root, rtf={30: 1.00})
         entry = gate.check_device_report(path, "abc", flows, speed)
         self.assertEqual(entry["status"], "fail")
-        self.assertIn("size 30 (30 characters): RTF 1.00, at or above the bar 1.00", entry["reason"])
+        self.assertIn("size 30 (29-30 characters): RTF 1.00, at or above the bar 1.00", entry["reason"])
         # A read under 20 characters is held to 1.15 instead (#971): 1.14 passes, 1.15 itself fails.
         self.assertEqual(entry["speed"]["bars"]["short_rtf_bar"], 1.15)
         self.assertEqual(entry["speed"]["bars"]["short_read_chars"], 20)
@@ -140,8 +154,8 @@ class GateTest(unittest.TestCase):
         path, flows = self.size_report(root, rtf={15: 1.15})
         entry = gate.check_device_report(path, "abc", flows, speed)
         self.assertEqual(entry["status"], "fail")
-        self.assertIn("size 15 (15 characters): RTF 1.15, at or above the bar 1.15", entry["reason"])
-        path, flows = self.size_report(root, rtf={243: 0.99})
+        self.assertIn("size 15 (14-15 characters): RTF 1.15, at or above the bar 1.15", entry["reason"])
+        path, flows = self.size_report(root, rtf={240: 0.99})
         self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "pass")
         # A gated size the ladder never measured is not a pass.
         path, flows = self.size_report(root)
@@ -151,7 +165,117 @@ class GateTest(unittest.TestCase):
         path.write_text(json.dumps(data), encoding="utf-8")
         entry = gate.check_device_report(path, "abc", flows, speed)
         self.assertEqual(entry["status"], "incomplete")
-        self.assertIn("size 243", entry["reason"])
+        self.assertIn("size " + str(df_last_size(data)), entry["reason"])
+
+    def test_each_size_is_judged_by_the_median_of_its_three_texts(self):
+        root = Path(__file__).resolve().parents[1]
+        speed = gate.device_speed_check(root)
+        # One slow text of three: the median stays under the bar and the size passes.
+        path, flows = self.size_report(root, rtf={"size 60 hk-060-a": 1.30})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        row = next(r for r in entry["speed"]["sizes"] if r["size"] == 60)
+        self.assertEqual((row["measured"], row["rtf"], row["rtf_range"]), (3, 0.60, [0.60, 1.30]))
+        # Two of three: the median is over and the size fails, naming the range.
+        path, flows = self.size_report(root, rtf={"size 60 hk-060-a": 1.30, "size 60 hk-060-c": 1.10})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 60 (59-60 characters): RTF 1.10, at or above the bar 1.00 (median of 3, range "
+                      "0.60-1.30)", entry["reason"])
+
+    def test_a_planted_4_s_gap_is_found_and_reported_and_fails_once_gaps_block(self):
+        root = Path(__file__).resolve().parents[1]
+        speed = gate.device_speed_check(root)
+        df = speed.__globals__
+        self.assertIs(df["GAPS_BLOCK"], False)  # report-only until a default plan passes the bar
+        self.assertEqual(df["GAP_BAR_S"], 1.0)
+        # No silence: the gap check passes.
+        path, flows = self.size_report(root)
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        self.assertEqual(entry["speed"]["gaps"]["status"], "pass")
+        # The plant: a 4 s gap after the first piece on every 100-character read. Found and named, not failing yet.
+        path, flows = self.size_report(root, silence={100: [4.0, 0.0, 0.0]})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        gaps = entry["speed"]["gaps"]
+        self.assertEqual((gaps["status"], gaps["blocking"]), ("fail", False))
+        self.assertIn("size 100: median silence after first audio 4.0 s, over the bar 1.0 s", gaps["problems"][0])
+        # The one-line switch: with GAPS_BLOCK on, the same report fails the device stage.
+        df["GAPS_BLOCK"] = True
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 100: median silence after first audio 4.0 s", entry["reason"])
+        # Every gap counts, not only the first: two 0.6 s gaps later in the read are 1.2 s of silence.
+        path, flows = self.size_report(root, silence={150: [0.0, 0.6, 0.0, 0.6]})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn("size 150: median silence after first audio 1.2 s", entry["reason"])
+        # Under the bar passes; a read with no engine log is not measured, so not a pass.
+        path, flows = self.size_report(root, silence={150: [0.5, 0.4]})
+        self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "pass")
+        path, flows = self.size_report(root, silence={"size 25 hk-025-b": None})
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("size 25: silence not measured on 1 of 3 reads", entry["reason"])
+
+    def test_a_ladder_from_one_source_text_is_refused(self):
+        root = Path(__file__).resolve().parents[1]
+        speed = gate.device_speed_check(root)
+        path, flows = self.size_report(root)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        # The pre-#991 ladder: one rung per size cut from the story, so one source text.
+        for rung in data["ladder"]:
+            rung.pop("source")
+        path.write_text(json.dumps(data), encoding="utf-8")
+        entry = gate.check_device_report(path, "abc", flows, speed)
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("every ladder size comes from one source text", entry["reason"])
+        self.assertIn("crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json", entry["reason"])
+        for rung in data["ladder"]:
+            rung["source"] = "one story"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "incomplete")
+
+    def test_the_engine_log_gives_each_read_its_gaps_and_step_times(self):
+        root = Path(__file__).resolve().parents[1]
+        df = GATED_SPEED_CHECK(root).__globals__
+        start = 1765400000.0
+        steps = {"frames": 120, "talker_step_ms": 61.2, "code_predictor_ms": 38.5, "decode_ms": 7.1}
+
+        def line(t, text):
+            return f"  {start + t:.3f}  26919 27570 I ggtts   : ggtts: {text}"
+
+        log = [
+            line(0.0, "read start: scheduler batched, stream unit chunk, backend ggml-cpu, 3 chunks of [19, 40, 36] "
+                      'characterscomponent="render"event="start"fields_json={"backend":"ggml-cpu"}'),
+            line(4.0, 'piece 1: 4.00 s of audio, handed over after 4.00 s of engine time (4.00 s of audio so far)'
+                      'component="render"event="piece"fields_json={"index":1,"audio_s":4.0,"at_s":4.0}'),
+            # Piece 2 arrives 6 s after piece 1 started playing: 2 s of silence.
+            line(10.0, 'piece 2: 8.00 s of audio, handed over after 10.00 s of engine time (12.00 s of audio so far)'
+                       'component="render"event="piece"fields_json={"index":2,"audio_s":8.0,"at_s":10.0}'),
+            # Piece 3 arrives while piece 2 plays (it ends at 18 s): no silence.
+            line(15.0, 'piece 3: 7.00 s of audio, handed over after 15.00 s of engine time (19.00 s of audio so far)'
+                       'component="render"event="piece"fields_json={"index":3,"audio_s":7.0,"at_s":15.0}'),
+            line(15.1, "read done: 3 pieces, 19.00 s of audio in 15.10 s of engine time (RTF 0.795; 15.10 s wall)"
+                       'component="render"event="end"fields_json=' + json.dumps({"rtf": 0.795, "steps": steps})),
+            "--------- beginning of main",
+        ]
+        reads = df["engine_reads"](log)
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(reads[0]["chunk_chars"], [19, 40, 36])
+        self.assertEqual(df["silences"](reads[0]["pieces"]), [2.0, 0.0])
+        flows = [{"name": "size-ladder", "reads": [
+            {"label": "a", "started_epoch_ms": (start - 0.5) * 1000, "ended_epoch_ms": (start + 30) * 1000},
+            {"label": "replayed", "started_epoch_ms": (start + 60) * 1000, "ended_epoch_ms": (start + 61) * 1000}]}]
+        self.assertEqual(df["attach_engine"](flows, reads), 1)
+        got = flows[0]["reads"][0]["engine"]
+        self.assertEqual((got["silences_s"], got["steps"], got["pieces"]), ([2.0, 0.0], steps, 3))
+        self.assertNotIn("engine", flows[0]["reads"][1])
+        self.assertEqual(df["silence_s"](flows[0]["reads"][0]), 2.0)
+        # A late piece after the read had caught up counts again: silence before pieces 2 and 3.
+        self.assertEqual(df["silences"]([{"wall_s": 0, "audio_s": 1}, {"wall_s": 3, "audio_s": 1},
+                                         {"wall_s": 6, "audio_s": 1}]), [2.0, 2.0])
 
     def test_the_short_read_bar_ends_at_20_characters(self):
         df = gate.device_speed_check(Path(__file__).resolve().parents[1]).__globals__
@@ -296,7 +420,7 @@ class GateTest(unittest.TestCase):
         args = type("A", (), {"device_serial": None, "device_report": str(path), "device_waiver": None})()
         entry = gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")
         self.assertEqual(entry["status"], "fail")
-        self.assertIn("size 100 (100 characters): RTF 1.05", entry["reason"])
+        self.assertIn("size 100 (98-100 characters): RTF 1.05", entry["reason"])
         path, _ = self.size_report(root)
         args.device_report = str(path)
         self.assertEqual(gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")["status"], "pass")
@@ -306,17 +430,30 @@ class GateTest(unittest.TestCase):
         self.assertEqual(entry["status"], "fail")
         self.assertIn("story-46s / whole story: RTF 0.64 -> 0.75", entry["reason"])
 
-    def test_the_ladder_is_cut_from_the_flow_texts_at_punctuation(self):
+    def test_the_ladder_reads_every_fixture_text_in_an_order_shuffled_per_run(self):
         root = Path(__file__).resolve().parents[1]
         df = GATED_SPEED_CHECK(root).__globals__
-        rungs = df["texts"]()["ladder"]
-        self.assertEqual([r["size"] for r in rungs], [15, 30, 60, 100, 156, 243])
-        for r in rungs:
-            self.assertIn(r["text"][-1], df["CUT"], r["size"])
-            self.assertLess(abs(r["characters"] - r["size"]), 8, r["size"])
-        self.assertEqual(rungs[0]["text"], df["SHORT"])
-        self.assertEqual(rungs[4]["text"], df["texts"]()["story_start"])
-        self.assertEqual(rungs[5]["text"], df["texts"]()["story"])
+        fixture = json.loads((root / "crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json").read_text(encoding="utf-8"))
+        one, two = df["ladder"]("20261210T000000Z"), df["ladder"]("20261211T000000Z")
+        # Every fixture text once, three per size, each naming its source and labelled by size and id.
+        self.assertEqual(sorted(r["id"] for r in one), sorted(i["id"] for i in fixture))
+        self.assertEqual(sorted({r["size"] for r in one}), df["LADDER"])
+        self.assertEqual({sum(1 for r in one if r["size"] == n) for n in df["LADDER"]}, {3})
+        texts = {i["id"]: i["text"] for i in fixture}
+        for r in one:
+            self.assertEqual(r["text"], texts[r["id"]])
+            self.assertEqual(r["label"], f"size {r['size']} {r['id']}")
+            self.assertEqual(r["source"], f"crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json#{r['id']}")
+        self.assertEqual([r["position"] for r in one], list(range(24)))
+        # Shuffled per run, and the same run id gives the same order.
+        self.assertNotEqual([r["id"] for r in one], [r["id"] for r in two])
+        self.assertEqual([r["id"] for r in one], [r["id"] for r in df["ladder"]("20261210T000000Z")])
+        self.assertNotEqual([r["id"] for r in one], sorted(r["id"] for r in one))
+        # The order effect is reported: a read's place in the run against its RTF over its size's median.
+        path, _ = self.size_report(root)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        order = df["check_speed"](data, baselines={"devices": {}})["order"]
+        self.assertEqual(order["reads"], 24)
 
     def test_a_waiver_is_recorded_beside_what_the_device_stage_found(self):
         root = Path(__file__).resolve().parents[1]

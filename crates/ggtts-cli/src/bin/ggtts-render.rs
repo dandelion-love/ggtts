@@ -1179,9 +1179,12 @@ fn render_with_models(
         };
         let read = render_plan(engine.as_mut(), &chunks, seeds, judge, &options, obs, output);
         match &read {
-            Ok(r) => read_log
-                .borrow_mut()
-                .end("done", Some((r.samples.len(), r.sample_rate))),
+            Ok(r) => {
+                read_log.borrow_mut().steps(r.timings.as_ref());
+                read_log
+                    .borrow_mut()
+                    .end("done", Some((r.samples.len(), r.sample_rate)))
+            }
             Err(_) => read_log.borrow_mut().end("failed", None),
         }
         let read = read.map_err(|e| match e {

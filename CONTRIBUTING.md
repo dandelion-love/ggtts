@@ -142,8 +142,15 @@ gate one of:
 With none of them, or a report from another commit, a checkout with changes, or with a flow missing, the stage is
 incomplete; a failed flow fails it. The gate also holds the report to the speed bars in `apps/flutter/tool/device_flows.py`, loaded
 from the gated commit and recomputed from the reads rather than taken from the report's own verdict:
-* any `size-ladder` read of 20 characters or more (about 30, 60, 100, 156 and 243) at RTF 1.0 or above fails the
-  stage, and the 15-character read at RTF 1.15 or above;
+* the `size-ladder` flow reads every text of `crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, three at each of
+  15, 20, 25, 30, 60, 100, 150 and 240 characters, in an order shuffled per run. A size of 20 characters or more whose
+  median read is at RTF 1.0 or above fails the stage, and a 15-character size at RTF 1.15 or above. A report whose
+  ladder comes from one source text is refused (incomplete);
+* the silence a listener hears after first audio, summed over every gap in a read, is measured on each ladder read
+  from the engine's own log, and a size whose median is over 1 s is a gap problem. It is reported and does not fail
+  the stage until `GAPS_BLOCK` in `device_flows.py` is set to `True`: v1.0.8's default plans leave 4 to 20 s gaps on
+  reads of 59 characters and more. Each read also records the engine's step times per spoken frame (talker step,
+  code predictor, decode) beside its RTF;
 * every read of every flow is compared with the phone's stored baseline (`apps/flutter/tool/device_baselines.json`,
   by phone model, flow and read label), and fails the stage when its RTF rises by more than 0.10 or 15% of the
   baseline, whichever is larger, or its first audio by more than 1.5 s. Stopped reads and replays are compared only

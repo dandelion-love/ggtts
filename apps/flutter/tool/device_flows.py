@@ -17,11 +17,17 @@ The texts are the repository's public story fixture (crates/ggtts-qwen3-tts/fixt
   story-46s    the whole story, about 46 s of audio
   long-chunks  the story as one paragraph with render.chunk_ceiling 120, so every chunk is about 20 s, past the
                default LiteRT decoder file's 192-frame (16 s) signature
-  size-ladder  one read per clip size in LADDER: the short line (15), the story's opening cut at the punctuation
-               mark nearest 30, 60 and 100 characters, story-154 and the whole story (about 243)
+  size-ladder  every text of the independent clip-size fixture (SIZES_FIXTURE: three texts at each size in LADDER,
+               15 to 240 characters), in an order shuffled per run from the run id (#991)
 
-Every size of MIN_GATED_CHARS or more must read under its bar: SHORT_RTF_BAR below SHORT_READ_CHARS, RTF_BAR from
-there up (rtf_bar()). Every read of every flow is also compared with the
+Every size of MIN_GATED_CHARS or more must read under its bar, by the median of its three texts: SHORT_RTF_BAR below
+SHORT_READ_CHARS, RTF_BAR from there up (rtf_bar()). A report whose ladder comes from one source text is refused.
+The silence a listener hears after first audio is measured on every ladder read, every gap and not only the first,
+from the engine's own log (logcat, tag ggtts), and a size whose median silence is over GAP_BAR_S is a gap problem.
+Gap problems are reported and do not fail the run until GAPS_BLOCK is set (v1.0.8's default plans leave 4-20 s gaps
+on reads of 59 characters and more). Each read also records the engine's per-frame step times (talker step, code
+predictor, decode), so a speed claim can say whether a gain is per step or per plan. Every read of every flow is
+also compared with the
 phone model's stored baseline (BASELINES) for the same flow and read label: it fails when its RTF rises by more than
 RTF_RISE_ABS or RTF_RISE_REL of the baseline, whichever is larger, or its first audio by more than
 FIRST_AUDIO_SLACK_S. check_speed() is the one implementation: this runner writes its verdict into the report as
@@ -46,6 +52,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -80,8 +87,18 @@ FLOWS = [
 ]
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
 
-# The clip-size ladder (#972): the target sizes, in characters, that the size-ladder flow reads one after another.
-LADDER = [15, 30, 60, 100, 156, 243]
+# The clip-size ladder (#972, #991): the independent fixture's target sizes in characters, three texts at each, all
+# read by the size-ladder flow in an order shuffled per run.
+SIZES_FIXTURE = ROOT / "crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json"
+SIZES_FIXTURE_NAME = "crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json"
+LADDER = [15, 20, 25, 30, 60, 100, 150, 240]
+TEXTS_PER_SIZE = 3
+# The silence a listener hears after first audio (#991): a ladder size whose median read has more than GAP_BAR_S of
+# silence, summed over every gap after the first piece, is a gap problem.
+GAP_BAR_S = 1.0
+# Report-only until a default plan passes it: v1.0.8's plans leave 4-20 s of silence on reads of 59+ characters.
+# Set to True to make a gap problem fail the speed check (and the release gate).
+GAPS_BLOCK = False
 # The bars every ladder read is held to. They live here and nowhere else: the report states them, and the release gate
 # loads them from this file at the gated commit.
 RTF_BAR = 1.0  # a read of SHORT_READ_CHARS or more fails at RTF_BAR or above (slower than playback)
@@ -282,14 +299,21 @@ def cut_at_punctuation(text: str, target: int) -> str:
     return text[:best]
 
 
-def ladder(short: str, start: str, story: str, body: str) -> list[dict[str, object]]:
-    """One text per LADDER size, from the flows' own texts: the short line, cuts of the story's opening, story-154 and
-    the whole story."""
-    fixed = {15: short, 156: start, 243: story}
-    rungs = []
-    for size in LADDER:
-        text = fixed.get(size) or cut_at_punctuation(body, size)
-        rungs.append({"size": size, "characters": characters(text), "text": text})
+def ladder(run_id: str = "") -> list[dict[str, object]]:
+    """Every text of the clip-size fixture (SIZES_FIXTURE), TEXTS_PER_SIZE at each LADDER size, in an order shuffled
+    from `run_id`, so rounds differ in order and a run can be repeated in its own order. Each rung names its source
+    (the fixture and the item id) and the label its read is reported under."""
+    items = json.loads(SIZES_FIXTURE.read_text(encoding="utf-8"))
+    by_size = {size: sorted((i for i in items if i.get("target") == size), key=lambda i: i["id"]) for size in LADDER}
+    short = [size for size, got in by_size.items() if len(got) != TEXTS_PER_SIZE]
+    if short:
+        raise SystemExit(f"device_flows: {SIZES_FIXTURE_NAME} does not hold {TEXTS_PER_SIZE} texts at sizes {short}")
+    rungs = [{"size": size, "id": i["id"], "label": ladder_label(size, i["id"]),
+              "source": f"{SIZES_FIXTURE_NAME}#{i['id']}", "characters": characters(i["text"]), "text": i["text"]}
+             for size in LADDER for i in by_size[size]]
+    random.Random(f"size-ladder {run_id}").shuffle(rungs)
+    for n, rung in enumerate(rungs):
+        rung["position"] = n
     return rungs
 
 
@@ -307,7 +331,7 @@ def flow_defines(run_id: str, chosen: list[str]) -> dict[str, str]:
     return defines
 
 
-def texts() -> dict[str, object]:
+def texts(run_id: str = "") -> dict[str, object]:
     lines = STORY.read_text(encoding="utf-8").strip().split("\n")
     body = [l for l in lines[1:] if l.strip()]
     start = "\n".join(body[:3])
@@ -322,13 +346,14 @@ def texts() -> dict[str, object]:
         "long": "".join(body),
         "long_ceiling": LONG_CEILING,
         "epub": EPUB,
-        "ladder": ladder(SHORT, start, story, "".join(body)),
+        "ladder": ladder(run_id),
     }
 
 
-def ladder_label(size: int) -> str:
-    """The read label the size-ladder flow gives each size (app_flows_test.dart builds the same string)."""
-    return f"size {size}"
+def ladder_label(size: int, item: str | None = None) -> str:
+    """The read label the size-ladder flow gives a rung: "size 60 hk-060-b". app_flows_test.dart takes it from the
+    texts file. Reports from before #991 labelled one read per size "size 60"."""
+    return f"size {size}" + (f" {item}" if item else "")
 
 
 def parse_rtf(line: object) -> float | None:
@@ -337,23 +362,99 @@ def parse_rtf(line: object) -> float | None:
     return float(m.group(1)) if m else None
 
 
+def silence_s(read: dict) -> float | None:
+    """The silence a listener heard after first audio in one read, summed over every gap: from the engine log the
+    runner attaches (`engine.silences_s`), or None when the read has none."""
+    gaps = (read.get("engine") or {}).get("silences_s")
+    return round(sum(gaps), 2) if isinstance(gaps, list) else None
+
+
+def ladder_entries(report: dict) -> list[dict[str, object]]:
+    """The rungs a report declares, in the order read. A report from before #991 declares one per size with no label or
+    source; its reads were labelled "size N"."""
+    rungs = [r for r in report.get("ladder", []) if isinstance(r, dict) and isinstance(r.get("size"), int)]
+    return rungs or [{"size": size} for size in LADDER]
+
+
 def size_rows(report: dict) -> list[dict[str, object]]:
-    """RTF and first audio per ladder size, from the size-ladder flow's reads in a device report."""
+    """Per ladder size: every text's read (RTF, first audio, silence after first audio, position in the run) and the
+    medians over the texts, from the size-ladder flow's reads in a device report."""
     flow = next((f for f in report.get("flows", []) if isinstance(f, dict) and f.get("name") == "size-ladder"), None)
     reads = {r.get("label"): r for r in (flow or {}).get("reads", []) if isinstance(r, dict)}
-    declared = {r.get("size"): r for r in report.get("ladder", []) if isinstance(r, dict)}
-    rows = []
-    for size in LADDER:
-        read = reads.get(ladder_label(size), {})
-        rows.append({
-            "size": size,
-            "characters": declared.get(size, {}).get("characters"),
+    rows: dict[int, dict[str, object]] = {}
+    for n, rung in enumerate(ladder_entries(report)):
+        size = rung["size"]
+        label = rung.get("label") or ladder_label(size)
+        read = reads.get(label, {})
+        row = rows.setdefault(size, {"size": size, "items": []})
+        row["items"].append({
+            "label": label,
+            "source": rung.get("source"),
+            "characters": rung.get("characters"),
+            "position": rung.get("position", n),
             "ended": read.get("ended"),
             "rtf": parse_rtf(read.get("rtf_line")),
             "first_audio_s": read.get("first_audio_s"),
+            "silence_s": silence_s(read),
             "rtf_line": read.get("rtf_line"),
+            "steps": (read.get("engine") or {}).get("steps"),
         })
-    return rows
+    out = []
+    for size in sorted(rows):
+        row, items = rows[size], rows[size]["items"]
+        done = [i for i in items if i["ended"] == "completed" and i["rtf"] is not None]
+        rtfs = [i["rtf"] for i in done]
+        chars = [i["characters"] for i in items if isinstance(i["characters"], int)]
+        row.update({
+            "characters": chars[0] if len(set(chars)) == 1 else (f"{min(chars)}-{max(chars)}" if chars else None),
+            "measured": len(done),
+            "ended": "completed" if items and len(done) == len(items) else next(
+                (i["ended"] for i in items if i["ended"] != "completed"), None),
+            "rtf": _median(rtfs),
+            "rtf_range": [min(rtfs), max(rtfs)] if rtfs else None,
+            "first_audio_s": _median([i["first_audio_s"] for i in done]),
+            "silence_s": _median([i["silence_s"] for i in done]),
+            "silence_measured": sum(1 for i in done if i["silence_s"] is not None),
+            "rtf_line": next((i["rtf_line"] for i in items if i["ended"] != "completed" or i["rtf"] is None), None),
+        })
+        out.append(row)
+    return out
+
+
+def ladder_sources(report: dict) -> set[str]:
+    """The source texts a report's ladder came from: one per fixture item; one unnamed source for a pre-#991 ladder
+    cut from the story."""
+    return {str(r.get("source") or "the story fixture, cut by size") for r in ladder_entries(report)}
+
+
+def order_effect(rows: list[dict[str, object]]) -> dict[str, object]:
+    """Whether a read's place in the run moved its speed: Spearman's rank correlation between position and each read's
+    RTF over its size's median (so size drops out), over every completed ladder read. Reported, not judged: near 0
+    means order did not matter; rounds shuffle the order, so comparing rounds shows it too."""
+    pairs = [(i["position"], i["rtf"] / r["rtf"]) for r in rows for i in r["items"]
+             if isinstance(i["rtf"], (int, float)) and r["rtf"] and isinstance(i["position"], int)]
+    if len(pairs) < 4:
+        return {"reads": len(pairs), "spearman": None}
+
+    def ranks(values):
+        order = sorted(range(len(values)), key=lambda k: values[k])
+        out = [0.0] * len(values)
+        k = 0
+        while k < len(order):
+            j = k
+            while j + 1 < len(order) and values[order[j + 1]] == values[order[k]]:
+                j += 1
+            for m in range(k, j + 1):
+                out[order[m]] = (k + j) / 2
+            k = j + 1
+        return out
+
+    x, y = ranks([p[0] for p in pairs]), ranks([p[1] for p in pairs])
+    mx, my = sum(x) / len(x), sum(y) / len(y)
+    sx = sum((a - mx) ** 2 for a in x) ** 0.5
+    sy = sum((b - my) ** 2 for b in y) ** 0.5
+    rho = None if not sx or not sy else sum((a - mx) * (b - my) for a, b in zip(x, y)) / (sx * sy)
+    return {"reads": len(pairs), "spearman": None if rho is None else round(rho, 2)}
 
 
 def load_baselines(path: Path = BASELINES) -> dict:
@@ -391,6 +492,86 @@ def benchmark_read(flow: dict) -> dict[str, object] | None:
                     "rtf": None if rtf is None else round(rtf, 3),
                     "first_audio_s": None if first is None else round(first / 1000, 2)}
     return None
+
+
+ENGINE_LINE = re.compile(r"^\s*(\d+\.\d+)\s+\d+\s+\d+\s+[VDIWEF]\s+ggtts\s*:\s?(.*)$")
+
+
+def _fields(text: str) -> dict:
+    """The JSON a tracing event carries after `fields_json=` (it ends the line in logcat), or {}."""
+    at = text.find("fields_json=")
+    if at < 0:
+        return {}
+    try:
+        value, _ = json.JSONDecoder().raw_decode(text[at + len("fields_json="):])
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def engine_reads(lines) -> list[dict[str, object]]:
+    """The engine's reads in a logcat capture (`-v epoch`, tag ggtts): each read's start time on the phone's clock, its
+    chunk plan, every piece (its wall time, audio and engine time) and the end event's totals and step times."""
+    reads: list[dict[str, object]] = []
+    for line in lines:
+        m = ENGINE_LINE.match(line)
+        if not m:
+            continue
+        t, text = float(m.group(1)), m.group(2)
+        if "read start:" in text:
+            plan = re.search(r"(\d+) chunks of \[([0-9, ]*)\]", text)
+            chars = [int(c) for c in plan.group(2).split(",") if c.strip()] if plan else None
+            reads.append({"start_epoch_s": t, "chunk_chars": chars, "pieces": [], "end": None})
+        elif reads and re.search(r"\bpiece \d+:", text):
+            f = _fields(text)
+            reads[-1]["pieces"].append({"wall_s": round(t - reads[-1]["start_epoch_s"], 3),
+                                        "audio_s": f.get("audio_s"), "at_s": f.get("at_s")})
+        elif reads and re.search(r"\bread (done|cancelled|failed|stopped)\b", text):
+            reads[-1]["end"] = _fields(text)
+    return reads
+
+
+def silences(pieces: list[dict[str, object]]) -> list[float] | None:
+    """The silence before each piece after the first, as a listener hears it: playback starts when piece 1 arrives and
+    each later piece plays at its arrival or when the one before it ends, whichever is later. Arrival is the piece's
+    wall time on the phone (logcat), so time the engine spent waiting for playback counts as it did for the listener."""
+    if not pieces or any(not isinstance(p.get(k), (int, float)) for p in pieces for k in ("wall_s", "audio_s")):
+        return None
+    end = pieces[0]["wall_s"] + pieces[0]["audio_s"]
+    gaps = []
+    for p in pieces[1:]:
+        gaps.append(round(max(0.0, p["wall_s"] - end), 2))
+        end = max(end, p["wall_s"]) + p["audio_s"]
+    return gaps
+
+
+def attach_engine(flows: list[dict], reads: list[dict[str, object]], slack_s: float = 1.0) -> int:
+    """Gives each app read the engine read that started inside its window (`started_epoch_ms` to `ended_epoch_ms`,
+    which app_flows_test.dart records on the phone's clock): its chunk plan, piece count, the silence after each
+    piece and its per-frame step times, under `engine`. A read the engine did not render (a replay) gets none. Returns
+    how many reads got one."""
+    attached = 0
+    for flow in flows:
+        for read in flow.get("reads") or []:
+            a, b = read.get("started_epoch_ms"), read.get("ended_epoch_ms")
+            if not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
+                continue
+            hits = [r for r in reads if a / 1000 - slack_s <= r["start_epoch_s"] <= b / 1000 + slack_s]
+            if not hits:
+                continue
+            r = hits[-1]
+            end = r["end"] or {}
+            read["engine"] = {
+                "chunk_chars": r["chunk_chars"],
+                "pieces": len(r["pieces"]),
+                "piece_wall_s": [p["wall_s"] for p in r["pieces"]],
+                "piece_audio_s": [p["audio_s"] for p in r["pieces"]],
+                "silences_s": silences(r["pieces"]),
+                "rtf": end.get("rtf"),
+                "steps": end.get("steps"),
+            }
+            attached += 1
+    return attached
 
 
 def flow_reads(report: dict) -> dict[tuple[str, str], dict[str, object]]:
@@ -473,23 +654,58 @@ def rtf_bar(size: int) -> float:
     return SHORT_RTF_BAR if size < SHORT_READ_CHARS else RTF_BAR
 
 
+def check_gaps(rows: list[dict[str, object]]) -> dict[str, object]:
+    """The silence bar (#991): `fail` when a ladder size's median read has more than GAP_BAR_S of silence after first
+    audio, summed over every gap; `incomplete` when a completed read carries no gap measurement. Blocking only when
+    GAPS_BLOCK is set; otherwise the verdict is reported beside the speed check and changes nothing."""
+    failures, unmeasured = [], []
+    for row in rows:
+        if row["size"] < MIN_GATED_CHARS or not row["measured"]:
+            continue
+        name = f"size {row['size']}"
+        if row["silence_measured"] < row["measured"]:
+            unmeasured.append(f"{name}: silence not measured on {row['measured'] - row['silence_measured']} of "
+                              f"{row['measured']} reads (no engine log)")
+        elif row["silence_s"] > GAP_BAR_S:
+            each = ", ".join(f"{i['silence_s']:.1f}" for i in row["items"] if i["silence_s"] is not None)
+            failures.append(f"{name}: median silence after first audio {row['silence_s']:.1f} s, over the bar "
+                            f"{GAP_BAR_S:.1f} s (reads: {each} s)")
+    return {"status": "fail" if failures else "incomplete" if unmeasured else "pass", "blocking": GAPS_BLOCK,
+            "bar_s": GAP_BAR_S, "problems": failures + unmeasured}
+
+
 def check_sizes(report: dict) -> dict[str, object]:
-    """The clip-size bar: `fail` when a ladder read of MIN_GATED_CHARS or more is at its bar (rtf_bar()) or above,
-    `incomplete` when a gated size was not measured, else `pass`. Each problem names the size and the number."""
+    """The clip-size bar, by the median of each size's texts: `fail` when a size of MIN_GATED_CHARS or more is at its
+    bar (rtf_bar()) or above, `incomplete` when a gated size was not measured or the ladder came from one source text
+    (refused: one text's wording measures that text), else `pass`. Each problem names the size and the numbers. The
+    gap check rides along (check_gaps) and counts only when GAPS_BLOCK is set."""
     rows = size_rows(report)
     failures, unmeasured = [], []
+    sources = ladder_sources(report)
+    if len(sources) < 2:
+        unmeasured.append(f"refused: every ladder size comes from one source text ({next(iter(sources))}); the size "
+                          f"check reads {SIZES_FIXTURE_NAME}, {TEXTS_PER_SIZE} texts per size")
     for row in rows:
         size, chars = row["size"], row["characters"]
         if size < MIN_GATED_CHARS:  # the ladder's own size, never a count the report supplies
             continue
-        name = f"size {size}" + (f" ({chars} characters)" if isinstance(chars, int) else "")
+        name = f"size {size}" + (f" ({chars} characters)" if chars is not None else "")
         rtf = row["rtf"]
         if row["ended"] != "completed" or rtf is None:
             unmeasured.append(f"{name}: not measured (ended {row['ended']}, RTF line {row['rtf_line']!r})")
         elif rtf >= rtf_bar(size):
-            failures.append(f"{name}: RTF {rtf:.2f}, at or above the bar {rtf_bar(size):.2f}")
+            spread = row["rtf_range"]
+            failures.append(f"{name}: RTF {rtf:.2f}, at or above the bar {rtf_bar(size):.2f}"
+                            + (f" (median of {row['measured']}, range {spread[0]:.2f}-{spread[1]:.2f})"
+                               if row["measured"] > 1 else ""))
+    gaps = check_gaps(rows)
+    if GAPS_BLOCK:
+        if gaps["status"] == "fail":
+            failures += gaps["problems"]
+        elif gaps["status"] == "incomplete":
+            unmeasured += gaps["problems"]
     return {"status": "fail" if failures else "incomplete" if unmeasured else "pass",
-            "problems": failures + unmeasured, "sizes": rows}
+            "problems": failures + unmeasured, "sizes": rows, "gaps": gaps, "order": order_effect(rows)}
 
 
 def check_speed(report: dict, baselines: dict | None = None, sizes: bool = True) -> dict[str, object]:
@@ -503,9 +719,12 @@ def check_speed(report: dict, baselines: dict | None = None, sizes: bool = True)
         "status": status,
         "bars": {"rtf_bar": RTF_BAR, "short_rtf_bar": SHORT_RTF_BAR, "short_read_chars": SHORT_READ_CHARS,
                  "min_gated_chars": MIN_GATED_CHARS, "rtf_rise_abs": RTF_RISE_ABS,
-                 "rtf_rise_rel": RTF_RISE_REL, "first_audio_rise_s": FIRST_AUDIO_SLACK_S},
+                 "rtf_rise_rel": RTF_RISE_REL, "first_audio_rise_s": FIRST_AUDIO_SLACK_S,
+                 "gap_bar_s": GAP_BAR_S, "gaps_block": GAPS_BLOCK, "sizes_fixture": SIZES_FIXTURE_NAME},
         "problems": (size_part["problems"] if size_part else []) + regress["problems"],
         "sizes": size_part["sizes"] if size_part else None,
+        "gaps": size_part["gaps"] if size_part else None,
+        "order": size_part["order"] if size_part else None,
         "regressions": regress,
     }
 
@@ -518,9 +737,36 @@ def speed_table(verdict: dict) -> str:
              f"{b.get('short_read_chars', b['min_gated_chars'])}+ characters; "
              f"against the baseline, RTF may rise by {b['rtf_rise_abs']:.2f} or {b['rtf_rise_rel']:.0%}, the larger, "
              f"and first audio by {b['first_audio_rise_s']:.1f} s; baseline: {base or 'none stored for this phone'})"]
+    def num(v, unit="", fmt="{:.2f}"):
+        return "-" if v is None else fmt.format(v) + unit
+
     for r in verdict["sizes"] or []:
-        lines.append(f"  size {r['size']:>3} ({r['characters']} chars): RTF {r['rtf']}, first audio "
-                     f"{r['first_audio_s']} s, {r['ended']}")
+        items = r.get("items")
+        if items is None:  # a verdict from before #991
+            lines.append(f"  size {r['size']:>3} ({r['characters']} chars): RTF {r['rtf']}, first audio "
+                         f"{r['first_audio_s']} s, {r['ended']}")
+            continue
+        spread = r.get("rtf_range")
+        lines.append(f"  size {r['size']:>3} ({r['characters']} chars, {r['measured']}/{len(items)} read): RTF "
+                     f"{num(r['rtf'])}" + (f" [{spread[0]:.2f}-{spread[1]:.2f}]" if spread else "")
+                     + f", first audio {num(r['first_audio_s'], ' s', '{:.1f}')}, silence after first audio "
+                     f"{num(r['silence_s'], ' s', '{:.1f}')}")
+        for i in items:
+            st = i.get("steps") or {}
+            step = ", ".join(f"{k} {st[k]:.1f}" for k in ("talker_step_ms", "code_predictor_ms", "decode_ms")
+                             if isinstance(st.get(k), (int, float)))
+            lines.append(f"      {i['label']} (#{i['position']}): RTF {num(i['rtf'])}, first audio "
+                         f"{num(i['first_audio_s'], ' s', '{:.1f}')}, silence {num(i['silence_s'], ' s', '{:.1f}')}"
+                         + (f", ms a frame: {step}" if step else "") + f", {i['ended']}")
+    gaps = verdict.get("gaps")
+    if gaps:
+        lines.append(f"  silence after first audio: {gaps['status']} against {gaps['bar_s']:.1f} s per size "
+                     f"({'blocking' if gaps['blocking'] else 'reported only, GAPS_BLOCK is off'})")
+        lines += [f"    {p}" for p in gaps["problems"]]
+    order = verdict.get("order")
+    if order and order.get("spearman") is not None:
+        lines.append(f"  order: Spearman {order['spearman']:+.2f} between a read's place in the run and its RTF over "
+                     f"its size's median ({order['reads']} reads; near 0, order did not matter)")
     for r in verdict["regressions"]["compared"]:
         lines.append(f"  {r['flow']} / {r['read']}: RTF {r['rtf_baseline']} -> {r['rtf']}"
                      f"{'' if r['rtf_judged'] else ' (stopped: not judged)'}, first audio "
@@ -702,7 +948,8 @@ def main(argv: list[str] | None = None) -> int:
         # The texts go to the app's external files folder as a file, not as a dart-define: Flutter hands every
         # define to Gradle on its command line, and the size ladder made that line too long for Windows.
         texts_file = Path(tmp) / TEXTS_FILE
-        texts_file.write_text(json.dumps(texts(), ensure_ascii=False), encoding="utf-8")
+        flow_texts = texts(run_id)
+        texts_file.write_text(json.dumps(flow_texts, ensure_ascii=False), encoding="utf-8")
         app_files = f"/sdcard/Android/data/{PACKAGE}/files"
         adb.shell(f"mkdir -p {app_files}")
         adb.run("push", str(texts_file), f"{app_files}/{TEXTS_FILE}")
@@ -725,6 +972,14 @@ def main(argv: list[str] | None = None) -> int:
         say(" ".join(cmd))
         helper = PickerHelper(adb)
         helper.start()
+        # The engine's own log, from now on (the phone's clock), for the gaps and step times of each read.
+        since = adb.shell("date +%s", check=False).strip()
+        engine_path = args.out / "engine-log.txt"
+        engine_out = open(engine_path, "w", encoding="utf-8", errors="replace")
+        logcat = subprocess.Popen(
+            [args.adb, "-s", args.serial, "logcat", "-v", "epoch", "-s", "ggtts:I"]
+            + (["-T", f"{int(since) - 1}.000"] if since.isdigit() else []),
+            stdout=engine_out, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
         started = time.monotonic()
         log_path = args.out / "flutter-test.log"
         with open(log_path, "w", encoding="utf-8") as log:
@@ -743,6 +998,13 @@ def main(argv: list[str] | None = None) -> int:
         helper.stop.set()
         helper.join(5)
         seconds = round(time.monotonic() - started)
+        time.sleep(2)  # the last read's end event
+        logcat.terminate()
+        try:
+            logcat.wait(10)
+        except subprocess.TimeoutExpired:
+            logcat.kill()
+        engine_out.close()
 
     # The test's own report, and any failure screenshots, from the app's files.
     raw = adb.run("exec-out", "run-as", PACKAGE, "cat", "files/ui-flows/report.json", check=False)
@@ -774,6 +1036,8 @@ def main(argv: list[str] | None = None) -> int:
             start = data.find(bytes([0x89]) + b"PNG")
             (args.out / name).write_bytes(data[start:] if start >= 0 else data)
     missing = [f for f in chosen if f not in {x.get("name") for x in flows}]
+    engine = engine_reads(engine_path.read_text(encoding="utf-8", errors="replace").splitlines())
+    attached = attach_engine(flows, engine)
     report = {
         "schema": "ggtts-device-flows/1",
         "run_id": run_id,
@@ -790,7 +1054,9 @@ def main(argv: list[str] | None = None) -> int:
         "missing": missing,
         "flutter_exit": code,
         "seconds": seconds,
-        "ladder": [{k: r[k] for k in ("size", "characters")} for r in texts()["ladder"]],
+        "ladder": [{k: r[k] for k in ("size", "id", "label", "source", "characters", "position")}
+                   for r in flow_texts["ladder"]],
+        "engine_log": {"file": engine_path.name, "reads": len(engine), "attached": attached},
         "flows": flows,
         "picker_steps": helper.log,
         "log": log_path.name,

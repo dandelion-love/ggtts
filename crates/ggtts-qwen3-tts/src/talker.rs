@@ -1285,6 +1285,7 @@ impl Talker {
         mut on_frame: Option<&mut FrameHook<'_>>,
         cancel: Option<&ggtts_core::cancel::CancelSignal>,
     ) -> Result<ggtts_core::cancel::CancelOutcome<Generation>, EngineError> {
+        crate::cpu::log_placement();
         if cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Ok(ggtts_core::cancel::CancelOutcome::Stopped);
         }
@@ -2484,7 +2485,9 @@ impl TalkerModel {
     /// code predictor's fewer threads ([`set_cp_threads`](Self::set_cp_threads)) run on that many of the pool's.
     /// Exact: the codes do not depend on it.
     pub fn set_persistent_pool(&mut self, persistent: bool) -> Result<(), EngineError> {
-        self.cpu.set_persistent_pool(persistent)
+        // #986: on Android the talker's workers keep off the biggest core, so its computing thread has it alone.
+        self.cpu
+            .set_persistent_pool_placed(persistent, cfg!(target_os = "android"))
     }
 
     /// The persistent pool's threads, if one is attached ([`set_persistent_pool`](Self::set_persistent_pool)).

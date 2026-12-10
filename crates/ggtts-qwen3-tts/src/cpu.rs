@@ -7,6 +7,147 @@ use std::ptr;
 use ggtts_core::engine::EngineError;
 use ggtts_ggml_sys as g;
 
+/// Where the talker's pool put its workers ([`worker_cpus`]), once per process, for the first read's log: the load
+/// itself runs before a host's logger is installed.
+pub static PLACEMENT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Log [`PLACEMENT`] once per process, at the first read after it is set.
+pub fn log_placement() {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if let Some(p) = PLACEMENT.get() {
+        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::info!(target: "ggtts", component = "cpu", event = "pool_pinned", "{p}");
+        }
+    }
+}
+
+/// The CPUs a pool of `threads` threads keeps its `threads - 1` workers on (#986): the allowed CPUs whose capacity is
+/// above the smallest and below the largest, the middle cluster of a phone's CPU. The computing thread, left to the
+/// scheduler, then has the biggest core to itself, and no worker lands on a little core. On a Galaxy Z Fold5 Android's
+/// scheduler sometimes kept two of the pool's threads on the one prime core. ggml's barrier spins, so each wait then
+/// lasted a scheduler slice, and the first prefill after load took 13-35 s instead of 0.4 s. Each worker gets the
+/// whole cluster, never one core: a thread held to a single core the CPU controller pauses has its affinity reset.
+/// Empty, so nothing is pinned, when the capacities cannot be read, when the middle cluster has fewer CPUs than the
+/// workers, for one thread, or with `GGTTS_CPU_PIN=0`.
+pub fn worker_cpus(threads: usize) -> Vec<usize> {
+    if threads < 2 || std::env::var("GGTTS_CPU_PIN").is_ok_and(|v| v == "0") {
+        return Vec::new();
+    }
+    let mut ranked: Vec<(u64, usize)> = Vec::new();
+    for cpu in allowed_cpu_list() {
+        let path = format!("/sys/devices/system/cpu/cpu{cpu}/cpu_capacity");
+        match std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+        {
+            Some(cap) => ranked.push((cap, cpu)),
+            None => return Vec::new(),
+        }
+    }
+    pick_worker_cpus(ranked, threads)
+}
+
+/// [`worker_cpus`]' choice from `(capacity, cpu)` pairs: the CPUs strictly between the smallest and largest capacity,
+/// in ascending order; empty when they are fewer than the `threads - 1` workers.
+pub fn pick_worker_cpus(ranked: Vec<(u64, usize)>, threads: usize) -> Vec<usize> {
+    let (Some(lo), Some(hi)) = (ranked.iter().map(|r| r.0).min(), ranked.iter().map(|r| r.0).max()) else {
+        return Vec::new();
+    };
+    let mut cpus: Vec<usize> = ranked.iter().filter(|r| r.0 > lo && r.0 < hi).map(|r| r.1).collect();
+    if threads < 2 || cpus.len() < threads - 1 {
+        return Vec::new();
+    }
+    cpus.sort_unstable();
+    cpus
+}
+
+/// The CPUs this thread may run on.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn allowed_cpu_list() -> Vec<usize> {
+    caller_affinity().map_or_else(Vec::new, |set| {
+        (0..libc::CPU_SETSIZE as usize)
+            .filter(|&c| unsafe { libc::CPU_ISSET(c, &set) })
+            .collect()
+    })
+}
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn allowed_cpu_list() -> Vec<usize> {
+    Vec::new()
+}
+
+/// This thread's CPU affinity; none where it cannot be read.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn caller_affinity() -> Option<libc::cpu_set_t> {
+    // SAFETY: a zeroed cpu_set_t is valid, and sched_getaffinity writes at most its size.
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        (libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) == 0).then_some(set)
+    }
+}
+
+/// The name the talker's pool workers carry (at most 15 bytes, the kernel's limit).
+const WORKER_NAME: &str = "ggtts-cpu";
+
+/// Set this thread's name, returning the old one; none where it cannot be read or set.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn rename_thread(name: &str) -> Option<String> {
+    let mut old = [0u8; 16];
+    let new = std::ffi::CString::new(name).ok()?;
+    // SAFETY: PR_GET_NAME writes at most 16 bytes; PR_SET_NAME reads a NUL-terminated string.
+    unsafe {
+        if libc::prctl(libc::PR_GET_NAME, old.as_mut_ptr()) != 0 || libc::prctl(libc::PR_SET_NAME, new.as_ptr()) != 0 {
+            return None;
+        }
+    }
+    let end = old.iter().position(|&b| b == 0).unwrap_or(old.len());
+    Some(String::from_utf8_lossy(&old[..end]).into_owned())
+}
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn rename_thread(_: &str) -> Option<String> {
+    None
+}
+
+/// The ids of this process's threads named `name`, other than the calling thread.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn named_tasks(name: &str) -> Vec<i32> {
+    // SAFETY: gettid has no preconditions.
+    let me = unsafe { libc::gettid() };
+    let Ok(dir) = std::fs::read_dir("/proc/self/task") else {
+        return Vec::new();
+    };
+    dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|&t| t != me)
+        .filter(|t| std::fs::read_to_string(format!("/proc/self/task/{t}/comm")).is_ok_and(|c| c.trim_end() == name))
+        .collect()
+}
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn named_tasks(_: &str) -> Vec<i32> {
+    Vec::new()
+}
+
+/// Keep each thread of `tids` on the CPUs `cpus`; returns how many took. ggml's own placement
+/// (`strict_cpu`) compiles to nothing on Android, whose C library does not define `__gnu_linux__`.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn pin_threads(tids: &[i32], cpus: &[usize]) -> usize {
+    if cpus.is_empty() {
+        return 0;
+    }
+    // SAFETY: a zeroed cpu_set_t is valid; sched_setaffinity reads at most its size.
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        for &c in cpus {
+            libc::CPU_SET(c, &mut set);
+        }
+        tids.iter()
+            .filter(|&&tid| libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &set) == 0)
+            .count()
+    }
+}
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn pin_threads(_: &[i32], _: &[usize]) -> usize {
+    0
+}
+
 /// Where the graphs run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Device {
@@ -93,6 +234,13 @@ impl Cpu {
     /// never grows. A build whose CPU code lacks the threadpool functions is refused, never run without the pool.
     /// Exact: the thread count and its pool change speed only, never the samples.
     pub fn set_persistent_pool(&mut self, persistent: bool) -> Result<(), EngineError> {
+        self.set_persistent_pool_placed(persistent, false)
+    }
+
+    /// As [`set_persistent_pool`](Self::set_persistent_pool); with `pin`, the pool's workers are pinned one to a core
+    /// ([`worker_cpus`], #986), and the computing thread is left to the scheduler. Pinning changes where the threads
+    /// run, never the samples.
+    pub fn set_persistent_pool_placed(&mut self, persistent: bool, pin: bool) -> Result<(), EngineError> {
         if !persistent {
             // SAFETY: both handles are live or null; a null pool detaches.
             unsafe {
@@ -109,8 +257,26 @@ impl Cpu {
         }
         // SAFETY: the pool outlives the backends it is attached to (field order and Drop above).
         unsafe {
-            let pool = g::ThreadPool::new(self.threads.max(1))
-                .map_err(|e| EngineError(format!("load.cpu_threadpool persistent: {e}")))?;
+            let threads = self.threads.max(1);
+            let cpus = if pin { worker_cpus(threads as usize) } else { Vec::new() };
+            // ggml's workers take the name of the thread that starts them, so a name of our own marks them.
+            let renamed = if cpus.is_empty() {
+                None
+            } else {
+                rename_thread(WORKER_NAME)
+            };
+            let made = g::ThreadPool::new(threads);
+            if let Some(old) = renamed {
+                rename_thread(&old);
+            }
+            let pool = made.map_err(|e| EngineError(format!("load.cpu_threadpool persistent: {e}")))?;
+            if !cpus.is_empty() {
+                let workers = named_tasks(WORKER_NAME);
+                let pinned = pin_threads(&workers, &cpus);
+                let _ = PLACEMENT.set(format!(
+                    "CPU pool of {threads} threads: {pinned} workers kept to CPUs {cpus:?}"
+                ));
+            }
             let mut attached = false;
             for b in [self.backend, self.fallback] {
                 attached |= pool.attach(b);
@@ -209,5 +375,104 @@ impl Meta {
         };
         // SAFETY: the buffer outlives the context by the contract above.
         unsafe { g::ggml_init(params) }
+    }
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::pick_worker_cpus;
+
+    // A Galaxy Z Fold5's capacities (Snapdragon 8 Gen 2), as read from sysfs: three little cores, four middle, one prime.
+    fn sd8g2() -> Vec<(u64, usize)> {
+        vec![
+            (266, 0),
+            (266, 1),
+            (266, 2),
+            (811, 3),
+            (811, 4),
+            (811, 5),
+            (811, 6),
+            (1024, 7),
+        ]
+    }
+
+    #[test]
+    fn workers_keep_to_the_middle_cluster() {
+        assert_eq!(pick_worker_cpus(sd8g2(), 4), vec![3, 4, 5, 6]);
+        assert_eq!(pick_worker_cpus(sd8g2(), 5), vec![3, 4, 5, 6]);
+        assert_eq!(pick_worker_cpus(sd8g2(), 2), vec![3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn nothing_pinned_when_it_cannot_help() {
+        assert!(pick_worker_cpus(sd8g2(), 1).is_empty());
+        assert!(
+            pick_worker_cpus(sd8g2(), 6).is_empty(),
+            "five workers, four middle CPUs"
+        );
+        assert!(pick_worker_cpus(vec![(1024, 0), (1024, 1), (1024, 2)], 2).is_empty());
+        // Two clusters, as on a 4+4 big.LITTLE part: no middle, so nothing is pinned (never onto little cores).
+        assert!(pick_worker_cpus(vec![(400, 0), (400, 1), (1024, 2), (1024, 3)], 2).is_empty());
+        assert!(pick_worker_cpus(Vec::new(), 4).is_empty());
+    }
+
+    // The pinning itself, on a host: a thread found by its name, pinned to the first CPU it may use.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_new_thread_is_found_and_pinned() {
+        let cpu = super::allowed_cpu_list()[0];
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let t = std::thread::Builder::new()
+            .name("pin-probe".into())
+            .spawn(move || rx.recv().ok())
+            .unwrap();
+        let mut new: Vec<i32> = Vec::new();
+        for _ in 0..100 {
+            new = super::named_tasks("pin-probe");
+            if !new.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(new.len(), 1, "the probe thread is listed");
+        assert_eq!(super::pin_threads(&new, &[cpu]), 1);
+        let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        assert_eq!(
+            unsafe { libc::sched_getaffinity(new[0], std::mem::size_of::<libc::cpu_set_t>(), &mut set) },
+            0
+        );
+        let on: Vec<usize> = (0..libc::CPU_SETSIZE as usize)
+            .filter(|&c| unsafe { libc::CPU_ISSET(c, &set) })
+            .collect();
+        assert_eq!(on, vec![cpu]);
+        tx.send(()).unwrap();
+        t.join().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_thread_started_under_a_new_name_carries_it_and_the_old_name_returns() {
+        let t = std::thread::Builder::new()
+            .name("rename-probe".into())
+            .spawn(|| {
+                let old = super::rename_thread("ggtts-cpu-t").unwrap();
+                let (tx, rx) = std::sync::mpsc::channel::<()>();
+                let child = std::thread::spawn(move || rx.recv().ok());
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                let children = super::named_tasks("ggtts-cpu-t");
+                super::rename_thread(&old);
+                let back = super::rename_thread(&old).unwrap();
+                tx.send(()).unwrap();
+                child.join().unwrap();
+                (old, children.len(), back)
+            })
+            .unwrap();
+        let (old, children, back) = t.join().unwrap();
+        assert_eq!(old, "rename-probe");
+        assert_eq!(
+            children, 1,
+            "the child inherits the name; the renamed thread itself is left out"
+        );
+        assert_eq!(back, "rename-probe");
     }
 }

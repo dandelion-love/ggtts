@@ -174,9 +174,9 @@ def device_flow_names(work):
 
 
 def device_speed_check(work):
-    """device_flows.check_speed from the gated commit. The speed bars live in that file and nowhere else: RTF under 1.0
-    for every ladder size of 15 or more characters, and, against the phone's stored baseline
-    (apps/flutter/tool/device_baselines.json at the same commit), no read whose RTF rises by more than 0.10 or 15%
+    """device_flows.check_speed from the gated commit. The speed bars live in that file and nowhere else: RTF under 1.15
+    for ladder sizes of 15 to 19 characters and under 1.0 from 20 up (rtf_bar()), and, against the phone's stored
+    baseline (apps/flutter/tool/device_baselines.json at the same commit), no read whose RTF rises by more than 0.10 or 15%
     (the larger) or whose first audio rises by more than 1.5 s."""
     spec = importlib.util.spec_from_file_location("device_flows_gated", Path(work) / DEVICE_FLOWS_SCRIPT)
     module = importlib.util.module_from_spec(spec)

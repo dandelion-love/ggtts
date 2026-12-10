@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Changed
+
+- **The Galaxy Z Fold5 speed baseline is v1.0.8's** ([#971](https://github.com/dandelion-love/ggtts/issues/971)). `apps/flutter/tool/device_baselines.json` now holds the v1.0.8 release-gate run at 72b5da87, recorded with `device_flows.py --record-baseline`, so the next release is compared with v1.0.8 rather than v1.0.7. It replaces v1.0.7's `stop-and-speak-again / speak again` figure (RTF 0.67, first audio 2.4 s), which was not comparable: on v1.0.7 that read re-read the whole story instead of the new line, a typing bug fixed in [#982](https://github.com/dandelion-love/ggtts/issues/982). v1.0.8 read it at RTF 1.04 with first audio 4.4 s. The baseline also gains the six `size-ladder` reads. It has no `fresh-install` read, because that stage was not run for v1.0.8, so the next gate lists that read as having no baseline. The release gate's tests now compare against a frozen copy of the v1.0.7 baseline (`scripts/tests/fixtures/device_baselines_v1.0.7.json`), so re-recording the committed baseline no longer changes them; a test still checks that the committed file is seeded and holds only numbers.
+
 ## v1.0.8 (2026-12-10)
 
 ### Changed

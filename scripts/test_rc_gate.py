@@ -15,6 +15,21 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 
+# The tests compare against this frozen copy of the v1.0.7 Fold5 baseline, never the committed
+# apps/flutter/tool/device_baselines.json, so re-recording the committed baseline does not touch them.
+FIXTURE_BASELINES = Path(__file__).with_name("tests") / "fixtures" / "device_baselines_v1.0.7.json"
+
+
+GATED_SPEED_CHECK = gate.device_speed_check
+
+
+def fixture_speed(root):
+    """device_flows.check_speed from `root`, comparing with the fixture baseline."""
+    check = GATED_SPEED_CHECK(root)
+    baselines = check.__globals__["load_baselines"](FIXTURE_BASELINES)
+    return lambda report, sizes=True: check(report, baselines=baselines, sizes=sizes)
+
+
 PYTHON_OK = {"interpreter": "python3", "packages": {}, "problems": []}
 DEVICE_OK = {"status": "pass"}
 
@@ -89,7 +104,7 @@ class GateTest(unittest.TestCase):
     def size_report(self, root, rtf=None, first=None, model="SM-F946B"):
         """A device report whose size-ladder reads all complete at RTF 0.60 and first audio 3.0 s, except the sizes
         named in `rtf` and `first`. The model has no stored baseline unless a test gives one."""
-        df = gate.device_speed_check(root).__globals__
+        df = GATED_SPEED_CHECK(root).__globals__
         rtf, first = rtf or {}, first or {}
         reads = [{"label": df["ladder_label"](n), "ended": "completed", "first_audio_s": first.get(n, 3.0),
                   "rtf_line": f"RTF {rtf.get(n, 0.60):.2f}: generation time 6.0 s for 10.0 s of audio"}
@@ -143,10 +158,10 @@ class GateTest(unittest.TestCase):
         self.assertEqual([df["rtf_bar"](n) for n in (15, 19, 20, 30, 243)], [1.15, 1.15, 1.0, 1.0, 1.0])
 
     def regression_report(self, root, changes=None, ended=None):
-        """A report reading exactly the committed baseline's numbers for its first phone, every flow passed and the
+        """A report reading exactly the fixture baseline's numbers for its first phone, every flow passed and the
         ladder under the bar, with (flow, label) -> (rtf, first audio) overrides in `changes`."""
-        df = gate.device_speed_check(root).__globals__
-        model, base = next(iter(df["load_baselines"]()["devices"].items()))
+        df = GATED_SPEED_CHECK(root).__globals__
+        model, base = next(iter(df["load_baselines"](FIXTURE_BASELINES)["devices"].items()))
         changes, ended = changes or {}, ended or {}
         path, flows = self.size_report(root, model=model)
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -166,28 +181,40 @@ class GateTest(unittest.TestCase):
 
     def test_the_committed_baseline_is_seeded_and_holds_only_numbers(self):
         root = Path(__file__).resolve().parents[1]
-        df = gate.device_speed_check(root).__globals__
-        data = df["load_baselines"]()
-        self.assertIn("SM-F946W", data["devices"])
-        entry = data["devices"]["SM-F946W"]
+        df = GATED_SPEED_CHECK(root).__globals__
+        for data in (df["load_baselines"](), df["load_baselines"](FIXTURE_BASELINES)):
+            self.assertIn("SM-F946W", data["devices"])
+            for model, entry in data["devices"].items():
+                self.assertEqual(set(entry), {"release", "commit", "reads"}, model)
+                self.assertRegex(entry["release"], r"^v\d+\.\d+\.\d+$", model)
+                self.assertRegex(entry["commit"], r"^[0-9a-f]{40}$", model)
+                self.assertTrue(entry["reads"], model)
+                for flow, reads in entry["reads"].items():
+                    for label, row in reads.items():
+                        self.assertEqual(set(row), {"ended", "rtf", "first_audio_s"}, (model, flow, label))
+                        self.assertIsInstance(row["ended"], str, (model, flow, label))
+                        for key in ("rtf", "first_audio_s"):
+                            value = row[key]
+                            self.assertTrue(value is None or (isinstance(value, (int, float))
+                                                              and not isinstance(value, bool)), (model, flow, label, key))
+
+    def test_the_fixture_baseline_is_the_v1_0_7_fold5(self):
+        root = Path(__file__).resolve().parents[1]
+        entry = GATED_SPEED_CHECK(root).__globals__["load_baselines"](FIXTURE_BASELINES)["devices"]["SM-F946W"]
         self.assertEqual(entry["release"], "v1.0.7")
-        self.assertEqual(set(entry), {"release", "commit", "reads"})
-        for flow, reads in entry["reads"].items():
-            for label, row in reads.items():
-                self.assertEqual(set(row), {"ended", "rtf", "first_audio_s"}, (flow, label))
         self.assertEqual(entry["reads"]["long-chunks"]["long chunks (ceiling 120)"]["rtf"], 1.26)
 
     def test_an_unchanged_report_passes_the_baseline_comparison(self):
         root = Path(__file__).resolve().parents[1]
         path, flows, _ = self.regression_report(root)
-        entry = gate.check_device_report(path, "abc", flows, gate.device_speed_check(root))
+        entry = gate.check_device_report(path, "abc", flows, fixture_speed(root))
         self.assertEqual(entry["status"], "pass", entry.get("reason"))
         self.assertGreater(len(entry["speed"]["regressions"]["compared"]), 10)
         self.assertEqual(entry["speed"]["regressions"]["baseline"]["release"], "v1.0.7")
 
     def test_a_regression_under_rtf_1_fails_naming_flow_read_and_numbers(self):
         root = Path(__file__).resolve().parents[1]
-        speed = gate.device_speed_check(root)
+        speed = fixture_speed(root)
         # Planted: the whole story 0.64 -> 0.75 (+0.11, over the allowed +0.10), still well under RTF 1.
         path, flows, model = self.regression_report(root, {("story-46s", "whole story"): (0.75, 2.6)})
         entry = gate.check_device_report(path, "abc", flows, speed)
@@ -213,7 +240,7 @@ class GateTest(unittest.TestCase):
 
     def test_stopped_reads_and_replays_are_compared_only_with_their_own_baselines(self):
         root = Path(__file__).resolve().parents[1]
-        speed = gate.device_speed_check(root)
+        speed = fixture_speed(root)
         # A stopped read and a replay that slow down fail against their own baselines.
         path, flows, _ = self.regression_report(root, {("stop-and-speak-again", "stopped story"): (1.70, 4.2),
                                                       ("replay", "story start, spoken again"): (None, 2.5)})
@@ -230,7 +257,7 @@ class GateTest(unittest.TestCase):
 
     def test_a_stopped_read_is_judged_on_first_audio_only(self):
         root = Path(__file__).resolve().parents[1]
-        speed = gate.device_speed_check(root)
+        speed = fixture_speed(root)
         read = ("epub-chapter", "chapter 1 start")  # stopped in the v1.0.7 baseline: RTF 0.90, first audio 5.9 s
         # RTF 3.2 with first audio unchanged: the stop landed earlier, nothing regressed. Reported, not judged.
         path, flows, _ = self.regression_report(root, {read: (3.2, 5.9)})
@@ -255,13 +282,14 @@ class GateTest(unittest.TestCase):
         read = next(r for f in data["flows"] if f["name"] == "story-46s" for r in f["reads"])
         read["rtf_line"] = "Real-time factor unavailable"
         path.write_text(json.dumps(data), encoding="utf-8")
-        entry = gate.check_device_report(path, "abc", flows, gate.device_speed_check(root))
+        entry = gate.check_device_report(path, "abc", flows, fixture_speed(root))
         self.assertEqual(entry["status"], "pass", entry.get("reason"))
         self.assertIn("story-46s / whole story: RTF not compared, the RTF line 'Real-time factor unavailable' does "
                       "not parse (baseline RTF 0.64)", entry["speed"]["regressions"]["not_compared"])
         # A replay has no RTF in its baseline either: nothing to report there.
         self.assertFalse([n for n in entry["speed"]["regressions"]["not_compared"] if "spoken again" in n])
 
+    @patch.object(gate, "device_speed_check", fixture_speed)
     def test_the_device_stage_applies_the_speed_bars_from_the_gated_commit(self):
         root = Path(__file__).resolve().parents[1]
         path, _ = self.size_report(root, rtf={100: 1.05})
@@ -280,7 +308,7 @@ class GateTest(unittest.TestCase):
 
     def test_the_ladder_is_cut_from_the_flow_texts_at_punctuation(self):
         root = Path(__file__).resolve().parents[1]
-        df = gate.device_speed_check(root).__globals__
+        df = GATED_SPEED_CHECK(root).__globals__
         rungs = df["texts"]()["ladder"]
         self.assertEqual([r["size"] for r in rungs], [15, 30, 60, 100, 156, 243])
         for r in rungs:

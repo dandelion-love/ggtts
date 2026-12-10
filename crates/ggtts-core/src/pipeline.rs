@@ -63,6 +63,30 @@ pub struct RenderOptions {
     /// How the batched scheduler decodes, by its `render.batch_decode` value (`auto`, `whole` or `carried`, #977):
     /// `carried` (and `auto` where the decoder can) decodes each batched chunk block by block as it is generated.
     pub batch_decode: String,
+    /// Whether a read someone hears as it is made runs the live plan (`render.live_plan`, #672): the batched
+    /// scheduler then chooses how many first chunks to draw alone from the predicted playback. Off, it keeps the
+    /// full-speed rule.
+    pub live_plan: bool,
+    /// Whether a live plan's streamed read holds unavoidable silence at the marks between its chunks
+    /// (`render.pause_holds`, #1003, [`crate::planning::LiveHolds`]). A read returned whole never holds.
+    pub pause_holds: bool,
+    /// The clock the holds read each piece's arrival from, in seconds since the read started; the wall clock when
+    /// unset. A test drives it with a virtual clock.
+    pub clock: ReadClock,
+}
+
+/// A clock in seconds since the read started ([`RenderOptions::clock`]).
+#[derive(Clone, Default)]
+pub struct ReadClock(pub Option<std::sync::Arc<dyn Fn() -> f64 + Send + Sync>>);
+
+impl std::fmt::Debug for ReadClock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "ReadClock(given)"
+        } else {
+            "ReadClock(wall)"
+        })
+    }
 }
 
 impl RenderOptions {
@@ -81,6 +105,9 @@ impl RenderOptions {
             scheduler: crate::variants::DEFAULT_SCHEDULER.into(),
             stream_unit: crate::variants::DEFAULT_STREAM_UNIT.into(),
             batch_decode: "auto".into(),
+            live_plan: false,
+            pause_holds: false,
+            clock: ReadClock::default(),
         }
     }
 
@@ -1403,6 +1430,22 @@ pub(crate) fn render_plan_with_offset(
     });
     check_layer_hooks(engine, obs)?;
     let n = chunks.len();
+    // A live plan's streamed read holds the silence it cannot avoid at the marks between its chunks, planned again as
+    // each piece arrives (#1003). A read returned whole, or streamed by frame, holds nothing, so its samples are
+    // unchanged.
+    let mut holds = if opts.pause_holds && stream.borrow().is_some() && !opts.frame_streams() {
+        let pieces = crate::planning::Piece::of_plan(&profile, chunks);
+        let rate = profile.stream_rate;
+        let alone = crate::planning::playback_alone(&pieces, &rate, profile.balance_rows);
+        crate::planning::LiveHolds::new(&pieces, &rate, profile.balance_rows, alone)
+    } else {
+        None
+    };
+    let began = std::time::Instant::now();
+    let now_s = || match &opts.clock.0 {
+        Some(clock) => clock(),
+        None => began.elapsed().as_secs_f64(),
+    };
     let mut samples: Vec<f32> = Vec::new();
     let mut sample_rate = 0;
     let mut records = Vec::with_capacity(chunks.len());
@@ -1503,6 +1546,20 @@ pub(crate) fn render_plan_with_offset(
                 )));
             }
         }
+        // The holds before and after this piece, from when it arrived (#1003).
+        let (lead_s, hold_s) = match holds.as_mut() {
+            Some(h) if kept.sample_rate > 0 => {
+                let speech_s = kept.samples.len() as f64 / f64::from(kept.sample_rate);
+                h.on_piece(i, now_s(), speech_s)
+            }
+            _ => (0.0, 0.0),
+        };
+        let held = |seconds: f64| (seconds.max(0.0) * f64::from(kept.sample_rate)).round() as usize;
+        // What the marks cannot absorb is held before the first piece.
+        let lead_from = samples.len();
+        if i == 0 && lead_s > 0.0 {
+            samples.resize(samples.len() + held(lead_s), 0.0);
+        }
         // Join as each chunk is kept: the chunk, then its gap unless it is the last.
         let start = samples.len();
         samples.extend_from_slice(&kept.samples);
@@ -1521,7 +1578,7 @@ pub(crate) fn render_plan_with_offset(
             )));
         }
         if i + 1 < n {
-            let gap = gap_samples(&profile, &c.punct, c.last_in_para, sample_rate);
+            let gap = gap_samples(&profile, &c.punct, c.last_in_para, sample_rate) + held(hold_s);
             samples.resize(samples.len() + gap, 0.0);
         }
         if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
@@ -1531,7 +1588,7 @@ pub(crate) fn render_plan_with_offset(
         let from = if (i == 0 || opts.all_frame_streams()) && opts.frame_streams() {
             span.1
         } else {
-            start
+            lead_from
         };
         if let Some(s) = stream.as_mut().filter(|_| from < samples.len() || from == start) {
             s.push(

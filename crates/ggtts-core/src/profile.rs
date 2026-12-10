@@ -79,6 +79,12 @@ pub struct Profile {
     pub default_pause_s: f64,
     /// Extra pause after a paragraph's last chunk, in seconds.
     pub para_extra_s: f64,
+    /// The most a live read may hold at a clause mark that ends a chunk, on top of its pause, in seconds (#1003): the
+    /// live plan spends silence it cannot avoid there rather than as a gap mid-read. 0 holds nothing.
+    pub hold_clause_s: f64,
+    /// As [`hold_clause_s`](Self::hold_clause_s), at a sentence end ([`sentence_end_marks`](Self::sentence_end_marks))
+    /// or a paragraph end.
+    pub hold_sentence_s: f64,
 
     // ── level ──
     /// The read's loudness target: RMS over the samples above [`level_floor`](Self::level_floor), in dBFS.

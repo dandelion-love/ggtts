@@ -394,6 +394,18 @@ impl StreamRate {
             && some(self.row_step_s)
     }
 
+    /// This rate with every step `factor` times as long: what a plan is also scored at ([`PESSIMISM`]), so one whose
+    /// pieces arrive only just in time does not win on a fragile prediction (#1003).
+    pub fn slower(&self, factor: f64) -> StreamRate {
+        StreamRate {
+            solo_step_s: self.solo_step_s * factor,
+            pass_step_s: self.pass_step_s * factor,
+            row_step_s: self.row_step_s * factor,
+            chunk_s: self.chunk_s * factor,
+            ..*self
+        }
+    }
+
     /// The frames a chunk of `chars` spoken characters generates, edge silence included.
     pub fn frames(&self, chars: usize) -> f64 {
         self.edge_frames + self.frames_per_char * chars as f64
@@ -415,22 +427,36 @@ impl StreamRate {
     }
 }
 
-/// One planned piece, as the playback prediction sees it: its spoken characters and the pause the join puts after it.
+/// One planned piece, as the playback prediction sees it: its spoken characters, the pause the join puts after it, and
+/// the most a live read may hold there on top of the pause.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Piece {
     /// Spoken characters ([`spoken_chars`]).
     pub chars: usize,
     /// The pause after it in the read, in seconds: the mark's pause, and a paragraph's extra at its end.
     pub pause_s: f64,
+    /// The most a live read may hold after it, on top of the pause, in seconds (#1003): the profile's
+    /// [`hold_sentence_s`](Profile::hold_sentence_s) at a sentence or paragraph end,
+    /// [`hold_clause_s`](Profile::hold_clause_s) at another clause mark, and 0 where the chunk ends at no mark.
+    pub hold_cap_s: f64,
 }
 
 impl Piece {
     /// The piece a chunk of `text`, ending at `punct`, makes in a read by `profile`.
     pub fn of(profile: &Profile, text: &str, punct: &str, last_in_para: bool) -> Piece {
         let extra = if last_in_para { profile.para_extra_s } else { 0.0 };
+        let sentence = last_in_para || punct.chars().any(|c| profile.sentence_end_marks.contains(&c));
+        let hold_cap_s = if punct.is_empty() {
+            0.0
+        } else if sentence {
+            profile.hold_sentence_s
+        } else {
+            profile.hold_clause_s
+        };
         Piece {
             chars: spoken_chars(profile, text),
             pause_s: profile.pause_s(punct) + extra,
+            hold_cap_s: hold_cap_s.max(0.0),
         }
     }
 
@@ -459,6 +485,15 @@ pub fn spoken_chars(profile: &Profile, text: &str) -> usize {
 /// counts several times over; but a plan that starts a minute late is not better for avoiding half a second of silence.
 pub const GAP_WEIGHT: f64 = 4.0;
 
+/// What one second held at a mark, within its cap, is worth against a second of waiting before first audio (#1003). A
+/// listener expects a pause at a comma or a full stop, so a hold there costs less than a later start, and far less
+/// than a gap mid-read ([`GAP_WEIGHT`]).
+pub const HOLD_WEIGHT: f64 = 0.5;
+
+/// How much slower than its rate a plan is also scored at ([`StreamRate::slower`], #1003). On a Galaxy Z Fold5 a frame
+/// on one row took about 85 ms early in a read and 111 to 121 ms warm: 1.3 to 1.4 times as long.
+pub const PESSIMISM: f64 = 1.4;
+
 /// When each piece of a batched read reaches the output and plays, as predicted from a [`StreamRate`] (#672).
 ///
 /// The model is the batched scheduler's, with refilling rows: the first [`alone`](Self::alone) chunks drawn alone, one
@@ -475,8 +510,17 @@ pub struct PlaybackPrediction {
     pub ready_s: Vec<f64>,
     /// Seconds from the start of the read to each piece starting to play.
     pub start_s: Vec<f64>,
-    /// Silence before each piece after the first: how long the listener waits once audio has started.
+    /// Silence before each piece after the first that no hold covered: a gap mid-read, beyond the pause and the hold.
     pub gap_s: Vec<f64>,
+    /// Silence held before the first piece plays (#1003): what the marks' holds could not absorb, moved into the wait
+    /// for first audio. 0 without holds.
+    pub start_hold_s: f64,
+    /// Silence held after each piece but the last, on top of its pause, within the piece's
+    /// [`hold_cap_s`](Piece::hold_cap_s) (#1003). All 0 without holds.
+    pub holds_s: Vec<f64>,
+    /// The weighted wait ([`wait_s`](Self::wait_s)) of the same plan at [`PESSIMISM`] times the step times, its start
+    /// hold and holds planned again for the slower rate, as a live read re-plans them; `None` when not scored.
+    pub pessimistic_wait_s: Option<f64>,
     /// Each piece's predicted length in seconds, the pause after it included.
     pub audio_s: Vec<f64>,
     /// The pause after the last piece, which the read does not play.
@@ -486,9 +530,14 @@ pub struct PlaybackPrediction {
 }
 
 impl PlaybackPrediction {
-    /// Seconds to the first audio.
+    /// Seconds to the first audio, the start hold included.
     pub fn first_audio_s(&self) -> f64 {
         self.start_s.first().copied().unwrap_or(0.0)
+    }
+
+    /// The silence held at marks, in all (#1003).
+    pub fn held_s(&self) -> f64 {
+        self.holds_s.iter().sum()
     }
 
     /// The predicted underrun: the total silence after first audio. 0 when the read plays without a gap.
@@ -533,16 +582,27 @@ impl PlaybackPrediction {
         }
     }
 
-    /// What the listener is predicted to wait, weighted: first audio plus [`GAP_WEIGHT`] times the silence after it.
-    /// It bounds both: a plan buys no gaps with a long first wait, nor a quick start with gaps.
+    /// What the listener is predicted to wait, weighted: first audio, plus [`HOLD_WEIGHT`] times the silence held at
+    /// marks, plus [`GAP_WEIGHT`] times the gaps no hold covered. It bounds all three: a plan buys no gaps with a long
+    /// first wait, nor a quick start with gaps.
     pub fn wait_s(&self) -> f64 {
-        self.first_audio_s() + GAP_WEIGHT * self.underrun_s()
+        self.first_audio_s() + HOLD_WEIGHT * self.held_s() + GAP_WEIGHT * self.underrun_s()
     }
 
-    /// Whether this prediction serves a listener better than `other`: a shorter weighted wait ([`wait_s`](Self::wait_s)),
-    /// then (within 10 ms) a shorter render.
+    /// The score plans are compared on (#1003): the mean of the weighted wait at the rate and at [`PESSIMISM`] times
+    /// the step times ([`pessimistic_wait_s`](Self::pessimistic_wait_s)), or the weighted wait alone where that was not
+    /// scored.
+    pub fn score_s(&self) -> f64 {
+        match self.pessimistic_wait_s {
+            Some(slow) => 0.5 * (self.wait_s() + slow),
+            None => self.wait_s(),
+        }
+    }
+
+    /// Whether this prediction serves a listener better than `other`: a lower score ([`score_s`](Self::score_s)), then
+    /// (within 10 ms) a shorter render.
     pub fn better_than(&self, other: &PlaybackPrediction) -> bool {
-        let (a, b) = (self.wait_s(), other.wait_s());
+        let (a, b) = (self.score_s(), other.score_s());
         if (a - b).abs() > 0.01 {
             return a < b;
         }
@@ -562,6 +622,8 @@ struct Timeline {
     ready: Vec<f64>,
     /// When the last piece placed stops playing.
     end: f64,
+    /// The hold the last piece placed allows after it ([`Piece::hold_cap_s`]).
+    last_cap: f64,
 }
 
 impl Timeline {
@@ -574,6 +636,7 @@ impl Timeline {
             free: if alone > 0 { Vec::new() } else { vec![0.0; rows] },
             ready: Vec::new(),
             end: 0.0,
+            last_cap: 0.0,
         }
     }
 
@@ -621,14 +684,13 @@ impl Timeline {
         let start = if self.is_empty() { ready } else { ready.max(self.end) };
         self.ready.push(ready);
         self.end = start + piece.audio_s(&self.rate);
+        self.last_cap = piece.hold_cap_s;
     }
 }
 
-/// The predicted playback of a plan of `pieces`, drawn in passes of `rows` rows at `rate`, with its first `alone`
-/// chunks drawn alone, one after another, and the rest in passes ([`PlaybackPrediction`]); `alone` 0 draws the opener
-/// in the first pass. A pass steps at the rate for the rows still live, so
-/// its last chunks, with fewer rows beside them, step faster.
-pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> PlaybackPrediction {
+/// When each chunk of a plan of `pieces` reaches the output, drawn in passes of `rows` rows at `rate` with its first
+/// `alone` chunks drawn alone: the batched scheduler's model ([`PlaybackPrediction`]).
+fn arrivals(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> Vec<f64> {
     let rows = rows.max(1);
     let n = pieces.len();
     let alone = alone.min(n);
@@ -668,30 +730,227 @@ pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone:
             }
         });
     }
-    let mut ready_s = Vec::with_capacity(n);
+    // A piece reaches the output once every piece before it has.
+    let mut ready = Vec::with_capacity(n);
+    for d in done {
+        let r = ready.last().map_or(d, |r: &f64| r.max(d));
+        ready.push(r);
+    }
+    ready
+}
+
+/// The holds that cover `need` within `caps` (#1003), spread as evenly as the caps allow: `need[m]` is the silence the
+/// holds at joins `0..=m` must add up to before piece `m + 1` can play on time, and `caps[m]` the most join `m` may
+/// hold. Each need is met by raising the lowest holds before it first, so the silence lands across the marks rather
+/// than at the last one. A need the caps cannot meet is met as far as they allow; what is left is a gap.
+pub fn spread_holds(need: &[f64], caps: &[f64]) -> Vec<f64> {
+    let n = need.len().min(caps.len());
+    let mut holds = vec![0.0; n];
+    for m in 0..n {
+        let want = need[m] - holds[..=m].iter().sum::<f64>();
+        if want <= 1e-9 {
+            continue;
+        }
+        let room: f64 = (0..=m).map(|k| (caps[k] - holds[k]).max(0.0)).sum();
+        if room <= want {
+            for k in 0..=m {
+                holds[k] = holds[k].max(caps[k]);
+            }
+            continue;
+        }
+        // The level the joins up to m are raised to: every hold below it comes up to it, within its cap.
+        let added = |level: f64, holds: &[f64]| -> f64 {
+            (0..=m).map(|k| (level.min(caps[k]) - holds[k]).max(0.0)).sum::<f64>()
+        };
+        let (mut lo, mut hi) = (0.0, caps[..=m].iter().copied().fold(0.0, f64::max));
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if added(mid, &holds) < want {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        for k in 0..=m {
+            holds[k] = holds[k].max(hi.min(caps[k]));
+        }
+    }
+    holds
+}
+
+/// The silence each piece after the first needs before it can play on time, cumulative, for a read whose pieces play
+/// back to back from `first_start` with nothing held: `ready[j]` less piece `j`'s start, the largest so far, never
+/// below 0. `need[m]` is for piece `m + 1`.
+fn cumulative_need(ready: &[f64], audio: &[f64], first_start: f64) -> Vec<f64> {
+    let mut need = Vec::with_capacity(ready.len().saturating_sub(1));
+    let mut at = first_start;
+    let mut most: f64 = 0.0;
+    for j in 1..ready.len() {
+        at += audio[j - 1];
+        most = most.max(ready[j] - at);
+        need.push(most);
+    }
+    need
+}
+
+/// The start hold and the holds at marks that let pieces arriving at `ready` play without a gap (#1003): the holds
+/// spread across the marks within their caps ([`spread_holds`]), and the start hold the least that makes the rest fit.
+/// With `start_hold` given, it is kept, and what the caps cannot cover is left as gaps.
+fn plan_holds(ready: &[f64], audio: &[f64], caps: &[f64], start_hold: Option<f64>) -> (f64, Vec<f64>) {
+    let n = ready.len();
+    if n == 0 {
+        return (0.0, Vec::new());
+    }
+    let need = cumulative_need(ready, audio, ready[0]);
+    let start = start_hold.unwrap_or_else(|| {
+        let mut room = 0.0;
+        let mut start: f64 = 0.0;
+        for (m, want) in need.iter().enumerate() {
+            room += caps[m];
+            start = start.max(want - room);
+        }
+        start
+    });
+    let need: Vec<f64> = need.iter().map(|w| (w - start).max(0.0)).collect();
+    (start, spread_holds(&need, caps))
+}
+
+/// [`predict_playback`] with or without holds, and with a given start hold or the least one.
+fn schedule(
+    pieces: &[Piece],
+    rate: &StreamRate,
+    rows: usize,
+    alone: usize,
+    start_hold: Option<f64>,
+) -> PlaybackPrediction {
+    let n = pieces.len();
+    let alone = alone.min(n);
+    let ready_s = arrivals(pieces, rate, rows, alone);
+    let audio_s: Vec<f64> = pieces.iter().map(|p| p.audio_s(rate)).collect();
+    let caps: Vec<f64> = pieces.iter().take(n.saturating_sub(1)).map(|p| p.hold_cap_s).collect();
+    let (start_hold_s, holds_s) = if caps.iter().any(|c| *c > 0.0) {
+        plan_holds(&ready_s, &audio_s, &caps, start_hold)
+    } else {
+        (0.0, vec![0.0; caps.len()])
+    };
     let mut start_s = Vec::with_capacity(n);
     let mut gap_s = Vec::with_capacity(n.saturating_sub(1));
-    let mut audio_s = Vec::with_capacity(n);
     let mut end = 0.0;
-    for (i, piece) in pieces.iter().enumerate() {
-        let ready = ready_s.last().map_or(done[i], |r: &f64| r.max(done[i]));
-        let start = if i == 0 { ready } else { ready.max(end) };
-        if i > 0 {
-            gap_s.push((start - end).max(0.0));
-        }
-        end = start + piece.audio_s(rate);
-        ready_s.push(ready);
+    for i in 0..n {
+        let start = if i == 0 {
+            ready_s[0] + start_hold_s
+        } else {
+            let due = end + holds_s[i - 1];
+            let start = ready_s[i].max(due);
+            gap_s.push((start - due).max(0.0));
+            start
+        };
+        end = start + audio_s[i];
         start_s.push(start);
-        audio_s.push(piece.audio_s(rate));
     }
     PlaybackPrediction {
         alone,
         ready_s,
         start_s,
         gap_s,
+        start_hold_s,
+        holds_s,
+        pessimistic_wait_s: None,
         audio_s,
         last_pause_s: pieces.last().map_or(0.0, |p| p.pause_s),
         end_s: end,
+    }
+}
+
+/// The predicted playback of a plan of `pieces`, drawn in passes of `rows` rows at `rate`, with its first `alone`
+/// chunks drawn alone, one after another, and the rest in passes ([`PlaybackPrediction`]); `alone` 0 draws the opener
+/// in the first pass. A pass steps at the rate for the rows still live, so its last chunks, with fewer rows beside them,
+/// step faster.
+///
+/// Where the pieces allow holds ([`Piece::hold_cap_s`], a live read's, #1003), the silence the read cannot avoid is
+/// held at the marks between pieces, spread within each mark's cap, and what the caps cannot absorb is held before
+/// first audio ([`PlaybackPrediction::start_hold_s`]); at the rate, no gap is left. The plan is also scored at
+/// [`PESSIMISM`] times the step times with its start hold and holds planned again, as a live read re-plans both from
+/// the first piece's measured arrival ([`LiveHolds`]); a plan whose pieces come just in time then pays a longer start
+/// hold, and a gap where the caps and the start hold cannot cover it.
+pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> PlaybackPrediction {
+    let mut p = schedule(pieces, rate, rows, alone, None);
+    // The live loop sets the start hold when the first piece arrives, from how late it came ([`LiveHolds`]), so the
+    // slower rate plans its own start hold too.
+    let slow = schedule(pieces, &rate.slower(PESSIMISM), rows, alone, None);
+    p.pessimistic_wait_s = Some(slow.wait_s());
+    p
+}
+
+/// A live read's holds, planned again as each piece arrives (#1003): the predictive and adaptive halves of the live
+/// plan in one loop. It starts from the plan's prediction; when a piece reaches the output, the arrivals of those
+/// still to come are re-predicted from how late or early this one came, and the holds at the marks still ahead are
+/// planned again for them. Only the hold after the piece in hand, and before the first piece its start hold, are
+/// applied: the rest are re-planned at the next arrival.
+#[derive(Debug, Clone)]
+pub struct LiveHolds {
+    ready: Vec<f64>,
+    audio: Vec<f64>,
+    pauses: Vec<f64>,
+    caps: Vec<f64>,
+    /// When the audio handed over so far stops playing, in seconds from the start of the read.
+    queue_end: f64,
+}
+
+impl LiveHolds {
+    /// The holds of a plan of `pieces` drawn as [`predict_playback`] times it with `alone` chunks drawn alone; `None`
+    /// when no piece may hold.
+    pub fn new(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> Option<LiveHolds> {
+        let n = pieces.len();
+        if n == 0 || !rate.is_known() || pieces.iter().take(n - 1).all(|p| p.hold_cap_s <= 0.0) {
+            return None;
+        }
+        Some(LiveHolds {
+            ready: arrivals(pieces, rate, rows, alone),
+            audio: pieces.iter().map(|p| p.audio_s(rate)).collect(),
+            pauses: pieces.iter().map(|p| p.pause_s).collect(),
+            caps: pieces.iter().take(n - 1).map(|p| p.hold_cap_s).collect(),
+            queue_end: 0.0,
+        })
+    }
+
+    /// Piece `i` reached the output `now_s` seconds into the read with `speech_s` seconds of audio before its pause.
+    /// Gives the silence to hold before it (the start hold, for the first piece; else 0) and after it, on top of its
+    /// pause (0 after the last).
+    pub fn on_piece(&mut self, i: usize, now_s: f64, speech_s: f64) -> (f64, f64) {
+        let n = self.ready.len();
+        if i >= n {
+            return (0.0, 0.0);
+        }
+        // How late this piece came against its prediction scales the waits still ahead.
+        let predicted = self.ready[i];
+        let factor = if predicted > 1e-6 {
+            (now_s / predicted).clamp(0.5, 4.0)
+        } else {
+            1.0
+        };
+        let ready: Vec<f64> = (i..n).map(|j| now_s + (self.ready[j] - predicted) * factor).collect();
+        let mut audio = self.audio[i..].to_vec();
+        audio[0] = speech_s + self.pauses[i];
+        let caps = &self.caps[i.min(self.caps.len())..];
+        let begins = if i == 0 { now_s } else { now_s.max(self.queue_end) };
+        let mut lead = 0.0;
+        let hold = if i + 1 < n {
+            let need = cumulative_need(&ready, &audio, begins);
+            if i == 0 {
+                let mut room = 0.0;
+                for (m, want) in need.iter().enumerate() {
+                    room += caps[m];
+                    lead = f64::max(lead, want - room);
+                }
+            }
+            let need: Vec<f64> = need.iter().map(|w| (w - lead).max(0.0)).collect();
+            spread_holds(&need, caps).first().copied().unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        self.queue_end = begins + lead + audio[0] + hold;
+        (lead, hold)
     }
 }
 
@@ -713,6 +972,11 @@ pub fn best_playback(pieces: &[Piece], rate: &StreamRate, rows: usize) -> Playba
     let mut best = predict_playback(pieces, rate, rows, 0);
     let n = pieces.len();
     for alone in (1..=MAX_ALONE.min(n)).chain((n > MAX_ALONE).then_some(n)) {
+        // One chunk left after those drawn alone is drawn by itself, and holds the pieces before it until it is done
+        // (#1002), so that opening is not offered.
+        if alone + 1 == n {
+            continue;
+        }
         let p = predict_playback(pieces, rate, rows, alone);
         if p.better_than(&best) {
             best = p;
@@ -854,7 +1118,8 @@ fn heads(profile: &Profile, rest: &str, ceiling: usize) -> Result<Vec<Head>, &'s
 /// out, else the shortest. A chunk drawn alone after the opener is sized the same way, at the cost of a row of its own,
 /// so it is ready when the opener has played. `None` when the first paragraph cannot open with a chunk of `opener`
 /// characters. With `window`, it stops after that many chunks: enough to compare openings, which differ only at the
-/// start of a read ([`PLAN_WINDOW`]).
+/// start of a read ([`PLAN_WINDOW`]). With `slack`, a chunk may also be predicted to arrive up to the hold the mark
+/// before it allows ([`Piece::hold_cap_s`], #1003): a longer chunk, paid for with a hold rather than a gap.
 #[allow(clippy::too_many_arguments)]
 fn greedy_plan(
     profile: &Profile,
@@ -862,6 +1127,7 @@ fn greedy_plan(
     paragraphs: &[&str],
     opener: usize,
     alone: usize,
+    slack: bool,
     window: Option<usize>,
     known: &mut HeadCache,
 ) -> Result<Option<Vec<Chunks>>, &'static str> {
@@ -896,7 +1162,7 @@ fn greedy_plan(
                     None => return Ok(None),
                 }
             } else {
-                let deadline = timeline.end + 1e-9;
+                let deadline = timeline.end + if slack { timeline.last_cap } else { 0.0 } + 1e-9;
                 options
                     .iter()
                     .filter(|h| timeline.ready_if(h.spoken) <= deadline)
@@ -967,26 +1233,40 @@ pub fn playback_plan(
     // Openings differ only in the read's first chunks, so each is compared on its first PLAN_WINDOW chunks, and only
     // the best is planned to the end: the search costs the same for a page and for a book.
     let mut known = HeadCache::new();
-    let mut opening: Option<(usize, usize, PlaybackPrediction)> = None;
+    let mut opening: Option<(usize, usize, bool, PlaybackPrediction)> = None;
+    let slacks: &[bool] = if profile.hold_clause_s > 0.0 || profile.hold_sentence_s > 0.0 {
+        &[false, true]
+    } else {
+        &[false]
+    };
     for opener in openers {
-        for alone in (0..=MAX_ALONE).chain([usize::MAX]) {
+        for (alone, &slack) in (0..=MAX_ALONE)
+            .chain([usize::MAX])
+            .flat_map(|a| slacks.iter().map(move |s| (a, s)))
+        {
             let window = Some(PLAN_WINDOW);
-            let Some(start) = greedy_plan(profile, ceiling, paragraphs, opener.len, alone, window, &mut known)? else {
+            let Some(start) = greedy_plan(
+                profile, ceiling, paragraphs, opener.len, alone, slack, window, &mut known,
+            )?
+            else {
                 continue;
             };
             let pieces = pieces_of(profile, &start);
-            if alone != usize::MAX && alone > pieces.len() {
+            if alone != usize::MAX && (alone > pieces.len() || alone + 1 == pieces.len()) {
                 continue;
             }
             let prediction = predict_playback(&pieces, &rate, rows, alone);
-            if opening.as_ref().is_none_or(|(_, _, best)| prediction.better_than(best)) {
-                opening = Some((opener.len, alone, prediction));
+            if opening
+                .as_ref()
+                .is_none_or(|(_, _, _, best)| prediction.better_than(best))
+            {
+                opening = Some((opener.len, alone, slack, prediction));
             }
         }
     }
     let mut best = (balanced, balanced_prediction.clone());
-    if let Some((opener, alone, _)) = opening {
-        if let Some(plan) = greedy_plan(profile, ceiling, paragraphs, opener, alone, None, &mut known)? {
+    if let Some((opener, alone, slack, _)) = opening {
+        if let Some(plan) = greedy_plan(profile, ceiling, paragraphs, opener, alone, slack, None, &mut known)? {
             let prediction = best_playback(&pieces_of(profile, &plan), &rate, rows);
             if prediction.better_than(&best.1) {
                 best = (plan, prediction);

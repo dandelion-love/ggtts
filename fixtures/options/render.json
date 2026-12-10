@@ -15,6 +15,7 @@
     "judge": "asr-qwen,model=asr-model",
     "edge_s": 0.25,
     "live_plan": true,
+    "pause_holds": true,
     "measure_timings": true,
     "scheduler": "sequential",
     "stream_unit": "frame",

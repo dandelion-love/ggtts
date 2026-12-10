@@ -126,6 +126,8 @@ pub fn batch_planning(profile: Profile, voice: &Voice) -> Profile {
         balance_rows: crate::talker::BATCH_ROWS,
         balance_opening: BATCH_OPENING,
         stream_rate: crate::BATCH_STREAM_RATE,
+        hold_clause_s: crate::BATCH_HOLDS.0,
+        hold_sentence_s: crate::BATCH_HOLDS.1,
         ..profile
     }
 }

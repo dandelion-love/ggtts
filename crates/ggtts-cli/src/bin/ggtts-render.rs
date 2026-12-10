@@ -205,7 +205,7 @@ const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--of
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
 [--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
-[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--first-chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--stream-unit chunk|frame] \
+[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--first-chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--batch-decode auto|whole|carried] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
 [--instrument-device cpu|cuda|auto] [--on-instrument-error continue|abort] [--instrument-timeout S] [--report DIR] [--run ID] \
 [--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --configure [--profile P] [--device cpu|cuda] [--offline] [--log-format text|json]\n       ggtts-render --version";
@@ -1323,7 +1323,7 @@ fn render_with_models(
         read
     };
     // What the render did joins the record before any report is written (#814).
-    options::record_ran(&mut record, &read.batches);
+    options::record_ran(&mut record, &read.batches, read.batch_decode);
     let reported = options::reported(&record);
     let with_reported = |mut doc: serde_json::Value| {
         if let Some(fields) = doc.as_object_mut() {

@@ -63,7 +63,7 @@ pub struct Voice {
     pub decoder_threads: Option<i32>,
     /// Run the talker, the code predictor and ggml's codec decoder on persistent CPU threadpools, one per backend,
     /// rather than on a disposable pool per compute (#593, `load.cpu_threadpool` `persistent`). Exact: the codes and
-    /// samples do not depend on it. Off by default.
+    /// samples do not depend on it. Defaults to [`DEFAULT_PERSISTENT_POOL`]: on for Android, off elsewhere.
     pub persistent_pool: bool,
     /// Whether `render.scheduler` `auto` batches this engine's reads (#885): set by the load from the device profile
     /// (`load.profile`'s `auto_batches`); `false` keeps `auto` overlapped.
@@ -89,19 +89,43 @@ pub const AUTO_RUNTIME: &str = "auto";
 /// and the process then crashed at exit (#823). Named, `litert-cpu` still runs.
 pub const AUTO_ORDER: [&str; 2] = ["litert-gpu-fp16", "litert-gpu"];
 
-/// The code predictor's threads when `load.subtalker_threads` is not given (#585). On Android, 1: the predictor's
-/// step is about 190 small nodes, and a barrier per node across a phone's cores of different speeds costs more than
-/// the work. A 1.7B q8_0 render took 2.19 s per second of audio against 2.40 on a Galaxy Tab S9, and the predictor's
-/// frame 57 ms against 67 on a Galaxy Z Fold5, with byte-identical audio. Elsewhere, the load's threads: on a desktop
-/// x86 CPU (i9-12900K) one thread made the predictor 3x slower (127 ms a frame against 41.5).
+/// The code predictor's threads when `load.subtalker_threads` is not given (#585, #984). On Android, 2, on the
+/// persistent threadpool ([`DEFAULT_PERSISTENT_POOL`]). The predictor's step is about 190 small nodes. On ggml's
+/// pool per compute a barrier per node across a phone's cores of different speeds cost more than the work, so it ran
+/// on 1 (#782). With the pool kept between computes, 2 threads took the 1.7B q4_0 predictor on a Galaxy Z Fold5 from
+/// 38-41 to 29-32 ms a frame, with identical codes (#984). Elsewhere, the load's threads: on a desktop x86 CPU
+/// (i9-12900K) one thread made the predictor 3x slower (127 ms a frame against 41.5).
 pub const DEFAULT_CP_THREADS: Option<i32> = default_cp_threads(cfg!(target_os = "android"));
+
+/// Whether CPU computes run on persistent threadpools when `load.cpu_threadpool` is not given (#984): on Android, so
+/// the code predictor's two threads ([`DEFAULT_CP_THREADS`]) are not started and joined for every compute. Off
+/// elsewhere, as before. Exact either way.
+pub const DEFAULT_PERSISTENT_POOL: bool = cfg!(target_os = "android");
 
 /// [`DEFAULT_CP_THREADS`] for a target, Android or not, so a host test can check both branches (#782).
 pub const fn default_cp_threads(android: bool) -> Option<i32> {
     if android {
-        Some(1)
+        Some(2)
     } else {
         None
+    }
+}
+
+/// The opening chunk's ceiling a plan balanced for the batch uses (#971): a first clause of up to this many characters
+/// is drawn alone and heard early, the rest in batched passes.
+pub const BATCH_OPENING: usize = 12;
+
+/// `profile` with the batch's planning when `voice` batches under `auto` (#885, #971): the plan is balanced to
+/// [`BATCH_ROWS`](crate::talker::BATCH_ROWS) rows ([`Profile::balance_rows`]) with a [`BATCH_OPENING`] opener. A voice
+/// that does not batch (a desktop profile, or speculative codebooks, which run one row) keeps the profile as it is.
+pub fn batch_planning(profile: Profile, voice: &Voice) -> Profile {
+    if !voice.auto_batches || voice.speculate > 1 {
+        return profile;
+    }
+    Profile {
+        balance_rows: crate::talker::BATCH_ROWS,
+        balance_opening: BATCH_OPENING,
+        ..profile
     }
 }
 
@@ -126,7 +150,7 @@ impl Default for Voice {
             draft_tree: None,
             cp_threads: DEFAULT_CP_THREADS,
             decoder_threads: None,
-            persistent_pool: false,
+            persistent_pool: DEFAULT_PERSISTENT_POOL,
             auto_batches: false,
             codec_runtime: AUTO_RUNTIME.into(),
             codec_litert: None,
@@ -255,7 +279,7 @@ impl Qwen3Tts {
         // The runtime that loaded, so the backend and every report name it rather than "auto".
         voice.codec_runtime = runtime.to_string();
         Ok(Self {
-            profile: crate::profile_for(talker.model_size()),
+            profile: batch_planning(crate::profile_for(talker.model_size()), &voice),
             info: EngineInfo {
                 family: "qwen3-tts".into(),
                 backend: match (voice.device.is_cuda(), voice.codec_runtime.as_str()) {
@@ -944,6 +968,29 @@ impl ChunkDecoder for QwenDecoder {
         self.decoder.decode(&c)
     }
 
+    /// The LiteRT decoder's carried-state signature, for `render.batch_decode` `carried` (#977); the ggml decoder
+    /// has none.
+    fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
+        let rate = self.decoder.config().sample_rate as u32;
+        self.decoder.carried_block_frames().map(|n| (n, rate))
+    }
+
+    fn carried_block(
+        &mut self,
+        state: &mut ggtts_core::engine::CarriedState,
+        codes: &Codes,
+        pos: usize,
+    ) -> Result<Vec<f32>, EngineError> {
+        if codes.codebooks != 16 {
+            return Err(EngineError(format!(
+                "{} codebooks; the codec needs 16",
+                codes.codebooks
+            )));
+        }
+        let c: Vec<i32> = codes.frames.iter().map(|&x| i32::from(x)).collect();
+        self.decoder.carried_block(state, &c, pos)
+    }
+
     /// The carried-state frame decoder ([`Context::Carried`], #597) in blocks of
     /// [`DEFAULT_EVERY`](crate::stream::DEFAULT_EVERY) frames (about a second), for `render.stream_unit` `frame`. A
     /// decoder that cannot carry state (the LiteRT decoder) streams by the exact prefix instead (#863), which
@@ -1116,28 +1163,31 @@ mod auto_runtime_tests {
 mod tests {
     use super::*;
 
-    /// #782: Android runs the code predictor on one thread when `load.subtalker_threads` is unset; other targets run it
-    /// on the load's threads (none).
+    /// #782, #984: Android runs the code predictor on two threads when `load.subtalker_threads` is unset; other
+    /// targets run it on the load's threads (none).
     #[test]
-    fn the_code_predictor_defaults_to_one_thread_on_android_only() {
-        assert_eq!(default_cp_threads(true), Some(1));
+    fn the_code_predictor_defaults_to_two_threads_on_android_only() {
+        assert_eq!(default_cp_threads(true), Some(2));
         assert_eq!(default_cp_threads(false), None);
         assert_eq!(DEFAULT_CP_THREADS, default_cp_threads(cfg!(target_os = "android")));
         assert_eq!(Voice::default().cp_threads, DEFAULT_CP_THREADS);
+        assert_eq!(Voice::default().persistent_pool, DEFAULT_PERSISTENT_POOL);
     }
 
-    /// #782: the build for Android carries the one-thread default (runs in the Android test build only).
+    /// #782, #984: the build for Android carries the two-thread, persistent-pool default (Android test build only).
     #[cfg(target_os = "android")]
     #[test]
-    fn an_android_build_defaults_the_code_predictor_to_one_thread() {
-        assert_eq!(DEFAULT_CP_THREADS, Some(1));
+    fn an_android_build_defaults_the_code_predictor_to_two_threads_on_a_persistent_pool() {
+        assert_eq!(DEFAULT_CP_THREADS, Some(2));
+        assert!(DEFAULT_PERSISTENT_POOL);
     }
 
-    /// #782: every other build leaves the code predictor on the load's threads.
+    /// #782, #984: every other build leaves the code predictor on the load's threads and ggml's pool per compute.
     #[cfg(not(target_os = "android"))]
     #[test]
     fn a_non_android_build_leaves_the_code_predictor_on_the_load_threads() {
         assert_eq!(DEFAULT_CP_THREADS, None);
+        assert!(!DEFAULT_PERSISTENT_POOL);
     }
 
     /// #351 AC4: a greedy sub-talker is refused at load too, with the reason.
@@ -1217,4 +1267,40 @@ mod tests {
     fn the_default_sampling_passes() {
         assert!(Sampling::default().check().is_ok());
     }
+}
+
+#[cfg(test)]
+mod batch_planning_tests {
+    use super::{batch_planning, Voice, BATCH_OPENING};
+
+    /// #971: a voice that batches under `auto` plans for its rows with a short opener; one that does not, or one
+    /// drawn a row at a time (speculative codebooks), keeps the protocol profile as it is.
+    #[test]
+    fn only_a_batching_voice_balances_its_plan() {
+        let base = crate::PROFILE;
+        assert_eq!(batch_planning(base, &Voice::default()), base);
+        let batching = Voice {
+            auto_batches: true,
+            ..Voice::default()
+        };
+        let p = batch_planning(base, &batching);
+        assert_eq!(p.balance_rows, crate::talker::BATCH_ROWS);
+        assert_eq!(p.balance_opening, BATCH_OPENING);
+        assert_eq!(
+            Profile {
+                balance_rows: 0,
+                balance_opening: 0,
+                ..p
+            },
+            base,
+            "nothing else changes"
+        );
+        let speculating = Voice {
+            speculate: 2,
+            ..batching
+        };
+        assert_eq!(batch_planning(base, &speculating), base);
+    }
+
+    use ggtts_core::profile::Profile;
 }

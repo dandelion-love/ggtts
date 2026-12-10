@@ -191,6 +191,13 @@
         }
       }
     },
+    "batch_decode": {
+      "description": "How the batched scheduler decoded, when render.scheduler batched ran (render.batch_decode with auto resolved, a reported field of the provenance record): whole, or carried, each batched chunk decoded in carried-state blocks as it is generated; absent otherwise.",
+      "enum": [
+        "whole",
+        "carried"
+      ]
+    },
     "trace_sink": {
       "oneOf": [
         {

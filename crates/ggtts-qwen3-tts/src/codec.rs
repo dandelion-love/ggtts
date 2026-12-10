@@ -233,7 +233,27 @@ pub trait CodecDecoder {
         hold: usize,
         context: Context,
     ) -> Result<Box<dyn FrameDecoder + '_>, EngineError>;
+
+    /// The frames in one carried-state block, if this decoder can decode several utterances block by block with
+    /// each utterance's state held by the caller ([`carried_block`](Self::carried_block), #977). `None`, the
+    /// default: it cannot.
+    fn carried_block_frames(&mut self) -> Option<usize> {
+        None
+    }
+
+    /// Decode `codes` (at most [`carried_block_frames`](Self::carried_block_frames) frames) at frame `pos` of an
+    /// utterance whose carried state is `state`: empty at the utterance's start, and updated after every full block.
+    /// A short block is the utterance's last. The samples are those of the carried stream
+    /// ([`Context::Carried`]) at the same blocks. The default refuses.
+    fn carried_block(&mut self, state: &mut CarriedState, codes: &[i32], pos: usize) -> Result<Vec<f32>, EngineError> {
+        let _ = (state, codes, pos);
+        Err(err("this codec decoder has no carried-state blocks"))
+    }
 }
+
+/// One utterance's carried decoder state between [`CodecDecoder::carried_block`] calls: each state tensor's values,
+/// in the decoder's order; empty before the first block.
+pub type CarriedState = Vec<Vec<f32>>;
 
 impl CodecDecoder for Decoder {
     fn config(&self) -> &Config {

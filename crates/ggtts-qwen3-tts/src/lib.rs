@@ -54,6 +54,8 @@ pub const PROFILE: Profile = Profile {
     split_at_sentence_end: false,
     sentence_end_marks: &['。', '！', '？'],
     first_chunk_ceiling: 0,
+    balance_rows: 0,
+    balance_opening: 0,
     // Zero: every chunk is its first draw, defects and all.
     redraw: 0,
     edge_s: 0.12,

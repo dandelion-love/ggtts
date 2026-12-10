@@ -17,6 +17,7 @@
     "measure_timings": true,
     "scheduler": "sequential",
     "stream_unit": "frame",
+    "batch_decode": "whole",
     "chunk_ceiling": 30,
     "split_at_sentence_end": true,
     "first_chunk_ceiling": 12

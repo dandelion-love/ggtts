@@ -7,7 +7,37 @@
 //! the same seed and resume contract as a complete plan.
 
 use crate::profile::Profile;
-use crate::text::{chunk, first_chunks, PlannedChunk};
+use crate::text::{chunk, first_chunks, is_strip_space, strip, PlannedChunk};
+
+/// The shortest ceiling a balanced plan ([`Profile::balance_rows`], #971) chunks a paragraph at: a few characters
+/// more than a clause of two or three words, so a short read is split at its clause marks and never into fragments.
+pub const BALANCE_FLOOR: usize = 8;
+
+/// The ceiling a balanced read aims every paragraph at (#971): the read's characters, whitespace aside, over the
+/// profile's [`balance_rows`](Profile::balance_rows), so one batched pass holds the read. `None` when the profile does
+/// not balance.
+pub fn balance_target<'a>(profile: &Profile, paragraphs: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    if profile.balance_rows < 2 {
+        return None;
+    }
+    let total: usize = paragraphs
+        .into_iter()
+        .map(|p| p.chars().filter(|c| !is_strip_space(*c)).count())
+        .sum();
+    Some(total.div_ceil(profile.balance_rows))
+}
+
+/// The ceiling one paragraph is chunked at under a balanced plan aiming at `target`: `target`, raised to the
+/// paragraph's longest clause and to [`BALANCE_FLOOR`], and never above `ceiling`. A clause is never hard-cut that
+/// `ceiling` would have kept whole.
+pub fn balanced_ceiling(profile: &Profile, text: &str, ceiling: usize, target: usize) -> usize {
+    let longest = text
+        .split(|c| profile.split_marks.contains(&c))
+        .map(|clause| strip(clause).chars().count())
+        .max()
+        .unwrap_or(0);
+    target.max(longest).max(BALANCE_FLOOR).min(ceiling)
+}
 
 /// Incremental adapter for the existing story chunking rules. The first
 /// paragraph's optional short-opening rule is applied exactly once.
@@ -16,6 +46,8 @@ pub struct ParagraphPlanner {
     profile: Profile,
     ceiling: usize,
     next_paragraph: usize,
+    /// The balanced plan's target ceiling ([`balance_target`]), when the whole read is known and the profile balances.
+    balance: Option<usize>,
 }
 
 impl ParagraphPlanner {
@@ -26,6 +58,26 @@ impl ParagraphPlanner {
             profile,
             ceiling,
             next_paragraph: 0,
+            balance: None,
+        }
+    }
+
+    /// A planner for a read whose paragraphs are all known, balanced for the batch when the profile asks
+    /// ([`Profile::balance_rows`], #971): each paragraph's ceiling is [`balanced_ceiling`] toward the read's
+    /// [`balance_target`], and the first paragraph opens at [`Profile::balance_opening`] unless the profile sets
+    /// its own [`first_chunk_ceiling`](Profile::first_chunk_ceiling). A profile that does not balance plans as
+    /// [`new`](Self::new).
+    pub fn for_read<'a>(profile: Profile, ceiling: usize, paragraphs: impl IntoIterator<Item = &'a str>) -> Self {
+        let balance = balance_target(&profile, paragraphs);
+        let mut profile = profile;
+        if balance.is_some() && profile.first_chunk_ceiling == 0 {
+            profile.first_chunk_ceiling = profile.balance_opening;
+        }
+        Self {
+            profile,
+            ceiling,
+            next_paragraph: 0,
+            balance,
         }
     }
 
@@ -67,6 +119,10 @@ impl ParagraphPlanner {
         opening: Option<usize>,
     ) -> Result<Vec<PlannedChunk>, &'static str> {
         let para = self.next_paragraph;
+        let ceiling = match (self.balance, opening) {
+            (Some(target), None) => balanced_ceiling(&self.profile, text, ceiling, target),
+            _ => ceiling,
+        };
         let chunks = if let Some(opening) = opening {
             let mut profile = self.profile;
             profile.first_chunk_ceiling = opening;
@@ -102,9 +158,10 @@ pub struct StoryPlanner<'a> {
 
 impl<'a> StoryPlanner<'a> {
     pub fn new(profile: Profile, text: &'a str) -> Self {
+        let paragraphs = text.lines().map(str::trim).filter(|line| !line.is_empty());
         Self {
             lines: text.lines(),
-            planner: ParagraphPlanner::new(profile, profile.story_ceiling),
+            planner: ParagraphPlanner::for_read(profile, profile.story_ceiling, paragraphs),
         }
     }
 

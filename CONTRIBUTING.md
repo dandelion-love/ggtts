@@ -140,7 +140,21 @@ gate one of:
   `waived`, with the reason, who gave it, when, and whatever the device stage found without it.
 
 With none of them, or a report from another commit, a checkout with changes, or with a flow missing, the stage is
-incomplete; a failed flow fails it. A waiver is the only way past a failed or absent device report, and it is written
+incomplete; a failed flow fails it. The gate also holds the report to the speed bars in `apps/flutter/tool/device_flows.py`, loaded
+from the gated commit and recomputed from the reads rather than taken from the report's own verdict:
+* any `size-ladder` read of 20 characters or more (about 30, 60, 100, 156 and 243) at RTF 1.0 or above fails the
+  stage, and the 15-character read at RTF 1.15 or above;
+* every read of every flow is compared with the phone's stored baseline (`apps/flutter/tool/device_baselines.json`,
+  by phone model, flow and read label), and fails the stage when its RTF rises by more than 0.10 or 15% of the
+  baseline, whichever is larger, or its first audio by more than 1.5 s. Stopped reads and replays are compared only
+  with their own baselines. A stopped read is judged on first audio only; its RTF depends on when the stop lands, so
+  it is reported, not judged. A baselined number a read does not give (an RTF line that does not parse) is listed in
+  `device.speed.regressions.not_compared`.
+
+The reason names what failed and the numbers, for example `size 60 (59 characters): RTF 1.05, at or above the bar
+1.00` or `long-chunks / long chunks (ceiling 120): first audio 80.60 s -> 88.40 s (+7.80 s, allowed +1.5 s) against
+the SM-F946W v1.0.7 baseline`; `rc-gate.json`'s `device.speed` states the bars. When a release is published, record
+its device report as the new baseline (`device_flows.py --record-baseline REPORT --release vX.Y.Z`) in a pull request. A waiver is the only way past a failed or absent device report, and it is written
 into `rc-gate.json`, which the promotion pull request carries.
 
 **What a gate run may take from earlier evidence.** Two stages need not rerun on every release candidate:

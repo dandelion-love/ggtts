@@ -469,9 +469,9 @@ pub struct Tuning {
     pub subtalker_threads: Option<i32>,
     /// CPU threads for the codec decoder; unset is the load's threads.
     pub decoder_threads: Option<i32>,
-    /// Run every CPU compute on a persistent threadpool (`load.cpu_threadpool` `persistent`); unset is a disposable
-    /// pool per compute.
-    pub persistent_pool: bool,
+    /// Run every CPU compute on a persistent threadpool (`load.cpu_threadpool`: `persistent` true, `per_compute`
+    /// false); unset keeps the engine's default (`DEFAULT_PERSISTENT_POOL`: on for Android, off elsewhere, #984).
+    pub persistent_pool: Option<bool>,
     pub max_frames: Option<i32>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
@@ -518,7 +518,7 @@ impl Tuning {
             subtalker_draft_tree: load.subtalker_draft_tree.clone(),
             subtalker_threads: load.subtalker_threads,
             decoder_threads: load.decoder_threads,
-            persistent_pool: load.cpu_threadpool.as_deref() == Some("persistent"),
+            persistent_pool: load.cpu_threadpool.as_deref().map(|p| p == "persistent"),
             max_frames: load.max_frames,
             language: load
                 .language
@@ -563,7 +563,9 @@ impl Tuning {
         if let Some(n) = self.decoder_threads {
             voice.decoder_threads = Some(n);
         }
-        voice.persistent_pool = self.persistent_pool;
+        if let Some(p) = self.persistent_pool {
+            voice.persistent_pool = p;
+        }
         voice.auto_batches = self.auto_batches();
         if let Some(n) = self.max_frames {
             voice.max_frames = n;
@@ -638,14 +640,17 @@ mod tuning_tests {
     #[test]
     fn unset_subtalker_threads_keep_the_default() {
         assert_eq!(voice(&[]).cp_threads, ggtts_qwen3_tts::engine::DEFAULT_CP_THREADS);
-        // The Android default (one thread), checked on any host: an unset setting must not write it back to none.
+        // The Android default (two threads on a persistent pool, #984), checked on any host: an unset setting must
+        // not write it back to none.
         let o = Options::from_args(&[]).unwrap();
         let mut v = Voice {
             cp_threads: ggtts_qwen3_tts::engine::default_cp_threads(true),
+            persistent_pool: true,
             ..Voice::default()
         };
         Tuning::of(&o.load).apply(&mut v);
-        assert_eq!(v.cp_threads, Some(1), "unset keeps Android's one-thread default");
+        assert_eq!(v.cp_threads, Some(2), "unset keeps Android's two-thread default");
+        assert!(v.persistent_pool, "unset keeps Android's persistent pool");
     }
 
     /// #782 AC2: a given `load.subtalker_threads` replaces the default, on Android too.
@@ -682,13 +687,27 @@ mod tuning_tests {
         }
     }
 
-    /// #593 AC3: `load.cpu_threadpool` `persistent` reaches the voice; unset or `per_compute` leaves ggml's pool per
-    /// compute.
+    /// #593 AC3, #984: `load.cpu_threadpool` reaches the voice when given; unset keeps the engine's default (on for
+    /// Android, off elsewhere), and `per_compute` turns an Android default off.
     #[test]
-    fn a_persistent_threadpool_reaches_the_voice_only_when_asked() {
-        assert!(!voice(&[]).persistent_pool);
+    fn a_given_threadpool_reaches_the_voice_and_unset_keeps_the_default() {
+        assert_eq!(
+            voice(&[]).persistent_pool,
+            ggtts_qwen3_tts::engine::DEFAULT_PERSISTENT_POOL
+        );
         assert!(!voice(&["--cpu-threadpool", "per_compute"]).persistent_pool);
         assert!(voice(&["--cpu-threadpool", "persistent"]).persistent_pool);
+        let args: Vec<String> = ["--cpu-threadpool", "per_compute"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let o = Options::from_args(&args).unwrap();
+        let mut v = Voice {
+            persistent_pool: true,
+            ..Voice::default()
+        };
+        Tuning::of(&o.load).apply(&mut v);
+        assert!(!v.persistent_pool, "per_compute turns the Android default off");
     }
 
     /// #351 AC1: with none given, the voice is the engine's default, the one every render used before.

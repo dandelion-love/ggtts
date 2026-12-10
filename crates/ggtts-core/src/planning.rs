@@ -460,15 +460,16 @@ pub const GAP_WEIGHT: f64 = 4.0;
 
 /// When each piece of a batched read reaches the output and plays, as predicted from a [`StreamRate`] (#672).
 ///
-/// The model is the batched scheduler's, with refilling rows: the opener drawn alone first (when
-/// [`alone`](Self::alone)), then every later chunk, in plan order, in the first row to come free, the pass stepping
+/// The model is the batched scheduler's, with refilling rows: the first [`alone`](Self::alone) chunks drawn alone, one
+/// after another, then every later chunk, in plan order, in the first row to come free, the pass stepping
 /// at [`StreamRate::step_s`] for the rows live. A piece reaches the output when its chunk and every chunk before it are
 /// drawn, and plays, with the pause after it, when it has arrived and the piece before it has ended. Decode time is left
 /// out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackPrediction {
-    /// Whether the opener is drawn alone before the batched pass.
-    pub alone: bool,
+    /// How many of the plan's first chunks are drawn alone, one after another, before the batched pass: 0 when the
+    /// opener is drawn in the first pass.
+    pub alone: usize,
     /// Seconds from the start of the read to each piece reaching the output, in plan order.
     pub ready_s: Vec<f64>,
     /// Seconds from the start of the read to each piece starting to play.
@@ -554,8 +555,8 @@ impl PlaybackPrediction {
 struct Timeline {
     rate: StreamRate,
     rows: usize,
-    alone: bool,
-    /// When each row comes free; empty until an opener drawn alone has been placed.
+    alone: usize,
+    /// When each row comes free; empty until the chunks drawn alone have been placed.
     free: Vec<f64>,
     ready: Vec<f64>,
     /// When the last piece placed stops playing.
@@ -563,13 +564,13 @@ struct Timeline {
 }
 
 impl Timeline {
-    fn new(rate: StreamRate, rows: usize, alone: bool) -> Self {
+    fn new(rate: StreamRate, rows: usize, alone: usize) -> Self {
         let rows = rows.max(1);
         Timeline {
             rate,
             rows,
             alone,
-            free: if alone { Vec::new() } else { vec![0.0; rows] },
+            free: if alone > 0 { Vec::new() } else { vec![0.0; rows] },
             ready: Vec::new(),
             end: 0.0,
         }
@@ -592,8 +593,9 @@ impl Timeline {
     /// When a chunk of `chars` would be drawn if it came next, every row of the pass live (the cautious case: the
     /// greedy plan does not yet know how many chunks follow).
     fn done_if(&self, chars: usize) -> f64 {
-        if self.alone && self.is_empty() {
-            return self.rate.chunk_s + self.rate.frames(chars) * self.rate.solo_step_s;
+        if self.ready.len() < self.alone {
+            let after = self.free.first().copied().unwrap_or(0.0);
+            return after + self.rate.chunk_s + self.rate.frames(chars) * self.rate.solo_step_s;
         }
         let step = self.rate.step_s(self.rows, self.rows);
         self.free[self.earliest_row()] + self.rate.chunk_s + self.rate.frames(chars) * step
@@ -609,7 +611,7 @@ impl Timeline {
         let chars = piece.chars;
         let done = self.done_if(chars);
         let ready = self.ready_if(chars);
-        if self.alone && self.is_empty() {
+        if self.ready.len() < self.alone {
             self.free = vec![done; self.rows];
         } else {
             let row = self.earliest_row();
@@ -621,20 +623,21 @@ impl Timeline {
     }
 }
 
-/// The predicted playback of a plan of `pieces`, drawn in passes of `rows` rows at `rate`, with the opener drawn
-/// `alone` first or in the first pass ([`PlaybackPrediction`]). A pass steps at the rate for the rows still live, so
+/// The predicted playback of a plan of `pieces`, drawn in passes of `rows` rows at `rate`, with its first `alone`
+/// chunks drawn alone, one after another, and the rest in passes ([`PlaybackPrediction`]); `alone` 0 draws the opener
+/// in the first pass. A pass steps at the rate for the rows still live, so
 /// its last chunks, with fewer rows beside them, step faster.
-pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: bool) -> PlaybackPrediction {
+pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> PlaybackPrediction {
     let rows = rows.max(1);
     let n = pieces.len();
+    let alone = alone.min(n);
     let mut done = vec![0.0; n];
     let mut t = 0.0;
-    let mut next = 0;
-    if alone && n > 0 {
-        t = rate.chunk_s + rate.frames(pieces[0].chars) * rate.solo_step_s;
-        done[0] = t;
-        next = 1;
+    for (i, piece) in pieces.iter().enumerate().take(alone) {
+        t += rate.chunk_s + rate.frames(piece.chars) * rate.solo_step_s;
+        done[i] = t;
     }
+    let mut next = alone;
     // Each live row: its chunk and the frames it has left.
     let mut live: Vec<(usize, f64)> = Vec::with_capacity(rows);
     loop {
@@ -688,22 +691,38 @@ pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone:
     }
 }
 
-/// The better of [`predict_playback`]'s two openings for a plan: drawn alone, or in the first pass.
+/// The most chunks a live read draws alone, one after another, before its first pass (#672), short of drawing every
+/// chunk alone. One row steps faster than real time on a phone, so a short opener drawn alone is heard soon, and each
+/// chunk drawn alone after it, sized to be ready when the one before has played, adds a little audio to the queue,
+/// until the queue covers the first pass's longer wait. A read the first pass cannot follow without a gap may instead
+/// draw every chunk alone: slower to render, but on time.
+pub const MAX_ALONE: usize = 6;
+
+/// How many chunks [`playback_plan`] plans ahead to compare the ways a read can open. Openings differ only in the
+/// first few chunks, after which every greedy plan settles to chunks that each just keep up, so a window this long
+/// decides the opening and the search's cost does not grow with the read.
+pub const PLAN_WINDOW: usize = 12;
+
+/// The best of [`predict_playback`]'s openings for a plan: 0, 1 or up to [`MAX_ALONE`] chunks drawn alone before the
+/// first pass, or every chunk drawn alone, by [`PlaybackPrediction::better_than`]; on a tie, fewer drawn alone.
 pub fn best_playback(pieces: &[Piece], rate: &StreamRate, rows: usize) -> PlaybackPrediction {
-    let alone = predict_playback(pieces, rate, rows, true);
-    let in_pass = predict_playback(pieces, rate, rows, false);
-    if in_pass.better_than(&alone) {
-        in_pass
-    } else {
-        alone
+    let mut best = predict_playback(pieces, rate, rows, 0);
+    let n = pieces.len();
+    for alone in (1..=MAX_ALONE.min(n)).chain((n > MAX_ALONE).then_some(n)) {
+        let p = predict_playback(pieces, rate, rows, alone);
+        if p.better_than(&best) {
+            best = p;
+        }
     }
+    best
 }
 
-/// Whether a live batched read draws its opener alone (#672): yes unless drawing it in the first pass is predicted to
-/// serve the listener better ([`PlaybackPrediction::better_than`]). A plan of one chunk has nothing to batch with.
-pub fn playback_starts_alone(pieces: &[Piece], rate: &StreamRate, rows: usize) -> bool {
+/// How many of a live batched read's first chunks are drawn alone before its first pass (#672): the count
+/// [`best_playback`] predicts serves the listener best. A plan of one chunk has nothing to batch with, so it is drawn
+/// alone.
+pub fn playback_alone(pieces: &[Piece], rate: &StreamRate, rows: usize) -> usize {
     if pieces.len() < 2 {
-        return true;
+        return pieces.len();
     }
     best_playback(pieces, rate, rows).alone
 }
@@ -738,6 +757,10 @@ fn pieces_of(profile: &Profile, paragraphs: &[Chunks]) -> Vec<Piece> {
         })
         .collect()
 }
+
+/// The heads ([`heads`]) found so far, by paragraph and byte offset into it, so the plans [`playback_plan`] compares
+/// share the chunking of the text they share.
+type HeadCache = std::collections::HashMap<(usize, usize), Vec<Head>>;
 
 /// One way a paragraph's remaining text can start: its first chunk at some ceiling, ending at a real clause mark.
 #[derive(Debug, Clone)]
@@ -822,23 +845,36 @@ fn heads(profile: &Profile, rest: &str, ceiling: usize) -> Result<Vec<Head>, &'s
     Ok(out)
 }
 
-/// The greedy live plan with the given opener: each next chunk the longest first chunk of the remaining paragraph that
-/// is predicted to reach the output before the audio already queued runs out, else the shortest. `None` when the
-/// first paragraph cannot open with a chunk of `opener` characters.
+/// The greedy live plan with the given opener and the first `alone` chunks drawn alone: each next chunk the longest
+/// first chunk of the remaining paragraph that is predicted to reach the output before the audio already queued runs
+/// out, else the shortest. A chunk drawn alone after the opener is sized the same way, at the cost of a row of its own,
+/// so it is ready when the opener has played. `None` when the first paragraph cannot open with a chunk of `opener`
+/// characters. With `window`, it stops after that many chunks: enough to compare openings, which differ only at the
+/// start of a read ([`PLAN_WINDOW`]).
+#[allow(clippy::too_many_arguments)]
 fn greedy_plan(
     profile: &Profile,
     ceiling: usize,
     paragraphs: &[&str],
     opener: usize,
-    alone: bool,
+    alone: usize,
+    window: Option<usize>,
+    known: &mut HeadCache,
 ) -> Result<Option<Vec<Chunks>>, &'static str> {
     let mut timeline = Timeline::new(profile.stream_rate, profile.balance_rows, alone);
     let mut out = Vec::with_capacity(paragraphs.len());
-    for text in paragraphs {
+    let full = |timeline: &Timeline| window.is_some_and(|w| timeline.ready.len() >= w);
+    for (p, text) in paragraphs.iter().enumerate() {
+        if full(&timeline) {
+            break;
+        }
         let mut chunks = Vec::new();
         let mut rest: &str = text;
-        while !strip(rest).is_empty() {
-            let options = heads(profile, rest, ceiling)?;
+        while !strip(rest).is_empty() && !full(&timeline) {
+            let options: &Vec<Head> = match known.entry((p, text.len() - rest.len())) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => e.insert(heads(profile, rest, ceiling)?),
+            };
             if options.is_empty() {
                 // No first chunk ends at a mark within the ceiling: the rest is chunked as any plan chunks it.
                 let tail = chunk(profile, rest, ceiling)?;
@@ -879,10 +915,11 @@ fn greedy_plan(
 /// ([`Profile::balance_rows`]) or declares no [`StreamRate`].
 ///
 /// The read's chunks are chosen so each piece is predicted to reach the output before the pieces already queued finish
-/// playing ([`PlaybackPrediction`]): it tries each first chunk the first paragraph can open with, drawn alone or in the
-/// first pass, and grows each later chunk greedily while it stays on time; a chunk boundary is always one the chunker
-/// gives at some ceiling up to `ceiling`, so it falls at a real clause mark and never inside a clause. Of those plans
-/// and the balanced plan, it keeps the one predicted to serve the listener best
+/// playing ([`PlaybackPrediction`]): it tries each first chunk the first paragraph can open with, with none, one or up
+/// to [`MAX_ALONE`] chunks drawn alone before the first pass, and grows each later chunk greedily while it stays on
+/// time; a chunk boundary is always one the chunker gives at some ceiling up to `ceiling`, so it falls at a real clause
+/// mark and never inside a clause. The openings are compared on their first [`PLAN_WINDOW`] chunks and only the best is
+/// planned to the end. Of that plan and the balanced plan, it keeps the one predicted to serve the listener best
 /// ([`PlaybackPrediction::better_than`]): the shortest weighted wait, first audio plus silence after it counted
 /// [`GAP_WEIGHT`] times. So it never predicts a longer wait than the balanced plan, and where no plan avoids every
 /// gap, the gap left is [`PlaybackPlan::prediction`]'s underrun, not hidden. The ceiling is a maximum, not a target:
@@ -915,7 +952,6 @@ pub fn playback_plan(
         );
     }
     let balanced_prediction = best_playback(&pieces_of(profile, &balanced), &rate, rows);
-    let mut best = (balanced, balanced_prediction.clone());
     let openers = heads(profile, paragraphs[0], ceiling)?;
     let limit = profile.first_chunk_ceiling;
     let within: Vec<&Head> = openers.iter().filter(|h| limit == 0 || h.len <= limit).collect();
@@ -924,11 +960,29 @@ pub fn playback_plan(
     } else {
         within
     };
+    // Openings differ only in the read's first chunks, so each is compared on its first PLAN_WINDOW chunks, and only
+    // the best is planned to the end: the search costs the same for a page and for a book.
+    let mut known = HeadCache::new();
+    let mut opening: Option<(usize, usize, PlaybackPrediction)> = None;
     for opener in openers {
-        for alone in [true, false] {
-            let Some(plan) = greedy_plan(profile, ceiling, paragraphs, opener.len, alone)? else {
+        for alone in (0..=MAX_ALONE).chain([usize::MAX]) {
+            let window = Some(PLAN_WINDOW);
+            let Some(start) = greedy_plan(profile, ceiling, paragraphs, opener.len, alone, window, &mut known)? else {
                 continue;
             };
+            let pieces = pieces_of(profile, &start);
+            if alone != usize::MAX && alone > pieces.len() {
+                continue;
+            }
+            let prediction = predict_playback(&pieces, &rate, rows, alone);
+            if opening.as_ref().is_none_or(|(_, _, best)| prediction.better_than(best)) {
+                opening = Some((opener.len, alone, prediction));
+            }
+        }
+    }
+    let mut best = (balanced, balanced_prediction.clone());
+    if let Some((opener, alone, _)) = opening {
+        if let Some(plan) = greedy_plan(profile, ceiling, paragraphs, opener, alone, None, &mut known)? {
             let prediction = best_playback(&pieces_of(profile, &plan), &rate, rows);
             if prediction.better_than(&best.1) {
                 best = (plan, prediction);

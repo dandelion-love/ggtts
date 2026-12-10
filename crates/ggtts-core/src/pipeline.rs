@@ -541,8 +541,8 @@ pub struct Work<'w, 'o> {
     /// How the batched scheduler decoded, for [`Read::batch_decode`].
     batch_decode: Option<&'static str>,
     /// Whether someone hears the read as it is made: the output streams to a sink ([`Output`] other than
-    /// [`Output::Whole`]). A live batched read chooses whether its opener is drawn alone from the predicted playback
-    /// (#672, [`crate::planning::playback_starts_alone`]); a whole read keeps the full-speed rule.
+    /// [`Output::Whole`]). A live batched read chooses how many of its first chunks are drawn alone from the predicted
+    /// playback (#672, [`crate::planning::playback_alone`]); a whole read keeps the full-speed rule.
     live: bool,
 }
 

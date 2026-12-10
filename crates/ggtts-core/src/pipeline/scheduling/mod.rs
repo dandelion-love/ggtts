@@ -52,24 +52,24 @@ impl Auto {
         }
     }
 
-    /// Whether `auto`'s batched read draws its first chunk alone before the rest (#971): only when the plan is longer
-    /// than one pass, where a short opener heard early is worth a pass of one row. A plan one pass holds is drawn in that
-    /// pass, and its first chunk is heard when its row stops.
+    /// How many of `auto`'s batched read's first chunks are drawn alone before the rest (#971): the first, only when the
+    /// plan is longer than one pass, where a short opener heard early is worth a pass of one row. A plan one pass holds
+    /// is drawn in that pass, and its first chunk is heard when its row stops.
     ///
     /// A live read (#672: the output streams to a sink) whose engine profile declares a
-    /// [`StreamRate`](crate::planning::StreamRate) chooses instead from the predicted playback: the opener is drawn alone
-    /// only when that leaves no more silence after first audio than drawing it in the first pass, as
-    /// [`playback_starts_alone`](crate::planning::playback_starts_alone) predicts. A read that streams its first chunk by
-    /// frame, and a whole read, keep the rule above. Either way each chunk's draws, seeds and codes are the ones its
-    /// plan gives; only when the opener's row starts changes.
-    pub fn starts_alone(work: &Work<'_, '_>) -> bool {
+    /// [`StreamRate`](crate::planning::StreamRate) chooses instead from the predicted playback: none, one or up to
+    /// [`MAX_ALONE`](crate::planning::MAX_ALONE) chunks drawn alone, one after another, whichever
+    /// [`playback_alone`](crate::planning::playback_alone) predicts serves the listener best. A read that streams its
+    /// first chunk by frame, and a whole read, keep the rule above. Either way each chunk's draws, seeds and codes are
+    /// the ones its plan gives; only when each chunk's row starts changes.
+    pub fn alone(work: &Work<'_, '_>) -> usize {
         let rows = Self::batch_rows(work);
         let rate = work.profile.stream_rate;
         if work.live && rate.is_known() && !work.opts.frame_streams() {
             let pieces = crate::planning::Piece::of_plan(&work.profile, work.chunks);
-            return crate::planning::playback_starts_alone(&pieces, &rate, rows);
+            return crate::planning::playback_alone(&pieces, &rate, rows);
         }
-        work.len() > rows
+        usize::from(work.len() > rows)
     }
 
     /// Whether `work` runs overlapped under this scheduler.
@@ -103,7 +103,7 @@ impl Scheduler for Auto {
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
         match self.resolve(work) {
             "batched" => {
-                let alone = Self::starts_alone(work);
+                let alone = Self::alone(work);
                 batched(work, keep, alone)
             }
             "overlapped" => overlapped(work, keep, false),
@@ -162,7 +162,7 @@ impl Scheduler for RollingBatched {
         "batched"
     }
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
-        let result = batched(work, keep, !self.started);
+        let result = batched(work, keep, usize::from(!self.started));
         if result.is_ok() {
             self.started = true;
         }

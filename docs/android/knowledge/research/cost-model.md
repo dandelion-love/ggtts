@@ -1,7 +1,7 @@
 ---
 type: Research Finding
 title: The cost model a live read is planned against
-description: A batched Qwen3-TTS read on a Galaxy Z Fold5 costs edge frames per chunk, frames per character, a solo step and a batched step that grows with live rows. Fitted to measured frame counts and the app's size ladder, it predicts frames within 8% and RTF within 10% on every rung, and the live planner uses it to play without gaps.
+description: A batched Qwen3-TTS read on a Galaxy Z Fold5 costs edge frames per chunk, frames per character, a solo step and a batched step that grows with live rows. It fits the frame counts and app ladder it was fitted to within 10%, predicts the frames of 24 held-out texts within 0.4% in total, and the live planner uses it to start within about a second of today's first audio with under a second of silence where any plan can.
 tags: [android, performance, planning]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-10T12:00:00-08:00 }
@@ -47,16 +47,33 @@ change must be checked on many texts, never one story.
 
 # Fitted to
 
-- **Frames:** one draw per size at the default seed on the plan of the time (ceiling 45, no balancing), CLI on a
-  Galaxy Tab S9. Frame counts follow the model and the seed, not the device.
-- **Step times:** the Fold5 CLI. One row took 58 to 64 ms a step. Two rows in a pass took 110 to 117 ms. Four rows
-  took about 139 ms.
-- **Edge silence:** the 15-character line, split into one chunk and into two over five seeds. Lead plus tail was 1.0
-  to 1.4 s per chunk, and splitting added about 12 frames.
-- **RTF:** the app's size ladder on the Fold5. The 15-character rung is the median of 9 rounds and the others of 5,
-  with the batched scheduler, two predictor threads and the carried decode.
+Each constant, and the data it was fitted from:
 
-`crates/ggtts-core/tests/cost_model.rs` checks both, on the size-ladder flow's own texts:
+| Constant | Value | Fitted from |
+|---|---|---|
+| `edge_frames`, `frames_per_char` | 16, 3.5 | Frame counts of the device ladder's six sizes, one draw each at the default seed on the plan of the time (ceiling 45, no balancing), CLI on a Galaxy Tab S9. Frame counts follow the model and the seed, not the device. |
+| `kept_edge_s` | 0.48 s | The 15-character line, split into one chunk and into two over five seeds on the Fold5: lead plus tail 1.0 to 1.4 s per chunk before the trim. Splitting added about 12 frames. |
+| `solo_step_s` | 61 ms | Fold5 CLI: one row took 58 to 64 ms a step. |
+| `pass_step_s`, `row_step_s` | 110 ms, 8 ms | Fold5 CLI: two rows in a pass took 110 to 117 ms a step, four rows about 139 ms. |
+| `chunk_s` | 0 | Folded into the edge frames. |
+
+# Checked against
+
+`crates/ggtts-core/tests/cost_model_fit.rs` has three checks. The first two are **fit checks**: the constants were
+chosen from the same numbers, so passing shows the model can describe them, not that it predicts anything new.
+
+- **Frames (fit):** the device ladder's frame counts, each size within 10%.
+- **RTF (fit):** the app's size ladder on the Fold5, the median of 9 rounds for the 15-character rung and 5 for the
+  others, with the batched scheduler, two predictor threads and the carried decode. Each rung within 10%, 6% on
+  average.
+- **Frames (held out):** `crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes-frames.json`, the frames each of the 58 chunks
+  of the 24 `hk-sizes.json` texts took in one CLI render on a desktop CPU (the 1.7B q8_0 model, the default voice and
+  seeds). No constant was fitted to it. Predicted 7,022 frames against 7,051 measured (−0.4%), 4.5% off per text on
+  average, every text of 60 characters or more within 5%. Short texts spread wider (−20% to +13%), because a short
+  chunk is mostly edge silence, whose length varies from draw to draw. The test holds texts of 60 characters or more to
+  6%, shorter ones to 25%, the total to 3% and the average to 7%.
+
+The per-step constants have no held-out check yet: that needs a second phone run.
 
 | Rung | Plan | Frames, predicted / measured | RTF, predicted / measured |
 |---|---|---|---|
@@ -83,21 +100,46 @@ A read handed to a playback sink (the app's reader, `--stream`) is planned with 
 output (a file, a book export) keeps the balanced plan exactly.
 
 The plan tries:
-- each first chunk the text can open with at a real clause mark, drawn alone or in the first pass;
+- each first chunk the text can open with at a real clause mark;
+- with none, one or up to six of the first chunks drawn alone, one after another, or every chunk drawn alone. One row
+  steps faster than real time (61 ms for 80 ms of audio), so a short opener drawn alone is heard soon, and each chunk
+  drawn alone after it, sized to be ready when the one before has played, adds a little audio to the queue until it
+  covers the first pass's longer wait;
 - for each later chunk, the longest chunk that still arrives before the audio queued ahead of it runs out.
 
-It keeps the plan with the shortest weighted wait: first audio plus 4 × the silence after it (`GAP_WEIGHT`).
+It keeps the plan with the shortest weighted wait: first audio plus 4 × the silence after it (`GAP_WEIGHT`, unchanged).
+The scheduler draws the plan's first chunks alone as the prediction says (`planning::playback_alone`). The opener is
+drawn as before; each later one is a pass of one row, so the chunks before it are handed to the sink between its
+steps.
 
-**On the 24 independent texts** of `crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, predicted:
-- **Silence after first audio** falls from 102 s in all (balanced) to 1.7 s (live).
-- **First audio** stays under 5.5 s on 16 texts. On the other 8 (60 to 240 characters), the plan starts at 6.3 to
-  8.2 s with no gap. The balanced plan starts those at 2.3 to 9.8 s, with up to 16.5 s of silence after.
+**The search is bounded.** The openings are compared on their first 12 chunks (`PLAN_WINDOW`), and only the best is
+planned to the end, with each position's candidate chunks worked out once. A 9,400-character read plans in about
+22 ms on a desktop (release build), where it took 300 to 540 ms before.
 
-The reason is the batch's latency. A chunk in a four-row pass needs `16 + 3.5 c` steps at 142 ms, so even an
-8-character one takes about 6 s. A short opener drawn alone plays only 2 to 3 s, so either the opener grows or the
-read stops after it. A per-plan lever that would help is drawing a second short chunk alone before the pass.
+**Against today**, at the Fold5 rate (`every_read_starts_within_a_second_of_today_or_no_plan_can_without_a_gap` in
+`crates/ggtts-core/tests/playback_plan.rs`). Today is the balanced plan read live, its opener alone when the plan is
+longer than a pass. The targets are first audio at most 1 s later than today and under 1 s of silence after it.
+
+| Read | Today: first audio, silence | Live: first audio, silence | Targets |
+|---|---|---|---|
+| 59 | 2.04 s, 6.07 s | 4.61 s, 0 | No plan can (below) |
+| 95 | 2.04 s, 8.14 s | 4.61 s, 0 | No plan can |
+| 154 | 2.04 s, 16.57 s | 4.61 s, 0 | No plan can |
+| Whole story | 1.62 s, 19.21 s | 3.76 s, 0.44 s | Missed by 1.1 s, kept under 1 s of silence |
+| Ceiling 120 | 48.31 s, 0 | 4.61 s, 0 | Met |
+| 24 size texts | 2.26 to 9.77 s; 102 s of silence in all | 2.26 to 6.53 s; 0.81 s in all | Met on 22; no plan can on hk-150-a, hk-240-a |
+
+Why no plan can. On the story's rungs the first clause mark is 6 characters in (5 spoken), and the next one 19. To
+start by 3.04 s the opener must be the 6-character clause, which plays for about 2.1 s, and the next clause (12 spoken
+characters) takes at least 3.5 s to draw even alone, so at least 1.46 s of silence follows. The test computes this
+bound for every read that misses: drawn alone, the next piece is ready no sooner than if drawn alone straight after
+the opener; drawn in a pass, every step costs at least a two-row step until the opener stops. hk-150-a leaves at
+least 2.89 s, hk-240-a 1.19 s. Those reads keep no gap and start later instead (4.61 s on the rungs, 6.5 and 6.3 s on
+the two texts). The whole story opens with its 3-character title, which the bound on the first gap alone cannot rule
+out; the planner finds no plan in time, and starts at 3.76 s with 0.44 s of silence.
 
 **A sanity check against the phone.** The 33-character read was the sweet spot on the Fold5: first audio 3.9 s and
 0.1 s of silence. At the Fold5 rate the live plan lands near it on the story's rungs, with first audio 4.6 s and no
-gap. It gets there with a 19-character opener drawn alone. On a device twice as fast, the same rule starts at 2.3 s
-and plans fewer, longer pieces.
+gap, from a 19-character opener drawn alone. The plan follows the rate: on a device twice as fast it opens with the
+6-character clause and draws the next one alone behind it, starting at 1.0 s; on one half as fast it draws more
+before starting rather than stopping mid-read.

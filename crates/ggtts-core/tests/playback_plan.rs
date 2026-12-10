@@ -26,7 +26,7 @@ use ggtts_core::planning::{
     GAP_WEIGHT,
 };
 use ggtts_core::profile::Profile;
-use ggtts_core::text::{plan, PlannedChunk};
+use ggtts_core::text::{plan, strip, PlannedChunk};
 use ggtts_core::trace::Recorder;
 use ggtts_qwen3_tts::BATCH_STREAM_RATE;
 use ggtts_qwen3_tts::PROFILE;
@@ -97,7 +97,7 @@ fn plan_pieces(chunks: &[PlannedChunk]) -> Vec<Piece> {
 fn predicted(chunks: &[PlannedChunk], mode: PlanningMode) -> PlaybackPrediction {
     let c = plan_pieces(chunks);
     match mode {
-        PlanningMode::Offline => predict_playback(&c, &BATCH_STREAM_RATE, 4, c.len() > 4),
+        PlanningMode::Offline => predict_playback(&c, &BATCH_STREAM_RATE, 4, usize::from(c.len() > 4)),
         PlanningMode::Playback => best_playback(&c, &BATCH_STREAM_RATE, 4),
     }
 }
@@ -138,7 +138,10 @@ fn the_live_plan_has_no_gap_after_the_opener_on_the_fold5_rate() {
     eprintln!(
         "live plan, characters: {lens:?}, opener {}: first audio {:.2} s, silence {:.2} s (longest {:.2} s), render \
          {:.2} s",
-        if p.alone { "alone" } else { "in the first pass" },
+        match p.alone {
+            0 => "in the first pass".to_string(),
+            k => format!("{k} drawn alone"),
+        },
         p.first_audio_s(),
         p.underrun_s(),
         p.max_gap_s(),
@@ -692,7 +695,9 @@ fn the_scheduler_on_a_fold5_rate_fake_shows_the_gap_on_the_balanced_plan_and_non
             );
         }
         match mode {
-            PlanningMode::Offline => assert!(gaps[0] > 10.0, "the Fold5 gap after the opener: {gaps:?}"),
+            // The scheduler draws the balanced plan's first two chunks alone, which shortens the gap after the
+            // opener but cannot close it: the second chunk is too long to be ready in time.
+            PlanningMode::Offline => assert!(gaps[0] > 5.0, "the Fold5 gap after the opener: {gaps:?}"),
             PlanningMode::Playback => assert!(silence < 1.0, "no gap after first audio: {gaps:?}"),
         }
     }
@@ -740,7 +745,7 @@ fn the_start_hold_comes_from_the_same_rate_and_closes_every_gap() {
 
 /// The characters drawn before first audio: the opener when it is drawn alone, else the whole first pass.
 fn first_batch_chars(chunks: &[PlannedChunk], p: &PlaybackPrediction) -> usize {
-    let n = if p.alone { 1 } else { 4.min(chunks.len()) };
+    let n = if p.alone > 0 { 1 } else { 4.min(chunks.len()) };
     chunks[..n].iter().map(|c| c.text.chars().count()).sum()
 }
 
@@ -763,8 +768,8 @@ fn lens(c: &[PlannedChunk]) -> Vec<usize> {
 /// (first audio 3.9 s, 0.1 s of silence after piece 1). At the Fold5 rate the live plan lands near it on every rung:
 /// first audio within 3 to 5 s, no gap. It gets there with an opener of 15 to 20 characters drawn alone, not a first
 /// pass of 30 to 35, because a short piece in a four-row pass waits on the pass. The plan comes from the rate: on a
-/// device twice as fast it starts sooner and plans fewer, longer pieces. On one half as fast, where generation barely
-/// keeps up, it waits longer before starting rather than stopping mid-read.
+/// device twice as fast it starts sooner, with a shorter opener and the next chunks drawn alone behind it. On one half
+/// as fast, where generation barely keeps up, it draws more before starting rather than stopping mid-read.
 #[test]
 fn the_live_plan_lands_near_the_fold5_sweet_spot_and_shifts_with_the_rate() {
     let at = |speed: f64| StreamRate {
@@ -775,6 +780,7 @@ fn the_live_plan_lands_near_the_fold5_sweet_spot_and_shifts_with_the_rate() {
     };
     let opts = Options::default();
     let (mut pieces, mut changed) = ([0usize; 3], false);
+    let mut first = [0usize; 3];
     for (label, paragraphs) in ladder().into_iter().filter(|(l, _)| *l != "whole") {
         let plans: Vec<(Vec<PlannedChunk>, PlaybackPrediction)> = [0.5, 1.0, 2.0]
             .iter()
@@ -782,7 +788,7 @@ fn the_live_plan_lands_near_the_fold5_sweet_spot_and_shifts_with_the_rate() {
             .collect();
         for ((chunks, p), speed) in plans.iter().zip(["half as fast", "Fold5", "twice as fast"]) {
             eprintln!(
-                "{label}, {speed}: {:?}, opener alone {}, {} characters before first audio, first audio {:.2} s,                  silence {:.2} s",
+                "{label}, {speed}: {:?}, drawn alone {}, {} characters before first audio, first audio {:.2} s,                  silence {:.2} s",
                 lens(chunks),
                 p.alone,
                 first_batch_chars(chunks, p),
@@ -799,19 +805,19 @@ fn the_live_plan_lands_near_the_fold5_sweet_spot_and_shifts_with_the_rate() {
         assert!(p.underrun_s() < 0.5, "{label}: silence {:.2} s", p.underrun_s());
         assert!(first_batch_chars(fold5, p) <= 40, "{label}");
         assert!(plans[0].1.first_audio_s() > p.first_audio_s() && plans[2].1.first_audio_s() < p.first_audio_s());
-        for (n, (c, _)) in pieces.iter_mut().zip(&plans) {
+        for ((n, f), (c, p)) in pieces.iter_mut().zip(first.iter_mut()).zip(&plans) {
             *n += c.len();
+            *f += first_batch_chars(c, p);
         }
         changed |= lens(&plans[0].0) != lens(fold5) || lens(&plans[2].0) != lens(fold5);
     }
     eprintln!(
-        "pieces over the rungs: half as fast {}, Fold5 {}, twice as fast {}",
-        pieces[0], pieces[1], pieces[2]
+        "over the rungs: pieces {pieces:?}, characters before first audio {first:?} (half as fast, Fold5, twice as fast)"
     );
     assert!(changed, "the plan comes from the rate");
     assert!(
-        pieces[2] < pieces[1],
-        "a faster device plans fewer, longer pieces: {pieces:?}"
+        first[2] < first[1] && first[1] < first[0],
+        "a faster device draws less before first audio: {first:?}"
     );
 }
 
@@ -828,7 +834,7 @@ fn a_high_user_ceiling_is_a_maximum_and_first_audio_stays_short() {
     let whole = plan(&offline, &body, offline.story_ceiling).unwrap();
     // Two chunks fit one pass, so the scheduler draws them together (the Fold5 waited 58.8 s for first audio here;
     // the model, which leaves out the slower steps of a long context, predicts less).
-    let wp = predict_playback(&Piece::of_plan(&offline, &whole), &BATCH_STREAM_RATE, 4, false);
+    let wp = predict_playback(&Piece::of_plan(&offline, &whole), &BATCH_STREAM_RATE, 4, 0);
     let (live, p) = live_plan_at(&body, BATCH_STREAM_RATE, &opts);
     eprintln!(
         "ceiling 120: two-chunk plan {:?}: first audio {:.2} s, silence {:.2} s, render {:.2} s; live plan {:?}: first \
@@ -869,7 +875,7 @@ struct SizeText {
 
 /// The planner on the 24 independent texts of the size fixture (three per size, 15 to 240 characters), not on the
 /// story it was first measured on: on each, the live plan is predicted to wait no longer than the balanced plan and
-/// plays with under 1.5 s of silence. First audio stays under 5.5 s, or under the first clause drawn alone where that
+/// plays with under 1 s of silence. First audio stays under 5.5 s, or under the first clause drawn alone where that
 /// is longer, except on texts where the plan starts later to avoid a gap; those are listed, and at most half.
 #[test]
 fn on_the_independent_size_fixture_the_live_plan_waits_less_and_plays_without_gaps() {
@@ -904,7 +910,7 @@ fn on_the_independent_size_fixture_the_live_plan_waits_less_and_plays_without_ga
             offline.iter().map(|c| c.text.as_str()).collect::<String>()
         );
         assert!(p.wait_s() <= b.wait_s() + 0.01, "{}: {p:?} against {b:?}", t.id);
-        assert!(p.underrun_s() < 1.5, "{}: silence {:.2} s", t.id, p.underrun_s());
+        assert!(p.underrun_s() < 1.0, "{}: silence {:.2} s", t.id, p.underrun_s());
         // First audio within the ladder's few seconds, or no later than the text's first clause drawn alone where
         // that takes longer: the plan never cuts a clause to start sooner. Where a long second clause would leave a
         // gap, the plan may start later instead (the weighted wait above bounds how much); those texts are listed.
@@ -927,4 +933,159 @@ fn on_the_independent_size_fixture_the_live_plan_waits_less_and_plays_without_ga
     eprintln!("started later to avoid a gap: {late:#?}");
     assert!(late.len() <= 12, "{late:?}");
     assert!(gaps_after < gaps_before / 10.0);
+}
+
+/// The least silence after first audio any plan can have, among those that start within `budget` seconds, at `rate`
+/// on `rows` rows: a lower bound, for showing that no plan meets a read's start and silence targets together.
+///
+/// It looks only at the gap after the opener. An opener is the first paragraph up to one of its clause marks, and the
+/// next piece is at least the clause after it. Drawn alone, the opener plays from when it is drawn, and the next piece
+/// cannot be ready sooner than if it were drawn alone right after. Drawn in a pass of two or more rows, every step
+/// costs at least a two-row step until the opener stops, and the next piece's frames left after that cost at least a
+/// step of one row each.
+fn least_silence_within(profile: &Profile, rate: &StreamRate, paragraphs: &[String], budget: f64) -> f64 {
+    // A paragraph's clauses: each up to and including a run of clause marks, then any text after the last.
+    let clauses = |p: &str| -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let mut from = 0;
+        let mut chars = p.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            let next_is_mark = chars.peek().is_some_and(|(_, d)| profile.split_marks.contains(d));
+            if profile.split_marks.contains(&c) && !next_is_mark {
+                out.push((from, i + c.len_utf8()));
+                from = i + c.len_utf8();
+            }
+        }
+        if !strip(&p[from..]).is_empty() {
+            out.push((from, p.len()));
+        }
+        out
+    };
+    let first = &paragraphs[0];
+    let own = clauses(first);
+    let two_rows = rate.step_s(2, 2);
+    let mut least = f64::INFINITY;
+    for (k, &(_, end)) in own.iter().enumerate() {
+        let opener = &first[..end];
+        let next = match own.get(k + 1) {
+            Some(&(a, b)) => &first[a..b],
+            None => paragraphs
+                .get(1)
+                .map_or("", |p| clauses(p).first().map_or("", |&(a, b)| &p[a..b])),
+        };
+        let mark: String = opener
+            .chars()
+            .last()
+            .filter(|c| profile.split_marks.contains(c))
+            .into_iter()
+            .collect();
+        let f_o = rate.frames(spoken_chars(profile, opener));
+        let audio_o =
+            rate.audio_s(spoken_chars(profile, opener)) + Piece::of(profile, opener, &mark, end == first.len()).pause_s;
+        let alone_s = rate.chunk_s + f_o * rate.solo_step_s;
+        if spoken_chars(profile, next) == 0 {
+            if alone_s <= budget {
+                least = 0.0;
+            }
+            continue;
+        }
+        let f_n = rate.frames(spoken_chars(profile, next));
+        if alone_s <= budget {
+            least = least.min((rate.chunk_s + f_n * rate.solo_step_s - audio_o).max(0.0));
+        }
+        if f_o * two_rows <= budget {
+            least = least.min(((f_n - f_o).max(0.0) * rate.solo_step_s - audio_o).max(0.0));
+        }
+    }
+    least
+}
+
+/// The start and silence targets on every read, against today's: a live read starts at most about 1 s later than the
+/// balanced plan read live today (the opener alone when the plan is longer than a pass), with under 1 s of silence
+/// after first audio. The ladder (59, 95, 154 characters and the whole story), the long-chunks read at ceiling 120,
+/// and the 24 texts of the size fixture, at the Fold5 rate. Where a read misses the start target, the test shows no
+/// plan could meet both: every plan that starts in time leaves at least 1 s of silence after its opener
+/// ([`least_silence_within`]). Those reads stay gap-free instead, and are listed.
+#[test]
+fn every_read_starts_within_a_second_of_today_or_no_plan_can_without_a_gap() {
+    const START: f64 = 1.0;
+    const SILENCE: f64 = 1.0;
+    let mut reads: Vec<(String, Vec<String>, Options)> = ladder()
+        .into_iter()
+        .map(|(l, p)| (l.to_string(), p, Options::default()))
+        .collect();
+    let mut ceiling = Options::default();
+    ceiling.render.chunk_ceiling = Some(120);
+    reads.push(("ceiling 120".into(), vec![story()[1..].concat()], ceiling));
+    let texts: Vec<SizeText> =
+        serde_json::from_str(include_str!("../../ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json")).unwrap();
+    for t in texts {
+        reads.push((t.id, vec![t.text], Options::default()));
+    }
+    eprintln!("read        | today: first audio, silence | live: first audio, silence | targets");
+    let (mut met, mut cannot, mut missed) = (0, Vec::new(), Vec::new());
+    for (label, paragraphs, opts) in &reads {
+        let offline = opts.chunk_profile_for(&LIVE, PlanningMode::Offline);
+        let today_plan = plan(&offline, paragraphs, offline.story_ceiling).unwrap();
+        let today = predict_playback(
+            &Piece::of_plan(&offline, &today_plan),
+            &BATCH_STREAM_RATE,
+            4,
+            usize::from(today_plan.len() > 4),
+        );
+        let (_, live) = live_plan_at(paragraphs, BATCH_STREAM_RATE, opts);
+        let budget = today.first_audio_s() + START;
+        let meets = live.first_audio_s() <= budget + 0.01 && live.underrun_s() < SILENCE;
+        let verdict = if meets {
+            met += 1;
+            "met".to_string()
+        } else {
+            assert!(live.underrun_s() < SILENCE, "{label}: kept gap-free");
+            let least = least_silence_within(&LIVE, &BATCH_STREAM_RATE, paragraphs, budget);
+            if least >= SILENCE {
+                cannot.push(label.clone());
+                format!(
+                    "no plan can: starting by {budget:.2} s leaves at least {least:.2} s of silence after the opener"
+                )
+            } else {
+                missed.push(label.clone());
+                format!("missed: the bound allows {least:.2} s after the opener; the planner found no plan in time")
+            }
+        };
+        eprintln!(
+            "{label:11} | {:6.2} s {:6.2} s           | {:6.2} s {:6.2} s          | {verdict}",
+            today.first_audio_s(),
+            today.underrun_s(),
+            live.first_audio_s(),
+            live.underrun_s()
+        );
+    }
+    eprintln!(
+        "met on {met} of {} reads; no plan can on {cannot:?}; missed, kept gap-free, on {missed:?}",
+        reads.len()
+    );
+    assert!(met * 4 >= reads.len() * 3, "met on {met} of {}", reads.len());
+}
+
+/// The search is bounded: openings are compared over the first
+/// [`PLAN_WINDOW`](ggtts_core::planning::PLAN_WINDOW) chunks, so a book-length read plans in milliseconds. A
+/// 9,400-character read (the story forty times, in its paragraphs) plans in well under 100 ms in a release build (about
+/// 22 ms on a desktop); this debug-build check allows ten times that.
+#[test]
+fn a_book_length_read_plans_quickly() {
+    let s = story();
+    let paragraphs: Vec<String> = (0..40).flat_map(|_| s[1..].iter().cloned()).collect();
+    let chars: usize = paragraphs.iter().map(|p| p.chars().count()).sum();
+    let profile = Options::default().chunk_profile_for(&LIVE, PlanningMode::Playback);
+    let t = std::time::Instant::now();
+    let chunks = plan(&profile, &paragraphs, profile.story_ceiling).unwrap();
+    let took = t.elapsed().as_secs_f64();
+    eprintln!(
+        "{chars} characters, {} chunks, planned in {:.1} ms",
+        chunks.len(),
+        took * 1000.0
+    );
+    assert!(chars >= 9_000);
+    let limit = if cfg!(debug_assertions) { 1.0 } else { 0.1 };
+    assert!(took < limit, "planned in {took:.3} s");
 }

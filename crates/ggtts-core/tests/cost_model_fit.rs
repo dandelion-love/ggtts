@@ -1,10 +1,19 @@
-//! #672: the cost model a live read is planned against ([`StreamRate`]) is checked against what was measured on a
-//! Galaxy Z Fold5 before the planner relies on it.
+//! #672: the cost model a live read is planned against ([`StreamRate`]): how well it fits the measurements it was
+//! fitted to, and one check on data it was not fitted to.
 //!
-//! * **Frames.** The frames it predicts for each size of the device ladder, on the plan the measurement used, are
-//!   within 10% of the frames the engine generated.
-//! * **RTF.** The RTF it predicts for each rung of the app's size ladder, on the plan the app draws, is within 10% of
-//!   the median measured in the app ([`WORST`]), and within 6% on average.
+//! The first two tests are **fit checks, not validation**: the constants of `BATCH_STREAM_RATE` were chosen from these
+//! same numbers, so passing says the model can describe them, not that it predicts anything new.
+//!
+//! * **Frames (fit).** `edge_frames` and `frames_per_char` were fitted to [`MEASURED_FRAMES`], CLI frame counts on a
+//!   Galaxy Tab S9 for the device ladder's six sizes; the model reproduces each within 10%.
+//! * **RTF (fit).** `solo_step_s`, `pass_step_s` and `row_step_s` come from the Galaxy Z Fold5's measured step times
+//!   (one row 58 to 64 ms, two rows 110 to 117 ms, four rows about 139 ms), and `kept_edge_s` from its trimmed edge
+//!   silence; together they reproduce [`MEASURED_RTF`], the app ladder's median RTFs on the Fold5, within 10% per rung
+//!   ([`WORST`]) and 6% on average.
+//! * **Frames (held out).** The frame term against `hk-sizes-frames.json`: the frames each chunk of the 24 independent
+//!   `hk-sizes.json` texts took in one CLI render on a desktop CPU, which no constant was fitted to. Frames depend on
+//!   the model, voice and seed, not the device, so a desktop render checks the phone's frame term. The per-step
+//!   constants have no held-out check here: that needs a second phone run.
 //!
 //! The measurements are public: the size-ladder flow's texts, cut from the story fixture as
 //! `apps/flutter/tool/device_flows.py` cuts them. `docs/android/knowledge/research/cost-model.md` has the derivation.
@@ -99,7 +108,7 @@ const MEASURED_RTF: [(usize, f64); 6] = [
 ];
 
 #[test]
-fn the_cost_model_predicts_the_frames_of_the_device_ladder_within_ten_percent() {
+fn the_cost_model_fits_the_frames_it_was_fitted_to_within_ten_percent() {
     let old = Profile {
         balance_rows: 0,
         stream_rate: StreamRate::UNKNOWN,
@@ -131,7 +140,7 @@ fn the_cost_model_predicts_the_frames_of_the_device_ladder_within_ten_percent() 
 const WORST: f64 = 0.10;
 
 #[test]
-fn the_cost_model_predicts_the_rtf_of_the_app_ladder_within_ten_percent() {
+fn the_cost_model_fits_the_rtf_it_was_fitted_to_within_ten_percent() {
     let profile = Options::default().chunk_profile_for(&LIVE, PlanningMode::Offline);
     let mut off = Vec::new();
     let mut errs = Vec::new();
@@ -140,7 +149,7 @@ fn the_cost_model_predicts_the_rtf_of_the_app_ladder_within_ten_percent() {
         let chunks = plan(&profile, &paragraphs, profile.story_ceiling).unwrap();
         let pieces = Piece::of_plan(&LIVE, &chunks);
         // The scheduler's full-speed rule: the opener alone when the plan is longer than a pass.
-        let p = predict_playback(&pieces, &RATE, 4, pieces.len() > 4);
+        let p = predict_playback(&pieces, &RATE, 4, usize::from(pieces.len() > 4));
         let err = p.rtf() / measured - 1.0;
         eprintln!(
             "size {size}: plan {:?}, RTF predicted {:.2}, measured {measured:.2} ({:+.1}%), first audio {:.2} s, render \
@@ -160,4 +169,65 @@ fn the_cost_model_predicts_the_rtf_of_the_app_ladder_within_ten_percent() {
     eprintln!("mean absolute error {:.1}%", mean * 100.0);
     assert!(mean <= 0.06, "mean absolute error {:.1}%", mean * 100.0);
     assert!(off.is_empty(), "{off:?}");
+}
+
+#[derive(serde::Deserialize)]
+struct ChunkFrames {
+    id: String,
+    frames: f64,
+    text: String,
+}
+
+#[derive(serde::Deserialize)]
+struct FramesFixture {
+    chunks: Vec<ChunkFrames>,
+}
+
+/// The held-out check: the frames the model predicts for each chunk of the 24 size-fixture texts, against one CLI
+/// render's (`hk-sizes-frames.json`), which no constant was fitted to. One draw's lengths vary by about 10% a chunk, and
+/// more on a short chunk, whose length is mostly its edge silence, so the tolerance is stated per text and in total:
+/// over all 58 chunks within 3%, each text of 60 characters or more within 6%, each shorter one within 25%, and 7% on
+/// average over the texts.
+#[test]
+fn the_cost_model_predicts_frames_it_was_not_fitted_to() {
+    let fixture: FramesFixture = serde_json::from_str(include_str!(
+        "../../ggtts-qwen3-tts/fixtures/sizes/hk-sizes-frames.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture.chunks.len(), 58);
+    let mut texts: Vec<(String, usize, f64, f64)> = Vec::new();
+    for c in &fixture.chunks {
+        let predicted = RATE.frames(ggtts_core::planning::spoken_chars(&LIVE, &c.text));
+        match texts.last_mut() {
+            Some(t) if t.0 == c.id => {
+                t.1 += c.text.chars().count();
+                t.2 += predicted;
+                t.3 += c.frames;
+            }
+            _ => texts.push((c.id.clone(), c.text.chars().count(), predicted, c.frames)),
+        }
+    }
+    assert_eq!(texts.len(), 24);
+    let (mut predicted, mut measured, mut sum) = (0.0, 0.0, 0.0);
+    for (id, chars, p, m) in &texts {
+        let err = p / m - 1.0;
+        eprintln!(
+            "{id}: {chars} characters, frames predicted {p:.0}, measured {m:.0} ({:+.1}%)",
+            err * 100.0
+        );
+        let tolerance = if *chars >= 60 { 0.06 } else { 0.25 };
+        assert!(err.abs() <= tolerance, "{id}: {p:.0} frames against {m:.0}");
+        predicted += p;
+        measured += m;
+        sum += err.abs();
+    }
+    let total = predicted / measured - 1.0;
+    let mean = sum / texts.len() as f64;
+    eprintln!(
+        "all chunks: frames predicted {predicted:.0}, measured {measured:.0} ({:+.1}%); mean over texts {:.1}%",
+        total * 100.0,
+        mean * 100.0
+    );
+    assert!(total.abs() <= 0.03);
+    assert!(mean <= 0.07);
 }

@@ -2,9 +2,12 @@
 
 ## 2026-12-10
 
-- Wrote the cost model a live read is planned against (#672) and fitted it to the Fold5 ladder: frames within 8%,
-  RTF within 10% on every rung (mean 4.5%). On the 24 independent size texts the live plan cuts predicted silence
-  from 102 s to 1.7 s; 8 of the 24 start at 6.3 to 8.2 s to avoid a gap.
+- Wrote the cost model a live read is planned against (#672). It fits the Fold5 ladder it was fitted to (frames
+  within 8%, RTF within 10% on every rung, mean 4.5%), and predicts the frames of the 24 held-out size texts, from one
+  desktop CLI render, within 0.4% in total. The live plan now draws up to six of its first chunks alone (or all of
+  them) and starts within about a second of today's first audio with under a second of silence on 23 of 29 reads; on
+  5 the bound shows no plan can, and they stay gap-free. The planning search is bounded to 12 chunks ahead: a
+  9,400-character read plans in about 22 ms.
 
 ## 2026-12-03
 

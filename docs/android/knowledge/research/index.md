@@ -1,6 +1,6 @@
 # Research
 
-* [The cost model a live read is planned against](/research/cost-model.md) - edge frames per chunk, frames per character, a solo step and a batched step that grows with live rows; fitted on a Fold5 it predicts the app ladder's RTF within 10%, and the live planner uses it to play without gaps
+* [The cost model a live read is planned against](/research/cost-model.md) - edge frames per chunk, frames per character, a solo step and a batched step that grows with live rows; fitted on a Fold5 and checked on 24 held-out texts, it plans live reads that start within about a second of today with under a second of silence where any plan can
 * [Where a Kitten-TTS 2 generation step goes](/research/kitten-step-profile.md) - products, head and V-cache copying each about a third or a fifth; TQ1_0 is slow on the phone from its kernel, not its padding; a head for 6,571 rows is exact on 44 lines and about 1.2x faster
 * [ggml's ARM dot-product and matrix features on a phone](/research/arm-features-on-the-phone.md) - built for armv8.6-a, the released TQ1_0 LM is 1.23x faster with identical audio; needs run-time variants to ship
 * [The Qwen3-TTS codec decoder on LiteRT](/research/litert-codec.md) - Google's recipe exports it; decoded a chunk at a time it matches ggml within 0.0024 RMS, in Google's 25-frame windows it does not; one 231 MB fp16 file serves 64 to 192 frames

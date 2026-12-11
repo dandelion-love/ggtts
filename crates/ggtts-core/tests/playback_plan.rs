@@ -45,10 +45,10 @@ const LIVE: Profile = Profile {
     ..PROFILE
 };
 
-/// The default options with the live plan asked for (`render.live_plan`, opt-in since the Fold5 round of #672).
+/// The default options with the live plan asked for explicitly (`render.live_plan`, the default since #1003).
 fn live_opts() -> Options {
     let mut o = Options::default();
-    o.render.live_plan = true;
+    o.render.live_plan = Some(true);
     o
 }
 
@@ -227,12 +227,25 @@ fn the_gap_predicate_fails_on_the_offline_plan() {
 
 #[test]
 fn the_goal_comes_from_the_path_the_read_takes() {
-    // The live plan is opt-in: by default a live read keeps the balanced plan, as v1.0.8 did.
+    // The live plan is the default (#1003); set false, a live read keeps the balanced plan, as v1.0.8 did.
     assert_eq!(
         Options::default()
             .chunk_profile_for(&LIVE, PlanningMode::Playback)
             .stream_rate,
+        LIVE.stream_rate
+    );
+    let mut off = Options::default();
+    off.render.live_plan = Some(false);
+    assert_eq!(
+        off.chunk_profile_for(&LIVE, PlanningMode::Playback).stream_rate,
         StreamRate::UNKNOWN
+    );
+    assert_eq!(
+        Options::default()
+            .chunk_profile_for(&LIVE, PlanningMode::Offline)
+            .stream_rate,
+        StreamRate::UNKNOWN,
+        "an offline read keeps the balanced plan by default"
     );
     let o = live_opts();
     assert_eq!(

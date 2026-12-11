@@ -6,6 +6,33 @@ tags: [android, performance, planning]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-10T12:00:00-08:00 }
 ---
+# Status, 2026-12-11: the live plan with holds is the default (#1003)
+
+A Galaxy Z Fold5 round at d591bc74 ran the app's `size-ladder` flow, all 24 texts of `hk-sizes.json`, twice: once
+with the balanced plan (v1.0.8's behaviour) and once with `render.live_plan` and `render.pause_holds` on. Silence is
+measured from the engine's own log: playback starts at the first piece, and each later piece plays at the later of its
+arrival and the end of the one before. The live run's holds are audio, so they are not counted as silence. Medians of
+three reads per size, in seconds; "heard" adds the hold placed before first audio:
+
+| size | balanced: first audio | balanced: silence [max] | live+holds: first audio (heard) | live+holds: silence [max] | holds placed |
+|---|---|---|---|---|---|
+| 15 | 3.3 | 0.29 [0.79] | 3.2 (3.2) | 0.99 [1.12] | 0.23 |
+| 20 | 7.7 | 0 [0] | 5.2 (5.2) | 0 [0] | 0 |
+| 25 | 5.2 | 0 [0] | 6.2 (6.2) | 0 [0] | 0 |
+| 30 | 8.1 | 0 [0] | 7.2 (7.4) | 0 [0.29] | 0.37 |
+| 60 | 4.8 | 0.99 [3.47] | 5.0 (5.2) | 0.40 [0.55] | 0.44 |
+| 100 | 6.7 | 7.20 [7.68] | 5.1 (6.3) | 3.22 [6.58] | 0.80 |
+| 150 | 3.9 | 13.04 [14.97] | 6.1 (8.2) | 0.04 [0.41] | 0.40 |
+| 240 | 11.4 | 13.23 [15.99] | 8.6 (9.8) | 3.22 [4.21] | 0.80 |
+
+- The balanced plan's predicted gaps are real: from 100 characters up it went silent for 7 to 16 s.
+- The live plan cut that to 0 to 3.2 s at the median, though it still leaves gaps of up to 6.6 s on some 100 and
+  240-character reads.
+- Up to 30 characters both runs drew the same chunks, so their first audio differs only by the run (3.2 to 7.4 s against
+  3.3 to 8.1 s; the live run started warmer, at 32.7 C against 24.8 C).
+- So `render.live_plan` is now on by default; `--no-live-plan` keeps the balanced plan. A read written whole is
+  unchanged.
+
 # Status, 2026-12-10, later: the one-row cost is refitted, and the live plan holds at marks (#1003)
 
 `BATCH_STREAM_RATE.solo_step_s` is now **85 ms**, fitted from the Fold5's whole-frame one-row timings below: about 85
@@ -31,7 +58,7 @@ rate. The balanced plan is one of its candidates. What the caps cannot absorb is
 piece arrives, `LiveHolds` re-predicts the rest from how late it came and plans the remaining holds again. A read
 written whole holds nothing.
 
-# Status, 2026-12-10: the live plan is opt-in
+# Status, 2026-12-10: the live plan is opt-in (superseded 2026-12-11)
 
 On a Galaxy Z Fold5 (one app round, phone at about 33 C) the live plan lost to v1.0.8's balanced plan:
 

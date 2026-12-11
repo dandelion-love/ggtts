@@ -326,19 +326,22 @@ An engine states the units it runs (`Capabilities::stream_units`, `stream_units`
 and the fake engine run `chunk` only and refuse frame modes under `render.stream_unit` before anything is drawn, as does a
 stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
 
-`render.live_plan` ([#672](https://github.com/dandelion-love/ggtts/issues/672)): type bool; unset is `false`; phase
-render, flag `--live-plan`, document key `render.live_plan`. When on, a read heard as it is made (handed to a sink, or
+`render.live_plan` ([#672](https://github.com/dandelion-love/ggtts/issues/672),
+[#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type bool; unset is on; phase render, flags
+`--live-plan` and `--no-live-plan`, document key `render.live_plan`. When on, a read heard as it is made (handed to a sink, or
 `--stream`) and able to batch is planned against the engine's cost model (`Profile::stream_rate`) rather than balanced:
 pieces sized so queued audio covers the predicted wait for the next, its first chunks drawn alone where that is predicted
-to help. Off, the default, a live read keeps the balanced plan, as a file does; on a Galaxy Z Fold5 the live plan
-started later than the balanced one ([cost-model.md](android/knowledge/research/cost-model.md)). A read written whole
-ignores it. Front ends: `ggtts-render` (`--story` and `--text`, where one chunk leaves nothing to plan), the C ABI,
+to help. It is on by default since a Galaxy Z Fold5 round with holds (`render.pause_holds`): from 60 characters up the
+median silence after first audio fell from 1.0 to 13.2 s to 0.04 to 3.2 s, and first audio up to 30 characters stayed
+within 1 s of the balanced plan ([cost-model.md](android/knowledge/research/cost-model.md)). Off
+(`--no-live-plan`), a live read keeps the balanced plan, as a file does. A read written whole ignores it, so offline
+output is unchanged. Front ends: `ggtts-render` (`--story` and `--text`, where one chunk leaves nothing to plan), the C ABI,
 Python, Kotlin and the Android app carry it through the render document; `ggtts-book` refuses it with the other chunking
 options; the Kitten parity tool refuses it.
 
 `render.pause_holds` ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type bool; unset is on wherever
 `render.live_plan` is on; phase render, flags `--pause-holds` and `--no-pause-holds`, document key
-`render.pause_holds`; requires `render.live_plan`. With the live plan, the silence a streamed read cannot avoid is held
+`render.pause_holds`; it has no effect when `render.live_plan` is false. With the live plan, the silence a streamed read cannot avoid is held
 at the existing clause and sentence marks between its chunks, up to the model profile's cap at each
 (`Profile::hold_clause_s` and `hold_sentence_s`: 0.4 s and 0.8 s for a batching Qwen3-TTS voice), and what the marks
 cannot absorb is held before first audio, never as a gap inside a piece. The live plan chooses its chunks and its holds

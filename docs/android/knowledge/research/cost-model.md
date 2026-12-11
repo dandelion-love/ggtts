@@ -14,7 +14,7 @@ measured from the engine's own log: playback starts at the first piece, and each
 arrival and the end of the one before. The live run's holds are audio, so they are not counted as silence. Medians of
 three reads per size, in seconds; "heard" adds the hold placed before first audio:
 
-| size | balanced: first audio | balanced: silence [max] | live+holds: first audio (heard) | live+holds: silence [max] | holds placed |
+| size | balanced: first audio | balanced: silence per read, total, median [max] | live+holds: first audio (heard) | live+holds: silence per read, total, median [max] | holds placed |
 |---|---|---|---|---|---|
 | 15 | 3.3 | 0.29 [0.79] | 3.2 (3.2) | 0.99 [1.12] | 0.23 |
 | 20 | 7.7 | 0 [0] | 5.2 (5.2) | 0 [0] | 0 |
@@ -23,7 +23,7 @@ three reads per size, in seconds; "heard" adds the hold placed before first audi
 | 60 | 4.8 | 0.99 [3.47] | 5.0 (5.2) | 0.40 [0.55] | 0.44 |
 | 100 | 6.7 | 7.20 [7.68] | 5.1 (6.3) | 3.22 [6.58] | 0.80 |
 | 150 | 3.9 | 13.04 [14.97] | 6.1 (8.2) | 0.04 [0.41] | 0.40 |
-| 240 | 11.4 | 13.23 [15.99] | 8.6 (9.8) | 3.22 [4.21] | 0.80 |
+| 240 | 11.4 | 13.23 [15.99] | 8.6 (9.8) | 3.22 [6.55] | 0.80 |
 
 - The balanced plan's predicted gaps are real: from 100 characters up it went silent for 7 to 16 s.
 - The live plan cut that to 0 to 3.2 s at the median, though it still leaves gaps of up to 6.6 s on some 100 and

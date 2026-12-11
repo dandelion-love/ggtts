@@ -1278,8 +1278,8 @@ mod tests {
 mod batch_planning_tests {
     use super::{batch_planning, Voice, BATCH_OPENING};
 
-    /// #971: a voice that batches under `auto` plans for its rows with a short opener; one that does not, or one
-    /// drawn a row at a time (speculative codebooks), keeps the protocol profile as it is.
+    /// #971: a voice that batches under `auto` plans for its rows with a short opener, and #1003 its hold caps; one that
+    /// does not, or one drawn a row at a time (speculative codebooks), keeps the protocol profile as it is.
     #[test]
     fn only_a_batching_voice_balances_its_plan() {
         let base = crate::PROFILE;
@@ -1292,11 +1292,14 @@ mod batch_planning_tests {
         assert_eq!(p.balance_rows, crate::talker::BATCH_ROWS);
         assert_eq!(p.balance_opening, BATCH_OPENING);
         assert_eq!(p.stream_rate, crate::BATCH_STREAM_RATE);
+        assert_eq!((p.hold_clause_s, p.hold_sentence_s), crate::BATCH_HOLDS);
         assert_eq!(
             Profile {
                 balance_rows: 0,
                 balance_opening: 0,
                 stream_rate: ggtts_core::planning::StreamRate::UNKNOWN,
+                hold_clause_s: base.hold_clause_s,
+                hold_sentence_s: base.hold_sentence_s,
                 ..p
             },
             base,

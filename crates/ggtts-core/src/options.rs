@@ -643,7 +643,11 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--live-plan", "--no-live-plan"],
-        help: "Plan a read heard as it is made (a sink, --stream) against the engine's cost model: pieces sized so                queued audio covers the predicted wait for the next, its first chunks drawn alone where that is                predicted to help (#672). Unset is on (#1003): on a Galaxy Z Fold5 it left far less silence than the                balanced plan from 60 characters up, at about the same first audio below. --no-live-plan keeps the                balanced plan, as a file does. A read written whole ignores it.",
+        help: "Plan a read heard as it is made (a sink, --stream) against the engine's cost model: pieces sized so \
+               queued audio covers the predicted wait for the next, its first chunks drawn alone where that is \
+               predicted to help (#672). Unset is on (#1003): on a Galaxy Z Fold5 it left far less silence than the \
+               balanced plan from 60 characters up, at about the same first audio below. --no-live-plan keeps the \
+               balanced plan, as a file does. A read written whole ignores it.",
         ..row("live_plan", SR, R, Kind::Bool, "null")
     },
     Descriptor {

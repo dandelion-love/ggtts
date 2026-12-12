@@ -21,3 +21,9 @@ The Jyutping and the colloquial usage have not been checked by a native reviewer
 desktop CPU, the default voice, first draws at the default seeds), with each chunk's text and seed. It is the held-out
 check on the cost model's frame term (`crates/ggtts-core/tests/cost_model_fit.rs`): no constant was fitted to it.
 Frames depend on the model, voice and seed, not the device.
+
+`hk-sizes-fold5-live.json` holds two cold live reads of each of these 24 texts on a Galaxy Z Fold5, with the live
+plan on: the chunks each read drew (all in passes, none alone), and from the engine log when each piece reached the
+output, the seconds of audio it carried after the trim, and the frames the read generated. The planner's batched step
+costs were refitted to these arrivals (#1022): `scripts/fit_stream_rate.py` reproduces the fit and its held-out error,
+and `crates/ggtts-core/tests/cost_model_fit.rs` checks the shipped constants against it.

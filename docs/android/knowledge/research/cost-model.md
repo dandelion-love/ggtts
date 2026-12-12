@@ -1,11 +1,64 @@
 ---
 type: Research Finding
 title: The cost model a live read is planned against
-description: A batched Qwen3-TTS read on a Galaxy Z Fold5 costs edge frames per chunk, frames per character, a solo step and a batched step that grows with live rows. It fits the frame counts it was fitted to within 8% and the app ladder within 14%, predicts the frames of 24 held-out texts within 0.4% in total, and the live planner uses it to start within about a second of today's first audio with under a second of silence where any plan can.
+description: A batched Qwen3-TTS read on a Galaxy Z Fold5 costs edge frames per chunk, frames per character, a solo step, and a batched step that grows with live rows and with the context they have made. Since #1022 the batched terms are refitted to 186 live piece arrivals and predict held-out texts within 8 to 12% (median). It fits the frame counts it was fitted to within 8% and the app ladder within 14%, predicts the frames of 24 held-out texts within 0.4% in total, and the live planner uses it to start within about a second of today's first audio with under a second of silence where any plan can.
 tags: [android, performance, planning]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-10T12:00:00-08:00 }
 ---
+# Status, 2026-12-12, later: the batched costs are refitted to live reads, with a context term (#1022)
+
+A cold Fold5 run of the size ladder at aa9df270 met outcomes the planner had ruled out: first audio 12.3 s on hk-060-b,
+a gap of about 2.9 s on hk-060-a, and 1.2 to 1.8 s of silence on 100-character reads. The cause is the cost model.
+
+**What was off.** Over two cold runs of all 24 texts (the gate at aa9df270 and the live-read-1 reference at 40f8963b,
+both drawing every chunk in passes), the planner's predicted piece arrivals against the engine log's:
+- The frames are right: predicted totals within 1.4% on average (median 4.9% per read).
+- The step costs are not. Pieces arrived 8% later than predicted on average, and 52% of them more than 10% later.
+- The error has a shape. The first piece came about on time and later pieces late: measured over predicted, the time
+  after the first piece ran a median 1.27 times the first piece's own ratio, 1.99 at the 90th percentile. The live loop
+  rescales its holds by the first piece's arrival, so it cannot see this, and a uniform refit of the pass and row terms
+  leaves the replayed gaps where they were.
+- On hk-060-a, the plan [14, 24, 22] predicted the third piece in time; it came 2.7 s after the second ended in both
+  runs.
+
+**The change.**
+- A step costs more as its rows' context grows: `kv_step_s`, 0.48 ms a step for each frame the live rows have already
+  made, on average across them. Each step attends over every earlier frame, so this is the term the shape points at;
+  offered a warm-up term as well, the fit put it at zero.
+- The batched terms are refitted to these arrivals: pass 102 ms + 6 ms a live row (was 90 + 12). `solo_step_s` is not
+  touched: no read in those runs drew a chunk alone.
+- Each later piece may also come `DRAW_SPREAD` (a tenth) of its own generation time late. A plan is scored that way
+  too, and its holds, offline and live, allow for it.
+
+**Held out.** Fitted on two thirds of the texts and checked on the third (the -a, -b and -c texts in turn), the median
+error per arrival is 8.4%, 8.4% and 11.8% (90th percentile 18.9%, 25.2%, 29.1%). The old constants on the same
+held-out texts: 9.0%, 13.3%, 12.9% (23.3%, 28.0%, 25.6%), and early on average by 9.1%, 10.5% and 5.1%. By size, mean
+error per arrival, old then new:
+
+| size | 15 | 20 | 25 | 30 | 60 | 100 | 150 | 240 |
+|---|---|---|---|---|---|---|---|---|
+| old | +2% | −14% | −8% | −16% | −14% | −1% | −14% | −5% |
+| new | +11% | 0% | 0% | −4% | −6% | +6% | −5% | +3% |
+
+The 15-character reads are the one size the refit makes worse on average (two chunks, nearly all edge frames). With
+the draw spread, 86% of later pieces came within the predicted time, against 43% without; the three reads that left a
+gap over 0.8 s (hk-060-a, hk-100-c, hk-240-a) are all flagged. Replaying the measured arrivals through the live loop:
+rc's holds leave a gap over 0.8 s on four reads of 48 (11.2 s in all); the changed holds on three (4.1 s, the longest
+1.4 s). The replay holds the measured arrivals fixed, so it cannot count what the new plans would change.
+`scripts/fit_stream_rate.py` reproduces the fit and the held-out numbers from
+`crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes-fold5-live.json`.
+
+**What the planner now picks.** Nine of 24 texts change plan; all 24 predict no gap over 0.8 s at 1.4 times the step
+times and with the draw spread. First audio at the rate is within 10 s on 23 texts. On hk-150-a no plan without a gap
+starts by 10 s, so the earliest is taken (10.5 s). At 1.4 times the step times, first audio is past 10 s on most texts
+over 20 characters (10.8 to 22.8 s): the start ceiling is judged at the rate, by design (#1003).
+
+**Limits.**
+- The context term is fitted on chunks up to about 45 characters (some 170 frames). It runs high past that: the
+  ceiling-120 read, two chunks of about 118 characters, now predicts 80 s to first audio against 58.8 s measured.
+- One phone, two cold runs, one seed per text. The phone check comes after the merge.
+
 # Status, 2026-12-12: the live plan is chosen by objective order (#1003)
 
 The weighted score (first audio + 0.5 × holds + 4 × gaps, averaged with the same at 1.4 times the step times;
@@ -134,7 +187,8 @@ For a chunk of `c` spoken characters (whitespace and clause marks left out):
 | frames generated | `edge_frames + frames_per_char · c` | 16 + 3.5 c |
 | audio played | `frames_per_char · c · frame_s + kept_edge_s`, then the pause after the piece | 0.28 s a character + 0.48 s |
 | a step on a graph of one row | `solo_step_s` | 61 ms |
-| a step on the padded graph, `w` ≥ 1 rows live | `pass_step_s + w · row_step_s` | 90 ms + 12 ms a live row (102 ms at 1, 114 ms at 2, 138 ms at 4) |
+| a step on the padded graph, `w` ≥ 1 rows live | `pass_step_s + w · row_step_s` | 102 ms + 6 ms a live row (108 ms at 1, 114 ms at 2, 126 ms at 4) |
+| context, on every step | `kv_step_s ·` frames the live rows have made, on average | 0.48 ms a frame (#1022) |
 | each chunk, once | `chunk_s` | 0 (folded into the edge frames) |
 
 So for a read, roughly:
@@ -161,7 +215,7 @@ Each constant, and the data it was fitted from:
 | `edge_frames`, `frames_per_char` | 16, 3.5 | Frame counts of the device ladder's six sizes, one draw each at the default seed on the plan of the time (ceiling 45, no balancing), CLI on a Galaxy Tab S9. Frame counts follow the model and the seed, not the device. |
 | `kept_edge_s` | 0.48 s | The 15-character line, split into one chunk and into two over five seeds on the Fold5: lead plus tail 1.0 to 1.4 s per chunk before the trim. Splitting added about 12 frames. |
 | `solo_step_s` | 61 ms | Fold5 CLI: one row took 58 to 64 ms a step. |
-| `pass_step_s`, `row_step_s` | 90 ms, 12 ms | Fold5 CLI: two rows in a pass took 110 to 117 ms a step, four rows about 139 ms. The line through 114 and 138 ms. |
+| `pass_step_s`, `row_step_s`, `kv_step_s` | 102 ms, 6 ms, 0.48 ms | Refitted in #1022 to 186 piece arrivals of two cold Fold5 live runs of the 24 `hk-sizes.json` texts (`hk-sizes-fold5-live.json`). Until then 90 ms and 12 ms, no context term: Fold5 CLI, two rows in a pass 110 to 117 ms a step, four rows about 139 ms. |
 | `chunk_s` | 0 | Folded into the edge frames. |
 
 # Checked against
@@ -199,8 +253,9 @@ by about 10% between seeds, and the 30-character rung read 0.56 to 0.68 over fiv
 much closer than that. The one-row step on the phone is measured after merge.
 
 **What it leaves out.**
-- Steps get slower as a chunk's context grows. The long-chunks read (ceiling 120, two chunks of about 118 characters
-  in one pass) waited 58.8 s for first audio on the Fold5, where the model predicts 44 s.
+- Steps get slower as a chunk's context grows. Until #1022 the model left that out, and predicted 44 s for the
+  long-chunks read (ceiling 120, two chunks of about 118 characters in one pass) against 58.8 s measured. Its context
+  term, fitted on chunks up to about 45 characters, now overshoots it: 80 s.
 - It knows nothing of warm-up, thermal state or the little cores off screen.
 - It is fitted on one phone. A second device is needed before its numbers become a default anywhere else.
 

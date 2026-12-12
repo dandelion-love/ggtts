@@ -341,6 +341,10 @@ impl AdaptivePlanningSession {
 /// * **Steps.** One row steps every [`solo_step_s`](Self::solo_step_s). A batched pass with `w` ≥ 2 rows live steps
 ///   every [`pass_step_s`](Self::pass_step_s) + `w` · [`row_step_s`](Self::row_step_s) ([`step_s`](Self::step_s)),
 ///   every live row making one frame. Each chunk also costs [`chunk_s`](Self::chunk_s) once (its prefill).
+/// * **Context.** Every step also costs [`kv_step_s`](Self::kv_step_s) for each frame its live rows have generated so
+///   far, on average across them (#1022): a step attends over everything its row has made, so a chunk's late frames
+///   cost more than its early ones. Without it the model predicts a pass's first piece late and its later pieces
+///   early, which is the shape the live loop cannot correct from the first piece's arrival.
 ///
 /// So the RTF of a read is about `step_s(w) / (w · frame_s)` × `frames generated / frames played` + the chunk costs.
 /// The per-step terms help every text; the edge frames, the chunk cost and the batch fill `w` depend on the plan.
@@ -364,6 +368,8 @@ pub struct StreamRate {
     pub pass_step_s: f64,
     /// Seconds each live row adds to a batched step.
     pub row_step_s: f64,
+    /// Seconds each step adds per frame its live rows have already generated, on average across them (#1022).
+    pub kv_step_s: f64,
 }
 
 impl StreamRate {
@@ -377,6 +383,7 @@ impl StreamRate {
         solo_step_s: 0.0,
         pass_step_s: 0.0,
         row_step_s: 0.0,
+        kv_step_s: 0.0,
     };
 
     /// Whether the model is usable: frames per character, frame length and both step times positive, the rest finite
@@ -392,6 +399,7 @@ impl StreamRate {
             && positive(self.solo_step_s)
             && positive(self.pass_step_s)
             && some(self.row_step_s)
+            && some(self.kv_step_s)
     }
 
     /// This rate with every step `factor` times as long: what a plan is also scored at ([`PESSIMISM`]), so one whose
@@ -401,6 +409,7 @@ impl StreamRate {
             solo_step_s: self.solo_step_s * factor,
             pass_step_s: self.pass_step_s * factor,
             row_step_s: self.row_step_s * factor,
+            kv_step_s: self.kv_step_s * factor,
             chunk_s: self.chunk_s * factor,
             ..*self
         }
@@ -424,6 +433,12 @@ impl StreamRate {
             return self.solo_step_s;
         }
         self.pass_step_s + self.row_step_s * width.clamp(1, rows) as f64
+    }
+
+    /// Seconds for `frames` steps at `step` seconds a step, starting when the live rows have generated `from` frames
+    /// on average: each step adds [`kv_step_s`](Self::kv_step_s) for the context it attends over.
+    pub fn steps_s(&self, frames: f64, step: f64, from: f64) -> f64 {
+        frames * (step + self.kv_step_s * (from + frames / 2.0))
     }
 }
 
@@ -648,10 +663,12 @@ impl Timeline {
     fn done_if(&self, chars: usize) -> f64 {
         if self.ready.len() < self.alone {
             let after = self.free.first().copied().unwrap_or(0.0);
-            return after + self.rate.chunk_s + self.rate.frames(chars) * self.rate.solo_step_s;
+            let frames = self.rate.frames(chars);
+            return after + self.rate.chunk_s + self.rate.steps_s(frames, self.rate.solo_step_s, 0.0);
         }
         let step = self.rate.step_s(self.rows, self.rows);
-        self.free[self.earliest_row()] + self.rate.chunk_s + self.rate.frames(chars) * step
+        let frames = self.rate.frames(chars);
+        self.free[self.earliest_row()] + self.rate.chunk_s + self.rate.steps_s(frames, step, 0.0)
     }
 
     /// When a chunk of `chars` would reach the output if it came next.
@@ -686,15 +703,15 @@ fn arrivals(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> V
     let mut done = vec![0.0; n];
     let mut t = 0.0;
     for (i, piece) in pieces.iter().enumerate().take(alone) {
-        t += rate.chunk_s + rate.frames(piece.chars) * rate.solo_step_s;
+        t += rate.chunk_s + rate.steps_s(rate.frames(piece.chars), rate.solo_step_s, 0.0);
         done[i] = t;
     }
     let mut next = alone;
-    // Each live row: its chunk and the frames it has left.
-    let mut live: Vec<(usize, f64)> = Vec::with_capacity(rows);
+    // Each live row: its chunk, the frames it has left and those it has made.
+    let mut live: Vec<(usize, f64, f64)> = Vec::with_capacity(rows);
     loop {
         while live.len() < rows && next < n {
-            live.push((next, rate.frames(pieces[next].chars)));
+            live.push((next, rate.frames(pieces[next].chars), 0.0));
             t += rate.chunk_s;
             next += 1;
         }
@@ -705,12 +722,14 @@ fn arrivals(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> V
         // to one call on the padded graph of `rows` rows, which steps every row.
         let graph = if n - alone <= 1 { 1 } else { rows };
         let step = rate.step_s(live.len(), graph);
-        let least = live.iter().map(|(_, left)| *left).fold(f64::INFINITY, f64::min);
-        t += least * step;
-        for (_, left) in live.iter_mut() {
+        let least = live.iter().map(|(_, left, _)| *left).fold(f64::INFINITY, f64::min);
+        let made = live.iter().map(|(_, _, made)| *made).sum::<f64>() / live.len() as f64;
+        t += rate.steps_s(least, step, made);
+        for (_, left, made) in live.iter_mut() {
             *left -= least;
+            *made += least;
         }
-        live.retain(|&(i, left)| {
+        live.retain(|&(i, left, _)| {
             if left <= 1e-9 {
                 done[i] = t;
                 false
@@ -817,8 +836,10 @@ fn schedule(
     let ready_s = arrivals(pieces, rate, rows, alone);
     let audio_s: Vec<f64> = pieces.iter().map(|p| p.audio_s(rate)).collect();
     let caps: Vec<f64> = pieces.iter().take(n.saturating_sub(1)).map(|p| p.hold_cap_s).collect();
+    // The holds are planned as the live loop plans them: for later pieces that may come their draw spread late.
+    let late = spread_ready(&ready_s, &draw_spread_s(pieces, rate, rows, alone));
     let (start_hold_s, holds_s) = if caps.iter().any(|c| *c > 0.0) {
-        plan_holds(&ready_s, &audio_s, &caps, start_hold)
+        plan_holds(&late, &audio_s, &caps, start_hold)
     } else {
         (0.0, vec![0.0; caps.len()])
     };
@@ -862,15 +883,91 @@ fn schedule(
 /// first audio ([`PlaybackPrediction::start_hold_s`]); at the rate, no gap is left. The plan is also scored at
 /// [`PESSIMISM`] times the step times with its start hold and holds planned again, as a live read re-plans both from
 /// the first piece's measured arrival ([`LiveHolds`]); a plan whose pieces come just in time then pays a longer start
-/// hold, and a gap where the caps and the start hold cannot cover it.
+/// hold, and a gap where the caps and the start hold cannot cover it. It is scored a third way, with its first piece
+/// on time and each later one [`DRAW_SPREAD`] of its own generation time late (#1022), and
+/// [`PlaybackPrediction::pessimistic_max_gap_s`] is the longer of the two.
 pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> PlaybackPrediction {
     let mut p = schedule(pieces, rate, rows, alone, None);
     // The live loop sets the start hold when the first piece arrives, from how late it came ([`LiveHolds`]), so the
     // slower rate plans its own start hold too.
     let slow = schedule(pieces, &rate.slower(PESSIMISM), rows, alone, None);
-    p.pessimistic_max_gap_s = Some(slow.max_gap_s());
+    // The live loop learns how slow the read runs from the first piece alone, so a later piece may also come later than
+    // that piece suggests: its own draw may run longer than its frames predict (#1022). The plan is also scored with
+    // its first piece on time and each later one [`DRAW_SPREAD`] of its own generation time late, holds planned by the
+    // live loop.
+    let late = late_after_first_gap(pieces, rate, rows, alone, &p.ready_s);
+    p.pessimistic_max_gap_s = Some(slow.max_gap_s().max(late));
     p.pessimistic_first_audio_s = Some(slow.first_audio_s());
     p
+}
+
+/// How much longer than its predicted generation time a later piece of a live read is also scored as taking
+/// ([`predict_playback`], #1022). A draw's length varies with the seed, and the live loop sees only the first piece's
+/// arrival. Measured on a Galaxy Z Fold5 over the 24 `hk-sizes.json` texts (two cold runs, 138 later pieces), 86% of
+/// later pieces came within this share of their own generation time of when the refitted model put them after the
+/// first, against 43% with none, and every plan that left a gap over 0.8 s on those runs is flagged by it. Scaling the
+/// whole time after the first piece by [`PESSIMISM`] instead covered 68%, and grows with the read where draws do not;
+/// a quarter covered 94% but put first audio on long reads at 12 to 17 s. The holds a plan is given, offline and live
+/// ([`LiveHolds`]), allow for it too.
+pub const DRAW_SPREAD: f64 = 0.1;
+
+/// The longest gap a live read of `pieces` leaves when its first piece arrives when `ready` predicts and each later
+/// piece [`DRAW_SPREAD`] of its own generation time late, its holds planned by [`LiveHolds`] as the pieces arrive
+/// (#1022).
+fn late_after_first_gap(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize, ready: &[f64]) -> f64 {
+    let n = pieces.len();
+    if n < 2 || ready.len() != n {
+        return 0.0;
+    }
+    let mut holds = LiveHolds::new(pieces, rate, rows, alone);
+    let late = spread_ready(ready, &draw_spread_s(pieces, rate, rows, alone));
+    let mut end = 0.0;
+    let mut worst: f64 = 0.0;
+    for (i, piece) in pieces.iter().enumerate() {
+        let at = late[i];
+        let speech = rate.audio_s(piece.chars);
+        let (lead, hold) = holds.as_mut().map_or((0.0, 0.0), |h| h.on_piece(i, at, speech));
+        let start = if i == 0 {
+            at + lead
+        } else {
+            worst = worst.max(at - end);
+            at.max(end)
+        };
+        end = start + speech + if i + 1 < n { piece.pause_s + hold } else { 0.0 };
+    }
+    worst
+}
+
+/// How late each piece of a plan may come beyond its predicted arrival ([`DRAW_SPREAD`] of its own generation time;
+/// 0 for the first, whose arrival the live loop measures).
+fn draw_spread_s(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> Vec<f64> {
+    let n = pieces.len();
+    let batched = rows > 1 && n.saturating_sub(alone) > 1;
+    pieces
+        .iter()
+        .enumerate()
+        .map(|(i, piece)| {
+            if i == 0 {
+                return 0.0;
+            }
+            let step = if i < alone || !batched {
+                rate.solo_step_s
+            } else {
+                rate.step_s(rows, rows)
+            };
+            DRAW_SPREAD * rate.steps_s(rate.frames(piece.chars), step, 0.0)
+        })
+        .collect()
+}
+
+/// `ready` with each later piece its `spread` late, in order: a piece reaches the output once every piece before it has.
+fn spread_ready(ready: &[f64], spread: &[f64]) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::with_capacity(ready.len());
+    for (r, s) in ready.iter().zip(spread) {
+        let at = r + s;
+        out.push(out.last().map_or(*r, |last: &f64| last.max(at)));
+    }
+    out
 }
 
 /// The longest gap `p` leaves mid-read, at the rate or at [`PESSIMISM`] times the step times, whichever is longer.
@@ -948,6 +1045,8 @@ pub fn choose_playback(candidates: &[PlaybackPrediction], objectives: &Objective
 #[derive(Debug, Clone)]
 pub struct LiveHolds {
     ready: Vec<f64>,
+    /// How late each piece may come beyond its prediction ([`DRAW_SPREAD`]), held for until it arrives.
+    spread: Vec<f64>,
     audio: Vec<f64>,
     pauses: Vec<f64>,
     caps: Vec<f64>,
@@ -965,6 +1064,7 @@ impl LiveHolds {
         }
         Some(LiveHolds {
             ready: arrivals(pieces, rate, rows, alone),
+            spread: draw_spread_s(pieces, rate, rows, alone),
             audio: pieces.iter().map(|p| p.audio_s(rate)).collect(),
             pauses: pieces.iter().map(|p| p.pause_s).collect(),
             caps: pieces.iter().take(n - 1).map(|p| p.hold_cap_s).collect(),
@@ -987,7 +1087,12 @@ impl LiveHolds {
         } else {
             1.0
         };
-        let ready: Vec<f64> = (i..n).map(|j| now_s + (self.ready[j] - predicted) * factor).collect();
+        // The pieces still to come may each also be their draw spread late (#1022).
+        let mut ready: Vec<f64> = Vec::with_capacity(n - i);
+        for j in i..n {
+            let at = now_s + (self.ready[j] - predicted) * factor + if j > i { self.spread[j] } else { 0.0 };
+            ready.push(ready.last().map_or(at, |r: &f64| r.max(at)));
+        }
         let mut audio = self.audio[i..].to_vec();
         audio[0] = speech_s + self.pauses[i];
         let caps = &self.caps[i.min(self.caps.len())..];

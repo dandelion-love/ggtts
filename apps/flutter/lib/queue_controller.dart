@@ -39,6 +39,13 @@ class QueueController extends ChangeNotifier {
     );
   }
 
+  /// A read is under way: begun, and not yet completed, stopped or failed.
+  bool get running =>
+      visible &&
+      (_phase == QueueReadPhase.starting ||
+          _phase == QueueReadPhase.generating ||
+          _phase == QueueReadPhase.draining);
+
   void begin(int readId) {
     if (_disposed) return;
     _readId = readId;

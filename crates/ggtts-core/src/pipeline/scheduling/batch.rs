@@ -31,7 +31,7 @@ impl Scheduler for Batched {
     }
 
     fn run<'o>(&mut self, work: &mut Work<'_, 'o>, keep: &mut Keep<'_, 'o>) -> Result<(), RenderError> {
-        batched(work, keep, true)
+        batched(work, keep, 1)
     }
 }
 
@@ -274,7 +274,7 @@ fn settle<'o>(
 pub(super) fn batched<'o>(
     work: &mut Work<'_, 'o>,
     keep: &mut Keep<'_, 'o>,
-    start_alone: bool,
+    start_alone: usize,
 ) -> Result<(), RenderError> {
     if let Some(refusal) = batch_refused(work) {
         return Err(refusal);
@@ -427,8 +427,11 @@ pub(super) fn batched<'o>(
                 batch_last: false,
             })
         };
+        // The first `start_alone` chunks are drawn alone, one after another (#672): the opener with nothing to keep
+        // while it is drawn, each later one as a pass of one row, so the chunks before it are kept between its steps
+        // and play while it is drawn.
         let mut next = first;
-        if start_alone {
+        if start_alone > 0 {
             let first_draw = alone(&mut *generator, first, 0, ChunkDraws::new(opts), obs)?;
             waiting.push_back(first_draw);
             next += 1;
@@ -438,8 +441,15 @@ pub(super) fn batched<'o>(
             let mut stalled: Option<(usize, u32, ChunkDraws)> = None;
             if next < n {
                 // An engine that refills a stopped chunk's row takes every chunk left at once (#811).
-                let take = if refills { n - next } else { rows.min(n - next) };
-                if take == 1 {
+                let leading = next - first < start_alone;
+                let take = if leading {
+                    1
+                } else if refills {
+                    n - next
+                } else {
+                    rows.min(n - next)
+                };
+                if take == 1 && !leading {
                     let w = alone(&mut *generator, next, 0, ChunkDraws::new(opts), obs)?;
                     waiting.push_back(w);
                 } else {

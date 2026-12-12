@@ -52,6 +52,13 @@ pub struct Profile {
     /// The first chunk's ceiling under [`balance_rows`](Self::balance_rows), as
     /// [`first_chunk_ceiling`](Self::first_chunk_ceiling) means it, used when that is 0.
     pub balance_opening: usize,
+    /// How fast the engine that loaded this profile generates on its device, for planning a read someone hears as it
+    /// is made (#672, [`crate::planning::playback_plan`]). Known, with [`balance_rows`](Self::balance_rows) set, a live
+    /// read is planned so the audio already queued covers the predicted wait for the next piece, at real clause marks
+    /// only; [`StreamRate::UNKNOWN`](crate::planning::StreamRate::UNKNOWN) leaves every read to the balanced plan. Not a
+    /// protocol number: the engine sets it from its load, and `Options::chunk_profile` clears it for a read nobody hears
+    /// live (a file, a book export).
+    pub stream_rate: crate::planning::StreamRate,
 
     // ── redraw, trim and judge (sections 4 to 6) ──
     /// Redraws of a chunk the judge rejects, by default.
@@ -72,6 +79,17 @@ pub struct Profile {
     pub default_pause_s: f64,
     /// Extra pause after a paragraph's last chunk, in seconds.
     pub para_extra_s: f64,
+    /// The most a live read may hold at a clause mark that ends a chunk, on top of its pause, in seconds (#1003): the
+    /// live plan spends silence it cannot avoid there rather than as a gap mid-read. 0 holds nothing.
+    pub hold_clause_s: f64,
+    /// As [`hold_clause_s`](Self::hold_clause_s), at a sentence end ([`sentence_end_marks`](Self::sentence_end_marks))
+    /// or a paragraph end.
+    pub hold_sentence_s: f64,
+    /// What a live read is planned for, in order (#1003): the longest gap mid-read it may leave, the latest first audio,
+    /// and the RTF tie ([`Objectives`](crate::planning::Objectives)). Every voice declares
+    /// [`Objectives::DEFAULT`](crate::planning::Objectives::DEFAULT); they act only on a live plan, which runs only for
+    /// a voice that batches with a declared [`stream_rate`](Self::stream_rate).
+    pub objectives: crate::planning::Objectives,
 
     // ── level ──
     /// The read's loudness target: RMS over the samples above [`level_floor`](Self::level_floor), in dBFS.

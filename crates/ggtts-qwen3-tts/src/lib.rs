@@ -37,6 +37,67 @@ pub mod talker;
 pub mod timers;
 pub mod tokenizer;
 
+/// The cost model a live batched read is planned against (#672,
+/// [`Profile::stream_rate`](ggtts_core::profile::Profile::stream_rate)), fitted to a Galaxy Z Fold5 running the 1.7B
+/// model at the default settings (`docs/android/knowledge/research/cost-model.md`). A faster device or model only
+/// finds the plan cautious: its early pieces are shorter than it needs.
+///
+/// What each constant was fitted from; `crates/ggtts-core/tests/cost_model_fit.rs` checks the fit, and the frame terms
+/// against 24 held-out texts.
+pub const BATCH_STREAM_RATE: ggtts_core::planning::StreamRate = ggtts_core::planning::StreamRate {
+    // CLI frame counts of the device ladder's six sizes on a Galaxy Tab S9 (frames follow the model and seed, not the
+    // device).
+    edge_frames: 16.0,
+    frames_per_char: 3.5,
+    // The codec's frame: 12.5 frames a second.
+    frame_s: 0.08,
+    // The 15-character line split into one and two chunks over five seeds on the Fold5: the edge silence the trim
+    // keeps.
+    kept_edge_s: 0.48,
+    // Folded into the edge frames.
+    chunk_s: 0.0,
+    // One row: the whole frame (talker, code predictor and decode), refitted in #1003 from the Fold5's one-row bench
+    // (`bench1-phone-onerow`: about 85 ms a frame in a read's first round, 111 to 121 ms warm) and the app's one-chunk
+    // 19-character read at RTF 1.25. The earlier 61 ms was the talker step alone. 85 ms is the early figure; the warm
+    // one is what plans are also scored at (`ggtts_core::planning::PESSIMISM`, 1.4 times as long).
+    // Batched: Fold5 CLI step times, two rows 110 to 117 ms, four rows about 139 ms. Checked against whole-frame
+    // timings in #1003 and kept: `batch_bench` on the Fold5 times a four-row pass at 164 ms a step and a padded single
+    // at 156 ms in its first round, but costing passes at those (pass 153 ms + 2.7 ms a row) predicts the app ladder's
+    // RTF 11 to 47% high (mean 28%) and the 15-character line's first audio at 5.9 s against 4.8 s, where these
+    // constants fit the app within 14% (mean 8%). The app's batched read runs faster than the bench. A pass was costed
+    // 90 + 12 ms a live row (114 ms at two, 138 ms at four) until #1022, below; a padded graph steps every row, so its
+    // last live row is costed at a pass step.
+    solo_step_s: 0.085,
+    // Refitted in #1022 on the Fold5's own live reads of the 24 `hk-sizes.json` texts (two cold runs, 186 piece
+    // arrivals from the engine log), cross-validated by holding out a third of the texts at a time: 102 ms a pass step
+    // + 6 ms a live row, + 0.48 ms a step for each frame the live rows have already made. The 90 + 12 ms pass came from
+    // the old app ladder and predicted these arrivals 8% early on average, and early for 52% of pieces by more than 10%;
+    // its later pieces came a median 1.27 times later after the first than predicted. Held out, the refit is within
+    // 8 to 12% (median) and 19 to 29% (90th percentile) per fold; see `docs/android/knowledge/research/cost-model.md`.
+    // The one-row step is not refitted, and the context term does not apply to it: no read in those runs drew a
+    // chunk alone. Fitted on one run and checked on the other, the context term came out at 0.29 and 0.69 ms.
+    pass_step_s: 0.102,
+    row_step_s: 0.006,
+    kv_step_s: 0.00048,
+};
+
+/// A live batched read's most hold at a clause mark between its chunks, and at a sentence or paragraph end, on top of
+/// the pause, in seconds (#1003; [`Profile::hold_clause_s`](ggtts_core::profile::Profile::hold_clause_s)). A lone
+/// piece runs at about RTF 1.1 to 1.25 on a Galaxy Z Fold5, so a read owes some silence; these caps spend it where a
+/// listener expects a pause.
+pub const BATCH_HOLDS: (f64, f64) = (0.4, 0.8);
+
+/// The rows of the graph a batch of `requests` steps on, for an engine whose batches have `rows` rows: one for a single
+/// request, so it costs one row's step, else `rows` (#672). A padded graph steps every row, so a single request on
+/// four rows would cost a pass. Batches of two or three keep the padded graph, so their codes are unchanged.
+pub fn batch_graph_rows(requests: usize, rows: usize) -> usize {
+    if requests == 1 {
+        1
+    } else {
+        rows
+    }
+}
+
 /// `story-v1/qwen3-tts`: the story path's numbers for Qwen3-TTS (render spec sections 1 to 7).
 ///
 /// Every number is part of the protocol. Changing one is a new protocol version, with a changed set of pipeline
@@ -56,6 +117,7 @@ pub const PROFILE: Profile = Profile {
     first_chunk_ceiling: 0,
     balance_rows: 0,
     balance_opening: 0,
+    stream_rate: ggtts_core::planning::StreamRate::UNKNOWN,
     // Zero: every chunk is its first draw, defects and all.
     redraw: 0,
     edge_s: 0.12,
@@ -73,6 +135,10 @@ pub const PROFILE: Profile = Profile {
     ],
     default_pause_s: 0.18,
     para_extra_s: 0.45,
+    // Set with the stream rate where the voice batches ([`BATCH_HOLDS`]).
+    hold_clause_s: 0.0,
+    hold_sentence_s: 0.0,
+    objectives: ggtts_core::planning::Objectives::DEFAULT,
     target_rms_db: -20.0,
     level_floor: 1e-3,
     clip: 0.999,

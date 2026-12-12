@@ -8,6 +8,11 @@
 //!
 //! A chunk that ends early still waits in the batch for the longest, so the batch arm's time per frame includes the
 //! dead rows it carried. The per-frame figure divides by frames generated, not by frames the batch ran.
+//!
+//! With `--rows` below four the batch arm draws the four chunks in groups of `rows` (`groups`), so `--rows 1` times
+//! each chunk alone on a one-row graph against the same chunk through `Talker::generate` (#672: a live read draws its
+//! first chunks alone). A graph takes at most `rows` chunks, so four in one call would be refused.
+use std::ops::Range;
 use std::path::Path;
 use std::time::Instant;
 
@@ -21,6 +26,12 @@ const LINES: [&str; 4] = [
     "落雨嘅時候，我最鍾意喺屋企睇書飲杯熱朱古力。",
 ];
 const SEED: u64 = 20261204;
+
+/// The slices of `chunks` chunks the batch arm draws, one `generate_batch` call each: groups of `rows`, in order.
+fn groups(chunks: usize, rows: usize) -> Vec<Range<usize>> {
+    assert!(rows > 0, "--rows must be at least 1");
+    (0..chunks).step_by(rows).map(|i| i..(i + rows).min(chunks)).collect()
+}
 
 fn median(mut v: Vec<f64>) -> f64 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -73,21 +84,25 @@ fn main() {
         }
         let s = w.elapsed().as_secs_f64() * 1e3;
         let w = Instant::now();
-        let out = t
-            .generate_batch(
-                &chunks,
-                &speaker,
-                lang,
-                frames,
-                Sampling::default(),
-                rows,
-                &mut |_, _| {},
-                &mut |_, _| {},
-                None,
-            )
-            .unwrap();
+        let mut gs = Vec::new();
+        for group in groups(chunks.len(), rows) {
+            let out = t
+                .generate_batch(
+                    &chunks[group],
+                    &speaker,
+                    lang,
+                    frames,
+                    Sampling::default(),
+                    rows,
+                    &mut |_, _| {},
+                    &mut |_, _| {},
+                    None,
+                )
+                .unwrap();
+            let CancelOutcome::Completed(g) = out else { panic!() };
+            gs.extend(g);
+        }
         let b = w.elapsed().as_secs_f64() * 1e3;
-        let CancelOutcome::Completed(gs) = out else { panic!() };
         let nb: usize = gs.iter().map(|g| g.codes.len() / ncb).sum();
         let w = Instant::now();
         let out = t
@@ -126,4 +141,23 @@ fn main() {
         s / b,
         p / s
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::groups;
+
+    #[test]
+    fn the_batch_arm_draws_the_chunks_in_groups_of_rows() {
+        assert_eq!(groups(4, 4), vec![0..4]);
+        assert_eq!(groups(4, 16), vec![0..4]);
+        assert_eq!(groups(4, 1), vec![0..1, 1..2, 2..3, 3..4]);
+        assert_eq!(groups(4, 3), vec![0..3, 3..4]);
+        // Every group fits a graph of `rows` and every chunk is drawn once, in order.
+        for rows in 1..=8 {
+            let g = groups(4, rows);
+            assert!(g.iter().all(|r| !r.is_empty() && r.len() <= rows), "{rows}");
+            assert_eq!(g.into_iter().flatten().collect::<Vec<_>>(), vec![0, 1, 2, 3], "{rows}");
+        }
+    }
 }

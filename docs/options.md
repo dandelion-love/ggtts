@@ -326,6 +326,55 @@ An engine states the units it runs (`Capabilities::stream_units`, `stream_units`
 and the fake engine run `chunk` only and refuse frame modes under `render.stream_unit` before anything is drawn, as does a
 stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
 
+`render.live_plan` ([#672](https://github.com/dandelion-love/ggtts/issues/672),
+[#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type bool; unset is on; phase render, flags
+`--live-plan` and `--no-live-plan`, document key `render.live_plan`. When on, a read heard as it is made (handed to a sink, or
+`--stream`) and able to batch is planned against the engine's cost model (`Profile::stream_rate`) rather than balanced:
+pieces sized so queued audio covers the predicted wait for the next, its first chunks drawn alone where that is predicted
+to help. It is on by default since a Galaxy Z Fold5 round with holds (`render.pause_holds`): from 60 characters up the
+median silence after first audio fell from 1.0 to 13.2 s to 0.04 to 3.2 s, and first audio up to 30 characters stayed
+within 1 s of the balanced plan ([cost-model.md](android/knowledge/research/cost-model.md)). Off
+(`--no-live-plan`), a live read keeps the balanced plan, as a file does. A read written whole ignores it, so offline
+output is unchanged. Front ends: `ggtts-render` (`--story` and `--text`, where one chunk leaves nothing to plan), the C ABI,
+Python, Kotlin and the Android app carry it through the render document; `ggtts-book` refuses it with the other chunking
+options; the Kitten parity tool refuses it.
+
+`render.pause_holds` ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type bool; unset is on wherever
+`render.live_plan` is on; phase render, flags `--pause-holds` and `--no-pause-holds`, document key
+`render.pause_holds`; it has no effect when `render.live_plan` is false. With the live plan, the silence a streamed read cannot avoid is held
+at the existing clause and sentence marks between its chunks, up to the model profile's cap at each
+(`Profile::hold_clause_s` and `hold_sentence_s`: 0.4 s and 0.8 s for a batching Qwen3-TTS voice), and what the marks
+cannot absorb is held before first audio, never as a gap inside a piece. The live plan chooses its chunks and its holds
+together, and the holds are planned again as each piece arrives, from how early or late it came. Off, a live read leaves
+an unavoidable wait as a gap. **It changes the chunk plan, not only the silence:** the live plan chooses its chunks
+knowing each mark may hold, and may grow a chunk to arrive up to the hold at the mark before it, so the same text can be
+cut differently with holds on and off (always at real clause marks). A read written whole (a file, a book) never holds, so its output is the same samples with
+the option on or off. Front ends: as `render.live_plan`.
+
+`render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie`
+([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0; unset is the model profile's
+`Profile::objectives` (0.8 s, 10 s and 0.05 for every voice today); phase render, flags `--max-gap-s S`,
+`--max-first-audio-s S` and `--rtf-tie F`, document keys as named. They need no `render.live_plan`, which is on unless
+set false; they have no effect when it is false, or for a voice that does not batch (no live plan runs there). The live
+plan picks its chunks and how many of its first chunks are drawn alone in this order:
+1. **No long silence.** Only plans whose longest gap mid-read is at most `max_gap_s`, at the predicted rate and with
+   steps 1.4 times as long, stay. Holds at marks within their caps are not gaps, nor is the wait before first audio. If
+   none qualifies, the plans with the shortest longest gap at the slower rate stay. This fallback ranks on the
+   slow-rate gap only; the gap at the predicted rate is not compared.
+2. **The start ceiling.** Plans predicted to start after `max_first_audio_s` are dropped; if that drops them all, the
+   earliest is taken.
+3. **The lowest RTF.** Plans within `rtf_tie` (a fraction) of the lowest predicted RTF count as tied. The 5% default
+   is the cost model's resolution, not the phone's run-to-run spread, which is about 15%; the research note below says
+   why, and what a 15% tie would change.
+4. **The earliest first audio** among the tied.
+
+No earlier start or lower RTF ever buys a long gap. Plans are cut only at real clause marks. Why this order and these
+defaults: [what a listener minds in a live read](android/knowledge/research/live-playback-ux.md). With holds on, the
+marks and a hold before first audio absorb what a plan cannot cover, so in practice the ceiling bounds the start and RTF
+decides the rest. On a Galaxy Z Fold5, drawing a 25 or 30-character read in one pass gave RTF 0.83 and 0.96, against
+1.14 and 1.11 with its first chunk drawn alone. `--rtf-tie 100` makes every RTF a tie, so the plan takes the earliest
+start without a long gap. A read written whole ignores all three. Front ends: as `render.live_plan`.
+
 `render.batch_decode` ([#977](https://github.com/dandelion-love/ggtts/issues/977)): type enum `auto`, `whole`,
 `carried`; unset is `auto`; phase render, flag `--batch-decode`, document key `render.batch_decode`. It says how the
 batched scheduler decodes its chunks: `whole` each at once when it stops, `carried` block by block through the decoder's

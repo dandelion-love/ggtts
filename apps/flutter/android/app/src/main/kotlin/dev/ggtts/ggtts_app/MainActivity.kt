@@ -79,7 +79,17 @@ class MainActivity : FlutterActivity() {
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/benchmark_device")
             .setMethodCallHandler { call, result ->
-                if (call.method != "info") result.notImplemented() else result.success(mapOf(
+                if (call.method == "thermal") {
+                    // Battery temperature (tenths of a degree in the sticky broadcast) and Android's
+                    // thermal status (0 none to 6 shutdown, API 29+), for the live-read benchmark.
+                    val battery = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                    val tenths = battery?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                    val power = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                    result.success(mapOf(
+                        "battery_c" to tenths?.takeIf { it != Int.MIN_VALUE }?.let { it / 10.0 },
+                        "status" to if (android.os.Build.VERSION.SDK_INT >= 29) power?.currentThermalStatus else null
+                    ))
+                } else if (call.method != "info") result.notImplemented() else result.success(mapOf(
                     "manufacturer" to android.os.Build.MANUFACTURER,
                     "model" to android.os.Build.MODEL,
                     "device" to android.os.Build.DEVICE,

@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **A live-read benchmark profile in the app** ([#1017](https://github.com/dandelion-love/ggtts/issues/1017)). **Live-read profile** in the Benchmark dialog reads the 24 texts of the clip-size fixture, 15 to 240 characters, once each after a warm-up, with the default model, voice and settings. Its details view shows the profile name, the device, the temperature and thermal status at the start and end, and per size the silence after first audio (longest gap and total, median and worst), the median RTF and first audio, then every read. The profile is a versioned data file (`apps/flutter/assets/benchmark/live-read-1.json`) that `device_flows.py` also reads and checks against the fixture, and each release keeps its reference phones' results under `benchmarks/releases/<version>/` and on the GitHub release ([docs/app-benchmark.md](docs/app-benchmark.md#the-live-read-profile)).
+
 ### Changed
 
 - **A read you listen to as it is made now uses the live plan with holds at punctuation by default** ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)). `render.live_plan` is on unless set false, and `--no-live-plan` turns it off; `render.pause_holds` no longer needs it set. On a Galaxy Z Fold5, over the 24 texts of the size ladder, the median silence after first audio fell from 7 to 13 s to 0 to 3.2 s on reads of 100 characters and more, and from 1.0 s to 0.4 s at 60. First audio up to 30 characters stayed within about 1 s of the balanced plan. Some 100 and 240-character reads still pause for 3 to 6.6 s. Offline rendering and export (files, FLAC, books) are unchanged.

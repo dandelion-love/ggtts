@@ -104,6 +104,8 @@ bool selected(String name) {
       (offlineEpub.isEmpty || offlineOutput.isEmpty)) {
     return false;
   }
+  // The live-read profile takes about half an hour: run only when named.
+  if (name == 'live-benchmark') return onlyFlows.split(',').contains(name);
   return onlyFlows.isEmpty || onlyFlows.split(',').contains(name);
 }
 
@@ -118,6 +120,9 @@ class FlowRecord {
   String? error;
   String? screenshot;
 
+  /// Screenshots a passing flow keeps (the live benchmark's details view).
+  final screenshots = <String>[];
+
   Map<String, Object?> toJson() => {
     'name': name,
     'passed': passed,
@@ -126,6 +131,7 @@ class FlowRecord {
     'notes': notes,
     'error': error,
     'screenshot': screenshot,
+    'screenshots': screenshots,
   };
 }
 
@@ -675,6 +681,67 @@ void main() {
     d.record.notes.add('benchmark ${jsonEncode(report)}');
     await d.tap(find.text('Close'));
   }, timeout: const Duration(minutes: 25));
+
+  // The live-read benchmark profile (#1017), opt-in: the app's own run of
+  // assets/benchmark/live-read-1.json, its report kept in the notes and its
+  // details view kept as screenshots, a page at a time.
+  flow('live-benchmark', (d) async {
+    await d.ready();
+    final dir = Directory(
+      '${(await readAppSupportDirectory()).path}/benchmarks',
+    );
+    final before = await dir.exists()
+        ? dir.listSync().map((f) => f.path).toSet()
+        : <String>{};
+    await d.tap(find.byTooltip('Benchmark current model'));
+    await d.tap(find.text('Live-read profile'));
+    await d.waitAny(
+      [find.byKey(const ValueKey('live-benchmark-details'))],
+      const Duration(minutes: 75),
+      what: 'live benchmark details',
+    );
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .where(
+          (f) =>
+              f.path.contains('/live-') &&
+              f.path.endsWith('.json') &&
+              !before.contains(f.path),
+        )
+        .toList();
+    if (files.length != 1) {
+      throw StateError(
+        'Expected one new live benchmark report, got ${files.length}',
+      );
+    }
+    final report = jsonDecode(await files.single.readAsString()) as Map;
+    d.record.notes.add('live ${jsonEncode(report)}');
+    final details = find.byKey(const ValueKey('live-benchmark-details'));
+    final scroll = find.descendant(
+      of: details,
+      matching: find.byType(Scrollable),
+    );
+    for (var page = 1; page <= 8; page++) {
+      d.record.screenshots.add(await d.screenshot('live-details-$page'));
+      final position = d.tester.state<ScrollableState>(scroll.first).position;
+      if (position.pixels >= position.maxScrollExtent) break;
+      position.jumpTo(
+        (position.pixels + position.viewportDimension * 0.9).clamp(
+          0,
+          position.maxScrollExtent,
+        ),
+      );
+      await d.pump(300);
+    }
+    final reads = report['reads'] as List;
+    if (report['format'] != 'ggtts-live-benchmark/1' ||
+        reads.length != 24 ||
+        reads.any((r) => (r as Map)['completed'] != true)) {
+      throw StateError('Live benchmark incomplete: ${jsonEncode(report)}');
+    }
+    await d.tap(find.byTooltip('Close'));
+  }, timeout: const Duration(minutes: 80));
 
   // v1.0.0's stopped release: this passage gave a chunk past the default
   // LiteRT decoder's largest signature on a Galaxy Tab S9 and the read failed.

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'playback_timeline.dart';
 import 'read_chart.dart';
+import 'read_timing.dart';
 
 /// The live-read benchmark (#1017): one versioned profile, read through the
 /// app's normal live read, scored on what a listener hears.
@@ -80,15 +81,25 @@ class LiveRead {
     this.silenceMs,
     this.longestGapMs,
     this.rtf,
+    this.timingTraceJsonl,
+    this.timingSnapshot,
   });
 
   factory LiveRead.of(
     LiveBenchmarkText text,
     List<DeliveryTiming> deliveries, {
     required bool completed,
+    String? timingTraceJsonl,
+    Map<String, int?> appClockMs = const {},
   }) {
     if (!completed || deliveries.isEmpty) {
-      return LiveRead(id: text.id, size: text.size, completed: false);
+      return LiveRead(
+        id: text.id,
+        size: text.size,
+        completed: false,
+        timingTraceJsonl: timingTraceJsonl,
+        timingSnapshot: _snapshot(timingTraceJsonl, null, appClockMs),
+      );
     }
     final model = ReadChartModel.of(deliveries);
     final generation = deliveries.fold<int>(0, (a, d) => a + d.waitMs);
@@ -102,6 +113,12 @@ class LiveRead {
       silenceMs: model.waitMs,
       longestGapMs: model.pieces.fold<int>(0, (a, p) => math.max(a, p.waitMs)),
       rtf: audio > 0 ? generation / audio : null,
+      timingTraceJsonl: timingTraceJsonl,
+      timingSnapshot: _snapshot(
+        timingTraceJsonl,
+        audio > 0 ? generation / audio : null,
+        appClockMs,
+      ),
     );
   }
 
@@ -110,6 +127,13 @@ class LiveRead {
   final bool completed;
   final int? audioMs, firstAudioMs, silenceMs, longestGapMs;
   final double? rtf;
+  final String? timingTraceJsonl;
+  final Map<String, Object?>? timingSnapshot;
+  String get timingTraceStatus => timingTraceJsonl == null
+      ? 'unavailable'
+      : timingSnapshot == null
+      ? 'invalid'
+      : 'captured';
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -120,6 +144,9 @@ class LiveRead {
     'silence_ms': silenceMs,
     'longest_gap_ms': longestGapMs,
     'rtf': rtf == null ? null : double.parse(rtf!.toStringAsFixed(3)),
+    'timing_trace_status': timingTraceStatus,
+    if (timingTraceJsonl != null) 'timing_trace_jsonl': timingTraceJsonl,
+    if (timingSnapshot != null) 'timing_snapshot': timingSnapshot,
   };
 
   static LiveRead fromJson(Map m) => LiveRead(
@@ -131,7 +158,30 @@ class LiveRead {
     silenceMs: m['silence_ms'] as int?,
     longestGapMs: m['longest_gap_ms'] as int?,
     rtf: (m['rtf'] as num?)?.toDouble(),
+    timingTraceJsonl: m['timing_trace_jsonl'] as String?,
+    timingSnapshot: m['timing_snapshot'] is Map
+        ? Map<String, Object?>.from(m['timing_snapshot'] as Map)
+        : null,
   );
+}
+
+Map<String, Object?>? _snapshot(
+  String? jsonl,
+  double? legacyRtf,
+  Map<String, int?> appClockMs,
+) {
+  if (jsonl == null || jsonl.trim().isEmpty) return null;
+  try {
+    return const ReadTimingReducer()
+        .reduce(
+          ReadTimingTrace.parseJsonLines(jsonl),
+          legacyRtf: legacyRtf,
+          appClockMs: appClockMs,
+        )
+        .toJson();
+  } on ReadTimingFormatException {
+    return null;
+  }
 }
 
 double? _median(Iterable<num?> values) {
@@ -263,8 +313,9 @@ String liveBenchmarkDetails(Map<String, Object?> report) {
     for (final r in reads)
       r.completed
           ? '${r.id}: ${_sec(r.longestGapMs)} · ${_sec(r.silenceMs)} · '
-                '${r.rtf?.toStringAsFixed(2) ?? '-'} · ${_sec(r.firstAudioMs)}'
-          : '${r.id}: did not complete',
+                '${r.rtf?.toStringAsFixed(2) ?? '-'} · ${_sec(r.firstAudioMs)} · '
+                'timing trace ${r.timingTraceStatus}'
+          : '${r.id}: did not complete · timing trace ${r.timingTraceStatus}',
   ];
   return lines.join('\n');
 }

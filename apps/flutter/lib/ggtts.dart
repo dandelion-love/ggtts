@@ -60,6 +60,28 @@ typedef _LoadCancelD = int Function(
 );
 typedef _PieceC = Int32 Function(Pointer<Void>, Pointer<Float>, Size, Uint32);
 
+typedef _TimingEventC = Int32 Function(Pointer<Void>, Pointer<Utf8>);
+typedef _TimingRenderC = Int32 Function(
+  Uint64,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Uint64,
+  Pointer<NativeFunction<_TimingEventC>>,
+  Pointer<Void>,
+  Pointer<NativeFunction<_PieceC>>,
+  Pointer<Void>,
+);
+typedef _TimingRenderD = int Function(
+  int,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  int,
+  Pointer<NativeFunction<_TimingEventC>>,
+  Pointer<Void>,
+  Pointer<NativeFunction<_PieceC>>,
+  Pointer<Void>,
+);
+
 final class _NativeEvidence extends Struct {
   @Size()
   external int chunk;
@@ -452,6 +474,18 @@ class Ggtts {
     }
   }
 
+  bool get supportsReadTiming {
+    if (_abiVersion() < 20) return false;
+    try {
+      _lib.lookup<NativeFunction<_TimingRenderC>>(
+        'ggtts_render_opts_timing_cancellable',
+      );
+      return true;
+    } on ArgumentError {
+      return false;
+    }
+  }
+
   /// Populate the engine's steering cache without loading a model.
   /// This is synchronous and must run off the UI isolate.
   String prefetchSteer(String url, {String? cacheDir, bool offline = false}) {
@@ -665,7 +699,11 @@ class Ggtts {
     Map<String, Object?>? options,
     bool Function(Pcm) onPiece, {
     int? cancellationToken,
+    void Function(String jsonLine)? onTiming,
   }) {
+    if (onTiming != null && cancellationToken == null) {
+      throw ArgumentError('timing capture requires a cancellation token');
+    }
     Object? callbackError;
     StackTrace? callbackStack;
     final callback = NativeCallable<_PieceC>.isolateLocal((
@@ -690,6 +728,22 @@ class Ggtts {
         return 1;
       }
     }, exceptionalReturn: 1);
+    final timingCallback = onTiming == null
+        ? null
+        : NativeCallable<_TimingEventC>.isolateLocal((
+            Pointer<Void> user,
+            Pointer<Utf8> event,
+          ) {
+            try {
+              if (event == nullptr) throw StateError('null timing event');
+              onTiming(event.toDartString());
+              return 0;
+            } catch (e, stack) {
+              callbackError = e;
+              callbackStack = stack;
+              return 1;
+            }
+          }, exceptionalReturn: 1);
     try {
       using((arena) {
         final t = text.toNativeUtf8(allocator: arena);
@@ -697,7 +751,24 @@ class Ggtts {
             ? nullptr.cast<Utf8>()
             : jsonEncode(options).toNativeUtf8(allocator: arena);
         final int rc;
-        if (cancellationToken == null) {
+        if (timingCallback != null) {
+          if (_abiVersion() < 20) {
+            throw UnsupportedError('Read timing requires native ABI 20.');
+          }
+          final render = _lib.lookupFunction<_TimingRenderC, _TimingRenderD>(
+            'ggtts_render_opts_timing_cancellable',
+          );
+          rc = render(
+            handle,
+            t,
+            doc,
+            cancellationToken!,
+            timingCallback.nativeFunction,
+            nullptr,
+            callback.nativeFunction,
+            nullptr,
+          );
+        } else if (cancellationToken == null) {
           rc = _renderOpts(
             handle,
             t,
@@ -731,6 +802,7 @@ class Ggtts {
       });
     } finally {
       callback.close();
+      timingCallback?.close();
     }
   }
 

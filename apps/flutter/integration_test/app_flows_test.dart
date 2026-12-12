@@ -364,7 +364,30 @@ class Driver {
     Duration limit = const Duration(minutes: 10),
     Future<void> Function()? whilePlaying,
     String button = 'Speak',
+    bool captureTimingTrace = false,
   }) async {
+    final timingDirectory = Directory(
+      '${(await readAppSupportDirectory()).path}/playback-diagnostics',
+    );
+    final timingFilesBefore = await timingDirectory.exists()
+        ? timingDirectory
+              .listSync()
+              .whereType<File>()
+              .map((f) => f.path)
+              .toSet()
+        : <String>{};
+    if (captureTimingTrace) {
+      final diagnostics = find.byKey(const Key('playback_diagnostics'));
+      if (!shown(diagnostics)) {
+        await tap(find.byKey(const Key('advanced_controls')));
+      }
+      if (!shown(diagnostics)) {
+        throw StateError('Advanced playback diagnostics is unavailable');
+      }
+      if (!tester.widget<SwitchListTile>(diagnostics).value) {
+        await tap(diagnostics);
+      }
+    }
     final clock = Stopwatch()..start();
     // On the phone's clock, so tool/device_flows.py can match the engine's own
     // log (logcat) to this read: its gaps and per-frame step times.
@@ -420,6 +443,24 @@ class Driver {
     final rtf = text(find.byKey(const Key('real_time_summary')));
     final firstAudio = RegExp(r'First audio handed to output after ([0-9.]+) s')
         .firstMatch(timing ?? '');
+    String? timingTraceJsonl;
+    if (captureTimingTrace) {
+      final traceWait = Stopwatch()..start();
+      while (traceWait.elapsed < const Duration(seconds: 10)) {
+        if (await timingDirectory.exists()) {
+          final candidates = timingDirectory
+              .listSync()
+              .whereType<File>()
+              .where((f) => !timingFilesBefore.contains(f.path))
+              .toList();
+          if (candidates.length == 1) {
+            timingTraceJsonl = await candidates.single.readAsString();
+            break;
+          }
+        }
+        await pump(100);
+      }
+    }
     final read = <String, Object?>{
       'label': label,
       'characters': text(find.byKey(const Key('char_count'))),
@@ -440,8 +481,17 @@ class Driver {
       'wall_s': clock.elapsedMilliseconds / 1000,
       'started_epoch_ms': startedEpochMs,
       'ended_epoch_ms': DateTime.now().millisecondsSinceEpoch,
+      if (captureTimingTrace)
+        'timing_trace_status': timingTraceJsonl == null
+            ? 'unavailable'
+            : 'captured',
+      if (timingTraceJsonl != null) 'timing_trace_jsonl': timingTraceJsonl,
     };
     record.reads.add(read);
+    if (captureTimingTrace &&
+        shown(find.byKey(const Key('playback_diagnostics')))) {
+      await tap(find.byKey(const Key('playback_diagnostics')));
+    }
     return read;
   }
 
@@ -737,7 +787,8 @@ void main() {
     final reads = report['reads'] as List;
     if (report['format'] != 'ggtts-live-benchmark/1' ||
         reads.length != 24 ||
-        reads.any((r) => (r as Map)['completed'] != true)) {
+        reads.any((r) => (r as Map)['completed'] != true) ||
+        reads.any((r) => (r as Map)['timing_trace_status'] != 'captured')) {
       throw StateError('Live benchmark incomplete: ${jsonEncode(report)}');
     }
     await d.tap(find.byTooltip('Close'));

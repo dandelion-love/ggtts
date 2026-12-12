@@ -24,6 +24,8 @@ import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'read_chart.dart';
+import 'read_timing.dart';
+import 'read_timing_view.dart';
 import 'queue_controller.dart';
 import 'replay.dart';
 import 'queue_monitor.dart';
@@ -533,6 +535,9 @@ Future<void> renderWithSession(
             }
             return true;
           },
+          onTiming: request['captureReadTiming'] == true
+              ? (line) => port.send({'readTimingEvent': line})
+              : null,
           cancellationToken: cancellable ? request['token'] as int : null,
           adaptivePlanningClock: request['adaptivePlanningOpening'] is int
               ? request['adaptiveClock'] as int
@@ -1548,6 +1553,7 @@ class _ReadPageState extends State<ReadPage> {
   int _bufferSnapshotSequence = 0;
   Map<String, Object?>? _diagnosticEvidence;
   final List<DeliveryTiming> _deliveryTimings = [];
+  final List<String> _readTimingEvents = [];
 
   /// The current read reached its end (#850): set only where the queue is
   /// marked completed, cleared when a read starts. Anything else (running,
@@ -1558,6 +1564,7 @@ class _ReadPageState extends State<ReadPage> {
   int? _benchmarkStartUs, _benchmarkEndUs;
   Map<String, Object?>? _benchmarkOptions;
   bool _showEngineDetails = false;
+  bool _playbackDiagnostics = false;
   ImportedBook? _importedBook;
   int _chapter = 0;
   ImportedBook? _restartBook;
@@ -3002,6 +3009,48 @@ class _ReadPageState extends State<ReadPage> {
     partial: !_readCompleted,
   );
 
+  ReadTimingSnapshot? _readTimingSnapshot() {
+    if (_readTimingEvents.isEmpty) return null;
+    try {
+      final trace = ReadTimingTrace.parseJsonLines(
+        _readTimingEvents.join('\n'),
+      );
+      final audio = _deliveryTimings.fold<int>(0, (sum, d) => sum + d.audioMs);
+      final generated = _deliveryTimings.fold<int>(
+        0,
+        (sum, d) => sum + d.waitMs,
+      );
+      return const ReadTimingReducer().reduce(
+        trace,
+        legacyRtf: audio > 0 ? generated / audio : null,
+        appClockMs: {
+          'tap': 0,
+          'model_ready': _loadedAfter?.inMilliseconds,
+          'first_software_callback': _firstAudioAfter?.inMilliseconds,
+        },
+      );
+    } on ReadTimingFormatException {
+      return null;
+    }
+  }
+
+  Future<void> _persistReadTimingTrace() async {
+    try {
+      final events = List<String>.unmodifiable(_readTimingEvents);
+      final trace = ReadTimingTrace.parseJsonLines(events.join('\n'));
+      if (!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(trace.readId)) return;
+      final directory = Directory(
+        '${(await readAppSupportDirectory()).path}/playback-diagnostics',
+      );
+      await directory.create(recursive: true);
+      final stamp = DateTime.now().toUtc().microsecondsSinceEpoch;
+      await File('${directory.path}/trace-$stamp-${trace.readId}.jsonl')
+          .writeAsString('${events.join('\n')}\n', flush: true);
+    } catch (_) {
+      // Diagnostic persistence is best effort and cannot interrupt playback.
+    }
+  }
+
   static String _seconds(Duration d) =>
       '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
 
@@ -3319,6 +3368,7 @@ class _ReadPageState extends State<ReadPage> {
     _bufferRate = null;
     _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
+    _readTimingEvents.clear();
     _readCompleted = false;
     _adaptiveTrialId = null;
     _adaptiveClockId = null;
@@ -3665,6 +3715,8 @@ class _ReadPageState extends State<ReadPage> {
           if (followAudio || followHandoff || followGeneration)
             'followEvidence': true,
           'boundaryEvents': _adaptiveTrial,
+          'captureReadTiming':
+              (_playbackDiagnostics || benchmarkText != null) && _cancellable,
           'adaptiveTrial': _adaptiveTrial,
           if (_adaptiveTrial && _adaptiveOpening != null)
             'adaptivePlanningOpening': _adaptiveOpening,
@@ -4081,6 +4133,21 @@ class _ReadPageState extends State<ReadPage> {
             evidenceSummary = Map<String, Object?>.from(
               message['evidence'] as Map,
             );
+            continue;
+          }
+          if (message['readTimingEvent'] is String) {
+            final event = message['readTimingEvent'] as String;
+            if (event.length <= 8192 && _readTimingEvents.length < 2048) {
+              _readTimingEvents.add(event);
+              if (_playbackDiagnostics) {
+                try {
+                  final decoded = jsonDecode(event);
+                  if (decoded is Map && decoded['ev'] == 'read_end') {
+                    unawaited(_persistReadTimingTrace());
+                  }
+                } catch (_) {}
+              }
+            }
             continue;
           }
           final metrics = message['pieceMetrics'];
@@ -4537,6 +4604,14 @@ class _ReadPageState extends State<ReadPage> {
               List.of(_deliveryTimings),
               completed:
                   _readCompleted && _deliveryTimings.length < maxDeliveries,
+              timingTraceJsonl: _readTimingEvents.isEmpty
+                  ? null
+                  : _readTimingEvents.join('\n'),
+              appClockMs: {
+                'tap': 0,
+                'model_ready': _loadedAfter?.inMilliseconds,
+                'first_software_callback': _firstAudioAfter?.inMilliseconds,
+              },
             ),
           );
         }
@@ -5719,6 +5794,23 @@ class _ReadPageState extends State<ReadPage> {
                           ),
                         ],
                       ],
+                      if (_playbackDiagnostics &&
+                          _readTimingEvents.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        if (_readTimingSnapshot() case final snapshot?)
+                          PlaybackTimingPanel(
+                            snapshot: snapshot,
+                            inputText: _text.text,
+                            language: 'Language not recorded',
+                            voice: _speaker ?? 'Default',
+                            decoder: _activeCodecRuntime ?? 'Unknown',
+                            audioAvailable: _pendingToken != null,
+                          )
+                        else
+                          const Text(
+                            'Timing trace unavailable or inconsistent.',
+                          ),
+                      ],
                       if (_error != null)
                         Card(
                           color: Theme.of(context).colorScheme.errorContainer,
@@ -6185,6 +6277,18 @@ class _ReadPageState extends State<ReadPage> {
                     title: const Text('Advanced sound controls'),
                     subtitle: const Text('Steering and streaming'),
                     children: [
+                      SwitchListTile(
+                        key: const Key('playback_diagnostics'),
+                        title: const Text('Playback diagnostics'),
+                        subtitle: const Text(
+                          'Collect a timing trace for the next read. It records timing and sample counts only; it does not copy your text or audio.',
+                        ),
+                        value: _playbackDiagnostics,
+                        onChanged: _busy
+                            ? null
+                            : (value) =>
+                                  setState(() => _playbackDiagnostics = value),
+                      ),
                       if (_presetsAvailable || _steeringPreset != null)
                         DropdownButtonFormField<String>(
                           key: const Key('steering_preset'),

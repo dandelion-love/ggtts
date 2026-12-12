@@ -1,0 +1,538 @@
+/// Flutter-free reader for the versioned native read timing stream.
+///
+/// Keep this file free of Flutter imports: the app and the offline replay tool
+/// use the same parser, reducer and JSON representation.
+library;
+
+import 'dart:convert';
+
+const readTimingFormat = 'ggtts-read-timing/1';
+const readTimingSnapshotFormat = 'ggtts-read-timeline/1';
+
+class ReadTimingFormatException implements Exception {
+  const ReadTimingFormatException(this.message);
+  final String message;
+  @override
+  String toString() => 'ReadTimingFormatException: $message';
+}
+
+/// A validated native trace. Parsing preserves declared unknowns and refuses
+/// malformed or mixed-version input instead of filling missing measurements.
+class ReadTimingTrace {
+  ReadTimingTrace._(
+    this.readId,
+    this.origin,
+    this.events,
+    this.endStatus,
+    this.endSamples,
+  );
+
+  final String readId;
+  final String origin;
+  final List<Map<String, Object?>> events;
+  final String? endStatus;
+  final int? endSamples;
+
+  static ReadTimingTrace parseJsonLines(String source) {
+    final events = <Map<String, Object?>>[];
+    for (final line in const LineSplitter().convert(source)) {
+      if (line.trim().isEmpty) continue;
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(line);
+      } on FormatException catch (e) {
+        throw ReadTimingFormatException('invalid JSONL event: ${e.message}');
+      }
+      if (decoded is! Map<String, dynamic>) {
+        throw const ReadTimingFormatException('each event must be an object');
+      }
+      final event = Map<String, Object?>.from(decoded);
+      if (event['format'] != readTimingFormat || event['read_id'] is! String) {
+        throw const ReadTimingFormatException('unsupported format or read_id');
+      }
+      events.add(Map.unmodifiable(event));
+    }
+    if (events.isEmpty || events.first['ev'] != 'read_start') {
+      throw const ReadTimingFormatException('trace must begin with read_start');
+    }
+    final readId = events.first['read_id'] as String;
+    final origin = events.first['origin'];
+    if (readId.isEmpty ||
+        origin is! String ||
+        origin.isEmpty ||
+        events.first['offset_ms'] != 0) {
+      throw const ReadTimingFormatException('invalid read_start origin');
+    }
+    String? endStatus;
+    int? endSamples;
+    final pieces = <String>{};
+    for (final event in events.skip(1)) {
+      if (event['read_id'] != readId) {
+        throw const ReadTimingFormatException('mixed read_id values');
+      }
+      final ev = event['ev'];
+      if (ev == 'piece_plan' || ev == 'piece_stage' || ev == 'piece_delivery') {
+        final id = event['piece_id'];
+        if (id is! String || id.isEmpty) {
+          throw const ReadTimingFormatException('piece event has no piece_id');
+        }
+        pieces.add(id);
+      } else if (ev == 'read_end') {
+        if (endStatus != null ||
+            !const {
+              'completed',
+              'cancelled',
+              'failed',
+            }.contains(event['status'])) {
+          throw const ReadTimingFormatException(
+            'invalid or duplicate read_end',
+          );
+        }
+        endStatus = event['status'] as String;
+        if (event['delivered_samples'] != null) {
+          endSamples = _nonNegativeInt(
+            event['delivered_samples'],
+            'read delivered samples',
+          );
+        }
+      } else {
+        throw ReadTimingFormatException('unknown event type: $ev');
+      }
+    }
+    if (endStatus != null && events.last['ev'] != 'read_end') {
+      throw const ReadTimingFormatException('events follow read_end');
+    }
+    return ReadTimingTrace._(
+      readId,
+      origin,
+      List.unmodifiable(events),
+      endStatus,
+      endSamples,
+    );
+  }
+}
+
+class ReadTimingStage {
+  const ReadTimingStage(this.status, {this.offsetMs, this.durationMs});
+  final String status;
+  final int? offsetMs;
+  final int? durationMs;
+  Map<String, Object?> toJson() => {
+    'status': status,
+    if (offsetMs != null) 'offset_ms': offsetMs,
+    if (durationMs != null) 'duration_ms': durationMs,
+  };
+}
+
+class ReadTimingPiece {
+  const ReadTimingPiece({
+    required this.pieceId,
+    required this.order,
+    this.characters,
+    required this.plannedArrival,
+    required this.stages,
+    required this.sampleRate,
+    required this.deliveredSamples,
+    required this.ranges,
+    this.frames,
+    this.stop,
+    this.deadlineMs,
+    this.estimatedArrivalMs,
+    this.reserveMs,
+    this.shortageMs,
+    this.retainedMs,
+    this.deliveredAudioMs,
+  });
+  final String pieceId;
+  final int order;
+  final int? characters;
+  final ReadTimingStage plannedArrival;
+  final Map<String, ReadTimingStage> stages;
+  final int? sampleRate, deliveredSamples, frames;
+  final String? stop;
+  final List<Map<String, Object?>> ranges;
+  final int? deadlineMs, estimatedArrivalMs, reserveMs, shortageMs, retainedMs;
+  final int? deliveredAudioMs;
+
+  Map<String, Object?> toJson() => {
+    'piece_id': pieceId,
+    'order': order,
+    if (characters != null) 'characters': characters,
+    'planned_arrival': plannedArrival.toJson(),
+    'stages': {for (final e in stages.entries) e.key: e.value.toJson()},
+    if (frames != null) 'frames': frames,
+    if (stop != null) 'stop': stop,
+    if (sampleRate != null) 'sample_rate': sampleRate,
+    if (deliveredSamples != null) 'delivered_samples': deliveredSamples,
+    'ranges': ranges,
+    if (deadlineMs != null) 'deadline_ms': deadlineMs,
+    if (estimatedArrivalMs != null) 'estimated_arrival_ms': estimatedArrivalMs,
+    if (reserveMs != null) 'reserve_ms': reserveMs,
+    if (shortageMs != null) 'shortage_ms': shortageMs,
+    if (retainedMs != null) 'retained_ms': retainedMs,
+    if (deliveredAudioMs != null) 'delivered_audio_ms': deliveredAudioMs,
+  };
+}
+
+/// Canonical derived values shared by the live Flutter view and offline CLI.
+/// Text and audio are intentionally not representable in this type.
+class ReadTimingSnapshot {
+  const ReadTimingSnapshot({
+    required this.readId,
+    required this.clockOrigin,
+    required this.pieces,
+    required this.completion,
+    required this.presentation,
+    this.generationMs,
+    this.retainedAudioMs,
+    this.retainedRtf,
+    this.legacyRtf,
+    this.estimatedRetainedSampleMs,
+    this.appClockMs = const {},
+  });
+  final String readId, clockOrigin, completion, presentation;
+  final List<ReadTimingPiece> pieces;
+  final int? generationMs, retainedAudioMs;
+  final double? retainedRtf, legacyRtf;
+  final int? estimatedRetainedSampleMs;
+  final Map<String, int?> appClockMs;
+
+  Map<String, Object?> toJson() => {
+    'format': readTimingSnapshotFormat,
+    'read_id': readId,
+    'clock_origin': clockOrigin,
+    'completion': completion,
+    'presentation': presentation,
+    'generation_ms': generationMs,
+    'retained_audio_ms': retainedAudioMs,
+    'retained_rtf': retainedRtf,
+    'legacy_rtf': legacyRtf,
+    'estimated_retained_sample_ms': estimatedRetainedSampleMs,
+    if (appClockMs.isNotEmpty) ...{
+      'app_clock_origin': 'read_tap',
+      'app_clock_ms': appClockMs,
+    },
+    'pieces': pieces.map((p) => p.toJson()).toList(growable: false),
+  };
+  String toJsonString() => jsonEncode(toJson());
+}
+
+class ReadTimingReducer {
+  const ReadTimingReducer();
+
+  ReadTimingSnapshot reduce(
+    ReadTimingTrace trace, {
+    double? legacyRtf,
+    Map<String, int?> appClockMs = const {},
+  }) {
+    final plans = <String, Map<String, Object?>>{};
+    final stages = <String, Map<String, ReadTimingStage>>{};
+    final deliveries = <String, Map<String, Object?>>{};
+    final orders = <String, int>{};
+    final characterCounts = <String, int>{};
+    for (final e in trace.events.skip(1)) {
+      final kind = e['ev'];
+      if (kind == 'piece_plan') {
+        final id = e['piece_id'] as String;
+        if (plans.containsKey(id))
+          throw const ReadTimingFormatException('duplicate piece_plan');
+        final order = _nonNegativeInt(e['order'], 'piece order');
+        orders[id] = order;
+        if (e['chars'] != null) {
+          characterCounts[id] = _nonNegativeInt(e['chars'], 'piece characters');
+        }
+        plans[id] = _stageMap(e['planned_arrival'], 'planned_arrival');
+      } else if (kind == 'piece_stage') {
+        final id = e['piece_id'] as String;
+        if (e['order'] != null) {
+          final stageOrder = _nonNegativeInt(e['order'], 'stage order');
+          if (orders.containsKey(id) && orders[id] != stageOrder) {
+            throw const ReadTimingFormatException('piece order changed');
+          }
+          orders[id] = stageOrder;
+        }
+        final stage = e['stage'];
+        if (!const {
+          'generate',
+          'decode',
+          'trim',
+          'ordered_wait',
+          'delivery',
+        }.contains(stage))
+          throw const ReadTimingFormatException('unknown stage');
+        final byStage = stages.putIfAbsent(id, () => {});
+        if (byStage.containsKey(stage))
+          throw const ReadTimingFormatException('duplicate piece stage');
+        byStage[stage as String] = _parseStage(
+          e['status'],
+          e['offset_ms'],
+          e['duration_ms'],
+        );
+      } else if (kind == 'piece_delivery') {
+        final id = e['piece_id'] as String;
+        if (deliveries.containsKey(id))
+          throw const ReadTimingFormatException('duplicate piece_delivery');
+        final deliveryOrder = _nonNegativeInt(e['order'], 'delivery order');
+        if (orders.containsKey(id) && orders[id] != deliveryOrder) {
+          throw const ReadTimingFormatException('piece order changed');
+        }
+        orders[id] = deliveryOrder;
+        _nonNegativeInt(e['offset_ms'], 'delivery offset');
+        _nonNegativeInt(e['frames'], 'frames');
+        _nonNegativeInt(e['sample_rate'], 'sample rate');
+        _nonNegativeInt(e['delivered_samples'], 'delivered samples');
+        deliveries[id] = e;
+      }
+    }
+    final ids = {...plans.keys, ...stages.keys, ...deliveries.keys};
+    final pieceOrders = <int>{};
+    final pieces = <ReadTimingPiece>[];
+    for (final id in ids) {
+      final order = orders[id];
+      final plan = plans[id] ?? const <String, Object?>{'kind': 'unsupported'};
+      if (order == null ||
+          (trace.endStatus == 'completed' && !plans.containsKey(id)) ||
+          !pieceOrders.add(order)) {
+        throw const ReadTimingFormatException(
+          'piece events do not join to a unique plan',
+        );
+      }
+      final d = deliveries[id];
+      final retainedSamples = _retainedSamples(d);
+      final rate = d?['sample_rate'] as int?;
+      final retainedMs = rate == null || rate <= 0 || retainedSamples == null
+          ? null
+          : (retainedSamples * 1000 / rate).round();
+      final deliveredSamples = d?['delivered_samples'] as int?;
+      final deliveredAudioMs =
+          rate == null || rate <= 0 || deliveredSamples == null
+          ? null
+          : (deliveredSamples * 1000 / rate).round();
+      final pieceStages = stages[id] ?? const <String, ReadTimingStage>{};
+      final arrival = pieceStages['delivery']?.offsetMs;
+      pieces.add(
+        ReadTimingPiece(
+          pieceId: id,
+          order: order,
+          characters: characterCounts[id],
+          plannedArrival: ReadTimingStage(
+            plan['kind'] as String,
+            offsetMs: plan['offset_ms'] as int?,
+          ),
+          stages: Map.unmodifiable(pieceStages),
+          frames: d?['frames'] as int?,
+          stop: d?['stop'] as String?,
+          sampleRate: rate,
+          deliveredSamples: d?['delivered_samples'] as int?,
+          ranges: (d?['ranges'] as List? ?? const [])
+              .whereType<Map>()
+              .map((r) => Map<String, Object?>.from(r))
+              .toList(growable: false),
+          estimatedArrivalMs: arrival ?? d?['offset_ms'] as int?,
+          retainedMs: retainedMs,
+          deliveredAudioMs: deliveredAudioMs,
+        ),
+      );
+    }
+    pieces.sort((a, b) => a.order.compareTo(b.order));
+    double? timelineEndMs = 0;
+    var generationTotal = 0;
+    var generationKnown = pieces.isNotEmpty;
+    double retainedTotalMs = 0;
+    var allRetainedKnown = true;
+    var estimatedRetainedSampleMs = 0;
+    var retainedSampleKnown = false;
+    final reduced = <ReadTimingPiece>[];
+    for (var i = 0; i < pieces.length; i++) {
+      final p = pieces[i];
+      final arrival = p.estimatedArrivalMs;
+      final retained = p.retainedMs;
+      final deliveredAudio = p.deliveredAudioMs;
+      final deadline = i == 0 ? null : timelineEndMs?.round();
+      final reserve = arrival == null || deadline == null
+          ? null
+          : (deadline - arrival).clamp(0, 0x7fffffff);
+      final shortage = arrival == null || deadline == null
+          ? null
+          : (arrival - deadline).clamp(0, 0x7fffffff);
+      if (arrival == null ||
+          p.deliveredSamples == null ||
+          p.sampleRate == null ||
+          p.sampleRate! <= 0) {
+        timelineEndMs = null;
+      } else if (timelineEndMs == null && i > 0) {
+        timelineEndMs = null;
+      } else {
+        final previousEnd = timelineEndMs;
+        final start = previousEnd == null || arrival > previousEnd
+            ? arrival.toDouble()
+            : previousEnd;
+        timelineEndMs = start + p.deliveredSamples! * 1000 / p.sampleRate!;
+      }
+      if (!retainedSampleKnown &&
+          arrival != null &&
+          p.sampleRate != null &&
+          p.sampleRate! > 0) {
+        final lead = _rangeSamples(deliveries[p.pieceId], 'lead');
+        if (lead != null) {
+          estimatedRetainedSampleMs =
+              arrival + (lead * 1000 / p.sampleRate!).round();
+          retainedSampleKnown = true;
+        }
+      }
+      if (retained == null)
+        allRetainedKnown = false;
+      else if (p.sampleRate != null && p.sampleRate! > 0) {
+        retainedTotalMs +=
+            _rangeSamples(deliveries[p.pieceId], 'retained')! *
+            1000 /
+            p.sampleRate!;
+      }
+      final gen = p.stages['generate'];
+      if (gen?.durationMs == null) {
+        generationKnown = false;
+      } else {
+        generationTotal += gen!.durationMs!;
+      }
+      reduced.add(
+        ReadTimingPiece(
+          pieceId: p.pieceId,
+          order: p.order,
+          characters: p.characters,
+          plannedArrival: p.plannedArrival,
+          stages: p.stages,
+          sampleRate: p.sampleRate,
+          deliveredSamples: p.deliveredSamples,
+          ranges: p.ranges,
+          frames: p.frames,
+          stop: p.stop,
+          deadlineMs: deadline,
+          estimatedArrivalMs: arrival,
+          reserveMs: reserve,
+          shortageMs: shortage,
+          retainedMs: retained,
+          deliveredAudioMs: deliveredAudio,
+        ),
+      );
+    }
+    final generation = generationKnown ? generationTotal : null;
+    final retainedAudio = allRetainedKnown ? retainedTotalMs.round() : null;
+    if (trace.endStatus == 'completed' && trace.endSamples != null) {
+      final delivered = pieces.fold<int>(
+        0,
+        (sum, p) => sum + (p.deliveredSamples ?? 0),
+      );
+      if (pieces.any((p) => p.deliveredSamples == null) ||
+          delivered != trace.endSamples) {
+        throw const ReadTimingFormatException(
+          'read_end sample total does not match pieces',
+        );
+      }
+    }
+    return ReadTimingSnapshot(
+      readId: trace.readId,
+      clockOrigin: trace.origin,
+      pieces: List.unmodifiable(reduced),
+      completion: trace.endStatus ?? 'incomplete',
+      presentation: 'unknown',
+      generationMs: generation,
+      retainedAudioMs: retainedAudio,
+      retainedRtf:
+          generation == null || retainedAudio == null || retainedAudio == 0
+          ? null
+          : generation / retainedAudio,
+      legacyRtf: legacyRtf,
+      estimatedRetainedSampleMs: retainedSampleKnown
+          ? estimatedRetainedSampleMs
+          : null,
+      appClockMs: Map.unmodifiable(appClockMs),
+    );
+  }
+}
+
+Map<String, Object?> _stageMap(Object? value, String name) {
+  if (value is! Map)
+    throw ReadTimingFormatException('$name must be a status object');
+  final map = Map<String, Object?>.from(value);
+  final status = map['kind'];
+  if (!const {'observed', 'estimated', 'unsupported'}.contains(status)) {
+    throw ReadTimingFormatException('invalid $name status');
+  }
+  if (status == 'unsupported' && map.containsKey('offset_ms')) {
+    throw ReadTimingFormatException('unsupported $name has an offset');
+  }
+  if (status != 'unsupported')
+    _nonNegativeInt(map['offset_ms'], '$name offset');
+  return map;
+}
+
+ReadTimingStage _parseStage(Object? status, Object? offset, Object? duration) {
+  if (!const {'observed', 'estimated', 'unsupported'}.contains(status)) {
+    throw const ReadTimingFormatException('invalid stage status');
+  }
+  if (status == 'unsupported') {
+    if (offset != null || duration != null)
+      throw const ReadTimingFormatException('unsupported stage has a value');
+    return const ReadTimingStage('unsupported');
+  }
+  final ms = offset == null ? null : _nonNegativeInt(offset, 'stage offset');
+  final dur = duration == null
+      ? null
+      : _nonNegativeInt(duration, 'stage duration');
+  if (ms == null && dur == null) {
+    throw const ReadTimingFormatException('measured stage has no value');
+  }
+  return ReadTimingStage(status as String, offsetMs: ms, durationMs: dur);
+}
+
+int _nonNegativeInt(Object? value, String label) {
+  if (value is! int || value < 0)
+    throw ReadTimingFormatException('invalid $label');
+  return value;
+}
+
+int? _retainedSamples(Map<String, Object?>? delivery) {
+  if (delivery == null) return null;
+  final samples = delivery['delivered_samples'];
+  final ranges = delivery['ranges'];
+  if (samples is! int || samples < 0 || ranges is! List) return null;
+  var cursor = 0, retained = 0;
+  for (final item in ranges) {
+    if (item is! Map) return null;
+    final start = item['start'], end = item['end'], kind = item['kind'];
+    if (start is! int ||
+        end is! int ||
+        start != cursor ||
+        end < start ||
+        !const {
+          'lead',
+          'retained',
+          'normal_punctuation',
+          'extra_hold',
+        }.contains(kind)) {
+      throw const ReadTimingFormatException(
+        'invalid or non-contiguous sample ranges',
+      );
+    }
+    if (kind == 'retained') retained += end - start;
+    cursor = end;
+  }
+  if (cursor != samples)
+    throw const ReadTimingFormatException(
+      'sample ranges do not cover delivered output',
+    );
+  return retained;
+}
+
+int? _rangeSamples(Map<String, Object?>? delivery, String kind) {
+  if (delivery == null || delivery['ranges'] is! List) return null;
+  var total = 0;
+  for (final range in delivery['ranges'] as List) {
+    if (range is! Map) return null;
+    if (range['kind'] != kind) continue;
+    final start = range['start'], end = range['end'];
+    if (start is! int || end is! int || end < start) return null;
+    total += end - start;
+  }
+  return total;
+}

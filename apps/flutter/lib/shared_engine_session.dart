@@ -54,8 +54,24 @@ abstract interface class SharedBoundaryModelApi {
   });
 }
 
+abstract interface class TimingModelApi {
+  bool get supportsReadTiming;
+  void renderWithTiming(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm) onPiece,
+    int? token,
+    void Function(String jsonLine) onTiming,
+  );
+}
+
 class GgttsModelApi
-    implements SharedModelApi, EvidenceModelApi, SharedBoundaryModelApi {
+    implements
+        SharedModelApi,
+        EvidenceModelApi,
+        SharedBoundaryModelApi,
+        TimingModelApi {
   GgttsModelApi(this.engine);
   final Ggtts engine;
 
@@ -85,6 +101,26 @@ class GgttsModelApi
     options,
     onPiece,
     cancellationToken: token,
+  );
+
+  @override
+  bool get supportsReadTiming => engine.supportsReadTiming;
+
+  @override
+  void renderWithTiming(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm) onPiece,
+    int? token,
+    void Function(String jsonLine) onTiming,
+  ) => engine.renderStream(
+    handle,
+    text,
+    options,
+    onPiece,
+    cancellationToken: token,
+    onTiming: onTiming,
   );
   @override
   void renderEvidence(
@@ -182,6 +218,7 @@ class SharedEngineSession {
     void Function(bool provisional)? onBoundaryPcm,
     void Function(int frames, int? rate)? onBoundaryEventEntry,
     void Function()? onBoundaryEventExit,
+    void Function(String jsonLine)? onTiming,
     bool requireBoundaries = false,
     int? adaptivePlanningClock,
     int? adaptiveOpeningCeiling,
@@ -291,6 +328,28 @@ class SharedEngineSession {
               },
               cancellationToken,
             );
+          } else if (onTiming != null) {
+            final timingApi = api;
+            if (timingApi is TimingModelApi &&
+                (timingApi as TimingModelApi).supportsReadTiming) {
+              (timingApi as TimingModelApi).renderWithTiming(
+                handle,
+                text,
+                renderDocument,
+                acceptPiece,
+                cancellationToken,
+                onTiming,
+              );
+            } else {
+              // A missing optional timing ABI must never block ordinary audio.
+              api.render(
+                handle,
+                text,
+                renderDocument,
+                acceptPiece,
+                cancellationToken,
+              );
+            }
           } else {
             api.render(
               handle,

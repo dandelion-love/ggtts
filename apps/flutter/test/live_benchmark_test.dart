@@ -84,6 +84,23 @@ void main() {
     expect(failed.rtf, isNull);
   });
 
+  test('legacy benchmark rows load without fabricated timing evidence', () {
+    final old = LiveRead.fromJson({
+      'id': 'hk-030-a',
+      'size': 30,
+      'completed': true,
+      'audio_ms': 9000,
+      'first_audio_ms': 3000,
+      'silence_ms': 0,
+      'longest_gap_ms': 0,
+      'rtf': 0.8,
+    });
+    expect(old.timingTraceJsonl, isNull);
+    expect(old.timingSnapshot, isNull);
+    expect(old.timingTraceStatus, 'unavailable');
+    expect(old.toJson()['completed'], isTrue);
+  });
+
   test(
     'the details view names the profile, device, temperatures and reads',
     () {

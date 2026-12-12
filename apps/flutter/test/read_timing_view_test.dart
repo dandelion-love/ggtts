@@ -118,6 +118,68 @@ void main() {
     },
   );
 
+  testWidgets('selection highlights the corresponding source text', (
+    tester,
+  ) async {
+    final snapshot = ReadTimingSnapshot(
+      readId: 'source-selection',
+      clockOrigin: 'read_start',
+      completion: 'completed',
+      presentation: 'unknown',
+      estimatedRetainedSampleMs: null,
+      pieces: [
+        for (var index = 0; index < 2; index++)
+          ReadTimingPiece(
+            pieceId: 'p$index',
+            order: index,
+            characters: 1,
+            sourceStartChar: index,
+            sourceEndChar: index + 1,
+            plannedArrival: const ReadTimingStage('unsupported'),
+            stages: const {},
+            ranges: const [],
+            sampleRate: null,
+            deliveredSamples: null,
+          ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlaybackTimingPanel(
+            snapshot: snapshot,
+            inputText: '甲乙',
+            language: 'Cantonese',
+            voice: 'Default',
+            decoder: 'Unknown',
+            audioAvailable: false,
+          ),
+        ),
+      ),
+    );
+
+    final secondPiece = find.byKey(const Key('timing-piece-1'));
+    await tester.ensureVisible(secondPiece);
+    await tester.pumpAndSettle();
+    await tester.tap(secondPiece);
+    await tester.pump();
+    var plannedText = tester.widget<Text>(
+      find.byKey(const Key('selected_planned_text')),
+    );
+    expect(plannedText.textSpan!.toPlainText(), contains('乙'));
+
+    final chart = find.byKey(const Key('read_timing_chart'));
+    await tester.ensureVisible(chart);
+    await tester.pumpAndSettle();
+    final chartRect = tester.getRect(chart);
+    await tester.tapAt(Offset(chartRect.center.dx, chartRect.top + 35));
+    await tester.pump();
+    plannedText = tester.widget<Text>(
+      find.byKey(const Key('selected_planned_text')),
+    );
+    expect(plannedText.textSpan!.toPlainText(), contains('甲'));
+  });
+
   testWidgets('provisional app intervals use the same chart and table', (
     tester,
   ) async {

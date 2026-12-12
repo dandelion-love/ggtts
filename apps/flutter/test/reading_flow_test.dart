@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,8 @@ import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/benchmark.dart';
 import 'package:ggtts_app/live_benchmark.dart';
 import 'package:ggtts_app/playback_timeline.dart';
+import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/saved_reads.dart';
 
 import 'read_timing_fixture.dart';
 
@@ -757,7 +760,6 @@ void main() {
       const privateInput = 'PRIVATE_READER_INPUT_早晨';
       const privatePath = 'C:/private/person/story.flac';
       const privateOption = 'PRIVATE_RENDER_OPTION_TOKEN';
-      const audioSentinel = 'PRIVATE_AUDIO_BASE64_SENTINEL';
       final root = Directory.systemTemp.createTempSync(
         'ggtts-live-diagnostics-private-',
       );
@@ -771,8 +773,44 @@ void main() {
 
       final benchmarkDir = Directory('${root.path}/benchmarks')
         ..createSync(recursive: true);
+      final audioLibrary = SavedReads(Directory('${root.path}/reads'));
+      const audioSamples = [0.5, -0.5, 0.25, -0.25];
+      const pcmBytes = [0x40, 0x00, 0xc0, 0x00, 0x20, 0x00, 0xe0, 0x00];
+      final producedAudio = await tester.runAsync(() async {
+        final pending = await audioLibrary.begin(
+          text: privateInput,
+          options: {
+            'render': {'instruct': privateOption, 'audio_path': privatePath},
+          },
+        );
+        pending.append(Pcm(Float32List.fromList(audioSamples), 24000));
+        return audioLibrary.publish(pending.finish());
+      });
+      final encodedAudio = await tester.runAsync(
+        () => File(producedAudio!.audioPath).readAsBytes(),
+      );
+      final actualProducedAudio = producedAudio!;
+      bool containsBytes(List<int> haystack, List<int> needle) {
+        for (var start = 0; start <= haystack.length - needle.length; start++) {
+          var match = true;
+          for (var offset = 0; offset < needle.length; offset++) {
+            if (haystack[start + offset] != needle[offset]) {
+              match = false;
+              break;
+            }
+          }
+          if (match) return true;
+        }
+        return false;
+      }
+
+      expect(containsBytes(encodedAudio!, pcmBytes), isTrue);
+      expect(actualProducedAudio.text, privateInput);
+      expect(actualProducedAudio.options['render'], contains('instruct'));
+      final audioText = latin1.decode(encodedAudio!);
+      final audioBase64 = base64Encode(encodedAudio);
       final savedRead = LiveRead.of(
-        const LiveBenchmarkText('private-fixture-id', 7, privateInput),
+        LiveBenchmarkText(actualProducedAudio.id, 7, privateInput),
         const [DeliveryTiming(7464, 3660), DeliveryTiming(4517, 857)],
         completed: true,
         timingTraceJsonl: annotatedTwoPieceTrace,
@@ -780,7 +818,7 @@ void main() {
       );
       final report = <String, Object?>{
         'format': liveBenchmarkReportFormat,
-        'profile_id': 'private-fixture-id',
+        'profile_id': actualProducedAudio.id,
         'profile_schema': liveBenchmarkProfileSchema,
         'texts_sha256': 'f' * 64,
         'texts_source': 'bundled public fixture',
@@ -800,6 +838,15 @@ void main() {
       File(
         '${benchmarkDir.path}/live-private.json',
       ).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(report));
+      final savedReportJson = File('${benchmarkDir.path}/live-private.json')
+          .readAsStringSync();
+      expect(savedReportJson, isNot(contains(privateInput)));
+      expect(savedReportJson, isNot(contains(privatePath)));
+      expect(savedReportJson, isNot(contains(privateOption)));
+      expect(savedReportJson, isNot(contains(audioText)));
+      expect(savedReportJson, isNot(contains(audioBase64)));
+      expect(savedReportJson, isNot(contains(latin1.decode(pcmBytes))));
+      expect(savedReportJson, isNot(contains(base64Encode(pcmBytes))));
 
       try {
         await tester.pumpWidget(
@@ -832,7 +879,10 @@ void main() {
         expect(find.byType(ListTile), findsNWidgets(2));
         await tester.tap(find.byType(ListTile).last);
         await tester.pumpAndSettle();
-        expect(find.text('Benchmark private-fixture-id'), findsOneWidget);
+        expect(
+          find.text('Benchmark ${actualProducedAudio.id}'),
+          findsOneWidget,
+        );
 
         String? copied;
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -853,7 +903,10 @@ void main() {
         expect(copied, isNot(contains(privateInput)));
         expect(copied, isNot(contains(privatePath)));
         expect(copied, isNot(contains(privateOption)));
-        expect(copied, isNot(contains(audioSentinel)));
+        expect(copied, isNot(contains(audioText)));
+        expect(copied, isNot(contains(audioBase64)));
+        expect(copied, isNot(contains(latin1.decode(pcmBytes))));
+        expect(copied, isNot(contains(base64Encode(pcmBytes))));
         final copiedReport = jsonDecode(copied!) as Map;
         expect(copiedReport['timing_trace_status'], 'complete');
         final copiedReads = copiedReport['reads'] as List;

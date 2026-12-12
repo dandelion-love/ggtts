@@ -136,5 +136,17 @@ class ProfileTest(unittest.TestCase):
         self.assertIn("if (name == 'live-benchmark') return onlyFlows.split(',').contains(name);", source)
 
 
+class StampTest(unittest.TestCase):
+    def test_run_times_are_utc_to_the_second(self):
+        import datetime as dt
+        pacific = dt.timezone(dt.timedelta(hours=-7))
+        self.assertEqual(flows.utc_stamp(dt.datetime(2026, 12, 12, 7, 24, 45, 900000, tzinfo=pacific)),
+                         "2026-12-12T14:24:45Z")
+        # The report carries both (scripts/rc_gate.py copies them into rc-gate.json's device_gate stage).
+        source = MODULE.read_text(encoding="utf-8")
+        self.assertIn('"started": utc_stamp(run_started)', source)
+        self.assertIn('report["finished"] = utc_stamp(', source)
+
+
 if __name__ == "__main__":
     unittest.main()

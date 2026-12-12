@@ -1100,6 +1100,11 @@ def git_head() -> str | None:
         return None
 
 
+def utc_stamp(when: dt.datetime) -> str:
+    """A UTC time to the second, as every release stage is recorded: 2026-12-12T15:38:25Z."""
+    return when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--serial", required=True, help="adb serial of the phone")
@@ -1166,7 +1171,8 @@ def main(argv: list[str] | None = None) -> int:
         say(f"phone {args.serial} is not connected ({state.strip() or 'no state'})")
         return 2
     args.out.mkdir(parents=True, exist_ok=True)
-    run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_started = dt.datetime.now(dt.timezone.utc)
+    run_id = run_started.strftime("%Y%m%dT%H%M%SZ")
     phone = {
         "serial": args.serial,
         "model": adb.prop("ro.product.model"),
@@ -1299,6 +1305,9 @@ def main(argv: list[str] | None = None) -> int:
     report = {
         "schema": "ggtts-device-flows/1",
         "run_id": run_id,
+        # The device gate's stage times (UTC), which scripts/rc_gate.py copies into rc-gate.json's stages.
+        "started": utc_stamp(run_started),
+        "finished": None,  # set below, when the report is written
         "passed": None,  # set below, once the clip sizes are checked
         "commit": git_head(),
         "dirty": git_dirty(),
@@ -1326,6 +1335,7 @@ def main(argv: list[str] | None = None) -> int:
     report["passed"] = (code == 0 and not missing and all(f.get("passed") for f in flows)
                         and speed["status"] == "pass")
     passed = report["passed"]
+    report["finished"] = utc_stamp(dt.datetime.now(dt.timezone.utc))
     (args.out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     for f in flows:
         reads = "; ".join(

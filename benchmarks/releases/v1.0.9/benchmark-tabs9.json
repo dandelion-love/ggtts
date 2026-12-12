@@ -1,0 +1,378 @@
+{
+  "format": "ggtts-live-benchmark/1",
+  "profile_id": "live-read-1",
+  "profile_schema": "ggtts-benchmark-profile/1",
+  "texts_sha256": "d01dee84be929d672285739c36e303abe93cd8bcbe316ba4d3d180a0fca5ddd6",
+  "created_utc": "2026-12-12T07:05:14.401415Z",
+  "app_revision": "40f8963bcebd5c49a60ca034823be75b165466d9",
+  "platform_version": "BP4A.251205.006.X710XXS6EZI2",
+  "device": {
+    "manufacturer": "samsung",
+    "model": "SM-X710",
+    "device": "gts9wifi",
+    "android_sdk": 36,
+    "soc_model": "SM8550",
+    "debuggable": true,
+    "app_version": "1.0.0"
+  },
+  "options": {
+    "load_non_file_settings": {
+      "offline": true,
+      "engine": "qwen3-tts",
+      "speaker_configured": true,
+      "speaker": "hk_voice_343"
+    },
+    "render_document": {
+      "render": {},
+      "output": {
+        "stream": "raw"
+      },
+      "other_options_omitted": false
+    },
+    "playback_prebuffer_ms": 0,
+    "shared_install_pins": {
+      "model": "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f",
+      "codec": "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
+      "codec_litert": "93c15b08ce9d5e2ceb4e758bf99415c5e79a5742160cd95b3dcb873df5e82fd4"
+    },
+    "selected_model": "hk-cantonese-1.7b",
+    "device_profile": "android-gpu",
+    "codec_runtime_observed": "litert-gpu-fp16"
+  },
+  "thermal": {
+    "start": {
+      "battery_c": 24.7,
+      "status": 0
+    },
+    "end": {
+      "battery_c": 25.5,
+      "status": 0
+    },
+    "warning": false
+  },
+  "reads": [
+    {
+      "id": "hk-025-c",
+      "size": 25,
+      "completed": true,
+      "audio_ms": 7780,
+      "first_audio_ms": 5602,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.72
+    },
+    {
+      "id": "hk-240-c",
+      "size": 240,
+      "completed": true,
+      "audio_ms": 70530,
+      "first_audio_ms": 6016,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.46
+    },
+    {
+      "id": "hk-020-a",
+      "size": 20,
+      "completed": true,
+      "audio_ms": 6280,
+      "first_audio_ms": 6741,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 1.073
+    },
+    {
+      "id": "hk-100-a",
+      "size": 100,
+      "completed": true,
+      "audio_ms": 30190,
+      "first_audio_ms": 5762,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.531
+    },
+    {
+      "id": "hk-240-a",
+      "size": 240,
+      "completed": true,
+      "audio_ms": 68000,
+      "first_audio_ms": 5269,
+      "silence_ms": 801,
+      "longest_gap_ms": 801,
+      "rtf": 0.457
+    },
+    {
+      "id": "hk-240-b",
+      "size": 240,
+      "completed": true,
+      "audio_ms": 71680,
+      "first_audio_ms": 9969,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.438
+    },
+    {
+      "id": "hk-060-c",
+      "size": 60,
+      "completed": true,
+      "audio_ms": 17110,
+      "first_audio_ms": 8614,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.503
+    },
+    {
+      "id": "hk-100-c",
+      "size": 100,
+      "completed": true,
+      "audio_ms": 27090,
+      "first_audio_ms": 5915,
+      "silence_ms": 279,
+      "longest_gap_ms": 279,
+      "rtf": 0.547
+    },
+    {
+      "id": "hk-015-b",
+      "size": 15,
+      "completed": true,
+      "audio_ms": 3750,
+      "first_audio_ms": 3501,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.934
+    },
+    {
+      "id": "hk-015-a",
+      "size": 15,
+      "completed": true,
+      "audio_ms": 4360,
+      "first_audio_ms": 2674,
+      "silence_ms": 501,
+      "longest_gap_ms": 501,
+      "rtf": 1.084
+    },
+    {
+      "id": "hk-060-a",
+      "size": 60,
+      "completed": true,
+      "audio_ms": 18270,
+      "first_audio_ms": 6377,
+      "silence_ms": 1200,
+      "longest_gap_ms": 1200,
+      "rtf": 0.636
+    },
+    {
+      "id": "hk-030-c",
+      "size": 30,
+      "completed": true,
+      "audio_ms": 8570,
+      "first_audio_ms": 6903,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.806
+    },
+    {
+      "id": "hk-060-b",
+      "size": 60,
+      "completed": true,
+      "audio_ms": 17360,
+      "first_audio_ms": 9495,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.655
+    },
+    {
+      "id": "hk-025-a",
+      "size": 25,
+      "completed": true,
+      "audio_ms": 7290,
+      "first_audio_ms": 3947,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.639
+    },
+    {
+      "id": "hk-025-b",
+      "size": 25,
+      "completed": true,
+      "audio_ms": 6630,
+      "first_audio_ms": 4958,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.899
+    },
+    {
+      "id": "hk-015-c",
+      "size": 15,
+      "completed": true,
+      "audio_ms": 5030,
+      "first_audio_ms": 2929,
+      "silence_ms": 33,
+      "longest_gap_ms": 33,
+      "rtf": 1.048
+    },
+    {
+      "id": "hk-020-c",
+      "size": 20,
+      "completed": true,
+      "audio_ms": 5580,
+      "first_audio_ms": 6345,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 1.137
+    },
+    {
+      "id": "hk-150-a",
+      "size": 150,
+      "completed": true,
+      "audio_ms": 46787,
+      "first_audio_ms": 4229,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.477
+    },
+    {
+      "id": "hk-150-c",
+      "size": 150,
+      "completed": true,
+      "audio_ms": 41200,
+      "first_audio_ms": 6983,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.584
+    },
+    {
+      "id": "hk-100-b",
+      "size": 100,
+      "completed": true,
+      "audio_ms": 28435,
+      "first_audio_ms": 5981,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.535
+    },
+    {
+      "id": "hk-030-b",
+      "size": 30,
+      "completed": true,
+      "audio_ms": 9610,
+      "first_audio_ms": 9357,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.974
+    },
+    {
+      "id": "hk-030-a",
+      "size": 30,
+      "completed": true,
+      "audio_ms": 8850,
+      "first_audio_ms": 7460,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.843
+    },
+    {
+      "id": "hk-020-b",
+      "size": 20,
+      "completed": true,
+      "audio_ms": 5950,
+      "first_audio_ms": 6431,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 1.081
+    },
+    {
+      "id": "hk-150-b",
+      "size": 150,
+      "completed": true,
+      "audio_ms": 43780,
+      "first_audio_ms": 5399,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.538
+    }
+  ],
+  "limits": "Times come from the delivery callbacks, as the read chart draws them: silence is unplanned waiting after first audio, estimated by playing each piece once it has arrived and the one before it has ended; device playback is not measured. RTF is generation time over audio. first_audio_ms is stream start to the first piece, model load excluded: not the size ladder software-handoff first audio. Battery temperature and Android thermal status only.",
+  "sizes": [
+    {
+      "size": 15,
+      "reads": 3,
+      "longest_gap_median_ms": 33,
+      "longest_gap_worst_ms": 501,
+      "silence_median_ms": 33,
+      "silence_worst_ms": 501,
+      "rtf_median": 1.048,
+      "first_audio_median_ms": 2929
+    },
+    {
+      "size": 20,
+      "reads": 3,
+      "longest_gap_median_ms": 0,
+      "longest_gap_worst_ms": 0,
+      "silence_median_ms": 0,
+      "silence_worst_ms": 0,
+      "rtf_median": 1.081,
+      "first_audio_median_ms": 6431
+    },
+    {
+      "size": 25,
+      "reads": 3,
+      "longest_gap_median_ms": 0,
+      "longest_gap_worst_ms": 0,
+      "silence_median_ms": 0,
+      "silence_worst_ms": 0,
+      "rtf_median": 0.72,
+      "first_audio_median_ms": 4958
+    },
+    {
+      "size": 30,
+      "reads": 3,
+      "longest_gap_median_ms": 0,
+      "longest_gap_worst_ms": 0,
+      "silence_median_ms": 0,
+      "silence_worst_ms": 0,
+      "rtf_median": 0.843,
+      "first_audio_median_ms": 7460
+    },
+    {
+      "size": 60,
+      "reads": 3,
+      "longest_gap_median_ms": 0,
+      "longest_gap_worst_ms": 1200,
+      "silence_median_ms": 0,
+      "silence_worst_ms": 1200,
+      "rtf_median": 0.636,
+      "first_audio_median_ms": 8614
+    },
+    {
+      "size": 100,
+      "reads": 3,
+      "longest_gap_median_ms": 0,
+      "longest_gap_worst_ms": 279,
+      "silence_median_ms": 0,
+      "silence_worst_ms": 279,
+      "rtf_median": 0.535,
+      "first_audio_median_ms": 5915
+    },
+    {
+      "size": 150,
+      "reads": 3,
+      "longest_gap_median_ms": 0,
+      "longest_gap_worst_ms": 0,
+      "silence_median_ms": 0,
+      "silence_worst_ms": 0,
+      "rtf_median": 0.538,
+      "first_audio_median_ms": 5399
+    },
+    {
+      "size": 240,
+      "reads": 3,
+      "longest_gap_median_ms": 0,
+      "longest_gap_worst_ms": 801,
+      "silence_median_ms": 0,
+      "silence_worst_ms": 801,
+      "rtf_median": 0.457,
+      "first_audio_median_ms": 6016
+    }
+  ]
+}

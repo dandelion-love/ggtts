@@ -1280,7 +1280,7 @@ def main(argv: list[str] | None = None) -> int:
                 live = live_benchmark(f, profile)
                 if live:
                     (args.out / "live-benchmark.json").write_text(
-                        json.dumps(live, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                        json.dumps(live, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     if code != 0:
         # A whole-screen capture as well: a failure may sit outside the app (a picker, a system dialog).
         # A foldable has more than one display, and screencap without -d then writes a warning before the PNG.

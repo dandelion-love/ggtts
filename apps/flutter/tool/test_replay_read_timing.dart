@@ -120,6 +120,21 @@ Future<void> main() async {
       detail.contains('Highlight piece') && detail.contains('<mark'),
       'detail omits selectable native source-span highlight',
     );
+    _expect(
+      detail.contains('<option value="0">Piece 1 (native 0)</option>') &&
+          detail.contains('<option value="1">Piece 2 (native 1)</option>'),
+      'highlight selector labels do not match chart numbering and native IDs',
+    );
+    _expect(
+      detail.contains('Retained RTF</span><strong>0.033</strong>') &&
+          detail.contains('Legacy RTF</span><strong>0.730</strong>'),
+      'HTML RTF cards are not rounded to three decimals',
+    );
+    _expect(
+      (report['snapshot'] as Map)['legacy_rtf'] == expected['legacy_rtf'] &&
+          (report['snapshot'] as Map)['retained_rtf'] == expected['retained_rtf'],
+      'display rounding changed saved snapshot precision',
+    );
     final passageHtml = detail.replaceAll(RegExp(r'</?mark[^>]*>'), '');
     _expect(
       passageHtml.contains(passage),

@@ -1015,7 +1015,7 @@ String _detailHtml(Map<String, Object?> read, Map<String, Object?> snapshot) {
       );
       for (var i = 0; i < spanList.length; i++) {
         final span = spanList[i] as Map;
-        out.write('<option value="$i">${_xml(span['piece_id'])}</option>');
+        out.write('<option value="$i">Piece ${i + 1} (native ${_xml(span['piece_id'])})</option>');
       }
       out.write('</select><pre class="passage">');
       final runes = passage.runes.toList();
@@ -1046,7 +1046,7 @@ String _detailHtml(Map<String, Object?> read, Map<String, Object?> snapshot) {
     '<h2>Read measurements</h2><p class="muted">Read completion ${_xml(read['completion'])} · run gate ${_xml(read['run_gate_status'])} · clock origin ${_xml(snapshot['clock_origin'])} · presentation ${_xml(snapshot['presentation'])}</p>',
   );
   out.write(
-    '<div class="cards"><div class="card"><span class="muted">Generation</span><strong>${ms(snapshot['generation_ms'])}</strong></div><div class="card"><span class="muted">Retained audio</span><strong>${ms(snapshot['retained_audio_ms'])}</strong></div><div class="card"><span class="muted">Retained RTF</span><strong>${_xml(snapshot['retained_rtf'] ?? 'unknown')}</strong></div><div class="card"><span class="muted">Legacy RTF</span><strong>${_xml(snapshot['legacy_rtf'] ?? 'unknown')}</strong></div></div>',
+    '<div class="cards"><div class="card"><span class="muted">Generation</span><strong>${ms(snapshot['generation_ms'])}</strong></div><div class="card"><span class="muted">Retained audio</span><strong>${ms(snapshot['retained_audio_ms'])}</strong></div><div class="card"><span class="muted">Retained RTF</span><strong>${_rtf(snapshot['retained_rtf'])}</strong></div><div class="card"><span class="muted">Legacy RTF</span><strong>${_rtf(snapshot['legacy_rtf'])}</strong></div></div>',
   );
   out.write('<h2>Piece timing</h2><img class="chart" src="$svgName" alt="Piece deadlines and arrivals; exact values are listed in the table">');
   out.write('<div class="table-wrap"><table><thead><tr><th>Piece</th><th>Deadline (ms)</th><th>Arrival (ms)</th><th>Reserve (ms)</th><th>Shortage (ms)</th><th>Delivered audio (ms)</th><th>Retained audio (ms)</th><th>Delivery status</th></tr></thead><tbody>');
@@ -1097,6 +1097,8 @@ h1{font-size:1.65rem;line-height:1.2;margin:0 0 8px}h2{font-size:1.1rem;margin:2
 ''';
 
 String _ms(Object? value) => value is num ? '$value ms' : 'unknown';
+
+String _rtf(Object? value) => value is num ? value.toStringAsFixed(3) : 'unknown';
 
 String _deviceName(Object? value) => 'Device ${_humanize(value)}';
 

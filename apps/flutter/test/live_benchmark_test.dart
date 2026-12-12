@@ -135,6 +135,14 @@ void main() {
       );
       expect(text, contains('Thermal warning during the run: yes'));
       expect(text, contains('2 of 3 reads complete'));
+      // Named apart from the size ladder's handoff-based first audio.
+      expect(
+        text,
+        contains(
+          'First piece: stream start to the first piece (model load excluded).',
+        ),
+      );
+      expect(text, isNot(contains('first audio')));
       // Size 15: gap median 0.4 [0.8], silence 0.6 [1.2], RTF 1.00, first 3.0.
       expect(text, contains('15: 0.4 [0.8] · 0.6 [1.2] · 1.00 · 3.0'));
       expect(text, contains('hk-240-a: did not complete'));

@@ -252,13 +252,14 @@ String liveBenchmarkDetails(Map<String, Object?> report) {
     ],
     '${reads.where((r) => r.completed).length} of ${reads.length} reads complete',
     '',
-    'size: longest gap median [worst] · silence median [worst] · RTF · first audio (s)',
+    'Times in s. First piece: stream start to the first piece (model load excluded).',
+    'size: longest gap median [worst] · silence median [worst] · RTF · first piece',
     for (final s in liveSizeScores(reads))
       '${s.size}: ${_sec(s.longestGapMedianMs)} [${_sec(s.longestGapWorstMs)}] · '
           '${_sec(s.silenceMedianMs)} [${_sec(s.silenceWorstMs)}] · '
           '${s.rtfMedian?.toStringAsFixed(2) ?? '-'} · ${_sec(s.firstAudioMedianMs)}',
     '',
-    'read: longest gap · silence · RTF · first audio (s)',
+    'read: longest gap · silence · RTF · first piece',
     for (final r in reads)
       r.completed
           ? '${r.id}: ${_sec(r.longestGapMs)} · ${_sec(r.silenceMs)} · '

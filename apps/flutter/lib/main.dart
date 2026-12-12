@@ -4512,7 +4512,7 @@ class _ReadPageState extends State<ReadPage> {
       'options': null,
       'thermal': {'start': start?.toJson()},
       'reads': <Object?>[],
-      'limits': 'Times come from the delivery callbacks, as the read chart draws them: silence is unplanned waiting after first audio, estimated by playing each piece once it has arrived and the one before it has ended; device playback is not measured. RTF is generation time over audio. Battery temperature and Android thermal status only.',
+      'limits': 'Times come from the delivery callbacks, as the read chart draws them: silence is unplanned waiting after first audio, estimated by playing each piece once it has arrived and the one before it has ended; device playback is not measured. RTF is generation time over audio. first_audio_ms is stream start to the first piece, model load excluded: not the size ladder software-handoff first audio. Battery temperature and Android thermal status only.',
     };
     try {
       final texts = [profile.warmup, ...profile.order];

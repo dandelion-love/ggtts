@@ -77,7 +77,9 @@ Each read is measured from its delivery timings, as the read chart draws them:
   Playback is estimated by playing each piece once it has arrived and the one before it has ended. A planned hold at
   punctuation is not silence.
 * **RTF**: generation time over audio length.
-* **first audio**: the wait from stream start to the first piece.
+* **first piece** (`first_audio_ms` in the report): the wait from stream start to the first piece. It leaves out the
+  model load, so it is not the size ladder's `first_audio_s` in `device_flows.py`, which is the app's software-output
+  handoff timed from the start of the read.
 
 A read that does not complete is kept as incomplete with no numbers. The details view shows the profile name, the
 device, the battery temperature and Android thermal status at the start and end, whether the thermal status reached

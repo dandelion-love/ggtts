@@ -16,5 +16,6 @@ and the release keeps, per phone:
 * `benchmark-<phone>-details-N.png`: the details view, a page at a time.
 
 The reference phones are a Galaxy Z Fold5 (`fold5`) and a Galaxy Tab S9 (`tabs9`). The promotion step attaches the
-same files to the GitHub release (the JSON files, and the screenshots as `benchmark-screens.zip`), and the release
+same files to the GitHub release (the JSON files, and the screenshots as `benchmark-screens.zip`, built with
+`zip -j benchmark-screens.zip benchmarks/releases/<version>/benchmark-*-details-*.png`), and the release
 notes' "Measured speed" section links them.

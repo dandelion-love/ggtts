@@ -1,0 +1,143 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/live_benchmark.dart';
+import 'package:ggtts_app/playback_timeline.dart';
+
+void main() {
+  final profileJson = File(liveBenchmarkProfileAsset).readAsStringSync();
+
+  test('the shipped profile reads every fixture text once, in its order', () {
+    final profile = LiveBenchmarkProfile.parse(profileJson);
+    expect(profile.id, 'live-read-1');
+    expect(profile.modelId, 'hk-cantonese-1.7b');
+    expect(profile.order, hasLength(24));
+    expect(profile.order.map((t) => t.size).toSet(), {
+      15,
+      20,
+      25,
+      30,
+      60,
+      100,
+      150,
+      240,
+    });
+    expect(profile.render, isEmpty);
+    // The same fixture device_flows.py checks it against (load_profile).
+    final fixture = File(
+      '../../crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json',
+    ).readAsBytesSync();
+    expect(profile.textsSha256, sha256.convert(fixture).toString());
+    final items = {
+      for (final i in jsonDecode(utf8.decode(fixture)) as List)
+        (i as Map)['id']: i,
+    };
+    for (final t in profile.order) {
+      expect(t.text, items[t.id]!['text']);
+      expect(t.size, items[t.id]!['target']);
+    }
+  });
+
+  test('a profile that skips or repeats a text is refused', () {
+    final data = jsonDecode(profileJson) as Map;
+    final order = List.of(data['order'] as List);
+    data['order'] = [...order.skip(1), order[1]];
+    expect(
+      () => LiveBenchmarkProfile.parse(jsonEncode(data)),
+      throwsFormatException,
+    );
+  });
+
+  test('a read is scored as the read chart draws it', () {
+    const text = LiveBenchmarkText('hk-030-a', 30, 'x');
+    // Pieces of 4 s, 3 s and 3 s arriving at 2 s, 7 s and 8 s: the second
+    // waits 1 s after the first ends at 6 s; the third plays on at 10 s.
+    final read = LiveRead.of(text, const [
+      DeliveryTiming(2000, 4000),
+      DeliveryTiming(5000, 3000),
+      DeliveryTiming(1000, 3000),
+    ], completed: true);
+    expect(read.firstAudioMs, 2000);
+    expect(read.silenceMs, 1000);
+    expect(read.longestGapMs, 1000);
+    expect(read.audioMs, 10000);
+    expect(read.rtf, closeTo(0.8, 1e-9));
+    expect(
+      LiveRead.fromJson(jsonDecode(jsonEncode(read.toJson()))).silenceMs,
+      1000,
+    );
+  });
+
+  test('a planned hold is not silence, and a failed read has no numbers', () {
+    const text = LiveBenchmarkText('hk-030-a', 30, 'x');
+    final held = LiveRead.of(text, const [
+      DeliveryTiming(1000, 2000),
+      DeliveryTiming(2500, 2000, holdMs: 500),
+    ], completed: true);
+    expect(held.silenceMs, 0);
+    final failed = LiveRead.of(text, const [
+      DeliveryTiming(1000, 2000),
+    ], completed: false);
+    expect(failed.completed, isFalse);
+    expect(failed.rtf, isNull);
+  });
+
+  test(
+    'the details view names the profile, device, temperatures and reads',
+    () {
+      final reads = [
+        LiveRead(
+          id: 'hk-015-a',
+          size: 15,
+          completed: true,
+          audioMs: 3000,
+          firstAudioMs: 2500,
+          silenceMs: 0,
+          longestGapMs: 0,
+          rtf: 0.9,
+        ),
+        LiveRead(
+          id: 'hk-015-b',
+          size: 15,
+          completed: true,
+          audioMs: 3000,
+          firstAudioMs: 3500,
+          silenceMs: 1200,
+          longestGapMs: 800,
+          rtf: 1.1,
+        ),
+        const LiveRead(id: 'hk-240-a', size: 240, completed: false),
+      ];
+      final text = liveBenchmarkDetails({
+        'profile_id': 'live-read-1',
+        'profile_schema': liveBenchmarkProfileSchema,
+        'app_revision': 'abc1234',
+        'device': {'model': 'SM-F946W', 'soc_model': 'SM8550'},
+        'thermal': {
+          'start': {'battery_c': 31.5, 'status': 0},
+          'end': {'battery_c': 38.0, 'status': 2},
+          'warning': true,
+        },
+        'reads': [for (final r in reads) r.toJson()],
+      });
+      expect(
+        text.split('\n').first,
+        'Profile live-read-1 (ggtts-benchmark-profile/1)',
+      );
+      expect(text, contains('Device SM-F946W · SM8550'));
+      expect(
+        text,
+        contains(
+          'Battery at start 31.5 C, thermal status 0, at end 38.0 C, thermal status 2',
+        ),
+      );
+      expect(text, contains('Thermal warning during the run: yes'));
+      expect(text, contains('2 of 3 reads complete'));
+      // Size 15: gap median 0.4 [0.8], silence 0.6 [1.2], RTF 1.00, first 3.0.
+      expect(text, contains('15: 0.4 [0.8] · 0.6 [1.2] · 1.00 · 3.0'));
+      expect(text, contains('hk-240-a: did not complete'));
+    },
+  );
+}

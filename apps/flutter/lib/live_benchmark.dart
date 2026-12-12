@@ -1,0 +1,269 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'playback_timeline.dart';
+import 'read_chart.dart';
+
+/// The live-read benchmark (#1017): one versioned profile, read through the
+/// app's normal live read, scored on what a listener hears.
+const liveBenchmarkProfileAsset = 'assets/benchmark/live-read-1.json';
+const liveBenchmarkProfileSchema = 'ggtts-benchmark-profile/1';
+const liveBenchmarkReportFormat = 'ggtts-live-benchmark/1';
+
+class LiveBenchmarkText {
+  const LiveBenchmarkText(this.id, this.size, this.text);
+  final String id;
+  final int size;
+  final String text;
+}
+
+class LiveBenchmarkProfile {
+  const LiveBenchmarkProfile({
+    required this.id,
+    required this.textsSha256,
+    required this.modelId,
+    required this.warmup,
+    required this.order,
+    required this.render,
+  });
+
+  final String id;
+  final String textsSha256;
+  final String modelId;
+  final LiveBenchmarkText warmup;
+
+  /// The measured reads, in the order they are read.
+  final List<LiveBenchmarkText> order;
+
+  /// Render settings the profile reads with; empty means the release defaults.
+  final Map<String, Object?> render;
+
+  static LiveBenchmarkProfile parse(String json) {
+    final data = jsonDecode(json);
+    if (data is! Map || data['schema'] != liveBenchmarkProfileSchema) {
+      throw const FormatException('Not a ggtts-benchmark-profile/1 file');
+    }
+    final texts = <String, LiveBenchmarkText>{};
+    for (final t in data['texts'] as List) {
+      final m = t as Map;
+      final id = m['id'] as String;
+      if (texts.containsKey(id)) throw FormatException('Text $id twice');
+      texts[id] = LiveBenchmarkText(id, m['size'] as int, m['text'] as String);
+    }
+    LiveBenchmarkText pick(Object? id) =>
+        texts[id] ?? (throw FormatException('Unknown text $id'));
+    final order = [for (final id in data['order'] as List) pick(id)];
+    if (order.length != texts.length || order.toSet().length != texts.length) {
+      throw const FormatException('The order must name every text once');
+    }
+    return LiveBenchmarkProfile(
+      id: data['id'] as String,
+      textsSha256: data['texts_sha256'] as String,
+      modelId: (data['model'] as Map)['id'] as String,
+      warmup: pick(data['warmup']),
+      order: List.unmodifiable(order),
+      render: Map<String, Object?>.unmodifiable(data['render'] as Map),
+    );
+  }
+}
+
+/// One measured read, from its delivery timings: the same numbers the read
+/// chart draws. Silence is unplanned waiting after first audio (planned holds
+/// at punctuation are not silence); RTF is generation time over audio.
+class LiveRead {
+  const LiveRead({
+    required this.id,
+    required this.size,
+    required this.completed,
+    this.audioMs,
+    this.firstAudioMs,
+    this.silenceMs,
+    this.longestGapMs,
+    this.rtf,
+  });
+
+  factory LiveRead.of(
+    LiveBenchmarkText text,
+    List<DeliveryTiming> deliveries, {
+    required bool completed,
+  }) {
+    if (!completed || deliveries.isEmpty) {
+      return LiveRead(id: text.id, size: text.size, completed: false);
+    }
+    final model = ReadChartModel.of(deliveries);
+    final generation = deliveries.fold<int>(0, (a, d) => a + d.waitMs);
+    final audio = model.audioMs;
+    return LiveRead(
+      id: text.id,
+      size: text.size,
+      completed: true,
+      audioMs: audio,
+      firstAudioMs: model.firstAudioMs,
+      silenceMs: model.waitMs,
+      longestGapMs: model.pieces.fold<int>(0, (a, p) => math.max(a, p.waitMs)),
+      rtf: audio > 0 ? generation / audio : null,
+    );
+  }
+
+  final String id;
+  final int size;
+  final bool completed;
+  final int? audioMs, firstAudioMs, silenceMs, longestGapMs;
+  final double? rtf;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'size': size,
+    'completed': completed,
+    'audio_ms': audioMs,
+    'first_audio_ms': firstAudioMs,
+    'silence_ms': silenceMs,
+    'longest_gap_ms': longestGapMs,
+    'rtf': rtf == null ? null : double.parse(rtf!.toStringAsFixed(3)),
+  };
+
+  static LiveRead fromJson(Map m) => LiveRead(
+    id: m['id'] as String,
+    size: m['size'] as int,
+    completed: m['completed'] as bool,
+    audioMs: m['audio_ms'] as int?,
+    firstAudioMs: m['first_audio_ms'] as int?,
+    silenceMs: m['silence_ms'] as int?,
+    longestGapMs: m['longest_gap_ms'] as int?,
+    rtf: (m['rtf'] as num?)?.toDouble(),
+  );
+}
+
+double? _median(Iterable<num?> values) {
+  final v = values.whereType<num>().map((x) => x.toDouble()).toList()..sort();
+  if (v.isEmpty) return null;
+  final mid = v.length ~/ 2;
+  return v.length.isOdd ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+}
+
+/// Per size, the medians the details view lists: silence (median and worst
+/// longest gap, median and worst total), RTF, first audio.
+List<LiveSizeScore> liveSizeScores(List<LiveRead> reads) {
+  final bySize = <int, List<LiveRead>>{};
+  for (final r in reads) {
+    bySize.putIfAbsent(r.size, () => []).add(r);
+  }
+  return [
+    for (final size in bySize.keys.toList()..sort())
+      LiveSizeScore.of(size, bySize[size]!),
+  ];
+}
+
+class LiveSizeScore {
+  const LiveSizeScore({
+    required this.size,
+    required this.reads,
+    this.longestGapMedianMs,
+    this.longestGapWorstMs,
+    this.silenceMedianMs,
+    this.silenceWorstMs,
+    this.rtfMedian,
+    this.firstAudioMedianMs,
+  });
+
+  factory LiveSizeScore.of(int size, List<LiveRead> reads) {
+    final done = reads.where((r) => r.completed).toList();
+    int? worst(Iterable<int?> v) {
+      final x = v.whereType<int>();
+      return x.isEmpty ? null : x.reduce(math.max);
+    }
+
+    int? round(double? v) => v?.round();
+    return LiveSizeScore(
+      size: size,
+      reads: reads.length,
+      longestGapMedianMs: round(_median(done.map((r) => r.longestGapMs))),
+      longestGapWorstMs: worst(done.map((r) => r.longestGapMs)),
+      silenceMedianMs: round(_median(done.map((r) => r.silenceMs))),
+      silenceWorstMs: worst(done.map((r) => r.silenceMs)),
+      rtfMedian: _median(done.map((r) => r.rtf)),
+      firstAudioMedianMs: round(_median(done.map((r) => r.firstAudioMs))),
+    );
+  }
+
+  final int size, reads;
+  final int? longestGapMedianMs, longestGapWorstMs;
+  final int? silenceMedianMs, silenceWorstMs, firstAudioMedianMs;
+  final double? rtfMedian;
+
+  Map<String, Object?> toJson() => {
+    'size': size,
+    'reads': reads,
+    'longest_gap_median_ms': longestGapMedianMs,
+    'longest_gap_worst_ms': longestGapWorstMs,
+    'silence_median_ms': silenceMedianMs,
+    'silence_worst_ms': silenceWorstMs,
+    'rtf_median': rtfMedian == null
+        ? null
+        : double.parse(rtfMedian!.toStringAsFixed(3)),
+    'first_audio_median_ms': firstAudioMedianMs,
+  };
+}
+
+/// Thermal readings the report records: battery temperature in C and Android's
+/// thermal status (0 none ... 6 shutdown), where the phone gives them.
+class ThermalReading {
+  const ThermalReading({this.batteryC, this.status});
+  final double? batteryC;
+  final int? status;
+
+  /// Android's THERMAL_STATUS_MODERATE (2) or worse: the phone is throttling.
+  bool get warning => (status ?? 0) >= 2;
+
+  static ThermalReading fromMap(Map? m) => ThermalReading(
+    batteryC: (m?['battery_c'] as num?)?.toDouble(),
+    status: m?['status'] as int?,
+  );
+
+  Map<String, Object?> toJson() => {'battery_c': batteryC, 'status': status};
+}
+
+String _sec(int? ms) => ms == null ? '-' : (ms / 1000).toStringAsFixed(1);
+
+/// The details view's text for a `ggtts-live-benchmark/1` report: the profile
+/// name first, so a screenshot says what was run, then the device and its
+/// temperatures, the per-size medians and every read.
+String liveBenchmarkDetails(Map<String, Object?> report) {
+  final device = report['device'];
+  final thermal = report['thermal'];
+  final reads = [
+    for (final r in (report['reads'] as List? ?? const []))
+      LiveRead.fromJson(r as Map),
+  ];
+  String temp(Object? m) {
+    final t = ThermalReading.fromMap(m is Map ? m : null);
+    return '${t.batteryC?.toStringAsFixed(1) ?? '-'} C'
+        '${t.status == null ? '' : ', thermal status ${t.status}'}';
+  }
+
+  final model = device is Map ? device['model'] : null;
+  final lines = <String>[
+    'Profile ${report['profile_id']} (${report['profile_schema']})',
+    'Device ${model ?? 'unknown'}${device is Map && device['soc_model'] != null ? ' · ${device['soc_model']}' : ''}',
+    'App ${report['app_revision']}',
+    if (thermal is Map) ...[
+      'Battery at start ${temp(thermal['start'])}, at end ${temp(thermal['end'])}',
+      'Thermal warning during the run: ${thermal['warning'] == true ? 'yes' : 'no'}',
+    ],
+    '${reads.where((r) => r.completed).length} of ${reads.length} reads complete',
+    '',
+    'size: longest gap median [worst] · silence median [worst] · RTF · first audio (s)',
+    for (final s in liveSizeScores(reads))
+      '${s.size}: ${_sec(s.longestGapMedianMs)} [${_sec(s.longestGapWorstMs)}] · '
+          '${_sec(s.silenceMedianMs)} [${_sec(s.silenceWorstMs)}] · '
+          '${s.rtfMedian?.toStringAsFixed(2) ?? '-'} · ${_sec(s.firstAudioMedianMs)}',
+    '',
+    'read: longest gap · silence · RTF · first audio (s)',
+    for (final r in reads)
+      r.completed
+          ? '${r.id}: ${_sec(r.longestGapMs)} · ${_sec(r.silenceMs)} · '
+                '${r.rtf?.toStringAsFixed(2) ?? '-'} · ${_sec(r.firstAudioMs)}'
+          : '${r.id}: did not complete',
+  ];
+  return lines.join('\n');
+}

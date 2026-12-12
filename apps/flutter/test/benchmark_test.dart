@@ -112,6 +112,7 @@ void main() {
     expect(find.text('Benchmark this model'), findsOneWidget);
     expect(find.text('3 runs'), findsOneWidget);
     expect(find.text('10 runs'), findsOneWidget);
+    expect(find.text('Live-read profile'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(find.text('Benchmark this model'), findsNothing);

@@ -95,9 +95,9 @@ Future<void> main() async {
     _expect(gap['shortage_ms'] == 857, 'shortage: ${gap['shortage_ms']}');
     final svg = await File('${out.path}/reads/fold5/gate1/hk-100-b.svg')
         .readAsString();
-    _expect(svg.contains('deadline 11124 ms'), 'SVG omits deadline');
-    _expect(svg.contains('arrival 11981 ms'), 'SVG omits arrival');
-    _expect(svg.contains('shortage 857 ms'), 'SVG omits shortage');
+    _expect(svg.contains('Deadline (ms)') && svg.contains('11124 ms'), 'SVG omits deadline column/value');
+    _expect(svg.contains('Arrival (ms)') && svg.contains('11981 ms'), 'SVG omits arrival column/value');
+    _expect(svg.contains('Shortage (ms)') && svg.contains('857 ms'), 'SVG omits shortage column/value');
     _expect(
       report['snapshot']['presentation'] == 'unknown',
       'fabricated presentation',
@@ -113,7 +113,7 @@ Future<void> main() async {
       'detail table omits arrival or shortage',
     );
     _expect(
-      detail.contains('Run gate: fail'),
+      detail.contains('run gate fail') && detail.contains('Read completion completed'),
       'detail report conflates run gate and read completion',
     );
     _expect(
@@ -141,6 +141,46 @@ Future<void> main() async {
       outputPayloads['reads/fold5/gate1/hk-100-b.svg'] == sha256Hex(utf8.encode(svg)),
       'output manifest has the wrong SVG hash',
     );
+    final longTrace = _longBoundaryEvents(passage.runes.length);
+    final longTraceText = _jsonl(longTrace);
+    final longSnapshot = const ReadTimingReducer()
+        .reduce(
+          ReadTimingTrace.parseJsonLines(longTraceText),
+          legacyRtf: 0.73,
+          appClockMs: appClockMs,
+        )
+        .toJson();
+    final longBundle = Directory('${temp.path}/bundle-long-boundary')..createSync();
+    final longOut = Directory('${temp.path}/out-long-boundary');
+    await File('${longBundle.path}/catalog.json').writeAsBytes(catalogBytes);
+    await _writeTrace(longBundle, utf8.encode(longTraceText));
+    await _writeJson(
+      File('${longBundle.path}/manifest.json'),
+      _manifest(catalogBytes, utf8.encode(longTraceText), longSnapshot),
+    );
+    final longReplay = await _run(cli, longBundle, longOut);
+    _expect(longReplay.exitCode == 0, 'long boundary replay failed: ${longReplay.stderr}');
+    final longSvg = await File('${longOut.path}/reads/fold5/gate1/hk-100-b.svg').readAsString();
+    _expect(longSvg.contains('viewBox="0 0 1200.0'), 'SVG viewBox does not include fixed columns');
+    _expect(longSvg.contains('Deadline (ms)') && longSvg.contains('Arrival (ms)') && longSvg.contains('Shortage (ms)'), 'SVG numeric columns are missing');
+    _expect(longSvg.contains('40000 ms'), 'last deadline numeric value is missing');
+    _expect(longSvg.contains('reserve · arrival before deadline') && longSvg.contains('shortage · arrival after deadline'), 'timeline legend is missing semantics');
+    _expect(longSvg.contains('reserve-hatch') && longSvg.contains('shortage-hatch'), 'reserve and shortage patterns are missing');
+    _expect(longSvg.contains('Piece 5') && longSvg.contains('native 4'), 'display numbering lost the native piece ID');
+    final deadlineMarkers = RegExp(r'<line class="deadline" x1="([0-9.]+)" y1="([0-9.]+)"')
+        .allMatches(longSvg)
+        .where((m) => double.parse(m.group(2)!) > 82)
+        .map((m) => double.parse(m.group(1)!))
+        .toList();
+    _expect(deadlineMarkers.isNotEmpty && deadlineMarkers.every((x) => x >= 580 && x <= 1160), 'a plotted deadline exceeds the lane bounds');
+    _expect(deadlineMarkers.last < 1160, 'the final deadline marker touches the SVG edge');
+    final longDetail = await File('${longOut.path}/reads/fold5/gate1/hk-100-b.html').readAsString();
+    final longIndex = await File('${longOut.path}/index.html').readAsString();
+    _expect(longDetail.contains('name="viewport"') && longDetail.contains('overflow-x:auto'), 'detail layout is not responsive');
+    _expect(longDetail.contains('Replay overview') && longDetail.contains('Read JSON'), 'detail navigation is missing');
+    _expect(longIndex.contains('name="viewport"'), 'overview is not responsive');
+    _expect(longIndex.contains('Device Fold5') && longIndex.contains('SM-X710'), 'overview device context is not readable');
+    _expect(longIndex.contains('hk-100-b'), 'overview fixture context is not readable');
     final secondOut = Directory('${temp.path}/out-noop');
     final second = await _run(cli, bundle, secondOut);
     if (second.exitCode != 0) throw StateError('second no-op replay failed');
@@ -383,7 +423,7 @@ Future<void> main() async {
       '${refreshedOut.path}/reads/fold5/gate1/hk-100-b.svg',
     ).readAsString();
     _expect(
-      refreshedSvg.contains('shortage 957 ms') && !refreshedSvg.contains('shortage 857 ms'),
+      refreshedSvg.contains('Shortage (ms)') && refreshedSvg.contains('957 ms') && !refreshedSvg.contains('857 ms'),
       'refreshed plot did not move from 857 to 957 ms',
     );
     final refreshedVerified = await Process.run(
@@ -462,7 +502,7 @@ Future<void> main() async {
       '${regeneratedOut.path}/reads/fold5/gate1/hk-100-b.svg',
     ).readAsString();
     _expect(
-      regeneratedSvg.contains('shortage 575 ms'),
+      regeneratedSvg.contains('Shortage (ms)') && regeneratedSvg.contains('575 ms'),
       'coherent +100 ms replay did not show 575 ms',
     );
     final regeneratedManifest = jsonDecode(
@@ -483,7 +523,7 @@ Future<void> main() async {
       'fresh output receipt failed: ${verification.stderr}',
     );
     final alteredSvg =
-        '${regeneratedSvg.replaceFirst('shortage 575 ms', 'shortage 475 ms')}\n';
+        '${regeneratedSvg.replaceFirst('575 ms', '475 ms')}\n';
     _expect(
       (regeneratedManifest['payloads'] as Map)['reads/fold5/gate1/hk-100-b.svg'] !=
           sha256Hex(utf8.encode(alteredSvg)),
@@ -722,6 +762,77 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'delivered_samples': 3677,
   },
 ];
+
+List<Map<String, Object?>> _longBoundaryEvents(int length) {
+  final lengths = [16, 16, 16, 16, length - 64];
+  const arrivals = [7000, 9000, 10000, 18000, 39000];
+  const samples = [16, 16, 20000, 10000];
+  final values = <Map<String, Object?>>[
+    {
+      'format': 'ggtts-read-timing/1',
+      'ev': 'read_start',
+      'read_id': 'r0',
+      'origin': 'read_start',
+      'offset_ms': 0,
+    },
+  ];
+  var sourceOffset = 0;
+  var deliveredTotal = 0;
+  for (var i = 0; i < lengths.length; i++) {
+    final count = i < samples.length ? samples[i] : lengths[i];
+    final end = sourceOffset + lengths[i];
+    values.add({
+      'format': 'ggtts-read-timing/1',
+      'ev': 'piece_plan',
+      'read_id': 'r0',
+      'piece_id': '$i',
+      'order': i,
+      'chars': lengths[i],
+      'source_span': {'start_char': sourceOffset, 'end_char': end},
+      'planned_arrival': {'kind': 'unsupported'},
+    });
+    values.add({
+      'format': 'ggtts-read-timing/1',
+      'ev': 'piece_stage',
+      'read_id': 'r0',
+      'piece_id': '$i',
+      'order': i,
+      'stage': 'delivery',
+      'status': 'observed',
+      'offset_ms': arrivals[i],
+    });
+    values.add({
+      'format': 'ggtts-read-timing/1',
+      'ev': 'piece_delivery',
+      'read_id': 'r0',
+      'piece_id': '$i',
+      'order': i,
+      'offset_ms': arrivals[i],
+      'frames': 1,
+      'stop': 'eos',
+      'decoded_samples': count,
+      'decoded_sample_rate': 1000,
+      'trim_lead_samples': 0,
+      'trim_tail_samples': 0,
+      'sample_rate': 1000,
+      'delivered_samples': count,
+      'ranges': [
+        {'kind': 'retained', 'start': 0, 'end': count},
+      ],
+    });
+    sourceOffset = end;
+    deliveredTotal += count;
+  }
+  values.add({
+    'format': 'ggtts-read-timing/1',
+    'ev': 'read_end',
+    'read_id': 'r0',
+    'status': 'completed',
+    'generation_ms': 120,
+    'delivered_samples': deliveredTotal,
+  });
+  return values;
+}
 
 String _jsonl(List<Map<String, Object?>> events) =>
     '${events.map(jsonEncode).join('\n')}\n';

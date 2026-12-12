@@ -49,6 +49,10 @@ Future<void> main(List<String> args) async {
     await _validateCatalog(catalog, fixtures);
     final reads = manifest['reads'];
     _validateReadIndex(reads, fixtures, manifest['runs'], payloads.keys.toSet());
+    final runMetadata = <String, Map<String, Object?>>{
+      for (final value in (manifest['runs'] as List).cast<Map>())
+        '${value['device']}/${value['attempt']}': Map<String, Object?>.from(value),
+    };
     if (reads is! List || reads.isEmpty)
       throw const FormatException('bundle has no indexed reads');
     if (await out.exists() && !(await out.list().isEmpty)) {
@@ -112,6 +116,11 @@ Future<void> main(List<String> args) async {
       }
       final snapshot = actualWithAppClock.toJson();
       final context = _clipContext(fixtures[fixture], snapshot);
+      final displayRead = {
+        ...row,
+        'device_model': runMetadata['$device/$attempt']?['device_model'],
+        ...context,
+      };
       replayed.add({
         ...row,
         ...context,
@@ -126,9 +135,9 @@ Future<void> main(List<String> args) async {
                 .convert({...row, ...context, 'snapshot': snapshot}) +
             '\n',
       );
-      await File('${detailDir.path}/$fixture.svg').writeAsString(_svg(row, snapshot));
+      await File('${detailDir.path}/$fixture.svg').writeAsString(_svg(displayRead, snapshot));
       await File('${detailDir.path}/$fixture.html')
-          .writeAsString(_detailHtml({...row, ...context}, snapshot));
+          .writeAsString(_detailHtml(displayRead, snapshot));
       row['detail_path'] = relativeStem;
       replayed.last['detail_path'] = relativeStem;
     }
@@ -164,7 +173,7 @@ Future<void> main(List<String> args) async {
       const JsonEncoder.withIndent('  ').convert(outliers) + '\n',
     );
     await File('${out.path}/index.html')
-        .writeAsString(_html(replayed, summary));
+        .writeAsString(_html(replayed, summary, runMetadata));
     await _writeOutputManifest(out, manifestBytes, options);
     stdout.writeln(
       'Replayed ${replayed.length} indexed reads into ${out.path}',
@@ -925,51 +934,62 @@ String _svg(Map<String, Object?> read, Map<String, Object?> snapshot) {
   final pieces = (snapshot['pieces'] as List? ?? const [])
       .whereType<Map>()
       .toList();
-  var maxTime = pieces.fold<int>(1, (m, p) {
+  final maxObserved = pieces.fold<int>(
+    snapshot['estimated_retained_sample_ms'] as int? ?? 1,
+    (m, p) {
     final a = p['deadline_ms'] as int? ?? 0;
     final b = p['estimated_arrival_ms'] as int? ?? 0;
     return (a > b ? a : b) > m ? (a > b ? a : b) : m;
   });
-  final retainedSampleMs = snapshot['estimated_retained_sample_ms'] as int?;
-  if (retainedSampleMs != null && retainedSampleMs > maxTime) {
-    maxTime = retainedSampleMs;
-  }
-  const width = 900.0, left = 210.0, right = 20.0, top = 50.0, rowHeight = 44.0;
-  final scale = (width - left - right) / maxTime;
-  final height = top + pieces.length * rowHeight + 30;
+  const width = 1200.0;
+  const plotLeft = 580.0, plotRight = 1160.0, rowTop = 115.0, rowHeight = 54.0;
+  final axisMax = (((maxObserved * 1.1) / 5000).ceil().clamp(1, 1000000) * 5000).toDouble();
+  final scale = (plotRight - plotLeft) / axisMax;
+  final height = rowTop + pieces.length * rowHeight + 40;
+  final model = read['device_model'] == null ? '' : ' · ${read['device_model']}';
   final out = StringBuffer(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $width $height" role="img" aria-label="Read timing intervals">',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $width $height" role="img" aria-labelledby="chart-title chart-desc"><title id="chart-title">Per-piece read timing</title><desc id="chart-desc">Times are milliseconds since read start. Deadline is a vertical tick and arrival is a circle. The numeric columns give exact values.</desc><defs><pattern id="reserve-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#e4f3ee"/><line x1="0" y1="0" x2="0" y2="8" stroke="#34775f" stroke-width="2"/></pattern><pattern id="shortage-hatch" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="#fff0ea"/><path d="M0 0L8 8M8 0L0 8" stroke="#a53b20" stroke-width="1.5"/></pattern></defs><style>text{font-family:system-ui,sans-serif;fill:#182331}.title{font-size:18px;font-weight:700}.muted{fill:#526174;font-size:12px}.head{font-size:12px;font-weight:700;fill:#34465b}.value{font-size:13px;font-variant-numeric:tabular-nums}.piece{font-size:13px;font-weight:650}.native{font-size:11px;fill:#526174}.grid{stroke:#d6dde6;stroke-width:1}.axis{stroke:#526174;stroke-width:1.4}.deadline{stroke:#245b9a;stroke-width:3}.arrival{fill:#b74600;stroke:#fff;stroke-width:1.5}.rowline{stroke:#d6dde6;stroke-width:1}.lane{stroke:#aeb9c7;stroke-width:2}.legend{font-size:11px}.reserve{fill:url(#reserve-hatch);stroke:#34775f}.shortage{fill:url(#shortage-hatch);stroke:#a53b20}.unknown{font-size:12px;fill:#526174;font-style:italic}</style>',
   );
-  out.write(
-    '<text x="10" y="24">Device ${read['device']} · attempt ${read['attempt']} · fixture ${read['fixture_id']}</text>',
-  );
-  if (retainedSampleMs != null) {
-    out.write(
-      '<text x="10" y="42">Estimated retained sample: $retainedSampleMs ms</text>',
-    );
+  out.write('<text class="title" x="18" y="27">Read timing · ${_xml(_deviceName(read['device']))}$model</text>');
+  out.write('<text class="muted" x="18" y="48">Attempt ${_xml(_humanize(read['attempt']))} · ${_xml(_fixtureName(read))} · run ${_xml(read['run_gate_status'] ?? 'unknown')} · read ${_xml(read['completion'] ?? 'unknown')}</text>');
+  out.write('<text class="muted" x="18" y="68">Times are ms since read start · earliest retained sample estimate: ${_ms(snapshot['estimated_retained_sample_ms'])}</text>');
+  out.write('<text class="head" x="18" y="94">Piece</text><text class="head" x="245" y="94" text-anchor="end">Deadline (ms)</text><text class="head" x="365" y="94" text-anchor="end">Arrival (ms)</text><text class="head" x="500" y="94" text-anchor="end">Shortage (ms)</text>');
+  out.write('<text class="head" x="$plotLeft" y="20">Timeline lane · scaled to $axisMax ms</text>');
+  out.write('<line class="deadline" x1="580" y1="38" x2="580" y2="54"/><text class="legend" x="587" y="50">deadline</text><circle class="arrival" cx="665" cy="46" r="5"/><text class="legend" x="675" y="50">arrival</text><rect class="reserve" x="730" y="38" width="22" height="14"/><text class="legend" x="758" y="50">reserve · arrival before deadline</text><rect class="shortage" x="940" y="38" width="22" height="14"/><text class="legend" x="968" y="50">shortage · arrival after deadline</text>');
+  for (var tick = 0; tick <= 4; tick++) {
+    final value = (axisMax * tick / 4).round();
+    final x = plotLeft + value * scale;
+    out.write('<line class="grid" x1="$x" y1="82" x2="$x" y2="${height - 24}"/><text class="muted" x="$x" y="76" text-anchor="middle">$value</text>');
   }
+  out.write('<line class="axis" x1="$plotLeft" y1="82" x2="$plotRight" y2="82"/>');
   for (var i = 0; i < pieces.length; i++) {
     final p = pieces[i];
-    final y = top + i * rowHeight;
+    final y = rowTop + i * rowHeight;
     final deadline = p['deadline_ms'] as int?;
     final arrival = p['estimated_arrival_ms'] as int?;
     final shortage = p['shortage_ms'] as int?;
-    out.write('<text x="8" y="${y + 16}">piece ${_xml(p['piece_id'])}</text>');
-    if (deadline != null) {
-      final x = left + deadline * scale;
-      out.write(
-        '<line x1="$x" y1="$y" x2="$x" y2="${y + 28}" stroke="#255ea8" stroke-width="3"/><text x="${x + 3}" y="${y + 12}">deadline ${deadline} ms</text>',
-      );
+    final reserve = p['reserve_ms'] as int?;
+    out.write('<line class="rowline" x1="18" y1="${y + rowHeight - 1}" x2="$plotRight" y2="${y + rowHeight - 1}"/>');
+    out.write('<text class="piece" x="18" y="${y + 20}">Piece ${i + 1}</text><text class="native" x="18" y="${y + 38}">native ${_xml(p['piece_id'])}</text>');
+    out.write('<text class="value" x="245" y="${y + 27}" text-anchor="end">${_ms(deadline)}</text><text class="value" x="365" y="${y + 27}" text-anchor="end">${_ms(arrival)}</text><text class="value" x="500" y="${y + 27}" text-anchor="end">${_ms(shortage)}</text>');
+    out.write('<line class="lane" x1="$plotLeft" y1="${y + 25}" x2="$plotRight" y2="${y + 25}"/>');
+    if (deadline != null && arrival != null) {
+      final dX = plotLeft + deadline * scale;
+      final aX = plotLeft + arrival * scale;
+      final leftX = dX < aX ? dX : aX;
+      final widthX = (dX - aX).abs().clamp(2.0, plotRight - plotLeft);
+      final kind = reserve != null && reserve > 0 ? 'reserve' : shortage != null && shortage > 0 ? 'shortage' : null;
+      if (kind != null) out.write('<rect class="$kind" x="$leftX" y="${y + 18}" width="$widthX" height="14" rx="2"/>');
     }
-    if (shortage != null) {
-      out.write('<text x="210" y="${y + 30}">shortage ${shortage} ms</text>');
+    if (deadline != null) {
+      final x = plotLeft + deadline * scale;
+      out.write('<line class="deadline" x1="$x" y1="${y + 10}" x2="$x" y2="${y + 40}"/>');
     }
     if (arrival != null) {
-      final x = left + arrival * scale;
-      out.write(
-        '<circle cx="$x" cy="${y + 22}" r="5" fill="#bd4b00"/><text x="${x + 5}" y="${y + 38}">arrival ${arrival} ms</text>',
-      );
+      final x = plotLeft + arrival * scale;
+      out.write('<circle class="arrival" cx="$x" cy="${y + 25}" r="6"/>');
     }
+    if (deadline == null && arrival == null) out.write('<text class="unknown" x="${plotLeft + 8}" y="${y + 29}">No timing values recorded</text>');
   }
   return '${out.toString()}</svg>\n';
 }
@@ -977,26 +997,21 @@ String _svg(Map<String, Object?> read, Map<String, Object?> snapshot) {
 String _detailHtml(Map<String, Object?> read, Map<String, Object?> snapshot) {
   final svgName = '${read['fixture_id']}.svg';
   final pieces = (snapshot['pieces'] as List? ?? const []).whereType<Map>();
-  String ms(Object? value) => value is num ? '$value ms' : 'unknown';
+  final fixture = read['fixture_context'] is Map ? read['fixture_context'] as Map : const {};
+  String ms(Object? value) => _ms(value);
   final out = StringBuffer(
-    '<!doctype html><meta charset="utf-8"><title>Read timing detail</title><h1>Read timing detail</h1>',
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${_xml(_fixtureName(read))} · Read timing</title>${_reportCss()}</head><body><nav><a href="../../../index.html">← Replay overview</a><a href="${read['fixture_id']}.json">Read JSON</a><a href="../../../outlier-index.json">Outlier index</a></nav><h1>${_xml(_fixtureName(read))}</h1>',
   );
-  out.write(
-    '<p>Device ${_xml(read['device'])} · attempt ${_xml(read['attempt'])} · fixture ${_xml(read['fixture_id'])}</p>',
-  );
-  out.write(
-    '<p>Language: ${_xml(read['fixture_context'] is Map ? (read['fixture_context'] as Map)['language'] ?? 'unknown' : 'unknown')} · kind: ${_xml(read['fixture_context'] is Map ? (read['fixture_context'] as Map)['kind'] ?? 'unknown' : 'unknown')} · model: ${_xml(read['model_identity'] ?? 'unknown')} · voice: ${_xml(read['voice_identity'] ?? 'unknown')} · decoder: ${_xml(read['decoder'] ?? 'unknown')} · app revision: ${_xml(read['app_revision'] ?? 'unknown')} · native revision: ${_xml(read['native_revision'] ?? 'unknown')} · actual length: ${read['fixture_context'] is Map ? _xml((read['fixture_context'] as Map)['actual_length'] ?? 'unknown') : 'unknown'} scalars</p>',
-  );
-  out.write(
-    '<p>Run verdict: ${_xml(read['run_gate_status'] ?? 'unknown')} · read verdict: ${_xml(read['completion'] ?? 'unknown')} · clip context: ${_xml(read['clip_context_status'] ?? 'unavailable')} · missing values are shown as unknown.</p>',
-  );
+  out.write('<p class="lede">${_xml(_deviceName(read['device']))}${read['device_model'] == null ? '' : ' · ${_xml(read['device_model'])}'} · attempt ${_xml(_humanize(read['attempt']))} · read ${_xml(read['completion'] ?? 'unknown')} · run gate ${_xml(read['run_gate_status'] ?? 'unknown')}</p>');
+  out.write('<div class="cards"><div class="card"><span class="muted">Public fixture</span><strong>${_xml(read['fixture_id'])}</strong><span>${_xml(fixture['language'] ?? 'unknown')} · ${_xml(fixture['kind'] ?? 'unknown')}</span></div><div class="card"><span class="muted">Text length</span><strong>${_xml(fixture['actual_length'] ?? 'unknown')} Unicode scalars</strong><span>Nominal size ${_xml(fixture['nominal_size'] ?? 'unknown')}</span></div><div class="card"><span class="muted">Model · voice</span><strong>${_xml(read['model_identity'] ?? 'unknown')}</strong><span>${_xml(read['voice_identity'] ?? 'unknown')}</span></div><div class="card"><span class="muted">Decoder</span><strong>${_xml(read['decoder'] ?? 'unknown')}</strong><span>Attempt ${_xml(_humanize(read['attempt']))}</span></div></div>');
+  out.write('<p class="muted">App revision ${_xml(read['app_revision'] ?? 'unknown')} · native revision ${_xml(read['native_revision'] ?? 'unknown')} · compiled FFI SHA-256 ${_xml(read['native_build_sha256'] ?? 'unknown')} · absent values remain unknown.</p>');
   final context = read['fixture_context'];
   if (context is Map && context['text'] is String) {
     final passage = context['text'] as String;
     final spanList = read['verified_planned_spans'];
     if (spanList is List && spanList.isNotEmpty) {
       out.write(
-        '<label for="piece-select">Highlight piece: </label><select id="piece-select"><option value="all">All planned spans</option>',
+        '<label for="piece-select">Highlight piece: </label><select class="piece-select" id="piece-select"><option value="all">All planned spans</option>',
       );
       for (var i = 0; i < spanList.length; i++) {
         final span = spanList[i] as Map;
@@ -1017,53 +1032,86 @@ String _detailHtml(Map<String, Object?> read, Map<String, Object?> snapshot) {
       }
       out.write(_xml(String.fromCharCodes(runes.sublist(cursor))));
       out.write(
-        '</pre><script>const s=document.querySelector("#piece-select");s.addEventListener("change",()=>document.querySelectorAll("mark").forEach(m=>m.classList.toggle("active",s.value==="all"||s.value===m.dataset.piece)));</script><style>mark{background:#ddd}mark.active{background:#ffcc66}.passage{white-space:pre-wrap;font:1.1rem/1.8 sans-serif}</style>',
+        '</pre><script>const s=document.querySelector("#piece-select");s.addEventListener("change",()=>document.querySelectorAll("mark").forEach(m=>m.classList.toggle("active",s.value==="all"||s.value===m.dataset.piece)));</script>',
       );
     } else {
       out.write(
-        '<p>Highlight unavailable: native source spans do not verify full passage coverage.</p><pre class="passage">${_xml(passage)}</pre><style>.passage{white-space:pre-wrap;font:1.1rem/1.8 sans-serif}</style>',
+        '<p class="lede">Highlight unavailable: native source spans do not verify full passage coverage.</p><pre class="passage">${_xml(passage)}</pre>',
       );
     }
   } else {
     out.write('<p>Public fixture passage unavailable.</p>');
   }
   out.write(
-    '<p>Read completion: ${_xml(read['completion'])}. Run gate: ${_xml(read['run_gate_status'])}. Clock origin: ${_xml(snapshot['clock_origin'])}. Presentation: ${_xml(snapshot['presentation'])}.</p>',
+    '<h2>Read measurements</h2><p class="muted">Read completion ${_xml(read['completion'])} · run gate ${_xml(read['run_gate_status'])} · clock origin ${_xml(snapshot['clock_origin'])} · presentation ${_xml(snapshot['presentation'])}</p>',
   );
   out.write(
-    '<p>Generation: ${ms(snapshot['generation_ms'])} · retained audio: ${ms(snapshot['retained_audio_ms'])} · retained RTF: ${snapshot['retained_rtf'] ?? 'unknown'} · legacy RTF: ${snapshot['legacy_rtf'] ?? 'unknown'} · earliest retained sample estimate: ${ms(snapshot['estimated_retained_sample_ms'])}</p>',
+    '<div class="cards"><div class="card"><span class="muted">Generation</span><strong>${ms(snapshot['generation_ms'])}</strong></div><div class="card"><span class="muted">Retained audio</span><strong>${ms(snapshot['retained_audio_ms'])}</strong></div><div class="card"><span class="muted">Retained RTF</span><strong>${_xml(snapshot['retained_rtf'] ?? 'unknown')}</strong></div><div class="card"><span class="muted">Legacy RTF</span><strong>${_xml(snapshot['legacy_rtf'] ?? 'unknown')}</strong></div></div>',
   );
-  out.write(
-    '<img src="$svgName" alt="Per-piece timing chart; values are listed in the table below">',
-  );
-  out.write(
-    '<table><thead><tr><th>Piece</th><th>Deadline</th><th>Arrival</th><th>Reserve</th><th>Shortage</th><th>Delivered</th><th>Retained</th><th>Delivery status</th></tr></thead><tbody>',
-  );
-  for (final piece in pieces) {
+  out.write('<h2>Piece timing</h2><img class="chart" src="$svgName" alt="Piece deadlines and arrivals; exact values are listed in the table">');
+  out.write('<div class="table-wrap"><table><thead><tr><th>Piece</th><th>Deadline (ms)</th><th>Arrival (ms)</th><th>Reserve (ms)</th><th>Shortage (ms)</th><th>Delivered audio (ms)</th><th>Retained audio (ms)</th><th>Delivery status</th></tr></thead><tbody>');
+  for (var i = 0; i < pieces.length; i++) {
+    final piece = pieces.elementAt(i);
     final stages = piece['stages'] is Map ? piece['stages'] as Map : const {};
     final delivery = stages['delivery'] is Map
         ? stages['delivery'] as Map
         : const {};
     out.write(
-      '<tr><th>${_xml(piece['piece_id'])}</th><td>${ms(piece['deadline_ms'])}</td><td>${ms(piece['estimated_arrival_ms'])}</td><td>${ms(piece['reserve_ms'])}</td><td>${ms(piece['shortage_ms'])}</td><td>${ms(piece['delivered_audio_ms'])}</td><td>${ms(piece['retained_ms'])}</td><td>${_xml(delivery['status'] ?? 'unknown')}</td></tr>',
+      '<tr><th>Piece ${i + 1}<br><span class="muted">native ${_xml(piece['piece_id'])}</span></th><td>${ms(piece['deadline_ms'])}</td><td>${ms(piece['estimated_arrival_ms'])}</td><td>${ms(piece['reserve_ms'])}</td><td>${ms(piece['shortage_ms'])}</td><td>${ms(piece['delivered_audio_ms'])}</td><td>${ms(piece['retained_ms'])}</td><td>${_xml(delivery['status'] ?? 'unknown')}</td></tr>',
     );
   }
-  out.write('</tbody></table>');
+  out.write('</tbody></table></div><footer class="footer"><a href="../../../index.html">Back to replay overview</a> · <a href="$svgName">Open SVG</a> · <a href="${read['fixture_id']}.json">Read JSON</a></footer></body></html>');
   return out.toString();
 }
 
-String _html(List<Map<String, Object?>> reads, Map<String, Object?> summary) {
+String _html(
+  List<Map<String, Object?>> reads,
+  Map<String, Object?> summary,
+  Map<String, Map<String, Object?>> runMetadata,
+) {
   final buffer = StringBuffer(
-    '<!doctype html><meta charset="utf-8"><title>Read timing replay</title><h1>Read timing replay</h1><p>Estimated playback and observed events are distinguished in the report; presentation remains unknown unless the source recorded it. Run verdict and read completion are separate. A native piece shortage is not a legacy callback-summary gap.</p><table><thead><tr><th>Device</th><th>Attempt</th><th>Fixture</th><th>Read completion</th><th>Run gate</th><th>Clip context</th><th>Replay</th><th>Model</th><th>Voice</th><th>Decoder</th><th>Retained RTF</th><th>Details</th></tr></thead><tbody>',
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Read timing replay</title>${_reportCss()}</head><body><h1>Read timing replay</h1><p class="lede">Offline replay of captured per-read timing. Run gate and read completion are separate. Native piece shortage and legacy callback gap are separate measurements. Unknown values remain explicit.</p><nav><a href="device-summary.json">Device summary JSON</a><a href="outlier-index.json">Outlier JSON</a></nav><div class="table-wrap"><table><thead><tr><th>Device</th><th>Attempt</th><th>Public fixture</th><th>Read / run verdict</th><th>Trace replay</th><th>Model · voice · decoder</th><th>Retained RTF</th><th>Files</th></tr></thead><tbody>',
   );
   for (final read in reads) {
     final snapshot = read['snapshot'] as Map?;
     final stem = read['detail_path'] as String?;
+    final run = runMetadata['${read['device']}/${read['attempt']}'];
+    final context = read['fixture_context'] is Map
+        ? read['fixture_context'] as Map
+        : const {};
+    final deviceLabel = '${_deviceName(read['device'])}${run?['device_model'] == null ? '' : ' · ${run!['device_model']}'}';
     buffer.write(
-      '<tr><td>${_xml(read['device'])}</td><td>${_xml(read['attempt'])}</td><td>${_xml(read['fixture_id'])}</td><td>${_xml(read['completion'])}</td><td>${_xml(read['run_gate_status'])}</td><td>${_xml(read['clip_context_status'] ?? 'unavailable')}</td><td>${_xml(read['replay_status'])}</td><td>${_xml(read['model_identity'] ?? 'unknown')}</td><td>${_xml(read['voice_identity'] ?? 'unknown')}</td><td>${_xml(read['decoder'] ?? 'unknown')}</td><td>${snapshot?['retained_rtf'] ?? 'unknown'}</td><td>${read['replay_status'] == 'verified' ? '<a href="$stem.html">details</a> · <a href="$stem.json">JSON</a>' : 'unavailable'}</td></tr>',
+      '<tr><td>${_xml(deviceLabel)}</td><td>${_xml(_humanize(read['attempt']))}</td><td><strong>${_xml(read['fixture_id'])}</strong><br><span class="muted">${_xml(context['language'] ?? 'unknown')} · ${_xml(context['kind'] ?? 'unknown')} · ${_xml(context['actual_length'] ?? 'unknown')} scalars</span></td><td><span class="status">Read ${_xml(read['completion'])}</span><br><span class="muted">Run gate ${_xml(read['run_gate_status'] ?? 'unknown')}</span></td><td>${_xml(read['replay_status'])}<br><span class="muted">${_xml(read['trace_status'] ?? 'unknown')}</span></td><td>${_xml(read['model_identity'] ?? 'unknown')}<br><span class="muted">${_xml(read['voice_identity'] ?? 'unknown')} · ${_xml(read['decoder'] ?? 'unknown')}</span></td><td>${_xml(snapshot?['retained_rtf'] ?? 'unknown')}</td><td>${read['replay_status'] == 'verified' ? '<a href="$stem.html">Details</a> · <a href="$stem.json">JSON</a> · <a href="$stem.svg">SVG</a>' : 'Unavailable'}</td></tr>',
     );
   }
-  return '${buffer.toString()}</tbody></table>';
+  return '${buffer.toString()}</tbody></table></div><footer class="footer">Plot times use milliseconds since the recorded read clock origin. Exact deadline and arrival values appear in each read detail.</footer></body></html>';
+}
+
+String _reportCss() => '''
+<style>
+:root{color-scheme:light;--ink:#182331;--muted:#526174;--line:#d6dde6;--wash:#f4f7fa;--blue:#245b9a}
+*{box-sizing:border-box}body{margin:0 auto;padding:24px;max-width:1440px;color:var(--ink);background:#fff;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+h1{font-size:1.65rem;line-height:1.2;margin:0 0 8px}h2{font-size:1.1rem;margin:24px 0 10px}p{max-width:90ch;color:#34465b}a{color:#164f91;text-underline-offset:2px}nav{display:flex;gap:16px;flex-wrap:wrap;margin:14px 0 20px}.lede{padding:14px 16px;border-left:4px solid var(--blue);background:var(--wash);border-radius:4px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:16px 0}.card{padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:#fff}.card strong{display:block;font-size:1.05rem}.muted{color:var(--muted)}.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}table{width:100%;border-collapse:collapse;min-width:930px;font-variant-numeric:tabular-nums}th,td{padding:9px 11px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}thead th{position:sticky;top:0;background:#eef3f8;color:#34465b;font-size:.82rem;letter-spacing:.02em}tbody tr:nth-child(even){background:#fafbfd}tbody tr:hover{background:#f0f6fb}.status{font-weight:650}.passage{white-space:pre-wrap;overflow-wrap:anywhere;font:1.08rem/1.85 system-ui,sans-serif;padding:18px;border:1px solid var(--line);border-radius:8px;background:#fff}.piece-select{padding:7px 9px;font:inherit}mark{background:#e8edf2;border-radius:2px}mark.active{background:#ffd27a}.chart{display:block;width:100%;height:auto;margin:16px 0;border:1px solid var(--line);border-radius:8px;background:#fff}.footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-size:.9rem}
+@media(max-width:700px){body{padding:14px}h1{font-size:1.4rem}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.passage{font-size:1rem;padding:12px}}
+</style>
+''';
+
+String _ms(Object? value) => value is num ? '$value ms' : 'unknown';
+
+String _deviceName(Object? value) => 'Device ${_humanize(value)}';
+
+String _humanize(Object? value) => (value?.toString() ?? 'unknown')
+    .split('-')
+    .map((word) => word.isEmpty ? word : '${word[0].toUpperCase()}${word.substring(1)}')
+    .join(' ');
+
+String _fixtureName(Map<String, Object?> read) {
+  final fixture = read['fixture_context'] is Map
+      ? read['fixture_context'] as Map
+      : const {};
+  final id = read['fixture_id']?.toString() ?? 'unknown fixture';
+  final nominal = fixture['nominal_size'];
+  return '$id${nominal == null ? '' : ' · $nominal nominal characters'}';
 }
 
 String _xml(Object? value) => (value?.toString() ?? '')

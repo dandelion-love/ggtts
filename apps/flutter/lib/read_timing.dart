@@ -59,7 +59,7 @@ class ReadTimingTrace {
     final origin = events.first['origin'];
     if (readId.isEmpty ||
         origin is! String ||
-        origin.isEmpty ||
+        origin != 'read_start' ||
         events.first['offset_ms'] != 0) {
       throw const ReadTimingFormatException('invalid read_start origin');
     }
@@ -89,6 +89,11 @@ class ReadTimingTrace {
           );
         }
         endStatus = event['status'] as String;
+        if (!event.containsKey('delivered_samples')) {
+          throw const ReadTimingFormatException(
+            'read_end is missing delivered_samples',
+          );
+        }
         if (event['delivered_samples'] != null) {
           endSamples = _nonNegativeInt(
             event['delivered_samples'],
@@ -129,6 +134,8 @@ class ReadTimingPiece {
     required this.pieceId,
     required this.order,
     this.characters,
+    this.sourceStartChar,
+    this.sourceEndChar,
     required this.plannedArrival,
     required this.stages,
     required this.sampleRate,
@@ -142,10 +149,15 @@ class ReadTimingPiece {
     this.shortageMs,
     this.retainedMs,
     this.deliveredAudioMs,
+    this.decodedSamples,
+    this.decodedSampleRate,
+    this.trimLeadSamples,
+    this.trimTailSamples,
   });
   final String pieceId;
   final int order;
   final int? characters;
+  final int? sourceStartChar, sourceEndChar;
   final ReadTimingStage plannedArrival;
   final Map<String, ReadTimingStage> stages;
   final int? sampleRate, deliveredSamples, frames;
@@ -153,11 +165,17 @@ class ReadTimingPiece {
   final List<Map<String, Object?>> ranges;
   final int? deadlineMs, estimatedArrivalMs, reserveMs, shortageMs, retainedMs;
   final int? deliveredAudioMs;
+  final int? decodedSamples,
+      decodedSampleRate,
+      trimLeadSamples,
+      trimTailSamples;
 
   Map<String, Object?> toJson() => {
     'piece_id': pieceId,
     'order': order,
     if (characters != null) 'characters': characters,
+    if (sourceStartChar != null && sourceEndChar != null)
+      'source_span': {'start_char': sourceStartChar, 'end_char': sourceEndChar},
     'planned_arrival': plannedArrival.toJson(),
     'stages': {for (final e in stages.entries) e.key: e.value.toJson()},
     if (frames != null) 'frames': frames,
@@ -171,6 +189,10 @@ class ReadTimingPiece {
     if (shortageMs != null) 'shortage_ms': shortageMs,
     if (retainedMs != null) 'retained_ms': retainedMs,
     if (deliveredAudioMs != null) 'delivered_audio_ms': deliveredAudioMs,
+    if (decodedSamples != null) 'decoded_samples': decodedSamples,
+    if (decodedSampleRate != null) 'decoded_sample_rate': decodedSampleRate,
+    if (trimLeadSamples != null) 'trim_lead_samples': trimLeadSamples,
+    if (trimTailSamples != null) 'trim_tail_samples': trimTailSamples,
   };
 }
 
@@ -230,6 +252,7 @@ class ReadTimingReducer {
     final deliveries = <String, Map<String, Object?>>{};
     final orders = <String, int>{};
     final characterCounts = <String, int>{};
+    final sourceSpans = <String, List<int>>{};
     for (final e in trace.events.skip(1)) {
       final kind = e['ev'];
       if (kind == 'piece_plan') {
@@ -238,8 +261,27 @@ class ReadTimingReducer {
           throw const ReadTimingFormatException('duplicate piece_plan');
         final order = _nonNegativeInt(e['order'], 'piece order');
         orders[id] = order;
-        if (e['chars'] != null) {
-          characterCounts[id] = _nonNegativeInt(e['chars'], 'piece characters');
+        characterCounts[id] = _nonNegativeInt(e['chars'], 'piece characters');
+        final rawSpan = e['source_span'];
+        if (e.containsKey('source_span') && rawSpan == null) {
+          throw const ReadTimingFormatException('source_span cannot be null');
+        }
+        if (rawSpan != null) {
+          if (rawSpan is! Map) {
+            throw const ReadTimingFormatException(
+              'source_span must be an object',
+            );
+          }
+          final start = _nonNegativeInt(rawSpan['start_char'], 'span start');
+          final end = _nonNegativeInt(rawSpan['end_char'], 'span end');
+          // Source spans cover full planned text including punctuation;
+          // `chars` is the pipeline's spoken-character count and may differ.
+          if (end <= start) {
+            throw const ReadTimingFormatException(
+              'source span length mismatch',
+            );
+          }
+          sourceSpans[id] = [start, end];
         }
         plans[id] = _stageMap(e['planned_arrival'], 'planned_arrival');
       } else if (kind == 'piece_stage') {
@@ -255,7 +297,9 @@ class ReadTimingReducer {
         if (!const {
           'generate',
           'decode',
+          'judge',
           'trim',
+          'row_completion',
           'ordered_wait',
           'delivery',
         }.contains(stage))
@@ -278,9 +322,24 @@ class ReadTimingReducer {
         }
         orders[id] = deliveryOrder;
         _nonNegativeInt(e['offset_ms'], 'delivery offset');
-        _nonNegativeInt(e['frames'], 'frames');
-        _nonNegativeInt(e['sample_rate'], 'sample rate');
+        if (e['frames'] != null) _nonNegativeInt(e['frames'], 'frames');
+        _nonNegativeInt(e['decoded_samples'], 'decoded samples');
+        if (_nonNegativeInt(e['decoded_sample_rate'], 'decoded sample rate') ==
+                0 ||
+            _nonNegativeInt(e['sample_rate'], 'sample rate') == 0) {
+          throw const ReadTimingFormatException('sample rate must be positive');
+        }
+        _nonNegativeInt(e['trim_lead_samples'], 'trim lead samples');
+        _nonNegativeInt(e['trim_tail_samples'], 'trim tail samples');
         _nonNegativeInt(e['delivered_samples'], 'delivered samples');
+        if (!const {'eos', 'cap', 'abort', null}.contains(e['stop'])) {
+          throw const ReadTimingFormatException('invalid stop reason');
+        }
+        if (e['ranges'] is! List) {
+          throw const ReadTimingFormatException(
+            'delivery ranges must be a list',
+          );
+        }
         deliveries[id] = e;
       }
     }
@@ -315,6 +374,8 @@ class ReadTimingReducer {
           pieceId: id,
           order: order,
           characters: characterCounts[id],
+          sourceStartChar: sourceSpans[id]?[0],
+          sourceEndChar: sourceSpans[id]?[1],
           plannedArrival: ReadTimingStage(
             plan['kind'] as String,
             offsetMs: plan['offset_ms'] as int?,
@@ -331,10 +392,38 @@ class ReadTimingReducer {
           estimatedArrivalMs: arrival ?? d?['offset_ms'] as int?,
           retainedMs: retainedMs,
           deliveredAudioMs: deliveredAudioMs,
+          decodedSamples: d?['decoded_samples'] as int?,
+          decodedSampleRate: d?['decoded_sample_rate'] as int?,
+          trimLeadSamples: d?['trim_lead_samples'] as int?,
+          trimTailSamples: d?['trim_tail_samples'] as int?,
         ),
       );
     }
     pieces.sort((a, b) => a.order.compareTo(b.order));
+    if (trace.endStatus == 'completed' &&
+        (deliveries.length != pieces.length || plans.length != pieces.length)) {
+      throw const ReadTimingFormatException(
+        'completed read is missing plan or delivery events',
+      );
+    }
+    if (trace.endStatus == 'completed' &&
+        sourceSpans.isNotEmpty &&
+        sourceSpans.length != pieces.length) {
+      throw const ReadTimingFormatException('source spans are partial');
+    }
+    if (trace.endStatus == 'completed' && sourceSpans.isNotEmpty) {
+      var cursor = 0;
+      for (final p in pieces) {
+        if (p.sourceStartChar == null ||
+            p.sourceStartChar! < cursor ||
+            p.sourceEndChar == null) {
+          throw const ReadTimingFormatException(
+            'source spans overlap or are unordered',
+          );
+        }
+        cursor = p.sourceEndChar!;
+      }
+    }
     double? timelineEndMs = 0;
     var generationTotal = 0;
     var generationKnown = pieces.isNotEmpty;
@@ -399,6 +488,8 @@ class ReadTimingReducer {
           pieceId: p.pieceId,
           order: p.order,
           characters: p.characters,
+          sourceStartChar: p.sourceStartChar,
+          sourceEndChar: p.sourceEndChar,
           plannedArrival: p.plannedArrival,
           stages: p.stages,
           sampleRate: p.sampleRate,
@@ -412,6 +503,10 @@ class ReadTimingReducer {
           shortageMs: shortage,
           retainedMs: retained,
           deliveredAudioMs: deliveredAudio,
+          decodedSamples: p.decodedSamples,
+          decodedSampleRate: p.decodedSampleRate,
+          trimLeadSamples: p.trimLeadSamples,
+          trimTailSamples: p.trimTailSamples,
         ),
       );
     }
@@ -428,6 +523,11 @@ class ReadTimingReducer {
           'read_end sample total does not match pieces',
         );
       }
+    }
+    if (trace.endStatus == 'completed' && trace.endSamples == null) {
+      throw const ReadTimingFormatException(
+        'completed read has no delivered sample total',
+      );
     }
     return ReadTimingSnapshot(
       readId: trace.readId,
@@ -455,30 +555,38 @@ Map<String, Object?> _stageMap(Object? value, String name) {
     throw ReadTimingFormatException('$name must be a status object');
   final map = Map<String, Object?>.from(value);
   final status = map['kind'];
-  if (!const {'observed', 'estimated', 'unsupported'}.contains(status)) {
+  if (!const {'estimated', 'unsupported'}.contains(status) ||
+      map.keys.any((key) => !const {'kind', 'offset_ms'}.contains(key))) {
     throw ReadTimingFormatException('invalid $name status');
   }
-  if (status == 'unsupported' && map.containsKey('offset_ms')) {
-    throw ReadTimingFormatException('unsupported $name has an offset');
+  if (status == 'unsupported' && map.length != 1) {
+    throw ReadTimingFormatException('unsupported $name has a value');
   }
-  if (status != 'unsupported')
-    _nonNegativeInt(map['offset_ms'], '$name offset');
+  if (status == 'estimated') _nonNegativeInt(map['offset_ms'], '$name offset');
   return map;
 }
 
 ReadTimingStage _parseStage(Object? status, Object? offset, Object? duration) {
-  if (!const {'observed', 'estimated', 'unsupported'}.contains(status)) {
+  if (!const {
+    'observed',
+    'estimated',
+    'unsupported',
+    'not_applicable',
+  }.contains(status)) {
     throw const ReadTimingFormatException('invalid stage status');
   }
-  if (status == 'unsupported') {
+  if (status == 'unsupported' || status == 'not_applicable') {
     if (offset != null || duration != null)
       throw const ReadTimingFormatException('unsupported stage has a value');
-    return const ReadTimingStage('unsupported');
+    return ReadTimingStage(status as String);
   }
   final ms = offset == null ? null : _nonNegativeInt(offset, 'stage offset');
   final dur = duration == null
       ? null
       : _nonNegativeInt(duration, 'stage duration');
+  if (status == 'estimated' && ms == null) {
+    throw const ReadTimingFormatException('estimated stage has no offset');
+  }
   if (ms == null && dur == null) {
     throw const ReadTimingFormatException('measured stage has no value');
   }
@@ -503,7 +611,7 @@ int? _retainedSamples(Map<String, Object?>? delivery) {
     if (start is! int ||
         end is! int ||
         start != cursor ||
-        end < start ||
+        end <= start ||
         !const {
           'lead',
           'retained',

@@ -275,7 +275,7 @@ class PlannedAudioBoundary {
   });
   final int chunk, end;
 
-  /// Null when the loaded native library predates ABI 19.
+  /// Null when the loaded native library predates ABI 20.
   final int? speechEnd;
   final String text;
   final bool sentenceEnd, paragraphEnd, inputEnd;

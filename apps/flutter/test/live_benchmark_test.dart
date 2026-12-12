@@ -50,6 +50,24 @@ void main() {
     );
   });
 
+  test('saved reports reopen only against the matching pinned text source', () {
+    final profile = LiveBenchmarkProfile.parse(profileJson);
+    expect(
+      profileForLiveReport(profile, {
+        'profile_id': profile.id,
+        'texts_sha256': profile.textsSha256,
+      }),
+      same(profile),
+    );
+    expect(
+      profileForLiveReport(profile, {
+        'profile_id': profile.id,
+        'texts_sha256': 'different-source-with-same-fixture-ids',
+      }),
+      isNull,
+    );
+  });
+
   test('a read is scored as the read chart draws it', () {
     const text = LiveBenchmarkText('hk-030-a', 30, 'x');
     // Pieces of 4 s, 3 s and 3 s arriving at 2 s, 7 s and 8 s: the second

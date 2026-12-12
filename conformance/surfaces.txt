@@ -85,7 +85,7 @@ dart loadWithProgress: options, notice, cancellationToken
 dart optionsSchema:
 dart capabilities: handle
 dart render: handle, text, options
-dart renderStream: handle, text, options, onPiece, cancellationToken
+dart renderStream: handle, text, options, onPiece, cancellationToken, onTiming
 dart renderEvidence: handle, text, options, onPiece, cancellationToken
 dart renderBoundaryStream: handle, text, options, onPiece, onBoundary, cancellationToken, adaptiveClock, openingCeiling, onEventEntry, onEventExit
 dart renderBookOffline: handle, epubPath, outputDirectory, options, cancellationToken

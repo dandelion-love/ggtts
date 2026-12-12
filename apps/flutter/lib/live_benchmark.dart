@@ -22,6 +22,7 @@ class LiveBenchmarkProfile {
   const LiveBenchmarkProfile({
     required this.id,
     required this.textsSha256,
+    required this.textsSource,
     required this.modelId,
     required this.warmup,
     required this.order,
@@ -30,6 +31,7 @@ class LiveBenchmarkProfile {
 
   final String id;
   final String textsSha256;
+  final String textsSource;
   final String modelId;
   final LiveBenchmarkText warmup;
 
@@ -60,6 +62,7 @@ class LiveBenchmarkProfile {
     return LiveBenchmarkProfile(
       id: data['id'] as String,
       textsSha256: data['texts_sha256'] as String,
+      textsSource: data['texts_source'] as String,
       modelId: (data['model'] as Map)['id'] as String,
       warmup: pick(data['warmup']),
       order: List.unmodifiable(order),
@@ -67,6 +70,18 @@ class LiveBenchmarkProfile {
     );
   }
 }
+
+/// Returns the bundled source only when both stable profile pins match a
+/// saved report. A reused fixture ID alone must never substitute new text.
+LiveBenchmarkProfile? profileForLiveReport(
+  LiveBenchmarkProfile? profile,
+  Map<String, Object?> report,
+) =>
+    profile != null &&
+        report['profile_id'] == profile.id &&
+        report['texts_sha256'] == profile.textsSha256
+    ? profile
+    : null;
 
 /// One measured read, from its delivery timings: the same numbers the read
 /// chart draws. Silence is unplanned waiting after first audio (planned holds
@@ -83,6 +98,7 @@ class LiveRead {
     this.rtf,
     this.timingTraceJsonl,
     this.timingSnapshot,
+    this.attempt,
   });
 
   factory LiveRead.of(
@@ -91,6 +107,7 @@ class LiveRead {
     required bool completed,
     String? timingTraceJsonl,
     Map<String, int?> appClockMs = const {},
+    int? attempt,
   }) {
     if (!completed || deliveries.isEmpty) {
       return LiveRead(
@@ -99,6 +116,7 @@ class LiveRead {
         completed: false,
         timingTraceJsonl: timingTraceJsonl,
         timingSnapshot: _snapshot(timingTraceJsonl, null, appClockMs),
+        attempt: attempt,
       );
     }
     final model = ReadChartModel.of(deliveries);
@@ -119,6 +137,7 @@ class LiveRead {
         audio > 0 ? generation / audio : null,
         appClockMs,
       ),
+      attempt: attempt,
     );
   }
 
@@ -129,6 +148,7 @@ class LiveRead {
   final double? rtf;
   final String? timingTraceJsonl;
   final Map<String, Object?>? timingSnapshot;
+  final int? attempt;
   String get timingTraceStatus => timingTraceJsonl == null
       ? 'unavailable'
       : timingSnapshot == null
@@ -137,6 +157,7 @@ class LiveRead {
 
   Map<String, Object?> toJson() => {
     'id': id,
+    if (attempt != null) 'attempt': attempt,
     'size': size,
     'completed': completed,
     'audio_ms': audioMs,
@@ -162,6 +183,7 @@ class LiveRead {
     timingSnapshot: m['timing_snapshot'] is Map
         ? Map<String, Object?>.from(m['timing_snapshot'] as Map)
         : null,
+    attempt: m['attempt'] as int?,
   );
 }
 
@@ -296,6 +318,7 @@ String liveBenchmarkDetails(Map<String, Object?> report) {
     'Profile ${report['profile_id']} (${report['profile_schema']})',
     'Device ${model ?? 'unknown'}${device is Map && device['soc_model'] != null ? ' · ${device['soc_model']}' : ''}',
     'App ${report['app_revision']}',
+    'Timing traces: ${report['timing_trace_status'] ?? 'not recorded'}',
     if (thermal is Map) ...[
       'Battery at start ${temp(thermal['start'])}, at end ${temp(thermal['end'])}',
       'Thermal warning during the run: ${thermal['warning'] == true ? 'yes' : 'no'}',

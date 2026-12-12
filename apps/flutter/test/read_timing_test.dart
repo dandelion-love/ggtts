@@ -2,17 +2,52 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/read_timing.dart';
 
 const fixture = '''
-{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"r0","origin":"render_start","offset_ms":0}
-{"format":"ggtts-read-timing/1","ev":"piece_plan","read_id":"r0","piece_id":"p0","order":0,"planned_arrival":{"kind":"unsupported"}}
-{"format":"ggtts-read-timing/1","ev":"piece_plan","read_id":"r0","piece_id":"p1","order":1,"planned_arrival":{"kind":"unsupported"}}
+{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"r0","origin":"read_start","offset_ms":0}
+{"format":"ggtts-read-timing/1","ev":"piece_plan","read_id":"r0","piece_id":"p0","order":0,"chars":18,"planned_arrival":{"kind":"unsupported"}}
+{"format":"ggtts-read-timing/1","ev":"piece_plan","read_id":"r0","piece_id":"p1","order":1,"chars":5,"planned_arrival":{"kind":"unsupported"}}
 {"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r0","piece_id":"p0","stage":"delivery","status":"observed","offset_ms":7464}
 {"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r0","piece_id":"p1","stage":"delivery","status":"observed","offset_ms":11981}
-{"format":"ggtts-read-timing/1","ev":"piece_delivery","read_id":"r0","piece_id":"p0","order":0,"offset_ms":7464,"frames":8,"stop":"eos","sample_rate":1000,"delivered_samples":3660,"ranges":[{"kind":"lead","start":0,"end":0},{"kind":"retained","start":0,"end":3660}]}
-{"format":"ggtts-read-timing/1","ev":"piece_delivery","read_id":"r0","piece_id":"p1","order":1,"offset_ms":11981,"frames":4,"stop":"eos","sample_rate":1000,"delivered_samples":857,"ranges":[{"kind":"retained","start":0,"end":857}]}
+{"format":"ggtts-read-timing/1","ev":"piece_delivery","read_id":"r0","piece_id":"p0","order":0,"offset_ms":7464,"frames":8,"stop":"eos","decoded_samples":3660,"decoded_sample_rate":1000,"trim_lead_samples":0,"trim_tail_samples":0,"sample_rate":1000,"delivered_samples":3660,"ranges":[{"kind":"retained","start":0,"end":3660}]}
+{"format":"ggtts-read-timing/1","ev":"piece_delivery","read_id":"r0","piece_id":"p1","order":1,"offset_ms":11981,"frames":4,"stop":"eos","decoded_samples":857,"decoded_sample_rate":1000,"trim_lead_samples":0,"trim_tail_samples":0,"sample_rate":1000,"delivered_samples":857,"ranges":[{"kind":"retained","start":0,"end":857}]}
 {"format":"ggtts-read-timing/1","ev":"read_end","read_id":"r0","status":"completed","delivered_samples":4517}
 ''';
 
 void main() {
+  test(
+    'accepts the native successful event order and explicit unsupported stages',
+    () {
+      const native = '''
+{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"r42","origin":"read_start","offset_ms":0}
+{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r42","piece_id":"0","order":0,"stage":"delivery","status":"observed","offset_ms":610}
+{"format":"ggtts-read-timing/1","ev":"piece_plan","read_id":"r42","piece_id":"0","order":0,"chars":10,"source_span":{"start_char":0,"end_char":12},"planned_arrival":{"kind":"estimated","offset_ms":550}}
+{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r42","piece_id":"0","order":0,"stage":"row_completion","status":"unsupported"}
+{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r42","piece_id":"0","order":0,"stage":"generate","status":"observed","duration_ms":500}
+{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r42","piece_id":"0","order":0,"stage":"decode","status":"observed","duration_ms":30}
+{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r42","piece_id":"0","order":0,"stage":"judge","status":"observed","duration_ms":2}
+{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r42","piece_id":"0","order":0,"stage":"trim","status":"not_applicable"}
+{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r42","piece_id":"0","order":0,"stage":"ordered_wait","status":"unsupported"}
+{"format":"ggtts-read-timing/1","ev":"piece_delivery","read_id":"r42","piece_id":"0","order":0,"offset_ms":610,"frames":18,"stop":"eos","decoded_samples":25000,"decoded_sample_rate":24000,"trim_lead_samples":100,"trim_tail_samples":200,"sample_rate":24000,"delivered_samples":25300,"ranges":[{"kind":"lead","start":0,"end":500},{"kind":"retained","start":500,"end":25000},{"kind":"normal_punctuation","start":25000,"end":25300}]}
+{"format":"ggtts-read-timing/1","ev":"read_end","read_id":"r42","status":"completed","delivered_samples":25300}
+''';
+      final result = const ReadTimingReducer().reduce(
+        ReadTimingTrace.parseJsonLines(native),
+      );
+      final piece = result.pieces.single;
+      expect(result.completion, 'completed');
+      expect(piece.plannedArrival.offsetMs, 550);
+      expect(piece.stages['row_completion']?.status, 'unsupported');
+      expect(piece.stages['judge']?.durationMs, 2);
+      expect(piece.stages['trim']?.status, 'not_applicable');
+      expect(piece.characters, 10);
+      expect(piece.sourceStartChar, 0);
+      expect(piece.sourceEndChar, 12);
+      expect(piece.decodedSamples, 25000);
+      expect(piece.trimLeadSamples, 100);
+      expect(piece.trimTailSamples, 200);
+      expect(result.estimatedRetainedSampleMs, 631);
+    },
+  );
+
   test('parses and serializes a text-free canonical snapshot', () {
     final trace = ReadTimingTrace.parseJsonLines(fixture);
     final result = const ReadTimingReducer().reduce(trace, legacyRtf: 0.72);
@@ -47,7 +82,7 @@ void main() {
           .replaceAll('3660', '7000')
           .replaceAll('4517', '7857')
           .replaceFirst(
-            '{"kind":"lead","start":0,"end":0},{"kind":"retained","start":0,"end":7000}',
+            '{"kind":"retained","start":0,"end":7000}',
             '{"kind":"lead","start":0,"end":3000},{"kind":"retained","start":3000,"end":7000}',
           );
       final result = const ReadTimingReducer().reduce(
@@ -75,7 +110,7 @@ void main() {
     'keeps cancelled delivery evidence without inventing a plan or audio',
     () {
       const partial = '''
-{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"partial-1","origin":"render_start","offset_ms":0}
+{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"partial-1","origin":"read_start","offset_ms":0}
 {"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"partial-1","piece_id":"piece-7","order":0,"stage":"delivery","status":"observed","offset_ms":120}
 {"format":"ggtts-read-timing/1","ev":"read_end","read_id":"partial-1","status":"cancelled","delivered_samples":4}
 ''';

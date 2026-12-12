@@ -18,6 +18,8 @@ void main() {
             pieceId: 'p1',
             order: 0,
             characters: 1,
+            sourceStartChar: 0,
+            sourceEndChar: 1,
             plannedArrival: ReadTimingStage('unsupported'),
             stages: {'delivery': ReadTimingStage('observed', offsetMs: 4000)},
             ranges: [
@@ -33,6 +35,8 @@ void main() {
             pieceId: 'p2',
             order: 1,
             characters: 1,
+            sourceStartChar: 1,
+            sourceEndChar: 2,
             plannedArrival: ReadTimingStage('estimated', offsetMs: 7000),
             stages: {'delivery': ReadTimingStage('observed', offsetMs: 8200)},
             ranges: [
@@ -66,7 +70,19 @@ void main() {
         find.textContaining('Estimated first retained sample'),
         findsOneWidget,
       );
-      expect(find.text('Planned text: 甲'), findsOneWidget);
+      final context = tester.widget<Text>(
+        find.byKey(const Key('selected_planned_text')),
+      );
+      expect(context.textSpan!.toPlainText(), contains('甲'));
+      final secondPiece = find.byKey(const Key('timing-piece-1'));
+      await tester.ensureVisible(secondPiece);
+      await tester.pumpAndSettle();
+      await tester.tap(secondPiece);
+      await tester.pump();
+      final selectedSecond = tester.widget<Text>(
+        find.byKey(const Key('selected_planned_text')),
+      );
+      expect(selectedSecond.textSpan!.toPlainText(), contains('乙'));
       expect(find.text('Unknown'), findsWidgets);
       expect(
         find.textContaining('Callback delivery does not establish'),

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'read_timing.dart';
@@ -13,6 +15,12 @@ class PlaybackTimingPanel extends StatefulWidget {
     required this.voice,
     required this.decoder,
     required this.audioAvailable,
+    this.sourceLabel = 'Reader input · source metadata unavailable',
+    this.clipType = 'Reader input',
+    this.fixtureId,
+    this.attempt,
+    this.model = 'Unknown',
+    this.benchmarkVerdict = 'Not recorded',
   });
 
   final ReadTimingSnapshot snapshot;
@@ -21,6 +29,10 @@ class PlaybackTimingPanel extends StatefulWidget {
   final String voice;
   final String decoder;
   final bool audioAvailable;
+  final String sourceLabel;
+  final String clipType;
+  final String? fixtureId, attempt;
+  final String model, benchmarkVerdict;
 
   @override
   State<PlaybackTimingPanel> createState() => _PlaybackTimingPanelState();
@@ -38,22 +50,37 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
     final selected = pieces.isEmpty
         ? null
         : pieces[_selected.clamp(0, pieces.length - 1)];
-    final totalChars = pieces.fold<int>(0, (n, p) => n + (p.characters ?? 0));
+    final plannedChars = pieces.fold<int>(0, (n, p) => n + (p.characters ?? 0));
+    final inputRunes = widget.inputText.runes.toList(growable: false);
     final spansValid =
         pieces.isNotEmpty &&
-        pieces.every((p) => p.characters != null) &&
-        totalChars == widget.inputText.runes.length;
+        pieces.every(
+          (p) => p.sourceStartChar != null && p.sourceEndChar != null,
+        ) &&
+        pieces.last.sourceEndChar! <= inputRunes.length;
     final selectedText = spansValid && selected != null
         ? String.fromCharCodes(
-            widget.inputText.runes
-                .skip(
-                  pieces
-                      .take(_selected)
-                      .fold<int>(0, (n, p) => n + p.characters!),
-                )
-                .take(selected.characters!),
+            inputRunes
+                .skip(selected.sourceStartChar!)
+                .take(selected.sourceEndChar! - selected.sourceStartChar!),
           )
         : null;
+    final contextText = selectedText == null || selected == null
+        ? null
+        : String.fromCharCodes(
+            inputRunes
+                .skip(math.max(0, selected.sourceStartChar! - 12))
+                .take(
+                  math.min(inputRunes.length, selected.sourceEndChar! + 12) -
+                      math.max(0, selected.sourceStartChar! - 12),
+                ),
+          );
+    final contextPrefixLength = selectedText == null || selected == null
+        ? 0
+        : selected.sourceStartChar! -
+              math.max(0, selected.sourceStartChar! - 12).toInt();
+    final contextSuffixStart =
+        contextPrefixLength + (selectedText?.runes.length ?? 0);
     final worst = pieces.fold<int?>(
       null,
       (n, p) => n == null || (p.shortageMs ?? 0) > n ? p.shortageMs : n,
@@ -72,13 +99,17 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
               ),
               const SizedBox(height: 4),
               Text(
-                '${widget.language} · ${totalChars == 0 ? 'Length unavailable' : '$totalChars characters'} · ${pieces.length} pieces',
+                '${widget.clipType}${widget.fixtureId == null ? '' : ' · ${widget.fixtureId}'} · Actual length ${inputRunes.length} Unicode characters · Planned ${plannedChars == 0 ? 'unknown' : '$plannedChars characters'} · ${pieces.length} pieces',
               ),
-              const Text(
-                'Input: current reader text · source metadata unavailable.',
+              Text('Source ${widget.sourceLabel}'),
+              Text(
+                'Read ID ${s.readId} · Attempt ${widget.attempt ?? 'unknown'} · Language ${widget.language} · Model ${widget.model}',
               ),
               Text(
                 'Voice ${widget.voice} · Decoder ${widget.decoder} · ${widget.audioAvailable ? 'Saved audio available' : 'Saved audio unavailable'}',
+              ),
+              Text(
+                'Read completion ${s.completion} · Benchmark verdict ${widget.benchmarkVerdict}',
               ),
               Text(
                 'Clock origin: ${s.clockOrigin}. Estimated playback; presentation and audible speech onset are unknown.',
@@ -121,13 +152,34 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                   'Generate ${_ms(selected.stages['generate']?.durationMs)} · Decode ${_ms(selected.stages['decode']?.durationMs)} · Delivered ${_ms(selected.deliveredAudioMs)}',
                 ),
                 if (selectedText != null)
-                  Text(
-                    'Planned text: $selectedText',
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        const TextSpan(text: 'Context: '),
+                        TextSpan(
+                          text: String.fromCharCodes(
+                            contextText!.runes.take(contextPrefixLength),
+                          ),
+                        ),
+                        TextSpan(
+                          text: selectedText,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            backgroundColor: Color(0x553fb8a7),
+                          ),
+                        ),
+                        TextSpan(
+                          text: String.fromCharCodes(
+                            contextText.runes.skip(contextSuffixStart),
+                          ),
+                        ),
+                      ],
+                    ),
                     key: const Key('selected_planned_text'),
                   )
                 else
                   const Text(
-                    'Planned text unavailable: offsets do not match this input.',
+                    'Verified source span unavailable for the selected plan.',
                   ),
               ],
               const SizedBox(height: 8),
@@ -163,7 +215,12 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                         selected: i == _selected,
                         onSelectChanged: (_) => setState(() => _selected = i),
                         cells: [
-                          DataCell(Text('${pieces[i].order + 1}')),
+                          DataCell(
+                            Text(
+                              '${pieces[i].order + 1}',
+                              key: Key('timing-piece-${pieces[i].order}'),
+                            ),
+                          ),
                           DataCell(
                             Text(_ms(pieces[i].plannedArrival.offsetMs)),
                           ),

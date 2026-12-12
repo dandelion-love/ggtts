@@ -4,32 +4,39 @@
   "devices": {
     "SM-F946W": {
       "release": "v1.0.9",
-      "commit": "7c65495cc9491e66ffc221eb81dc5b18f771b095",
+      "commit": "e080855d0d7e449fe1383fdf62648bb5419073af",
       "reads": {
         "epub-chapter": {
           "chapter 1 start": {
             "ended": "stopped",
-            "rtf": 0.9,
-            "first_audio_s": 6.1
+            "rtf": 0.68,
+            "first_audio_s": 5.5
+          }
+        },
+        "fresh-install": {
+          "short line": {
+            "ended": "completed",
+            "rtf": 1.09,
+            "first_audio_s": 4.9
           }
         },
         "long-chunks": {
           "long chunks (ceiling 120)": {
             "ended": "completed",
-            "rtf": 0.89,
-            "first_audio_s": 59.2
+            "rtf": 0.56,
+            "first_audio_s": 5.5
           }
         },
         "replay": {
           "story start, render again": {
             "ended": "completed",
             "rtf": 0.56,
-            "first_audio_s": 3.7
+            "first_audio_s": 3.9
           },
           "story start, rendered": {
             "ended": "completed",
-            "rtf": 0.63,
-            "first_audio_s": 5.0
+            "rtf": 0.56,
+            "first_audio_s": 4.4
           },
           "story start, spoken again": {
             "ended": "completed",
@@ -40,213 +47,217 @@
         "short-line": {
           "short line": {
             "ended": "completed",
-            "rtf": 1.04,
-            "first_audio_s": 4.8
+            "rtf": 1.14,
+            "first_audio_s": 4.9
           }
         },
         "size-ladder": {
           "size 100 hk-100-a": {
             "ended": "completed",
-            "rtf": 0.66,
-            "first_audio_s": 6.7
+            "rtf": 0.47,
+            "first_audio_s": 3.7
           },
           "size 100 hk-100-b": {
             "ended": "completed",
-            "rtf": 0.55,
-            "first_audio_s": 4.0
+            "rtf": 0.72,
+            "first_audio_s": 7.5
           },
           "size 100 hk-100-c": {
             "ended": "completed",
-            "rtf": 0.93,
-            "first_audio_s": 5.2
+            "rtf": 0.54,
+            "first_audio_s": 7.8
           },
           "size 15 hk-015-a": {
             "ended": "completed",
-            "rtf": 1.31,
-            "first_audio_s": 3.7
+            "rtf": 0.86,
+            "first_audio_s": 3.0
           },
           "size 15 hk-015-b": {
             "ended": "completed",
-            "rtf": 1.29,
-            "first_audio_s": 3.1
+            "rtf": 1.02,
+            "first_audio_s": 3.9
           },
           "size 15 hk-015-c": {
             "ended": "completed",
-            "rtf": 1.08,
-            "first_audio_s": 2.2
+            "rtf": 1.09,
+            "first_audio_s": 3.2
           },
           "size 150 hk-150-a": {
             "ended": "completed",
-            "rtf": 0.64,
-            "first_audio_s": 5.9
+            "rtf": 0.79,
+            "first_audio_s": 9.0
           },
           "size 150 hk-150-b": {
             "ended": "completed",
-            "rtf": 0.57,
-            "first_audio_s": 6.5
+            "rtf": 0.6,
+            "first_audio_s": 6.1
           },
           "size 150 hk-150-c": {
             "ended": "completed",
-            "rtf": 0.72,
-            "first_audio_s": 9.0
+            "rtf": 0.69,
+            "first_audio_s": 7.9
           },
           "size 20 hk-020-a": {
             "ended": "completed",
-            "rtf": 1.18,
-            "first_audio_s": 5.4
+            "rtf": 1.32,
+            "first_audio_s": 8.0
           },
           "size 20 hk-020-b": {
             "ended": "completed",
-            "rtf": 1.08,
-            "first_audio_s": 5.1
+            "rtf": 1.0,
+            "first_audio_s": 5.6
           },
           "size 20 hk-020-c": {
             "ended": "completed",
-            "rtf": 1.14,
-            "first_audio_s": 5.0
+            "rtf": 0.95,
+            "first_audio_s": 5.4
           },
           "size 240 hk-240-a": {
             "ended": "completed",
-            "rtf": 0.67,
-            "first_audio_s": 7.8
+            "rtf": 0.47,
+            "first_audio_s": 5.8
           },
           "size 240 hk-240-b": {
             "ended": "completed",
-            "rtf": 0.73,
-            "first_audio_s": 6.9
+            "rtf": 0.62,
+            "first_audio_s": 6.4
           },
           "size 240 hk-240-c": {
             "ended": "completed",
-            "rtf": 0.73,
-            "first_audio_s": 9.2
+            "rtf": 0.56,
+            "first_audio_s": 6.7
           },
           "size 25 hk-025-a": {
             "ended": "completed",
-            "rtf": 0.79,
+            "rtf": 0.82,
             "first_audio_s": 5.0
           },
           "size 25 hk-025-b": {
             "ended": "completed",
-            "rtf": 1.25,
-            "first_audio_s": 7.2
+            "rtf": 1.01,
+            "first_audio_s": 5.7
           },
           "size 25 hk-025-c": {
             "ended": "completed",
-            "rtf": 1.16,
-            "first_audio_s": 4.3
+            "rtf": 0.81,
+            "first_audio_s": 6.4
           },
           "size 30 hk-030-a": {
             "ended": "completed",
-            "rtf": 1.04,
-            "first_audio_s": 5.4
+            "rtf": 0.93,
+            "first_audio_s": 8.3
           },
           "size 30 hk-030-b": {
             "ended": "completed",
-            "rtf": 1.46,
-            "first_audio_s": 14.2
+            "rtf": 1.21,
+            "first_audio_s": 11.8
           },
           "size 30 hk-030-c": {
             "ended": "completed",
-            "rtf": 1.45,
-            "first_audio_s": 6.0
+            "rtf": 0.89,
+            "first_audio_s": 7.7
           },
           "size 60 hk-060-a": {
             "ended": "completed",
-            "rtf": 0.93,
-            "first_audio_s": 5.3
+            "rtf": 0.56,
+            "first_audio_s": 7.4
           },
           "size 60 hk-060-b": {
             "ended": "completed",
-            "rtf": 0.79,
-            "first_audio_s": 5.0
+            "rtf": 0.76,
+            "first_audio_s": 8.1
           },
           "size 60 hk-060-c": {
             "ended": "completed",
-            "rtf": 1.03,
-            "first_audio_s": 6.2
+            "rtf": 0.76,
+            "first_audio_s": 11.2
           }
         },
         "stop-and-speak-again": {
           "speak again": {
             "ended": "completed",
-            "rtf": 1.04,
-            "first_audio_s": 4.4
+            "rtf": 1.0,
+            "first_audio_s": 4.2
           },
           "stopped story": {
             "ended": "stopped",
-            "rtf": 1.19,
-            "first_audio_s": 2.2
+            "rtf": 1.03,
+            "first_audio_s": 3.1
           }
         },
         "story-154": {
           "story start": {
             "ended": "completed",
-            "rtf": 0.59,
+            "rtf": 0.58,
             "first_audio_s": 4.0
           }
         },
         "story-46s": {
           "whole story": {
             "ended": "completed",
-            "rtf": 0.55,
-            "first_audio_s": 2.3
+            "rtf": 0.46,
+            "first_audio_s": 3.5
           }
         },
         "ui-benchmark": {
           "benchmark median": {
             "ended": "completed",
-            "rtf": 0.523,
-            "first_audio_s": 5.22
+            "rtf": 0.492,
+            "first_audio_s": 5.01
           }
         },
         "voice-and-decoder": {
           "hk_voice_777 on ggml": {
             "ended": "completed",
-            "rtf": 2.88,
-            "first_audio_s": 16.8
+            "rtf": 2.6,
+            "first_audio_s": 15.2
           }
         }
       },
       "sources": {
         "epub-chapter": {
-          "release": "v1.0.8",
-          "commit": "72b5da8709871e51a204db0ec3b1003b6c601ca7"
+          "release": "v1.0.9",
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
+        },
+        "fresh-install": {
+          "release": "v1.0.9",
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
         },
         "long-chunks": {
-          "release": "v1.0.8",
-          "commit": "72b5da8709871e51a204db0ec3b1003b6c601ca7"
+          "release": "v1.0.9",
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
         },
         "replay": {
           "release": "v1.0.9",
-          "commit": "7c65495cc9491e66ffc221eb81dc5b18f771b095"
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
         },
         "short-line": {
-          "release": "v1.0.8",
-          "commit": "72b5da8709871e51a204db0ec3b1003b6c601ca7"
+          "release": "v1.0.9",
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
         },
         "size-ladder": {
           "release": "v1.0.9",
-          "commit": "7c65495cc9491e66ffc221eb81dc5b18f771b095"
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
         },
         "stop-and-speak-again": {
-          "release": "v1.0.8",
-          "commit": "72b5da8709871e51a204db0ec3b1003b6c601ca7"
+          "release": "v1.0.9",
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
         },
         "story-154": {
-          "release": "v1.0.8",
-          "commit": "72b5da8709871e51a204db0ec3b1003b6c601ca7"
+          "release": "v1.0.9",
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
         },
         "story-46s": {
-          "release": "v1.0.8",
-          "commit": "72b5da8709871e51a204db0ec3b1003b6c601ca7"
+          "release": "v1.0.9",
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
         },
         "ui-benchmark": {
           "release": "v1.0.9",
-          "commit": "7c65495cc9491e66ffc221eb81dc5b18f771b095"
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
         },
         "voice-and-decoder": {
           "release": "v1.0.9",
-          "commit": "7c65495cc9491e66ffc221eb81dc5b18f771b095"
+          "commit": "e080855d0d7e449fe1383fdf62648bb5419073af"
         }
       }
     }

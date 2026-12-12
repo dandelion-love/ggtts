@@ -42,6 +42,9 @@ fn each_surface_is_read_from_its_source() {
         "threads",
         "seed",
         "callback",
+        "on_timing",
+        "timing_user",
+        "piece_user",
     ] {
         assert!(has(Surface::C, n), "{n} not read from ggtts.h: {:?}", s[2].1);
     }

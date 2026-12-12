@@ -200,6 +200,12 @@ extern "C" fn collect_timing_values(user: *mut c_void, event_json: *const std::f
     0
 }
 
+extern "C" fn refuse_first_timing_value(user: *mut c_void, event_json: *const std::ffi::c_char) -> i32 {
+    let events = unsafe { &mut *(user as *mut Vec<serde_json::Value>) };
+    events.push(serde_json::from_slice(unsafe { std::ffi::CStr::from_ptr(event_json) }.to_bytes()).unwrap());
+    1
+}
+
 fn read_timing_schema() -> jsonschema::Validator {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-read-timing-1.schema.json");
     let schema: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -451,6 +457,38 @@ fn timing_observation_preserves_pcm_sink_stop() {
     );
     assert_eq!(ggtts_free(plain_handle), GGTTS_OK);
     assert_eq!(ggtts_free(traced_handle), GGTTS_OK);
+}
+
+#[test]
+fn timing_refusal_stops_terminal_error_reporting_after_the_rejected_event() {
+    let (_, h) = load("fake", None, None);
+    let text = c(TEXT);
+    let raw = c(r#"{"output":{"stream":"raw"}}"#);
+    let mut audio = StopAfterAudio {
+        pieces: AudioPieces {
+            lens: Vec::new(),
+            samples: Vec::new(),
+            rates: Vec::new(),
+        },
+    };
+    let mut events: Vec<serde_json::Value> = Vec::new();
+    let code = unsafe {
+        ggtts_render_opts_timing_cancellable(
+            h,
+            text.as_ptr(),
+            raw.as_ptr(),
+            0,
+            Some(refuse_first_timing_value),
+            &mut events as *mut _ as *mut c_void,
+            Some(stop_after_one_audio_piece),
+            &mut audio as *mut StopAfterAudio as *mut c_void,
+        )
+    };
+    assert_eq!(code, GGTTS_ERR_STOPPED, "{}", last_error());
+    assert_eq!(audio.pieces.lens.len(), 1);
+    assert_eq!(events.len(), 1, "the timing sink is not called again after refusal");
+    assert_eq!(events[0]["ev"], "read_start");
+    assert_eq!(ggtts_free(h), GGTTS_OK);
 }
 
 #[test]

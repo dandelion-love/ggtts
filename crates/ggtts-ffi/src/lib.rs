@@ -2527,6 +2527,12 @@ mod cancellation_ffi_tests {
         0
     }
 
+    extern "C" fn refuse_first_timing_json(user: *mut c_void, event_json: *const c_char) -> i32 {
+        let events = unsafe { &mut *(user as *mut Vec<serde_json::Value>) };
+        events.push(serde_json::from_slice(unsafe { CStr::from_ptr(event_json) }.to_bytes()).unwrap());
+        1
+    }
+
     fn cancellable_fake_handle() -> u64 {
         let (started, _waiting) = mpsc::channel();
         register(
@@ -2604,6 +2610,38 @@ mod cancellation_ffi_tests {
         assert!(!events
             .iter()
             .any(|e| e["ev"] == "piece_plan" || e["ev"] == "piece_delivery"));
+
+        // A callback refusal while reporting a cancellation terminal stops subsequent notifications.
+        let refused_handle = cancellable_fake_handle();
+        let mut refused_token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut refused_token) }, GGTTS_OK);
+        let mut refused = CancelOnPiece {
+            token: refused_token,
+            pieces: Vec::new(),
+            samples: Vec::new(),
+        };
+        let mut refused_events: Vec<serde_json::Value> = Vec::new();
+        let refused_code = unsafe {
+            ggtts_render_opts_timing_cancellable(
+                refused_handle,
+                text.as_ptr(),
+                raw.as_ptr(),
+                refused_token,
+                Some(refuse_first_timing_json),
+                &mut refused_events as *mut _ as *mut c_void,
+                Some(cancel_on_first_piece),
+                &mut refused as *mut CancelOnPiece as *mut c_void,
+            )
+        };
+        assert_eq!(refused_code, plain_code);
+        assert_eq!(last_error(), plain_error);
+        assert_eq!(refused.pieces, plain.pieces);
+        assert_eq!(refused.samples, plain.samples);
+        assert_eq!(refused_events.len(), 1);
+        assert_eq!(refused_events[0]["ev"], "read_start");
+        assert_eq!(ggtts_cancel_free(refused_token), GGTTS_OK);
+        assert_eq!(ggtts_free(refused_handle), GGTTS_OK);
+
         assert_eq!(ggtts_cancel_free(plain_token), GGTTS_OK);
         assert_eq!(ggtts_cancel_free(traced_token), GGTTS_OK);
         assert_eq!(ggtts_free(plain_handle), GGTTS_OK);

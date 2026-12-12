@@ -481,4 +481,95 @@ mod tests {
             assert!(validator.is_valid(&value), "invalid event: {value}");
         }
     }
+
+    #[test]
+    fn delivery_rate_is_the_read_callback_rate_even_when_decoder_rate_changes() {
+        let profile = Profile {
+            name: "test",
+            protocol: "test",
+            story_ceiling: 45,
+            passage_ceiling: 45,
+            min_chunk_chars: 1,
+            split_marks: &['，', '。'],
+            unmarked_joiner: '，',
+            split_at_sentence_end: false,
+            sentence_end_marks: &['。'],
+            first_chunk_ceiling: 0,
+            balance_rows: 0,
+            balance_opening: 0,
+            stream_rate: crate::planning::StreamRate::UNKNOWN,
+            redraw: 0,
+            edge_s: 0.0,
+            top_db: 40.0,
+            runaway_spc: 1.0,
+            silent_spc: 0.0,
+            pauses: &[],
+            default_pause_s: 0.0,
+            para_extra_s: 0.0,
+            hold_clause_s: 0.0,
+            hold_sentence_s: 0.0,
+            objectives: crate::planning::Objectives::DEFAULT,
+            target_rms_db: -20.0,
+            level_floor: 0.001,
+            clip: 1.0,
+        };
+        let plan = [
+            PlannedChunk {
+                para: 0,
+                text: "a".into(),
+                punct: "".into(),
+                last_in_para: false,
+            },
+            PlannedChunk {
+                para: 0,
+                text: "b".into(),
+                punct: "".into(),
+                last_in_para: true,
+            },
+        ];
+        let record = |i, decoded_sample_rate, span| crate::pipeline::ChunkRecord {
+            i,
+            text: plan[i].text.clone(),
+            seed: i as u64,
+            redraws: 0,
+            decoded_samples: 2,
+            decoded_sample_rate,
+            frames_generated: 1,
+            timings: None,
+            trim_lead_samples: 0,
+            trim_tail_samples: 0,
+            trim_applied: false,
+            first_draw_defect: None,
+            final_defect: None,
+            s_per_char: 0.1,
+            first_s_per_char: 0.1,
+            span,
+            stop: crate::engine::Stop::Eos,
+        };
+        let read = crate::pipeline::Read {
+            chunks: vec![record(0, 16_000, (0, 2)), record(1, 48_000, (2, 4))],
+            samples: vec![0.1; 4],
+            sample_rate: 16_000,
+            gain: None,
+            frames_generated: 2,
+            timings: None,
+            stream: None,
+            batches: Vec::new(),
+            batch_decode: None,
+            planned_ready_s: None,
+        };
+        let events = events_for_read("r-mixed", &read, &plan, "ab", &profile, &[0, 1]).unwrap();
+        let deliveries = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::PieceDelivery {
+                    sample_rate,
+                    decoded_sample_rate,
+                    ..
+                } => Some((*sample_rate, *decoded_sample_rate)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(deliveries, [(16_000, 16_000), (16_000, 48_000)]);
+    }
 }

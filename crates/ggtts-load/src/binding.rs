@@ -1140,7 +1140,9 @@ fn render_document_inner(
             });
             for event in terminal_events {
                 if let Ok(line) = event.to_json_line() {
-                    let _ = sink(&line);
+                    if !sink(&line) {
+                        break;
+                    }
                 }
             }
         }
@@ -1162,7 +1164,9 @@ fn render_document_inner(
             });
             for event in terminal_events {
                 if let Ok(line) = event.to_json_line() {
-                    let _ = sink(&line);
+                    if !sink(&line) {
+                        break;
+                    }
                 }
             }
         }

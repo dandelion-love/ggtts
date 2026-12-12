@@ -202,6 +202,8 @@ def check_device_report(path, commit, flows, check_speed=None):
         return dict(entry, status="incomplete", reason=f"unreadable device report: {exc}")
     entry.update(phone=data.get("phone"), run_id=data.get("run_id"), commit=data.get("commit"),
                  build=data.get("build"))
+    if data.get("cool_to") is not None:  # device_flows.py --cool-to: each flow started after this wait
+        entry.update(cool_to=data["cool_to"], cool_downs=data.get("cool_downs") or [])
     problems = []
     if data.get("schema") != DEVICE_FLOWS_SCHEMA:
         problems.append(f"schema {data.get('schema')!r}, not {DEVICE_FLOWS_SCHEMA}")

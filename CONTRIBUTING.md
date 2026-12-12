@@ -135,7 +135,9 @@ gate one of:
 * `--device-serial SERIAL`: a phone attached to the gate's own host. The gate builds the app's native libraries
   (`apps/flutter/tool/build_native.sh android`) and runs every flow with `--fresh`.
 * `--device-report PATH`: the `report.json` of `device_flows.py --fresh`, run on a phone host from a clean checkout
-  of the gated commit (for example when the GPU host cannot reach the phone).
+  of the gated commit (for example when the GPU host cannot reach the phone). Add `--cool-to 33` to measure each
+  flow on a cool phone: a phone that heats over a full run reads its later flows slower. The gate's `device` entry
+  then carries the report's `cool_downs`.
 * `--device-waiver "REASON"`: promote without a passing device report. The report's `device` stage then reads
   `waived`, with the reason, who gave it, when, and whatever the device stage found without it.
 

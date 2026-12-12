@@ -33,5 +33,69 @@ class DefinesTest(unittest.TestCase):
             flows.flow_defines("x" * (flows.DEFINES_LIMIT + 1), ["short-line"])
 
 
+class FakePhone:
+    """An adb stand-in: temperatures from a list (one reading per call, the last repeated), the app's files as a
+    dict, and every shell command kept."""
+
+    def __init__(self, temps):
+        self.temps, self.files, self.commands = list(temps), {}, []
+
+    def shell(self, cmd, check=True, timeout=120):
+        self.commands.append(cmd)
+        if cmd == "dumpsys battery":
+            bat, _ = self.temps[0]
+            return f"Current Battery Service state:\n  level: 80\n  temperature: {int(bat * 10)}\n"
+        if cmd == "dumpsys thermalservice":
+            _, ap = self.temps.pop(0) if len(self.temps) > 1 else self.temps[0]
+            return f"Current temperatures from HAL:\n\tTemperature{{mValue={ap}, mType=0, mName=AP, mStatus=0}}\n"
+        prefix = f"run-as {flows.PACKAGE} "
+        if cmd.startswith(prefix + "touch files/"):
+            self.files[cmd.split("files/", 1)[1]] = ""
+        elif cmd.startswith(prefix + "rm -f "):
+            for name in cmd.split("files/")[1:]:
+                self.files.pop(name.strip(), None)
+        return ""
+
+
+class CoolTest(unittest.TestCase):
+    def cooler(self, temps, **kw):
+        phone, now = FakePhone(temps), [0.0]
+        helper = flows.CoolHelper(phone, 33.0, poll_s=10, clock=lambda: now[0], **kw)
+        helper.stop.wait = lambda s: now.__setitem__(0, now[0] + s)  # time passes only when the helper waits
+        return helper, phone
+
+    def test_a_flow_waits_the_rest_then_until_both_sensors_are_cool(self):
+        # Cool at once: still rests the minimum. Then hot for three polls: waits for the processor too.
+        helper, phone = self.cooler([(31.0, 32.0)], min_s=120)
+        wait = helper.cool("short-line")
+        self.assertEqual((wait["waited_s"], wait["timed_out"]), (120, False))
+        self.assertEqual(wait["end"], {"battery_c": 31.0, "ap_c": 32.0})
+        self.assertIn(flows.COOL_GO, phone.files)
+        helper, _ = self.cooler([(31.0, 40.0)] * 16 + [(31.0, 33.0)], min_s=120)
+        wait = helper.cool("size-ladder")
+        self.assertGreater(wait["waited_s"], 120)
+        self.assertEqual((wait["start"]["ap_c"], wait["end"]["ap_c"], wait["timed_out"]), (40.0, 33.0, False))
+
+    def test_a_phone_that_never_cools_starts_the_flow_at_the_cap(self):
+        helper, phone = self.cooler([(36.0, 45.0)], min_s=120, max_s=600)
+        wait = helper.cool("replay")
+        self.assertEqual((wait["waited_s"], wait["timed_out"]), (600, True))
+        self.assertIn(flows.COOL_GO, phone.files)
+        self.assertEqual(helper.waits, [wait])
+
+    def test_cool_enough_needs_every_sensor_read_at_or_under_the_target(self):
+        self.assertTrue(flows.cool_enough({"battery_c": 33.0, "ap_c": None}, 33.0))
+        self.assertFalse(flows.cool_enough({"battery_c": 33.0, "ap_c": 33.1}, 33.0))
+        self.assertFalse(flows.cool_enough({"battery_c": None, "ap_c": None}, 33.0))
+
+    def test_the_gate_define_is_set_only_with_cool_to(self):
+        self.assertNotIn("FLOW_COOL_GATE", flows.flow_defines("r", ["short-line"]))
+        self.assertEqual(flows.flow_defines("r", ["short-line"], cool=True)["FLOW_COOL_GATE"], "true")
+        source = (MODULE.parents[1] / "integration_test" / "app_flows_test.dart").read_text(encoding="utf-8")
+        self.assertIn("bool.fromEnvironment('FLOW_COOL_GATE')", source)
+        self.assertIn(f"'${{dir.path}}/{flows.COOL_WAIT.split('/')[1]}'", source)
+        self.assertIn(f"'${{dir.path}}/{flows.COOL_GO.split('/')[1]}'", source)
+
+
 if __name__ == "__main__":
     unittest.main()

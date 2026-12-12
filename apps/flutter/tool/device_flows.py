@@ -204,6 +204,68 @@ def find(nodes, *labels: str, exact: bool = True):
     return None
 
 
+COOL_WAIT, COOL_GO = "ui-flows/cool-wait.txt", "ui-flows/cool-go.txt"  # under the app's files folder
+COOL_MIN_S = 120  # --cool-to: the least rest before a flow
+COOL_MAX_S = 2400  # --cool-to: the longest wait before a flow; past it the flow starts and the wait is a timeout
+
+
+def phone_temps(adb: Adb) -> dict[str, float | None]:
+    """The battery temperature and, where the phone names one, the application processor's (AP) sensor, in C."""
+    bat = re.search(r"^\s*temperature:\s*(-?\d+)", adb.shell("dumpsys battery", check=False), re.M)
+    ap = re.search(r"mValue=(-?[\d.]+), mType=\d+, mName=AP\b", adb.shell("dumpsys thermalservice", check=False))
+    return {"battery_c": int(bat.group(1)) / 10 if bat else None, "ap_c": float(ap.group(1)) if ap else None}
+
+
+def cool_enough(temps: dict[str, float | None], target: float) -> bool:
+    """At or under the target on every sensor the phone gave, and at least one sensor read."""
+    seen = [v for v in temps.values() if v is not None]
+    return bool(seen) and all(v <= target for v in seen)
+
+
+class CoolHelper(threading.Thread):
+    """With --cool-to: before each flow the test writes COOL_WAIT (the flow's name) and waits for COOL_GO. This rests
+    the phone at least `min_s`, then until cool_enough() or `max_s`, then writes COOL_GO, and records each wait."""
+
+    def __init__(self, adb: Adb, target: float, min_s: float = COOL_MIN_S, max_s: float = COOL_MAX_S,
+                 poll_s: float = 10, clock=time.monotonic):
+        super().__init__(daemon=True)
+        self.adb, self.target, self.min_s, self.max_s, self.poll_s, self.clock = adb, target, min_s, max_s, poll_s, clock
+        self.stop = threading.Event()
+        self.waits: list[dict[str, object]] = []
+
+    def app(self, cmd: str) -> str:
+        return self.adb.shell(f"run-as {PACKAGE} {cmd}", check=False)
+
+    def run(self) -> None:
+        while not self.stop.is_set():
+            try:
+                flow = self.app(f"cat files/{COOL_WAIT}").strip()
+                if flow and "No such file" not in flow:
+                    self.cool(flow)
+            except Exception as e:  # a failed poll is retried; the test's own wait limit ends a stuck run
+                say(f"cool: poll failed: {e}")
+            self.stop.wait(2)
+
+    def cool(self, flow: str) -> dict[str, object]:
+        start, before = self.clock(), phone_temps(self.adb)
+        timed_out = False
+        while not self.stop.is_set():
+            waited = self.clock() - start
+            if waited >= self.min_s and cool_enough(phone_temps(self.adb), self.target):
+                break
+            if waited >= self.max_s:
+                timed_out = True
+                break
+            self.stop.wait(self.poll_s)
+        wait = {"flow": flow, "waited_s": round(self.clock() - start), "start": before, "end": phone_temps(self.adb),
+                "timed_out": timed_out}
+        self.waits.append(wait)
+        say(f"cool: {flow} after {wait['waited_s']} s, {wait['end']}" + (" (timed out)" if timed_out else ""))
+        self.app(f"rm -f files/{COOL_WAIT}")
+        self.app(f"touch files/{COOL_GO}")
+        return wait
+
+
 class PickerHelper(threading.Thread):
     """Answers the system document pickers the flows open: chooses FOLDER for the model folder, EPUB for a book.
 
@@ -333,10 +395,13 @@ TEXTS_FILE = "flow_texts.json"  # in the app's external files folder; the test r
 DEFINES_LIMIT = 1000  # characters of dart-define values, all of which Gradle gets on its command line
 
 
-def flow_defines(run_id: str, chosen: list[str]) -> dict[str, str]:
+def flow_defines(run_id: str, chosen: list[str], cool: bool = False) -> dict[str, str]:
     """The dart-defines the flows run with: short values only, since Flutter passes each to Gradle on its command
-    line, and a Windows command line holds about 8,000 characters. The texts travel as a file (TEXTS_FILE)."""
+    line, and a Windows command line holds about 8,000 characters. The texts travel as a file (TEXTS_FILE). With
+    `cool`, the test waits for the host's signal (CoolHelper) before each flow."""
     defines = {"FLOW_TEXTS_FILE": TEXTS_FILE, "FLOW_RUN_ID": run_id, "FLOW_ONLY": ",".join(chosen)}
+    if cool:
+        defines["FLOW_COOL_GATE"] = "true"  # bool.fromEnvironment reads only "true"
     size = sum(len(k) + len(v) for k, v in defines.items())
     if size > DEFINES_LIMIT:
         raise SystemExit(f"device_flows: dart-defines are {size} characters, over {DEFINES_LIMIT}")
@@ -1003,7 +1068,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--flows", default="", help=f"comma-separated subset of: {','.join(FLOWS)}")
     ap.add_argument("--flutter", default=shutil.which("flutter") or "flutter")
     ap.add_argument("--adb", default=shutil.which("adb") or "adb")
-    ap.add_argument("--timeout-min", type=float, default=180, help="whole-run limit")
+    ap.add_argument("--timeout-min", type=float, default=180,
+                    help="whole-run limit; with --cool-to, each flow's longest wait is added to it")
+    ap.add_argument("--cool-to", type=float, metavar="C",
+                    help="before each flow, rest the phone until its battery and processor (AP sensor, where it has "
+                         "one) read C or below, so every flow is measured cold; each wait is recorded in the report")
+    ap.add_argument("--cool-min-s", type=float, default=COOL_MIN_S, help="with --cool-to, the least rest before a flow")
+    ap.add_argument("--cool-max-s", type=float, default=COOL_MAX_S,
+                    help="with --cool-to, the longest wait before a flow; the flow then starts and the wait is "
+                         "recorded as timed out")
     ap.add_argument("--check-speed", type=Path, metavar="REPORT",
                     help="print the speed verdict for a report: the clip-size bar and the baseline comparison")
     ap.add_argument("--record-baseline", type=Path, metavar="REPORT", nargs="+",
@@ -1083,7 +1156,8 @@ def main(argv: list[str] | None = None) -> int:
         adb.shell(f"mkdir -p {app_files}")
         adb.run("push", str(texts_file), f"{app_files}/{TEXTS_FILE}")
         defines = Path(tmp) / "flows.json"
-        defines.write_text(json.dumps(flow_defines(run_id, chosen)), encoding="utf-8")
+        defines.write_text(json.dumps(flow_defines(run_id, chosen, cool=args.cool_to is not None)),
+                           encoding="utf-8")
         # Kotlin's incremental caches fail to close on a Windows build whose pub cache is on another drive; the flows
         # build is a one-off, so it compiles without them.
         opts = os.environ.get("GRADLE_OPTS", "")
@@ -1101,6 +1175,11 @@ def main(argv: list[str] | None = None) -> int:
         say(" ".join(cmd))
         helper = PickerHelper(adb)
         helper.start()
+        cooler = None
+        if args.cool_to is not None:
+            adb.shell(f"run-as {PACKAGE} rm -f files/{COOL_WAIT} files/{COOL_GO}", check=False)
+            cooler = CoolHelper(adb, args.cool_to, args.cool_min_s, args.cool_max_s)
+            cooler.start()
         # The engine's own log, from now on (the phone's clock), for the gaps and step times of each read.
         since = adb.shell("date +%s", check=False).strip()
         engine_path = args.out / "engine-log.txt"
@@ -1119,13 +1198,16 @@ def main(argv: list[str] | None = None) -> int:
                     env=env,
                     stdout=log,
                     stderr=subprocess.STDOUT,
-                    timeout=args.timeout_min * 60,
+                    timeout=args.timeout_min * 60 + (len(chosen) * args.cool_max_s if cooler else 0),
                 )
                 code = p.returncode
             except subprocess.TimeoutExpired:
                 code = "timeout"
         helper.stop.set()
         helper.join(5)
+        if cooler:
+            cooler.stop.set()
+            cooler.join(15)
         seconds = round(time.monotonic() - started)
         time.sleep(2)  # the last read's end event
         logcat.terminate()
@@ -1188,6 +1270,8 @@ def main(argv: list[str] | None = None) -> int:
         "engine_log": {"file": engine_path.name, "reads": len(engine), "attached": attached},
         "flows": flows,
         "picker_steps": helper.log,
+        "cool_to": args.cool_to,
+        "cool_downs": cooler.waits if cooler else [],
         "log": log_path.name,
     }
     speed = check_speed(report, sizes="size-ladder" in chosen)

@@ -102,9 +102,34 @@ void main() {
       ReadTimingTrace.parseJsonLines(source),
     );
     expect(result.pieces.last.stages['delivery']?.status, 'unsupported');
+    expect(result.generationMs, isNull);
     // The separately observed piece_delivery event remains valid evidence.
     expect(result.pieces.last.estimatedArrivalMs, 11981);
   });
+
+  test(
+    'uses read-level generation wall time when batching prevents attribution',
+    () {
+      final batched = fixture.replaceFirst(
+        '{"format":"ggtts-read-timing/1","ev":"read_end","read_id":"r0","status":"completed","delivered_samples":4517}',
+        '{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r0","piece_id":"p0","order":0,"stage":"generate","status":"unsupported"}\n'
+            '{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"r0","piece_id":"p1","order":1,"stage":"generate","status":"unsupported"}\n'
+            '{"format":"ggtts-read-timing/1","ev":"read_end","read_id":"r0","status":"completed","delivered_samples":4517,"generation_ms":2376}',
+      );
+      final snapshot = const ReadTimingReducer().reduce(
+        ReadTimingTrace.parseJsonLines(batched),
+      );
+      expect(
+        snapshot.pieces.every(
+          (piece) => piece.stages['generate']?.status == 'unsupported',
+        ),
+        isTrue,
+      );
+      expect(snapshot.generationMs, 2376);
+      expect(snapshot.toJson()['generation_ms'], 2376);
+      expect(snapshot.retainedRtf, closeTo(2376 / 4517, 1e-9));
+    },
+  );
 
   test(
     'keeps cancelled delivery evidence without inventing a plan or audio',

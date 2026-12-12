@@ -30,7 +30,7 @@ class LiveBenchmarkReadList extends StatelessWidget {
         key: Key('benchmark-read-${read.id}'),
         title: Text('${read.id} · attempt ${read.attempt ?? index + 1}'),
         subtitle: Text(
-          '${fixture == null ? 'Fixture unavailable' : 'Fixture ${fixture.id}'} · ${actualLength == null ? 'actual length unknown' : '$actualLength Unicode characters'} · ${read.completed ? 'read completed' : 'read incomplete'} · gate verdict not recorded · trace ${read.timingTraceStatus}',
+          '${fixture == null ? 'Fixture unavailable' : 'Fixture ${fixture.id}'} · ${actualLength == null ? 'actual length unknown' : '$actualLength Unicode characters'} · ${read.completed ? 'read completed' : 'read incomplete'} · gate verdict not recorded · trace ${read.timingTraceStatus}${read.timingUnavailableReason == null ? '' : ' · ${read.timingUnavailableReason}'}',
         ),
         trailing: const Icon(Icons.chevron_right),
         onTap: fixture == null || read.timingTraceStatus != 'captured'

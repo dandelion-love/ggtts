@@ -539,6 +539,9 @@ Future<void> renderWithSession(
           onTiming: request['captureReadTiming'] == true
               ? (line) => port.send({'readTimingEvent': line})
               : null,
+          onTimingUnavailable: request['captureReadTiming'] == true
+              ? (reason) => port.send({'timingUnavailable': reason})
+              : null,
           cancellationToken: cancellable ? request['token'] as int : null,
           adaptivePlanningClock: request['adaptivePlanningOpening'] is int
               ? request['adaptiveClock'] as int
@@ -1555,6 +1558,7 @@ class _ReadPageState extends State<ReadPage> {
   Map<String, Object?>? _diagnosticEvidence;
   final List<DeliveryTiming> _deliveryTimings = [];
   final List<String> _readTimingEvents = [];
+  String? _readTimingUnavailableReason;
 
   /// The current read reached its end (#850): set only where the queue is
   /// marked completed, cleared when a read starts. Anything else (running,
@@ -3379,6 +3383,7 @@ class _ReadPageState extends State<ReadPage> {
     _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
     _readTimingEvents.clear();
+    _readTimingUnavailableReason = null;
     _readCompleted = false;
     _adaptiveTrialId = null;
     _adaptiveClockId = null;
@@ -3745,8 +3750,7 @@ class _ReadPageState extends State<ReadPage> {
           if (followAudio || followHandoff || followGeneration)
             'followEvidence': true,
           'boundaryEvents': _adaptiveTrial,
-          'captureReadTiming':
-              (_playbackDiagnostics || benchmarkText != null) && _cancellable,
+          'captureReadTiming': _playbackDiagnostics || benchmarkText != null,
           'adaptiveTrial': _adaptiveTrial,
           if (_adaptiveTrial && _adaptiveOpening != null)
             'adaptivePlanningOpening': _adaptiveOpening,
@@ -4177,6 +4181,14 @@ class _ReadPageState extends State<ReadPage> {
                   }
                 } catch (_) {}
               }
+            }
+            continue;
+          }
+          if (message['timingUnavailable'] is String) {
+            _readTimingUnavailableReason =
+                message['timingUnavailable'] as String;
+            if (_playbackDiagnostics && mounted) {
+              setState(() {});
             }
             continue;
           }
@@ -4642,6 +4654,7 @@ class _ReadPageState extends State<ReadPage> {
               timingTraceJsonl: _readTimingEvents.isEmpty
                   ? null
                   : _readTimingEvents.join('\n'),
+              timingUnavailableReason: _readTimingUnavailableReason,
               appClockMs: {
                 'tap': 0,
                 'model_ready': _loadedAfter?.inMilliseconds,
@@ -4762,20 +4775,7 @@ class _ReadPageState extends State<ReadPage> {
         return;
       }
       try {
-        final parsed = ReadTimingTrace.parseJsonLines(read.timingTraceJsonl!);
-        final savedAppClock = read.timingSnapshot?['app_clock_ms'];
-        final snapshot = const ReadTimingReducer().reduce(
-          parsed,
-          legacyRtf: read.rtf,
-          appClockMs: savedAppClock is Map
-              ? Map<String, int?>.from(savedAppClock)
-              : const {},
-        );
-        if (jsonEncode(snapshot.toJson()) != jsonEncode(read.timingSnapshot)) {
-          throw const ReadTimingFormatException(
-            'saved timing snapshot does not match its trace',
-          );
-        }
+        final snapshot = readTimingSnapshotFromSavedRead(read);
         await showDialog<void>(
           context: context,
           builder: (dialogContext) => Dialog.fullscreen(
@@ -5959,10 +5959,15 @@ class _ReadPageState extends State<ReadPage> {
                           ),
                         ],
                       ],
-                      if (_playbackDiagnostics &&
-                          _readTimingEvents.isNotEmpty) ...[
+                      if (_playbackDiagnostics) ...[
                         const SizedBox(height: 10),
-                        if (_readTimingSnapshot() case final snapshot?)
+                        if (_readTimingEvents.isEmpty)
+                          Text(
+                            _readTimingUnavailableReason ??
+                                'Collecting timing trace…',
+                            key: const Key('read_timing_unavailable'),
+                          )
+                        else if (_readTimingSnapshot() case final snapshot?)
                           PlaybackTimingPanel(
                             snapshot: snapshot,
                             inputText: _diagnosticInputText,
@@ -5984,6 +5989,7 @@ class _ReadPageState extends State<ReadPage> {
                         else
                           const Text(
                             'Timing trace unavailable or inconsistent.',
+                            key: Key('read_timing_invalid'),
                           ),
                       ],
                       if (_error != null)

@@ -66,6 +66,7 @@ fn each_surface_is_read_from_its_source() {
         "onBoundary",
         "onEventEntry",
         "onEventExit",
+        "onTiming",
         "cancellationToken",
     ] {
         assert!(has(Surface::Dart, n), "{n} not read from apps/flutter/lib/ggtts.dart");
@@ -102,6 +103,7 @@ fn boundary_callbacks_are_not_options_but_unknown_names_still_fail() {
         "onBoundary",
         "onEventEntry",
         "onEventExit",
+        "onTiming",
         "onNewCallback",
         "newOption",
     ]

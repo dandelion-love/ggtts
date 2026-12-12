@@ -333,6 +333,8 @@ class Driver {
       }
       await pump();
     }
+    await tester.ensureVisible(box);
+    await pump();
     await tester.tap(box);
     await pump();
     await tester.enterText(box, value);
@@ -379,11 +381,28 @@ class Driver {
     if (captureTimingTrace) {
       final diagnostics = find.byKey(const Key('playback_diagnostics'));
       if (!shown(diagnostics)) {
-        await tap(find.byKey(const Key('advanced_controls')));
+        final title = find.text('Advanced sound controls');
+        FocusManager.instance.primaryFocus?.unfocus();
+        await pump(200);
+        final scrollable = find
+            .ancestor(of: title, matching: find.byType(Scrollable))
+            .first;
+        await tester.scrollUntilVisible(title, 240, scrollable: scrollable);
+        await pump();
+        if (!shown(diagnostics)) {
+          await tap(title);
+          await waitAny(
+            [diagnostics],
+            const Duration(seconds: 5),
+            what: 'playback diagnostics control',
+          );
+        }
       }
       if (!shown(diagnostics)) {
         throw StateError('Advanced playback diagnostics is unavailable');
       }
+      await tester.ensureVisible(diagnostics);
+      await pump();
       if (!tester.widget<SwitchListTile>(diagnostics).value) {
         await tap(diagnostics);
       }
@@ -490,7 +509,12 @@ class Driver {
     record.reads.add(read);
     if (captureTimingTrace &&
         shown(find.byKey(const Key('playback_diagnostics')))) {
-      await tap(find.byKey(const Key('playback_diagnostics')));
+      final diagnostics = find.byKey(const Key('playback_diagnostics'));
+      await tester.ensureVisible(diagnostics);
+      await pump();
+      if (tester.widget<SwitchListTile>(diagnostics).value) {
+        await tap(diagnostics);
+      }
     }
     return read;
   }

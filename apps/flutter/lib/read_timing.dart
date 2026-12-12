@@ -25,6 +25,7 @@ class ReadTimingTrace {
     this.events,
     this.endStatus,
     this.endSamples,
+    this.endGenerationMs,
   );
 
   final String readId;
@@ -32,6 +33,7 @@ class ReadTimingTrace {
   final List<Map<String, Object?>> events;
   final String? endStatus;
   final int? endSamples;
+  final int? endGenerationMs;
 
   static ReadTimingTrace parseJsonLines(String source) {
     final events = <Map<String, Object?>>[];
@@ -65,6 +67,7 @@ class ReadTimingTrace {
     }
     String? endStatus;
     int? endSamples;
+    int? endGenerationMs;
     final pieces = <String>{};
     for (final event in events.skip(1)) {
       if (event['read_id'] != readId) {
@@ -100,6 +103,12 @@ class ReadTimingTrace {
             'read delivered samples',
           );
         }
+        if (event['generation_ms'] != null) {
+          endGenerationMs = _nonNegativeInt(
+            event['generation_ms'],
+            'read generation duration',
+          );
+        }
       } else {
         throw ReadTimingFormatException('unknown event type: $ev');
       }
@@ -113,6 +122,7 @@ class ReadTimingTrace {
       List.unmodifiable(events),
       endStatus,
       endSamples,
+      endGenerationMs,
     );
   }
 }
@@ -510,7 +520,8 @@ class ReadTimingReducer {
         ),
       );
     }
-    final generation = generationKnown ? generationTotal : null;
+    final generation =
+        trace.endGenerationMs ?? (generationKnown ? generationTotal : null);
     final retainedAudio = allRetainedKnown ? retainedTotalMs.round() : null;
     if (trace.endStatus == 'completed' && trace.endSamples != null) {
       final delivered = pieces.fold<int>(

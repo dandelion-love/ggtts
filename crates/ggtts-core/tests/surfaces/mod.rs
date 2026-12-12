@@ -110,6 +110,11 @@ pub const NOT_OPTIONS: &[(Surface, &str, &str)] = &[
     ),
     (
         Surface::Dart,
+        "onTiming",
+        "an optional pipeline timing observer, not a render option",
+    ),
+    (
+        Surface::Dart,
         "cancellationToken",
         "an opaque cancellation handle, not a render option",
     ),

@@ -81,10 +81,13 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
               math.max(0, selected.sourceStartChar! - 12).toInt();
     final contextSuffixStart =
         contextPrefixLength + (selectedText?.runes.length ?? 0);
-    final worst = pieces.fold<int?>(
-      null,
-      (n, p) => n == null || (p.shortageMs ?? 0) > n ? p.shortageMs : n,
-    );
+    final worstPiece = pieces
+        .where((p) => p.shortageMs != null)
+        .fold<ReadTimingPiece?>(
+          null,
+          (worst, p) =>
+              worst == null || p.shortageMs! > worst.shortageMs! ? p : worst,
+        );
     return Card(
       key: const Key('playback_diagnostics_panel'),
       child: Padding(
@@ -112,7 +115,7 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                 'Read completion ${s.completion} · Benchmark verdict ${widget.benchmarkVerdict}',
               ),
               Text(
-                'Clock origin: ${s.clockOrigin}. Estimated playback; presentation and audible speech onset are unknown.',
+                'Clock origin: ${s.clockOrigin}. The estimated output cursor assumes immediate continuous playback from callback delivery; device presentation and audible speech onset are unknown.',
               ),
               if (s.appClockMs.isNotEmpty)
                 Text(
@@ -127,7 +130,12 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                     'Estimated first retained sample',
                     _ms(s.estimatedRetainedSampleMs),
                   ),
-                  _metric('Longest unplanned wait', _ms(worst)),
+                  _metric(
+                    'Largest estimated queue shortage',
+                    worstPiece == null
+                        ? 'Unknown'
+                        : '${_ms(worstPiece.shortageMs)} · piece ${worstPiece.order + 1}',
+                  ),
                   _metric('Generation', _ms(s.generationMs)),
                   _metric('Retained audio', _ms(s.retainedAudioMs)),
                   _metric(
@@ -146,10 +154,11 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                   'Piece ${selected.order + 1} · ${selected.characters ?? 'Unknown'} characters',
                 ),
                 Text(
-                  'Planned arrival ${selected.plannedArrival.offsetMs == null ? 'Unknown' : _ms(selected.plannedArrival.offsetMs)} · Actual arrival ${_ms(selected.estimatedArrivalMs)} · Deadline ${_ms(selected.deadlineMs)} · Reserve ${_ms(selected.reserveMs)} · Shortage ${_ms(selected.shortageMs)}',
+                  'Planned arrival ${selected.plannedArrival.offsetMs == null ? 'Unknown' : _ms(selected.plannedArrival.offsetMs)} · Actual software callback ${_ms(selected.estimatedArrivalMs)} · Estimated output cursor ${_ms(selected.deadlineMs)} · Reserve ${_ms(selected.reserveMs)} · Estimated queue shortage ${_ms(selected.shortageMs)}',
                 ),
                 Text(
-                  'Generate ${_ms(selected.stages['generate']?.durationMs)} · Decode ${_ms(selected.stages['decode']?.durationMs)} · Delivered ${_ms(selected.deliveredAudioMs)}',
+                  'Generate ${_ms(selected.stages['generate']?.durationMs)} · Decode ${_ms(selected.stages['decode']?.durationMs)} · Output duration ${_ms(selected.deliveredAudioMs)}',
+                  key: const Key('selected_stage_values'),
                 ),
                 if (selectedText != null)
                   Text.rich(
@@ -183,16 +192,32 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                   ),
               ],
               const SizedBox(height: 8),
-              Semantics(
-                label: 'Timeline of estimated deadlines and observed delivery arrivals. Use the table to inspect values.',
+              const Text(
+                'Aligned tracks: generation duration, decode duration, reserve or shortage, and estimated output. Duration bars start at zero; their stage completion times are not measured.',
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
                 child: SizedBox(
-                  height: (pieces.length.clamp(1, 6) * 30).toDouble(),
-                  child: CustomPaint(
-                    size: Size(
-                      double.infinity,
-                      (pieces.length.clamp(1, 6) * 30).toDouble(),
+                  width: math
+                      .max(MediaQuery.sizeOf(context).width - 56, 720)
+                      .toDouble(),
+                  height: _TimingChartPainter.heightFor(pieces.length),
+                  child: GestureDetector(
+                    key: const Key('read_timing_chart'),
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (details) {
+                      final row =
+                          ((details.localPosition.dy -
+                                      _TimingChartPainter.headerHeight) /
+                                  _TimingChartPainter.rowHeight)
+                              .floor();
+                      if (row >= 0 && row < pieces.length) {
+                        setState(() => _selected = row);
+                      }
+                    },
+                    child: CustomPaint(
+                      painter: _TimingChartPainter(pieces, _selected),
                     ),
-                    painter: _TimingChartPainter(pieces),
                   ),
                 ),
               ),
@@ -205,9 +230,10 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                     DataColumn(label: Text('Generation')),
                     DataColumn(label: Text('Decode')),
                     DataColumn(label: Text('Actual arrival')),
-                    DataColumn(label: Text('Deadline')),
-                    DataColumn(label: Text('Reserve')),
-                    DataColumn(label: Text('Shortage')),
+                    DataColumn(label: Text('Estimated output cursor')),
+                    DataColumn(label: Text('Estimated reserve (ms)')),
+                    DataColumn(label: Text('Estimated shortage (ms)')),
+                    DataColumn(label: Text('Output duration (ms)')),
                   ],
                   rows: [
                     for (var i = 0; i < pieces.length; i++)
@@ -234,6 +260,7 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                           DataCell(Text(_ms(pieces[i].deadlineMs))),
                           DataCell(Text(_ms(pieces[i].reserveMs))),
                           DataCell(Text(_ms(pieces[i].shortageMs))),
+                          DataCell(Text(_ms(pieces[i].deliveredAudioMs))),
                         ],
                       ),
                   ],
@@ -262,51 +289,173 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
 }
 
 class _TimingChartPainter extends CustomPainter {
-  _TimingChartPainter(this.pieces);
+  const _TimingChartPainter(this.pieces, this.selectedIndex);
   final List<ReadTimingPiece> pieces;
+  final int selectedIndex;
+
+  static const double headerHeight = 28;
+  static const double rowHeight = 82;
+  static const double left = 92;
+  static double heightFor(int count) =>
+      headerHeight + math.max(1, count) * rowHeight;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (pieces.isEmpty) return;
-    final maxTime = pieces.fold<int>(
-      1,
-      (m, p) => [
-        m,
-        p.deadlineMs ?? 0,
-        p.estimatedArrivalMs ?? 0,
-      ].reduce((a, b) => a > b ? a : b),
-    );
-    final scale = size.width / maxTime;
-    final paint = Paint()..strokeWidth = 2;
-    for (var i = 0; i < pieces.length && i < 6; i++) {
-      final y = (i + 0.5) * size.height / pieces.length;
+    final axisWidth = math.max(1.0, size.width - left - 16);
+    var maxMs = 1.0;
+    var maxStageMs = 1.0;
+    for (final p in pieces) {
+      maxMs = [
+        maxMs,
+        (p.plannedArrival.offsetMs ?? 0).toDouble(),
+        (p.estimatedArrivalMs ?? 0).toDouble(),
+        (p.deadlineMs ?? 0).toDouble(),
+        ((p.deadlineMs ?? p.estimatedArrivalMs ?? 0) +
+                (p.deliveredAudioMs ?? 0))
+            .toDouble(),
+      ].reduce(math.max);
+      maxStageMs = [
+        maxStageMs,
+        (p.stages['generate']?.durationMs ?? 0).toDouble(),
+        (p.stages['decode']?.durationMs ?? 0).toDouble(),
+      ].reduce(math.max);
+    }
+    final timeScale = axisWidth / maxMs;
+    final stageScale = axisWidth / maxStageMs;
+    final line = Paint()..strokeWidth = 2;
+    final tickCount = 4;
+    _label(canvas, 'Read timeline (ms)', Offset(left, 2), 10);
+    for (var tick = 0; tick <= tickCount; tick++) {
+      final x = left + axisWidth * tick / tickCount;
+      line
+        ..color = const Color(0xffaab2bb)
+        ..strokeWidth = 1;
+      canvas.drawLine(
+        Offset(x, headerHeight - 5),
+        Offset(x, size.height),
+        line,
+      );
+      _label(
+        canvas,
+        '${(maxMs * tick / tickCount).round()}',
+        Offset(x + 2, 15),
+        9,
+      );
+    }
+    for (var i = 0; i < pieces.length; i++) {
       final p = pieces[i];
-      if (p.deadlineMs != null) {
-        paint.color = const Color(0xff59697a);
-        canvas.drawLine(
-          Offset(p.deadlineMs! * scale, y - 7),
-          Offset(p.deadlineMs! * scale, y + 7),
-          paint,
+      final top = headerHeight + i * rowHeight;
+      if (i == selectedIndex) {
+        canvas.drawRect(
+          Rect.fromLTWH(0, top, size.width, rowHeight),
+          Paint()..color = const Color(0x223fb8a7),
         );
       }
-      if (p.estimatedArrivalMs != null) {
-        paint.color = const Color(0xff14796f);
-        canvas.drawCircle(Offset(p.estimatedArrivalMs! * scale, y), 5, paint);
+      _label(
+        canvas,
+        'Piece ${p.order + 1}',
+        const Offset(6, 0).translate(0, top + 4),
+        11,
+      );
+      final tracks = [
+        (
+          'Gen',
+          p.stages['generate']?.durationMs,
+          top + 22,
+          const Color(0xff276fbd),
+        ),
+        (
+          'Decode',
+          p.stages['decode']?.durationMs,
+          top + 36,
+          const Color(0xff8662b0),
+        ),
+      ];
+      for (final (name, duration, y, color) in tracks) {
+        _label(canvas, name, Offset(6, y - 5), 9);
+        if (duration != null && duration > 0) {
+          line
+            ..color = color
+            ..strokeWidth = 7;
+          canvas.drawLine(
+            Offset(left, y),
+            Offset(left + duration * stageScale, y),
+            line,
+          );
+          _label(
+            canvas,
+            '$duration ms',
+            Offset(left + duration * stageScale + 4, y - 5),
+            9,
+          );
+        }
       }
-      if (p.shortageMs != null &&
-          p.shortageMs! > 0 &&
-          p.deadlineMs != null &&
-          p.estimatedArrivalMs != null) {
-        paint.color = const Color(0xffbb4b24);
-        canvas.drawLine(
-          Offset(p.deadlineMs! * scale, y),
-          Offset(p.estimatedArrivalMs! * scale, y),
-          paint,
+      _label(canvas, 'Queue', Offset(6, top + 50), 9);
+      final arrival = p.estimatedArrivalMs;
+      final deadline = p.deadlineMs;
+      if (arrival != null && deadline != null) {
+        final start = left + math.min(arrival, deadline) * timeScale;
+        final end = left + math.max(arrival, deadline) * timeScale;
+        line
+          ..color = p.shortageMs != null && p.shortageMs! > 0
+              ? const Color(0xffbb4b24)
+              : const Color(0xff14796f)
+          ..strokeWidth = 6;
+        canvas.drawLine(Offset(start, top + 54), Offset(end, top + 54), line);
+        _label(
+          canvas,
+          p.shortageMs != null && p.shortageMs! > 0
+              ? 'shortage ${p.shortageMs} ms'
+              : 'reserve ${p.reserveMs ?? 0} ms',
+          Offset(end + 5, top + 49),
+          9,
+        );
+      }
+      _label(canvas, 'Output', Offset(6, top + 68), 9);
+      final outputStart = arrival == null
+          ? null
+          : deadline == null
+          ? arrival
+          : math.max(arrival, deadline);
+      if (outputStart != null && p.deliveredAudioMs != null) {
+        final start = left + outputStart * timeScale;
+        final end = left + (outputStart + p.deliveredAudioMs!) * timeScale;
+        line
+          ..color = const Color(0xff566d83)
+          ..strokeWidth = 7;
+        canvas.drawLine(Offset(start, top + 72), Offset(end, top + 72), line);
+      }
+      if (p.plannedArrival.offsetMs case final planned?) {
+        final x = left + planned * timeScale;
+        line
+          ..color = const Color(0xffd3a72d)
+          ..strokeWidth = 2;
+        canvas.drawLine(Offset(x, top + 16), Offset(x, top + 77), line);
+      }
+      if (arrival != null) {
+        final x = left + arrival * timeScale;
+        canvas.drawCircle(
+          Offset(x, top + 54),
+          4,
+          Paint()..color = const Color(0xff14796f),
         );
       }
     }
   }
 
   @override
-  bool shouldRepaint(covariant _TimingChartPainter old) => old.pieces != pieces;
+  bool shouldRepaint(covariant _TimingChartPainter old) =>
+      old.pieces != pieces || old.selectedIndex != selectedIndex;
+
+  static void _label(Canvas canvas, String text, Offset position, double size) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(color: const Color(0xff263238), fontSize: size),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout(maxWidth: 240);
+    painter.paint(canvas, position);
+  }
 }

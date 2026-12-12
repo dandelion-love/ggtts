@@ -738,10 +738,10 @@ class Ggtts {
               if (event == nullptr) throw StateError('null timing event');
               onTiming(event.toDartString());
               return 0;
-            } catch (e, stack) {
-              callbackError = e;
-              callbackStack = stack;
-              return 1;
+            } catch (_) {
+              // Diagnostics are observational: a UI/report callback failure
+              // must not turn an otherwise valid render into cancellation.
+              return 0;
             }
           }, exceptionalReturn: 1);
     try {

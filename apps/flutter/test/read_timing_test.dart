@@ -152,6 +152,60 @@ void main() {
     },
   );
 
+  test('versioned app callbacks reduce through the shared interval model', () {
+    final snapshot = const ReadTimingReducer().reduceAppCallbacks(
+      format: readTimingAppCallbackFormat,
+      readId: 'app-8',
+      callbacks: const [
+        ReadTimingAppCallback(receivedAtMs: 500, audioMs: 1000),
+        ReadTimingAppCallback(receivedAtMs: 1300, audioMs: 800),
+      ],
+    );
+    expect(snapshot.clockOrigin, readTimingAppClockOrigin);
+    expect(snapshot.completion, 'incomplete');
+    expect(snapshot.generationMs, isNull);
+    expect(snapshot.pieces.first.stages, isEmpty);
+    expect(snapshot.pieces.first.deadlineMs, isNull);
+    expect(snapshot.pieces.first.estimatedArrivalMs, 500);
+    expect(snapshot.pieces.last.deadlineMs, 1500);
+    expect(snapshot.pieces.last.shortageMs, 0);
+    expect(snapshot.pieces.last.deliveredAudioMs, 800);
+  });
+
+  test('app interval reducer preserves unknown arrival and predecessor', () {
+    final firstArrivalUnknown = const ReadTimingReducer().reduceAppCallbacks(
+      format: readTimingAppCallbackFormat,
+      readId: 'app-first-unknown',
+      callbacks: const [
+        ReadTimingAppCallback(receivedAtMs: null, audioMs: 1000),
+      ],
+    );
+    expect(firstArrivalUnknown.pieces.single.deadlineMs, isNull);
+    expect(firstArrivalUnknown.pieces.single.estimatedArrivalMs, isNull);
+
+    final predecessorUnknown = const ReadTimingReducer().reduceAppCallbacks(
+      format: readTimingAppCallbackFormat,
+      readId: 'app-gap',
+      callbacks: const [
+        ReadTimingAppCallback(receivedAtMs: null, audioMs: 1000),
+        ReadTimingAppCallback(receivedAtMs: 1200, audioMs: 1000),
+      ],
+    );
+    expect(predecessorUnknown.pieces.last.deadlineMs, isNull);
+    expect(predecessorUnknown.pieces.last.shortageMs, isNull);
+  });
+
+  test('interval reducer rejects an unknown version', () {
+    expect(
+      () => const ReadTimingIntervalReducer().reduce(
+        format: 'ggtts-read-intervals/2',
+        clockOrigin: 'read_start',
+        pieces: const [],
+      ),
+      throwsA(isA<ReadTimingFormatException>()),
+    );
+  });
+
   test('preserves unsupported timing rather than reporting zero', () {
     final source = fixture.replaceFirst(
       '"stage":"delivery","status":"observed","offset_ms":11981',

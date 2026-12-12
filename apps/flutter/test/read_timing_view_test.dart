@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:ggtts_app/playback_timeline.dart';
 import 'package:ggtts_app/read_timing.dart';
 import 'package:ggtts_app/read_timing_view.dart';
 
@@ -143,37 +142,112 @@ void main() {
     },
   );
 
-  testWidgets('provisional app clock and callback summary update while live', (
+  testWidgets('provisional app intervals use the same chart and table', (
     tester,
   ) async {
-    Widget app({
-      required int elapsed,
-      required List<DeliveryTiming> deliveries,
-    }) => MaterialApp(
+    ReadTimingSnapshot snapshot(List<ReadTimingAppCallback> callbacks) =>
+        const ReadTimingReducer().reduceAppCallbacks(
+          format: readTimingAppCallbackFormat,
+          readId: 'app-live-1',
+          callbacks: callbacks,
+          appClockMs: {'tap': 0, 'model_ready': 400},
+        );
+    Widget app(ReadTimingSnapshot value) => MaterialApp(
       home: Scaffold(
-        body: ProvisionalPlaybackTiming(
-          elapsedMs: elapsed,
-          modelReadyMs: 400,
-          firstSoftwareCallbackMs: deliveries.isEmpty ? null : 850,
-          deliveries: deliveries,
+        body: PlaybackTimingPanel(
+          snapshot: value,
+          inputText: '甲乙',
+          language: 'Cantonese',
+          voice: 'Default',
+          decoder: 'Unknown',
+          audioAvailable: false,
+          provisional: true,
+          sourceLabel: 'App UI receive timestamp · read-tap stopwatch',
         ),
       ),
     );
 
-    await tester.pumpWidget(app(elapsed: 700, deliveries: const []));
+    await tester.pumpWidget(
+      app(
+        snapshot(const [
+          ReadTimingAppCallback(receivedAtMs: 700, audioMs: 900),
+        ]),
+      ),
+    );
     expect(find.text('Live provisional timing'), findsOneWidget);
-    expect(find.textContaining('elapsed 700 ms'), findsOneWidget);
-    expect(find.textContaining('0 callbacks · 0 ms'), findsOneWidget);
+    expect(find.byKey(const Key('provisional_timing_caption')), findsOneWidget);
     expect(
-      find.textContaining('Native pipeline stages and sample-based onset'),
+      find.textContaining('Clock origin: app read-tap stopwatch'),
       findsOneWidget,
     );
-
-    await tester.pumpWidget(
-      app(elapsed: 1200, deliveries: const [DeliveryTiming(850, 3660)]),
+    expect(find.textContaining('App received 700 ms'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Generate Unknown · Decode Unknown · Output duration 900 ms',
+      ),
+      findsOneWidget,
     );
+    expect(find.byKey(const Key('timing-piece-0')), findsOneWidget);
+
+    final updated = snapshot(const [
+      ReadTimingAppCallback(receivedAtMs: 700, audioMs: 900),
+      ReadTimingAppCallback(receivedAtMs: 1600, audioMs: 500),
+    ]);
+    await tester.pumpWidget(app(updated));
     await tester.pump();
-    expect(find.textContaining('elapsed 1200 ms'), findsOneWidget);
-    expect(find.textContaining('1 callbacks · 3660 ms'), findsOneWidget);
+    expect(find.byKey(const Key('timing-piece-1')), findsOneWidget);
+    final second = find.byKey(const Key('timing-piece-1'));
+    await tester.ensureVisible(second);
+    await tester.pumpAndSettle();
+    await tester.tap(second);
+    await tester.pump();
+    expect(find.textContaining('App received 1600 ms'), findsOneWidget);
+    expect(updated.pieces.last.deadlineMs, 1600);
+  });
+
+  test('chart coordinates require known arrival and predecessor cursor', () {
+    const known = ReadTimingPiece(
+      pieceId: 'later',
+      order: 1,
+      plannedArrival: ReadTimingStage('unsupported'),
+      stages: {},
+      sampleRate: null,
+      deliveredSamples: null,
+      ranges: [],
+      estimatedArrivalMs: 500,
+      deadlineMs: 400,
+      deliveredAudioMs: 1000,
+    );
+    expect(readTimingOutputStartMs(known, index: 1), 500);
+    expect(readTimingMaxTimelineMs([known]), 1500);
+
+    const missingArrival = ReadTimingPiece(
+      pieceId: 'unknown-arrival',
+      order: 0,
+      plannedArrival: ReadTimingStage('unsupported'),
+      stages: const {},
+      sampleRate: null,
+      deliveredSamples: null,
+      ranges: const [],
+      deadlineMs: 300,
+      deliveredAudioMs: 900,
+    );
+    expect(readTimingOutputStartMs(missingArrival, index: 0), isNull);
+    expect(readTimingOutputStartMs(missingArrival, index: 1), isNull);
+    expect(readTimingMaxTimelineMs([missingArrival]), 300);
+
+    final missingDeadline = ReadTimingPiece(
+      pieceId: 'unknown-predecessor',
+      order: 1,
+      plannedArrival: const ReadTimingStage('unsupported'),
+      stages: const {},
+      sampleRate: null,
+      deliveredSamples: null,
+      ranges: const [],
+      estimatedArrivalMs: 700,
+      deliveredAudioMs: 900,
+    );
+    expect(readTimingOutputStartMs(missingDeadline, index: 1), isNull);
+    expect(readTimingMaxTimelineMs([missingArrival, missingDeadline]), 700);
   });
 }

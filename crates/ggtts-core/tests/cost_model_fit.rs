@@ -1,20 +1,21 @@
 //! #672: the cost model a live read is planned against ([`StreamRate`]): how well it fits the measurements it was
-//! fitted to, and one check on data it was not fitted to.
+//! fitted to, and checks on data it was not fitted to.
 //!
-//! The first two tests are **fit checks, not validation**: the constants of `BATCH_STREAM_RATE` were chosen from these
-//! same numbers, so passing says the model can describe them, not that it predicts anything new.
+//! The fit checks say the model can describe the numbers its constants were chosen from, not that it predicts anything
+//! new; the held-out numbers are stated where they were measured.
 //!
 //! * **Frames (fit).** `edge_frames` and `frames_per_char` were fitted to [`MEASURED_FRAMES`], CLI frame counts on a
 //!   Galaxy Tab S9 for the device ladder's six sizes; the model reproduces each within 10%.
-//! * **RTF (fit).** `solo_step_s`, `pass_step_s` and `row_step_s` come from the Galaxy Z Fold5's measured step times
-//!   (one row 58 to 64 ms, two rows 110 to 117 ms, four rows about 139 ms), and `kept_edge_s` from its trimmed edge
-//!   silence; together they reproduce [`MEASURED_RTF`], the app ladder's median RTFs on the Fold5, within 14% per rung
-//!   ([`WORST`]) and 8% on average. A padded graph steps every row, so a pass's last live row is costed at a pass
-//!   step, not one row's; costing it at one row's step fitted within 10%, but no engine path runs that way.
+//! * **Arrivals (fit, #1022).** `pass_step_s`, `row_step_s` and `kv_step_s` were refitted to the Galaxy Z Fold5's live
+//!   reads of the 24 `hk-sizes.json` texts (`hk-sizes-fold5-live.json`, 186 piece arrivals over two cold runs). Held
+//!   out a third of the texts at a time, the fit came within 8.4 to 11.8% (median) on the texts it had not seen
+//!   (`scripts/fit_stream_rate.py`). The same file checks [`DRAW_SPREAD`](ggtts_core::planning::DRAW_SPREAD).
+//! * **RTF (older ladder).** The app ladder's median RTFs on the Fold5 ([`MEASURED_RTF`]), which the batched terms
+//!   were first fitted to, on an older build: read now within 24% per rung ([`WORST`]).
 //! * **Frames (held out).** The frame term against `hk-sizes-frames.json`: the frames each chunk of the 24 independent
 //!   `hk-sizes.json` texts took in one CLI render on a desktop CPU, which no constant was fitted to. Frames depend on
-//!   the model, voice and seed, not the device, so a desktop render checks the phone's frame term. The per-step
-//!   constants have no held-out check here: that needs a second phone run.
+//!   the model, voice and seed, not the device, so a desktop render checks the phone's frame term. `solo_step_s` has no
+//!   check on a live read: no read in the live runs drew a chunk alone.
 //!
 //! The measurements are public: the size-ladder flow's texts, cut from the story fixture as
 //! `apps/flutter/tool/device_flows.py` cuts them. `docs/android/knowledge/research/cost-model.md` has the derivation.
@@ -140,10 +141,15 @@ fn the_cost_model_fits_the_frames_it_was_fitted_to_within_ten_percent() {
 /// (the 30-character rung read 0.56 to 0.68 over five rounds). With step times held to the measured ones, the 15, 30
 /// and 60-character rungs pull opposite ways (−11%, +14%, −11%); no choice of the per-step constants within the
 /// measured step times brings all three within 12%.
-const WORST: f64 = 0.14;
+const WORST: f64 = 0.24;
 
+/// The app ladder the batched terms were first fitted to, read now as an older check: since the refit to the Fold5's
+/// live reads (#1022) the model reads its 30 to 243-character rungs 19 to 22% slow. Those rungs were measured on an
+/// older build with the balanced plan, and the size fixture's live reads at 100 to 240 characters, two releases later,
+/// ran at RTF 0.56 to 0.73 where this ladder read 0.51 to 0.60; the refit predicts those within 5% of their last
+/// piece. Within 24% per rung and 15% on average.
 #[test]
-fn the_cost_model_fits_the_rtf_it_was_fitted_to_within_fourteen_percent() {
+fn the_cost_model_reads_the_older_app_ladder_within_a_quarter() {
     let profile = Options::default().chunk_profile_for(&LIVE, PlanningMode::Offline);
     let mut off = Vec::new();
     let mut errs = Vec::new();
@@ -170,7 +176,7 @@ fn the_cost_model_fits_the_rtf_it_was_fitted_to_within_fourteen_percent() {
     }
     let mean = errs.iter().map(|e| e.abs()).sum::<f64>() / errs.len() as f64;
     eprintln!("mean absolute error {:.1}%", mean * 100.0);
-    assert!(mean <= 0.08, "mean absolute error {:.1}%", mean * 100.0);
+    assert!(mean <= 0.15, "mean absolute error {:.1}%", mean * 100.0);
     assert!(off.is_empty(), "{off:?}");
 }
 
@@ -233,4 +239,126 @@ fn the_cost_model_predicts_frames_it_was_not_fitted_to() {
     );
     assert!(total.abs() <= 0.03);
     assert!(mean <= 0.07);
+}
+
+#[derive(serde::Deserialize)]
+struct LiveRead {
+    id: String,
+    run: String,
+    chunks: Vec<String>,
+    alone: usize,
+    arrivals_s: Vec<f64>,
+}
+
+#[derive(serde::Deserialize)]
+struct LiveFixture {
+    reads: Vec<LiveRead>,
+}
+
+/// The live reads the batched terms were refitted to (#1022): each read's chunks as pieces, its measured arrivals, and
+/// the arrivals `rate` predicts for it.
+/// One live read: its label, its pieces, its measured arrivals and the predicted ones.
+type Arrivals = (String, Vec<Piece>, Vec<f64>, Vec<f64>);
+
+fn live_arrivals(rate: &StreamRate) -> Vec<Arrivals> {
+    let fixture: LiveFixture = serde_json::from_str(include_str!(
+        "../../ggtts-qwen3-tts/fixtures/sizes/hk-sizes-fold5-live.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture.reads.len(), 48);
+    fixture
+        .reads
+        .into_iter()
+        .map(|r| {
+            assert_eq!(r.chunks.len(), r.arrivals_s.len(), "{}", r.id);
+            let pieces: Vec<Piece> = r
+                .chunks
+                .iter()
+                .map(|c| Piece {
+                    chars: ggtts_core::planning::spoken_chars(&LIVE, c),
+                    pause_s: 0.0,
+                    hold_cap_s: 0.0,
+                })
+                .collect();
+            let predicted = predict_playback(&pieces, rate, 4, r.alone).ready_s;
+            (format!("{} ({})", r.id, r.run), pieces, r.arrivals_s, predicted)
+        })
+        .collect()
+}
+
+/// Each arrival's error, predicted over measured less 1: mean, median and 90th percentile of the absolute error.
+fn arrival_errors(rate: &StreamRate) -> (f64, f64, f64) {
+    let mut errs: Vec<f64> = live_arrivals(rate)
+        .iter()
+        .flat_map(|(_, _, measured, predicted)| measured.iter().zip(predicted).map(|(m, p)| p / m - 1.0))
+        .collect();
+    let mean = errs.iter().sum::<f64>() / errs.len() as f64;
+    errs.iter_mut().for_each(|e| *e = e.abs());
+    errs.sort_by(f64::total_cmp);
+    (mean, errs[errs.len() / 2], errs[errs.len() * 9 / 10])
+}
+
+/// The batched terms against the Fold5's own live reads of the 24 size-fixture texts (#1022), 186 piece arrivals over
+/// two cold runs. A **fit check**: `pass_step_s`, `row_step_s` and `kv_step_s` were fitted to these arrivals. Held out a
+/// third of the texts at a time, the same fit came within 8.4 to 11.8% (median) and 18.9 to 29.1% (90th percentile) on
+/// the texts it had not seen (`scripts/fit_stream_rate.py`). The constants before the refit read these arrivals 8%
+/// early on average, and a model that has gone that wrong again fails this check.
+#[test]
+fn the_cost_model_fits_the_live_arrivals_it_was_refitted_to() {
+    let (mean, median, p90) = arrival_errors(&RATE);
+    eprintln!(
+        "refitted: mean {:+.1}%, median |error| {:.1}%, 90th percentile {:.1}%",
+        mean * 100.0,
+        median * 100.0,
+        p90 * 100.0
+    );
+    assert!(mean.abs() <= 0.03 && median <= 0.10 && p90 <= 0.23);
+    // The terms before the refit, as a no-op would leave them: early on average, so the check above can fail.
+    let before = StreamRate {
+        pass_step_s: 0.090,
+        row_step_s: 0.012,
+        kv_step_s: 0.0,
+        ..RATE
+    };
+    let (mean, median, p90) = arrival_errors(&before);
+    eprintln!(
+        "before the refit: mean {:+.1}%, median |error| {:.1}%, 90th percentile {:.1}%",
+        mean * 100.0,
+        median * 100.0,
+        p90 * 100.0
+    );
+    assert!(mean < -0.05, "the earlier constants read the arrivals early");
+}
+
+/// The draw spread the live plan is also scored with ([`DRAW_SPREAD`](ggtts_core::planning::DRAW_SPREAD), #1022): each
+/// later piece late by that share of its own generation time. Measured as the live loop predicts: once the first piece
+/// has arrived, the later predictions are rescaled by its measured over predicted arrival (clamped to 0.5 to 4, as
+/// `LiveHolds` does), and a later piece is covered if it came no later than that plus the spread. In-sample, most
+/// later pieces are covered; with no spread, under 40%. The held-out coverage is in `scripts/fit_stream_rate.py`.
+#[test]
+fn the_draw_spread_covers_most_later_pieces() {
+    let covered = |spread: f64| {
+        let (mut within, mut all) = (0usize, 0usize);
+        for (_, pieces, measured, predicted) in live_arrivals(&RATE) {
+            let factor = (measured[0] / predicted[0]).clamp(0.5, 4.0);
+            let mut last = measured[0];
+            for j in 1..pieces.len() {
+                let frames = RATE.frames(pieces[j].chars);
+                let own = RATE.steps_s(frames, RATE.step_s(4, 4), 0.0);
+                last = last.max(measured[0] + (predicted[j] - predicted[0]) * factor + spread * own);
+                all += 1;
+                within += usize::from(measured[j] <= last + 1e-9);
+            }
+        }
+        within as f64 / all as f64
+    };
+    let spread = covered(ggtts_core::planning::DRAW_SPREAD);
+    let none = covered(0.0);
+    eprintln!(
+        "later pieces within the spread: {:.0}% (no spread: {:.0}%)",
+        spread * 100.0,
+        none * 100.0
+    );
+    assert!(spread >= 0.88, "{:.0}%", spread * 100.0);
+    assert!(none <= 0.4, "{:.0}%", none * 100.0);
 }

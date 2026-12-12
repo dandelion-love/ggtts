@@ -64,12 +64,21 @@ pub const BATCH_STREAM_RATE: ggtts_core::planning::StreamRate = ggtts_core::plan
     // timings in #1003 and kept: `batch_bench` on the Fold5 times a four-row pass at 164 ms a step and a padded single
     // at 156 ms in its first round, but costing passes at those (pass 153 ms + 2.7 ms a row) predicts the app ladder's
     // RTF 11 to 47% high (mean 28%) and the 15-character line's first audio at 5.9 s against 4.8 s, where these
-    // constants fit the app within 14% (mean 8%, `cost_model_fit.rs`). The app's batched read runs faster than the bench. A pass is costed 90 + 12 ms a
-    // live row (114 ms at two, 138 ms at four), and a padded graph's last live row at 102 ms: a padded graph steps
-    // every row.
+    // constants fit the app within 14% (mean 8%). The app's batched read runs faster than the bench. A pass was costed
+    // 90 + 12 ms a live row (114 ms at two, 138 ms at four) until #1022, below; a padded graph steps every row, so its
+    // last live row is costed at a pass step.
     solo_step_s: 0.085,
-    pass_step_s: 0.090,
-    row_step_s: 0.012,
+    // Refitted in #1022 on the Fold5's own live reads of the 24 `hk-sizes.json` texts (two cold runs, 186 piece
+    // arrivals from the engine log), cross-validated by holding out a third of the texts at a time: 102 ms a pass step
+    // + 6 ms a live row, + 0.48 ms a step for each frame the live rows have already made. The 90 + 12 ms pass came from
+    // the old app ladder and predicted these arrivals 8% early on average, and early for 52% of pieces by more than 10%;
+    // its later pieces came a median 1.27 times later after the first than predicted. Held out, the refit is within
+    // 8 to 12% (median) and 19 to 29% (90th percentile) per fold; see `docs/android/knowledge/research/cost-model.md`.
+    // The one-row step is not refitted, and the context term does not apply to it: no read in those runs drew a
+    // chunk alone. Fitted on one run and checked on the other, the context term came out at 0.29 and 0.69 ms.
+    pass_step_s: 0.102,
+    row_step_s: 0.006,
+    kv_step_s: 0.00048,
 };
 
 /// A live batched read's most hold at a clause mark between its chunks, and at a sentence or paragraph end, on top of

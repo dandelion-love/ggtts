@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.9 (2026-12-12)
+
 ### Added
 
 - **A live-read benchmark profile in the app** ([#1017](https://github.com/dandelion-love/ggtts/issues/1017)). **Live-read profile** in the Benchmark dialog reads the 24 texts of the clip-size fixture, 15 to 240 characters, once each after a warm-up, with the default model, voice and settings. Its details view shows the profile name, the device, the temperature and thermal status at the start and end, and per size the silence after first audio (longest gap and total, median and worst), the median RTF and first audio, then every read. The profile is a versioned data file (`apps/flutter/assets/benchmark/live-read-1.json`) that `device_flows.py` also reads and checks against the fixture, and each release keeps its reference phones' results under `benchmarks/releases/<version>/` and on the GitHub release ([docs/app-benchmark.md](docs/app-benchmark.md#the-live-read-profile)).
@@ -62,6 +64,50 @@ that a merge places under a released heading is caught.
 ### Fixed
 
 - **`batch_bench --rows 1` runs again** ([#672](https://github.com/dandelion-love/ggtts/issues/672)). The example's batch arm sent all four chunks in one call, and a graph of one row takes one chunk, so `--rows 1` stopped with "a batch takes 1 to 1 chunks in 1 rows… not 4". The batch arm now draws the chunks in groups of `--rows`. With `--rows 1` it times each chunk alone on a one-row graph against the same chunk through `Talker::generate`, which is how a live read draws its first chunks. `--rows 4` is unchanged. On a desktop CPU (q8_0, 4 talker threads, 2 predictor threads, 3 runs of 5 rounds) the one-row graph took 1.2-1.6% longer per frame than `Talker::generate`.
+
+### Measured speed
+
+Galaxy Z Fold5, default 1.7B model (4-bit talker), the app's default settings, with the live plan and holds at punctuation on. RTF is generation time over the audio produced, with the model already loaded; below 1 is faster than real time. First audio is the time from Speak to the first piece handed to playback. All figures are from the release-gate device report at rc `a6a27786`: one cold run of every flow (`device_flows.py --fresh --cool-to 33`, battery and processor at 33 C or below before each flow).
+
+**Size ladder** (24 texts of `crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, three per size, medians), against the cold run at rc `7c65495c`, before the live plan was the default:
+
+| Size (characters) | RTF, median [range] | First audio, median | At 7c65495c: RTF, first audio | Silence after first audio, median [worst] |
+|---|---|---|---|---|
+| 15 | 1.09 [0.87–1.23] | 3.6 s | 1.29, 3.1 s | 0 [0.44 s] |
+| 20 | 1.07 [0.93–1.09] | 5.9 s | 1.14, 5.1 s | 0 [0] |
+| 25 | 0.79 [0.77–0.94] | 5.3 s | 1.16, 5.0 s | 0 [0] |
+| 30 | 0.99 [0.89–1.05] | 8.9 s | 1.45, 6.0 s | 0 [0] |
+| 60 | 0.62 [0.58–0.73] | 7.9 s | 0.93, 5.3 s | 0 [0] |
+| 100 | 0.48 [0.46–0.62] | 6.7 s | 0.66, 5.2 s | 0 [0.48 s] |
+| 150 | 0.59 [0.58–0.65] | 7.5 s | 0.64, 6.5 s | 0 [0] |
+| 240 | 0.64 [0.55–0.65] | 6.9 s | 0.73, 7.8 s | 0 [0] |
+
+Every size is under its RTF bar, and no read paused for more than 0.8 s after first audio. The price is a later start: **first audio rises 2 to 3 s at 30 to 100 characters** (30: 6.0 to 8.9 s; 60: 5.3 to 7.9 s; 100: 5.2 to 6.7 s, with single reads up to 9.2 s), because the plan now holds back enough audio to play without stopping. **One 30-character text, hk-030-b, starts past 10 s on the Fold5** (10.2 s in this run and 11.1 s in the reference run). Where the planner still mispredicts the phone on hk-030-b, hk-060-c and hk-100-b is [#1026](https://github.com/dandelion-love/ggtts/issues/1026).
+
+**Every other device flow** against v1.0.8, same phone (v1.0.8: release-gate report at rc `72b5da87`):
+
+| Flow / read | v1.0.8 RTF, first audio | v1.0.9 RTF, first audio |
+|---|---|---|
+| short line (15 characters) | 1.04, 4.8 s | 1.02, 4.2 s |
+| fresh install, then the short line | not measured | 1.07, 4.7 s |
+| UI benchmark passage (97 characters), median | 0.59, 3.1 s | 0.49, 5.0 s |
+| story start (154 characters) | 0.59, 4.0 s | 0.55, 4.1 s |
+| whole story (238 characters) | 0.55, 2.3 s | 0.46, 3.1 s |
+| long chunks (chunk ceiling 120) | 0.89, 59.2 s | 0.54, 5.4 s |
+| replay: story start rendered / rendered again | 0.51 / 0.47, 2.8 / 2.4 s | 0.57 / 0.56, 4.3 / 3.9 s |
+| replay: spoken again from saved audio | first audio 0.3 s | first audio 0.3 s |
+| voice `hk_voice_777` on the ggml decoder | 2.95, 15.0 s | 2.68, 17.9 s |
+| EPUB chapter start (stopped) | 0.90, 6.1 s | 0.69, 5.2 s |
+| stop and speak again: the stopped read | 1.19, 2.2 s | 1.23, 3.1 s |
+| stop and speak again: speak again | 1.04, 4.4 s | 0.99, 4.1 s |
+
+**Known issue: the ggml decoder voice starts late and pauses.** That optional path runs slower than real time (RTF 2.7), so a live read of it waits 15 to 18 s for first audio and then stops for about 18 s mid-read. Its first audio also varies by about 3 s from run to run on the same build (15.0, 15.2 and 17.9 s over three runs). Buffering the whole read when the plan predicts RTF above 1 is [#1027](https://github.com/dandelion-love/ggtts/issues/1027). The default voices and decoder are not affected.
+
+**Reference results.** The live-read benchmark profile (`live-read-1`), run cold on a Galaxy Z Fold5 and a Galaxy Tab S9 from a fresh install, is attached to this release: [benchmark-fold5.json](https://github.com/dandelion-love/ggtts/releases/download/v1.0.9/benchmark-fold5.json), [benchmark-tabs9.json](https://github.com/dandelion-love/ggtts/releases/download/v1.0.9/benchmark-tabs9.json) and the details-view screenshots in [benchmark-screens.zip](https://github.com/dandelion-love/ggtts/releases/download/v1.0.9/benchmark-screens.zip) (also under `benchmarks/releases/v1.0.9/`). Median RTF by size, 15 to 240 characters: Fold5 1.09, 1.12, 0.85, 1.02, 0.62, 0.50, 0.71, 0.51; Tab S9 0.94, 0.95, 0.71, 0.85, 0.56, 0.45, 0.57, 0.46. No read on either device paused for more than 0.45 s after first audio.
+
+**Release gate.** CPU (fmt, clippy, build and test, from CI on `a6a27786`) and the Qwen GPU stage passed. Kitten's GPU stage is incomplete, as in earlier releases. Every device flow ran on a clean build of `a6a27786`, and the device stage is recorded as waived for one read: without the waiver it fails only on the ggml decoder voice's first audio, 17.9 s against the 15.2 s baseline (allowed +1.5 s). The code is identical to the baselined run at `e080855d`, that read's first piece took 12.9 to 16.0 s over three runs, and every default-path read passed. The allowance for that read is to be revisited with [#1027](https://github.com/dandelion-love/ggtts/issues/1027).
+
+**Method.** App: the `uiflows` device-flows test build from rc `a6a27786` (Dart in debug mode, native code in release mode, `libggtts_ffi.so` built from rc `a0516dbe`; the commits after it change only a fitting script and the device baselines), decoder `litert-gpu-fp16`, scheduler `batched`. The ladder's texts run in an order shuffled per run. The CI test flake seen on this rc (a temporary-directory cleanup race in a UI test, not a product change) is [#1028](https://github.com/dandelion-love/ggtts/issues/1028).
 
 ## v1.0.8 (2026-12-10)
 

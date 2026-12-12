@@ -175,8 +175,14 @@ into `rc-gate.json`, which the promotion pull request carries.
 **The release's benchmark results.** Before the promotion pull request, run the in-app live-read benchmark profile
 cold on each reference phone at the release commit and commit the results under `benchmarks/releases/<version>/`
 ([benchmarks/releases/README.md](benchmarks/releases/README.md)). After the tag's release is published, attach the
-same files to it (`gh release upload vX.Y.Z benchmarks/releases/vX.Y.Z/benchmark-*.json benchmark-screens.zip`) and
-link them from the notes' "Measured speed" section. No workflow job uploads them.
+same files to it and link them from the notes' "Measured speed" section:
+
+```
+zip -j benchmark-screens.zip benchmarks/releases/vX.Y.Z/benchmark-*-details-*.png
+gh release upload vX.Y.Z benchmarks/releases/vX.Y.Z/benchmark-*.json benchmark-screens.zip
+```
+
+No workflow job uploads them.
 
 **What a gate run may take from earlier evidence.** Two stages need not rerun on every release candidate:
 

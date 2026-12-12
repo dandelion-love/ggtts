@@ -439,6 +439,9 @@ def flow_defines(run_id: str, chosen: list[str], cool: bool = False) -> dict[str
     defines = {"FLOW_TEXTS_FILE": TEXTS_FILE, "FLOW_RUN_ID": run_id, "FLOW_ONLY": ",".join(chosen)}
     if cool:
         defines["FLOW_COOL_GATE"] = "true"  # bool.fromEnvironment reads only "true"
+    head = git_head()
+    if head:
+        defines["GGTTS_GIT_REV"] = head  # the app's reports (the live benchmark's app_revision) name the commit
     size = sum(len(k) + len(v) for k, v in defines.items())
     if size > DEFINES_LIMIT:
         raise SystemExit(f"device_flows: dart-defines are {size} characters, over {DEFINES_LIMIT}")
@@ -1277,7 +1280,7 @@ def main(argv: list[str] | None = None) -> int:
                 live = live_benchmark(f, profile)
                 if live:
                     (args.out / "live-benchmark.json").write_text(
-                        json.dumps(live, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                        json.dumps(live, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     if code != 0:
         # A whole-screen capture as well: a failure may sit outside the app (a picker, a system dialog).
         # A foldable has more than one display, and screencap without -d then writes a warning before the PNG.

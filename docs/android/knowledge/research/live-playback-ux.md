@@ -35,13 +35,14 @@ rather than risk a stall. Only the abstract was read. This is the basis for putt
 which moves unavoidable silence before first audio.
 
 **A slow start still loses listeners, and short content tolerates it least** ([krishnan]). Over a very large sample of
-real video views, abandonment began after about 2 s of startup delay and rose about 5.8% (relative) for each further
-second. Viewers of short videos were the least patient. A rebuffer taking 1% of a video's duration cut viewing by about
+real video views, abandonment began after about 2 s of startup delay and rose about 5.8% for each further second.
+Whether that 5.8% is relative or in percentage points is not verified here: the paper was not checked on that point. Viewers of short videos were the least patient. A rebuffer taking 1% of a video's duration cut viewing by about
 5%. This is why first audio stays an objective and why it carries a ceiling. The ceiling is higher than 2 s because a
 1.7B model on a phone cannot start a gap-free read sooner than about 3 to 5 s (see the table in the [cost model](cost-model.md)).
 
-**A pause inside speech has a normal length** ([campione]). About 6,000 silent pauses in read and spontaneous speech, in
-five languages, fell into three groups: brief, medium and long. The cutoffs between them were not retrieved. A pause
+**A pause inside speech has a normal length** ([campione]). Silent pauses in read and spontaneous speech, in five
+languages, fell into three groups: brief, medium and long. Two details are not verified here: the count of pauses,
+quoted as about 6,000, and the cutoffs between the groups, which were not retrieved from the paper. A pause
 at a comma or a full stop within the range a reader uses is not heard as a stop, which is why holds at marks, within
 caps of 0.4 s at a clause and 0.8 s at a sentence on top of the usual pause, do not count as silence.
 
@@ -59,7 +60,27 @@ They agree with the defaults below. They are not part of the evidence for them.
 | `render.max_gap_s` | 0.8 s | A sentence's hold cap. A gap no longer than the longest hold a reader would make at a full stop is treated as a pause, not a stop. |
 | Hold caps | 0.4 s at a clause mark, 0.8 s at a sentence end | Unchanged from the holds that shipped with the live plan. |
 | `render.max_first_audio_s` | 10 s | Above the 2 s where abandonment begins in video, which a phone cannot meet gap-free; at the attention limit often quoted (not verified). On the 32 reads of the ladder and the size fixture, 8 s changed 7 reads of 60 to 240 characters: they started 0.9 to 3.3 s earlier for an RTF 0.03 to 0.49 higher. 12 s changed two 150-character reads: they started 3.1 to 3.9 s later, past 10 s, for an RTF 0.04 to 0.06 lower. |
-| `render.rtf_tie` | 5% | About the spread between cold reads of one text on the phone (one 25-character text read at RTF 0.73 to 0.84 over three runs), so a smaller predicted difference is not one a listener's device would show. |
+| `render.rtf_tie` | 5% | The resolution of the prediction, not the phone's noise; see below. |
+
+## Why the tie is 5% and not the phone's spread
+
+The tie is kept at 5%, and it is justified by the cost model rather than by the phone. The phone's run-to-run spread is
+larger, about 15%: one 25-character text read cold three times gave RTF 0.73, 0.77 and 0.84, and 0.84 / 0.73 is 1.15.
+So a predicted RTF difference under 15% may not show on a given read. The tie is instead the resolution of the
+prediction: on 24 held-out texts the [cost model](cost-model.md) predicts each text's frames 4.5% off on average, so
+plans within 5% of each other are ones the model cannot rank.
+
+It is not raised to the phone's 15% because RTF is ranked before first audio, and a wider tie hands the choice to
+first audio more often. Re-planned with a 15% tie, the 32 reads of the ladder and the size fixture change as follows:
+
+| Start ceiling | Reads that change | First audio | Predicted RTF |
+|---|---|---|---|
+| 8 s | 3 (20, 30 and 60 characters) | 0.2 to 2.2 s earlier | 0.07 to 0.10 higher |
+| 10 s | 4 (20, 30, 60 and 240 characters) | 0.2 to 4.3 s earlier | 0.03 to 0.14 higher |
+| 12 s | 6 (20, 30, 60, two of 150, 240 characters) | 0.2 to 4.3 s earlier | 0.03 to 0.14 higher |
+
+No change opens a gap. The 15% figure comes from one text over three runs, so a listening test on the device, together
+with more cold runs, is what should set the tie.
 
 # Limits
 

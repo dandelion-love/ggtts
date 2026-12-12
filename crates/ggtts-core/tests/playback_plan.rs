@@ -1442,6 +1442,18 @@ fn render_holds(
     pause_holds: bool,
     streamed: bool,
 ) -> (Vec<f32>, ggtts_core::pipeline::Read) {
+    let (out, read, _) = render_holds_timed(profile, chunks, pause_holds, streamed);
+    (out, read)
+}
+
+/// [`render_holds`], with when each chunk reached the stream on the virtual clock (its first piece's time; empty for a
+/// read returned whole): the arrival the read's holds were planned from.
+fn render_holds_timed(
+    profile: Profile,
+    chunks: &[PlannedChunk],
+    pause_holds: bool,
+    streamed: bool,
+) -> (Vec<f32>, ggtts_core::pipeline::Read, Vec<f64>) {
     let clock = Clock::default();
     let mut engine = RateFake {
         info: EngineInfo {
@@ -1476,7 +1488,12 @@ fn render_holds(
     let mut hooks = Hooks::new();
     let mut obs = Observers::new(&mut trace, &mut hooks);
     let mut out = Vec::new();
+    let mut arrived: Vec<f64> = Vec::new();
+    let sink_clock = clock.clone();
     let mut sink = |p: ggtts_core::pipeline::StreamPiece<'_>| -> Result<(), String> {
+        if arrived.len() == p.chunk {
+            arrived.push(*sink_clock.lock().unwrap());
+        }
         out.extend_from_slice(p.samples);
         Ok(())
     };
@@ -1489,7 +1506,7 @@ fn render_holds(
         Output::Whole
     };
     let read = render_plan(&mut engine, chunks, &seeds, &mut KeepAll, &opts, &mut obs, output).unwrap();
-    (out, read)
+    (out, read, arrived)
 }
 
 /// Offline rendering inserts no holds: a read returned whole is byte-identical with holds asked for or not, and to
@@ -1898,8 +1915,52 @@ fn offline_is_unchanged_by_the_objectives() {
     assert_eq!(a.samples, b.samples, "a read returned whole");
 }
 
+/// The holds a streamed read left, in seconds: before its first piece, then after each piece but the last, on top of
+/// the gap the same read leaves without holds.
+fn holds_heard(on: &ggtts_core::pipeline::Read, off: &ggtts_core::pipeline::Read) -> Vec<f64> {
+    let rate = f64::from(on.sample_rate);
+    let mut got = vec![on.chunks[0].span.0 as f64 / rate];
+    for i in 1..on.chunks.len() {
+        let gap_on = on.chunks[i].span.0 - on.chunks[i - 1].span.1;
+        let gap_off = off.chunks[i].span.0 - off.chunks[i - 1].span.1;
+        got.push((gap_on - gap_off) as f64 / rate);
+    }
+    got
+}
+
+/// The holds [`LiveHolds`](ggtts_core::planning::LiveHolds) plans for `chunks` opened with `alone` drawn alone, from
+/// the arrivals and speech a read heard: in the order [`holds_heard`] gives them.
+fn holds_planned(
+    profile: &Profile,
+    chunks: &[PlannedChunk],
+    alone: usize,
+    read: &ggtts_core::pipeline::Read,
+    arrived: &[f64],
+) -> Vec<f64> {
+    let pieces = Piece::of_plan(profile, chunks);
+    let rate = f64::from(read.sample_rate);
+    let Some(mut live) =
+        ggtts_core::planning::LiveHolds::new(&pieces, &profile.stream_rate, profile.balance_rows, alone)
+    else {
+        return vec![0.0; chunks.len()];
+    };
+    let mut got = Vec::new();
+    for (i, c) in read.chunks.iter().enumerate() {
+        let (lead, hold) = live.on_piece(i, arrived[i], (c.span.1 - c.span.0) as f64 / rate);
+        if i == 0 {
+            got.push(lead);
+        }
+        if i + 1 < read.chunks.len() {
+            got.push(hold);
+        }
+    }
+    got
+}
+
 /// End to end on the virtual-clock fake: the batched scheduler draws alone exactly the chunks the planner chose to,
-/// under the default objectives and under a tighter start ceiling, so the opening heard is the one predicted.
+/// under the default objectives and under a tighter start ceiling, so the opening heard is the one predicted; and the
+/// holds the read leaves are the ones planned on that same opening. Holds planned on the opening the default objectives
+/// would take differ on at least one read here, so holds that took their opening anywhere else would fail.
 #[test]
 fn the_scheduler_opens_as_the_planner_chose() {
     let mut reads: Vec<(String, Vec<String>)> = vec![
@@ -1911,12 +1972,14 @@ fn the_scheduler_opens_as_the_planner_chose() {
         reads.push((t.id, vec![t.text]));
     }
     let mut openings = std::collections::BTreeSet::new();
+    let mut differing = 0;
     for ceiling in [10.0, 5.0] {
         let profile = live_with(|o| o.render.max_first_audio_s = Some(ceiling));
         for (label, paragraphs) in &reads {
             let chunks = plan(&profile, paragraphs, profile.story_ceiling).unwrap();
             let (_, p) = live_plan_of(&profile, paragraphs);
-            let (_, read) = render_holds(profile, &chunks, true, true);
+            let (_, read, arrived) = render_holds_timed(profile, &chunks, true, true);
+            let (_, read_off) = render_holds(profile, &chunks, false, true);
             // The opener is drawn alone and each later chunk drawn alone as a pass of one row; the first pass of more
             // rows starts at the first chunk not drawn alone.
             let drawn_alone = read
@@ -1930,9 +1993,43 @@ fn the_scheduler_opens_as_the_planner_chose() {
             );
             assert_eq!(drawn_alone, p.alone.min(chunks.len()), "{label} at {ceiling} s");
             openings.insert(p.alone);
+            // The holds heard are the ones planned on the scheduler's opening, to the sample.
+            let heard = holds_heard(&read, &read_off);
+            let planned = holds_planned(&profile, &chunks, p.alone, &read, &arrived);
+            let sample = 1.0 / f64::from(read.sample_rate);
+            assert_eq!(heard.len(), planned.len(), "{label} at {ceiling} s");
+            for (k, (h, w)) in heard.iter().zip(&planned).enumerate() {
+                assert!(
+                    (h - w).abs() <= sample,
+                    "{label} at {ceiling} s, hold {k}: heard {h:.4} s, planned {w:.4} s"
+                );
+            }
+            // The same read's holds, planned on the opening the default objectives take.
+            let default_alone = {
+                let pieces = Piece::of_plan(&profile, &chunks);
+                ggtts_core::planning::playback_alone(
+                    &pieces,
+                    &profile.stream_rate,
+                    profile.balance_rows,
+                    &Objectives::DEFAULT,
+                )
+            };
+            let other = holds_planned(&profile, &chunks, default_alone, &read, &arrived);
+            if other.iter().zip(&planned).any(|(a, b)| (a - b).abs() > sample) {
+                differing += 1;
+            }
+            eprintln!(
+                "{label} at {ceiling} s: held {:.2} s (default objectives' opening {default_alone}: {:.2} s)",
+                heard.iter().sum::<f64>(),
+                other.iter().sum::<f64>()
+            );
         }
     }
     assert!(openings.len() >= 2, "both kinds of opening are exercised: {openings:?}");
+    assert!(
+        differing >= 1,
+        "holds planned on another opening differ somewhere, so the check can fail"
+    );
 }
 
 fn table_row(label: &str, profile: &Profile, paragraphs: &[String]) -> String {

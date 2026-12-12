@@ -664,8 +664,9 @@ pub const TABLE: &[Descriptor] = &[
         flags: &["--max-gap-s"],
         help: "The live plan's first objective (#1003): the longest silence mid-read a plan may leave, in seconds, \
                both at the predicted rate and with steps 1.4 times as long. Holds at marks within their caps are not \
-               silence, nor is the wait before first audio. If no plan qualifies, the one with the shortest longest \
-               gap at the slower rate is taken. Unset is the model profile's (0.8 s). A read written whole ignores it.",
+               silence, nor is the wait before first audio. If no plan qualifies, those with the shortest longest \
+               gap at the slower rate stay, ranked on that gap only (the gap at the predicted rate is not \
+               compared). Unset is the model profile's (0.8 s). A read written whole ignores it.",
         ..row("max_gap_s", SR, R, seconds(), "null")
     },
     Descriptor {
@@ -678,9 +679,9 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--rtf-tie"],
-        help: "The live plan's second objective, after no long gap (#1003): the lowest predicted RTF, where plans \
-               within this fraction of the lowest count as a tie, broken by the earliest first audio. Unset is the \
-               model profile's (0.05, 5%). A read written whole ignores it.",
+        help: "The live plan's third objective, after no long gap and the start ceiling (#1003): the lowest \
+               predicted RTF, where plans within this fraction of the lowest count as a tie, broken by the earliest \
+               first audio. Unset is the model profile's (0.05, 5%). A read written whole ignores it.",
         ..row("rtf_tie", SR, R, seconds(), "null")
     },
     Descriptor {

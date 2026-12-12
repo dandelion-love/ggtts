@@ -575,6 +575,10 @@ pub struct Work<'w, 'o> {
     /// [`Output::Whole`]). A live batched read chooses how many of its first chunks are drawn alone from the predicted
     /// playback (#672, [`crate::planning::playback_alone`]); a whole read keeps the full-speed rule.
     live: bool,
+    /// A live plan's opening, computed once ([`Auto::live_opening`]): the rows the read is predicted on and how many
+    /// of its first chunks are drawn alone. The `auto` scheduler draws by it and the read's holds
+    /// ([`crate::planning::LiveHolds`]) are planned on it, so the two cannot disagree (#1003). `None` off a live plan.
+    opening: Option<(usize, usize)>,
 }
 
 /// Where a frame-streamed draw's samples go as they are decoded, with their rate ([`RenderOptions::frame_streams`]).
@@ -1327,6 +1331,7 @@ pub fn render_kept_plan(
         batches: Vec::new(),
         batch_decode: None,
         live: false,
+        opening: None,
     };
     let mut scheduler: Box<dyn Scheduler> = if opts.scheduler == "auto" {
         if Auto::overlaps(&mut work) {
@@ -1437,14 +1442,6 @@ pub(crate) fn render_plan_with_offset(
     // A live plan's streamed read holds the silence it cannot avoid at the marks between its chunks, planned again as
     // each piece arrives (#1003). A read returned whole, or streamed by frame, holds nothing, so its samples are
     // unchanged.
-    let mut holds = if opts.pause_holds && stream.borrow().is_some() && !opts.frame_streams() {
-        let pieces = crate::planning::Piece::of_plan(&profile, chunks);
-        let rate = profile.stream_rate;
-        let alone = crate::planning::playback_alone(&pieces, &rate, profile.balance_rows, &opts.objectives);
-        crate::planning::LiveHolds::new(&pieces, &rate, profile.balance_rows, alone)
-    } else {
-        None
-    };
     let began = std::time::Instant::now();
     let now_s = || match &opts.clock.0 {
         Some(clock) => clock(),
@@ -1509,6 +1506,18 @@ pub(crate) fn render_plan_with_offset(
         batches: Vec::new(),
         batch_decode: None,
         live: stream.borrow().is_some(),
+        opening: None,
+    };
+    work.opening = Auto::live_opening(&work);
+    // A live plan's streamed read holds the silence it cannot avoid at the marks between its chunks, planned again as
+    // each piece arrives (#1003), on the opening the scheduler draws by. A read returned whole, or streamed by frame,
+    // holds nothing, so its samples are unchanged.
+    let mut holds = match work.opening {
+        Some((rows, alone)) if opts.pause_holds && stream.borrow().is_some() && !opts.frame_streams() => {
+            let pieces = crate::planning::Piece::of_plan(&profile, chunks);
+            crate::planning::LiveHolds::new(&pieces, &profile.stream_rate, rows, alone)
+        }
+        _ => None,
     };
     // Join as each chunk is kept, in plan order, whatever order the scheduler draws in.
     let mut keep = |obs: &mut Observers<'_>, i: usize, kept: KeptChunk| -> Result<(), RenderError> {

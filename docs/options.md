@@ -359,10 +359,13 @@ set false; they have no effect when it is false, or for a voice that does not ba
 plan picks its chunks and how many of its first chunks are drawn alone in this order:
 1. **No long silence.** Only plans whose longest gap mid-read is at most `max_gap_s`, at the predicted rate and with
    steps 1.4 times as long, stay. Holds at marks within their caps are not gaps, nor is the wait before first audio. If
-   none qualifies, the plans with the shortest longest gap at the slower rate stay.
+   none qualifies, the plans with the shortest longest gap at the slower rate stay. This fallback ranks on the
+   slow-rate gap only; the gap at the predicted rate is not compared.
 2. **The start ceiling.** Plans predicted to start after `max_first_audio_s` are dropped; if that drops them all, the
    earliest is taken.
-3. **The lowest RTF.** Plans within `rtf_tie` (a fraction) of the lowest predicted RTF count as tied.
+3. **The lowest RTF.** Plans within `rtf_tie` (a fraction) of the lowest predicted RTF count as tied. The 5% default
+   is the cost model's resolution, not the phone's run-to-run spread, which is about 15%; the research note below says
+   why, and what a 15% tie would change.
 4. **The earliest first audio** among the tied.
 
 No earlier start or lower RTF ever buys a long gap. Plans are cut only at real clause marks. Why this order and these

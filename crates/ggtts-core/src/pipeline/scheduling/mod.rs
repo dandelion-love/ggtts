@@ -63,13 +63,26 @@ impl Auto {
     /// first chunk by frame, and a whole read, keep the rule above. Either way each chunk's draws, seeds and codes are
     /// the ones its plan gives; only when each chunk's row starts changes.
     pub fn alone(work: &Work<'_, '_>) -> usize {
+        match work.opening {
+            Some((_, alone)) => alone,
+            None => usize::from(work.len() > Self::batch_rows(work)),
+        }
+    }
+
+    /// A live read's opening, as [`alone`](Self::alone) draws it: the rows it batches on and how many first chunks
+    /// [`playback_alone`](crate::planning::playback_alone) draws alone. Computed once per read, into the work the
+    /// scheduler runs and the holds are planned from (#1003); `None` where the rule above applies instead.
+    pub fn live_opening(work: &Work<'_, '_>) -> Option<(usize, usize)> {
         let rows = Self::batch_rows(work);
         let rate = work.profile.stream_rate;
         if work.live && work.opts.live_plan && rate.is_known() && !work.opts.frame_streams() {
             let pieces = crate::planning::Piece::of_plan(&work.profile, work.chunks);
-            return crate::planning::playback_alone(&pieces, &rate, rows, &work.opts.objectives);
+            return Some((
+                rows,
+                crate::planning::playback_alone(&pieces, &rate, rows, &work.opts.objectives),
+            ));
         }
-        usize::from(work.len() > rows)
+        None
     }
 
     /// Whether `work` runs overlapped under this scheduler.

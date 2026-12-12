@@ -882,7 +882,8 @@ fn worst_gap(p: &PlaybackPrediction) -> f64 {
 ///
 /// 1. **No long silence.** Only the candidates whose longest gap mid-read is at most `max_gap_s`, at the rate and at
 ///    [`PESSIMISM`] times the step times, stay. Holds at marks within their caps are not gaps, nor is the wait before
-///    first audio. If none qualifies, those with the shortest longest gap at the slower rate (within 10 ms) stay.
+///    first audio. If none qualifies, those with the shortest longest gap at the slower rate (within 10 ms) stay:
+///    the fallback ranks on that slow-rate gap only, and does not compare the gap at the rate.
 /// 2. **The start ceiling.** Of those, the ones whose first audio at the rate is after `max_first_audio_s` are
 ///    dropped; if that drops them all, the earliest is taken.
 /// 3. **The lowest RTF.** Of those, the ones whose predicted RTF is within `rtf_tie` of the lowest stay. Over one

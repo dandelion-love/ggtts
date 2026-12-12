@@ -171,10 +171,20 @@ unavailable traces; the packager does not invent partial measurements.
 Exported run metadata, read rows, native events and snapshots use explicit field
 allowlists, including nested structures. The bundle excludes device serials, user-entered
 read text, audio and device-side paths; the catalog includes only the pinned public fixture
-and its public source reference. Unrecognized fields fail packaging or replay. Saved app clock
+and its public source reference. Replay resolves every catalog passage against the pinned
+profile and the public `hk-sizes.json` source included with the runtime, so refreshing a
+catalog hash cannot authorize replacement text. Payload inventory is limited to that catalog
+and indexed JSONL traces. Unrecognized fields or out-of-range values fail packaging or replay. Saved app clock
 origin and millisecond values are fed back into the shared reducer and must match the
 saved snapshot. Per-read files use `reads/<device>/<attempt>/<fixture>.*` paths, so
 distinct run identities cannot collide through concatenated names.
+
+The native library was built outside git, so its `libggtts_ffi.so` SHA-256 is the primary
+identity recorded in the bundle. By default the builder records `host.commit` as
+`native_revision` with `native_revision_source: host_commit_assumption`; use
+`--native-revision <40-character-sha>` when the native source revision was independently
+recorded and differs from the device-flow host commit. The manifest also records the host
+commit and the native revision relationship explicitly.
 
 When native generation attribution is shared across batched pieces, the replay uses the
 optional `read_end.generation_ms` aggregate. It leaves per-piece generation unsupported
@@ -194,6 +204,9 @@ python3 tool/verify_read_timing_replay.py --bundle /tmp/read-bundle --out /tmp/r
 python3 tool/test_build_read_timing_bundle.py
 dart tool/test_replay_read_timing.dart
 ```
+
+When the native revision is independently recorded, add
+`--native-revision <40-character-sha>` to the bundle command.
 
 `--dart-define=GGTTS_AUTOSPEAK=true` makes a build speak on launch and log to `flutter` in logcat, so a device
 check needs no tap. The app must be in the foreground: Android freezes it behind the lock screen.

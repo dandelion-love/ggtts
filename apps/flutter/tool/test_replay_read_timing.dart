@@ -74,7 +74,7 @@ Future<void> main() async {
     );
     final traceBytes = utf8.encode(traceText);
     await File('${bundle.path}/catalog.json').writeAsBytes(catalogBytes);
-    await File('${bundle.path}/gate.jsonl').writeAsBytes(traceBytes);
+    await _writeTrace(bundle, traceBytes);
     final manifest = _manifest(catalogBytes, traceBytes, expected);
     await _writeJson(File('${bundle.path}/manifest.json'), manifest);
 
@@ -200,11 +200,23 @@ Future<void> main() async {
     final reads = collidingManifest['reads'] as List;
     runs[0] = {...Map<String, Object?>.from(runs.first as Map), 'device': 'fold-5', 'attempt': 'gate'};
     reads[0] = {...Map<String, Object?>.from(reads.first as Map), 'device': 'fold-5', 'attempt': 'gate'};
+    (reads.first as Map)['trace_file'] = 'traces/fold-5/gate/hk-100-b.jsonl';
     runs.add({...Map<String, Object?>.from(runs.first as Map), 'device': 'fold', 'attempt': '5-gate'});
     reads.add({...Map<String, Object?>.from(reads.first as Map), 'device': 'fold', 'attempt': '5-gate'});
+    (reads.last as Map)['trace_file'] = 'traces/fold/5-gate/hk-100-b.jsonl';
     final collisionBundle = Directory('${temp.path}/bundle-collision')..createSync();
     await File('${collisionBundle.path}/catalog.json').writeAsBytes(catalogBytes);
-    await File('${collisionBundle.path}/gate.jsonl').writeAsBytes(traceBytes);
+    await _writeTrace(collisionBundle, traceBytes);
+    final firstCollisionTrace = File('${collisionBundle.path}/traces/fold-5/gate/hk-100-b.jsonl');
+    await firstCollisionTrace.parent.create(recursive: true);
+    await firstCollisionTrace.writeAsBytes(traceBytes);
+    (collidingManifest['payloads'] as Map)['traces/fold-5/gate/hk-100-b.jsonl'] = sha256Hex(traceBytes);
+    final secondCollisionTrace = File('${collisionBundle.path}/traces/fold/5-gate/hk-100-b.jsonl');
+    await secondCollisionTrace.parent.create(recursive: true);
+    await secondCollisionTrace.writeAsBytes(traceBytes);
+    (collidingManifest['payloads'] as Map)['traces/fold/5-gate/hk-100-b.jsonl'] = sha256Hex(traceBytes);
+    (collidingManifest['payloads'] as Map).remove('traces/fold5/gate1/hk-100-b.jsonl');
+    await File('${collisionBundle.path}/traces/fold5/gate1/hk-100-b.jsonl').delete();
     await _writeJson(File('${collisionBundle.path}/manifest.json'), collidingManifest);
     final collisionOut = Directory('${temp.path}/out-collision');
     final collisionResult = await _run(cli, collisionBundle, collisionOut);
@@ -225,7 +237,7 @@ Future<void> main() async {
     (privateRead['timing_snapshot'] as Map)['device_serial'] = 'private';
     final privateSnapshotBundle = Directory('${temp.path}/bundle-private-snapshot')..createSync();
     await File('${privateSnapshotBundle.path}/catalog.json').writeAsBytes(catalogBytes);
-    await File('${privateSnapshotBundle.path}/gate.jsonl').writeAsBytes(traceBytes);
+    await _writeTrace(privateSnapshotBundle, traceBytes);
     await _writeJson(File('${privateSnapshotBundle.path}/manifest.json'), privateSnapshotManifest);
     final privateSnapshotResult = await _run(
       cli, privateSnapshotBundle, Directory('${temp.path}/out-private-snapshot'),
@@ -236,19 +248,79 @@ Future<void> main() async {
       'snapshot privacy allowlist accepted unknown metadata',
     );
 
+    final injectedReadIdManifest = jsonDecode(jsonEncode(manifest)) as Map<String, Object?>;
+    final injectedRead = (injectedReadIdManifest['reads'] as List).first as Map;
+    injectedRead['read_id'] = 'private passage here';
+    (injectedRead['timing_snapshot'] as Map)['read_id'] = 'private passage here';
+    final injectedReadIdBundle = Directory('${temp.path}/bundle-injected-read-id')..createSync();
+    await File('${injectedReadIdBundle.path}/catalog.json').writeAsBytes(catalogBytes);
+    await _writeTrace(injectedReadIdBundle, traceBytes);
+    await _writeJson(File('${injectedReadIdBundle.path}/manifest.json'), injectedReadIdManifest);
+    final injectedReadIdResult = await _run(
+      cli, injectedReadIdBundle, Directory('${temp.path}/out-injected-read-id'),
+    );
+    _expect(injectedReadIdResult.exitCode != 0, 'free-form read_id was accepted');
+
+    final injectedGateManifest = jsonDecode(jsonEncode(manifest)) as Map<String, Object?>;
+    ((injectedGateManifest['runs'] as List).first as Map)['gate_status'] = 'private passage here';
+    final injectedGateBundle = Directory('${temp.path}/bundle-injected-gate')..createSync();
+    await File('${injectedGateBundle.path}/catalog.json').writeAsBytes(catalogBytes);
+    await _writeTrace(injectedGateBundle, traceBytes);
+    await _writeJson(File('${injectedGateBundle.path}/manifest.json'), injectedGateManifest);
+    final injectedGateResult = await _run(
+      cli, injectedGateBundle, Directory('${temp.path}/out-injected-gate'),
+    );
+    _expect(injectedGateResult.exitCode != 0, 'free-form run gate status was accepted');
+
+    final injectedTrace = _events(passage.runes.length, split);
+    final injectedPlan = injectedTrace.indexWhere((event) => event['ev'] == 'piece_plan');
+    injectedTrace[injectedPlan] = {...injectedTrace[injectedPlan], 'piece_id': 'private passage here'};
+    final injectedTraceBytes = utf8.encode(_jsonl(injectedTrace));
+    final injectedTraceManifest = _manifest(catalogBytes, injectedTraceBytes, expected);
+    final injectedTraceBundle = Directory('${temp.path}/bundle-injected-trace')..createSync();
+    await File('${injectedTraceBundle.path}/catalog.json').writeAsBytes(catalogBytes);
+    await _writeTrace(injectedTraceBundle, injectedTraceBytes);
+    await _writeJson(File('${injectedTraceBundle.path}/manifest.json'), injectedTraceManifest);
+    final injectedTraceResult = await _run(
+      cli, injectedTraceBundle, Directory('${temp.path}/out-injected-trace'),
+    );
+    _expect(injectedTraceResult.exitCode != 0, 'free-form native piece_id was accepted');
+
+    final injectedCatalog = jsonDecode(utf8.decode(catalogBytes)) as Map<String, Object?>;
+    final injectedFixture = ((injectedCatalog['fixtures'] as Map)['hk-100-b'] as Map);
+    injectedFixture['text'] = 'private audio transcript';
+    injectedFixture['actual_length'] = 'private';
+    injectedFixture['text_sha256'] = sha256Hex(utf8.encode('private audio transcript'));
+    final injectedCatalogBytes = utf8.encode(
+      '${const JsonEncoder.withIndent('  ').convert(injectedCatalog)}\n',
+    );
+    final injectedCatalogManifest = _manifest(catalogBytes, traceBytes, expected);
+    injectedCatalogManifest['payloads'] = {
+      'catalog.json': sha256Hex(injectedCatalogBytes),
+      'traces/fold5/gate1/hk-100-b.jsonl': sha256Hex(traceBytes),
+    };
+    final injectedCatalogBundle = Directory('${temp.path}/bundle-injected-catalog')..createSync();
+    await File('${injectedCatalogBundle.path}/catalog.json').writeAsBytes(injectedCatalogBytes);
+    await _writeTrace(injectedCatalogBundle, traceBytes);
+    await _writeJson(File('${injectedCatalogBundle.path}/manifest.json'), injectedCatalogManifest);
+    final injectedCatalogResult = await _run(
+      cli, injectedCatalogBundle, Directory('${temp.path}/out-injected-catalog'),
+    );
+    _expect(injectedCatalogResult.exitCode != 0, 'arbitrary fixture text passed with refreshed hashes');
+
     // Plant +100 ms at the second arrival and refresh the payload hash. The app
     // snapshot stays pinned, so replay must reject the moved plotted boundary.
     final delayed = _events(passage.runes.length, split)
       ..[_index(
         _events(passage.runes.length, split),
         'piece_stage',
-        'p1',
+        '1',
         'delivery',
       )] = {
         ..._event(
           _events(passage.runes.length, split),
           'piece_stage',
-          'p1',
+          '1',
           'delivery',
         ),
         'offset_ms': 12081,
@@ -256,13 +328,13 @@ Future<void> main() async {
       ..[_index(
         _events(passage.runes.length, split),
         'piece_delivery',
-        'p1',
+        '1',
       )] = {
-        ..._event(_events(passage.runes.length, split), 'piece_delivery', 'p1'),
+        ..._event(_events(passage.runes.length, split), 'piece_delivery', '1'),
         'offset_ms': 12081,
       };
     final delayedBytes = utf8.encode(_jsonl(delayed));
-    await File('${bundle.path}/gate.jsonl').writeAsBytes(delayedBytes);
+    await _writeTrace(bundle, delayedBytes);
     final changed = _manifest(catalogBytes, delayedBytes, expected);
     await _writeJson(File('${bundle.path}/manifest.json'), changed);
     final planted = await _run(
@@ -332,10 +404,10 @@ Future<void> main() async {
     // v1.0.9 callback summary's 195 ms longest gap. Preserve each as its own
     // quantity; there are no reference arrivals to infer from that summary.
     final measured = _events(passage.runes.length, split);
-    _replaceOffset(measured, 'piece_stage', 'p0', 'delivery', 6729);
-    _replaceOffset(measured, 'piece_delivery', 'p0', null, 6729);
-    _replaceOffset(measured, 'piece_stage', 'p1', 'delivery', 10864);
-    _replaceOffset(measured, 'piece_delivery', 'p1', null, 10864);
+    _replaceOffset(measured, 'piece_stage', '0', 'delivery', 6729);
+    _replaceOffset(measured, 'piece_delivery', '0', null, 6729);
+    _replaceOffset(measured, 'piece_stage', '1', 'delivery', 10864);
+    _replaceOffset(measured, 'piece_delivery', '1', null, 10864);
     final measuredSnapshot = const ReadTimingReducer()
         .reduce(
           ReadTimingTrace.parseJsonLines(_jsonl(measured)),
@@ -357,12 +429,12 @@ Future<void> main() async {
     // Regenerate both native events and the app snapshot after the +100 ms
     // plant. A coherent replay succeeds and reports a 575 ms shortage.
     final regenerated = measured
-      ..[_index(measured, 'piece_stage', 'p1', 'delivery')] = {
-        ..._event(measured, 'piece_stage', 'p1', 'delivery'),
+      ..[_index(measured, 'piece_stage', '1', 'delivery')] = {
+        ..._event(measured, 'piece_stage', '1', 'delivery'),
         'offset_ms': 10964,
       }
-      ..[_index(measured, 'piece_delivery', 'p1')] = {
-        ..._event(measured, 'piece_delivery', 'p1'),
+      ..[_index(measured, 'piece_delivery', '1')] = {
+        ..._event(measured, 'piece_delivery', '1'),
         'offset_ms': 10964,
       };
     final regeneratedText = _jsonl(regenerated);
@@ -374,7 +446,7 @@ Future<void> main() async {
           appClockMs: appClockMs,
         )
         .toJson();
-    await File('${bundle.path}/gate.jsonl').writeAsBytes(regeneratedBytes);
+    await _writeTrace(bundle, regeneratedBytes);
     await _writeJson(
       File('${bundle.path}/manifest.json'),
       _manifest(catalogBytes, regeneratedBytes, regeneratedSnapshot),
@@ -457,7 +529,7 @@ Future<void> main() async {
           appClockMs: appClockMs,
         )
         .toJson();
-    await File('${bundle.path}/gate.jsonl').writeAsBytes(missingSpansBytes);
+    await _writeTrace(bundle, missingSpansBytes);
     await _writeJson(
       File('${bundle.path}/manifest.json'),
       _manifest(catalogBytes, missingSpansBytes, missingSpansSnapshot),
@@ -482,7 +554,7 @@ Future<void> main() async {
     // callback time, retained duration and retained RTF.
     final base = _events(passage.runes.length, split);
     final withLead = _events(passage.runes.length, split);
-    final p0DeliveryIndex = _index(withLead, 'piece_delivery', 'p0');
+    final p0DeliveryIndex = _index(withLead, 'piece_delivery', '0');
     withLead[p0DeliveryIndex] = {
       ...withLead[p0DeliveryIndex],
       'delivered_samples': 6660,
@@ -540,7 +612,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_plan',
     'read_id': 'r0',
-    'piece_id': 'p0',
+    'piece_id': '0',
     'order': 0,
     'chars': 81,
     'source_span': {'start_char': 0, 'end_char': split},
@@ -550,7 +622,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_stage',
     'read_id': 'r0',
-    'piece_id': 'p0',
+    'piece_id': '0',
     'order': 0,
     'stage': 'generate',
     'status': 'unsupported',
@@ -559,7 +631,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_stage',
     'read_id': 'r0',
-    'piece_id': 'p0',
+    'piece_id': '0',
     'order': 0,
     'stage': 'delivery',
     'status': 'observed',
@@ -569,7 +641,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_delivery',
     'read_id': 'r0',
-    'piece_id': 'p0',
+    'piece_id': '0',
     'order': 0,
     'offset_ms': 7464,
     'frames': 1,
@@ -588,7 +660,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_plan',
     'read_id': 'r0',
-    'piece_id': 'p1',
+    'piece_id': '1',
     'order': 1,
     'chars': 17,
     'source_span': {'start_char': split, 'end_char': length},
@@ -598,7 +670,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_stage',
     'read_id': 'r0',
-    'piece_id': 'p1',
+    'piece_id': '1',
     'order': 1,
     'stage': 'row_completion',
     'status': 'unsupported',
@@ -607,7 +679,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_stage',
     'read_id': 'r0',
-    'piece_id': 'p1',
+    'piece_id': '1',
     'order': 1,
     'stage': 'generate',
     'status': 'unsupported',
@@ -616,7 +688,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_stage',
     'read_id': 'r0',
-    'piece_id': 'p1',
+    'piece_id': '1',
     'order': 1,
     'stage': 'delivery',
     'status': 'observed',
@@ -626,7 +698,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_delivery',
     'read_id': 'r0',
-    'piece_id': 'p1',
+    'piece_id': '1',
     'order': 1,
     'offset_ms': 11981,
     'frames': 1,
@@ -696,18 +768,22 @@ Map<String, Object?> _manifest(
   'catalog_file': 'catalog.json',
   'payloads': {
     'catalog.json': sha256Hex(catalog),
-    'gate.jsonl': sha256Hex(trace),
+    'traces/fold5/gate1/hk-100-b.jsonl': sha256Hex(trace),
   },
   'runs': [
     {
       'device': 'fold5',
       'attempt': 'gate1',
-      'device_model': 'fixture',
+      'device_model': 'SM-X710',
       'app_revision': 'a' * 40,
+      'host_commit': 'b' * 40,
       'native_revision': 'c' * 40,
+      'native_revision_source': 'explicit',
+      'native_revision_relation': 'differs_from_host_commit',
+      'native_build_sha256': 'b' * 64,
       'native_artifact_sha256': {'libggtts_ffi.so': 'b' * 64},
-      'decoder': 'fixture-decoder',
-      'model_identity': 'fixture-model',
+      'decoder': 'litert-gpu-fp16',
+      'model_identity': 'hk-cantonese-1.7b',
       'voice_identity': null,
       'seed': {
         'kind': 'story_seed_salt',
@@ -738,18 +814,20 @@ Map<String, Object?> _manifest(
       'legacy_rtf': 0.73,
       'run_gate_status': 'fail',
       'trace_status': 'captured',
-      'model_identity': 'fixture-model',
+      'model_identity': 'hk-cantonese-1.7b',
       'voice_identity': null,
-      'decoder': 'fixture-decoder',
+      'decoder': 'litert-gpu-fp16',
       'app_revision': 'a' * 40,
       'native_revision': 'c' * 40,
+      'host_commit': 'b' * 40,
+      'native_build_sha256': 'b' * 64,
       'native_artifact_sha256': {'libggtts_ffi.so': 'b' * 64},
       'timing_snapshot': snapshot,
       'planned_spans': [],
       'span_coverage': 'unavailable',
       'replay_status': 'pending',
       'read_id': 'r0',
-      'trace_file': 'gate.jsonl',
+      'trace_file': 'traces/fold5/gate1/hk-100-b.jsonl',
     },
   ],
 };
@@ -757,6 +835,12 @@ Map<String, Object?> _manifest(
 Future<void> _writeJson(File file, Object value) => file.writeAsString(
   const JsonEncoder.withIndent('  ').convert(value) + '\n',
 );
+
+Future<void> _writeTrace(Directory bundle, List<int> bytes) async {
+  final file = File('${bundle.path}/traces/fold5/gate1/hk-100-b.jsonl');
+  await file.parent.create(recursive: true);
+  await file.writeAsBytes(bytes);
+}
 
 Future<ProcessResult> _run(String cli, Directory bundle, Directory out) {
   return Process.run(Platform.resolvedExecutable, [

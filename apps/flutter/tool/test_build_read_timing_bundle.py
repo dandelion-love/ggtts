@@ -37,6 +37,25 @@ class BundleBuildTest(unittest.TestCase):
             bundle.validate_snapshot(snapshot, "privacy")
         with self.assertRaisesRegex(SystemExit, "unsupported fields"):
             bundle._validate_run_values({"device_serial": "private"})
+        private_read_id = TRACE.replace('"read_id":"r0"', '"read_id":"private passage here"')
+        with self.assertRaisesRegex(SystemExit, "read_id"):
+            bundle.validate_trace(private_read_id.encode(), "private-read-id")
+        piece_trace = TRACE.splitlines()[0] + '\n' + '{"format":"ggtts-read-timing/1","ev":"piece_plan","read_id":"r0","piece_id":"private passage here","order":0,"chars":1,"planned_arrival":{"kind":"unsupported"}}\n' + TRACE.splitlines()[1] + '\n'
+        with self.assertRaisesRegex(SystemExit, "piece_id"):
+            bundle.validate_trace(piece_trace.encode(), "private-piece-id")
+        boolean_time = TRACE.replace('"offset_ms":0', '"offset_ms":true')
+        with self.assertRaisesRegex(SystemExit, "offset"):
+            bundle.validate_trace(boolean_time.encode(), "invalid-scalar")
+        snapshot["read_id"] = "private passage here"
+        snapshot.pop("device_serial")
+        with self.assertRaisesRegex(SystemExit, "read_id"):
+            bundle.validate_snapshot(snapshot, "private-snapshot-id")
+        host = {
+            "phone": {"model": "SM-X710"},
+            "speed_check": {"status": "private passage here"},
+        }
+        with self.assertRaisesRegex(SystemExit, "gate status"):
+            bundle._validate_host_report(host)
 
     def test_optional_aggregate_generation_time_is_validated(self):
         self.assertEqual(bundle.validate_trace(TRACE.encode(), "generation" )["completion"], "completed")
@@ -55,7 +74,7 @@ class BundleBuildTest(unittest.TestCase):
             profile = json.loads(bundle.PROFILE.read_text(encoding="utf-8"))
             profile_path = bundle.PROFILE
             host = {
-                "phone": {"serial": "SECRET-SERIAL", "model": "fixture-phone"},
+                "phone": {"serial": "SECRET-SERIAL", "model": "SM-X710"},
                 "commit": None,
                 "native": {},
                 "timeouts": {"whole_run_limit_seconds": 60},
@@ -89,22 +108,28 @@ class BundleBuildTest(unittest.TestCase):
             profile_path = bundle.PROFILE
             fixture_id = profile["texts"][0]["id"]
             options = {
-                "selected_model": "model-fixture",
-                "codec_runtime_observed": "decoder-fixture",
-                "render_document": {"render": {}},
+                "selected_model": "hk-cantonese-1.7b",
+                "codec_runtime_observed": "litert-gpu-fp16",
+                "device_profile": "android-gpu",
+                "load_non_file_settings": {"speaker_configured": False},
+                "render_document": {"render": {}, "output": {}, "other_options_omitted": False},
+                "playback_prebuffer_ms": 0,
+                "shared_install_pins": {},
             }
             live = {
                 "format": "ggtts-live-benchmark/1",
                 "profile_id": profile["id"],
                 "texts_sha256": profile["texts_sha256"],
-            "app_revision": "a" * 40,
+                "app_revision": "a" * 40,
                 "options": options,
                 "thermal": {"start": {"battery_c": 25.0}, "end": {"battery_c": 26.0}},
                 "reads": [{
                     "id": fixture_id,
+                    "attempt": profile["order"].index(fixture_id) + 1,
                     "size": profile["texts"][0]["size"],
                     "completed": True,
                     "rtf": 0.73,
+                    "timing_trace_status": "captured",
                     "timing_trace_jsonl": TRACE,
                     "timing_snapshot": {
                         "format": "ggtts-read-timeline/1", "read_id": "r0", "clock_origin": "read_start",
@@ -117,7 +142,7 @@ class BundleBuildTest(unittest.TestCase):
                 }],
             }
             host = {
-                "phone": {"serial": "SECRET-SERIAL", "model": "fixture-phone"},
+                "phone": {"serial": "SECRET-SERIAL", "model": "SM-X710"},
                 "commit": "b" * 40,
                 "native": {"libggtts_ffi.so": "b" * 64},
                 "timeouts": {"whole_run_limit_seconds": 60, "cool_down_per_flow_limit_seconds": None},
@@ -137,6 +162,12 @@ class BundleBuildTest(unittest.TestCase):
             manifest = json.loads(manifest_bytes)
             self.assertEqual(manifest["format"], "ggtts-read-timing-bundle/1")
             self.assertEqual(len(manifest["reads"]), len(profile["texts"]))
+            invalid_run = dict(manifest["runs"][0], gate_status="private passage here")
+            with self.assertRaisesRegex(SystemExit, "gate status"):
+                bundle._validate_run_values(invalid_run)
+            invalid_run = dict(manifest["runs"][0], attempt="private passage here")
+            with self.assertRaisesRegex(SystemExit, "attempt"):
+                bundle._validate_run_values(invalid_run)
             read = next(row for row in manifest["reads"] if row["fixture_id"] == fixture_id)
             self.assertEqual(read["trace_file"], f"traces/fold5/gate1/{fixture_id}.jsonl")
             self.assertIn('"generation_ms":120', (out / read["trace_file"]).read_text(encoding="utf-8"))
@@ -149,6 +180,10 @@ class BundleBuildTest(unittest.TestCase):
             self.assertEqual(catalog["fixtures"][fixture_id]["text"], profile["texts"][0]["text"])
             self.assertEqual(manifest["runs"][0]["run_completion"], "incomplete")
             self.assertEqual(manifest["runs"][0]["native_artifact_sha256"], host["native"])
+            self.assertEqual(manifest["runs"][0]["native_build_sha256"], host["native"]["libggtts_ffi.so"])
+            self.assertEqual(manifest["runs"][0]["host_commit"], host["commit"])
+            self.assertEqual(manifest["runs"][0]["native_revision"], host["commit"])
+            self.assertEqual(manifest["runs"][0]["native_revision_relation"], "assumed_host_commit")
             self.assertEqual(manifest["runs"][0]["seed"], {
                 "kind": "story_seed_salt",
                 "value": "",
@@ -157,6 +192,13 @@ class BundleBuildTest(unittest.TestCase):
             bundle_bytes = b"".join(path.read_bytes() for path in out.rglob("*") if path.is_file())
             self.assertNotIn(b"SECRET-SERIAL", bundle_bytes)
             self.assertNotIn(str(run_dir).encode(), bundle_bytes)
+            args.out = str(root / "bundle-explicit-native")
+            args.native_revision = "e" * 40
+            self.assertEqual(bundle.build(args), 0)
+            explicit = json.loads((Path(args.out) / "manifest.json").read_text(encoding="utf-8"))["runs"][0]
+            self.assertEqual(explicit["native_revision"], "e" * 40)
+            self.assertEqual(explicit["native_revision_source"], "explicit")
+            self.assertEqual(explicit["native_revision_relation"], "differs_from_host_commit")
 
 
 if __name__ == "__main__":

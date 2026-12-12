@@ -46,9 +46,9 @@ Future<void> main(List<String> args) async {
       throw const FormatException('unsupported fixture catalog');
     }
     final fixtures = _object(catalog['fixtures'], 'catalog fixtures');
-    _validateCatalog(catalog, fixtures);
+    await _validateCatalog(catalog, fixtures);
     final reads = manifest['reads'];
-    _validateReadIndex(reads, fixtures, manifest['runs']);
+    _validateReadIndex(reads, fixtures, manifest['runs'], payloads.keys.toSet());
     if (reads is! List || reads.isEmpty)
       throw const FormatException('bundle has no indexed reads');
     if (await out.exists() && !(await out.list().isEmpty)) {
@@ -194,6 +194,16 @@ Map<String, String> _arguments(List<String> args) {
   }
   if (result['bundle'] == null || result['out'] == null)
     throw const FormatException('bundle and out are required');
+  for (final key in ['device', 'attempt']) {
+    final value = result[key];
+    if (value != null && !RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$').hasMatch(value)) {
+      throw FormatException('invalid $key selector');
+    }
+  }
+  final fixture = result['fixture'];
+  if (fixture != null && !RegExp(r'^hk-[0-9]{3}-[a-c]$').hasMatch(fixture)) {
+    throw const FormatException('invalid fixture selector');
+  }
   return result;
 }
 
@@ -269,31 +279,97 @@ void _validateTracePrivacy(ReadTimingTrace trace) {
       'generation_ms',
     },
   };
+  _requirePattern(trace.readId, RegExp(r'^r[0-9]{1,9}$'), 'native read_id');
   for (final event in trace.events) {
     final kind = event['ev'];
     final allowed = eventKeys[kind];
     if (allowed == null) throw const FormatException('unknown native event schema');
     _allowKeys(event, allowed, 'native $kind event');
-    if (kind == 'piece_plan') {
-      if (event['planned_arrival'] is! Map) {
-        throw const FormatException('invalid planned_arrival object');
+    _requirePattern(event['read_id'], RegExp(r'^r[0-9]{1,9}$'), 'native event read_id');
+      if (event['read_id'] != trace.readId) throw const FormatException('native event read_id mismatch');
+    if (kind == 'read_start') {
+      if (event['origin'] != 'read_start' || _requireInt(event['offset_ms'], 'read_start offset') != 0) {
+        throw const FormatException('invalid native read_start values');
       }
-      _allowKeys(
-        event['planned_arrival'] as Map,
-        const {'kind', 'offset_ms'},
-        'planned_arrival',
-      );
+    } else if (kind == 'piece_plan') {
+      _requirePattern(event['piece_id'], RegExp(r'^(0|[1-9][0-9]{0,8})$'), 'native piece_id');
+      _requireInt(event['order'], 'piece order');
+      _requireInt(event['chars'], 'piece characters', minimum: 1);
+      final planned = event['planned_arrival'];
+      if (planned is! Map) throw const FormatException('invalid planned_arrival object');
+      _allowKeys(planned, const {'kind', 'offset_ms'}, 'planned_arrival');
+      if (planned['kind'] == 'unsupported') {
+        if (planned.length != 1) throw const FormatException('unsupported planned arrival has values');
+      } else if (planned['kind'] == 'estimated') {
+        _requireInt(planned['offset_ms'], 'planned arrival offset');
+      } else {
+        throw const FormatException('invalid planned arrival kind');
+      }
       if (event['source_span'] is Map) {
-        _allowKeys(event['source_span'] as Map, const {'start_char', 'end_char'}, 'source_span');
+        final span = event['source_span'] as Map;
+        _allowKeys(span, const {'start_char', 'end_char'}, 'source_span');
+        final start = _requireInt(span['start_char'], 'source span start');
+        final end = _requireInt(span['end_char'], 'source span end', minimum: 1);
+        if (end <= start) throw const FormatException('invalid source span bounds');
+      } else if (event.containsKey('source_span')) {
+        throw const FormatException('source_span must be an object');
+      }
+    } else if (kind == 'piece_stage') {
+      _requirePattern(event['piece_id'], RegExp(r'^(0|[1-9][0-9]{0,8})$'), 'native piece_id');
+      _requireInt(event['order'], 'piece order');
+      if (!const {'generate', 'decode', 'judge', 'trim', 'ordered_wait', 'row_completion', 'delivery'}.contains(event['stage']) ||
+          !const {'observed', 'estimated', 'unsupported', 'not_applicable'}.contains(event['status'])) {
+        throw const FormatException('invalid native stage or status');
+      }
+      final hasOffset = event.containsKey('offset_ms');
+      final hasDuration = event.containsKey('duration_ms');
+      if (hasOffset) _requireInt(event['offset_ms'], 'stage offset');
+      if (hasDuration) _requireInt(event['duration_ms'], 'stage duration');
+      if (const {'unsupported', 'not_applicable'}.contains(event['status'])) {
+        if (hasOffset || hasDuration) throw const FormatException('unsupported stage has values');
+      } else if (!hasOffset && !hasDuration) {
+        throw const FormatException('measured stage has no value');
       }
     } else if (kind == 'piece_delivery') {
+      _requirePattern(event['piece_id'], RegExp(r'^(0|[1-9][0-9]{0,8})$'), 'native piece_id');
+      _requireInt(event['order'], 'piece order');
+      for (final field in ['offset_ms', 'frames', 'sample_rate', 'delivered_samples']) {
+        _requireInt(event[field], 'delivery $field', minimum: field == 'sample_rate' ? 1 : 0);
+      }
+      for (final field in ['decoded_samples', 'trim_lead_samples', 'trim_tail_samples']) {
+        if (event[field] != null) _requireInt(event[field], 'delivery $field');
+      }
+      if (event['decoded_sample_rate'] != null) {
+        _requireInt(event['decoded_sample_rate'], 'decoded sample rate', minimum: 1);
+      }
+      if (!const {'eos', 'cancelled', 'failed', 'truncated'}.contains(event['stop'])) {
+        throw const FormatException('invalid native stop reason');
+      }
       final ranges = event['ranges'];
       if (ranges is! List) throw const FormatException('invalid native ranges');
+      var cursor = 0;
       for (final range in ranges) {
         if (range is! Map) throw const FormatException('invalid native range');
         _allowKeys(range, const {'kind', 'start', 'end'}, 'native range');
+        if (!const {'lead', 'retained', 'normal_punctuation', 'extra_hold'}.contains(range['kind'])) {
+          throw const FormatException('invalid native range kind');
+        }
+        final start = _requireInt(range['start'], 'range start');
+        final end = _requireInt(range['end'], 'range end');
+        if (start != cursor || end <= start) throw const FormatException('invalid native range bounds');
+        cursor = end;
       }
+      if (cursor != event['delivered_samples']) throw const FormatException('ranges do not cover delivery');
+    } else if (kind == 'read_end') {
+      if (!const {'completed', 'cancelled', 'failed'}.contains(event['status'])) {
+        throw const FormatException('invalid native terminal status');
+      }
+      if (event['delivered_samples'] != null) _requireInt(event['delivered_samples'], 'read delivered samples');
+      if (event['generation_ms'] != null) _requireInt(event['generation_ms'], 'read generation duration');
     }
+  }
+  if (trace.events.isEmpty || trace.events.first['ev'] != 'read_start' || trace.events.last['ev'] != 'read_end') {
+    throw const FormatException('native trace is missing a read boundary');
   }
 }
 
@@ -301,6 +377,25 @@ void _allowKeys(Map value, Set<String> allowed, String label) {
   final unexpected = value.keys.map((key) => key.toString()).toSet().difference(allowed);
   if (unexpected.isNotEmpty) {
     throw FormatException('$label contains unsupported fields: ${unexpected.join(', ')}');
+  }
+}
+
+void _requirePattern(Object? value, RegExp pattern, String label) {
+  if (value is! String || !pattern.hasMatch(value)) throw FormatException('invalid $label');
+}
+
+int _requireInt(Object? value, String label, {int minimum = 0, int maximum = 0x7fffffffffffffff}) {
+  if (value is! int || value < minimum || value > maximum) throw FormatException('invalid $label');
+  return value;
+}
+
+void _optionalInt(Object? value, String label, {int minimum = 0, int maximum = 0x7fffffffffffffff}) {
+  if (value != null) _requireInt(value, label, minimum: minimum, maximum: maximum);
+}
+
+void _optionalNumber(Object? value, String label, {double minimum = 0, double maximum = 1e12}) {
+  if (value != null && (value is! num || !value.isFinite || value < minimum || value > maximum)) {
+    throw FormatException('invalid $label');
   }
 }
 
@@ -319,6 +414,19 @@ Map<String, int?> _validateSnapshotPrivacy(Map<String, Object?> snapshot, String
   if (!snapshot.keys.toSet().containsAll(required)) {
     throw FormatException('snapshot for $label is missing required fields');
   }
+  if (snapshot['format'] != 'ggtts-read-timeline/1' ||
+      snapshot['clock_origin'] != 'read_start' ||
+      snapshot['presentation'] != 'unknown' ||
+      !const {'completed', 'cancelled', 'failed', 'incomplete'}.contains(snapshot['completion'])) {
+    throw FormatException('invalid snapshot identity or verdict for $label');
+  }
+  _requirePattern(snapshot['read_id'], RegExp(r'^r[0-9]{1,9}$'), 'snapshot read_id');
+  for (final key in ['generation_ms', 'retained_audio_ms', 'estimated_retained_sample_ms']) {
+    _optionalInt(snapshot[key], 'snapshot $key');
+  }
+  for (final key in ['retained_rtf', 'legacy_rtf']) {
+    _optionalNumber(snapshot[key], 'snapshot $key', maximum: 1e6);
+  }
   final hasClock = snapshot.containsKey('app_clock_ms') || snapshot.containsKey('app_clock_origin');
   var appClockMs = const <String, int?>{};
   if (hasClock) {
@@ -332,10 +440,9 @@ Map<String, int?> _validateSnapshotPrivacy(Map<String, Object?> snapshot, String
       throw FormatException('app clock for $label is incomplete');
     }
     for (final entry in clock.entries) {
-      if (entry.value != null && entry.value is! int) {
-        throw FormatException('invalid app clock value for $label');
-      }
+      _optionalInt(entry.value, 'app clock ${entry.key}');
     }
+    if (clock['tap'] != 0) throw FormatException('app clock tap must be zero for $label');
     appClockMs = Map<String, int?>.from(clock);
   }
   if (snapshot['pieces'] is! List) throw FormatException('snapshot pieces are invalid for $label');
@@ -348,11 +455,31 @@ Map<String, int?> _validateSnapshotPrivacy(Map<String, Object?> snapshot, String
       'delivered_audio_ms', 'decoded_samples', 'decoded_sample_rate',
       'trim_lead_samples', 'trim_tail_samples',
     }, 'snapshot piece for $label');
+    _requirePattern(value['piece_id'], RegExp(r'^(0|[1-9][0-9]{0,8})$'), 'snapshot piece_id');
+    _requireInt(value['order'], 'snapshot piece order');
+    _requireInt(value['characters'], 'snapshot piece characters', minimum: 1);
     if (value['source_span'] is Map) {
-      _allowKeys(value['source_span'] as Map, const {'start_char', 'end_char'}, 'snapshot source_span');
+      final span = value['source_span'] as Map;
+      _allowKeys(span, const {'start_char', 'end_char'}, 'snapshot source_span');
+      final start = _requireInt(span['start_char'], 'snapshot span start');
+      final end = _requireInt(span['end_char'], 'snapshot span end', minimum: 1);
+      if (end <= start) throw const FormatException('invalid snapshot span bounds');
+    } else if (value.containsKey('source_span')) {
+      throw const FormatException('snapshot source_span must be an object');
     }
     if (value['planned_arrival'] is Map) {
-      _allowKeys(value['planned_arrival'] as Map, const {'status', 'offset_ms', 'duration_ms'}, 'snapshot planned_arrival');
+      final arrival = value['planned_arrival'] as Map;
+      _allowKeys(arrival, const {'status', 'offset_ms', 'duration_ms'}, 'snapshot planned_arrival');
+      if (arrival['status'] == 'unsupported') {
+        if (arrival.length != 1) throw const FormatException('unsupported snapshot arrival has values');
+      } else if (arrival['status'] == 'estimated') {
+        _requireInt(arrival['offset_ms'], 'snapshot planned arrival offset');
+        _optionalInt(arrival['duration_ms'], 'snapshot planned arrival duration');
+      } else {
+        throw const FormatException('invalid snapshot planned arrival status');
+      }
+    } else if (value.containsKey('planned_arrival')) {
+      throw const FormatException('snapshot planned_arrival must be an object');
     }
     if (value['stages'] is! Map) throw FormatException('snapshot stages are invalid for $label');
     for (final stage in (value['stages'] as Map).entries) {
@@ -360,38 +487,90 @@ Map<String, int?> _validateSnapshotPrivacy(Map<String, Object?> snapshot, String
         throw FormatException('unknown snapshot stage for $label');
       }
       if (stage.value is! Map) throw FormatException('snapshot stage is invalid for $label');
-      _allowKeys(stage.value as Map, const {'status', 'offset_ms', 'duration_ms'}, 'snapshot stage');
+      final stageValue = stage.value as Map;
+      _allowKeys(stageValue, const {'status', 'offset_ms', 'duration_ms'}, 'snapshot stage');
+      if (!const {'observed', 'estimated', 'unsupported', 'not_applicable'}.contains(stageValue['status'])) {
+        throw const FormatException('invalid snapshot stage status');
+      }
+      if (const {'unsupported', 'not_applicable'}.contains(stageValue['status'])) {
+        if (stageValue.length != 1) throw const FormatException('unsupported snapshot stage has values');
+      } else {
+        if (stageValue.containsKey('offset_ms')) _requireInt(stageValue['offset_ms'], 'snapshot stage offset');
+        if (stageValue.containsKey('duration_ms')) _requireInt(stageValue['duration_ms'], 'snapshot stage duration');
+        if (!stageValue.containsKey('offset_ms') && !stageValue.containsKey('duration_ms')) {
+          throw const FormatException('snapshot stage has no measurement');
+        }
+      }
     }
     if (value['ranges'] is! List) throw FormatException('snapshot ranges are invalid for $label');
     for (final range in value['ranges'] as List) {
       if (range is! Map) throw FormatException('snapshot range is invalid for $label');
       _allowKeys(range, const {'kind', 'start', 'end'}, 'snapshot range');
+      if (!const {'lead', 'retained', 'normal_punctuation', 'extra_hold'}.contains(range['kind'])) {
+        throw const FormatException('invalid snapshot range kind');
+      }
+      final start = _requireInt(range['start'], 'snapshot range start');
+      final end = _requireInt(range['end'], 'snapshot range end');
+      if (end < start) throw const FormatException('invalid snapshot range bounds');
+    }
+    for (final key in ['frames', 'sample_rate', 'delivered_samples', 'decoded_samples', 'decoded_sample_rate', 'trim_lead_samples', 'trim_tail_samples']) {
+      if (value.containsKey(key)) _optionalInt(value[key], 'snapshot $key', minimum: key.contains('sample_rate') ? 1 : 0);
+    }
+    if (value['stop'] != null && !const {'eos', 'cancelled', 'failed', 'truncated'}.contains(value['stop'])) {
+      throw const FormatException('invalid snapshot stop reason');
+    }
+    for (final key in ['deadline_ms', 'estimated_arrival_ms', 'reserve_ms', 'shortage_ms', 'retained_ms', 'delivered_audio_ms']) {
+      _optionalNumber(value[key], 'snapshot $key');
     }
   }
   return appClockMs;
 }
 
-void _validateCatalog(
+Future<void> _validateCatalog(
   Map<String, Object?> catalog,
   Map<String, Object?> fixtures,
-) {
+) async {
   _allowKeys(catalog, const {'format', 'profile_id', 'source_sha256', 'fixtures'}, 'catalog');
-  if (catalog['source_sha256'] is! String ||
+  if (catalog['format'] != 'ggtts-public-fixture-catalog/1' || catalog['profile_id'] != 'live-read-1' ||
+      catalog['source_sha256'] is! String ||
       !RegExp(r'^[0-9a-f]{64}$').hasMatch(catalog['source_sha256'] as String)) {
     throw const FormatException('catalog has no pinned public-source digest');
   }
+  final appRoot = File.fromUri(Platform.script).parent.parent.path;
+  final profileBytes = await File('$appRoot/assets/benchmark/live-read-1.json').readAsBytes();
+  final profile = _object(jsonDecode(utf8.decode(profileBytes)), 'pinned profile');
+  final repositoryRoot = Directory(appRoot).parent.parent.path;
+  if (profile['texts_source'] != 'crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json') {
+    throw const FormatException('unsupported public fixture source');
+  }
+  final publicSourcePath = '${profile['texts_source']}';
+  final publicSourceBytes = await File('$repositoryRoot/$publicSourcePath').readAsBytes();
+  if (profile['id'] != catalog['profile_id'] || profile['texts_sha256'] != catalog['source_sha256'] ||
+      sha256Hex(publicSourceBytes) != catalog['source_sha256']) {
+    throw const FormatException('catalog does not match the bundled pinned profile');
+  }
+  final publicRows = (jsonDecode(utf8.decode(publicSourceBytes)) as List).whereType<Map>().toList();
+  final sourceById = {for (final row in publicRows) row['id']: row};
+  if (fixtures.isEmpty || !sourceById.keys.toSet().containsAll(fixtures.keys)) {
+    throw const FormatException('catalog contains fixture IDs outside the bundled profile');
+  }
   for (final entry in fixtures.entries) {
+    if (!RegExp(r'^hk-[0-9]{3}-[a-c]$').hasMatch(entry.key)) throw const FormatException('invalid public fixture ID');
     final fixture = _object(entry.value, 'fixture ${entry.key}');
     _allowKeys(fixture, const {
       'language', 'kind', 'source', 'nominal_size', 'actual_length', 'text',
       'text_sha256', 'span_index', 'planned_spans',
     }, 'fixture ${entry.key}');
     final text = fixture['text'];
+    final pinned = sourceById[entry.key];
     if (text is! String ||
+        pinned is! Map || text != pinned['text'] || fixture['nominal_size'] != pinned['target'] ||
         fixture['language'] != 'zh-HK' ||
         fixture['kind'] != 'public_cantonese_read' ||
+        fixture['source'] != 'crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json#${entry.key}' ||
         fixture['span_index'] != 'unicode_scalar_end_exclusive_identity' ||
-        fixture['actual_length'] != text.runes.length ||
+        fixture['actual_length'] is! int || fixture['actual_length'] != text.runes.length ||
+        fixture['nominal_size'] is! int || (fixture['nominal_size'] as int) <= 0 ||
         fixture['text_sha256'] != sha256Hex(utf8.encode(text))) {
       throw FormatException(
         'invalid pinned public fixture context: ${entry.key}',
@@ -447,7 +626,11 @@ void _validateRuns(Object? value) {
     'attempt',
     'device_model',
     'app_revision',
+    'host_commit',
     'native_revision',
+    'native_revision_source',
+    'native_revision_relation',
+    'native_build_sha256',
     'native_artifact_sha256',
     'decoder',
     'model_identity',
@@ -479,29 +662,57 @@ void _validateRuns(Object? value) {
         'run metadata is missing: ${missingKeys.join(', ')}',
       );
     }
-    _safeId(run['device'], 'run device');
-    _safeId(run['attempt'], 'run attempt');
+    _requirePattern(run['device'], RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$'), 'run device');
+    _requirePattern(run['attempt'], RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$'), 'run attempt');
     final model = run['device_model'];
-    if (model is! String || !RegExp(r'^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,63}$').hasMatch(model)) {
+    if (model is! String || !RegExp(r'^(?:SM-[A-Z0-9]{2,16}|[A-Z0-9][A-Z0-9._-]{1,31})$').hasMatch(model)) {
       throw const FormatException('invalid device model metadata');
     }
-    for (final key in ['app_revision', 'native_revision']) {
+    for (final key in ['app_revision', 'host_commit', 'native_revision']) {
       final revision = run[key];
-      if (revision != null && (revision is! String || !RegExp(r'^[0-9a-f]{7,64}$').hasMatch(revision))) {
+      if (revision != null && (revision is! String || !RegExp(r'^[0-9a-f]{40}$').hasMatch(revision))) {
         throw FormatException('invalid $key metadata');
       }
     }
-    for (final key in ['decoder', 'model_identity', 'voice_identity']) {
-      final identity = run[key];
-      if (identity != null) _safeId(identity, key);
+    if (run['decoder'] != null && !const {'ggml', 'litert-cpu', 'litert-gpu', 'litert-gpu-fp16'}.contains(run['decoder'])) {
+      throw const FormatException('invalid decoder identity');
+    }
+    if (run['model_identity'] != null) {
+      _requirePattern(run['model_identity'], RegExp(r'^[a-z0-9][a-z0-9._-]{0,127}$'), 'model identity');
+    }
+    if (run['voice_identity'] != null && !const {'hk_voice_343', 'hk_voice_777'}.contains(run['voice_identity'])) {
+      throw const FormatException('invalid voice identity');
+    }
+    if (!const {'explicit', 'host_commit_assumption', 'unknown'}.contains(run['native_revision_source'])) {
+      throw const FormatException('invalid native revision source');
+    }
+    if ((run['native_revision'] == null) != (run['native_revision_source'] == 'unknown')) {
+      throw const FormatException('native revision source disagrees with revision');
+    }
+    final expectedRelation = run['native_revision'] == null || run['host_commit'] == null
+        ? 'unknown'
+        : run['native_revision_source'] == 'host_commit_assumption'
+        ? 'assumed_host_commit'
+        : run['native_revision'] == run['host_commit']
+        ? 'matches_host_commit'
+        : 'differs_from_host_commit';
+    if (run['native_revision_relation'] != expectedRelation) {
+      throw const FormatException('native revision relationship is inconsistent');
     }
     final artifacts = run['native_artifact_sha256'];
     if (artifacts is! Map) throw const FormatException('native artifact digests must be an object');
     for (final entry in artifacts.entries) {
-      if (entry.key is! String || !RegExp(r'^[A-Za-z0-9_.+-]+$').hasMatch(entry.key as String) ||
+      if (entry.key is! String || !RegExp(r'^[A-Za-z0-9_.+-]+\.so$').hasMatch(entry.key as String) ||
           entry.value is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(entry.value as String)) {
         throw const FormatException('invalid native artifact digest metadata');
       }
+    }
+    final nativeBuild = run['native_build_sha256'];
+    if (nativeBuild != null && (nativeBuild is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(nativeBuild))) {
+      throw const FormatException('invalid native build SHA-256');
+    }
+    if (artifacts['libggtts_ffi.so'] != nativeBuild) {
+      throw const FormatException('native build SHA-256 does not match libggtts_ffi.so');
     }
     for (final key in ['settings_sha256', 'profile_sha256']) {
       final hash = run[key];
@@ -530,6 +741,9 @@ void _validateRuns(Object? value) {
     }
     final timeouts = _object(run['timeouts'], 'timeouts');
     _allowKeys(timeouts, timeoutKeys, 'timeouts');
+    for (final entry in timeouts.entries) {
+      _optionalNumber(entry.value, 'timeout ${entry.key}', maximum: 86400);
+    }
     final thermal = run['thermal'];
     if (thermal != null) {
       final readings = _object(thermal, 'thermal metadata');
@@ -539,11 +753,21 @@ void _validateRuns(Object? value) {
       }
       for (final side in readings.values.whereType<Map>()) {
         _allowKeys(side, const {'battery_c', 'status'}, 'thermal reading');
+        _optionalNumber(side['battery_c'], 'thermal battery temperature', minimum: -40, maximum: 150);
+        _optionalInt(side['status'], 'thermal status', maximum: 6);
       }
     }
-    if (run['run_completion'] is! String || !const {'completed', 'incomplete'}.contains(run['run_completion']) ||
+    final missing = run['metadata_missing'];
+    const missingFields = {
+      'device_model', 'app_revision', 'host_commit', 'native_revision', 'native_build_sha256',
+      'native_artifact_sha256', 'decoder', 'model_identity', 'seed', 'settings_sha256',
+      'profile_sha256', 'thermal', 'timeouts',
+    };
+    if (missing is! List || missing.any((field) => !missingFields.contains(field)) || missing.toSet().length != missing.length ||
+        run['metadata_complete'] != missing.isEmpty ||
+        run['run_completion'] is! String || !const {'completed', 'incomplete'}.contains(run['run_completion']) ||
         run['metadata_complete'] is! bool || run['gate_passed'] is! bool && run['gate_passed'] != null ||
-        run['gate_status'] != null && !const {'pass', 'fail'}.contains(run['gate_status']) ||
+        run['gate_status'] != null && !const {'pass', 'fail', 'incomplete'}.contains(run['gate_status']) ||
         run['metadata_missing'] is! List || (run['report_unavailable'] != null && run['report_unavailable'] is! bool)) {
       throw const FormatException('invalid run verdict metadata');
     }
@@ -609,8 +833,7 @@ File _safeFile(Directory base, Object? name) {
 
 String _safeId(Object? value, String label) {
   if (value is! String ||
-      !RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$').hasMatch(value) ||
-      value.contains('..')) {
+      !RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$').hasMatch(value)) {
     throw FormatException('invalid $label');
   }
   return value;
@@ -853,6 +1076,7 @@ void _validateReadIndex(
   Object? rowsValue,
   Map<String, Object?> fixtures,
   Object? runsValue,
+  Set<String> payloadNames,
 ) {
   if (rowsValue is! List || rowsValue.isEmpty) {
     throw const FormatException('bundle has no indexed reads');
@@ -864,6 +1088,7 @@ void _validateReadIndex(
   final runKeys = <String>{};
   final runByKey = <String, Map<String, Object?>>{};
   final completeRuns = <String>{};
+  final expectedPayloads = <String>{'catalog.json'};
   for (final item in runsValue) {
     final run = _object(item, 'run metadata');
     final key =
@@ -878,6 +1103,7 @@ void _validateReadIndex(
       'device', 'attempt', 'fixture_id', 'completion', 'legacy_rtf', 'run_gate_status',
       'trace_status', 'model_identity', 'voice_identity', 'decoder', 'app_revision',
       'native_revision', 'native_artifact_sha256', 'timing_snapshot', 'read_id',
+      'host_commit', 'native_build_sha256',
       'trace_file', 'planned_spans', 'span_coverage', 'replay_status',
     }, 'read index entry');
     final device = _safeId(row['device'], 'device');
@@ -890,6 +1116,7 @@ void _validateReadIndex(
     for (final field in const [
       'run_gate_status', 'model_identity', 'voice_identity', 'decoder',
       'app_revision', 'native_revision', 'native_artifact_sha256',
+      'host_commit', 'native_build_sha256',
     ]) {
       final runField = field == 'run_gate_status' ? 'gate_status' : field;
       if (_canonical(row[field]) != _canonical(run[runField])) {
@@ -899,7 +1126,7 @@ void _validateReadIndex(
     if (!const {'missing', 'completed', 'incomplete'}.contains(row['completion']) ||
         !const {'captured', 'invalid', 'unavailable', 'not_recorded'}.contains(row['trace_status']) ||
         !const {'pending', 'unavailable'}.contains(row['replay_status']) ||
-        row['run_gate_status'] != null && !const {'pass', 'fail'}.contains(row['run_gate_status'])) {
+        row['run_gate_status'] != null && !const {'pass', 'fail', 'incomplete'}.contains(row['run_gate_status'])) {
       throw FormatException('invalid read verdict metadata: $key/$fixture');
     }
     final rtf = row['legacy_rtf'];
@@ -907,7 +1134,9 @@ void _validateReadIndex(
       throw FormatException('invalid legacy RTF metadata: $key/$fixture');
     }
     if (row['timing_snapshot'] != null) {
-      _validateSnapshotPrivacy(_object(row['timing_snapshot'], 'read snapshot'), '$key/$fixture');
+      final snapshot = _object(row['timing_snapshot'], 'read snapshot');
+      _validateSnapshotPrivacy(snapshot, '$key/$fixture');
+      if (row['read_id'] != snapshot['read_id']) throw FormatException('snapshot read ID differs from read index: $key/$fixture');
     }
     if (row['planned_spans'] != null) {
       final spans = row['planned_spans'];
@@ -915,13 +1144,26 @@ void _validateReadIndex(
       for (final span in spans) {
         if (span is! Map) throw FormatException('invalid planned span: $key/$fixture');
         _allowKeys(span, const {'piece_id', 'start_char', 'end_char'}, 'planned span');
+        _requirePattern(span['piece_id'], RegExp(r'^(0|[1-9][0-9]{0,8})$'), 'indexed piece_id');
+        final start = _requireInt(span['start_char'], 'indexed source span start');
+        final end = _requireInt(span['end_char'], 'indexed source span end', minimum: 1);
+        if (end <= start) throw FormatException('invalid indexed source span: $key/$fixture');
       }
+    }
+    if (row['read_id'] != null) _requirePattern(row['read_id'], RegExp(r'^r[0-9]{1,9}$'), 'indexed read_id');
+    if (row['span_coverage'] != null && !const {'present', 'unavailable'}.contains(row['span_coverage'])) {
+      throw FormatException('invalid span coverage: $key/$fixture');
     }
     groups.putIfAbsent(key, () => <String>{}).add(fixture);
     if (row['completion'] == 'completed' && row['trace_file'] == null) {
       throw FormatException('completed read has no trace: $key/$fixture');
     }
-    if (row['trace_file'] != null) _safeFile(Directory('.'), row['trace_file']);
+    if (row['trace_file'] != null) {
+      final tracePath = 'traces/$device/$attempt/$fixture.jsonl';
+      if (row['trace_file'] != tracePath) throw FormatException('non-canonical trace path: $key/$fixture');
+      _safeFile(Directory('.'), row['trace_file']);
+      expectedPayloads.add(tracePath);
+    }
     if (completeRuns.contains(key) &&
         (row['completion'] != 'completed' || row['trace_file'] == null)) {
       throw FormatException('completed run has incomplete read history: $key');
@@ -935,5 +1177,8 @@ void _validateReadIndex(
         !entry.value.containsAll(expected)) {
       throw FormatException('incomplete fixture index for ${entry.key}');
     }
+  }
+  if (expectedPayloads.length != payloadNames.length || !expectedPayloads.containsAll(payloadNames)) {
+    throw const FormatException('bundle contains unreferenced or missing payloads');
   }
 }

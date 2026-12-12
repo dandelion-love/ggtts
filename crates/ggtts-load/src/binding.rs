@@ -15,6 +15,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 
 use ggtts_core::capabilities::Capabilities;
@@ -27,6 +28,8 @@ use ggtts_core::pipeline::{
 };
 use ggtts_core::trace::{emit_header, Events, Header, JsonlEvents, NullEvents};
 use ggtts_models::{Cache, Fetch, ModelFile};
+
+static NEXT_TIMING_READ_ID: AtomicU64 = AtomicU64::new(1);
 
 /// How a failed read ends in the log: a user stop (the callback returned false) is `stopped`, a cancel signal is
 /// `cancelled`, anything else `failed`.
@@ -676,13 +679,32 @@ pub type PieceSink<'a> = &'a mut dyn FnMut(&[f32], u32) -> bool;
 /// Callback receives borrowed evidence for the duration of the call; false stops the render.
 pub type EvidenceSink<'a> = &'a mut dyn FnMut(ggtts_core::pipeline::StreamEvidencePiece<'_>) -> bool;
 
+struct RenderCallbacks<'a> {
+    on_piece: Option<PieceSink<'a>>,
+    evidence: Option<EvidenceSink<'a>>,
+    boundaries: Option<&'a mut dyn FnMut(ggtts_core::pipeline::BoundaryStreamEvent<'_>) -> bool>,
+    timing: Option<&'a mut dyn FnMut(&str) -> bool>,
+    cancel: Option<&'a ggtts_core::cancel::CancelSignal>,
+}
+
 pub fn render_document(
     engine: &mut dyn Engine,
     text: &str,
     options: &Options,
     on_piece: Option<PieceSink<'_>>,
 ) -> Result<(Vec<f32>, u32), Fail> {
-    render_document_inner(engine, text, options, on_piece, None, None, None)
+    render_document_inner(
+        engine,
+        text,
+        options,
+        RenderCallbacks {
+            on_piece,
+            evidence: None,
+            boundaries: None,
+            timing: None,
+            cancel: None,
+        },
+    )
 }
 
 /// A streaming document render with an explicit one-shot cancellation signal.
@@ -693,7 +715,77 @@ pub fn render_document_cancellable(
     on_piece: PieceSink<'_>,
     signal: &ggtts_core::cancel::CancelSignal,
 ) -> Result<(Vec<f32>, u32), Fail> {
-    render_document_inner(engine, text, options, Some(on_piece), None, None, Some(signal))
+    render_document_inner(
+        engine,
+        text,
+        options,
+        RenderCallbacks {
+            on_piece: Some(on_piece),
+            evidence: None,
+            boundaries: None,
+            timing: None,
+            cancel: Some(signal),
+        },
+    )
+}
+
+/// Stream raw pieces and a versioned timing trace for the same read. The timing
+/// callback receives canonical `ggtts-read-timing/1` JSON lines; returning false
+/// stops reporting and ends the render as stopped.
+pub fn render_document_timing_cancellable(
+    engine: &mut dyn Engine,
+    text: &str,
+    options: &Options,
+    on_piece: PieceSink<'_>,
+    on_timing: &mut dyn FnMut(&str) -> bool,
+    signal: &ggtts_core::cancel::CancelSignal,
+) -> Result<(Vec<f32>, u32), Fail> {
+    if stream_mode(options) != StreamMode::Raw {
+        return Err(key_err(
+            "output.stream",
+            "output.stream: timing trace requires raw streaming",
+        ));
+    }
+    render_document_inner(
+        engine,
+        text,
+        options,
+        RenderCallbacks {
+            on_piece: Some(on_piece),
+            evidence: None,
+            boundaries: None,
+            timing: Some(on_timing),
+            cancel: Some(signal),
+        },
+    )
+}
+
+/// Render with the same timing events but without a cancellation signal.
+pub fn render_document_timing(
+    engine: &mut dyn Engine,
+    text: &str,
+    options: &Options,
+    on_piece: PieceSink<'_>,
+    on_timing: &mut dyn FnMut(&str) -> bool,
+) -> Result<(Vec<f32>, u32), Fail> {
+    if stream_mode(options) != StreamMode::Raw {
+        return Err(key_err(
+            "output.stream",
+            "output.stream: timing trace requires raw streaming",
+        ));
+    }
+    render_document_inner(
+        engine,
+        text,
+        options,
+        RenderCallbacks {
+            on_piece: Some(on_piece),
+            evidence: None,
+            boundaries: None,
+            timing: Some(on_timing),
+            cancel: None,
+        },
+    )
 }
 
 /// Render using the evidence stream; evidence is provisional until this call succeeds.
@@ -703,7 +795,18 @@ pub fn render_document_evidence(
     options: &Options,
     sink: EvidenceSink<'_>,
 ) -> Result<(Vec<f32>, u32), Fail> {
-    render_document_inner(engine, text, options, None, Some(sink), None, None)
+    render_document_inner(
+        engine,
+        text,
+        options,
+        RenderCallbacks {
+            on_piece: None,
+            evidence: Some(sink),
+            boundaries: None,
+            timing: None,
+            cancel: None,
+        },
+    )
 }
 
 /// Incremental raw story rendering with a caller-supplied planning choice.
@@ -788,7 +891,18 @@ pub fn render_document_boundaries_cancellable(
             "output.stream: boundary events require raw streaming",
         ));
     }
-    render_document_inner(engine, text, options, None, None, Some(sink), Some(signal))
+    render_document_inner(
+        engine,
+        text,
+        options,
+        RenderCallbacks {
+            on_piece: None,
+            evidence: None,
+            boundaries: Some(sink),
+            timing: None,
+            cancel: Some(signal),
+        },
+    )
 }
 
 /// Stream kept-piece evidence with the same one-shot cancellation contract as the ordinary stream.
@@ -799,18 +913,33 @@ pub fn render_document_evidence_cancellable(
     sink: EvidenceSink<'_>,
     signal: &ggtts_core::cancel::CancelSignal,
 ) -> Result<(Vec<f32>, u32), Fail> {
-    render_document_inner(engine, text, options, None, Some(sink), None, Some(signal))
+    render_document_inner(
+        engine,
+        text,
+        options,
+        RenderCallbacks {
+            on_piece: None,
+            evidence: Some(sink),
+            boundaries: None,
+            timing: None,
+            cancel: Some(signal),
+        },
+    )
 }
 
 fn render_document_inner(
     engine: &mut dyn Engine,
     text: &str,
     options: &Options,
-    on_piece: Option<PieceSink<'_>>,
-    evidence: Option<EvidenceSink<'_>>,
-    boundaries: Option<&mut dyn FnMut(ggtts_core::pipeline::BoundaryStreamEvent<'_>) -> bool>,
-    cancel: Option<&ggtts_core::cancel::CancelSignal>,
+    callbacks: RenderCallbacks<'_>,
 ) -> Result<(Vec<f32>, u32), Fail> {
+    let RenderCallbacks {
+        on_piece,
+        evidence,
+        boundaries,
+        timing: timing_sink,
+        cancel,
+    } = callbacks;
     let exact_seed = options.render.seed;
     let chunks = match exact_seed {
         // One chunk at an exact seed, as `ggtts-render --text` renders it.
@@ -836,6 +965,31 @@ fn render_document_inner(
     crate::resolve_steer(&mut o, &mut |_| {}).map_err(refusal_err)?;
     o.read_steering().map_err(refusal_err)?;
     let mut opts = o.render_options(engine.profile()).map_err(refusal_err)?;
+    let timing_enabled = timing_sink.is_some();
+    if timing_enabled && opts.frame_streams() {
+        return Err(key_err(
+            "render.stream_unit",
+            "render.stream_unit: timing trace does not support frame streaming",
+        ));
+    }
+    let read_id = timing_enabled.then(|| format!("r{}", NEXT_TIMING_READ_ID.fetch_add(1, Ordering::Relaxed)));
+    let timing_started = timing_enabled.then(std::time::Instant::now);
+    let mut delivery_offsets_ms = Vec::with_capacity(chunks.len());
+    let mut delivered_piece_samples = Vec::with_capacity(chunks.len());
+    let timing_sink = std::cell::RefCell::new(timing_sink);
+    opts.measure_timings |= timing_enabled;
+    if let Some(sink) = timing_sink.borrow_mut().as_deref_mut() {
+        let event = ggtts_core::read_timing::Event::ReadStart {
+            read_id: read_id.clone().expect("timing ID"),
+            offset_ms: 0,
+        };
+        let line = event
+            .to_json_line()
+            .map_err(|e| engine_err(format!("timing trace: {e}")))?;
+        if !sink(&line) {
+            return Err((ERR_STOPPED, "timing callback asked to stop".into()));
+        }
+    }
     if exact_seed.is_some() {
         ggtts_core::pipeline::exact::options(&mut opts);
     }
@@ -915,7 +1069,34 @@ fn render_document_inner(
                     return Err(STOPPED.to_string());
                 }
                 log.borrow_mut().piece(p.samples.len(), p.sample_rate);
+                if timing_enabled {
+                    let offset_ms = timing_started
+                        .as_ref()
+                        .expect("timing clock present")
+                        .elapsed()
+                        .as_millis()
+                        .min(u64::MAX as u128) as u64;
+                    delivery_offsets_ms.push(offset_ms);
+                    delivered_piece_samples.push(p.samples.len());
+                }
                 if log.borrow_mut().hand(|| f(p.samples, p.sample_rate)) {
+                    if timing_enabled {
+                        let offset_ms = *delivery_offsets_ms.last().expect("piece delivery offset");
+                        let event = ggtts_core::read_timing::Event::PieceStage {
+                            read_id: read_id.clone().expect("timing ID"),
+                            piece_id: p.chunk.to_string(),
+                            order: p.chunk as u32,
+                            stage: "delivery",
+                            status: "observed",
+                            offset_ms: Some(offset_ms),
+                            duration_ms: None,
+                        };
+                        let line = event.to_json_line().map_err(|e| format!("timing trace: {e}"))?;
+                        let mut timing = timing_sink.borrow_mut();
+                        if !timing.as_deref_mut().expect("timing callback present")(&line) {
+                            return Err(STOPPED.to_string());
+                        }
+                    }
                     Ok(())
                 } else {
                     Err(STOPPED.to_string())
@@ -950,16 +1131,71 @@ fn render_document_inner(
     .map_err(|e| {
         log.borrow_mut()
             .end(outcome(&e, cancel.is_some_and(|signal| signal.is_cancelled())), None);
+        if let Some(sink) = timing_sink.borrow_mut().as_deref_mut() {
+            let status = if cancel.is_some_and(|signal| signal.is_cancelled())
+                || matches!(e, RenderError::Stopped)
+                || matches!(&e, RenderError::Sink(m) if m == STOPPED)
+            {
+                "cancelled"
+            } else {
+                "failed"
+            };
+            let delivered = delivered_piece_samples.iter().sum();
+            let event = ggtts_core::read_timing::Event::ReadEnd {
+                read_id: read_id.clone().expect("timing ID"),
+                status,
+                delivered_samples: Some(delivered),
+            };
+            if let Ok(line) = event.to_json_line() {
+                let _ = sink(&line);
+            }
+        }
         render_error(e)
     })?;
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
         log.borrow_mut()
             .end("cancelled", Some((read.samples.len(), read.sample_rate)));
+        if let Some(sink) = timing_sink.borrow_mut().as_deref_mut() {
+            let event = ggtts_core::read_timing::Event::ReadEnd {
+                read_id: read_id.clone().expect("timing ID"),
+                status: "cancelled",
+                delivered_samples: Some(delivered_piece_samples.iter().sum()),
+            };
+            if let Ok(line) = event.to_json_line() {
+                let _ = sink(&line);
+            }
+        }
         return Err((ERR_STOPPED, "render cancelled".into()));
     }
     log.borrow_mut().steps(read.timings.as_ref());
     log.borrow_mut()
         .end("done", Some((read.samples.len(), read.sample_rate)));
+    if let Some(sink) = timing_sink.borrow_mut().as_deref_mut() {
+        let delivered_total: usize = delivered_piece_samples.iter().sum();
+        if delivered_total != read.samples.len() {
+            return Err(engine_err(format!(
+                "timing trace: callbacks delivered {delivered_total} samples, read has {}",
+                read.samples.len()
+            )));
+        }
+        let timing_events = ggtts_core::read_timing::events_for_read(
+            read_id.expect("timing read ID present"),
+            &read,
+            &chunks,
+            text,
+            engine.profile(),
+            &delivery_offsets_ms,
+        )
+        .map_err(|e| engine_err(format!("timing trace: {e}")))?;
+        for event in timing_events.into_iter().skip(1) {
+            let line = event
+                .to_json_line()
+                .map_err(|e| engine_err(format!("timing trace: {e}")))?;
+            if !sink(&line) {
+                return Err((ERR_STOPPED, "timing callback asked to stop".into()));
+            }
+        }
+    }
     if let Some(w) = trace {
         w.finish_with_stats()
             .map_err(|e| engine_err(format!("observe.trace: {e}")))?;

@@ -79,7 +79,8 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 17 adds cancellable, non-overwriting book export.
 /// Version 18 adds opt-in reserve-checked boundary prefetch.
 /// Version 19 adds exact speech-end offsets and shared adaptive playback defaults.
-pub const GGTTS_ABI_VERSION: u32 = 19;
+/// Version 20 adds the separate render timing event callback.
+pub const GGTTS_ABI_VERSION: u32 = 20;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -850,6 +851,8 @@ pub unsafe extern "C" fn ggtts_render(
 
 /// The stream callback: `user`, a piece's samples and its rate. Return 0 to go on, anything else to stop.
 pub type PieceFn = extern "C" fn(user: *mut c_void, samples: *const f32, len: usize, rate: u32) -> i32;
+/// A versioned JSONL timing event, NUL-terminated and valid only during the callback.
+pub type TimingFn = extern "C" fn(user: *mut c_void, event_json: *const c_char) -> i32;
 
 /// Render `text`, handing each kept chunk's piece to `on_piece` before the level step.
 ///
@@ -1205,6 +1208,77 @@ pub unsafe extern "C" fn ggtts_render_opts_cancellable(
             }
             let mut sink = |samples: &[f32], rate: u32| callback(user, samples.as_ptr(), samples.len(), rate) == 0;
             binding::render_document_cancellable(engine, text, &o, &mut sink, &signal).map(|_| ())
+        })
+    })
+}
+
+/// Stream raw pieces and receive the matching `ggtts-read-timing/1` JSONL event lines.
+/// Existing stream entry points keep their original callback shape and behavior.
+/// The timing callback is called after a successful render with planned/observed
+/// measurements; it does not affect inference or sampler order.
+///
+/// `cancel_id` may be zero to disable cooperative cancellation.
+/// # Safety
+/// All strings and callbacks must be valid for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_render_opts_timing_cancellable(
+    handle: u64,
+    text: *const c_char,
+    options_json: *const c_char,
+    cancel_id: u64,
+    on_timing: Option<TimingFn>,
+    timing_user: *mut c_void,
+    on_piece: Option<PieceFn>,
+    piece_user: *mut c_void,
+) -> i32 {
+    guard(|| {
+        let signal = if cancel_id == 0 {
+            None
+        } else {
+            Some(
+                cancel_registry()
+                    .get(cancel_id)
+                    .ok_or((GGTTS_ERR_HANDLE, "unknown cancellation token".into()))?,
+            )
+        };
+        let text = unsafe { arg(text, "text") }?;
+        let doc = match unsafe { opt_arg(options_json, "options_json") }? {
+            None => Options::default(),
+            Some(json) => Options::from_render_json(json).map_err(refused)?,
+        };
+        binding::check_document(&doc, false)?;
+        let timing = on_timing.ok_or((GGTTS_ERR_ARG, "timing callback is NULL".into()))?;
+        let piece = on_piece.ok_or((GGTTS_ERR_ARG, "stream callback is NULL".into()))?;
+        let base = defaults().get_or_insert_with(HashMap::new).get(&handle).cloned();
+        let mut o = match base {
+            Some(base) => binding::layer_render(&base, doc)?,
+            None => doc,
+        };
+        if let Some(cache) = load_cache().get_or_insert_with(HashMap::new).get(&handle) {
+            cache.apply(&mut o);
+        }
+        with_engine(handle, |engine, instruction| {
+            if o.render.instruction.is_none() {
+                o.render.instruction = instruction.map(String::from);
+            }
+            let mut piece_sink =
+                |samples: &[f32], rate: u32| piece(piece_user, samples.as_ptr(), samples.len(), rate) == 0;
+            let mut timing_sink = |event: &str| {
+                let Ok(event) = CString::new(event) else { return false };
+                timing(timing_user, event.as_ptr()) == 0
+            };
+            match signal.as_ref() {
+                Some(signal) => binding::render_document_timing_cancellable(
+                    engine,
+                    text,
+                    &o,
+                    &mut piece_sink,
+                    &mut timing_sink,
+                    signal,
+                ),
+                None => binding::render_document_timing(engine, text, &o, &mut piece_sink, &mut timing_sink),
+            }
+            .map(|_| ())
         })
     })
 }

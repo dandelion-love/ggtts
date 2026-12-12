@@ -117,6 +117,161 @@ fn the_stream_hands_over_every_piece_in_order_and_can_be_stopped() {
     assert_eq!(ggtts_free(h), GGTTS_OK);
 }
 
+struct TimingLines(Vec<String>);
+struct AudioPieces {
+    lens: Vec<usize>,
+    samples: Vec<f32>,
+}
+
+extern "C" fn collect_audio(user: *mut c_void, samples: *const f32, len: usize, rate: u32) -> i32 {
+    let out = unsafe { &mut *(user as *mut AudioPieces) };
+    assert!(!samples.is_null() && rate > 0);
+    out.lens.push(len);
+    out.samples
+        .extend_from_slice(unsafe { std::slice::from_raw_parts(samples, len) });
+    0
+}
+
+extern "C" fn collect_timing(user: *mut c_void, event_json: *const std::ffi::c_char) -> i32 {
+    let events = unsafe { &mut *(user as *mut TimingLines) };
+    events.0.push(
+        unsafe { std::ffi::CStr::from_ptr(event_json) }
+            .to_string_lossy()
+            .into_owned(),
+    );
+    0
+}
+
+struct StopOnDelivery(Vec<serde_json::Value>);
+
+extern "C" fn stop_on_delivery(user: *mut c_void, event_json: *const std::ffi::c_char) -> i32 {
+    let state = unsafe { &mut *(user as *mut StopOnDelivery) };
+    let event: serde_json::Value =
+        serde_json::from_slice(unsafe { std::ffi::CStr::from_ptr(event_json) }.to_bytes()).unwrap();
+    let stop = event["ev"] == "piece_stage";
+    state.0.push(event);
+    i32::from(stop)
+}
+
+#[test]
+fn timing_trace_is_versioned_and_sample_ranges_match_each_piece() {
+    let (_, h) = load("fake", None, None);
+    let text = c(TEXT);
+    let raw = c(r#"{"output":{"stream":"raw"}}"#);
+    let mut pieces = AudioPieces {
+        lens: Vec::new(),
+        samples: Vec::new(),
+    };
+    let mut events = TimingLines(Vec::new());
+    let code = unsafe {
+        ggtts_render_opts_timing_cancellable(
+            h,
+            text.as_ptr(),
+            raw.as_ptr(),
+            0,
+            Some(collect_timing),
+            &mut events as *mut TimingLines as *mut c_void,
+            Some(collect_audio),
+            &mut pieces as *mut AudioPieces as *mut c_void,
+        )
+    };
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    let parsed = events
+        .0
+        .iter()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(parsed.first().unwrap()["format"], "ggtts-read-timing/1");
+    assert_eq!(parsed.first().unwrap()["ev"], "read_start");
+    assert_ne!(parsed.first().unwrap()["read_id"], "0");
+    let plans = parsed.iter().filter(|v| v["ev"] == "piece_plan").collect::<Vec<_>>();
+    let deliveries = parsed
+        .iter()
+        .filter(|v| v["ev"] == "piece_delivery")
+        .collect::<Vec<_>>();
+    assert_eq!(deliveries.len(), pieces.lens.len());
+    assert_eq!(plans.len(), deliveries.len());
+    for (order, (plan, delivery)) in plans.iter().zip(&deliveries).enumerate() {
+        assert_eq!(plan["read_id"], delivery["read_id"]);
+        assert_eq!(plan["piece_id"], delivery["piece_id"]);
+        assert_eq!(plan["order"], order);
+    }
+    assert!(
+        plans.iter().all(|plan| plan.get("source_span").is_some()),
+        "fixture matches source exactly"
+    );
+    let mut total = 0usize;
+    for (delivery, expected) in deliveries.iter().zip(&pieces.lens) {
+        let count = delivery["delivered_samples"].as_u64().unwrap() as usize;
+        assert_eq!(count, *expected);
+        let ranges = delivery["ranges"].as_array().unwrap();
+        let mut end = 0usize;
+        for range in ranges {
+            assert_eq!(range["start"].as_u64().unwrap() as usize, end);
+            end = range["end"].as_u64().unwrap() as usize;
+        }
+        assert_eq!(end, count);
+        total += count;
+    }
+    assert_eq!(total, pieces.samples.len());
+    assert_eq!(parsed.last().unwrap()["ev"], "read_end");
+    assert_eq!(parsed.last().unwrap()["delivered_samples"], pieces.samples.len());
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+
+    let (_, plain_handle) = load("fake", None, None);
+    let mut plain = AudioPieces {
+        lens: Vec::new(),
+        samples: Vec::new(),
+    };
+    let code = unsafe {
+        ggtts_render_stream(
+            plain_handle,
+            text.as_ptr(),
+            7,
+            Some(collect_audio),
+            &mut plain as *mut _ as *mut c_void,
+        )
+    };
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    assert_eq!(plain.samples, pieces.samples, "timing observation preserves PCM bits");
+    assert_eq!(
+        plain.lens, pieces.lens,
+        "timing observation preserves piece order and boundaries"
+    );
+    assert_eq!(ggtts_free(plain_handle), GGTTS_OK);
+}
+
+#[test]
+fn stopped_timing_trace_ends_with_partial_count_and_no_synthetic_piece() {
+    let (_, h) = load("fake", None, None);
+    let text = c(TEXT);
+    let raw = c(r#"{"output":{"stream":"raw"}}"#);
+    let mut pieces = AudioPieces {
+        lens: Vec::new(),
+        samples: Vec::new(),
+    };
+    let mut events = StopOnDelivery(Vec::new());
+    let code = unsafe {
+        ggtts_render_opts_timing_cancellable(
+            h,
+            text.as_ptr(),
+            raw.as_ptr(),
+            0,
+            Some(stop_on_delivery),
+            &mut events as *mut StopOnDelivery as *mut c_void,
+            Some(collect_audio),
+            &mut pieces as *mut AudioPieces as *mut c_void,
+        )
+    };
+    assert_eq!(code, GGTTS_ERR_STOPPED, "{}", last_error());
+    assert_eq!(events.0.last().unwrap()["ev"], "read_end");
+    assert_eq!(events.0.last().unwrap()["status"], "cancelled");
+    assert_eq!(events.0.last().unwrap()["delivered_samples"], pieces.samples.len());
+    assert_eq!(events.0.iter().filter(|e| e["ev"] == "piece_stage").count(), 1);
+    assert!(!events.0.iter().any(|e| e["ev"] == "piece_delivery"));
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+}
+
 #[test]
 fn every_failure_is_a_code_and_a_message() {
     // A missing model file.
@@ -231,12 +386,12 @@ fn the_header_reads_the_same_with_lf_and_crlf_endings() {
 }
 
 #[test]
-fn the_abi_version_is_19_in_the_library_and_the_header() {
-    assert_eq!(ggtts_abi_version(), 19);
-    assert_eq!(GGTTS_ABI_VERSION, 19);
+fn the_abi_version_is_20_in_the_library_and_the_header() {
+    assert_eq!(ggtts_abi_version(), 20);
+    assert_eq!(GGTTS_ABI_VERSION, 20);
     let header = include_str!("../include/ggtts.h");
-    assert_eq!(header_version(header), Some(19), "the header's version");
-    // Version 5's functions are declared as the library exports them.
+    assert_eq!(header_version(header), Some(20), "the header's version");
+    // The introspection and cancellation functions are declared as exported.
     for decl in [
         "const char *ggtts_model_catalog(void);",
         "const char *ggtts_version(void);",
@@ -252,6 +407,7 @@ fn the_abi_version_is_19_in_the_library_and_the_header() {
     }
     // The header's struct is the library's: version 2's three fields, size first, then version 3's.
     let joined = header_lines(header).join("\n");
+    assert!(joined.contains("int32_t ggtts_render_opts_timing_cancellable(uint64_t handle, const char *text,\n    const char *options_json, uint64_t token, ggtts_timing_fn on_timing, void *timing_user,\n    ggtts_piece_fn on_piece, void *piece_user);"));
     assert!(joined.contains("int32_t ggtts_render_document_evidence_cancellable(uint64_t handle, const char *text,\n    const char *options_json, uint64_t token, ggtts_evidence_fn callback, void *user);"));
     assert!(
         joined.contains(

@@ -344,6 +344,7 @@ mod tests {
             generate_ns: 10_500_000_000,
             decode_ns: 710_000_000,
             judge_ns: 0,
+            trim_ns: 0,
             components: Some(c),
         };
         log.steps(Some(&t));

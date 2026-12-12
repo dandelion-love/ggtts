@@ -6,6 +6,29 @@ tags: [android, performance, planning]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-10T12:00:00-08:00 }
 ---
+# Status, 2026-12-12: the live plan is chosen by objective order (#1003)
+
+The weighted score (first audio + 0.5 × holds + 4 × gaps, averaged with the same at 1.4 times the step times;
+`GAP_WEIGHT`, `HOLD_WEIGHT`, `score_s`) is gone, and so is the short-lived efficiency grace. Plans and openings are now
+chosen in order by `planning::choose_playback`:
+1. no gap mid-read longer than `render.max_gap_s` (0.8 s), at the rate and at 1.4 times the step times;
+2. first audio within `render.max_first_audio_s` (10 s), or the earliest if none is;
+3. the lowest RTF, within `render.rtf_tie` (5%);
+4. the earliest first audio.
+
+The evidence for that order and for each default is in [what a listener minds in a live read](live-playback-ux.md).
+The scheduler takes its opening from the same rule and the same pieces (`playback_alone`), and holds are planned as
+before (`LiveHolds`), so with holds on the predicted gaps stay 0 at both rates. The ceiling is what bounds the start.
+
+On the predictions, against rc 2513d636:
+- 25 and 30-character texts draw every chunk in one pass. The cold A/B on the Fold5 gave RTF 0.83 and 0.96 that way,
+  against 1.14 and 1.11 with the first chunk drawn alone.
+- Reads of 15 to 100 characters that rc opened with chunks drawn alone now batch them: first audio is 1.1 to 4.3 s
+  later and RTF 0.12 to 0.57 lower. Those sizes have no phone evidence yet beyond the 25 and 30-character A/B.
+- From 150 characters up, gaps stay 0. One 240-character read (hk-240-b) starts 3.3 s later, at RTF 0.50 against 0.59.
+
+The sections below describe the weighted score as it was.
+
 # Status, 2026-12-11: the live plan with holds is the default (#1003)
 
 A Galaxy Z Fold5 round at d591bc74 ran the app's `size-ladder` flow, all 24 texts of `hk-sizes.json`, twice: once

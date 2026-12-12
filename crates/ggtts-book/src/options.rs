@@ -97,7 +97,10 @@ pub fn refusal(key: &str) -> &'static str {
         | "render.split_at_sentence_end"
         | "render.first_chunk_ceiling"
         | "render.live_plan"
-        | "render.pause_holds" => {
+        | "render.pause_holds"
+        | "render.max_gap_s"
+        | "render.max_first_audio_s"
+        | "render.rtf_tie" => {
             "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks"
         }
         _ => "a book does not take it",

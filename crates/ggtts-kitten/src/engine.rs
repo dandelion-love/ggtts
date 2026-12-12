@@ -54,6 +54,7 @@ pub const PROFILE: Profile = Profile {
     para_extra_s: 0.4,
     hold_clause_s: 0.0,
     hold_sentence_s: 0.0,
+    objectives: ggtts_core::planning::Objectives::DEFAULT,
     target_rms_db: -20.0,
     level_floor: 1e-3,
     clip: 0.999,

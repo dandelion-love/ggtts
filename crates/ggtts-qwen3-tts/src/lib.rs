@@ -129,6 +129,7 @@ pub const PROFILE: Profile = Profile {
     // Set with the stream rate where the voice batches ([`BATCH_HOLDS`]).
     hold_clause_s: 0.0,
     hold_sentence_s: 0.0,
+    objectives: ggtts_core::planning::Objectives::DEFAULT,
     target_rms_db: -20.0,
     level_floor: 1e-3,
     clip: 0.999,

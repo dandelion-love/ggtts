@@ -463,6 +463,7 @@ mod cancellation_tests {
             para_extra_s: 0.0,
             hold_clause_s: 0.0,
             hold_sentence_s: 0.0,
+            objectives: crate::planning::Objectives::DEFAULT,
             target_rms_db: -20.0,
             level_floor: 0.001,
             clip: 1.0,

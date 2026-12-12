@@ -351,6 +351,30 @@ knowing each mark may hold, and may grow a chunk to arrive up to the hold at the
 cut differently with holds on and off (always at real clause marks). A read written whole (a file, a book) never holds, so its output is the same samples with
 the option on or off. Front ends: as `render.live_plan`.
 
+`render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie`
+([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0; unset is the model profile's
+`Profile::objectives` (0.8 s, 10 s and 0.05 for every voice today); phase render, flags `--max-gap-s S`,
+`--max-first-audio-s S` and `--rtf-tie F`, document keys as named. They need no `render.live_plan`, which is on unless
+set false; they have no effect when it is false, or for a voice that does not batch (no live plan runs there). The live
+plan picks its chunks and how many of its first chunks are drawn alone in this order:
+1. **No long silence.** Only plans whose longest gap mid-read is at most `max_gap_s`, at the predicted rate and with
+   steps 1.4 times as long, stay. Holds at marks within their caps are not gaps, nor is the wait before first audio. If
+   none qualifies, the plans with the shortest longest gap at the slower rate stay. This fallback ranks on the
+   slow-rate gap only; the gap at the predicted rate is not compared.
+2. **The start ceiling.** Plans predicted to start after `max_first_audio_s` are dropped; if that drops them all, the
+   earliest is taken.
+3. **The lowest RTF.** Plans within `rtf_tie` (a fraction) of the lowest predicted RTF count as tied. The 5% default
+   is the cost model's resolution, not the phone's run-to-run spread, which is about 15%; the research note below says
+   why, and what a 15% tie would change.
+4. **The earliest first audio** among the tied.
+
+No earlier start or lower RTF ever buys a long gap. Plans are cut only at real clause marks. Why this order and these
+defaults: [what a listener minds in a live read](android/knowledge/research/live-playback-ux.md). With holds on, the
+marks and a hold before first audio absorb what a plan cannot cover, so in practice the ceiling bounds the start and RTF
+decides the rest. On a Galaxy Z Fold5, drawing a 25 or 30-character read in one pass gave RTF 0.83 and 0.96, against
+1.14 and 1.11 with its first chunk drawn alone. `--rtf-tie 100` makes every RTF a tie, so the plan takes the earliest
+start without a long gap. A read written whole ignores all three. Front ends: as `render.live_plan`.
+
 `render.batch_decode` ([#977](https://github.com/dandelion-love/ggtts/issues/977)): type enum `auto`, `whole`,
 `carried`; unset is `auto`; phase render, flag `--batch-decode`, document key `render.batch_decode`. It says how the
 batched scheduler decodes its chunks: `whole` each at once when it stops, `carried` block by block through the decoder's

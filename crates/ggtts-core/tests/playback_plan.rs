@@ -27,8 +27,8 @@ use ggtts_core::hooks::Hooks;
 use ggtts_core::options::Options;
 use ggtts_core::pipeline::{render_plan, Judge, Observers, Output, RenderOptions, StorySeeds, StreamMode};
 use ggtts_core::planning::{
-    best_playback, playback_plan, predict_playback, spoken_chars, Piece, PlanningMode, PlaybackPrediction, StreamRate,
-    GAP_WEIGHT,
+    best_playback, best_playback_with, choose_playback, playback_plan, predict_playback, spoken_chars, Objectives,
+    Piece, PlanningMode, PlaybackPrediction, StreamRate,
 };
 use ggtts_core::profile::Profile;
 use ggtts_core::text::{plan, strip, PlannedChunk};
@@ -37,7 +37,7 @@ use ggtts_qwen3_tts::BATCH_STREAM_RATE;
 use ggtts_qwen3_tts::PROFILE;
 
 /// The profile a batching Qwen3-TTS voice declares on a phone: four rows, a twelve-character opener, and the Fold5
-/// rate.
+/// rate, and the default objectives ([`Objectives::DEFAULT`]).
 const LIVE: Profile = Profile {
     balance_rows: 4,
     balance_opening: 12,
@@ -45,10 +45,24 @@ const LIVE: Profile = Profile {
     ..PROFILE
 };
 
+/// The longest gap a prediction leaves mid-read, at the rate or at 1.4 times the step times.
+fn worst_gap(p: &PlaybackPrediction) -> f64 {
+    p.max_gap_s().max(p.pessimistic_max_gap_s.unwrap_or(0.0))
+}
+
 /// The default options with the live plan asked for explicitly (`render.live_plan`, the default since #1003).
 fn live_opts() -> Options {
     let mut o = Options::default();
     o.render.live_plan = Some(true);
+    o
+}
+
+/// [`live_opts`] with every RTF a tie (`render.rtf_tie` 100, #1003), so the objectives read: no long gap, then the
+/// earliest first audio. The start-time tests below read that order, the one the live plan had before RTF came second;
+/// the default order is tested at the end of this file.
+fn start_first_opts() -> Options {
+    let mut o = live_opts();
+    o.render.rtf_tie = Some(100.0);
     o
 }
 
@@ -426,8 +440,9 @@ fn the_live_plan_reads_the_same_text_breaks_at_marks_and_never_adds_silence() {
         }
         let o = Piece::of_plan(&profile, &offline);
         let balanced = best_playback(&o, &profile.stream_rate, rows);
+        // The balanced plan is a candidate, so the live plan never leaves a longer gap than it unless that gap is short.
         assert!(
-            live.prediction.score_s() <= balanced.score_s() + 0.01 + 1e-9,
+            worst_gap(&live.prediction) <= worst_gap(&balanced).max(Objectives::DEFAULT.max_gap_s) + 1e-9,
             "{why}: {:?} against {:?}",
             live.prediction,
             balanced
@@ -853,7 +868,7 @@ fn live_plan_at(paragraphs: &[String], rate: StreamRate, opts: &Options) -> (Vec
     };
     let profile = opts.chunk_profile_for(&base, PlanningMode::Playback);
     let chunks = plan(&profile, paragraphs, profile.story_ceiling).unwrap();
-    let p = best_playback(&Piece::of_plan(&profile, &chunks), &rate, 4);
+    let p = best_playback_with(&Piece::of_plan(&profile, &chunks), &rate, 4, &profile.objectives);
     (chunks, p)
 }
 
@@ -874,7 +889,7 @@ fn the_live_plan_lands_near_the_fold5_sweet_spot_and_shifts_with_the_rate() {
         row_step_s: BATCH_STREAM_RATE.row_step_s / speed,
         ..BATCH_STREAM_RATE
     };
-    let opts = live_opts();
+    let opts = start_first_opts();
     let (mut pieces, mut changed) = ([0usize; 3], false);
     let mut first = [0usize; 3];
     let mut alone = [0usize; 3];
@@ -1022,11 +1037,15 @@ fn on_the_independent_size_fixture_the_live_plan_waits_less_and_plays_without_ga
             live.iter().map(|c| c.text.as_str()).collect::<String>(),
             offline.iter().map(|c| c.text.as_str()).collect::<String>()
         );
-        assert!(p.score_s() <= b.score_s() + 0.01, "{}: {p:?} against {b:?}", t.id);
+        assert!(
+            worst_gap(&p) <= worst_gap(&b).max(Objectives::DEFAULT.max_gap_s) + 1e-9,
+            "{}: {p:?} against {b:?}",
+            t.id
+        );
         assert!(p.underrun_s() < 1.0, "{}: silence {:.2} s", t.id, p.underrun_s());
         // First audio within the ladder's few seconds, or no later than the text's first clause drawn alone where
         // that takes longer: the plan never cuts a clause to start sooner. Where a long second clause would leave a
-        // gap, the plan may start later instead (the weighted wait above bounds how much); those texts are listed.
+        // gap, the plan may start later instead (the start ceiling bounds how much); those texts are listed.
         let first_clause: String = t.text.chars().take_while(|c| !LIVE.split_marks.contains(c)).collect();
         let clause_s = BATCH_STREAM_RATE.chunk_s
             + BATCH_STREAM_RATE.frames(spoken_chars(&LIVE, &first_clause)) * BATCH_STREAM_RATE.solo_step_s;
@@ -1041,9 +1060,7 @@ fn on_the_independent_size_fixture_the_live_plan_waits_less_and_plays_without_ga
             ));
         }
     }
-    eprintln!(
-        "silence over the 24 texts: balanced {gaps_before:.2} s, live {gaps_after:.2} s (gap weight {GAP_WEIGHT})"
-    );
+    eprintln!("silence over the 24 texts: balanced {gaps_before:.2} s, live {gaps_after:.2} s");
     eprintln!("started later to avoid a gap: {late:#?}");
     assert!(late.len() <= 12, "{late:?}");
     assert!(gaps_after < gaps_before / 10.0);
@@ -1127,15 +1144,15 @@ fn every_read_starts_within_a_second_of_today_or_no_plan_can_without_a_gap() {
     const SILENCE: f64 = 1.0;
     let mut reads: Vec<(String, Vec<String>, Options)> = ladder()
         .into_iter()
-        .map(|(l, p)| (l.to_string(), p, live_opts()))
+        .map(|(l, p)| (l.to_string(), p, start_first_opts()))
         .collect();
-    let mut ceiling = live_opts();
+    let mut ceiling = start_first_opts();
     ceiling.render.chunk_ceiling = Some(120);
     reads.push(("ceiling 120".into(), vec![story()[1..].concat()], ceiling));
     let texts: Vec<SizeText> =
         serde_json::from_str(include_str!("../../ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json")).unwrap();
     for t in texts {
-        reads.push((t.id, vec![t.text], live_opts()));
+        reads.push((t.id, vec![t.text], start_first_opts()));
     }
     eprintln!("read        | today: first audio, silence | live: first audio, silence | targets");
     let (mut met, mut cannot, mut missed) = (0, Vec::new(), Vec::new());
@@ -1260,11 +1277,11 @@ fn the_refitted_rate_predicts_v1_0_8_first_audio_within_0_7_s() {
     }
 }
 
-/// Plans are scored at the rate and at [`PESSIMISM`] times the step times. A plan whose pieces arrive just in time at
-/// the rate waits as little there as one with slack, but stops mid-read when steps run 1.4 times as long, as the
-/// Fold5's run warm; the score prefers the plan with slack.
+/// Plans are judged at the rate and at [`PESSIMISM`] times the step times. A plan whose pieces arrive just in time at
+/// the rate plays as gap-free there as one with slack, but stops mid-read when steps run 1.4 times as long, as the
+/// Fold5's run warm; the rule drops it for the plan with slack, whatever its RTF.
 #[test]
-fn the_pessimistic_score_rejects_a_just_in_time_plan() {
+fn the_slower_rate_rejects_a_just_in_time_plan() {
     let rate = BATCH_STREAM_RATE;
     let piece = |chars| Piece {
         chars,
@@ -1279,24 +1296,28 @@ fn the_pessimistic_score_rejects_a_just_in_time_plan() {
         .last()
         .unwrap();
     let just_in_time = predict_playback(&plan(jit), &rate, 4, 1);
-    let slack = predict_playback(&plan(jit - 4), &rate, 4, 1);
+    let shorter = (4..jit)
+        .rev()
+        .find(|&x| predict_playback(&plan(x), &rate, 4, 1).pessimistic_max_gap_s.unwrap() <= 0.8)
+        .unwrap();
+    let slack = predict_playback(&plan(shorter), &rate, 4, 1);
     eprintln!(
-        "just in time ({jit} a chunk): wait {:.2} s, pessimistic {:.2} s; slack ({}): wait {:.2} s, pessimistic {:.2} s",
-        just_in_time.wait_s(),
-        just_in_time.pessimistic_wait_s.unwrap(),
-        jit - 4,
-        slack.wait_s(),
-        slack.pessimistic_wait_s.unwrap()
+        "just in time ({jit} a chunk): gap {:.2} s, at 1.4x {:.2} s, RTF {:.2}; slack ({shorter}): gap {:.2} s, at 1.4x \
+         {:.2} s, RTF {:.2}",
+        just_in_time.max_gap_s(),
+        just_in_time.pessimistic_max_gap_s.unwrap(),
+        just_in_time.rtf(),
+        slack.max_gap_s(),
+        slack.pessimistic_max_gap_s.unwrap(),
+        slack.rtf()
     );
-    // At the rate alone the two wait the same: nothing tells them apart but the render time, which favours the
-    // longer chunks.
-    assert!((just_in_time.wait_s() - slack.wait_s()).abs() < 0.01);
-    assert!(just_in_time.pessimistic_wait_s.unwrap() > slack.pessimistic_wait_s.unwrap() + 0.5);
-    assert!(
-        slack.better_than(&just_in_time),
-        "the score rejects the just-in-time plan"
+    assert_eq!(just_in_time.max_gap_s(), 0.0);
+    assert!(just_in_time.pessimistic_max_gap_s.unwrap() > 0.8);
+    assert_eq!(
+        choose_playback(&[just_in_time.clone(), slack.clone()], &Objectives::DEFAULT),
+        Some(1)
     );
-    assert!(!just_in_time.better_than(&slack));
+    assert_eq!(choose_playback(&[slack, just_in_time], &Objectives::DEFAULT), Some(0));
 }
 
 /// The holds spread a read's debt across its marks: a 33 s read at RTF 1.2 owes 6.6 s, and over ten marks that is
@@ -1421,6 +1442,18 @@ fn render_holds(
     pause_holds: bool,
     streamed: bool,
 ) -> (Vec<f32>, ggtts_core::pipeline::Read) {
+    let (out, read, _) = render_holds_timed(profile, chunks, pause_holds, streamed);
+    (out, read)
+}
+
+/// [`render_holds`], with when each chunk reached the stream on the virtual clock (its first piece's time; empty for a
+/// read returned whole): the arrival the read's holds were planned from.
+fn render_holds_timed(
+    profile: Profile,
+    chunks: &[PlannedChunk],
+    pause_holds: bool,
+    streamed: bool,
+) -> (Vec<f32>, ggtts_core::pipeline::Read, Vec<f64>) {
     let clock = Clock::default();
     let mut engine = RateFake {
         info: EngineInfo {
@@ -1455,7 +1488,12 @@ fn render_holds(
     let mut hooks = Hooks::new();
     let mut obs = Observers::new(&mut trace, &mut hooks);
     let mut out = Vec::new();
+    let mut arrived: Vec<f64> = Vec::new();
+    let sink_clock = clock.clone();
     let mut sink = |p: ggtts_core::pipeline::StreamPiece<'_>| -> Result<(), String> {
+        if arrived.len() == p.chunk {
+            arrived.push(*sink_clock.lock().unwrap());
+        }
         out.extend_from_slice(p.samples);
         Ok(())
     };
@@ -1468,7 +1506,7 @@ fn render_holds(
         Output::Whole
     };
     let read = render_plan(&mut engine, chunks, &seeds, &mut KeepAll, &opts, &mut obs, output).unwrap();
-    (out, read)
+    (out, read, arrived)
 }
 
 /// Offline rendering inserts no holds: a read returned whole is byte-identical with holds asked for or not, and to
@@ -1555,8 +1593,7 @@ fn comparison_holds_against_v1_0_8_on_the_ladder() {
             .map(|(t, _)| t.chars().count())
             .collect();
         let old_lens = lens_of(&old_chunks);
-        let mut new_slow = ggtts_core::planning::predict_playback(&new_pieces, &slow, 4, new.alone);
-        new_slow.pessimistic_wait_s = None;
+        let new_slow = ggtts_core::planning::predict_playback(&new_pieces, &slow, 4, new.alone);
         eprintln!(
             "| {label} | v1.0.8 {old_lens:?} | {:.2} | {:.2} | {:.2} | 0.00 | {:.2} | {:.2} |",
             old.first_audio_s(),
@@ -1574,13 +1611,10 @@ fn comparison_holds_against_v1_0_8_on_the_ladder() {
             new_slow.first_audio_s(),
             new_slow.underrun_s()
         );
-        // The v1.0.8 plan is a candidate, so the scheduler never scores worse than it, with or without holds.
-        let old_scored = predict_playback(&old_pieces, &BATCH_STREAM_RATE, 4, old_alone);
+        // The v1.0.8 plan's gaps are long; the live plan leaves none longer than the objective's.
         assert!(
-            new.score_s() <= old_scored.score_s() + 0.01,
-            "{label}: {} over {}",
-            new.score_s(),
-            old_scored.score_s()
+            worst_gap(new) <= Objectives::DEFAULT.max_gap_s + 1e-9,
+            "{label}: {new:?}"
         );
         assert!(new.underrun_s() < 1e-6, "{label}");
     }
@@ -1588,4 +1622,457 @@ fn comparison_holds_against_v1_0_8_on_the_ladder() {
 
 fn lens_of(c: &[PlannedChunk]) -> Vec<usize> {
     c.iter().map(|c| c.text.chars().count()).collect()
+}
+
+// ── #1003: the live plan's objectives, in order: no long gap, then RTF, then first audio ──
+
+/// The live profile a batching Qwen3-TTS voice plans with, holds on, with `set` applied to the options.
+fn live_with(set: impl FnOnce(&mut Options)) -> Profile {
+    let mut opts = live_opts();
+    set(&mut opts);
+    opts.chunk_profile_for(&LIVE_HOLDS, PlanningMode::Playback)
+}
+
+/// The live plan of `paragraphs` under `profile`: its chunk lengths and prediction.
+fn live_plan_of(profile: &Profile, paragraphs: &[String]) -> (Vec<usize>, PlaybackPrediction) {
+    let refs: Vec<&str> = paragraphs.iter().map(String::as_str).collect();
+    let plan = playback_plan(profile, profile.story_ceiling, &refs).unwrap().unwrap();
+    let lens = plan
+        .paragraphs
+        .iter()
+        .flatten()
+        .map(|(t, _)| t.chars().count())
+        .collect();
+    (lens, plan.prediction)
+}
+
+/// The size fixture's texts.
+fn size_texts() -> Vec<SizeText> {
+    serde_json::from_str(include_str!("../../ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json")).unwrap()
+}
+
+/// A planted prediction: two pieces of `audio_s` each, first audio at `first`, the read generated by `generated`, a
+/// gap of `gap` between them at the rate and `slow_gap` at 1.4 times the step times. Its RTF is `generated / (2 *
+/// audio_s)`.
+fn planted(first: f64, generated: f64, gap: f64, slow_gap: f64) -> PlaybackPrediction {
+    let audio = 5.0;
+    PlaybackPrediction {
+        alone: 0,
+        ready_s: vec![first, generated],
+        start_s: vec![first, first + audio + gap],
+        gap_s: vec![gap],
+        start_hold_s: 0.0,
+        holds_s: vec![0.0],
+        pessimistic_max_gap_s: Some(slow_gap),
+        pessimistic_first_audio_s: Some(first * 1.4),
+        audio_s: vec![audio, audio],
+        last_pause_s: 0.0,
+        end_s: first + 2.0 * audio + gap,
+    }
+}
+
+#[test]
+fn the_profile_and_the_options_carry_the_objectives() {
+    let d = Objectives::DEFAULT;
+    assert_eq!((d.max_gap_s, d.max_first_audio_s, d.rtf_tie), (0.8, 10.0, 0.05));
+    assert_eq!(
+        d.max_gap_s,
+        ggtts_qwen3_tts::BATCH_HOLDS.1,
+        "the default gap is a sentence's hold cap"
+    );
+    assert_eq!(PROFILE.objectives, d);
+    assert_eq!(live_with(|_| {}).objectives, d);
+    let set = |o: &mut Options| {
+        o.render.max_gap_s = Some(0.3);
+        o.render.max_first_audio_s = Some(7.0);
+        o.render.rtf_tie = Some(0.1);
+    };
+    let want = Objectives {
+        max_gap_s: 0.3,
+        max_first_audio_s: 7.0,
+        rtf_tie: 0.1,
+    };
+    assert_eq!(live_with(set).objectives, want, "the planner's");
+    let mut opts = live_opts();
+    set(&mut opts);
+    assert_eq!(
+        opts.render_options(&PROFILE).unwrap().objectives,
+        want,
+        "the scheduler's"
+    );
+    assert_eq!(live_opts().render_options(&PROFILE).unwrap().objectives, d);
+    // They need no explicit live plan: it is on unless set false.
+    let mut unset = Options::default();
+    set(&mut unset);
+    assert_eq!(unset.render.live_plan, None);
+    assert_eq!(unset.render_options(&PROFILE).unwrap().objectives, want);
+}
+
+/// Step 1 first: a plan with a gap mid-read longer than `max_gap_s`, at the rate or at 1.4 times the step times, never
+/// wins over one without, however early it starts or however low its RTF. A gap within the bound is not long. Where
+/// every plan has a long gap, the shortest at the slower rate wins. Over random texts, rates and objectives, the live
+/// plan never leaves a long gap the balanced plan (one of its candidates) avoids, and the scheduler's opening is the
+/// planner's.
+#[test]
+fn no_plan_with_a_long_gap_ever_wins_over_one_without() {
+    let o = Objectives::DEFAULT;
+    let clean = planted(6.0, 12.0, 0.0, 0.0);
+    let gap_now = planted(2.0, 6.0, 1.0, 1.4);
+    let gap_slow = planted(2.0, 6.0, 0.0, 0.9);
+    let short_gap = planted(2.0, 6.0, 0.3, 0.7);
+    assert_eq!(
+        choose_playback(&[gap_now.clone(), clean.clone()], &o),
+        Some(1),
+        "a long gap at the rate"
+    );
+    assert_eq!(
+        choose_playback(&[gap_slow.clone(), clean.clone()], &o),
+        Some(1),
+        "a long gap at 1.4x"
+    );
+    assert_eq!(
+        choose_playback(&[clean.clone(), short_gap], &o),
+        Some(1),
+        "a short gap is no gap: RTF decides"
+    );
+    assert_eq!(
+        choose_playback(&[gap_now, gap_slow], &o),
+        Some(1),
+        "all long: the shortest at 1.4x"
+    );
+    let mut rng = Lcg(10033);
+    for case in 0..200 {
+        let paragraphs = text(&mut rng);
+        let rows = 2 + rng.below(5) as usize;
+        let step = rng.between(0.02, 0.4);
+        let rate = rate(&mut rng, step);
+        let objectives = Objectives {
+            max_gap_s: rng.between(0.0, 2.0),
+            max_first_audio_s: rng.between(2.0, 15.0),
+            rtf_tie: rng.between(0.0, 0.2),
+        };
+        let holds = rng.below(2) == 0;
+        let profile = Profile {
+            hold_clause_s: if holds { 0.4 } else { 0.0 },
+            hold_sentence_s: if holds { 0.8 } else { 0.0 },
+            objectives,
+            ..profile_with(rate, rows)
+        };
+        let refs: Vec<&str> = paragraphs.iter().map(String::as_str).collect();
+        let live = playback_plan(&profile, profile.story_ceiling, &refs).unwrap().unwrap();
+        let why = format!("case {case}: rows {rows} holds {holds} {objectives:?}");
+        assert!(
+            worst_gap(&live.prediction) <= worst_gap(&live.balanced).max(objectives.max_gap_s) + 1e-9,
+            "{why}: {:?} against {:?}",
+            live.prediction,
+            live.balanced
+        );
+        let pieces = live.pieces(&profile);
+        if pieces.len() >= 2 {
+            assert_eq!(
+                ggtts_core::planning::playback_alone(&pieces, &rate, rows, &objectives),
+                live.prediction.alone,
+                "{why}"
+            );
+        }
+    }
+}
+
+/// Step 2 before step 3: among plans with no long gap, within the start ceiling, the lowest RTF wins over an earlier
+/// start; within the RTF tie, the earlier start wins. On the size fixture, every 25 and 30-character text draws all
+/// its chunks in one pass, the lowest-RTF opening: on a Galaxy Z Fold5 that gave RTF 0.83 and 0.96 at those sizes,
+/// against 1.14 and 1.11 with the first chunk drawn alone.
+#[test]
+fn rtf_beats_start_and_the_tie_goes_to_the_earlier_start() {
+    let o = Objectives::DEFAULT;
+    let quick = planted(3.0, 12.0, 0.0, 0.0); // RTF 1.2
+    let efficient = planted(6.0, 8.0, 0.0, 0.0); // RTF 0.8
+    let tied = planted(4.0, 8.2, 0.0, 0.0); // RTF 0.82, within 5% of 0.8
+    assert_eq!(choose_playback(&[quick.clone(), efficient.clone()], &o), Some(1));
+    assert_eq!(choose_playback(&[quick, efficient.clone(), tied.clone()], &o), Some(2));
+    let no_tie = Objectives { rtf_tie: 0.0, ..o };
+    assert_eq!(choose_playback(&[efficient, tied], &no_tie), Some(0));
+    let profile = live_with(|_| {});
+    for t in size_texts()
+        .into_iter()
+        .filter(|t| t.id.starts_with("hk-025") || t.id.starts_with("hk-030"))
+    {
+        let (lens, p) = live_plan_of(&profile, &[t.text.clone()]);
+        eprintln!(
+            "{}: {lens:?} alone {} first audio {:.2} s RTF {:.2}",
+            t.id,
+            p.alone,
+            p.first_audio_s(),
+            p.rtf()
+        );
+        assert_eq!(p.alone, 0, "{}: every chunk in one pass", t.id);
+        assert!(worst_gap(&p) <= o.max_gap_s, "{}", t.id);
+    }
+}
+
+/// The start ceiling: a plan predicted to start after `max_first_audio_s` is dropped before RTF is compared, unless
+/// every plan starts after it, when the earliest is taken. On every ladder read and fixture text, at ceilings of 8, 10
+/// and 12 s, first audio is within the ceiling or no later than the read's quickest start without a long gap.
+#[test]
+fn the_start_ceiling_holds() {
+    let o = Objectives::DEFAULT;
+    let late = planted(12.0, 8.0, 0.0, 0.0);
+    let in_time = planted(9.0, 10.0, 0.0, 0.0);
+    let later = planted(14.0, 6.0, 0.0, 0.0);
+    assert_eq!(
+        choose_playback(&[late.clone(), in_time], &o),
+        Some(1),
+        "past the ceiling, dropped"
+    );
+    assert_eq!(
+        choose_playback(&[later, late], &o),
+        Some(1),
+        "all past it: the earliest"
+    );
+    let mut reads: Vec<(String, Vec<String>)> = ladder8().into_iter().map(|(l, p, _)| (l.to_string(), p)).collect();
+    reads.extend(size_texts().into_iter().map(|t| (t.id, vec![t.text])));
+    for ceiling in [8.0, 10.0, 12.0] {
+        let profile = live_with(|o| o.render.max_first_audio_s = Some(ceiling));
+        let quickest = live_with(|o| o.render.max_first_audio_s = Some(0.0));
+        for (label, paragraphs) in &reads {
+            let (_, p) = live_plan_of(&profile, paragraphs);
+            let (_, q) = live_plan_of(&quickest, paragraphs);
+            assert!(
+                p.first_audio_s() <= ceiling + 1e-9 || p.first_audio_s() <= q.first_audio_s() + 1e-9,
+                "{label} at {ceiling} s: {:.2} s, quickest {:.2} s",
+                p.first_audio_s(),
+                q.first_audio_s()
+            );
+        }
+    }
+}
+
+/// From 150 characters up the live read still removes the long gaps the balanced plan leaves: none longer than
+/// 0.8 s at the rate or at 1.4 times the step times, on the ladder's 154 and 238-character reads and the size
+/// fixture's 150 and 240-character texts.
+#[test]
+fn long_reads_still_remove_the_long_gaps() {
+    let mut reads: Vec<(String, Vec<String>)> = vec![("154".into(), story()[1..4].to_vec()), ("238".into(), story())];
+    for t in size_texts()
+        .into_iter()
+        .filter(|t| t.id.starts_with("hk-150") || t.id.starts_with("hk-240"))
+    {
+        reads.push((t.id, vec![t.text]));
+    }
+    let profile = live_with(|_| {});
+    for (label, paragraphs) in reads {
+        let old = predicted(&plan_for(&paragraphs, PlanningMode::Offline), PlanningMode::Offline);
+        let (lens, p) = live_plan_of(&profile, &paragraphs);
+        eprintln!(
+            "{label}: balanced longest gap {:.2} s; live {lens:?}: first audio {:.2} s, longest gap {:.2} s (1.4x {:.2} \
+             s), RTF {:.2}",
+            old.max_gap_s(),
+            p.first_audio_s(),
+            p.max_gap_s(),
+            p.pessimistic_max_gap_s.unwrap(),
+            p.rtf()
+        );
+        assert!(old.max_gap_s() > 1.0, "{label}: the balanced plan leaves a long gap");
+        assert!(worst_gap(&p) <= 0.8 + 1e-9, "{label}: {p:?}");
+    }
+}
+
+/// Offline is unchanged by the objectives: a read nobody hears live gets the same plan, and the same samples, whatever
+/// they are.
+#[test]
+fn offline_is_unchanged_by_the_objectives() {
+    let variants: [fn(&mut Options); 3] = [
+        |_| {},
+        |o| o.render.max_first_audio_s = Some(3.0),
+        |o| {
+            o.render.max_gap_s = Some(0.0);
+            o.render.rtf_tie = Some(0.5);
+        },
+    ];
+    for (label, paragraphs, _) in ladder8() {
+        let plans: Vec<Vec<PlannedChunk>> = variants
+            .iter()
+            .map(|set| {
+                let mut o = live_opts();
+                set(&mut o);
+                let p = o.chunk_profile_for(&LIVE_HOLDS, PlanningMode::Offline);
+                plan(&p, &paragraphs, p.story_ceiling).unwrap()
+            })
+            .collect();
+        assert_eq!(plans[0], plans[1], "{label}");
+        assert_eq!(plans[0], plans[2], "{label}");
+    }
+    let chunks = plan_for(&story()[1..4], PlanningMode::Offline);
+    let other = Profile {
+        objectives: Objectives {
+            max_first_audio_s: 3.0,
+            ..Objectives::DEFAULT
+        },
+        ..LIVE_HOLDS
+    };
+    let (_, a) = render_holds(LIVE_HOLDS, &chunks, true, false);
+    let (_, b) = render_holds(other, &chunks, true, false);
+    assert_eq!(a.samples, b.samples, "a read returned whole");
+}
+
+/// The holds a streamed read left, in seconds: before its first piece, then after each piece but the last, on top of
+/// the gap the same read leaves without holds.
+fn holds_heard(on: &ggtts_core::pipeline::Read, off: &ggtts_core::pipeline::Read) -> Vec<f64> {
+    let rate = f64::from(on.sample_rate);
+    let mut got = vec![on.chunks[0].span.0 as f64 / rate];
+    for i in 1..on.chunks.len() {
+        let gap_on = on.chunks[i].span.0 - on.chunks[i - 1].span.1;
+        let gap_off = off.chunks[i].span.0 - off.chunks[i - 1].span.1;
+        got.push((gap_on - gap_off) as f64 / rate);
+    }
+    got
+}
+
+/// The holds [`LiveHolds`](ggtts_core::planning::LiveHolds) plans for `chunks` opened with `alone` drawn alone, from
+/// the arrivals and speech a read heard: in the order [`holds_heard`] gives them.
+fn holds_planned(
+    profile: &Profile,
+    chunks: &[PlannedChunk],
+    alone: usize,
+    read: &ggtts_core::pipeline::Read,
+    arrived: &[f64],
+) -> Vec<f64> {
+    let pieces = Piece::of_plan(profile, chunks);
+    let rate = f64::from(read.sample_rate);
+    let Some(mut live) =
+        ggtts_core::planning::LiveHolds::new(&pieces, &profile.stream_rate, profile.balance_rows, alone)
+    else {
+        return vec![0.0; chunks.len()];
+    };
+    let mut got = Vec::new();
+    for (i, c) in read.chunks.iter().enumerate() {
+        let (lead, hold) = live.on_piece(i, arrived[i], (c.span.1 - c.span.0) as f64 / rate);
+        if i == 0 {
+            got.push(lead);
+        }
+        if i + 1 < read.chunks.len() {
+            got.push(hold);
+        }
+    }
+    got
+}
+
+/// End to end on the virtual-clock fake: the batched scheduler draws alone exactly the chunks the planner chose to,
+/// under the default objectives and under a tighter start ceiling, so the opening heard is the one predicted; and the
+/// holds the read leaves are the ones planned on that same opening. Holds planned on the opening the default objectives
+/// would take differ on at least one read here, so holds that took their opening anywhere else would fail.
+#[test]
+fn the_scheduler_opens_as_the_planner_chose() {
+    let mut reads: Vec<(String, Vec<String>)> = vec![
+        ("15".into(), vec![SHORT.to_string()]),
+        ("59".into(), cut_near(&story()[1..], 59)),
+    ];
+    for id in ["hk-020-a", "hk-025-c", "hk-030-a", "hk-060-c", "hk-100-b"] {
+        let t = size_texts().into_iter().find(|t| t.id == id).unwrap();
+        reads.push((t.id, vec![t.text]));
+    }
+    let mut openings = std::collections::BTreeSet::new();
+    let mut differing = 0;
+    for ceiling in [10.0, 5.0] {
+        let profile = live_with(|o| o.render.max_first_audio_s = Some(ceiling));
+        for (label, paragraphs) in &reads {
+            let chunks = plan(&profile, paragraphs, profile.story_ceiling).unwrap();
+            let (_, p) = live_plan_of(&profile, paragraphs);
+            let (_, read, arrived) = render_holds_timed(profile, &chunks, true, true);
+            let (_, read_off) = render_holds(profile, &chunks, false, true);
+            // The opener is drawn alone and each later chunk drawn alone as a pass of one row; the first pass of more
+            // rows starts at the first chunk not drawn alone.
+            let drawn_alone = read
+                .batches
+                .iter()
+                .find(|b| b.len() > 1)
+                .map_or(chunks.len(), |b| *b.iter().min().unwrap());
+            eprintln!(
+                "{label} at {ceiling} s: planned {} alone, the scheduler drew {drawn_alone} alone",
+                p.alone
+            );
+            assert_eq!(drawn_alone, p.alone.min(chunks.len()), "{label} at {ceiling} s");
+            openings.insert(p.alone);
+            // The holds heard are the ones planned on the scheduler's opening, to the sample.
+            let heard = holds_heard(&read, &read_off);
+            let planned = holds_planned(&profile, &chunks, p.alone, &read, &arrived);
+            let sample = 1.0 / f64::from(read.sample_rate);
+            assert_eq!(heard.len(), planned.len(), "{label} at {ceiling} s");
+            for (k, (h, w)) in heard.iter().zip(&planned).enumerate() {
+                assert!(
+                    (h - w).abs() <= sample,
+                    "{label} at {ceiling} s, hold {k}: heard {h:.4} s, planned {w:.4} s"
+                );
+            }
+            // The same read's holds, planned on the opening the default objectives take.
+            let default_alone = {
+                let pieces = Piece::of_plan(&profile, &chunks);
+                ggtts_core::planning::playback_alone(
+                    &pieces,
+                    &profile.stream_rate,
+                    profile.balance_rows,
+                    &Objectives::DEFAULT,
+                )
+            };
+            let other = holds_planned(&profile, &chunks, default_alone, &read, &arrived);
+            if other.iter().zip(&planned).any(|(a, b)| (a - b).abs() > sample) {
+                differing += 1;
+            }
+            eprintln!(
+                "{label} at {ceiling} s: held {:.2} s (default objectives' opening {default_alone}: {:.2} s)",
+                heard.iter().sum::<f64>(),
+                other.iter().sum::<f64>()
+            );
+        }
+    }
+    assert!(openings.len() >= 2, "both kinds of opening are exercised: {openings:?}");
+    assert!(
+        differing >= 1,
+        "holds planned on another opening differ somewhere, so the check can fail"
+    );
+}
+
+fn table_row(label: &str, profile: &Profile, paragraphs: &[String]) -> String {
+    let refs: Vec<&str> = paragraphs.iter().map(String::as_str).collect();
+    let plan = playback_plan(profile, profile.story_ceiling, &refs).unwrap().unwrap();
+    let p = &plan.prediction;
+    let pieces = plan.pieces(profile);
+    let slow = predict_playback(
+        &pieces,
+        &profile.stream_rate.slower(ggtts_core::planning::PESSIMISM),
+        profile.balance_rows,
+        p.alone,
+    );
+    let lens: Vec<usize> = plan
+        .paragraphs
+        .iter()
+        .flatten()
+        .map(|(t, _)| t.chars().count())
+        .collect();
+    format!(
+        "TABLE|{label}|{lens:?}|{}|{:.2}|{:.2}|{:.2}|{:.2}|{:.2}|{:.2}|{:.2}|{:.2}",
+        p.alone,
+        p.first_audio_s(),
+        p.max_gap_s(),
+        p.generated_s(),
+        p.rtf(),
+        slow.first_audio_s(),
+        slow.max_gap_s(),
+        slow.generated_s(),
+        slow.rtf()
+    )
+}
+
+/// The comparison for #1003: every ladder read and fixture text, planned under the objectives at start ceilings of 8,
+/// 10 and 12 s, with first audio, longest gap, generation time and RTF at the rate and at 1.4 times the step times.
+#[test]
+fn comparison_objectives_on_the_ladder() {
+    let mut reads: Vec<(String, Vec<String>)> = ladder8().into_iter().map(|(l, p, _)| (l.to_string(), p)).collect();
+    reads.extend(size_texts().into_iter().map(|t| (t.id, vec![t.text])));
+    for ceiling in [8.0, 10.0, 12.0] {
+        let profile = live_with(|o| o.render.max_first_audio_s = Some(ceiling));
+        for (label, paragraphs) in &reads {
+            eprintln!("{ceiling}{}", table_row(label, &profile, paragraphs));
+        }
+    }
 }

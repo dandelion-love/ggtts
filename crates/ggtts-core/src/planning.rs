@@ -480,19 +480,33 @@ pub fn spoken_chars(profile: &Profile, text: &str) -> usize {
         .count()
 }
 
-/// How many seconds of waiting before first audio one second of silence after it is worth, when plans are compared
-/// ([`PlaybackPrediction::wait_s`]). A listener minds a stop mid-read more than a wait before it starts, so silence
-/// counts several times over; but a plan that starts a minute late is not better for avoiding half a second of silence.
-pub const GAP_WEIGHT: f64 = 4.0;
-
-/// What one second held at a mark, within its cap, is worth against a second of waiting before first audio (#1003). A
-/// listener expects a pause at a comma or a full stop, so a hold there costs less than a later start, and far less
-/// than a gap mid-read ([`GAP_WEIGHT`]).
-pub const HOLD_WEIGHT: f64 = 0.5;
-
 /// How much slower than its rate a plan is also scored at ([`StreamRate::slower`], #1003). On a Galaxy Z Fold5 a frame
 /// on one row took about 85 ms early in a read and 111 to 121 ms warm: 1.3 to 1.4 times as long.
 pub const PESSIMISM: f64 = 1.4;
+
+/// What a live read is planned for, in the owner's order (#1003): no long silence mid-read, then the lowest RTF, then
+/// the earliest first audio, with a ceiling on first audio so the RTF step cannot push the start out without bound
+/// ([`choose_playback`]). Each is a profile value ([`Profile::objectives`]) and a render option.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Objectives {
+    /// The longest silence mid-read a plan may leave, at the rate and at [`PESSIMISM`] times the step times
+    /// (`render.max_gap_s`). Holds at marks within their caps are not silence; neither is the wait before first audio.
+    pub max_gap_s: f64,
+    /// The latest first audio, at the rate, a plan may predict before RTF is compared (`render.max_first_audio_s`).
+    pub max_first_audio_s: f64,
+    /// How close two plans' RTF must be, as a fraction of the lower, to count as a tie that first audio then breaks
+    /// (`render.rtf_tie`).
+    pub rtf_tie: f64,
+}
+
+impl Objectives {
+    /// The defaults every voice declares: 0.8 s, a sentence's hold cap on a batching Qwen3-TTS voice; 10 s; and 5%.
+    pub const DEFAULT: Objectives = Objectives {
+        max_gap_s: 0.8,
+        max_first_audio_s: 10.0,
+        rtf_tie: 0.05,
+    };
+}
 
 /// When each piece of a batched read reaches the output and plays, as predicted from a [`StreamRate`] (#672).
 ///
@@ -518,9 +532,11 @@ pub struct PlaybackPrediction {
     /// Silence held after each piece but the last, on top of its pause, within the piece's
     /// [`hold_cap_s`](Piece::hold_cap_s) (#1003). All 0 without holds.
     pub holds_s: Vec<f64>,
-    /// The weighted wait ([`wait_s`](Self::wait_s)) of the same plan at [`PESSIMISM`] times the step times, its start
-    /// hold and holds planned again for the slower rate, as a live read re-plans them; `None` when not scored.
-    pub pessimistic_wait_s: Option<f64>,
+    /// The longest gap no hold covers at [`PESSIMISM`] times the step times, the start hold and holds planned again for
+    /// the slower rate, as a live read re-plans them ([`LiveHolds`]); `None` when not scored.
+    pub pessimistic_max_gap_s: Option<f64>,
+    /// First audio at [`PESSIMISM`] times the step times, the start hold planned again; `None` when not scored.
+    pub pessimistic_first_audio_s: Option<f64>,
     /// Each piece's predicted length in seconds, the pause after it included.
     pub audio_s: Vec<f64>,
     /// The pause after the last piece, which the read does not play.
@@ -580,33 +596,6 @@ impl PlaybackPrediction {
         } else {
             0.0
         }
-    }
-
-    /// What the listener is predicted to wait, weighted: first audio, plus [`HOLD_WEIGHT`] times the silence held at
-    /// marks, plus [`GAP_WEIGHT`] times the gaps no hold covered. It bounds all three: a plan buys no gaps with a long
-    /// first wait, nor a quick start with gaps.
-    pub fn wait_s(&self) -> f64 {
-        self.first_audio_s() + HOLD_WEIGHT * self.held_s() + GAP_WEIGHT * self.underrun_s()
-    }
-
-    /// The score plans are compared on (#1003): the mean of the weighted wait at the rate and at [`PESSIMISM`] times
-    /// the step times ([`pessimistic_wait_s`](Self::pessimistic_wait_s)), or the weighted wait alone where that was not
-    /// scored.
-    pub fn score_s(&self) -> f64 {
-        match self.pessimistic_wait_s {
-            Some(slow) => 0.5 * (self.wait_s() + slow),
-            None => self.wait_s(),
-        }
-    }
-
-    /// Whether this prediction serves a listener better than `other`: a lower score ([`score_s`](Self::score_s)), then
-    /// (within 10 ms) a shorter render.
-    pub fn better_than(&self, other: &PlaybackPrediction) -> bool {
-        let (a, b) = (self.score_s(), other.score_s());
-        if (a - b).abs() > 0.01 {
-            return a < b;
-        }
-        self.generated_s() < other.generated_s()
     }
 }
 
@@ -855,7 +844,8 @@ fn schedule(
         gap_s,
         start_hold_s,
         holds_s,
-        pessimistic_wait_s: None,
+        pessimistic_max_gap_s: None,
+        pessimistic_first_audio_s: None,
         audio_s,
         last_pause_s: pieces.last().map_or(0.0, |p| p.pause_s),
         end_s: end,
@@ -878,15 +868,83 @@ pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone:
     // The live loop sets the start hold when the first piece arrives, from how late it came ([`LiveHolds`]), so the
     // slower rate plans its own start hold too.
     let slow = schedule(pieces, &rate.slower(PESSIMISM), rows, alone, None);
-    p.pessimistic_wait_s = Some(slow.wait_s());
+    p.pessimistic_max_gap_s = Some(slow.max_gap_s());
+    p.pessimistic_first_audio_s = Some(slow.first_audio_s());
     p
+}
+
+/// The longest gap `p` leaves mid-read, at the rate or at [`PESSIMISM`] times the step times, whichever is longer.
+fn worst_gap(p: &PlaybackPrediction) -> f64 {
+    p.max_gap_s().max(p.pessimistic_max_gap_s.unwrap_or(0.0))
+}
+
+/// Which of `candidates` a live read takes (#1003), in the owner's order of [`Objectives`]; `None` when there are none.
+///
+/// 1. **No long silence.** Only the candidates whose longest gap mid-read is at most `max_gap_s`, at the rate and at
+///    [`PESSIMISM`] times the step times, stay. Holds at marks within their caps are not gaps, nor is the wait before
+///    first audio. If none qualifies, those with the shortest longest gap at the slower rate (within 10 ms) stay:
+///    the fallback ranks on that slow-rate gap only, and does not compare the gap at the rate.
+/// 2. **The start ceiling.** Of those, the ones whose first audio at the rate is after `max_first_audio_s` are
+///    dropped; if that drops them all, the earliest is taken.
+/// 3. **The lowest RTF.** Of those, the ones whose predicted RTF is within `rtf_tie` of the lowest stay. Over one
+///    read's text the audio is the same, so this ranks generation time.
+/// 4. **The earliest first audio** of those; then the lower RTF; then the earlier candidate.
+///
+/// The rule never trades a long gap for anything after it, and never trades RTF for a quicker start beyond the tie.
+pub fn choose_playback(candidates: &[PlaybackPrediction], objectives: &Objectives) -> Option<usize> {
+    const EPS: f64 = 1e-9;
+    if candidates.is_empty() {
+        return None;
+    }
+    let all = 0..candidates.len();
+    let mut keep: Vec<usize> = all
+        .clone()
+        .filter(|&i| worst_gap(&candidates[i]) <= objectives.max_gap_s + EPS)
+        .collect();
+    if keep.is_empty() {
+        let slow = |i: usize| candidates[i].pessimistic_max_gap_s.unwrap_or(candidates[i].max_gap_s());
+        let least = all.clone().map(slow).fold(f64::INFINITY, f64::min);
+        keep = all.filter(|&i| slow(i) <= least + 0.01).collect();
+    }
+    // The first of `among` by first audio, then RTF.
+    let earliest = |among: &[usize]| -> usize {
+        let mut best = among[0];
+        for &i in &among[1..] {
+            let (a, b) = (&candidates[i], &candidates[best]);
+            let earlier = a.first_audio_s() < b.first_audio_s() - EPS;
+            let same = (a.first_audio_s() - b.first_audio_s()).abs() <= EPS;
+            if earlier || (same && a.rtf() < b.rtf() - EPS) {
+                best = i;
+            }
+        }
+        best
+    };
+    let started: Vec<usize> = keep
+        .iter()
+        .copied()
+        .filter(|&i| candidates[i].first_audio_s() <= objectives.max_first_audio_s + EPS)
+        .collect();
+    if started.is_empty() {
+        return Some(earliest(&keep));
+    }
+    let least = started
+        .iter()
+        .map(|&i| candidates[i].rtf())
+        .fold(f64::INFINITY, f64::min);
+    let tied: Vec<usize> = started
+        .into_iter()
+        .filter(|&i| candidates[i].rtf() <= least * (1.0 + objectives.rtf_tie.max(0.0)) + EPS)
+        .collect();
+    Some(earliest(&tied))
 }
 
 /// A live read's holds, planned again as each piece arrives (#1003): the predictive and adaptive halves of the live
 /// plan in one loop. It starts from the plan's prediction; when a piece reaches the output, the arrivals of those
 /// still to come are re-predicted from how late or early this one came, and the holds at the marks still ahead are
 /// planned again for them. Only the hold after the piece in hand, and before the first piece its start hold, are
-/// applied: the rest are re-planned at the next arrival.
+/// applied: the rest are re-planned at the next arrival. It plans holds exactly as [`predict_playback`] does, so the gaps
+/// [`choose_playback`] judged a plan on are the ones the live loop leaves: none where the marks and the start hold can
+/// cover a late piece, and only what they cannot.
 #[derive(Debug, Clone)]
 pub struct LiveHolds {
     ready: Vec<f64>,
@@ -966,33 +1024,48 @@ pub const MAX_ALONE: usize = 6;
 /// decides the opening and the search's cost does not grow with the read.
 pub const PLAN_WINDOW: usize = 12;
 
-/// The best of [`predict_playback`]'s openings for a plan: 0, 1 or up to [`MAX_ALONE`] chunks drawn alone before the
-/// first pass, or every chunk drawn alone, by [`PlaybackPrediction::better_than`]; on a tie, fewer drawn alone.
+/// The best of [`predict_playback`]'s openings for a plan, by [`Objectives::DEFAULT`]: 0, 1 or up to [`MAX_ALONE`]
+/// chunks drawn alone before the first pass, or every chunk drawn alone ([`best_playback_with`]).
 pub fn best_playback(pieces: &[Piece], rate: &StreamRate, rows: usize) -> PlaybackPrediction {
-    let mut best = predict_playback(pieces, rate, rows, 0);
+    best_playback_with(pieces, rate, rows, &Objectives::DEFAULT)
+}
+
+/// The opening of a plan of `pieces` [`choose_playback`] takes by `objectives`: none drawn alone first, then each count
+/// up to [`MAX_ALONE`], or every chunk drawn alone; on a tie, fewer drawn alone.
+pub fn best_playback_with(
+    pieces: &[Piece],
+    rate: &StreamRate,
+    rows: usize,
+    objectives: &Objectives,
+) -> PlaybackPrediction {
+    let mut all = openings(pieces, rate, rows);
+    let pick = choose_playback(&all, objectives).unwrap_or(0);
+    all.swap_remove(pick)
+}
+
+/// Every opening [`best_playback_with`] compares, predicted: none drawn alone first, then each count it offers.
+fn openings(pieces: &[Piece], rate: &StreamRate, rows: usize) -> Vec<PlaybackPrediction> {
     let n = pieces.len();
+    let mut all = vec![predict_playback(pieces, rate, rows, 0)];
     for alone in (1..=MAX_ALONE.min(n)).chain((n > MAX_ALONE).then_some(n)) {
         // One chunk left after those drawn alone is drawn by itself, and holds the pieces before it until it is done
         // (#1002), so that opening is not offered.
         if alone + 1 == n {
             continue;
         }
-        let p = predict_playback(pieces, rate, rows, alone);
-        if p.better_than(&best) {
-            best = p;
-        }
+        all.push(predict_playback(pieces, rate, rows, alone));
     }
-    best
+    all
 }
 
-/// How many of a live batched read's first chunks are drawn alone before its first pass (#672): the count
-/// [`best_playback`] predicts serves the listener best. A plan of one chunk has nothing to batch with, so it is drawn
-/// alone.
-pub fn playback_alone(pieces: &[Piece], rate: &StreamRate, rows: usize) -> usize {
+/// How many of a live batched read's first chunks are drawn alone before its first pass (#672): the opening
+/// [`best_playback_with`] takes by `objectives`, which the planner took for the same pieces. A plan of one chunk has
+/// nothing to batch with, so it is drawn alone.
+pub fn playback_alone(pieces: &[Piece], rate: &StreamRate, rows: usize, objectives: &Objectives) -> usize {
     if pieces.len() < 2 {
         return pieces.len();
     }
-    best_playback(pieces, rate, rows).alone
+    best_playback_with(pieces, rate, rows, objectives).alone
 }
 
 /// A live read's plan ([`playback_plan`]) and what it is predicted to do.
@@ -1189,10 +1262,10 @@ fn greedy_plan(
 /// to [`MAX_ALONE`] chunks drawn alone before the first pass, and grows each later chunk greedily while it stays on
 /// time; a chunk boundary is always one the chunker gives at some ceiling up to `ceiling`, so it falls at a real clause
 /// mark and never inside a clause. The openings are compared on their first [`PLAN_WINDOW`] chunks and only the best is
-/// planned to the end. Of that plan and the balanced plan, it keeps the one predicted to serve the listener best
-/// ([`PlaybackPrediction::better_than`]): the shortest weighted wait, first audio plus silence after it counted
-/// [`GAP_WEIGHT`] times. So it never predicts a longer wait than the balanced plan, and where no plan avoids every
-/// gap, the gap left is [`PlaybackPlan::prediction`]'s underrun, not hidden. The ceiling is a maximum, not a target:
+/// planned to the end. Of that plan and the balanced plan, it keeps the one [`choose_playback`] takes by the profile's
+/// [`Objectives`]: no long gap mid-read, then first audio within the ceiling, then the lowest RTF, then the earliest
+/// first audio. The balanced plan is always a candidate, and where no plan avoids every gap, the gap left is
+/// [`PlaybackPlan::prediction`]'s, not hidden. The ceiling is a maximum, not a target:
 /// with a high one, the plan still opens with a short first chunk at a real mark. A profile whose
 /// [`first_chunk_ceiling`](Profile::first_chunk_ceiling) is set opens within it where the first paragraph can.
 pub fn playback_plan(
@@ -1221,7 +1294,8 @@ pub fn playback_plan(
                 .collect::<Vec<_>>(),
         );
     }
-    let balanced_prediction = best_playback(&pieces_of(profile, &balanced), &rate, rows);
+    let objectives = profile.objectives;
+    let balanced_prediction = best_playback_with(&pieces_of(profile, &balanced), &rate, rows, &objectives);
     let openers = heads(profile, paragraphs[0], ceiling)?;
     let limit = profile.first_chunk_ceiling;
     let within: Vec<&Head> = openers.iter().filter(|h| limit == 0 || h.len <= limit).collect();
@@ -1231,9 +1305,11 @@ pub fn playback_plan(
         within
     };
     // Openings differ only in the read's first chunks, so each is compared on its first PLAN_WINDOW chunks, and only
-    // the best is planned to the end: the search costs the same for a page and for a book.
+    // the best is planned to the end: the search costs the same for a page and for a book. A read of PLAN_WINDOW chunks
+    // or fewer is compared whole.
     let mut known = HeadCache::new();
-    let mut opening: Option<(usize, usize, bool, PlaybackPrediction)> = None;
+    let mut starts: Vec<(usize, usize, bool)> = Vec::new();
+    let mut predictions: Vec<PlaybackPrediction> = Vec::new();
     let slacks: &[bool] = if profile.hold_clause_s > 0.0 || profile.hold_sentence_s > 0.0 {
         &[false, true]
     } else {
@@ -1255,27 +1331,26 @@ pub fn playback_plan(
             if alone != usize::MAX && (alone > pieces.len() || alone + 1 == pieces.len()) {
                 continue;
             }
-            let prediction = predict_playback(&pieces, &rate, rows, alone);
-            if opening
-                .as_ref()
-                .is_none_or(|(_, _, _, best)| prediction.better_than(best))
-            {
-                opening = Some((opener.len, alone, slack, prediction));
-            }
+            starts.push((opener.len, alone, slack));
+            predictions.push(predict_playback(&pieces, &rate, rows, alone));
         }
     }
     let mut best = (balanced, balanced_prediction.clone());
-    if let Some((opener, alone, slack, _)) = opening {
+    if let Some(pick) = choose_playback(&predictions, &objectives) {
+        let (opener, alone, slack) = starts[pick];
         if let Some(plan) = greedy_plan(profile, ceiling, paragraphs, opener, alone, slack, None, &mut known)? {
-            let prediction = best_playback(&pieces_of(profile, &plan), &rate, rows);
-            if prediction.better_than(&best.1) {
+            // The plan's own opening, as the scheduler takes it from the same pieces ([`playback_alone`]); then the
+            // balanced plan and this one are compared by the same rule.
+            let prediction = best_playback_with(&pieces_of(profile, &plan), &rate, rows, &objectives);
+            if choose_playback(&[best.1.clone(), prediction.clone()], &objectives) == Some(1) {
                 best = (plan, prediction);
             }
         }
     }
+    let (paragraphs, prediction) = best;
     Ok(Some(PlaybackPlan {
-        paragraphs: best.0,
-        prediction: best.1,
+        paragraphs,
+        prediction,
         balanced: balanced_prediction,
     }))
 }

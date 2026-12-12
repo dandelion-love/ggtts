@@ -661,6 +661,30 @@ pub const TABLE: &[Descriptor] = &[
         ..row("pause_holds", SR, R, Kind::Bool, "null")
     },
     Descriptor {
+        flags: &["--max-gap-s"],
+        help: "The live plan's first objective (#1003): the longest silence mid-read a plan may leave, in seconds, \
+               both at the predicted rate and with steps 1.4 times as long. Holds at marks within their caps are not \
+               silence, nor is the wait before first audio. If no plan qualifies, those with the shortest longest \
+               gap at the slower rate stay, ranked on that gap only (the gap at the predicted rate is not \
+               compared). Unset is the model profile's (0.8 s). A read written whole ignores it.",
+        ..row("max_gap_s", SR, R, seconds(), "null")
+    },
+    Descriptor {
+        flags: &["--max-first-audio-s"],
+        help: "The live plan's start ceiling (#1003): plans predicted to start later than this many seconds are \
+               dropped before RTF is compared, unless that drops them all, when the earliest is taken. It keeps the \
+               lowest-RTF plan from pushing first audio out without bound. Unset is the model profile's (10 s). A \
+               read written whole ignores it.",
+        ..row("max_first_audio_s", SR, R, seconds(), "null")
+    },
+    Descriptor {
+        flags: &["--rtf-tie"],
+        help: "The live plan's third objective, after no long gap and the start ceiling (#1003): the lowest \
+               predicted RTF, where plans within this fraction of the lowest count as a tie, broken by the earliest \
+               first audio. Unset is the model profile's (0.05, 5%). A read written whole ignores it.",
+        ..row("rtf_tie", SR, R, seconds(), "null")
+    },
+    Descriptor {
         help: "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",
         ..row("measure_timings", SR, R, Kind::Bool, "false")
     },
@@ -1148,6 +1172,18 @@ pub struct Render {
     /// live plan ([`Options::chunk_profile_for`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pause_holds: Option<bool>,
+    /// The longest gap mid-read a live plan may leave (#1003); unset is the profile's
+    /// [`Objectives::max_gap_s`](crate::planning::Objectives::max_gap_s).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_gap_s: Option<f64>,
+    /// A live plan's start ceiling (#1003); unset is the profile's
+    /// [`Objectives::max_first_audio_s`](crate::planning::Objectives::max_first_audio_s).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_first_audio_s: Option<f64>,
+    /// A live plan's RTF tie, as a fraction (#1003); unset is the profile's
+    /// [`Objectives::rtf_tie`](crate::planning::Objectives::rtf_tie).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rtf_tie: Option<f64>,
     #[serde(skip_serializing_if = "is_false")]
     pub measure_timings: bool,
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
@@ -1168,6 +1204,16 @@ impl Render {
     /// Whether the live plan is on: `render.live_plan` unset or true (#1003).
     pub fn live_plan_on(&self) -> bool {
         self.live_plan != Some(false)
+    }
+
+    /// `base` with the objectives these options set over it (`render.max_gap_s`, `render.max_first_audio_s`,
+    /// `render.rtf_tie`, #1003).
+    pub fn objectives(&self, base: crate::planning::Objectives) -> crate::planning::Objectives {
+        crate::planning::Objectives {
+            max_gap_s: self.max_gap_s.unwrap_or(base.max_gap_s),
+            max_first_audio_s: self.max_first_audio_s.unwrap_or(base.max_first_audio_s),
+            rtf_tie: self.rtf_tie.unwrap_or(base.rtf_tie),
+        }
     }
 }
 
@@ -1191,6 +1237,9 @@ impl Default for Render {
             first_chunk_ceiling: None,
             live_plan: None,
             pause_holds: None,
+            max_gap_s: None,
+            max_first_audio_s: None,
+            rtf_tie: None,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
             stream_unit: DEFAULT_STREAM_UNIT.into(),
@@ -1768,6 +1817,7 @@ impl Options {
             p.hold_clause_s = 0.0;
             p.hold_sentence_s = 0.0;
         }
+        p.objectives = self.render.objectives(p.objectives);
         if let Some(s) = self.render.split_at_sentence_end {
             p.split_at_sentence_end = s;
         }
@@ -1806,6 +1856,7 @@ impl Options {
         o.batch_decode = r.batch_decode.clone().unwrap_or_else(|| "auto".into());
         o.live_plan = r.live_plan_on();
         o.pause_holds = r.live_plan_on() && r.pause_holds != Some(false);
+        o.objectives = r.objectives(o.objectives);
         Ok(o)
     }
 }

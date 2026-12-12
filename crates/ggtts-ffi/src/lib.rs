@@ -2503,6 +2503,113 @@ mod cancellation_ffi_tests {
         0
     }
 
+    struct CancelOnPiece {
+        token: u64,
+        pieces: Vec<usize>,
+        samples: Vec<f32>,
+    }
+
+    extern "C" fn cancel_on_first_piece(user: *mut c_void, samples: *const f32, len: usize, _rate: u32) -> i32 {
+        let capture = unsafe { &mut *(user as *mut CancelOnPiece) };
+        capture.pieces.push(len);
+        capture
+            .samples
+            .extend_from_slice(unsafe { std::slice::from_raw_parts(samples, len) });
+        if capture.pieces.len() == 1 {
+            assert_eq!(ggtts_cancel_signal(capture.token), GGTTS_OK);
+        }
+        0
+    }
+
+    extern "C" fn capture_timing_json(user: *mut c_void, event_json: *const c_char) -> i32 {
+        let events = unsafe { &mut *(user as *mut Vec<serde_json::Value>) };
+        events.push(serde_json::from_slice(unsafe { CStr::from_ptr(event_json) }.to_bytes()).unwrap());
+        0
+    }
+
+    fn cancellable_fake_handle() -> u64 {
+        let (started, _waiting) = mpsc::channel();
+        register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started,
+                    first: false,
+                }),
+                None,
+            ),
+        )
+    }
+
+    #[test]
+    fn timing_observation_preserves_pcm_and_cancellation_after_a_delivered_piece() {
+        let text = CString::new("First sentence. Second sentence.").unwrap();
+        let raw = CString::new(r#"{"output":{"stream":"raw"}}"#).unwrap();
+
+        let plain_handle = cancellable_fake_handle();
+        let mut plain_token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut plain_token) }, GGTTS_OK);
+        let mut plain = CancelOnPiece {
+            token: plain_token,
+            pieces: Vec::new(),
+            samples: Vec::new(),
+        };
+        let plain_code = unsafe {
+            ggtts_render_opts_cancellable(
+                plain_handle,
+                text.as_ptr(),
+                raw.as_ptr(),
+                plain_token,
+                Some(cancel_on_first_piece),
+                &mut plain as *mut CancelOnPiece as *mut c_void,
+            )
+        };
+        let plain_error = last_error();
+
+        let traced_handle = cancellable_fake_handle();
+        let mut traced_token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut traced_token) }, GGTTS_OK);
+        let mut traced = CancelOnPiece {
+            token: traced_token,
+            pieces: Vec::new(),
+            samples: Vec::new(),
+        };
+        let mut events: Vec<serde_json::Value> = Vec::new();
+        let traced_code = unsafe {
+            ggtts_render_opts_timing_cancellable(
+                traced_handle,
+                text.as_ptr(),
+                raw.as_ptr(),
+                traced_token,
+                Some(capture_timing_json),
+                &mut events as *mut _ as *mut c_void,
+                Some(cancel_on_first_piece),
+                &mut traced as *mut CancelOnPiece as *mut c_void,
+            )
+        };
+        let traced_error = last_error();
+
+        assert_eq!(plain_code, GGTTS_ERR_STOPPED);
+        assert_eq!(traced_code, plain_code);
+        assert_eq!(traced_error, plain_error);
+        assert_eq!(traced.pieces, plain.pieces);
+        assert_eq!(traced.samples, plain.samples);
+        assert_eq!(traced.pieces.len(), 1);
+        assert_eq!(events.first().unwrap()["ev"], "read_start");
+        assert_eq!(events.last().unwrap()["ev"], "read_end");
+        assert_eq!(events.last().unwrap()["status"], "cancelled");
+        assert_eq!(events.last().unwrap()["delivered_samples"], traced.samples.len());
+        assert_eq!(events.iter().filter(|e| e["ev"] == "piece_stage").count(), 1);
+        assert!(!events
+            .iter()
+            .any(|e| e["ev"] == "piece_plan" || e["ev"] == "piece_delivery"));
+        assert_eq!(ggtts_cancel_free(plain_token), GGTTS_OK);
+        assert_eq!(ggtts_cancel_free(traced_token), GGTTS_OK);
+        assert_eq!(ggtts_free(plain_handle), GGTTS_OK);
+        assert_eq!(ggtts_free(traced_handle), GGTTS_OK);
+    }
+
     #[test]
     fn ffi_signal_interrupts_busy_generation_and_next_render_is_independent() {
         let (started, waiting) = mpsc::channel();

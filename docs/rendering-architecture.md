@@ -87,13 +87,15 @@ only when every rendered chunk exactly matches forward in the source; otherwise
 all source spans are omitted. Row-completion and ordered-wait offsets remain
 unsupported because their pipeline clock is not joined to the callback clock.
 
-Each successful piece delivery carries its raw decoded sample count, trim edge
-counts, frame count and stop reason, plus exact piece-local half-open sample
-ranges for inserted lead, retained trimmed audio, normal punctuation and extra
-hold. Its sample rate is the rate of that delivered piece; it can differ from
-the first piece's read rate because the current pipeline does not resample or
-check later chunks. The ranges cover `[0, delivered_samples)` with no overlap
-or gap. Retained audio may contain silence. Failed and cancelled streams end with a terminal
+Each successful piece delivery carries its raw decoded sample count and decoder
+rate, trim edge counts, frame count and stop reason, plus exact piece-local
+half-open sample ranges for inserted lead, retained trimmed audio, normal
+punctuation and extra hold. `sample_rate` is the callback's read rate (the first
+chunk's rate); `decoded_sample_rate` is that piece's decoder rate. Later chunks
+are not resampled or checked against the first. The ranges cover
+`[0, delivered_samples)` with no overlap or gap. Retained audio may contain
+silence. Timing callbacks are buffered until render completion so an observer
+cannot delay the live piece callback and change adaptive holds. Failed and cancelled streams end with a terminal
 status and the count actually handed to the callback; no missing piece is
 invented. This is software handoff timing, not evidence that audio was presented
 or heard.

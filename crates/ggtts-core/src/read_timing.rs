@@ -183,6 +183,15 @@ pub fn events_for_read(
             offset_ms: None,
             duration_ms: None,
         });
+        events.push(Event::PieceStage {
+            read_id: read_id.clone(),
+            piece_id: pid.clone(),
+            stage: "delivery",
+            order: i as u32,
+            status: "observed",
+            offset_ms: Some(delivery_offsets_ms[i]),
+            duration_ms: None,
+        });
         events.push(Event::PieceDelivery {
             read_id: read_id.clone(),
             piece_id: pid,
@@ -198,7 +207,10 @@ pub fn events_for_read(
             decoded_sample_rate: record.decoded_sample_rate,
             trim_lead_samples: record.trim_lead_samples,
             trim_tail_samples: record.trim_tail_samples,
-            sample_rate: record.decoded_sample_rate,
+            // `StreamPiece` uses the read's delivery rate (the first chunk's).
+            // Preserve the decoder rate separately above; later chunks are not
+            // resampled or checked by this pipeline.
+            sample_rate: read.sample_rate,
             delivered_samples,
             ranges,
         });

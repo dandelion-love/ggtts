@@ -730,8 +730,9 @@ pub fn render_document_cancellable(
 }
 
 /// Stream raw pieces and a versioned timing trace for the same read. The timing
-/// callback receives canonical `ggtts-read-timing/1` JSON lines; returning false
-/// stops reporting and ends the render as stopped.
+/// callback receives buffered canonical `ggtts-read-timing/1` JSON lines after
+/// the render attempt, so timing observers cannot delay live piece callbacks.
+/// Returning false stops trace reporting and returns stopped after audio delivery ends.
 pub fn render_document_timing_cancellable(
     engine: &mut dyn Engine,
     text: &str,
@@ -976,20 +977,9 @@ fn render_document_inner(
     let timing_started = timing_enabled.then(std::time::Instant::now);
     let mut delivery_offsets_ms = Vec::with_capacity(chunks.len());
     let mut delivered_piece_samples = Vec::with_capacity(chunks.len());
+    let mut delivery_stage_events = Vec::with_capacity(chunks.len());
     let timing_sink = std::cell::RefCell::new(timing_sink);
     opts.measure_timings |= timing_enabled;
-    if let Some(sink) = timing_sink.borrow_mut().as_deref_mut() {
-        let event = ggtts_core::read_timing::Event::ReadStart {
-            read_id: read_id.clone().expect("timing ID"),
-            offset_ms: 0,
-        };
-        let line = event
-            .to_json_line()
-            .map_err(|e| engine_err(format!("timing trace: {e}")))?;
-        if !sink(&line) {
-            return Err((ERR_STOPPED, "timing callback asked to stop".into()));
-        }
-    }
     if exact_seed.is_some() {
         ggtts_core::pipeline::exact::options(&mut opts);
     }
@@ -1079,24 +1069,21 @@ fn render_document_inner(
                     delivery_offsets_ms.push(offset_ms);
                     delivered_piece_samples.push(p.samples.len());
                 }
-                if log.borrow_mut().hand(|| f(p.samples, p.sample_rate)) {
-                    if timing_enabled {
-                        let offset_ms = *delivery_offsets_ms.last().expect("piece delivery offset");
-                        let event = ggtts_core::read_timing::Event::PieceStage {
-                            read_id: read_id.clone().expect("timing ID"),
-                            piece_id: p.chunk.to_string(),
-                            order: p.chunk as u32,
-                            stage: "delivery",
-                            status: "observed",
-                            offset_ms: Some(offset_ms),
-                            duration_ms: None,
-                        };
-                        let line = event.to_json_line().map_err(|e| format!("timing trace: {e}"))?;
-                        let mut timing = timing_sink.borrow_mut();
-                        if !timing.as_deref_mut().expect("timing callback present")(&line) {
-                            return Err(STOPPED.to_string());
-                        }
-                    }
+                let accepted = log.borrow_mut().hand(|| f(p.samples, p.sample_rate));
+                if timing_enabled {
+                    let offset_ms = *delivery_offsets_ms.last().expect("piece delivery offset");
+                    let event = ggtts_core::read_timing::Event::PieceStage {
+                        read_id: read_id.clone().expect("timing ID"),
+                        piece_id: p.chunk.to_string(),
+                        order: p.chunk as u32,
+                        stage: "delivery",
+                        status: "observed",
+                        offset_ms: Some(offset_ms),
+                        duration_ms: None,
+                    };
+                    delivery_stage_events.push(event);
+                }
+                if accepted {
                     Ok(())
                 } else {
                     Err(STOPPED.to_string())
@@ -1141,13 +1128,20 @@ fn render_document_inner(
                 "failed"
             };
             let delivered = delivered_piece_samples.iter().sum();
-            let event = ggtts_core::read_timing::Event::ReadEnd {
+            let mut terminal_events = vec![ggtts_core::read_timing::Event::ReadStart {
+                read_id: read_id.clone().expect("timing read ID"),
+                offset_ms: 0,
+            }];
+            terminal_events.append(&mut delivery_stage_events);
+            terminal_events.push(ggtts_core::read_timing::Event::ReadEnd {
                 read_id: read_id.clone().expect("timing ID"),
                 status,
                 delivered_samples: Some(delivered),
-            };
-            if let Ok(line) = event.to_json_line() {
-                let _ = sink(&line);
+            });
+            for event in terminal_events {
+                if let Ok(line) = event.to_json_line() {
+                    let _ = sink(&line);
+                }
             }
         }
         render_error(e)
@@ -1156,13 +1150,20 @@ fn render_document_inner(
         log.borrow_mut()
             .end("cancelled", Some((read.samples.len(), read.sample_rate)));
         if let Some(sink) = timing_sink.borrow_mut().as_deref_mut() {
-            let event = ggtts_core::read_timing::Event::ReadEnd {
+            let mut terminal_events = vec![ggtts_core::read_timing::Event::ReadStart {
+                read_id: read_id.clone().expect("timing read ID"),
+                offset_ms: 0,
+            }];
+            terminal_events.append(&mut delivery_stage_events);
+            terminal_events.push(ggtts_core::read_timing::Event::ReadEnd {
                 read_id: read_id.clone().expect("timing ID"),
                 status: "cancelled",
                 delivered_samples: Some(delivered_piece_samples.iter().sum()),
-            };
-            if let Ok(line) = event.to_json_line() {
-                let _ = sink(&line);
+            });
+            for event in terminal_events {
+                if let Ok(line) = event.to_json_line() {
+                    let _ = sink(&line);
+                }
             }
         }
         return Err((ERR_STOPPED, "render cancelled".into()));
@@ -1187,7 +1188,7 @@ fn render_document_inner(
             &delivery_offsets_ms,
         )
         .map_err(|e| engine_err(format!("timing trace: {e}")))?;
-        for event in timing_events.into_iter().skip(1) {
+        for event in timing_events {
             let line = event
                 .to_json_line()
                 .map_err(|e| engine_err(format!("timing trace: {e}")))?;

@@ -57,13 +57,15 @@ ABI 20 adds `ggtts_render_opts_timing_cancellable`, which keeps the raw PCM
 piece callback and adds a callback for `ggtts-read-timing/1` JSON events. Check
 `ggtts_abi_version()` before calling it. The timing callback receives one
 NUL-terminated JSON object at a time; its pointer is borrowed until the callback
-returns. Return zero to continue. A nonzero return stops after the current PCM
-piece has been handed over. Pass cancellation token `0` to disable cooperative
+returns. Timing callbacks are buffered until the render attempt finishes, so
+they cannot delay live PCM callbacks or affect adaptive holds. Return zero to
+continue. A nonzero return refuses further trace reporting and returns stopped
+after audio delivery has ended. Pass cancellation token `0` to disable cooperative
 cancellation; a nonzero token must be created and freed as in [Cancellation](#cancellation).
 
-The timing callback receives `read_start`, observed piece delivery events as
-they happen, then planned estimates, available stage durations, exact sample
-ranges and the terminal `read_end` after successful completion. On failure or
+The timing callback receives `read_start`, observed piece delivery offsets,
+planned estimates, available stage durations, exact sample ranges and the
+terminal `read_end` after the render attempt. On failure or
 stop, it ends with `read_end` and the number of samples already handed to the
 piece callback. No text, paths or audio are included. The timing call requires
 raw chunk streaming and refuses frame streaming before generating audio.

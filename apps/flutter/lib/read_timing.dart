@@ -8,6 +8,8 @@ import 'dart:convert';
 
 const readTimingFormat = 'ggtts-read-timing/1';
 const readTimingSnapshotFormat = 'ggtts-read-timeline/1';
+const readTimingAppCallbackFormat = 'ggtts-app-callback-timing/1';
+const readTimingAppClockOrigin = 'app_read_tap_receive';
 
 class ReadTimingFormatException implements Exception {
   const ReadTimingFormatException(this.message);
@@ -249,8 +251,170 @@ class ReadTimingSnapshot {
   String toJsonString() => jsonEncode(toJson());
 }
 
+/// One piece's shared timeline interval. Times remain null when an arrival or
+/// predecessor cursor is unknown; this DTO is independent of either clock.
+class ReadTimingInterval {
+  const ReadTimingInterval({
+    required this.order,
+    required this.arrivalMs,
+    required this.deadlineMs,
+    required this.outputStartMs,
+    required this.outputEndMs,
+    required this.outputDurationMs,
+    required this.reserveMs,
+    required this.shortageMs,
+  });
+
+  final int order;
+  final int? arrivalMs, deadlineMs, reserveMs, shortageMs;
+  final double? outputDurationMs;
+  final double? outputStartMs, outputEndMs;
+}
+
+/// The versioned interval calculation used by native traces and app callback
+/// observations. Inputs carry their own clock provenance; values are never
+/// combined across origins.
+class ReadTimingIntervalReducer {
+  const ReadTimingIntervalReducer();
+
+  static const format = 'ggtts-read-intervals/1';
+
+  List<ReadTimingInterval> reduce({
+    required String format,
+    required String clockOrigin,
+    required List<ReadTimingPiece> pieces,
+  }) {
+    if (format != ReadTimingIntervalReducer.format) {
+      throw const ReadTimingFormatException(
+        'unsupported read timing interval format',
+      );
+    }
+    if (clockOrigin.isEmpty) {
+      throw const ReadTimingFormatException('missing interval clock origin');
+    }
+    double? cursor = 0;
+    final result = <ReadTimingInterval>[];
+    for (var i = 0; i < pieces.length; i++) {
+      final piece = pieces[i];
+      final arrival = piece.estimatedArrivalMs;
+      final deadline = i == 0 ? null : cursor?.round();
+      final duration =
+          piece.deliveredSamples != null &&
+              piece.sampleRate != null &&
+              piece.sampleRate! > 0
+          ? piece.deliveredSamples! * 1000 / piece.sampleRate!
+          : piece.deliveredAudioMs?.toDouble();
+      final outputStart = arrival == null
+          ? null
+          : i == 0
+          ? arrival.toDouble()
+          : cursor == null
+          ? null
+          : arrival > cursor
+          ? arrival.toDouble()
+          : cursor;
+      final outputEnd = outputStart == null || duration == null
+          ? null
+          : outputStart + duration;
+      final reserve = arrival == null || deadline == null
+          ? null
+          : (deadline - arrival).clamp(0, 0x7fffffff);
+      final shortage = arrival == null || deadline == null
+          ? null
+          : (arrival - deadline).clamp(0, 0x7fffffff);
+      if (arrival == null || duration == null || (i > 0 && cursor == null)) {
+        cursor = null;
+      } else {
+        cursor = outputEnd;
+      }
+      result.add(
+        ReadTimingInterval(
+          order: piece.order,
+          arrivalMs: arrival,
+          deadlineMs: deadline,
+          outputStartMs: outputStart,
+          outputEndMs: outputEnd,
+          outputDurationMs: duration,
+          reserveMs: reserve,
+          shortageMs: shortage,
+        ),
+      );
+    }
+    return List.unmodifiable(result);
+  }
+}
+
+class ReadTimingAppCallback {
+  const ReadTimingAppCallback({
+    required this.receivedAtMs,
+    required this.audioMs,
+  });
+
+  final int? receivedAtMs;
+  final int audioMs;
+}
+
 class ReadTimingReducer {
   const ReadTimingReducer();
+
+  ReadTimingSnapshot reduceAppCallbacks({
+    required String format,
+    required String readId,
+    required List<ReadTimingAppCallback> callbacks,
+    Map<String, int?> appClockMs = const {},
+  }) {
+    if (format != readTimingAppCallbackFormat) {
+      throw const ReadTimingFormatException(
+        'unsupported app callback timing format',
+      );
+    }
+    if (readId.isEmpty || readId.length > 128) {
+      throw const ReadTimingFormatException('invalid app callback read_id');
+    }
+    var lastReceivedAt = -1;
+    final pieces = <ReadTimingPiece>[];
+    for (var i = 0; i < callbacks.length; i++) {
+      final callback = callbacks[i];
+      final receivedAt = callback.receivedAtMs;
+      if (callback.audioMs < 0 ||
+          (receivedAt != null &&
+              (receivedAt < 0 || receivedAt < lastReceivedAt))) {
+        throw const ReadTimingFormatException(
+          'invalid or unordered app callback timing',
+        );
+      }
+      if (receivedAt != null) lastReceivedAt = receivedAt;
+      pieces.add(
+        ReadTimingPiece(
+          pieceId: 'app-$i',
+          order: i,
+          plannedArrival: const ReadTimingStage('unsupported'),
+          stages: const {},
+          sampleRate: null,
+          deliveredSamples: null,
+          ranges: const [],
+          estimatedArrivalMs: receivedAt,
+          deliveredAudioMs: callback.audioMs,
+        ),
+      );
+    }
+    final intervals = const ReadTimingIntervalReducer().reduce(
+      format: ReadTimingIntervalReducer.format,
+      clockOrigin: readTimingAppClockOrigin,
+      pieces: pieces,
+    );
+    return ReadTimingSnapshot(
+      readId: readId,
+      clockOrigin: readTimingAppClockOrigin,
+      completion: 'incomplete',
+      presentation: 'unknown',
+      appClockMs: Map.unmodifiable(appClockMs),
+      pieces: List.unmodifiable([
+        for (var i = 0; i < pieces.length; i++)
+          _applyInterval(pieces[i], intervals[i]),
+      ]),
+    );
+  }
 
   ReadTimingSnapshot reduce(
     ReadTimingTrace trace, {
@@ -434,7 +598,11 @@ class ReadTimingReducer {
         cursor = p.sourceEndChar!;
       }
     }
-    double? timelineEndMs = 0;
+    final intervals = const ReadTimingIntervalReducer().reduce(
+      format: ReadTimingIntervalReducer.format,
+      clockOrigin: trace.origin,
+      pieces: pieces,
+    );
     var generationTotal = 0;
     var generationKnown = pieces.isNotEmpty;
     double retainedTotalMs = 0;
@@ -443,40 +611,9 @@ class ReadTimingReducer {
     final reduced = <ReadTimingPiece>[];
     for (var i = 0; i < pieces.length; i++) {
       final p = pieces[i];
-      final arrival = p.estimatedArrivalMs;
       final retained = p.retainedMs;
-      final deliveredAudio = p.deliveredAudioMs;
-      final previousEnd = timelineEndMs;
-      final deadline = i == 0 ? null : previousEnd?.round();
-      final outputStart = arrival == null
-          ? null
-          : i == 0
-          ? arrival.toDouble()
-          : previousEnd == null
-          ? null
-          : arrival > previousEnd
-          ? arrival.toDouble()
-          : previousEnd;
-      final reserve = arrival == null || deadline == null
-          ? null
-          : (deadline - arrival).clamp(0, 0x7fffffff);
-      final shortage = arrival == null || deadline == null
-          ? null
-          : (arrival - deadline).clamp(0, 0x7fffffff);
-      if (arrival == null ||
-          p.deliveredSamples == null ||
-          p.sampleRate == null ||
-          p.sampleRate! <= 0) {
-        timelineEndMs = null;
-      } else if (timelineEndMs == null && i > 0) {
-        timelineEndMs = null;
-      } else {
-        final previousEnd = timelineEndMs;
-        final start = previousEnd == null || arrival > previousEnd
-            ? arrival.toDouble()
-            : previousEnd;
-        timelineEndMs = start + p.deliveredSamples! * 1000 / p.sampleRate!;
-      }
+      final interval = intervals[i];
+      final outputStart = interval.outputStartMs;
       if (firstRetainedSampleMs == null &&
           outputStart != null &&
           p.sampleRate != null &&
@@ -501,32 +638,7 @@ class ReadTimingReducer {
       } else {
         generationTotal += gen!.durationMs!;
       }
-      reduced.add(
-        ReadTimingPiece(
-          pieceId: p.pieceId,
-          order: p.order,
-          characters: p.characters,
-          sourceStartChar: p.sourceStartChar,
-          sourceEndChar: p.sourceEndChar,
-          plannedArrival: p.plannedArrival,
-          stages: p.stages,
-          sampleRate: p.sampleRate,
-          deliveredSamples: p.deliveredSamples,
-          ranges: p.ranges,
-          frames: p.frames,
-          stop: p.stop,
-          deadlineMs: deadline,
-          estimatedArrivalMs: arrival,
-          reserveMs: reserve,
-          shortageMs: shortage,
-          retainedMs: retained,
-          deliveredAudioMs: deliveredAudio,
-          decodedSamples: p.decodedSamples,
-          decodedSampleRate: p.decodedSampleRate,
-          trimLeadSamples: p.trimLeadSamples,
-          trimTailSamples: p.trimTailSamples,
-        ),
-      );
+      reduced.add(_applyInterval(p, interval));
     }
     final generation =
         trace.endGenerationMs ?? (generationKnown ? generationTotal : null);
@@ -566,6 +678,34 @@ class ReadTimingReducer {
     );
   }
 }
+
+ReadTimingPiece _applyInterval(
+  ReadTimingPiece piece,
+  ReadTimingInterval interval,
+) => ReadTimingPiece(
+  pieceId: piece.pieceId,
+  order: piece.order,
+  characters: piece.characters,
+  sourceStartChar: piece.sourceStartChar,
+  sourceEndChar: piece.sourceEndChar,
+  plannedArrival: piece.plannedArrival,
+  stages: piece.stages,
+  sampleRate: piece.sampleRate,
+  deliveredSamples: piece.deliveredSamples,
+  ranges: piece.ranges,
+  frames: piece.frames,
+  stop: piece.stop,
+  deadlineMs: interval.deadlineMs,
+  estimatedArrivalMs: interval.arrivalMs,
+  reserveMs: interval.reserveMs,
+  shortageMs: interval.shortageMs,
+  retainedMs: piece.retainedMs,
+  deliveredAudioMs: piece.deliveredAudioMs,
+  decodedSamples: piece.decodedSamples,
+  decodedSampleRate: piece.decodedSampleRate,
+  trimLeadSamples: piece.trimLeadSamples,
+  trimTailSamples: piece.trimTailSamples,
+);
 
 Map<String, Object?> _stageMap(Object? value, String name) {
   if (value is! Map)

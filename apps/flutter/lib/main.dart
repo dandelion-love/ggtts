@@ -3055,6 +3055,52 @@ class _ReadPageState extends State<ReadPage> {
         : snapshot;
   }
 
+  ReadTimingSnapshot? _provisionalReadTimingSnapshot() {
+    try {
+      return const ReadTimingReducer().reduceAppCallbacks(
+        format: readTimingAppCallbackFormat,
+        readId: 'app-$_queueReadId',
+        callbacks: [
+          for (final delivery in _deliveryTimings)
+            ReadTimingAppCallback(
+              receivedAtMs: delivery.receivedAtMs,
+              audioMs: delivery.audioMs,
+            ),
+        ],
+        appClockMs: {
+          'tap': 0,
+          'model_ready': _loadedAfter?.inMilliseconds,
+          'first_software_callback': _firstAudioAfter?.inMilliseconds,
+        },
+      );
+    } on ReadTimingFormatException {
+      return null;
+    }
+  }
+
+  Widget _playbackTimingPanel(
+    ReadTimingSnapshot snapshot, {
+    bool provisional = false,
+  }) => PlaybackTimingPanel(
+    snapshot: snapshot,
+    inputText: _diagnosticInputText,
+    language: _diagnosticFixtureId == null ? 'Unknown' : 'Hong Kong Cantonese',
+    voice: _speaker ?? 'Default',
+    decoder: _activeCodecRuntime ?? 'Unknown',
+    audioAvailable: _pendingToken != null,
+    sourceLabel: provisional
+        ? 'App UI receive timestamp · read-tap stopwatch'
+        : _diagnosticSource,
+    clipType: _diagnosticClipType,
+    fixtureId: _diagnosticFixtureId,
+    attempt: _diagnosticAttempt?.toString(),
+    model: _diagnosticModel ?? 'Unknown',
+    benchmarkVerdict: _diagnosticFixtureId == null
+        ? 'Not applicable'
+        : 'Not recorded here; device gate result is separate',
+    provisional: provisional,
+  );
+
   Future<void> _persistReadTimingTrace() async {
     try {
       final events = List<String>.unmodifiable(_readTimingEvents);
@@ -4219,6 +4265,7 @@ class _ReadPageState extends State<ReadPage> {
                   metrics[0] as int,
                   metrics[1] as int,
                   spectrum: validateSpectrum(message['spectrum']),
+                  receivedAtMs: _readClock?.elapsedMilliseconds,
                 ),
               ),
             );
@@ -5972,33 +6019,17 @@ class _ReadPageState extends State<ReadPage> {
                       if (_playbackDiagnostics) ...[
                         const SizedBox(height: 10),
                         if (_completedReadTimingSnapshot() case final snapshot?)
-                          PlaybackTimingPanel(
-                            snapshot: snapshot,
-                            inputText: _diagnosticInputText,
-                            language: _diagnosticFixtureId == null
-                                ? 'Unknown'
-                                : 'Hong Kong Cantonese',
-                            voice: _speaker ?? 'Default',
-                            decoder: _activeCodecRuntime ?? 'Unknown',
-                            audioAvailable: _pendingToken != null,
-                            sourceLabel: _diagnosticSource,
-                            clipType: _diagnosticClipType,
-                            fixtureId: _diagnosticFixtureId,
-                            attempt: _diagnosticAttempt?.toString(),
-                            model: _diagnosticModel ?? 'Unknown',
-                            benchmarkVerdict: _diagnosticFixtureId == null
-                                ? 'Not applicable'
-                                : 'Not recorded here; device gate result is separate',
-                          )
-                        else if (_readLive)
-                          ProvisionalPlaybackTiming(
-                            elapsedMs: _readClock?.elapsed.inMilliseconds,
-                            modelReadyMs: _loadedAfter?.inMilliseconds,
-                            firstSoftwareCallbackMs:
-                                _firstAudioAfter?.inMilliseconds,
-                            deliveries: List.unmodifiable(_deliveryTimings),
-                          )
-                        else if (_readTimingEvents.isEmpty)
+                          _playbackTimingPanel(snapshot)
+                        else if (_readLive) ...[
+                          if (_provisionalReadTimingSnapshot()
+                              case final snapshot?)
+                            _playbackTimingPanel(snapshot, provisional: true)
+                          else
+                            const Text(
+                              'App callback timing unavailable.',
+                              key: Key('read_timing_provisional_unavailable'),
+                            ),
+                        ] else if (_readTimingEvents.isEmpty)
                           Text(
                             _readTimingUnavailableReason ??
                                 'Timing trace unavailable.',

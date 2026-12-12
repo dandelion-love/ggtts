@@ -2,72 +2,30 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'playback_timeline.dart';
 import 'read_timing.dart';
-
-class ProvisionalPlaybackTiming extends StatelessWidget {
-  const ProvisionalPlaybackTiming({
-    super.key,
-    required this.elapsedMs,
-    required this.modelReadyMs,
-    required this.firstSoftwareCallbackMs,
-    required this.deliveries,
-  });
-
-  final int? elapsedMs, modelReadyMs, firstSoftwareCallbackMs;
-  final List<DeliveryTiming> deliveries;
-
-  @override
-  Widget build(BuildContext context) {
-    final deliveredMs = deliveries.fold<int>(
-      0,
-      (sum, item) => sum + item.audioMs,
-    );
-    String ms(int? value) => value == null ? 'Unknown' : '$value ms';
-    return Card(
-      key: const Key('provisional_playback_timing'),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Live provisional timing',
-              key: const Key('provisional_timing_caption'),
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            Text(
-              'App clock from read tap: elapsed ${ms(elapsedMs)} · model ready ${ms(modelReadyMs)} · first software callback ${ms(firstSoftwareCallbackMs)}.',
-            ),
-            Text(
-              'Software output so far: ${deliveries.length} callbacks · $deliveredMs ms of delivered audio.',
-            ),
-            const Text(
-              'Native pipeline stages and sample-based onset are not available until rendering completes. Device presentation and audible onset are unknown.',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 int readTimingMaxTimelineMs(List<ReadTimingPiece> pieces) {
   var maximum = 1;
-  for (final piece in pieces) {
+  for (var i = 0; i < pieces.length; i++) {
+    final piece = pieces[i];
     maximum = math.max(maximum, piece.plannedArrival.offsetMs ?? 0);
     maximum = math.max(maximum, piece.estimatedArrivalMs ?? 0);
     maximum = math.max(maximum, piece.deadlineMs ?? 0);
-    final outputStart = piece.estimatedArrivalMs == null
-        ? piece.deadlineMs
-        : piece.deadlineMs == null
-        ? piece.estimatedArrivalMs
-        : math.max(piece.estimatedArrivalMs!, piece.deadlineMs!);
+    final outputStart = readTimingOutputStartMs(piece, index: i);
     if (outputStart != null && piece.deliveredAudioMs != null) {
       maximum = math.max(maximum, outputStart + piece.deliveredAudioMs!);
     }
   }
   return maximum;
+}
+
+int? readTimingOutputStartMs(ReadTimingPiece piece, {required int index}) {
+  final arrival = piece.estimatedArrivalMs;
+  if (arrival == null) return null;
+  if (index == 0) return arrival;
+  final deadline = piece.deadlineMs;
+  if (deadline == null) return null;
+  return math.max(arrival, deadline);
 }
 
 /// The opt-in, text-local diagnostic view. It displays estimates and measured
@@ -81,6 +39,7 @@ class PlaybackTimingPanel extends StatefulWidget {
     required this.voice,
     required this.decoder,
     required this.audioAvailable,
+    this.provisional = false,
     this.sourceLabel = 'Reader input · source metadata unavailable',
     this.clipType = 'Reader input',
     this.fixtureId,
@@ -95,6 +54,7 @@ class PlaybackTimingPanel extends StatefulWidget {
   final String voice;
   final String decoder;
   final bool audioAvailable;
+  final bool provisional;
   final String sourceLabel;
   final String clipType;
   final String? fixtureId, attempt;
@@ -112,6 +72,7 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
   @override
   Widget build(BuildContext context) {
     final s = widget.snapshot;
+    final appTiming = s.clockOrigin == readTimingAppClockOrigin;
     final pieces = s.pieces;
     final selected = pieces.isEmpty
         ? null
@@ -155,7 +116,11 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
               worst == null || p.shortageMs! > worst.shortageMs! ? p : worst,
         );
     return Card(
-      key: const Key('playback_diagnostics_panel'),
+      key: Key(
+        widget.provisional
+            ? 'provisional_playback_timing'
+            : 'playback_diagnostics_panel',
+      ),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: SingleChildScrollView(
@@ -163,7 +128,12 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Playback diagnostics',
+                widget.provisional
+                    ? 'Live provisional timing'
+                    : 'Playback diagnostics',
+                key: widget.provisional
+                    ? const Key('provisional_timing_caption')
+                    : null,
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 4),
@@ -181,11 +151,13 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                 'Read completion ${s.completion} · Benchmark verdict ${widget.benchmarkVerdict}',
               ),
               Text(
-                'Clock origin: ${s.clockOrigin}. The estimated output cursor assumes immediate continuous playback from callback delivery; device presentation and audible speech onset are unknown.',
+                appTiming
+                    ? 'Clock origin: app read-tap stopwatch. Arrival marks when the app received each piece-metrics message. The estimated output cursor assumes continuous playback from app receipt; native render timings, device presentation, and audible onset are separate or unknown.'
+                    : 'Clock origin: ${s.clockOrigin}. The estimated output cursor assumes immediate continuous playback from callback delivery; device presentation and audible speech onset are unknown.',
               ),
               if (s.appClockMs.isNotEmpty)
                 Text(
-                  'App clock from read tap: model ready ${_ms(s.appClockMs['model_ready'])} · first software callback ${_ms(s.appClockMs['first_software_callback'])}. Pipeline clock is separate and unaligned.',
+                  'App clock from read tap: model ready ${_ms(s.appClockMs['model_ready'])} · first software callback ${_ms(s.appClockMs['first_software_callback'])}.${appTiming ? '' : ' Pipeline clock is separate and unaligned.'}',
                 ),
               const SizedBox(height: 8),
               Wrap(
@@ -220,7 +192,7 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                   'Piece ${selected.order + 1} · ${selected.characters ?? 'Unknown'} characters',
                 ),
                 Text(
-                  'Planned arrival ${selected.plannedArrival.offsetMs == null ? 'Unknown' : _ms(selected.plannedArrival.offsetMs)} · Actual software callback ${_ms(selected.estimatedArrivalMs)} · Estimated output cursor ${_ms(selected.deadlineMs)} · Reserve ${_ms(selected.reserveMs)} · Estimated queue shortage ${_ms(selected.shortageMs)}',
+                  'Planned arrival ${selected.plannedArrival.offsetMs == null ? 'Unknown' : _ms(selected.plannedArrival.offsetMs)} · ${appTiming ? 'App received' : 'Actual software callback'} ${_ms(selected.estimatedArrivalMs)} · Estimated output cursor ${_ms(selected.deadlineMs)} · Reserve ${_ms(selected.reserveMs)} · Estimated queue shortage ${_ms(selected.shortageMs)}',
                 ),
                 Text(
                   'Generate ${_ms(selected.stages['generate']?.durationMs)} · Decode ${_ms(selected.stages['decode']?.durationMs)} · Output duration ${_ms(selected.deliveredAudioMs)}',
@@ -258,8 +230,10 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                   ),
               ],
               const SizedBox(height: 8),
-              const Text(
-                'Aligned tracks: generation duration, decode duration, reserve or shortage, and estimated output. Duration bars start at zero; their stage completion times are not measured.',
+              Text(
+                appTiming
+                    ? 'App receive times and delivered durations share the same interval chart and table. Native stage durations are unknown and are not inferred.'
+                    : 'Aligned tracks: generation duration, decode duration, reserve or shortage, and estimated output. Duration bars start at zero; their stage completion times are not measured.',
               ),
               Text(
                 'Timeline axis: 0–${readTimingMaxTimelineMs(pieces)} ms · Duration bars use a separate zero-based scale.',
@@ -294,12 +268,16 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
-                  columns: const [
+                  columns: [
                     DataColumn(label: Text('Piece')),
                     DataColumn(label: Text('Planned arrival')),
                     DataColumn(label: Text('Generation')),
                     DataColumn(label: Text('Decode')),
-                    DataColumn(label: Text('Actual arrival')),
+                    DataColumn(
+                      label: Text(
+                        appTiming ? 'App received' : 'Actual arrival',
+                      ),
+                    ),
                     DataColumn(label: Text('Estimated output cursor')),
                     DataColumn(label: Text('Estimated reserve (ms)')),
                     DataColumn(label: Text('Estimated shortage (ms)')),
@@ -474,7 +452,7 @@ class _TimingChartPainter extends CustomPainter {
         );
       }
       _label(canvas, 'Output', Offset(6, top + 68), 9);
-      final outputStart = _outputStart(p);
+      final outputStart = readTimingOutputStartMs(p, index: i);
       if (outputStart != null && p.deliveredAudioMs != null) {
         final start = left + outputStart * timeScale;
         final end = left + (outputStart + p.deliveredAudioMs!) * timeScale;
@@ -504,14 +482,6 @@ class _TimingChartPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _TimingChartPainter old) =>
       old.pieces != pieces || old.selectedIndex != selectedIndex;
-
-  static int? _outputStart(ReadTimingPiece piece) {
-    final arrival = piece.estimatedArrivalMs;
-    final deadline = piece.deadlineMs;
-    if (arrival == null) return deadline;
-    if (deadline == null) return arrival;
-    return math.max(arrival, deadline);
-  }
 
   static void _label(Canvas canvas, String text, Offset position, double size) {
     final painter = TextPainter(

@@ -695,6 +695,9 @@
     "render": {
       "additionalProperties": false,
       "dependentRequired": {
+        "efficiency_grace_s": [
+          "live_plan"
+        ],
         "steer_layers": [
           "steer"
         ],
@@ -734,6 +737,15 @@
           "type": "number",
           "x-ggtts-flags": [
             "--edge-s"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "efficiency_grace_s": {
+          "description": "With the live plan, how many seconds later first audio may come for a plan that batches more and so finishes generating sooner (a lower RTF), when it plays without a gap even with steps 1.4 times as long (#1003). 0 always takes the quickest start. Unset is the model profile's: 3 s for a batching Qwen3-TTS voice. A read written whole ignores it.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--efficiency-grace-s"
           ],
           "x-ggtts-phase": "render"
         },

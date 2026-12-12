@@ -661,6 +661,15 @@ pub const TABLE: &[Descriptor] = &[
         ..row("pause_holds", SR, R, Kind::Bool, "null")
     },
     Descriptor {
+        flags: &["--efficiency-grace-s"],
+        requires: Some("live_plan"),
+        help: "With the live plan, how many seconds later first audio may come for a plan that batches more and so \
+               finishes generating sooner (a lower RTF), when it plays without a gap even with steps 1.4 times as \
+               long (#1003). 0 always takes the quickest start. Unset is the model profile's: 3 s for a batching \
+               Qwen3-TTS voice. A read written whole ignores it.",
+        ..row("efficiency_grace_s", SR, R, seconds(), "null")
+    },
+    Descriptor {
         help: "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",
         ..row("measure_timings", SR, R, Kind::Bool, "false")
     },
@@ -1148,6 +1157,10 @@ pub struct Render {
     /// live plan ([`Options::chunk_profile_for`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pause_holds: Option<bool>,
+    /// How much later first audio a live plan accepts for a more efficient plan (#1003); unset is the profile's
+    /// [`efficiency_grace_s`](Profile::efficiency_grace_s).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub efficiency_grace_s: Option<f64>,
     #[serde(skip_serializing_if = "is_false")]
     pub measure_timings: bool,
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
@@ -1191,6 +1204,7 @@ impl Default for Render {
             first_chunk_ceiling: None,
             live_plan: None,
             pause_holds: None,
+            efficiency_grace_s: None,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
             stream_unit: DEFAULT_STREAM_UNIT.into(),
@@ -1768,6 +1782,9 @@ impl Options {
             p.hold_clause_s = 0.0;
             p.hold_sentence_s = 0.0;
         }
+        if let Some(g) = self.render.efficiency_grace_s {
+            p.efficiency_grace_s = g;
+        }
         if let Some(s) = self.render.split_at_sentence_end {
             p.split_at_sentence_end = s;
         }
@@ -1806,6 +1823,9 @@ impl Options {
         o.batch_decode = r.batch_decode.clone().unwrap_or_else(|| "auto".into());
         o.live_plan = r.live_plan_on();
         o.pause_holds = r.live_plan_on() && r.pause_holds != Some(false);
+        if let Some(g) = r.efficiency_grace_s {
+            o.efficiency_grace_s = g;
+        }
         Ok(o)
     }
 }

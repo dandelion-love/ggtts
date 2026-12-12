@@ -27,8 +27,8 @@ use ggtts_core::hooks::Hooks;
 use ggtts_core::options::Options;
 use ggtts_core::pipeline::{render_plan, Judge, Observers, Output, RenderOptions, StorySeeds, StreamMode};
 use ggtts_core::planning::{
-    best_playback, playback_plan, predict_playback, spoken_chars, Piece, PlanningMode, PlaybackPrediction, StreamRate,
-    GAP_WEIGHT,
+    best_playback, choose_playback, playback_plan, predict_playback, spoken_chars, Piece, PlanningMode,
+    PlaybackPrediction, StreamRate, GAP_WEIGHT,
 };
 use ggtts_core::profile::Profile;
 use ggtts_core::text::{plan, strip, PlannedChunk};
@@ -37,11 +37,13 @@ use ggtts_qwen3_tts::BATCH_STREAM_RATE;
 use ggtts_qwen3_tts::PROFILE;
 
 /// The profile a batching Qwen3-TTS voice declares on a phone: four rows, a twelve-character opener, and the Fold5
-/// rate.
+/// rate. Its efficiency grace is 0, so the tests written before it read the score's own choice; the grace's tests (at
+/// the end) set it, and read the profile's 3 s default from [`PROFILE`].
 const LIVE: Profile = Profile {
     balance_rows: 4,
     balance_opening: 12,
     stream_rate: BATCH_STREAM_RATE,
+    efficiency_grace_s: 0.0,
     ..PROFILE
 };
 
@@ -1588,4 +1590,280 @@ fn comparison_holds_against_v1_0_8_on_the_ladder() {
 
 fn lens_of(c: &[PlannedChunk]) -> Vec<usize> {
     c.iter().map(|c| c.text.chars().count()).collect()
+}
+
+// ── #1003 follow-up: a more efficient plan within the efficiency grace ──
+
+/// The profile a batching Qwen3-TTS voice plans a live read with, holds on, with an efficiency grace of `grace_s`.
+fn live_with_grace(grace_s: f64) -> Profile {
+    let mut opts = live_opts();
+    opts.render.efficiency_grace_s = Some(grace_s);
+    opts.chunk_profile_for(&LIVE_HOLDS, PlanningMode::Playback)
+}
+
+/// The live plan of `paragraphs` with an efficiency grace of `grace_s`, and its prediction.
+fn live_plan_with_grace(paragraphs: &[String], grace_s: f64) -> (Vec<usize>, PlaybackPrediction) {
+    let profile = live_with_grace(grace_s);
+    let refs: Vec<&str> = paragraphs.iter().map(String::as_str).collect();
+    let plan = playback_plan(&profile, profile.story_ceiling, &refs).unwrap().unwrap();
+    let lens = plan
+        .paragraphs
+        .iter()
+        .flatten()
+        .map(|(t, _)| t.chars().count())
+        .collect();
+    (lens, plan.prediction)
+}
+
+/// The size fixture's texts.
+fn size_texts() -> Vec<SizeText> {
+    serde_json::from_str(include_str!("../../ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json")).unwrap()
+}
+
+#[test]
+fn the_profile_and_the_options_carry_the_efficiency_grace() {
+    assert_eq!(PROFILE.efficiency_grace_s, 3.0, "the model profile's default");
+    assert_eq!(
+        live_opts()
+            .chunk_profile_for(&PROFILE, PlanningMode::Playback)
+            .efficiency_grace_s,
+        3.0
+    );
+    assert_eq!(
+        live_with_grace(0.5).efficiency_grace_s,
+        0.5,
+        "the option overrides the profile"
+    );
+    let mut opts = live_opts();
+    opts.render.efficiency_grace_s = Some(1.5);
+    assert_eq!(
+        opts.render_options(&LIVE_HOLDS).unwrap().efficiency_grace_s,
+        1.5,
+        "and reaches the scheduler"
+    );
+    assert_eq!(live_opts().render_options(&PROFILE).unwrap().efficiency_grace_s, 3.0);
+}
+
+/// On a Galaxy Z Fold5 (a cold A/B, nine reads a size) drawing a 25 or 30-character read in one pass gave RTF 0.83
+/// and 0.96, against 1.14 and 1.11 with its first chunk drawn alone, for first audio 0.8 to 2.8 s later and no gap
+/// either way. Within the 3 s grace the live plan takes the one pass on every 25 and 30-character text of the size
+/// fixture, where with no grace it draws the first chunk alone for the quicker start.
+#[test]
+fn at_25_and_30_characters_the_live_read_draws_every_chunk_in_one_pass() {
+    let mut eager = 0;
+    for t in size_texts()
+        .into_iter()
+        .filter(|t| t.id.starts_with("hk-025") || t.id.starts_with("hk-030"))
+    {
+        let paragraphs = vec![t.text.clone()];
+        let (before_lens, before) = live_plan_with_grace(&paragraphs, 0.0);
+        let (after_lens, after) = live_plan_with_grace(&paragraphs, 3.0);
+        eprintln!(
+            "{}: no grace {before_lens:?} alone {} first audio {:.2} s render {:.2} s RTF {:.2}; grace 3 s \
+             {after_lens:?} alone {} first audio {:.2} s render {:.2} s RTF {:.2}",
+            t.id,
+            before.alone,
+            before.first_audio_s(),
+            before.generated_s(),
+            before.rtf(),
+            after.alone,
+            after.first_audio_s(),
+            after.generated_s(),
+            after.rtf()
+        );
+        assert!(
+            after_lens.len() <= 4,
+            "{}: one pass holds every chunk: {after_lens:?}",
+            t.id
+        );
+        assert_eq!(after.alone, 0, "{}: every chunk in one pass", t.id);
+        assert!(
+            after.underrun_s() < 1e-6 && after.pessimistic_gap_s.unwrap() < 1e-6,
+            "{}: {after:?}",
+            t.id
+        );
+        assert!(after.first_audio_s() <= before.first_audio_s() + 3.0 + 1e-9, "{}", t.id);
+        assert!(after.generated_s() <= before.generated_s() + 1e-9, "{}", t.id);
+        eager += usize::from(before.alone > 0);
+    }
+    assert!(eager > 0, "without the grace some of them draw a chunk alone first");
+}
+
+/// A plan is taken for its efficiency only when it plays without a gap at the rate and at 1.4 times the step times,
+/// and starts within the grace of the best plan's first audio. Planted: a candidate that renders far sooner, starts
+/// within the grace, and leaves a gap when steps run slow is never picked; the same candidate gap-free is.
+#[test]
+fn a_plan_that_would_add_a_gap_is_never_picked_for_efficiency() {
+    let base = |first: f64, render: f64, gap: f64, slow_gap: f64| PlaybackPrediction {
+        alone: 0,
+        ready_s: vec![first, render],
+        start_s: vec![first, first + 5.0 + gap],
+        gap_s: vec![gap],
+        start_hold_s: 0.0,
+        holds_s: vec![0.0],
+        pessimistic_wait_s: Some(first + 4.0 * slow_gap),
+        pessimistic_gap_s: Some(slow_gap),
+        audio_s: vec![5.0, 5.0],
+        last_pause_s: 0.0,
+        end_s: first + 10.0 + gap,
+    };
+    let quick = base(2.0, 12.0, 0.0, 0.0);
+    let gaps_slow = base(4.0, 8.0, 0.0, 0.5);
+    let gaps_now = base(4.0, 8.0, 0.3, 0.3);
+    let clean = base(4.0, 8.0, 0.0, 0.0);
+    let late = base(5.5, 7.0, 0.0, 0.0);
+    assert_eq!(
+        choose_playback(&[quick.clone(), gaps_slow.clone()], 3.0),
+        Some(0),
+        "a gap at 1.4x"
+    );
+    assert_eq!(
+        choose_playback(&[quick.clone(), gaps_now], 3.0),
+        Some(0),
+        "a gap at the rate"
+    );
+    assert_eq!(
+        choose_playback(&[quick.clone(), clean.clone()], 3.0),
+        Some(1),
+        "gap-free and within the grace"
+    );
+    assert_eq!(
+        choose_playback(&[quick.clone(), late.clone()], 3.0),
+        Some(0),
+        "3.5 s later is past the grace"
+    );
+    assert_eq!(
+        choose_playback(&[quick.clone(), clean.clone(), late], 4.0),
+        Some(2),
+        "the soonest render wins"
+    );
+    assert_eq!(choose_playback(&[quick, clean], 0.0), Some(0), "no grace, no trade");
+    // Over random texts, rates and graces, a plan the grace moved to is gap-free, within the grace of the plan the
+    // score prefers, and renders sooner.
+    let mut rng = Lcg(10031);
+    for case in 0..200 {
+        let paragraphs = text(&mut rng);
+        let rows = 2 + rng.below(5) as usize;
+        let step = rng.between(0.02, 0.4);
+        let rate = rate(&mut rng, step);
+        let grace = rng.between(0.0, 6.0);
+        let profile = Profile {
+            hold_clause_s: 0.4,
+            hold_sentence_s: 0.8,
+            efficiency_grace_s: grace,
+            ..profile_with(rate, rows)
+        };
+        let refs: Vec<&str> = paragraphs.iter().map(String::as_str).collect();
+        let pieces = |p: &Profile| {
+            let chunks = plan(p, &paragraphs, p.story_ceiling).unwrap();
+            Piece::of_plan(p, &chunks)
+        };
+        let with = playback_plan(&profile, profile.story_ceiling, &refs).unwrap().unwrap();
+        let none = Profile {
+            efficiency_grace_s: 0.0,
+            ..profile
+        };
+        let without = playback_plan(&none, none.story_ceiling, &refs).unwrap().unwrap();
+        let (a, b) = (&with.prediction, &without.prediction);
+        if a != b {
+            assert!(
+                a.underrun_s() < 1e-6 && a.pessimistic_gap_s.unwrap() < 1e-6,
+                "case {case}: {a:?}"
+            );
+            assert!(a.generated_s() < b.generated_s(), "case {case}");
+            // Within the grace of the best candidate, which starts no later than the plan taken without the grace.
+            assert!(a.first_audio_s() <= b.first_audio_s() + grace + 1e-6, "case {case}");
+        }
+        // The scheduler's opening for the plan taken is the planner's.
+        let p = pieces(&profile);
+        assert_eq!(p.len(), with.pieces(&profile).len(), "case {case}");
+        assert_eq!(
+            ggtts_core::planning::playback_alone(&p, &rate, rows, grace),
+            if p.len() < 2 { p.len() } else { a.alone },
+            "case {case}"
+        );
+    }
+}
+
+/// From 150 characters up the live read still removes the long gaps the balanced plan leaves: none at the rate, on the
+/// ladder's 154 and 238-character reads and the size fixture's 150 and 240-character texts.
+#[test]
+fn long_reads_still_remove_the_long_gaps() {
+    let mut reads: Vec<(String, Vec<String>)> = vec![("154".into(), story()[1..4].to_vec()), ("238".into(), story())];
+    for t in size_texts()
+        .into_iter()
+        .filter(|t| t.id.starts_with("hk-150") || t.id.starts_with("hk-240"))
+    {
+        reads.push((t.id, vec![t.text]));
+    }
+    for (label, paragraphs) in reads {
+        let old = predicted(&plan_for(&paragraphs, PlanningMode::Offline), PlanningMode::Offline);
+        let (lens, p) = live_plan_with_grace(&paragraphs, 3.0);
+        eprintln!(
+            "{label}: balanced gaps {:.2} s (longest {:.2} s); live {lens:?}: first audio {:.2} s, gaps {:.2} s, held \
+             {:.2} s, RTF {:.2}",
+            old.underrun_s(),
+            old.max_gap_s(),
+            p.first_audio_s(),
+            p.underrun_s(),
+            p.held_s(),
+            p.rtf()
+        );
+        assert!(old.max_gap_s() > 1.0, "{label}: the balanced plan leaves a long gap");
+        assert!(p.underrun_s() < 1e-6, "{label}: {p:?}");
+    }
+}
+
+/// Offline is unchanged by the grace: a read nobody hears live gets the same plan, and the same samples, whatever it
+/// is.
+#[test]
+fn offline_is_unchanged_by_the_efficiency_grace() {
+    for (label, paragraphs, _) in ladder8() {
+        let plans: Vec<Vec<PlannedChunk>> = [0.0, 3.0, 10.0]
+            .iter()
+            .map(|&g| {
+                let mut o = live_opts();
+                o.render.efficiency_grace_s = Some(g);
+                let p = o.chunk_profile_for(&LIVE_HOLDS, PlanningMode::Offline);
+                plan(&p, &paragraphs, p.story_ceiling).unwrap()
+            })
+            .collect();
+        assert_eq!(plans[0], plans[1], "{label}");
+        assert_eq!(plans[0], plans[2], "{label}");
+    }
+    let chunks = plan_for(&story()[1..4], PlanningMode::Offline);
+    let none = Profile {
+        efficiency_grace_s: 0.0,
+        ..LIVE_HOLDS
+    };
+    let (_, whole_none) = render_holds(none, &chunks, true, false);
+    let (_, whole_grace) = render_holds(LIVE_HOLDS, &chunks, true, false);
+    assert_eq!(whole_none.samples, whole_grace.samples, "a read returned whole");
+}
+
+/// The comparison for #1003's follow-up: each ladder size and each size-fixture text, the live plan with no grace (as
+/// merged) and with the 3 s grace, predicted at the refitted rate.
+#[test]
+fn comparison_efficiency_grace_on_the_ladder() {
+    let mut reads: Vec<(String, Vec<String>)> = ladder8().into_iter().map(|(l, p, _)| (l.to_string(), p)).collect();
+    for t in size_texts() {
+        reads.push((t.id, vec![t.text]));
+    }
+    eprintln!("| read | grace | plan | alone | first audio | gaps | held | gaps x1.4 | render | RTF |");
+    for (label, paragraphs) in reads {
+        for grace in [0.0, 3.0] {
+            let (lens, p) = live_plan_with_grace(&paragraphs, grace);
+            eprintln!(
+                "| {label} | {grace:.0} s | {lens:?} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} |",
+                p.alone,
+                p.first_audio_s(),
+                p.underrun_s(),
+                p.held_s(),
+                p.pessimistic_gap_s.unwrap(),
+                p.generated_s(),
+                p.rtf()
+            );
+            assert!(p.underrun_s() < 1e-6, "{label}");
+        }
+    }
 }

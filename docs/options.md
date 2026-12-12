@@ -351,6 +351,18 @@ knowing each mark may hold, and may grow a chunk to arrive up to the hold at the
 cut differently with holds on and off (always at real clause marks). A read written whole (a file, a book) never holds, so its output is the same samples with
 the option on or off. Front ends: as `render.live_plan`.
 
+`render.efficiency_grace_s` ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0;
+unset is the model profile's `Profile::efficiency_grace_s` (3 s for a batching Qwen3-TTS voice, 0 elsewhere); phase
+render, flag `--efficiency-grace-s S`, document key `render.efficiency_grace_s`; it has no effect when
+`render.live_plan` is false. How many seconds later first audio a live read accepts for a more efficient opening: of
+the openings the live plan predicts (how many of its first chunks are drawn alone before the first batched pass), the
+one that finishes generating soonest (the lowest RTF) is taken over the best-scored one when it starts at most this much
+later and plays without a gap both at the expected rate and with steps 1.4 times as long. It is scored on generation
+time, not on arrival, and it never trades for a gap. The chunks are the score's either way; only the opening changes.
+On a Galaxy Z Fold5, drawing a 25 or 30-character read in one pass gave RTF 0.83 and 0.96 against 1.14 and 1.11 with
+its first chunk drawn alone, for first audio about 0.8 and 2.8 s later, with no gap either way. 0 always takes the
+quickest start the score prefers. A read written whole ignores it. Front ends: as `render.live_plan`.
+
 `render.batch_decode` ([#977](https://github.com/dandelion-love/ggtts/issues/977)): type enum `auto`, `whole`,
 `carried`; unset is `auto`; phase render, flag `--batch-decode`, document key `render.batch_decode`. It says how the
 batched scheduler decodes its chunks: `whole` each at once when it stops, `carried` block by block through the decoder's

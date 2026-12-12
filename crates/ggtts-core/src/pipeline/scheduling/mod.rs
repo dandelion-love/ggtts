@@ -67,7 +67,7 @@ impl Auto {
         let rate = work.profile.stream_rate;
         if work.live && work.opts.live_plan && rate.is_known() && !work.opts.frame_streams() {
             let pieces = crate::planning::Piece::of_plan(&work.profile, work.chunks);
-            return crate::planning::playback_alone(&pieces, &rate, rows);
+            return crate::planning::playback_alone(&pieces, &rate, rows, work.opts.efficiency_grace_s);
         }
         usize::from(work.len() > rows)
     }

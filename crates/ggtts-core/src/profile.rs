@@ -85,6 +85,10 @@ pub struct Profile {
     /// As [`hold_clause_s`](Self::hold_clause_s), at a sentence end ([`sentence_end_marks`](Self::sentence_end_marks))
     /// or a paragraph end.
     pub hold_sentence_s: f64,
+    /// How much later first audio a live read accepts for a more efficient plan, in seconds (#1003): one that batches
+    /// more and so finishes generating sooner (a lower RTF), gap-free at the rate and at the pessimistic rate
+    /// ([`choose_playback`](crate::planning::choose_playback)). 0 always takes the quickest start the score prefers.
+    pub efficiency_grace_s: f64,
 
     // ── level ──
     /// The read's loudness target: RMS over the samples above [`level_floor`](Self::level_floor), in dBFS.

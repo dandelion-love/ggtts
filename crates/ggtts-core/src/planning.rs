@@ -521,6 +521,9 @@ pub struct PlaybackPrediction {
     /// The weighted wait ([`wait_s`](Self::wait_s)) of the same plan at [`PESSIMISM`] times the step times, its start
     /// hold and holds planned again for the slower rate, as a live read re-plans them; `None` when not scored.
     pub pessimistic_wait_s: Option<f64>,
+    /// The gaps no hold covers at [`PESSIMISM`] times the step times, the start hold and holds planned again; `None` when
+    /// not scored.
+    pub pessimistic_gap_s: Option<f64>,
     /// Each piece's predicted length in seconds, the pause after it included.
     pub audio_s: Vec<f64>,
     /// The pause after the last piece, which the read does not play.
@@ -856,6 +859,7 @@ fn schedule(
         start_hold_s,
         holds_s,
         pessimistic_wait_s: None,
+        pessimistic_gap_s: None,
         audio_s,
         last_pause_s: pieces.last().map_or(0.0, |p| p.pause_s),
         end_s: end,
@@ -879,7 +883,40 @@ pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone:
     // slower rate plans its own start hold too.
     let slow = schedule(pieces, &rate.slower(PESSIMISM), rows, alone, None);
     p.pessimistic_wait_s = Some(slow.wait_s());
+    p.pessimistic_gap_s = Some(slow.underrun_s());
     p
+}
+
+/// Whether `p` plays without a gap at its rate and at [`PESSIMISM`] times the step times: silence held at marks within
+/// their caps, and before first audio, is allowed; a gap is not.
+fn gap_free(p: &PlaybackPrediction) -> bool {
+    p.underrun_s() <= 1e-6 && p.pessimistic_gap_s.is_none_or(|g| g <= 1e-6)
+}
+
+/// Which of `candidates` a live read takes (#1003). The best by [`PlaybackPrediction::better_than`] (first on a tie),
+/// unless a more efficient one is near enough: among the candidates gap-free at the rate and at [`PESSIMISM`] times the
+/// step times whose first audio is at most `grace_s` later than the best's, the one that finishes generating soonest,
+/// where that is sooner than the best. Generation time is the read's cost on the device: a plan that batches more
+/// renders the whole read sooner (a lower RTF) for a slightly later start. `grace_s` 0 keeps the best.
+pub fn choose_playback(candidates: &[PlaybackPrediction], grace_s: f64) -> Option<usize> {
+    let mut best = 0;
+    for (i, c) in candidates.iter().enumerate().skip(1) {
+        if c.better_than(&candidates[best]) {
+            best = i;
+        }
+    }
+    let first = candidates.get(best)?;
+    if grace_s.is_nan() || grace_s <= 0.0 {
+        return Some(best);
+    }
+    let limit = first.first_audio_s() + grace_s + 1e-9;
+    let mut pick = best;
+    for (i, c) in candidates.iter().enumerate() {
+        if gap_free(c) && c.first_audio_s() <= limit && c.generated_s() < candidates[pick].generated_s() - 0.01 {
+            pick = i;
+        }
+    }
+    Some(pick)
 }
 
 /// A live read's holds, planned again as each piece arrives (#1003): the predictive and adaptive halves of the live
@@ -969,30 +1006,40 @@ pub const PLAN_WINDOW: usize = 12;
 /// The best of [`predict_playback`]'s openings for a plan: 0, 1 or up to [`MAX_ALONE`] chunks drawn alone before the
 /// first pass, or every chunk drawn alone, by [`PlaybackPrediction::better_than`]; on a tie, fewer drawn alone.
 pub fn best_playback(pieces: &[Piece], rate: &StreamRate, rows: usize) -> PlaybackPrediction {
-    let mut best = predict_playback(pieces, rate, rows, 0);
+    best_playback_within(pieces, rate, rows, 0.0)
+}
+
+/// [`best_playback`], then the more efficient opening [`choose_playback`] prefers within `grace_s` seconds of later
+/// first audio (#1003): fewer chunks drawn alone, so more of the read is batched and it renders sooner.
+pub fn best_playback_within(pieces: &[Piece], rate: &StreamRate, rows: usize, grace_s: f64) -> PlaybackPrediction {
+    let mut all = openings(pieces, rate, rows);
+    let pick = choose_playback(&all, grace_s).unwrap_or(0);
+    all.swap_remove(pick)
+}
+
+/// Every opening [`best_playback`] compares, predicted: none drawn alone first, then each count it offers.
+fn openings(pieces: &[Piece], rate: &StreamRate, rows: usize) -> Vec<PlaybackPrediction> {
     let n = pieces.len();
+    let mut all = vec![predict_playback(pieces, rate, rows, 0)];
     for alone in (1..=MAX_ALONE.min(n)).chain((n > MAX_ALONE).then_some(n)) {
         // One chunk left after those drawn alone is drawn by itself, and holds the pieces before it until it is done
         // (#1002), so that opening is not offered.
         if alone + 1 == n {
             continue;
         }
-        let p = predict_playback(pieces, rate, rows, alone);
-        if p.better_than(&best) {
-            best = p;
-        }
+        all.push(predict_playback(pieces, rate, rows, alone));
     }
-    best
+    all
 }
 
 /// How many of a live batched read's first chunks are drawn alone before its first pass (#672): the count
 /// [`best_playback`] predicts serves the listener best. A plan of one chunk has nothing to batch with, so it is drawn
 /// alone.
-pub fn playback_alone(pieces: &[Piece], rate: &StreamRate, rows: usize) -> usize {
+pub fn playback_alone(pieces: &[Piece], rate: &StreamRate, rows: usize, grace_s: f64) -> usize {
     if pieces.len() < 2 {
         return pieces.len();
     }
-    best_playback(pieces, rate, rows).alone
+    best_playback_within(pieces, rate, rows, grace_s).alone
 }
 
 /// A live read's plan ([`playback_plan`]) and what it is predicted to do.
@@ -1221,7 +1268,8 @@ pub fn playback_plan(
                 .collect::<Vec<_>>(),
         );
     }
-    let balanced_prediction = best_playback(&pieces_of(profile, &balanced), &rate, rows);
+    let balanced_pieces = pieces_of(profile, &balanced);
+    let balanced_prediction = best_playback(&balanced_pieces, &rate, rows);
     let openers = heads(profile, paragraphs[0], ceiling)?;
     let limit = profile.first_chunk_ceiling;
     let within: Vec<&Head> = openers.iter().filter(|h| limit == 0 || h.len <= limit).collect();
@@ -1264,7 +1312,7 @@ pub fn playback_plan(
             }
         }
     }
-    let mut best = (balanced, balanced_prediction.clone());
+    let mut best = (balanced, balanced_prediction);
     if let Some((opener, alone, slack, _)) = opening {
         if let Some(plan) = greedy_plan(profile, ceiling, paragraphs, opener, alone, slack, None, &mut known)? {
             let prediction = best_playback(&pieces_of(profile, &plan), &rate, rows);
@@ -1273,9 +1321,15 @@ pub fn playback_plan(
             }
         }
     }
+    // The plan is the score's; how many of its first chunks are drawn alone takes the efficiency grace (#1003), as the
+    // scheduler does from the same pieces ([`playback_alone`]), so the grace is counted once, from the plan's best
+    // opening.
+    let grace = profile.efficiency_grace_s;
+    let prediction = best_playback_within(&pieces_of(profile, &best.0), &rate, rows, grace);
+    let balanced = best_playback_within(&balanced_pieces, &rate, rows, grace);
     Ok(Some(PlaybackPlan {
         paragraphs: best.0,
-        prediction: best.1,
-        balanced: balanced_prediction,
+        prediction,
+        balanced,
     }))
 }

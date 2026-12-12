@@ -16,6 +16,7 @@
     "edge_s": 0.25,
     "live_plan": true,
     "pause_holds": true,
+    "efficiency_grace_s": 2.5,
     "measure_timings": true,
     "scheduler": "sequential",
     "stream_unit": "frame",

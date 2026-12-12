@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'playback_timeline.dart';
 import 'read_chart.dart';
+import 'read_timing.dart';
 
 /// The live-read benchmark (#1017): one versioned profile, read through the
 /// app's normal live read, scored on what a listener hears.
@@ -21,6 +22,7 @@ class LiveBenchmarkProfile {
   const LiveBenchmarkProfile({
     required this.id,
     required this.textsSha256,
+    required this.textsSource,
     required this.modelId,
     required this.warmup,
     required this.order,
@@ -29,6 +31,7 @@ class LiveBenchmarkProfile {
 
   final String id;
   final String textsSha256;
+  final String textsSource;
   final String modelId;
   final LiveBenchmarkText warmup;
 
@@ -59,6 +62,7 @@ class LiveBenchmarkProfile {
     return LiveBenchmarkProfile(
       id: data['id'] as String,
       textsSha256: data['texts_sha256'] as String,
+      textsSource: data['texts_source'] as String,
       modelId: (data['model'] as Map)['id'] as String,
       warmup: pick(data['warmup']),
       order: List.unmodifiable(order),
@@ -66,6 +70,18 @@ class LiveBenchmarkProfile {
     );
   }
 }
+
+/// Returns the bundled source only when both stable profile pins match a
+/// saved report. A reused fixture ID alone must never substitute new text.
+LiveBenchmarkProfile? profileForLiveReport(
+  LiveBenchmarkProfile? profile,
+  Map<String, Object?> report,
+) =>
+    profile != null &&
+        report['profile_id'] == profile.id &&
+        report['texts_sha256'] == profile.textsSha256
+    ? profile
+    : null;
 
 /// One measured read, from its delivery timings: the same numbers the read
 /// chart draws. Silence is unplanned waiting after first audio (planned holds
@@ -80,19 +96,36 @@ class LiveRead {
     this.silenceMs,
     this.longestGapMs,
     this.rtf,
+    this.timingTraceJsonl,
+    this.timingSnapshot,
+    this.attempt,
+    this.timingUnavailableReason,
   });
 
   factory LiveRead.of(
     LiveBenchmarkText text,
     List<DeliveryTiming> deliveries, {
     required bool completed,
+    String? timingTraceJsonl,
+    Map<String, int?> appClockMs = const {},
+    int? attempt,
+    String? timingUnavailableReason,
   }) {
     if (!completed || deliveries.isEmpty) {
-      return LiveRead(id: text.id, size: text.size, completed: false);
+      return LiveRead(
+        id: text.id,
+        size: text.size,
+        completed: false,
+        timingTraceJsonl: timingTraceJsonl,
+        timingSnapshot: _snapshot(timingTraceJsonl, null, appClockMs),
+        attempt: attempt,
+        timingUnavailableReason: timingUnavailableReason,
+      );
     }
     final model = ReadChartModel.of(deliveries);
     final generation = deliveries.fold<int>(0, (a, d) => a + d.waitMs);
     final audio = model.audioMs;
+    final rtf = _canonicalRtf(audio > 0 ? generation / audio : null);
     return LiveRead(
       id: text.id,
       size: text.size,
@@ -101,7 +134,11 @@ class LiveRead {
       firstAudioMs: model.firstAudioMs,
       silenceMs: model.waitMs,
       longestGapMs: model.pieces.fold<int>(0, (a, p) => math.max(a, p.waitMs)),
-      rtf: audio > 0 ? generation / audio : null,
+      rtf: rtf,
+      timingTraceJsonl: timingTraceJsonl,
+      timingSnapshot: _snapshot(timingTraceJsonl, rtf, appClockMs),
+      attempt: attempt,
+      timingUnavailableReason: timingUnavailableReason,
     );
   }
 
@@ -110,16 +147,31 @@ class LiveRead {
   final bool completed;
   final int? audioMs, firstAudioMs, silenceMs, longestGapMs;
   final double? rtf;
+  final String? timingTraceJsonl;
+  final Map<String, Object?>? timingSnapshot;
+  final int? attempt;
+  final String? timingUnavailableReason;
+  String get timingTraceStatus => timingTraceJsonl == null
+      ? 'unavailable'
+      : timingSnapshot == null
+      ? 'invalid'
+      : 'captured';
 
   Map<String, Object?> toJson() => {
     'id': id,
+    if (attempt != null) 'attempt': attempt,
     'size': size,
     'completed': completed,
     'audio_ms': audioMs,
     'first_audio_ms': firstAudioMs,
     'silence_ms': silenceMs,
     'longest_gap_ms': longestGapMs,
-    'rtf': rtf == null ? null : double.parse(rtf!.toStringAsFixed(3)),
+    'rtf': rtf,
+    'timing_trace_status': timingTraceStatus,
+    if (timingUnavailableReason != null)
+      'timing_unavailable_reason': timingUnavailableReason,
+    if (timingTraceJsonl != null) 'timing_trace_jsonl': timingTraceJsonl,
+    if (timingSnapshot != null) 'timing_snapshot': timingSnapshot,
   };
 
   static LiveRead fromJson(Map m) => LiveRead(
@@ -130,8 +182,66 @@ class LiveRead {
     firstAudioMs: m['first_audio_ms'] as int?,
     silenceMs: m['silence_ms'] as int?,
     longestGapMs: m['longest_gap_ms'] as int?,
-    rtf: (m['rtf'] as num?)?.toDouble(),
+    rtf: _canonicalRtf((m['rtf'] as num?)?.toDouble()),
+    timingTraceJsonl: m['timing_trace_jsonl'] as String?,
+    timingSnapshot: m['timing_snapshot'] is Map
+        ? Map<String, Object?>.from(m['timing_snapshot'] as Map)
+        : null,
+    attempt: m['attempt'] as int?,
+    timingUnavailableReason: m['timing_unavailable_reason'] as String?,
   );
+}
+
+double? _canonicalRtf(double? value) =>
+    value == null ? null : double.parse(value.toStringAsFixed(3));
+
+/// Rebuild and verify a saved trace before opening it. This uses the same
+/// rounded RTF precision carried in the report row and catches stale snapshots.
+ReadTimingSnapshot readTimingSnapshotFromSavedRead(LiveRead read) {
+  final jsonl = read.timingTraceJsonl;
+  final saved = read.timingSnapshot;
+  if (jsonl == null || saved == null) {
+    throw const ReadTimingFormatException('saved read has no timing trace');
+  }
+  final savedAppClock = saved['app_clock_ms'];
+  final snapshot = const ReadTimingReducer().reduce(
+    ReadTimingTrace.parseJsonLines(jsonl),
+    legacyRtf: read.rtf,
+    appClockMs: savedAppClock is Map
+        ? Map<String, int?>.from(savedAppClock)
+        : const {},
+  );
+  final expected = Map<String, Object?>.from(saved);
+  if (expected['legacy_rtf'] is num) {
+    expected['legacy_rtf'] = _canonicalRtf(
+      (expected['legacy_rtf'] as num).toDouble(),
+    );
+  }
+  if (jsonEncode(snapshot.toJson()) != jsonEncode(expected)) {
+    throw const ReadTimingFormatException(
+      'saved timing snapshot does not match its trace',
+    );
+  }
+  return snapshot;
+}
+
+Map<String, Object?>? _snapshot(
+  String? jsonl,
+  double? legacyRtf,
+  Map<String, int?> appClockMs,
+) {
+  if (jsonl == null || jsonl.trim().isEmpty) return null;
+  try {
+    return const ReadTimingReducer()
+        .reduce(
+          ReadTimingTrace.parseJsonLines(jsonl),
+          legacyRtf: legacyRtf,
+          appClockMs: appClockMs,
+        )
+        .toJson();
+  } on ReadTimingFormatException {
+    return null;
+  }
 }
 
 double? _median(Iterable<num?> values) {
@@ -246,6 +356,7 @@ String liveBenchmarkDetails(Map<String, Object?> report) {
     'Profile ${report['profile_id']} (${report['profile_schema']})',
     'Device ${model ?? 'unknown'}${device is Map && device['soc_model'] != null ? ' · ${device['soc_model']}' : ''}',
     'App ${report['app_revision']}',
+    'Timing traces: ${report['timing_trace_status'] ?? 'not recorded'}',
     if (thermal is Map) ...[
       'Battery at start ${temp(thermal['start'])}, at end ${temp(thermal['end'])}',
       'Thermal warning during the run: ${thermal['warning'] == true ? 'yes' : 'no'}',
@@ -263,8 +374,9 @@ String liveBenchmarkDetails(Map<String, Object?> report) {
     for (final r in reads)
       r.completed
           ? '${r.id}: ${_sec(r.longestGapMs)} · ${_sec(r.silenceMs)} · '
-                '${r.rtf?.toStringAsFixed(2) ?? '-'} · ${_sec(r.firstAudioMs)}'
-          : '${r.id}: did not complete',
+                '${r.rtf?.toStringAsFixed(2) ?? '-'} · ${_sec(r.firstAudioMs)} · '
+                'timing trace ${r.timingTraceStatus}${r.timingUnavailableReason == null ? '' : ' · ${r.timingUnavailableReason}'}'
+          : '${r.id}: did not complete · timing trace ${r.timingTraceStatus}${r.timingUnavailableReason == null ? '' : ' · ${r.timingUnavailableReason}'}',
   ];
   return lines.join('\n');
 }

@@ -24,6 +24,8 @@ import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'read_chart.dart';
+import 'read_timing.dart';
+import 'read_timing_view.dart';
 import 'queue_controller.dart';
 import 'replay.dart';
 import 'queue_monitor.dart';
@@ -62,6 +64,7 @@ import 'read_cleanup.dart';
 import 'read_timings.dart';
 import 'benchmark.dart';
 import 'live_benchmark.dart';
+import 'live_benchmark_view.dart';
 import 'pcm_queue.dart';
 import 'settings_page.dart';
 import 'shared_text.dart';
@@ -533,6 +536,12 @@ Future<void> renderWithSession(
             }
             return true;
           },
+          onTiming: request['captureReadTiming'] == true
+              ? (line) => port.send({'readTimingEvent': line})
+              : null,
+          onTimingUnavailable: request['captureReadTiming'] == true
+              ? (reason) => port.send({'timingUnavailable': reason})
+              : null,
           cancellationToken: cancellable ? request['token'] as int : null,
           adaptivePlanningClock: request['adaptivePlanningOpening'] is int
               ? request['adaptiveClock'] as int
@@ -1548,6 +1557,8 @@ class _ReadPageState extends State<ReadPage> {
   int _bufferSnapshotSequence = 0;
   Map<String, Object?>? _diagnosticEvidence;
   final List<DeliveryTiming> _deliveryTimings = [];
+  final List<String> _readTimingEvents = [];
+  String? _readTimingUnavailableReason;
 
   /// The current read reached its end (#850): set only where the queue is
   /// marked completed, cleared when a read starts. Anything else (running,
@@ -1558,6 +1569,16 @@ class _ReadPageState extends State<ReadPage> {
   int? _benchmarkStartUs, _benchmarkEndUs;
   Map<String, Object?>? _benchmarkOptions;
   bool _showEngineDetails = false;
+  bool _playbackDiagnostics = false;
+  String _diagnosticInputText = '';
+  String _diagnosticClipType = 'Reader input';
+  String _diagnosticSource = 'Reader input · source unavailable';
+  String? _diagnosticFixtureId;
+  String? _diagnosticModel;
+  int? _diagnosticAttempt;
+  String? _activeBenchmarkFixtureId;
+  String? _activeBenchmarkSource;
+  String? _activeBenchmarkModel;
   ImportedBook? _importedBook;
   int _chapter = 0;
   ImportedBook? _restartBook;
@@ -3002,6 +3023,55 @@ class _ReadPageState extends State<ReadPage> {
     partial: !_readCompleted,
   );
 
+  ReadTimingSnapshot? _readTimingSnapshot() {
+    if (_readTimingEvents.isEmpty) return null;
+    try {
+      final trace = ReadTimingTrace.parseJsonLines(
+        _readTimingEvents.join('\n'),
+      );
+      final audio = _deliveryTimings.fold<int>(0, (sum, d) => sum + d.audioMs);
+      final generated = _deliveryTimings.fold<int>(
+        0,
+        (sum, d) => sum + d.waitMs,
+      );
+      return const ReadTimingReducer().reduce(
+        trace,
+        legacyRtf: audio > 0 ? generated / audio : null,
+        appClockMs: {
+          'tap': 0,
+          'model_ready': _loadedAfter?.inMilliseconds,
+          'first_software_callback': _firstAudioAfter?.inMilliseconds,
+        },
+      );
+    } on ReadTimingFormatException {
+      return null;
+    }
+  }
+
+  ReadTimingSnapshot? _completedReadTimingSnapshot() {
+    final snapshot = _readTimingSnapshot();
+    return snapshot == null || snapshot.completion == 'incomplete'
+        ? null
+        : snapshot;
+  }
+
+  Future<void> _persistReadTimingTrace() async {
+    try {
+      final events = List<String>.unmodifiable(_readTimingEvents);
+      final trace = ReadTimingTrace.parseJsonLines(events.join('\n'));
+      if (!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(trace.readId)) return;
+      final directory = Directory(
+        '${(await readAppSupportDirectory()).path}/playback-diagnostics',
+      );
+      await directory.create(recursive: true);
+      final stamp = DateTime.now().toUtc().microsecondsSinceEpoch;
+      await File('${directory.path}/trace-$stamp-${trace.readId}.jsonl')
+          .writeAsString('${events.join('\n')}\n', flush: true);
+    } catch (_) {
+      // Diagnostic persistence is best effort and cannot interrupt playback.
+    }
+  }
+
   static String _seconds(Duration d) =>
       '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
 
@@ -3319,6 +3389,8 @@ class _ReadPageState extends State<ReadPage> {
     _bufferRate = null;
     _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
+    _readTimingEvents.clear();
+    _readTimingUnavailableReason = null;
     _readCompleted = false;
     _adaptiveTrialId = null;
     _adaptiveClockId = null;
@@ -3349,6 +3421,26 @@ class _ReadPageState extends State<ReadPage> {
         (book != null && book.chapterOffsets.length == book.chapterTitles.length
             ? book.fromChapter(_chapter)
             : _text.text);
+    _diagnosticInputText = text;
+    _diagnosticClipType = benchmarkText != null
+        ? 'Public benchmark fixture'
+        : book != null
+        ? 'EPUB chapter'
+        : 'Reader input';
+    _diagnosticAttempt = queueReadId;
+    _diagnosticFixtureId = benchmarkText == null
+        ? null
+        : _activeBenchmarkFixtureId;
+    _diagnosticSource = benchmarkText == null
+        ? book != null
+              ? 'Local EPUB chapter'
+              : 'Reader input · source metadata unavailable'
+        : _activeBenchmarkSource ??
+              'Public benchmark fixture source unavailable';
+    _diagnosticModel = benchmarkText == null
+        ? _selectedPublishedModel?.id ??
+              (((_settings['load'] as Map?)?['model'] as String?) ?? 'Unknown')
+        : _activeBenchmarkModel ?? 'Unknown';
     _activeStartChapter = book == null ? null : _chapter;
     final followAudio =
         book != null &&
@@ -3665,6 +3757,7 @@ class _ReadPageState extends State<ReadPage> {
           if (followAudio || followHandoff || followGeneration)
             'followEvidence': true,
           'boundaryEvents': _adaptiveTrial,
+          'captureReadTiming': _playbackDiagnostics || benchmarkText != null,
           'adaptiveTrial': _adaptiveTrial,
           if (_adaptiveTrial && _adaptiveOpening != null)
             'adaptivePlanningOpening': _adaptiveOpening,
@@ -3717,8 +3810,10 @@ class _ReadPageState extends State<ReadPage> {
                 mono <= developer.Timeline.now) {
               setState(() {
                 _firstAudioAfter ??= Duration(microseconds: mono - start);
-                _readTicker?.cancel();
-                _readTicker = null;
+                if (!_playbackDiagnostics) {
+                  _readTicker?.cancel();
+                  _readTicker = null;
+                }
               });
             }
             continue;
@@ -4081,6 +4176,30 @@ class _ReadPageState extends State<ReadPage> {
             evidenceSummary = Map<String, Object?>.from(
               message['evidence'] as Map,
             );
+            continue;
+          }
+          if (message['readTimingEvent'] is String) {
+            final event = message['readTimingEvent'] as String;
+            if (event.length <= 8192 && _readTimingEvents.length < 2048) {
+              _readTimingEvents.add(event);
+              if (_playbackDiagnostics) {
+                try {
+                  final decoded = jsonDecode(event);
+                  if (decoded is Map && decoded['ev'] == 'read_end') {
+                    unawaited(_persistReadTimingTrace());
+                  }
+                } catch (_) {}
+                if (mounted) setState(() {});
+              }
+            }
+            continue;
+          }
+          if (message['timingUnavailable'] is String) {
+            _readTimingUnavailableReason =
+                message['timingUnavailable'] as String;
+            if (_playbackDiagnostics && mounted) {
+              setState(() {});
+            }
             continue;
           }
           final metrics = message['pieceMetrics'];
@@ -4502,6 +4621,7 @@ class _ReadPageState extends State<ReadPage> {
       'profile_id': profile.id,
       'profile_schema': liveBenchmarkProfileSchema,
       'texts_sha256': profile.textsSha256,
+      'texts_source': profile.textsSource,
       'created_utc': DateTime.now().toUtc().toIso8601String(),
       'app_revision': const String.fromEnvironment(
         'GGTTS_GIT_REV',
@@ -4517,6 +4637,10 @@ class _ReadPageState extends State<ReadPage> {
     try {
       final texts = [profile.warmup, ...profile.order];
       for (var i = 0; i < texts.length && mounted && !_benchmarkCancel; i++) {
+        _activeBenchmarkFixtureId = texts[i].id;
+        _activeBenchmarkSource =
+            '${profile.textsSource} · SHA-256 ${profile.textsSha256}';
+        _activeBenchmarkModel = profile.modelId;
         progress.value = i == 0
             ? 'Warming up'
             : 'Read $i of ${profile.order.length} (${texts[i].size} characters)';
@@ -4537,6 +4661,16 @@ class _ReadPageState extends State<ReadPage> {
               List.of(_deliveryTimings),
               completed:
                   _readCompleted && _deliveryTimings.length < maxDeliveries,
+              timingTraceJsonl: _readTimingEvents.isEmpty
+                  ? null
+                  : _readTimingEvents.join('\n'),
+              timingUnavailableReason: _readTimingUnavailableReason,
+              appClockMs: {
+                'tap': 0,
+                'model_ready': _loadedAfter?.inMilliseconds,
+                'first_software_callback': _firstAudioAfter?.inMilliseconds,
+              },
+              attempt: i,
             ),
           );
         }
@@ -4560,6 +4694,14 @@ class _ReadPageState extends State<ReadPage> {
         'warning': warning || (end?.warning ?? false),
       };
       report['reads'] = [for (final r in reads) r.toJson()];
+      report['timing_trace_status'] =
+          reads.isNotEmpty &&
+              reads.every(
+                (read) =>
+                    read.timingTraceStatus == 'captured' && read.completed,
+              )
+          ? 'complete'
+          : 'incomplete';
       report['sizes'] = [for (final s in liveSizeScores(reads)) s.toJson()];
       final json = const JsonEncoder.withIndent('  ').convert(report);
       try {
@@ -4600,6 +4742,97 @@ class _ReadPageState extends State<ReadPage> {
     String json,
   ) async {
     if (!mounted) return;
+    LiveBenchmarkProfile? profile;
+    try {
+      profile = LiveBenchmarkProfile.parse(
+        await rootBundle.loadString(liveBenchmarkProfileAsset),
+      );
+    } catch (_) {}
+    if (!mounted) return;
+    final reportProfile = profileForLiveReport(profile, report);
+    final reads = [
+      for (final row in report['reads'] as List? ?? const [])
+        if (row is Map) LiveRead.fromJson(row),
+    ];
+    final rawOptions = report['options'];
+    final options = rawOptions is Map ? rawOptions : const {};
+    final rawLoad = options['load_non_file_settings'];
+    final loadOptions = rawLoad is Map ? rawLoad : const {};
+    final model =
+        options['selected_model'] as String? ??
+        reportProfile?.modelId ??
+        'Unknown';
+    final voice = loadOptions['speaker'] as String? ?? 'Default';
+    final decoder = options['codec_runtime_observed'] as String? ?? 'Unknown';
+
+    Future<void> openRead(LiveRead read, int index) async {
+      final currentProfile = reportProfile;
+      final fixture = currentProfile?.order
+          .where((text) => text.id == read.id)
+          .firstOrNull;
+      if (read.timingTraceJsonl == null ||
+          read.timingSnapshot == null ||
+          fixture == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'This saved read has no verified timing trace or fixture source.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      try {
+        final snapshot = readTimingSnapshotFromSavedRead(read);
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) => Dialog.fullscreen(
+            child: Scaffold(
+              appBar: AppBar(
+                title: Text(
+                  'Read ${read.id} · attempt ${read.attempt ?? index + 1}',
+                ),
+                leading: IconButton(
+                  tooltip: 'Back to benchmark reads',
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: () => Navigator.pop(dialogContext),
+                ),
+              ),
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: PlaybackTimingPanel(
+                  snapshot: snapshot,
+                  inputText: fixture.text,
+                  language: 'Hong Kong Cantonese',
+                  voice: voice,
+                  decoder: decoder,
+                  audioAvailable: false,
+                  sourceLabel:
+                      '${currentProfile!.textsSource} · SHA-256 ${currentProfile.textsSha256}',
+                  clipType: 'Public benchmark fixture',
+                  fixtureId: fixture.id,
+                  attempt: '${read.attempt ?? index + 1}',
+                  model: model,
+                  benchmarkVerdict:
+                      'Not recorded here; device gate verdict is separate',
+                ),
+              ),
+            ),
+          ),
+        );
+      } on ReadTimingFormatException catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Could not open diagnostics: ${error.message}'),
+            ),
+          );
+        }
+      }
+    }
+
     await showDialog<void>(
       context: context,
       builder: (context) => Dialog.fullscreen(
@@ -4619,13 +4852,30 @@ class _ReadPageState extends State<ReadPage> {
               ),
             ],
           ),
-          body: SingleChildScrollView(
-            key: const ValueKey('live-benchmark-details'),
-            padding: const EdgeInsets.all(16),
-            child: SelectableText(
-              liveBenchmarkDetails(report),
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            ),
+          body: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  key: const ValueKey('live-benchmark-details'),
+                  padding: const EdgeInsets.all(16),
+                  child: SelectableText(
+                    liveBenchmarkDetails(report),
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: LiveBenchmarkReadList(
+                  reads: reads,
+                  profile: reportProfile,
+                  onOpen: (read) => openRead(read, reads.indexOf(read)),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -5719,6 +5969,52 @@ class _ReadPageState extends State<ReadPage> {
                           ),
                         ],
                       ],
+                      if (_playbackDiagnostics) ...[
+                        const SizedBox(height: 10),
+                        if (_completedReadTimingSnapshot() case final snapshot?)
+                          PlaybackTimingPanel(
+                            snapshot: snapshot,
+                            inputText: _diagnosticInputText,
+                            language: _diagnosticFixtureId == null
+                                ? 'Unknown'
+                                : 'Hong Kong Cantonese',
+                            voice: _speaker ?? 'Default',
+                            decoder: _activeCodecRuntime ?? 'Unknown',
+                            audioAvailable: _pendingToken != null,
+                            sourceLabel: _diagnosticSource,
+                            clipType: _diagnosticClipType,
+                            fixtureId: _diagnosticFixtureId,
+                            attempt: _diagnosticAttempt?.toString(),
+                            model: _diagnosticModel ?? 'Unknown',
+                            benchmarkVerdict: _diagnosticFixtureId == null
+                                ? 'Not applicable'
+                                : 'Not recorded here; device gate result is separate',
+                          )
+                        else if (_readLive)
+                          ProvisionalPlaybackTiming(
+                            elapsedMs: _readClock?.elapsed.inMilliseconds,
+                            modelReadyMs: _loadedAfter?.inMilliseconds,
+                            firstSoftwareCallbackMs:
+                                _firstAudioAfter?.inMilliseconds,
+                            deliveries: List.unmodifiable(_deliveryTimings),
+                          )
+                        else if (_readTimingEvents.isEmpty)
+                          Text(
+                            _readTimingUnavailableReason ??
+                                'Timing trace unavailable.',
+                            key: const Key('read_timing_unavailable'),
+                          )
+                        else if (_readTimingSnapshot() != null)
+                          const Text(
+                            'Waiting for the native timing trace to finish.',
+                            key: Key('read_timing_pending'),
+                          )
+                        else
+                          const Text(
+                            'Timing trace unavailable or inconsistent.',
+                            key: Key('read_timing_invalid'),
+                          ),
+                      ],
                       if (_error != null)
                         Card(
                           color: Theme.of(context).colorScheme.errorContainer,
@@ -6185,6 +6481,18 @@ class _ReadPageState extends State<ReadPage> {
                     title: const Text('Advanced sound controls'),
                     subtitle: const Text('Steering and streaming'),
                     children: [
+                      SwitchListTile(
+                        key: const Key('playback_diagnostics'),
+                        title: const Text('Playback diagnostics'),
+                        subtitle: const Text(
+                          'Collect a timing trace for the next read. It records timing and sample counts only; it does not copy your text or audio.',
+                        ),
+                        value: _playbackDiagnostics,
+                        onChanged: _busy
+                            ? null
+                            : (value) =>
+                                  setState(() => _playbackDiagnostics = value),
+                      ),
                       if (_presetsAvailable || _steeringPreset != null)
                         DropdownButtonFormField<String>(
                           key: const Key('steering_preset'),

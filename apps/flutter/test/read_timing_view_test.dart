@@ -1,64 +1,31 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ggtts_app/live_benchmark.dart';
+import 'package:ggtts_app/playback_timeline.dart';
 import 'package:ggtts_app/read_timing.dart';
 import 'package:ggtts_app/read_timing_view.dart';
 
+import 'read_timing_fixture.dart';
+
 void main() {
   testWidgets(
-    'renders every aligned track and synchronizes chart/table selection',
+    'artifact trace round-trips and plots the same 857 to 957 ms shift',
     (tester) async {
-      ReadTimingSnapshot snapshotFor(int shortageMs) => ReadTimingSnapshot(
-        readId: 'r1',
-        clockOrigin: 'read_start',
-        completion: 'completed',
-        presentation: 'unknown',
-        estimatedRetainedSampleMs: 7000,
-        pieces: [
-          const ReadTimingPiece(
-            pieceId: 'p1',
-            order: 0,
-            characters: 1,
-            sourceStartChar: 0,
-            sourceEndChar: 1,
-            plannedArrival: ReadTimingStage('unsupported'),
-            stages: {
-              'generate': ReadTimingStage('observed', durationMs: 350),
-              'decode': ReadTimingStage('observed', durationMs: 30),
-              'delivery': ReadTimingStage('observed', offsetMs: 4000),
-            },
-            ranges: [
-              {'kind': 'lead', 'start': 0, 'end': 3000},
-              {'kind': 'retained', 'start': 3000, 'end': 7000},
-            ],
-            sampleRate: 1000,
-            deliveredSamples: 7000,
-            deliveredAudioMs: 7000,
-            estimatedArrivalMs: 4000,
-          ),
-          ReadTimingPiece(
-            pieceId: 'p2',
-            order: 1,
-            characters: 1,
-            sourceStartChar: 1,
-            sourceEndChar: 2,
-            plannedArrival: const ReadTimingStage('estimated', offsetMs: 10000),
-            stages: const {
-              'generate': ReadTimingStage('observed', durationMs: 700),
-              'decode': ReadTimingStage('observed', durationMs: 30),
-              'delivery': ReadTimingStage('observed', offsetMs: 11000 + 0),
-            },
-            ranges: const [
-              {'kind': 'retained', 'start': 0, 'end': 1000},
-            ],
-            sampleRate: 1000,
-            deliveredSamples: 1000,
-            deliveredAudioMs: 1000,
-            estimatedArrivalMs: 11000 + shortageMs,
-            deadlineMs: 11000,
-            shortageMs: shortageMs,
-          ),
-        ],
-      );
+      LiveRead savedRead(String trace) {
+        final saved = LiveRead.of(
+          const LiveBenchmarkText('fixture-id', 23, 'synthetic fixture input'),
+          const [DeliveryTiming(7464, 3660), DeliveryTiming(4517, 857)],
+          completed: true,
+          timingTraceJsonl: trace,
+          attempt: 1,
+        );
+        return LiveRead.fromJson(jsonDecode(jsonEncode(saved.toJson())) as Map);
+      }
+
+      ReadTimingSnapshot reopened(String trace) =>
+          readTimingSnapshotFromSavedRead(savedRead(trace));
 
       Widget app(ReadTimingSnapshot snapshot) => MaterialApp(
         home: Scaffold(
@@ -73,7 +40,7 @@ void main() {
         ),
       );
 
-      final base = snapshotFor(857);
+      final base = reopened(annotatedTwoPieceTrace);
       await tester.pumpWidget(app(base));
       expect(find.text('Playback diagnostics'), findsOneWidget);
       expect(
@@ -85,54 +52,63 @@ void main() {
         findsOneWidget,
       );
       expect(base.toJson()['pieces'], hasLength(2));
-      expect((base.toJson()['pieces'] as List)[1]['shortage_ms'], 857);
+      expect(base.pieces.last.deadlineMs, 11124);
+      expect(base.pieces.last.estimatedArrivalMs, 11981);
+      expect(base.pieces.last.shortageMs, 857);
 
       final chart = find.byKey(const Key('read_timing_chart'));
       await tester.ensureVisible(chart);
       await tester.pumpAndSettle();
       expect(tester.getSize(chart).height, 28 + 2 * 82);
 
-      // Selecting a table row moves source highlighting and the chart selection.
+      // Selecting a table row reveals metrics reduced from the saved trace.
       final secondPiece = find.byKey(const Key('timing-piece-1'));
       await tester.ensureVisible(secondPiece);
       await tester.pumpAndSettle();
       await tester.tap(secondPiece);
       await tester.pump();
-      var context = tester.widget<Text>(
-        find.byKey(const Key('selected_planned_text')),
+      expect(
+        find.textContaining('Actual software callback 11981 ms'),
+        findsOneWidget,
       );
-      expect(context.textSpan!.toPlainText(), contains('乙'));
       expect(
         find.textContaining('Estimated queue shortage 857 ms'),
         findsOneWidget,
       );
-      expect(find.textContaining('Timeline axis: 0–12857 ms'), findsOneWidget);
+      expect(find.textContaining('Timeline axis: 0–12838 ms'), findsOneWidget);
       expect(
         find.textContaining('Duration bars use a separate zero-based scale'),
         findsOneWidget,
       );
 
-      // Selecting the first chart row moves the selected source back to piece 1.
+      // Selecting the first chart row moves selection back to piece 1.
       await tester.ensureVisible(chart);
       await tester.pumpAndSettle();
       final chartRect = tester.getRect(chart);
       await tester.tapAt(Offset(chartRect.center.dx, chartRect.top + 35));
       await tester.pump();
-      context = tester.widget<Text>(
-        find.byKey(const Key('selected_planned_text')),
-      );
-      expect(context.textSpan!.toPlainText(), contains('甲'));
+      expect(find.text('Piece 1 · 18 characters'), findsOneWidget);
 
-      // The exported and rendered shortage follows the same +100 ms movement.
-      final shifted = snapshotFor(957);
+      // Change only second-piece callback/delivery offsets, then save/reopen.
+      final shiftedTrace = annotatedTwoPieceTrace.replaceAll('11981', '12081');
+      final shiftedSaved = savedRead(shiftedTrace);
+      final shifted = readTimingSnapshotFromSavedRead(shiftedSaved);
       expect((shifted.toJson()['pieces'] as List)[1]['shortage_ms'], 957);
+      expect(shifted.pieces.last.deadlineMs, 11124);
+      expect(shifted.pieces.last.estimatedArrivalMs, 12081);
       await tester.ensureVisible(secondPiece);
       await tester.pumpAndSettle();
       await tester.tap(secondPiece);
       await tester.pump();
-      await tester.pumpWidget(app(shifted));
+      await tester.pumpWidget(
+        app(readTimingSnapshotFromSavedRead(shiftedSaved)),
+      );
       expect(
         find.textContaining('Estimated queue shortage 957 ms'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Actual software callback 12081 ms'),
         findsOneWidget,
       );
       expect(
@@ -141,6 +117,68 @@ void main() {
       );
     },
   );
+
+  testWidgets('selection highlights the corresponding source text', (
+    tester,
+  ) async {
+    final snapshot = ReadTimingSnapshot(
+      readId: 'source-selection',
+      clockOrigin: 'read_start',
+      completion: 'completed',
+      presentation: 'unknown',
+      estimatedRetainedSampleMs: null,
+      pieces: [
+        for (var index = 0; index < 2; index++)
+          ReadTimingPiece(
+            pieceId: 'p$index',
+            order: index,
+            characters: 1,
+            sourceStartChar: index,
+            sourceEndChar: index + 1,
+            plannedArrival: const ReadTimingStage('unsupported'),
+            stages: const {},
+            ranges: const [],
+            sampleRate: null,
+            deliveredSamples: null,
+          ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlaybackTimingPanel(
+            snapshot: snapshot,
+            inputText: '甲乙',
+            language: 'Cantonese',
+            voice: 'Default',
+            decoder: 'Unknown',
+            audioAvailable: false,
+          ),
+        ),
+      ),
+    );
+
+    final secondPiece = find.byKey(const Key('timing-piece-1'));
+    await tester.ensureVisible(secondPiece);
+    await tester.pumpAndSettle();
+    await tester.tap(secondPiece);
+    await tester.pump();
+    var plannedText = tester.widget<Text>(
+      find.byKey(const Key('selected_planned_text')),
+    );
+    expect(plannedText.textSpan!.toPlainText(), contains('乙'));
+
+    final chart = find.byKey(const Key('read_timing_chart'));
+    await tester.ensureVisible(chart);
+    await tester.pumpAndSettle();
+    final chartRect = tester.getRect(chart);
+    await tester.tapAt(Offset(chartRect.center.dx, chartRect.top + 35));
+    await tester.pump();
+    plannedText = tester.widget<Text>(
+      find.byKey(const Key('selected_planned_text')),
+    );
+    expect(plannedText.textSpan!.toPlainText(), contains('甲'));
+  });
 
   testWidgets('provisional app intervals use the same chart and table', (
     tester,

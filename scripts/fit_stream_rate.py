@@ -47,7 +47,7 @@ def arrivals(chars, rate, alone=0):
 
     done, t = [0.0] * n, 0.0
     for i in range(min(alone, n)):
-        t += CHUNK_S + steps(frames[i], SOLO_STEP_S, 0.0)
+        t += CHUNK_S + frames[i] * SOLO_STEP_S  # no context term: it was fitted on the padded graph only
         done[i] = t
     nxt, live = min(alone, n), []
     while True:

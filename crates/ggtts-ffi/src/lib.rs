@@ -79,7 +79,8 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 17 adds cancellable, non-overwriting book export.
 /// Version 18 adds opt-in reserve-checked boundary prefetch.
 /// Version 19 adds exact speech-end offsets and shared adaptive playback defaults.
-pub const GGTTS_ABI_VERSION: u32 = 19;
+/// Version 20 adds the separate render timing event callback.
+pub const GGTTS_ABI_VERSION: u32 = 20;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -850,6 +851,8 @@ pub unsafe extern "C" fn ggtts_render(
 
 /// The stream callback: `user`, a piece's samples and its rate. Return 0 to go on, anything else to stop.
 pub type PieceFn = extern "C" fn(user: *mut c_void, samples: *const f32, len: usize, rate: u32) -> i32;
+/// A versioned JSONL timing event, NUL-terminated and valid only during the callback.
+pub type TimingFn = extern "C" fn(user: *mut c_void, event_json: *const c_char) -> i32;
 
 /// Render `text`, handing each kept chunk's piece to `on_piece` before the level step.
 ///
@@ -1205,6 +1208,77 @@ pub unsafe extern "C" fn ggtts_render_opts_cancellable(
             }
             let mut sink = |samples: &[f32], rate: u32| callback(user, samples.as_ptr(), samples.len(), rate) == 0;
             binding::render_document_cancellable(engine, text, &o, &mut sink, &signal).map(|_| ())
+        })
+    })
+}
+
+/// Stream raw pieces and receive the matching `ggtts-read-timing/1` JSONL event lines.
+/// Existing stream entry points keep their original callback shape and behavior.
+/// The timing callback is called after a successful render with planned/observed
+/// measurements; it does not affect inference or sampler order.
+///
+/// `cancel_id` may be zero to disable cooperative cancellation.
+/// # Safety
+/// All strings and callbacks must be valid for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_render_opts_timing_cancellable(
+    handle: u64,
+    text: *const c_char,
+    options_json: *const c_char,
+    cancel_id: u64,
+    on_timing: Option<TimingFn>,
+    timing_user: *mut c_void,
+    on_piece: Option<PieceFn>,
+    piece_user: *mut c_void,
+) -> i32 {
+    guard(|| {
+        let signal = if cancel_id == 0 {
+            None
+        } else {
+            Some(
+                cancel_registry()
+                    .get(cancel_id)
+                    .ok_or((GGTTS_ERR_HANDLE, "unknown cancellation token".into()))?,
+            )
+        };
+        let text = unsafe { arg(text, "text") }?;
+        let doc = match unsafe { opt_arg(options_json, "options_json") }? {
+            None => Options::default(),
+            Some(json) => Options::from_render_json(json).map_err(refused)?,
+        };
+        binding::check_document(&doc, false)?;
+        let timing = on_timing.ok_or((GGTTS_ERR_ARG, "timing callback is NULL".into()))?;
+        let piece = on_piece.ok_or((GGTTS_ERR_ARG, "stream callback is NULL".into()))?;
+        let base = defaults().get_or_insert_with(HashMap::new).get(&handle).cloned();
+        let mut o = match base {
+            Some(base) => binding::layer_render(&base, doc)?,
+            None => doc,
+        };
+        if let Some(cache) = load_cache().get_or_insert_with(HashMap::new).get(&handle) {
+            cache.apply(&mut o);
+        }
+        with_engine(handle, |engine, instruction| {
+            if o.render.instruction.is_none() {
+                o.render.instruction = instruction.map(String::from);
+            }
+            let mut piece_sink =
+                |samples: &[f32], rate: u32| piece(piece_user, samples.as_ptr(), samples.len(), rate) == 0;
+            let mut timing_sink = |event: &str| {
+                let Ok(event) = CString::new(event) else { return false };
+                timing(timing_user, event.as_ptr()) == 0
+            };
+            match signal.as_ref() {
+                Some(signal) => binding::render_document_timing_cancellable(
+                    engine,
+                    text,
+                    &o,
+                    &mut piece_sink,
+                    &mut timing_sink,
+                    signal,
+                ),
+                None => binding::render_document_timing(engine, text, &o, &mut piece_sink, &mut timing_sink),
+            }
+            .map(|_| ())
         })
     })
 }
@@ -2427,6 +2501,151 @@ mod cancellation_ffi_tests {
         let capture = unsafe { &mut *(user as *mut Vec<f32>) };
         capture.extend_from_slice(unsafe { std::slice::from_raw_parts(samples, len) });
         0
+    }
+
+    struct CancelOnPiece {
+        token: u64,
+        pieces: Vec<usize>,
+        samples: Vec<f32>,
+    }
+
+    extern "C" fn cancel_on_first_piece(user: *mut c_void, samples: *const f32, len: usize, _rate: u32) -> i32 {
+        let capture = unsafe { &mut *(user as *mut CancelOnPiece) };
+        capture.pieces.push(len);
+        capture
+            .samples
+            .extend_from_slice(unsafe { std::slice::from_raw_parts(samples, len) });
+        if capture.pieces.len() == 1 {
+            assert_eq!(ggtts_cancel_signal(capture.token), GGTTS_OK);
+        }
+        0
+    }
+
+    extern "C" fn capture_timing_json(user: *mut c_void, event_json: *const c_char) -> i32 {
+        let events = unsafe { &mut *(user as *mut Vec<serde_json::Value>) };
+        events.push(serde_json::from_slice(unsafe { CStr::from_ptr(event_json) }.to_bytes()).unwrap());
+        0
+    }
+
+    extern "C" fn refuse_first_timing_json(user: *mut c_void, event_json: *const c_char) -> i32 {
+        let events = unsafe { &mut *(user as *mut Vec<serde_json::Value>) };
+        events.push(serde_json::from_slice(unsafe { CStr::from_ptr(event_json) }.to_bytes()).unwrap());
+        1
+    }
+
+    fn cancellable_fake_handle() -> u64 {
+        let (started, _waiting) = mpsc::channel();
+        register(
+            &Options::default(),
+            Held::checked(
+                Box::new(Blocking {
+                    inner: ggtts_fake::FakeEngine::default(),
+                    started,
+                    first: false,
+                }),
+                None,
+            ),
+        )
+    }
+
+    #[test]
+    fn timing_observation_preserves_pcm_and_cancellation_after_a_delivered_piece() {
+        let text = CString::new("First sentence. Second sentence.").unwrap();
+        let raw = CString::new(r#"{"output":{"stream":"raw"}}"#).unwrap();
+
+        let plain_handle = cancellable_fake_handle();
+        let mut plain_token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut plain_token) }, GGTTS_OK);
+        let mut plain = CancelOnPiece {
+            token: plain_token,
+            pieces: Vec::new(),
+            samples: Vec::new(),
+        };
+        let plain_code = unsafe {
+            ggtts_render_opts_cancellable(
+                plain_handle,
+                text.as_ptr(),
+                raw.as_ptr(),
+                plain_token,
+                Some(cancel_on_first_piece),
+                &mut plain as *mut CancelOnPiece as *mut c_void,
+            )
+        };
+        let plain_error = last_error();
+
+        let traced_handle = cancellable_fake_handle();
+        let mut traced_token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut traced_token) }, GGTTS_OK);
+        let mut traced = CancelOnPiece {
+            token: traced_token,
+            pieces: Vec::new(),
+            samples: Vec::new(),
+        };
+        let mut events: Vec<serde_json::Value> = Vec::new();
+        let traced_code = unsafe {
+            ggtts_render_opts_timing_cancellable(
+                traced_handle,
+                text.as_ptr(),
+                raw.as_ptr(),
+                traced_token,
+                Some(capture_timing_json),
+                &mut events as *mut _ as *mut c_void,
+                Some(cancel_on_first_piece),
+                &mut traced as *mut CancelOnPiece as *mut c_void,
+            )
+        };
+        let traced_error = last_error();
+
+        assert_eq!(plain_code, GGTTS_ERR_STOPPED);
+        assert_eq!(traced_code, plain_code);
+        assert_eq!(traced_error, plain_error);
+        assert_eq!(traced.pieces, plain.pieces);
+        assert_eq!(traced.samples, plain.samples);
+        assert_eq!(traced.pieces.len(), 1);
+        assert_eq!(events.first().unwrap()["ev"], "read_start");
+        assert_eq!(events.last().unwrap()["ev"], "read_end");
+        assert_eq!(events.last().unwrap()["status"], "cancelled");
+        assert_eq!(events.last().unwrap()["delivered_samples"], traced.samples.len());
+        assert_eq!(events.iter().filter(|e| e["ev"] == "piece_stage").count(), 1);
+        assert!(!events
+            .iter()
+            .any(|e| e["ev"] == "piece_plan" || e["ev"] == "piece_delivery"));
+
+        // A callback refusal while reporting a cancellation terminal stops subsequent notifications.
+        let refused_handle = cancellable_fake_handle();
+        let mut refused_token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut refused_token) }, GGTTS_OK);
+        let mut refused = CancelOnPiece {
+            token: refused_token,
+            pieces: Vec::new(),
+            samples: Vec::new(),
+        };
+        let mut refused_events: Vec<serde_json::Value> = Vec::new();
+        let refused_code = unsafe {
+            ggtts_render_opts_timing_cancellable(
+                refused_handle,
+                text.as_ptr(),
+                raw.as_ptr(),
+                refused_token,
+                Some(refuse_first_timing_json),
+                &mut refused_events as *mut _ as *mut c_void,
+                Some(cancel_on_first_piece),
+                &mut refused as *mut CancelOnPiece as *mut c_void,
+            )
+        };
+        assert_eq!(refused_code, plain_code);
+        assert_eq!(last_error(), plain_error);
+        assert_eq!(refused.pieces, plain.pieces);
+        assert_eq!(refused.samples, plain.samples);
+        assert_eq!(refused_events.len(), 1);
+        assert_eq!(refused_events[0]["ev"], "read_start");
+        assert_eq!(ggtts_cancel_free(refused_token), GGTTS_OK);
+        assert_eq!(ggtts_free(refused_handle), GGTTS_OK);
+
+        assert_eq!(ggtts_cancel_free(plain_token), GGTTS_OK);
+        assert_eq!(ggtts_cancel_free(traced_token), GGTTS_OK);
+        assert_eq!(ggtts_free(plain_handle), GGTTS_OK);
+        assert_eq!(ggtts_free(traced_handle), GGTTS_OK);
     }
 
     #[test]

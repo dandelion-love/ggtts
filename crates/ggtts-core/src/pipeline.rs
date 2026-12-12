@@ -175,6 +175,16 @@ pub struct ChunkRecord {
     pub decoded_samples: usize,
     /// Decoder-reported rate for this chunk (which may differ from the output rate).
     pub decoded_sample_rate: u32,
+    /// Codec frames across this chunk's draws, including redraws.
+    pub frames_generated: u64,
+    /// Per-chunk wall-clock stage totals when timing collection was requested.
+    pub timings: Option<StageTimings>,
+    /// Per-piece observations before batched accounting combines overlapping stages.
+    pub stage_timings: Option<PieceStageTimings>,
+    /// Raw decoded edge samples removed by the shared trim; zero when trimming was off.
+    pub trim_lead_samples: usize,
+    pub trim_tail_samples: usize,
+    pub trim_applied: bool,
     pub first_draw_defect: Option<Verdict>,
     pub final_defect: Option<Verdict>,
     /// The kept draw's seconds of speech per character, unrounded.
@@ -206,6 +216,9 @@ pub struct Read {
     pub batches: Vec<Vec<usize>>,
     /// How the batched scheduler decoded (`whole` or `carried`, `auto` resolved, #977); `None` unless it ran.
     pub batch_decode: Option<&'static str>,
+    /// Predicted output-ready time per piece, from the same live-plan inputs used by hold planning.
+    /// `None` when this render had no live playback prediction.
+    pub planned_ready_s: Option<Vec<f64>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -213,9 +226,20 @@ pub struct StageTimings {
     pub generate_ns: u128,
     pub decode_ns: u128,
     pub judge_ns: u128,
+    pub trim_ns: u128,
     /// The frame-level components' times inside `generate_ns`, summed over the same draws; `None` when the engine
     /// measured none ([`crate::components`]).
     pub components: Option<crate::components::ComponentTimings>,
+}
+
+/// Timing observations that can be attributed to one piece. An absent stage is
+/// unknown, including batched generation whose wall total spans several rows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PieceStageTimings {
+    pub generate_ns: Option<u128>,
+    pub decode_ns: Option<u128>,
+    pub judge_ns: Option<u128>,
+    pub trim_ns: Option<u128>,
 }
 
 impl Read {
@@ -484,6 +508,9 @@ pub struct KeptChunk {
     pub sample_rate: u32,
     /// The kept draw's samples before trimming.
     pub decoded_samples: usize,
+    pub trim_lead_samples: usize,
+    pub trim_tail_samples: usize,
+    pub trim_applied: bool,
     /// Every draw in order; the last is the kept one.
     pub draws: Vec<DrawRecord>,
     /// What the judge read in each draw that it read ([`Judge::take_reading`]), by draw number. Empty for the duration
@@ -491,6 +518,8 @@ pub struct KeptChunk {
     pub readings: Vec<(u32, serde_json::Value)>,
     /// Stage totals for this chunk's draws, when [`RenderOptions::measure_timings`] is set.
     pub timings: Option<StageTimings>,
+    /// Stage measurements attributable to this piece, independent of scheduler aggregation.
+    pub stage_timings: Option<PieceStageTimings>,
 }
 
 impl KeptChunk {
@@ -876,6 +905,8 @@ struct ChunkDraws {
     draws: Vec<DrawRecord>,
     readings: Vec<(u32, serde_json::Value)>,
     timings: Option<StageTimings>,
+    /// Batched generation time covers more than one row and must not be reported per piece.
+    shared_generate_timing: bool,
     /// The last judged draw's samples and codes: the kept one once the chunk is done.
     kept: Option<(Pcm, Codes)>,
 }
@@ -886,6 +917,7 @@ impl ChunkDraws {
             draws: Vec::new(),
             readings: Vec::new(),
             timings: opts.measure_timings.then(StageTimings::default),
+            shared_generate_timing: false,
             kept: None,
         }
     }
@@ -1174,7 +1206,8 @@ fn finish_chunk(
     let ChunkDraws {
         draws,
         readings,
-        timings,
+        mut timings,
+        shared_generate_timing,
         kept,
     } = acc;
     let (pcm, codes) = kept.expect("at least one draw");
@@ -1186,7 +1219,10 @@ fn finish_chunk(
     }
     let decoded_samples = pcm.samples.len();
     let mut samples = pcm.samples;
+    let mut trim_lead_samples = 0;
+    let mut trim_tail_samples = 0;
     if opts.trim && !framed {
+        let trim_started = timings.as_ref().map(|_| std::time::Instant::now());
         let t = trim_edges_f32(profile, &samples, pcm.sample_rate, opts.edge_s);
         if obs.events.level() > 0 {
             obs.events.emit(Event::Trim {
@@ -1197,16 +1233,31 @@ fn finish_chunk(
                 end: t.end_sample,
             });
         }
+        trim_lead_samples = t.start_sample;
+        trim_tail_samples = decoded_samples - t.end_sample;
         samples.truncate(t.end_sample);
         samples.drain(..t.start_sample);
+        if let (Some(timings), Some(started)) = (&mut timings, trim_started) {
+            timings.trim_ns += started.elapsed().as_nanos();
+        }
     }
+    let stage_timings = timings.map(|t| PieceStageTimings {
+        generate_ns: (!shared_generate_timing).then_some(t.generate_ns),
+        decode_ns: Some(t.decode_ns),
+        judge_ns: Some(t.judge_ns),
+        trim_ns: Some(t.trim_ns),
+    });
     Ok(KeptChunk {
         samples,
         sample_rate: pcm.sample_rate,
         decoded_samples,
+        trim_lead_samples,
+        trim_tail_samples,
+        trim_applied: opts.trim && !framed,
         draws,
         readings,
         timings,
+        stage_timings,
     })
 }
 
@@ -1652,6 +1703,12 @@ pub(crate) fn render_plan_with_offset(
             redraws: last.draw,
             decoded_samples: kept.decoded_samples,
             decoded_sample_rate: kept.sample_rate,
+            frames_generated: kept.frames(),
+            timings: kept.timings,
+            stage_timings: kept.stage_timings,
+            trim_lead_samples: kept.trim_lead_samples,
+            trim_tail_samples: kept.trim_tail_samples,
+            trim_applied: kept.trim_applied,
             first_draw_defect: first.verdict,
             final_defect: last.judgement.verdict,
             s_per_char: last.judgement.s_per_char,
@@ -1668,6 +1725,15 @@ pub(crate) fn render_plan_with_offset(
     scheduler.run(&mut work, &mut keep)?;
     let batches = std::mem::take(&mut work.batches);
     let batch_decode = work.batch_decode;
+    let planned_ready_s = opts
+        .measure_timings
+        .then(|| {
+            work.opening.map(|(rows, alone)| {
+                let pieces = crate::planning::Piece::of_plan(&profile, chunks);
+                crate::planning::predict_playback(&pieces, &profile.stream_rate, rows, alone).ready_s
+            })
+        })
+        .flatten();
     if opts.all_frame_streams() && (frame_active.get() || frame_next.get() != n) {
         return Err(RenderError::Engine(EngineError(
             "frame_all scheduler did not complete every chunk".into(),
@@ -1708,6 +1774,7 @@ pub(crate) fn render_plan_with_offset(
         stream,
         batches,
         batch_decode,
+        planned_ready_s,
     })
 }
 

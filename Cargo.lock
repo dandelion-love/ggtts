@@ -466,6 +466,7 @@ dependencies = [
  "ggtts-load",
  "ggtts-models",
  "jni",
+ "jsonschema",
  "libc",
  "serde_json",
  "tracing",

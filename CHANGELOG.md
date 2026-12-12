@@ -319,7 +319,7 @@ Desktop numbers are the median of 3 rounds, one app launch per arm per round, id
 
 ## v0.1.0 (2026-12-03)
 
-The first stable release includes the changes through [v0.1.0-rc.18](https://github.com/dandelion-love/ggtts/releases/tag/v0.1.0-rc.18) and the earlier release notes.
+The first stable release includes the changes through v0.1.0-rc.18 and the earlier release notes.
 
 - The Flutter reader retains completed drafts, imports EPUB, can reuse a prepared model, and offers opt-in frame streaming for all planned Qwen3-TTS chunks. Frame output is provisional and is not redrawn or edge-trimmed.
 - Optional adaptive reader buffering uses generation-rate observations and planned sentence boundaries when available. Its software gate can trade startup or refill latency for reserve; it does not guarantee uninterrupted or audible playback.

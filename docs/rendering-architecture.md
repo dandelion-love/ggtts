@@ -73,6 +73,43 @@ conformance surface described in [architecture-direction.md](architecture-direct
 
 ## Extension points
 
+## Render timing trace
+
+The pipeline can also emit the separate `ggtts-read-timing/1` event stream. It
+does not extend `ggtts-trace/3`: that format records model/replay events. Timing
+events use a per-read `read_start` monotonic origin, opaque read and piece IDs,
+and piece order. They contain no text, paths or PCM. Planned readiness is an
+estimate from the same `predict_playback` inputs used by live hold planning;
+measured callback delivery has its own observed offset. Per-piece decode, judge
+and trim durations are recorded when measured; shared batch generation is not
+apportioned to rows and its per-piece stage is marked unsupported. When measured,
+`read_end.generation_ms` carries the aggregate generation wall time for the read.
+It can support read-level retained RTF, but must not be treated as a piece's
+generation time. Unavailable stages are explicitly marked unsupported. A piece
+plan carries source character indices
+only when every rendered chunk exactly matches forward in the source; otherwise
+all source spans are omitted. Row-completion and ordered-wait offsets remain
+unsupported because their pipeline clock is not joined to the callback clock.
+
+Each successful piece delivery carries its raw decoded sample count and decoder
+rate, trim edge counts, frame count and stop reason, plus exact piece-local
+half-open sample ranges for inserted lead, retained trimmed audio, normal
+punctuation and extra hold. `sample_rate` is the callback's read rate (the first
+chunk's rate); `decoded_sample_rate` is that piece's decoder rate. Later chunks
+are not resampled or checked against the first. The ranges cover
+`[0, delivered_samples)` with no overlap or gap. Retained audio may contain
+silence. Timing callbacks are buffered until render completion so an observer
+cannot delay the live piece callback and change adaptive holds. Failed and cancelled streams end with a terminal
+status and the count actually handed to the callback; no missing piece is
+invented. This is software handoff timing, not evidence that audio was presented
+or heard.
+
+The Rust pipeline produces the event DTO. C ABI 20 carries it through the
+additive `ggtts_render_opts_timing_cancellable` entry point; legacy callbacks do
+not gain fields. Flutter's Dart binding consumes these events and owns the
+timeline reducer. Kotlin and Python do not expose the timing event stream and
+must report those fields as unsupported.
+
 For a long read, a future controller can feed the paragraph planner a bounded
 window, pass planned work to a scheduler, and adjust its lookahead using queue
 and generation observations. That requires an explicit global identity and

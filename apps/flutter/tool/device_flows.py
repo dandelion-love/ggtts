@@ -428,6 +428,66 @@ def live_benchmark(flow: dict, profile: dict) -> dict | None:
     return None
 
 
+def _validate_timing_trace_jsonl(trace: str, read_number: int) -> None:
+    forbidden = {"text", "transcript", "audio", "path", "serial", "device", "device_id"}
+    lines = trace.splitlines()
+    if not lines:
+        raise SystemExit(f"device_flows: read {read_number} timing trace is empty")
+    for line_number, line in enumerate(lines, start=1):
+        try:
+            event = json.loads(line)
+        except ValueError as exc:
+            raise SystemExit(
+                f"device_flows: read {read_number} timing trace line {line_number} is invalid JSON"
+            ) from exc
+        if not isinstance(event, dict) or event.get("format") != "ggtts-read-timing/1":
+            raise SystemExit(
+                f"device_flows: read {read_number} timing trace line {line_number} has an unknown format"
+            )
+
+        def check_keys(value: object) -> None:
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    if str(key).lower() in forbidden:
+                        raise SystemExit(
+                            f"device_flows: read {read_number} timing trace contains forbidden field {key}"
+                        )
+                    check_keys(child)
+            elif isinstance(value, list):
+                for child in value:
+                    check_keys(child)
+
+        check_keys(event)
+
+
+def export_timing_traces(report: dict, out: Path) -> None:
+    """Copy text-free per-read timing events beside the benchmark report.
+
+    Trace filenames use profile order, never a device path or input text. The
+    raw event JSONL remains in the app report for inspection; this relative file
+    link lets the release packager include the events as independent payloads.
+    """
+    reads = report.get("reads")
+    if not isinstance(reads, list):
+        return
+    trace_dir = out / "timing-traces"
+    for index, read in enumerate(reads, start=1):
+        if not isinstance(read, dict):
+            continue
+        trace = read.get("timing_trace_jsonl")
+        if trace is None or trace == "":
+            continue
+        if not isinstance(trace, str):
+            raise SystemExit(
+                f"device_flows: read {index} timing_trace_jsonl is not text"
+            )
+        _validate_timing_trace_jsonl(trace, index)
+        filename = f"read-{index:03d}.jsonl"
+        trace_dir.mkdir(parents=True, exist_ok=True)
+        (trace_dir / filename).write_text(
+            trace.rstrip("\n") + "\n", encoding="utf-8", newline="\n"
+        )
+        read["timing_trace_file"] = f"timing-traces/{filename}"
 TEXTS_FILE = "flow_texts.json"  # in the app's external files folder; the test reads it (FLOW_TEXTS_FILE)
 DEFINES_LIMIT = 1000  # characters of dart-define values, all of which Gradle gets on its command line
 
@@ -1285,6 +1345,7 @@ def main(argv: list[str] | None = None) -> int:
             if f.get("name") == "live-benchmark" and profile:
                 live = live_benchmark(f, profile)
                 if live:
+                    export_timing_traces(live, args.out)
                     (args.out / "live-benchmark.json").write_text(
                         json.dumps(live, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     if code != 0:
@@ -1321,6 +1382,11 @@ def main(argv: list[str] | None = None) -> int:
         "missing": missing,
         "flutter_exit": code,
         "seconds": seconds,
+        "timeouts": {
+            "whole_run_base_limit_seconds": args.timeout_min * 60,
+            "whole_run_limit_seconds": args.timeout_min * 60 + (len(chosen) * args.cool_max_s if cooler else 0),
+            "cool_down_per_flow_limit_seconds": args.cool_max_s if cooler else None,
+        },
         "ladder": [{k: r[k] for k in ("size", "id", "label", "source", "characters", "position")}
                    for r in flow_texts["ladder"]],
         "engine_log": {"file": engine_path.name, "reads": len(engine), "attached": attached},

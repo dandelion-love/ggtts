@@ -46,3 +46,43 @@ and paste the table into `<version>/README.md` under "Release timings". The comm
 stage has no start or end, a time has no timezone, or a stage ends before it starts. The total is the wall-clock time
 from the first recorded start to the last recorded end, so it includes any wait between stages; the line also gives
 the stages' sum.
+
+## Timing trace replay
+
+A release with timing diagnostics stores a hash-pinned, text-free bundle under
+`<version>/timing-replay/`. Build it from each measured
+`device_flows.py --flows live-benchmark` output directory, assigning a stable
+device label and a distinct attempt label to every run:
+
+```sh
+python apps/flutter/tool/build_read_timing_bundle.py \
+  --out benchmarks/releases/v1.0.10/timing-replay \
+  --run fold5 gate-1 /path/to/fold5-gate-1 \
+  --run tabs9 gate-1 /path/to/tabs9-gate-1
+cd apps/flutter
+dart run tool/replay_read_timing.dart \
+  --bundle ../../benchmarks/releases/v1.0.10/timing-replay \
+  --out ../../benchmarks/releases/v1.0.10/timing-replay-replayed
+```
+
+The builder copies each per-read JSONL trace, emits a separate pinned fixture
+catalog without text, and records SHA-256 values for the catalog and every trace.
+The manifest records settings and profile hashes, app and native revisions,
+device model, decoder, model identity, seed state, clock units, thermal readings,
+timeouts, run gate status and per-read completion. A missing trace remains indexed
+as unavailable; the builder never fills in missing history. It refuses a
+completed read without a trace.
+
+The offline Dart command uses the same Flutter-free reducer as the app. It checks
+payload digests, safe paths, fixture coverage, read IDs, clock origins, sample
+ranges and equality with the app's exported snapshot. It writes one JSON, SVG and HTML detail page
+per selected read, a device summary, an outlier index and an accessible HTML
+overview. The adjacent replay-manifest.json pins every generated report and SVG.
+The SVG includes deadline, arrival and shortage values; presentation
+remains unknown when no validated cursor was recorded. Use
+`--device`, `--attempt` and `--fixture` together to replay a selected read.
+The command needs only Dart and the downloaded bundle; it does not load a model,
+connect to a phone or use the network.
+
+v1.0.9 predates these event traces. Its summaries remain readable as legacy
+reports but are not upgraded into synthetic timing history.

@@ -172,6 +172,12 @@ its device report as the new baseline (`device_flows.py --record-baseline REPORT
 under `scripts/tests/fixtures/`, not the committed baseline, so that pull request needs no test change. A waiver is the only way past a failed or absent device report, and it is written
 into `rc-gate.json`, which the promotion pull request carries.
 
+**The release's benchmark results.** Before the promotion pull request, run the in-app live-read benchmark profile
+cold on each reference phone at the release commit and commit the results under `benchmarks/releases/<version>/`
+([benchmarks/releases/README.md](benchmarks/releases/README.md)). After the tag's release is published, attach the
+same files to it (`gh release upload vX.Y.Z benchmarks/releases/vX.Y.Z/benchmark-*.json benchmark-screens.zip`) and
+link them from the notes' "Measured speed" section. No workflow job uploads them.
+
 **What a gate run may take from earlier evidence.** Two stages need not rerun on every release candidate:
 
 * **The CPU stage** (fmt, clippy, build, test) is taken from CI when every required CI check run on the gated

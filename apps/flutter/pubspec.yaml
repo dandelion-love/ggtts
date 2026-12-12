@@ -69,6 +69,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/feedback-page.html
+    - assets/benchmark/live-read-1.json
 
   # To add assets to your application, add an assets section, like this:
   # assets:

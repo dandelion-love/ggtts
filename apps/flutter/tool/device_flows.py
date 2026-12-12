@@ -85,6 +85,10 @@ FLOWS = [
     "voice-and-decoder",
     "epub-chapter",
 ]
+# Run only when named in --flows, and never part of a gate: the app's live-read benchmark profile (#1017), whose
+# report and details screenshots are written to DIR/live-benchmark.json and DIR/live-details-N.png.
+OPT_IN_FLOWS = ["live-benchmark"]
+PROFILE = APP / "assets/benchmark/live-read-1.json"
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
 
 # The clip-size ladder (#972, #991): the independent fixture's target sizes in characters, three texts at each, all
@@ -389,6 +393,39 @@ def ladder(run_id: str = "") -> list[dict[str, object]]:
     for n, rung in enumerate(rungs):
         rung["position"] = n
     return rungs
+
+
+def load_profile(path: Path = PROFILE) -> dict:
+    """The app's live-read benchmark profile, refused unless its texts are the clip-size fixture's, byte for byte as
+    the fixture holds them (its hash) and item for item (id, size, text), and its order reads each once. The app reads
+    the same file (lib/live_benchmark.dart), so a profile that drifts from the fixture the ladder reads fails here."""
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    if profile.get("schema") != "ggtts-benchmark-profile/1":
+        raise SystemExit(f"device_flows: {path.name} is not a ggtts-benchmark-profile/1 file")
+    raw = SIZES_FIXTURE.read_bytes()
+    if profile.get("texts_sha256") != hashlib.sha256(raw).hexdigest():
+        raise SystemExit(f"device_flows: {path.name} names another {SIZES_FIXTURE_NAME} (texts_sha256)")
+    fixture = [{"id": i["id"], "size": i["target"], "text": i["text"]} for i in json.loads(raw)]
+    if profile.get("texts") != fixture:
+        raise SystemExit(f"device_flows: {path.name} texts differ from {SIZES_FIXTURE_NAME}")
+    ids = [t["id"] for t in fixture]
+    if sorted(profile.get("order", [])) != sorted(ids) or profile.get("warmup") not in ids:
+        raise SystemExit(f"device_flows: {path.name} must read every text once and warm up on one of them")
+    return profile
+
+
+def live_benchmark(flow: dict, profile: dict) -> dict | None:
+    """The live-benchmark flow's report from its notes, if it ran the profile this checkout holds."""
+    for note in flow.get("notes") or []:
+        if isinstance(note, str) and note.startswith("live "):
+            try:
+                report = json.loads(note[len("live "):])
+            except ValueError:
+                return None
+            if report.get("profile_id") != profile["id"] or report.get("texts_sha256") != profile["texts_sha256"]:
+                raise SystemExit("device_flows: the app ran another benchmark profile than this checkout's")
+            return report
+    return None
 
 
 TEXTS_FILE = "flow_texts.json"  # in the app's external files folder; the test reads it (FLOW_TEXTS_FILE)
@@ -1065,7 +1102,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--serial", required=True, help="adb serial of the phone")
     ap.add_argument("--out", required=True, type=Path, help="directory for report.json and screenshots")
     ap.add_argument("--fresh", action="store_true", help="start from a fresh install and download the model")
-    ap.add_argument("--flows", default="", help=f"comma-separated subset of: {','.join(FLOWS)}")
+    ap.add_argument("--flows", default="",
+                    help=f"comma-separated subset of: {','.join(FLOWS)}; or the opt-in {','.join(OPT_IN_FLOWS)}")
     ap.add_argument("--flutter", default=shutil.which("flutter") or "flutter")
     ap.add_argument("--adb", default=shutil.which("adb") or "adb")
     ap.add_argument("--timeout-min", type=float, default=180,
@@ -1104,10 +1142,11 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--serial and --out are required")
 
     chosen = [f for f in (args.flows.split(",") if args.flows else FLOWS) if f]
-    unknown = sorted(set(chosen) - set(FLOWS))
+    unknown = sorted(set(chosen) - set(FLOWS) - set(OPT_IN_FLOWS))
     if unknown:
         say(f"unknown flows: {unknown}")
         return 2
+    profile = load_profile() if "live-benchmark" in chosen else None
     if not args.fresh and "fresh-install" in chosen:
         if args.flows:
             say("fresh-install needs --fresh")
@@ -1227,13 +1266,18 @@ def main(argv: list[str] | None = None) -> int:
     if app_report and app_report.get("run_id") == run_id:
         flows = app_report.get("flows", [])
         for f in flows:
-            shot = f.get("screenshot")
-            if shot and re.fullmatch(r"[A-Za-z0-9_.-]+\.png", shot):
-                data = subprocess.run(
-                    [args.adb, "-s", args.serial, "exec-out", "run-as", PACKAGE, "cat", f"files/ui-flows/{shot}"],
-                    capture_output=True,
-                ).stdout
-                (args.out / shot).write_bytes(data)
+            for shot in [f.get("screenshot"), *(f.get("screenshots") or [])]:
+                if shot and re.fullmatch(r"[A-Za-z0-9_.-]+\.png", shot):
+                    data = subprocess.run(
+                        [args.adb, "-s", args.serial, "exec-out", "run-as", PACKAGE, "cat", f"files/ui-flows/{shot}"],
+                        capture_output=True,
+                    ).stdout
+                    (args.out / shot).write_bytes(data)
+            if f.get("name") == "live-benchmark" and profile:
+                live = live_benchmark(f, profile)
+                if live:
+                    (args.out / "live-benchmark.json").write_text(
+                        json.dumps(live, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if code != 0:
         # A whole-screen capture as well: a failure may sit outside the app (a picker, a system dialog).
         # A foldable has more than one display, and screencap without -d then writes a warning before the PNG.

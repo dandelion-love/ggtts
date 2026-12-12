@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Added
+
+- **A live-read benchmark profile in the app** ([#1017](https://github.com/dandelion-love/ggtts/issues/1017)). **Live-read profile** in the Benchmark dialog reads the 24 texts of the clip-size fixture, 15 to 240 characters, once each after a warm-up, with the default model, voice and settings. Its details view shows the profile name, the device, the temperature and thermal status at the start and end, and per size the silence after first audio (longest gap and total, median and worst), the median RTF and first audio, then every read. The profile is a versioned data file (`apps/flutter/assets/benchmark/live-read-1.json`) that `device_flows.py` also reads and checks against the fixture, and each release keeps its reference phones' results under `benchmarks/releases/<version>/` and on the GitHub release ([docs/app-benchmark.md](docs/app-benchmark.md#the-live-read-profile)).
+
 ### Changed
 
 - **A live read is now planned in a fixed order: no long silence, then the lowest RTF, then the earliest start** ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)). The live plan no longer weighs first audio against silence. It keeps only plans with no gap mid-read longer than `render.max_gap_s` (0.8 s), both at the predicted speed and with steps 1.4 times slower. Among those that start within `render.max_first_audio_s` (10 s), it takes the lowest predicted RTF, treating plans within `render.rtf_tie` (5%) as tied, and then the earliest first audio. Flags: `--max-gap-s`, `--max-first-audio-s`, `--rtf-tie`. Why this order and these defaults: `docs/android/knowledge/research/live-playback-ux.md`. They are provisional until a listening test on the device. Predicted effect by size, on the 24 texts of the size ladder and the story ladder:

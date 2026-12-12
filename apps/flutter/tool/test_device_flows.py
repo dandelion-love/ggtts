@@ -7,6 +7,7 @@ as one base64 define, and Gradle failed on Windows with "The command line is too
 import importlib.util
 import json
 import pathlib
+import tempfile
 import unittest
 
 MODULE = pathlib.Path(__file__).with_name("device_flows.py")
@@ -95,6 +96,44 @@ class CoolTest(unittest.TestCase):
         self.assertIn("bool.fromEnvironment('FLOW_COOL_GATE')", source)
         self.assertIn(f"'${{dir.path}}/{flows.COOL_WAIT.split('/')[1]}'", source)
         self.assertIn(f"'${{dir.path}}/{flows.COOL_GO.split('/')[1]}'", source)
+
+
+class ProfileTest(unittest.TestCase):
+    """The app's live-read benchmark profile (#1017) is the fixture the ladder reads: the app reads the asset
+    (lib/live_benchmark.dart, test/live_benchmark_test.dart) and this runner refuses one that has drifted."""
+
+    def test_the_shipped_profile_is_the_fixture(self):
+        profile = flows.load_profile()
+        self.assertEqual(len(profile["texts"]), 24)
+        self.assertEqual(sorted({t["size"] for t in profile["texts"]}), flows.LADDER)
+
+    def _refused(self, change):
+        profile = json.loads(flows.PROFILE.read_text(encoding="utf-8"))
+        change(profile)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "profile.json"
+            path.write_text(json.dumps(profile, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                flows.load_profile(path)
+
+    def test_a_drifted_profile_is_refused(self):
+        self._refused(lambda p: p["texts"][3].update(text=p["texts"][3]["text"] + "。"))
+        self._refused(lambda p: p.update(texts_sha256="0" * 64))
+        self._refused(lambda p: p["order"].pop())
+        self._refused(lambda p: p.update(warmup="nope"))
+        self._refused(lambda p: p.update(schema="ggtts-benchmark-profile/2"))
+
+    def test_the_report_must_name_this_profile(self):
+        profile = flows.load_profile()
+        good = {"profile_id": profile["id"], "texts_sha256": profile["texts_sha256"], "reads": []}
+        self.assertEqual(flows.live_benchmark({"notes": ["live " + json.dumps(good)]}, profile), good)
+        with self.assertRaises(SystemExit):
+            flows.live_benchmark({"notes": ["live " + json.dumps({**good, "profile_id": "other"})]}, profile)
+
+    def test_the_live_benchmark_is_opt_in(self):
+        self.assertNotIn("live-benchmark", flows.FLOWS)
+        source = (flows.APP / "integration_test/app_flows_test.dart").read_text(encoding="utf-8")
+        self.assertIn("if (name == 'live-benchmark') return onlyFlows.split(',').contains(name);", source)
 
 
 if __name__ == "__main__":

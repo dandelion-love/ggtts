@@ -83,6 +83,10 @@ List<({int size, String label, String text})> get sizeLadder {
 
 const runId = String.fromEnvironment('FLOW_RUN_ID', defaultValue: 'local');
 const onlyFlows = String.fromEnvironment('FLOW_ONLY');
+// device_flows.py --cool-to: wait for the host's signal before each flow, so
+// every flow starts on a cool phone.
+const coolGate = bool.fromEnvironment('FLOW_COOL_GATE');
+const coolWaitLimit = Duration(minutes: 50);
 const offlineEpub = String.fromEnvironment('FLOW_OFFLINE_EPUB');
 const offlineOutput = String.fromEnvironment('FLOW_OFFLINE_OUTPUT');
 const compareAdaptive = bool.fromEnvironment('FLOW_COMPARE_ADAPTIVE');
@@ -469,6 +473,25 @@ class Driver {
   }
 }
 
+/// With [coolGate]: names the flow in ui-flows/cool-wait.txt and waits for
+/// the host to write ui-flows/cool-go.txt once the phone has cooled.
+Future<void> waitForCoolDown(String name) async {
+  final dir = await reportDir();
+  final wait = File('${dir.path}/cool-wait.txt');
+  final go = File('${dir.path}/cool-go.txt');
+  if (await go.exists()) await go.delete();
+  await wait.writeAsString(name, flush: true);
+  final until = DateTime.now().add(coolWaitLimit);
+  while (!await go.exists()) {
+    if (DateTime.now().isAfter(until)) {
+      throw StateError('no cool-down signal from the host for $name');
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+  }
+  await go.delete();
+  if (await wait.exists()) await wait.delete();
+}
+
 /// Runs [body] as one recorded flow: the entry is written whatever happens,
 /// with a screenshot when it fails, and the failure still fails the test.
 void flow(
@@ -482,6 +505,7 @@ void flow(
       markTestSkipped('not selected');
       return;
     }
+    if (coolGate) await tester.runAsync(() => waitForCoolDown(name));
     final record = FlowRecord(name);
     final d = Driver(tester, record);
     try {
@@ -525,7 +549,7 @@ void flow(
         await writeRecord(record);
       }
     }
-  }, timeout: Timeout(timeout));
+  }, timeout: Timeout(coolGate ? timeout + coolWaitLimit : timeout));
 }
 
 Future<File> settingsFile() async =>

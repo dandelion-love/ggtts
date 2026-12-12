@@ -27,7 +27,16 @@ Run it from the repository on a host with `adb`, Flutter and the app's Android n
 ```sh
 python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --fresh
 python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story-154,long-chunks
+python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --fresh --cool-to 33
 ```
+
+* `--cool-to C` measures every flow cold ([#1013](https://github.com/dandelion-love/ggtts/issues/1013)). Before each
+  flow the test names it in `ui-flows/cool-wait.txt` and waits. The runner rests the phone at least `--cool-min-s`
+  (120 s), then until the battery and the processor's `AP` sensor (where the phone has one) read C or below, and then
+  writes `ui-flows/cool-go.txt`. After `--cool-max-s` (40 min) the flow starts anyway and the wait is recorded as
+  timed out. The report's `cool_downs` lists each wait: the flow, the seconds, the temperatures at its start and end,
+  and whether it timed out. Without the option nothing waits. All flows still run in one report, as the release gate
+  needs.
 
 * It installs the app as `dev.ggtts.ggtts_app.uiflows` (`GGTTS_UI_FLOWS=1` adds the suffix to the debug build), so a
   run never replaces or uninstalls the installed app, and `flutter test` runs with `--no-uninstall`, so later runs

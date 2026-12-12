@@ -146,6 +146,33 @@ cd apps/flutter && flutter analyze && flutter test
 GGTTS_LIB=native/linux-x64/libggtts_ffi.so dart run tool/smoke.dart /tmp/spike.wav
 ```
 
+## Offline live read timing replay
+
+An opt-in `device_flows.py --flows live-benchmark` output can be packaged and replayed
+without the phone. `build_read_timing_bundle.py` verifies the profile's public fixture
+source hash and exact text before it writes the separate `catalog.json`; the manifest
+contains only its hash, and traces remain text-free. The replay verifies the catalog
+digest, each text digest and Unicode-scalar length. It shows the complete public passage
+and offers per-piece highlighting only when native end-exclusive spans cover the passage
+in order with no gaps or overlap. Otherwise it displays the passage with an explicit
+unavailable context state.
+
+The report keeps run gate verdicts separate from individual read completion, and carries
+attempt, device model, app/native revisions, native library digests, model, voice and
+decoder where reported. Missing fields remain `unknown`. A piece shortage from native
+delivery timing is a different quantity from a legacy callback summary's longest gap:
+the Fold5 gate read's 475 ms shortage is not the v1.0.9 callback reference's 195 ms
+longest-gap summary, and no individual reference arrivals can be reconstructed from that
+summary.
+
+```bash
+python tool/device_flows.py --serial <device> --out /tmp/read-gate --flows live-benchmark
+python tool/build_read_timing_bundle.py --out /tmp/read-bundle --run fold5 gate-2 /tmp/read-gate
+dart run tool/replay_read_timing.dart --bundle /tmp/read-bundle --out /tmp/read-replay
+python tool/test_build_read_timing_bundle.py
+dart run tool/test_replay_read_timing.dart
+```
+
 `--dart-define=GGTTS_AUTOSPEAK=true` makes a build speak on launch and log to `flutter` in logcat, so a device
 check needs no tap. The app must be in the foreground: Android freezes it behind the lock screen.
 

@@ -5,7 +5,15 @@ import 'package:crypto/crypto.dart';
 import 'package:ggtts_app/read_timing.dart';
 
 Future<void> main() async {
-  final events = _events();
+  final profile = jsonDecode(
+    await File('apps/flutter/assets/benchmark/live-read-1.json').readAsString(),
+  ) as Map;
+  final fixture = (profile['texts'] as List).cast<Map>().firstWhere(
+    (e) => e['id'] == 'hk-100-b',
+  );
+  final passage = fixture['text'] as String;
+  final split = passage.runes.length ~/ 2;
+  final events = _events(passage.runes.length, split);
   final traceText = _jsonl(events);
   final trace = ReadTimingTrace.parseJsonLines(traceText);
   final expected = const ReadTimingReducer()
@@ -17,16 +25,20 @@ Future<void> main() async {
     final out = Directory('${temp.path}/out');
     final catalog = {
       'format': 'ggtts-public-fixture-catalog/1',
-      'profile_id': 'test-profile',
-      'source_sha256': 'a' * 64,
+      'profile_id': profile['id'],
+      'source_sha256': profile['texts_sha256'],
       'fixtures': {
         'hk-100-b': {
           'language': 'zh-HK',
           'kind': 'public_cantonese_read',
-          'source': 'public-fixture#hk-100-b',
-          'nominal_size': 98,
-          'actual_length': 98,
-          'planned_spans': null,
+          'source':
+              'crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json#hk-100-b',
+          'nominal_size': fixture['size'],
+          'actual_length': passage.runes.length,
+          'text': passage,
+          'text_sha256': sha256.convert(utf8.encode(passage)).toString(),
+          'span_index': 'unicode_scalar_end_exclusive_identity',
+          'planned_spans': 'from_native_trace_per_read',
         },
       },
     };
@@ -77,6 +89,15 @@ Future<void> main() async {
       detail.contains('Run gate: fail'),
       'detail report conflates run gate and read completion',
     );
+    _expect(
+      detail.contains('Highlight piece') && detail.contains('<mark'),
+      'detail omits selectable native source-span highlight',
+    );
+    final passageHtml = detail.replaceAll(RegExp(r'</?mark[^>]*>'), '');
+    _expect(
+      passageHtml.contains(passage),
+      'detail omits pinned public passage',
+    );
     final outputManifest = jsonDecode(
       await File('${out.path}/replay-manifest.json').readAsString(),
     ) as Map;
@@ -112,9 +133,29 @@ Future<void> main() async {
 
     // Plant +100 ms at the second arrival and refresh the payload hash. The app
     // snapshot stays pinned, so replay must reject the moved plotted boundary.
-    final delayed = _events()
-      ..[7] = {..._events()[7], 'offset_ms': 12081}
-      ..[8] = {..._events()[8], 'offset_ms': 12081};
+    final delayed = _events(passage.runes.length, split)
+      ..[_index(
+        _events(passage.runes.length, split),
+        'piece_stage',
+        'p1',
+        'delivery',
+      )] = {
+        ..._event(
+          _events(passage.runes.length, split),
+          'piece_stage',
+          'p1',
+          'delivery',
+        ),
+        'offset_ms': 12081,
+      }
+      ..[_index(
+        _events(passage.runes.length, split),
+        'piece_delivery',
+        'p1',
+      )] = {
+        ..._event(_events(passage.runes.length, split), 'piece_delivery', 'p1'),
+        'offset_ms': 12081,
+      };
     final delayedBytes = utf8.encode(_jsonl(delayed));
     await File('${bundle.path}/gate.jsonl').writeAsBytes(delayedBytes);
     final changed = _manifest(catalogBytes, delayedBytes, expected);
@@ -133,19 +174,120 @@ Future<void> main() async {
       'unexpected planted failure',
     );
 
+    // The 475 ms per-piece shortage is a different measurement from the
+    // v1.0.9 callback summary's 195 ms longest gap. Preserve each as its own
+    // quantity; there are no reference arrivals to infer from that summary.
+    final measured = _events(passage.runes.length, split);
+    _replaceOffset(measured, 'piece_stage', 'p0', 'delivery', 6729);
+    _replaceOffset(measured, 'piece_delivery', 'p0', null, 6729);
+    _replaceOffset(measured, 'piece_stage', 'p1', 'delivery', 10864);
+    _replaceOffset(measured, 'piece_delivery', 'p1', null, 10864);
+    final measuredSnapshot = const ReadTimingReducer()
+        .reduce(
+          ReadTimingTrace.parseJsonLines(_jsonl(measured)),
+          legacyRtf: 0.73,
+        )
+        .toJson();
+    final measuredPiece = (measuredSnapshot['pieces'] as List)[1] as Map;
+    const legacyLongestGap = 195;
+    _expect(
+      measuredPiece['shortage_ms'] == 475,
+      'gate shortage did not remain 475 ms',
+    );
+    _expect(
+      measuredPiece['shortage_ms'] != legacyLongestGap,
+      'mixed native shortage with callback summary',
+    );
+
+    // Regenerate both native events and the app snapshot after the +100 ms
+    // plant. A coherent replay succeeds and reports a 575 ms shortage.
+    final regenerated = measured
+      ..[_index(measured, 'piece_stage', 'p1', 'delivery')] = {
+        ..._event(measured, 'piece_stage', 'p1', 'delivery'),
+        'offset_ms': 10964,
+      }
+      ..[_index(measured, 'piece_delivery', 'p1')] = {
+        ..._event(measured, 'piece_delivery', 'p1'),
+        'offset_ms': 10964,
+      };
+    final regeneratedText = _jsonl(regenerated);
+    final regeneratedBytes = utf8.encode(regeneratedText);
+    final regeneratedSnapshot = const ReadTimingReducer()
+        .reduce(
+          ReadTimingTrace.parseJsonLines(regeneratedText),
+          legacyRtf: 0.73,
+        )
+        .toJson();
+    await File('${bundle.path}/gate.jsonl').writeAsBytes(regeneratedBytes);
+    await _writeJson(
+      File('${bundle.path}/manifest.json'),
+      _manifest(catalogBytes, regeneratedBytes, regeneratedSnapshot),
+    );
+    final regeneratedOut = Directory('${temp.path}/out-regenerated');
+    final regeneratedResult = await _run(cli, bundle, regeneratedOut);
+    if (regeneratedResult.exitCode != 0) {
+      throw StateError(
+        'coherent +100 ms replay failed: ${regeneratedResult.stderr}',
+      );
+    }
+    final regeneratedSvg = await File(
+      '${regeneratedOut.path}/fold5-gate1-hk-100-b.svg',
+    ).readAsString();
+    _expect(
+      regeneratedSvg.contains('shortage 575 ms'),
+      'coherent +100 ms replay did not show 575 ms',
+    );
+
+    final missingSpans = regenerated
+        .map((event) => Map<String, Object?>.from(event)..remove('source_span'))
+        .toList();
+    final missingSpansText = _jsonl(missingSpans);
+    final missingSpansBytes = utf8.encode(missingSpansText);
+    final missingSpansSnapshot = const ReadTimingReducer()
+        .reduce(
+          ReadTimingTrace.parseJsonLines(missingSpansText),
+          legacyRtf: 0.73,
+        )
+        .toJson();
+    await File('${bundle.path}/gate.jsonl').writeAsBytes(missingSpansBytes);
+    await _writeJson(
+      File('${bundle.path}/manifest.json'),
+      _manifest(catalogBytes, missingSpansBytes, missingSpansSnapshot),
+    );
+    final missingSpansOut = Directory('${temp.path}/out-missing-spans');
+    final missingSpansResult = await _run(cli, bundle, missingSpansOut);
+    if (missingSpansResult.exitCode != 0) {
+      throw StateError(
+        'missing-span replay failed: ${missingSpansResult.stderr}',
+      );
+    }
+    final missingSpansHtml = await File(
+      '${missingSpansOut.path}/fold5-gate1-hk-100-b.html',
+    ).readAsString();
+    _expect(
+      missingSpansHtml.contains('Highlight unavailable') &&
+          !missingSpansHtml.contains('<mark'),
+      'replay highlighted without verified native spans',
+    );
+
     // A lead-only plant moves estimated retained-sample estimate by 3 s while preserving the
     // callback time, retained duration and retained RTF.
-    final base = _events();
-    final withLead = _events();
-    withLead[4] = {
-      ...withLead[4],
+    final base = _events(passage.runes.length, split);
+    final withLead = _events(passage.runes.length, split);
+    final p0DeliveryIndex = _index(withLead, 'piece_delivery', 'p0');
+    withLead[p0DeliveryIndex] = {
+      ...withLead[p0DeliveryIndex],
       'delivered_samples': 6660,
       'ranges': [
         {'kind': 'lead', 'start': 0, 'end': 3000},
         {'kind': 'retained', 'start': 3000, 'end': 6660},
       ],
     };
-    withLead[9] = {...withLead[9], 'delivered_samples': 6677};
+    final readEndIndex = withLead.indexWhere((e) => e['ev'] == 'read_end');
+    withLead[readEndIndex] = {
+      ...withLead[readEndIndex],
+      'delivered_samples': 6677,
+    };
 
     final baseSnapshot = const ReadTimingReducer().reduce(
       ReadTimingTrace.parseJsonLines(_jsonl(base)),
@@ -169,19 +311,19 @@ Future<void> main() async {
       'lead changed retained RTF',
     );
     stdout.writeln(
-      'timing replay fixture passed: 857 ms, no-op, hash-refreshed delay rejection, lead onset',
+      'timing replay fixture passed: 857 ms, 475 vs callback 195 separated, coherent +100 ms => 575, Unicode highlights, lead onset',
     );
   } finally {
     await temp.delete(recursive: true);
   }
 }
 
-List<Map<String, Object?>> _events() => [
+List<Map<String, Object?>> _events(int length, int split) => [
   {
     'format': 'ggtts-read-timing/1',
     'ev': 'read_start',
     'read_id': 'r0',
-    'origin': 'render_start',
+    'origin': 'read_start',
     'offset_ms': 0,
   },
   {
@@ -191,7 +333,17 @@ List<Map<String, Object?>> _events() => [
     'piece_id': 'p0',
     'order': 0,
     'chars': 81,
+    'source_span': {'start_char': 0, 'end_char': split},
     'planned_arrival': {'kind': 'unsupported'},
+  },
+  {
+    'format': 'ggtts-read-timing/1',
+    'ev': 'piece_stage',
+    'read_id': 'r0',
+    'piece_id': 'p1',
+    'order': 1,
+    'stage': 'row_completion',
+    'status': 'unsupported',
   },
   {
     'format': 'ggtts-read-timing/1',
@@ -221,9 +373,12 @@ List<Map<String, Object?>> _events() => [
     'frames': 1,
     'stop': 'eos',
     'sample_rate': 1000,
+    'decoded_samples': 3660,
+    'decoded_sample_rate': 1000,
+    'trim_lead_samples': 0,
+    'trim_tail_samples': 0,
     'delivered_samples': 3660,
     'ranges': [
-      {'kind': 'lead', 'start': 0, 'end': 0},
       {'kind': 'retained', 'start': 0, 'end': 3660},
     ],
   },
@@ -234,6 +389,7 @@ List<Map<String, Object?>> _events() => [
     'piece_id': 'p1',
     'order': 1,
     'chars': 17,
+    'source_span': {'start_char': split, 'end_char': length},
     'planned_arrival': {'kind': 'unsupported'},
   },
   {
@@ -264,6 +420,10 @@ List<Map<String, Object?>> _events() => [
     'frames': 1,
     'stop': 'eos',
     'sample_rate': 1000,
+    'decoded_samples': 17,
+    'decoded_sample_rate': 1000,
+    'trim_lead_samples': 0,
+    'trim_tail_samples': 0,
     'delivered_samples': 17,
     'ranges': [
       {'kind': 'retained', 'start': 0, 'end': 17},
@@ -281,13 +441,45 @@ List<Map<String, Object?>> _events() => [
 String _jsonl(List<Map<String, Object?>> events) =>
     '${events.map(jsonEncode).join('\n')}\n';
 
+int _index(
+  List<Map<String, Object?>> events,
+  String kind,
+  String pieceId, [
+  String? stage,
+]) => events.indexWhere(
+  (event) =>
+      event['ev'] == kind &&
+      event['piece_id'] == pieceId &&
+      (stage == null || event['stage'] == stage),
+);
+
+Map<String, Object?> _event(
+  List<Map<String, Object?>> events,
+  String kind,
+  String pieceId, [
+  String? stage,
+]) => events[_index(events, kind, pieceId, stage)];
+
+void _replaceOffset(
+  List<Map<String, Object?>> events,
+  String kind,
+  String pieceId,
+  String? stage,
+  int offset,
+) {
+  final index = _index(events, kind, pieceId, stage);
+  events[index] = {...events[index], 'offset_ms': offset};
+}
+
 Map<String, Object?> _manifest(
   List<int> catalog,
   List<int> trace,
   Map<String, Object?> snapshot,
 ) => {
   'format': 'ggtts-read-timing-bundle/1',
-  'profile_id': 'test-profile',
+  'profile_id': 'live-read-1',
+  'texts_source_sha256':
+      'd01dee84be929d672285739c36e303abe93cd8bcbe316ba4d3d180a0fca5ddd6',
   'catalog_file': 'catalog.json',
   'payloads': {
     'catalog.json': sha256.convert(catalog).toString(),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package device_flows outputs as a text-free, hash-pinned timing replay bundle.
+"""Package device_flows output with a verified public fixture catalog and text-free traces.
 
 Example:
   python apps/flutter/tool/build_read_timing_bundle.py --out /tmp/read-timing \
@@ -73,6 +73,14 @@ def validate_trace(data: bytes, where: str) -> dict[str, Any]:
 
 
 def catalog(profile: dict[str, Any]) -> dict[str, Any]:
+    source = (APP.parent.parent / profile.get("texts_source", "")).resolve()
+    if not source.is_file() or digest(source.read_bytes()) != profile.get("texts_sha256"):
+        raise SystemExit("bundle: pinned public fixture source is missing or its hash differs")
+    try:
+        source_rows = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"bundle: invalid pinned public fixture source: {exc}") from exc
+    source_by_id = {row.get("id"): row for row in source_rows if isinstance(row, dict)}
     ids = set()
     fixtures = {}
     for text in profile.get("texts", []):
@@ -85,13 +93,20 @@ def catalog(profile: dict[str, Any]) -> dict[str, Any]:
         size = text.get("size")
         if not isinstance(size, int) or size <= 0 or not isinstance(text.get("text"), str):
             raise SystemExit(f"bundle: invalid public fixture {ident}")
+        pinned = source_by_id.get(ident)
+        if not isinstance(pinned, dict) or pinned.get("text") != text["text"] or pinned.get("target") != size:
+            raise SystemExit(f"bundle: fixture {ident} differs from pinned public source")
+        passage = text["text"]
         fixtures[ident] = {
             "language": "zh-HK",
             "kind": "public_cantonese_read",
             "source": f"crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json#{ident}",
             "nominal_size": size,
-            "actual_length": len(text["text"].replace("\n", "")),
-            "planned_spans": None,
+            "actual_length": len(passage),
+            "text": passage,
+            "text_sha256": digest(passage.encode("utf-8")),
+            "span_index": "unicode_scalar_end_exclusive_identity",
+            "planned_spans": "from_native_trace_per_read",
         }
     if not fixtures or profile.get("texts_sha256") is None:
         raise SystemExit("bundle: profile has no pinned fixture catalog")
@@ -148,7 +163,16 @@ def build_run(run_dir: Path, device: str, attempt: str, fixtures: dict[str, Any]
         "native_artifact_sha256": host.get("native"),
         "decoder": options.get("codec_runtime_observed"),
         "model_identity": options.get("selected_model"),
-        "seed": render_settings.get("seed", "not_set") if live.get("report_unavailable") is not True else None,
+        "voice_identity": (options.get("load_non_file_settings") or {}).get("speaker") if isinstance(options.get("load_non_file_settings"), dict) else None,
+        "seed": (
+            None if live.get("report_unavailable") is True else {
+                "kind": "story_seed_salt",
+                "value": render_settings.get("seed_salt") if "seed_salt" in render_settings else ("" if "seed" not in render_settings else None),
+                "source": "render_document" if "seed_salt" in render_settings else (
+                    "unknown_exact_seed_is_not_story_salt" if "seed" in render_settings else "core_default_empty_salt"
+                ),
+            }
+        ),
         "settings_sha256": None if live.get("report_unavailable") is True else digest(canonical(options)),
         "profile_sha256": digest(profile_path.read_bytes()),
         "clock_units": {"event_offset": "ms since read_start", "sample_ranges": "samples at declared sample_rate"},
@@ -178,6 +202,12 @@ def build_run(run_dir: Path, device: str, attempt: str, fixtures: dict[str, Any]
             "legacy_rtf": item.get("rtf") if item else None,
             "run_gate_status": run["gate_status"],
             "trace_status": item.get("timing_trace_status", "not_recorded") if item else "not_recorded",
+            "model_identity": run["model_identity"],
+            "voice_identity": run["voice_identity"],
+            "decoder": run["decoder"],
+            "app_revision": run["app_revision"],
+            "native_revision": run["native_revision"],
+            "native_artifact_sha256": run["native_artifact_sha256"],
         }
         if item:
             row["timing_snapshot"] = item.get("timing_snapshot")
@@ -204,6 +234,12 @@ def build_run(run_dir: Path, device: str, attempt: str, fixtures: dict[str, Any]
                 payloads[rel_posix] = digest(trace_data)
                 row["read_id"] = trace["read_id"]
                 row["trace_file"] = rel_posix
+                events = [json.loads(line) for line in trace_data.decode("utf-8").splitlines() if line.strip()]
+                row["planned_spans"] = [
+                    {"piece_id": event["piece_id"], **event["source_span"]}
+                    for event in events if event.get("ev") == "piece_plan" and isinstance(event.get("source_span"), dict)
+                ]
+                row["span_coverage"] = "present" if row["planned_spans"] else "unavailable"
             elif row["completion"] == "completed":
                 raise SystemExit(f"bundle: completed read {fixture_id} has no timing trace")
         if item is None or not row.get("trace_file"):
@@ -216,6 +252,7 @@ def build_run(run_dir: Path, device: str, attempt: str, fixtures: dict[str, Any]
     run["metadata_missing"] = [
         key for key in required_metadata
         if run.get(key) is None or run.get(key) == "unknown"
+        or (key == "seed" and (not isinstance(run.get(key), dict) or run["seed"].get("value") is None))
         or (key == "native_artifact_sha256" and not run.get(key))
     ]
     if live.get("report_unavailable") is True:
@@ -246,6 +283,7 @@ def build(args: argparse.Namespace) -> int:
     manifest = {
         "format": "ggtts-read-timing-bundle/1",
         "profile_id": profile.get("id"),
+        "texts_source_sha256": profile.get("texts_sha256"),
         "catalog_file": "catalog.json",
         "payloads": payloads,
         "runs": runs,

@@ -29,10 +29,15 @@ Future<void> main(List<String> args) async {
       jsonDecode(await catalogFile.readAsString()),
       'catalog',
     );
+    if (catalog['profile_id'] != manifest['profile_id'] ||
+        catalog['source_sha256'] != manifest['texts_source_sha256']) {
+      throw const FormatException('catalog and manifest fixture pins differ');
+    }
     if (catalog['format'] != 'ggtts-public-fixture-catalog/1') {
       throw const FormatException('unsupported fixture catalog');
     }
     final fixtures = _object(catalog['fixtures'], 'catalog fixtures');
+    _validateCatalog(catalog, fixtures);
     final reads = manifest['reads'];
     _validateReadIndex(reads, fixtures, manifest['runs']);
     if (reads is! List || reads.isEmpty)
@@ -63,6 +68,7 @@ Future<void> main(List<String> args) async {
         replayed.add({
           ...row,
           'replay_status': 'unavailable',
+          'clip_context_status': 'unavailable',
           'snapshot': null,
         });
         continue;
@@ -94,16 +100,22 @@ Future<void> main(List<String> args) async {
         throw FormatException('app and offline snapshot differ for $key');
       }
       final snapshot = actual.toJson();
-      replayed.add({...row, 'replay_status': 'verified', 'snapshot': snapshot});
+      final context = _clipContext(fixtures[fixture], snapshot);
+      replayed.add({
+        ...row,
+        ...context,
+        'replay_status': 'verified',
+        'snapshot': snapshot,
+      });
       final stem = '$device-$attempt-$fixture';
       await File('${out.path}/$stem.json').writeAsString(
         const JsonEncoder.withIndent('  ')
-                .convert({...row, 'snapshot': snapshot}) +
+                .convert({...row, ...context, 'snapshot': snapshot}) +
             '\n',
       );
       await File('${out.path}/$stem.svg').writeAsString(_svg(row, snapshot));
       await File('${out.path}/$stem.html')
-          .writeAsString(_detailHtml(row, snapshot));
+          .writeAsString(_detailHtml({...row, ...context}, snapshot));
     }
     if (clocks.length > 1)
       throw FormatException('incompatible clock origins: ${clocks.join(', ')}');
@@ -220,6 +232,68 @@ void _validatePrivacy(ReadTimingTrace trace) {
   for (final event in trace.events) {
     visit(event);
   }
+}
+
+void _validateCatalog(
+  Map<String, Object?> catalog,
+  Map<String, Object?> fixtures,
+) {
+  if (catalog['source_sha256'] is! String ||
+      !RegExp(r'^[0-9a-f]{64}$').hasMatch(catalog['source_sha256'] as String)) {
+    throw const FormatException('catalog has no pinned public-source digest');
+  }
+  for (final entry in fixtures.entries) {
+    final fixture = _object(entry.value, 'fixture ${entry.key}');
+    final text = fixture['text'];
+    if (text is! String ||
+        fixture['language'] != 'zh-HK' ||
+        fixture['kind'] != 'public_cantonese_read' ||
+        fixture['span_index'] != 'unicode_scalar_end_exclusive_identity' ||
+        fixture['actual_length'] != text.runes.length ||
+        fixture['text_sha256'] != _hex(_sha256(utf8.encode(text)))) {
+      throw FormatException(
+        'invalid pinned public fixture context: ${entry.key}',
+      );
+    }
+  }
+}
+
+Map<String, Object?> _clipContext(
+  Object? fixtureValue,
+  Map<String, Object?> snapshot,
+) {
+  final fixture = fixtureValue is Map ? fixtureValue : const {};
+  final text = fixture['text'];
+  final pieces =
+      (snapshot['pieces'] as List? ?? const []).whereType<Map>().toList()
+        ..sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
+  final spans = <Map>[];
+  var cursor = 0;
+  var valid = text is String && pieces.isNotEmpty;
+  for (final piece in pieces) {
+    final span = piece['source_span'];
+    if (span is! Map ||
+        span['start_char'] is! int ||
+        span['end_char'] is! int ||
+        span['start_char'] != cursor ||
+        span['end_char'] <= cursor ||
+        span['end_char'] > (text is String ? text.runes.length : 0)) {
+      valid = false;
+      break;
+    }
+    spans.add({
+      'piece_id': piece['piece_id'],
+      'start_char': span['start_char'],
+      'end_char': span['end_char'],
+    });
+    cursor = span['end_char'] as int;
+  }
+  valid = valid && text is String && cursor == text.runes.length;
+  return {
+    'clip_context_status': valid ? 'verified' : 'highlight_unavailable',
+    'fixture_context': fixture,
+    'verified_planned_spans': valid ? spans : null,
+  };
 }
 
 void _validateRuns(Object? value) {
@@ -473,6 +547,49 @@ String _detailHtml(Map<String, Object?> read, Map<String, Object?> snapshot) {
     '<p>Device ${_xml(read['device'])} · attempt ${_xml(read['attempt'])} · fixture ${_xml(read['fixture_id'])}</p>',
   );
   out.write(
+    '<p>Language: ${_xml(read['fixture_context'] is Map ? (read['fixture_context'] as Map)['language'] ?? 'unknown' : 'unknown')} · kind: ${_xml(read['fixture_context'] is Map ? (read['fixture_context'] as Map)['kind'] ?? 'unknown' : 'unknown')} · model: ${_xml(read['model_identity'] ?? 'unknown')} · voice: ${_xml(read['voice_identity'] ?? 'unknown')} · decoder: ${_xml(read['decoder'] ?? 'unknown')} · app revision: ${_xml(read['app_revision'] ?? 'unknown')} · native revision: ${_xml(read['native_revision'] ?? 'unknown')} · actual length: ${read['fixture_context'] is Map ? _xml((read['fixture_context'] as Map)['actual_length'] ?? 'unknown') : 'unknown'} scalars</p>',
+  );
+  out.write(
+    '<p>Run verdict: ${_xml(read['run_gate_status'] ?? 'unknown')} · read verdict: ${_xml(read['completion'] ?? 'unknown')} · clip context: ${_xml(read['clip_context_status'] ?? 'unavailable')} · missing values are shown as unknown.</p>',
+  );
+  final context = read['fixture_context'];
+  if (context is Map && context['text'] is String) {
+    final passage = context['text'] as String;
+    final spanList = read['verified_planned_spans'];
+    if (spanList is List && spanList.isNotEmpty) {
+      out.write(
+        '<label for="piece-select">Highlight piece: </label><select id="piece-select"><option value="all">All planned spans</option>',
+      );
+      for (var i = 0; i < spanList.length; i++) {
+        final span = spanList[i] as Map;
+        out.write('<option value="$i">${_xml(span['piece_id'])}</option>');
+      }
+      out.write('</select><pre class="passage">');
+      final runes = passage.runes.toList();
+      var cursor = 0;
+      for (var i = 0; i < spanList.length; i++) {
+        final span = spanList[i] as Map;
+        final start = span['start_char'] as int;
+        final end = span['end_char'] as int;
+        out.write(_xml(String.fromCharCodes(runes.sublist(cursor, start))));
+        out.write(
+          '<mark data-piece="$i">${_xml(String.fromCharCodes(runes.sublist(start, end)))}</mark>',
+        );
+        cursor = end;
+      }
+      out.write(_xml(String.fromCharCodes(runes.sublist(cursor))));
+      out.write(
+        '</pre><script>const s=document.querySelector("#piece-select");s.addEventListener("change",()=>document.querySelectorAll("mark").forEach(m=>m.classList.toggle("active",s.value==="all"||s.value===m.dataset.piece)));</script><style>mark{background:#ddd}mark.active{background:#ffcc66}.passage{white-space:pre-wrap;font:1.1rem/1.8 sans-serif}</style>',
+      );
+    } else {
+      out.write(
+        '<p>Highlight unavailable: native source spans do not verify full passage coverage.</p><pre class="passage">${_xml(passage)}</pre><style>.passage{white-space:pre-wrap;font:1.1rem/1.8 sans-serif}</style>',
+      );
+    }
+  } else {
+    out.write('<p>Public fixture passage unavailable.</p>');
+  }
+  out.write(
     '<p>Read completion: ${_xml(read['completion'])}. Run gate: ${_xml(read['run_gate_status'])}. Clock origin: ${_xml(snapshot['clock_origin'])}. Presentation: ${_xml(snapshot['presentation'])}.</p>',
   );
   out.write(
@@ -499,13 +616,13 @@ String _detailHtml(Map<String, Object?> read, Map<String, Object?> snapshot) {
 
 String _html(List<Map<String, Object?>> reads, Map<String, Object?> summary) {
   final buffer = StringBuffer(
-    '<!doctype html><meta charset="utf-8"><title>Read timing replay</title><h1>Read timing replay</h1><p>Estimated playback and observed events are distinguished in the report; presentation remains unknown unless the source recorded it.</p><table><thead><tr><th>Device</th><th>Attempt</th><th>Fixture</th><th>Read completion</th><th>Run gate</th><th>Replay</th><th>Retained RTF</th><th>Details</th></tr></thead><tbody>',
+    '<!doctype html><meta charset="utf-8"><title>Read timing replay</title><h1>Read timing replay</h1><p>Estimated playback and observed events are distinguished in the report; presentation remains unknown unless the source recorded it. Run verdict and read completion are separate. A native piece shortage is not a legacy callback-summary gap.</p><table><thead><tr><th>Device</th><th>Attempt</th><th>Fixture</th><th>Read completion</th><th>Run gate</th><th>Clip context</th><th>Replay</th><th>Model</th><th>Voice</th><th>Decoder</th><th>Retained RTF</th><th>Details</th></tr></thead><tbody>',
   );
   for (final read in reads) {
     final snapshot = read['snapshot'] as Map?;
     final stem = '${read['device']}-${read['attempt']}-${read['fixture_id']}';
     buffer.write(
-      '<tr><td>${_xml(read['device'])}</td><td>${_xml(read['attempt'])}</td><td>${_xml(read['fixture_id'])}</td><td>${_xml(read['completion'])}</td><td>${_xml(read['run_gate_status'])}</td><td>${_xml(read['replay_status'])}</td><td>${snapshot?['retained_rtf'] ?? 'unknown'}</td><td><a href="$stem.html">details</a> · <a href="$stem.json">JSON</a></td></tr>',
+      '<tr><td>${_xml(read['device'])}</td><td>${_xml(read['attempt'])}</td><td>${_xml(read['fixture_id'])}</td><td>${_xml(read['completion'])}</td><td>${_xml(read['run_gate_status'])}</td><td>${_xml(read['clip_context_status'] ?? 'unavailable')}</td><td>${_xml(read['replay_status'])}</td><td>${_xml(read['model_identity'] ?? 'unknown')}</td><td>${_xml(read['voice_identity'] ?? 'unknown')}</td><td>${_xml(read['decoder'] ?? 'unknown')}</td><td>${snapshot?['retained_rtf'] ?? 'unknown'}</td><td>${read['replay_status'] == 'verified' ? '<a href="$stem.html">details</a> · <a href="$stem.json">JSON</a>' : 'unavailable'}</td></tr>',
     );
   }
   return '${buffer.toString()}</tbody></table>';

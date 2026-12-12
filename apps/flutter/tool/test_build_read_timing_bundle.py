@@ -26,14 +26,8 @@ class BundleBuildTest(unittest.TestCase):
             root = Path(tmp)
             run_dir = root / "failed-run"
             run_dir.mkdir()
-            profile = {
-                "format": "ggtts-benchmark-profile/1",
-                "id": "profile-fixture",
-                "texts_sha256": "a" * 64,
-                "texts": [{"id": "hk-100-b", "size": 98, "text": "PUBLIC FIXTURE TEXT"}],
-            }
-            profile_path = root / "profile.json"
-            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            profile = json.loads(bundle.PROFILE.read_text(encoding="utf-8"))
+            profile_path = bundle.PROFILE
             host = {
                 "phone": {"serial": "SECRET-SERIAL", "model": "fixture-phone"},
                 "commit": None,
@@ -54,23 +48,20 @@ class BundleBuildTest(unittest.TestCase):
             self.assertEqual(manifest["runs"][0]["run_completion"], "incomplete")
             self.assertFalse(manifest["runs"][0]["metadata_complete"])
             self.assertTrue(manifest["runs"][0]["report_unavailable"])
-            self.assertEqual(manifest["reads"][0]["completion"], "missing")
-            self.assertEqual(manifest["reads"][0]["replay_status"], "unavailable")
-            self.assertNotIn("trace_file", manifest["reads"][0])
+            self.assertEqual(len(manifest["reads"]), len(profile["texts"]))
+            self.assertTrue(all(row["completion"] == "missing" for row in manifest["reads"]))
+            self.assertTrue(all(row["replay_status"] == "unavailable" for row in manifest["reads"]))
+            self.assertTrue(all(row["trace_status"] == "not_recorded" for row in manifest["reads"]))
+            self.assertTrue(all("trace_file" not in row for row in manifest["reads"]))
 
     def test_measured_run_outputs_hash_pinned_text_free_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_dir = root / "run"
             run_dir.mkdir()
-            profile = {
-                "format": "ggtts-benchmark-profile/1",
-                "id": "profile-fixture",
-                "texts_sha256": "a" * 64,
-                "texts": [{"id": "hk-100-b", "size": 98, "text": "PUBLIC FIXTURE TEXT"}],
-            }
-            profile_path = root / "profile.json"
-            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            profile = json.loads(bundle.PROFILE.read_text(encoding="utf-8"))
+            profile_path = bundle.PROFILE
+            fixture_id = profile["texts"][0]["id"]
             options = {
                 "selected_model": "model-fixture",
                 "codec_runtime_observed": "decoder-fixture",
@@ -84,8 +75,8 @@ class BundleBuildTest(unittest.TestCase):
                 "options": options,
                 "thermal": {"start": {"battery_c": 25.0}, "end": {"battery_c": 26.0}},
                 "reads": [{
-                    "id": "hk-100-b",
-                    "size": 98,
+                    "id": fixture_id,
+                    "size": profile["texts"][0]["size"],
                     "completed": True,
                     "rtf": 0.73,
                     "timing_trace_jsonl": TRACE,
@@ -112,17 +103,26 @@ class BundleBuildTest(unittest.TestCase):
             manifest_bytes = (out / "manifest.json").read_bytes()
             manifest = json.loads(manifest_bytes)
             self.assertEqual(manifest["format"], "ggtts-read-timing-bundle/1")
-            self.assertEqual(len(manifest["reads"]), 1)
-            self.assertEqual(manifest["reads"][0]["trace_file"], "traces/fold5/gate1/hk-100-b.jsonl")
+            self.assertEqual(len(manifest["reads"]), len(profile["texts"]))
+            read = next(row for row in manifest["reads"] if row["fixture_id"] == fixture_id)
+            self.assertEqual(read["trace_file"], f"traces/fold5/gate1/{fixture_id}.jsonl")
             for relative, expected in manifest["payloads"].items():
                 self.assertEqual(hashlib.sha256((out / relative).read_bytes()).hexdigest(), expected)
-            published = manifest_bytes + (out / "catalog.json").read_bytes()
-            self.assertNotIn(b"PUBLIC FIXTURE TEXT", published)
+            published = manifest_bytes
+            self.assertNotIn(profile["texts"][0]["text"].encode("utf-8"), published)
             self.assertNotIn(b"SECRET-SERIAL", published)
             catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
-            self.assertNotIn("text", catalog["fixtures"]["hk-100-b"])
-            self.assertEqual(manifest["runs"][0]["run_completion"], "completed")
+            self.assertEqual(catalog["fixtures"][fixture_id]["text"], profile["texts"][0]["text"])
+            self.assertEqual(manifest["runs"][0]["run_completion"], "incomplete")
             self.assertEqual(manifest["runs"][0]["native_artifact_sha256"], host["native"])
+            self.assertEqual(manifest["runs"][0]["seed"], {
+                "kind": "story_seed_salt",
+                "value": "",
+                "source": "core_default_empty_salt",
+            })
+            bundle_bytes = b"".join(path.read_bytes() for path in out.rglob("*") if path.is_file())
+            self.assertNotIn(b"SECRET-SERIAL", bundle_bytes)
+            self.assertNotIn(str(run_dir).encode(), bundle_bytes)
 
 
 if __name__ == "__main__":

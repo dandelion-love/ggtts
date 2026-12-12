@@ -150,6 +150,43 @@ Future<void> main() async {
           await File('${out.path}/replay-manifest.json').readAsString(),
       'no-op changed the replay manifest',
     );
+    final selectedOut = Directory('${temp.path}/out-selected');
+    final selectedRun = await Process.run(Platform.resolvedExecutable, [
+      cli,
+      '--bundle',
+      bundle.path,
+      '--out',
+      selectedOut.path,
+      '--fixture',
+      'hk-100-b',
+    ]);
+    _expect(
+      selectedRun.exitCode == 0,
+      'selected replay failed: ${selectedRun.stderr}',
+    );
+    final selectedReceipt = jsonDecode(
+      await File('${selectedOut.path}/replay-manifest.json').readAsString(),
+    ) as Map;
+    _expect(
+      (selectedReceipt['selection'] as Map)['fixture'] == 'hk-100-b',
+      'replay receipt omitted its selector',
+    );
+    final selectedVerified = await Process.run(
+      Platform.environment['PYTHON'] ?? 'python',
+      [
+        File('apps/flutter/tool/verify_read_timing_replay.py').absolute.path,
+        '--dart',
+        Platform.resolvedExecutable,
+        '--bundle',
+        bundle.path,
+        '--out',
+        selectedOut.path,
+      ],
+    );
+    _expect(
+      selectedVerified.exitCode == 0,
+      'selected replay did not verify: ${selectedVerified.stderr}',
+    );
 
     // Plant +100 ms at the second arrival and refresh the payload hash. The app
     // snapshot stays pinned, so replay must reject the moved plotted boundary.
@@ -278,23 +315,37 @@ Future<void> main() async {
     );
     final alteredSvg =
         '${regeneratedSvg.replaceFirst('shortage 575 ms', 'shortage 475 ms')}\n';
-    await File('${regeneratedOut.path}/fold5-gate1-hk-100-b.svg')
-        .writeAsString(alteredSvg);
     _expect(
       (regeneratedManifest['payloads'] as Map)['fold5-gate1-hk-100-b.svg'] !=
           sha256Hex(utf8.encode(alteredSvg)),
       'altered regenerated SVG still matched its verified artifact manifest',
     );
+    (regeneratedManifest['payloads'] as Map)['fold5-gate1-hk-100-b.svg'] =
+        sha256Hex(utf8.encode(alteredSvg));
     await File('${regeneratedOut.path}/fold5-gate1-hk-100-b.svg')
         .writeAsString(alteredSvg);
+    await _writeJson(
+      File('${regeneratedOut.path}/replay-manifest.json'),
+      regeneratedManifest,
+    );
     final alteredVerification = await Process.run(
       Platform.environment['PYTHON'] ?? 'python',
-      [verifier, '--bundle', bundle.path, '--out', regeneratedOut.path],
+      [
+        verifier,
+        '--dart',
+        Platform.resolvedExecutable,
+        '--bundle',
+        bundle.path,
+        '--out',
+        regeneratedOut.path,
+      ],
     );
     _expect(
       alteredVerification.exitCode != 0 &&
-          alteredVerification.stderr.toString().contains('digest mismatch'),
-      'altered regenerated SVG passed standalone receipt verification',
+          alteredVerification.stderr.toString().contains(
+            'differs from regenerated output: fold5-gate1-hk-100-b.svg',
+          ),
+      'refreshed receipt let an altered SVG pass regeneration verification',
     );
 
     final missingSpans = regenerated

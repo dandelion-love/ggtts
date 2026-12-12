@@ -150,7 +150,7 @@ Future<void> main(List<String> args) async {
     );
     await File('${out.path}/index.html')
         .writeAsString(_html(replayed, summary));
-    await _writeOutputManifest(out, manifestBytes);
+    await _writeOutputManifest(out, manifestBytes, options);
     stdout.writeln(
       'Replayed ${replayed.length} indexed reads into ${out.path}',
     );
@@ -185,6 +185,7 @@ Map<String, String> _arguments(List<String> args) {
 Future<void> _writeOutputManifest(
   Directory out,
   List<int> inputManifest,
+  Map<String, String> options,
 ) async {
   final outputs = <String, Object?>{};
   await for (final entity in out.list(recursive: true, followLinks: false)) {
@@ -194,10 +195,17 @@ Future<void> _writeOutputManifest(
         .replaceAll('\\', '/');
     outputs[relative] = sha256Hex(await entity.readAsBytes());
   }
+  final sortedOutputs = Map<String, Object?>.fromEntries(
+    outputs.entries.toList()..sort((a, b) => a.key.compareTo(b.key)),
+  );
   final report = {
     'format': 'ggtts-read-timing-replay-output/1',
     'input_manifest_sha256': sha256Hex(inputManifest),
-    'payloads': outputs,
+    'selection': {
+      for (final key in ['device', 'attempt', 'fixture'])
+        if (options[key] != null) key: options[key],
+    },
+    'payloads': sortedOutputs,
   };
   await File('${out.path}/replay-manifest.json')
       .writeAsString(const JsonEncoder.withIndent('  ').convert(report) + '\n');

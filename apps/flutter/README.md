@@ -174,7 +174,9 @@ and does not sum or invent piece durations. If the aggregate is absent, generati
 stays unknown. Replay hashing is implemented locally with Dart and does not need pub get;
 the CLI imports the same `lib/read_timing.dart` reducer as the app through a relative
 source import. Keep that exact reducer beside the CLI in any runtime distribution. Use
-the standalone Python verifier to check generated artifacts against the replay receipt.
+the standalone Python verifier replays from the hashed input bundle in a fresh temporary
+directory and byte-compares every output, so changing a plotted boundary and refreshing
+its output hash still fails. Pass `--dart PATH` when Dart is not named `dart` on PATH.
 
 ```bash
 python tool/device_flows.py --serial <device> --out /tmp/read-gate --flows live-benchmark

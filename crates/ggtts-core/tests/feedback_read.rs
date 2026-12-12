@@ -16,6 +16,7 @@ fn fixture() -> Read {
         decoded_sample_rate: 24000,
         frames_generated: 1,
         timings: None,
+        stage_timings: None,
         trim_lead_samples: 0,
         trim_tail_samples: 0,
         trim_applied: false,

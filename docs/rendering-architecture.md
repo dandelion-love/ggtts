@@ -80,9 +80,13 @@ does not extend `ggtts-trace/3`: that format records model/replay events. Timing
 events use a per-read `read_start` monotonic origin, opaque read and piece IDs,
 and piece order. They contain no text, paths or PCM. Planned readiness is an
 estimate from the same `predict_playback` inputs used by live hold planning;
-measured callback delivery has its own observed offset. Generate, decode, judge
-and trim durations are recorded when measured, while an unavailable stage is
-explicitly marked unsupported. A piece plan carries source character indices
+measured callback delivery has its own observed offset. Per-piece decode, judge
+and trim durations are recorded when measured; shared batch generation is not
+apportioned to rows and its per-piece stage is marked unsupported. When measured,
+`read_end.generation_ms` carries the aggregate generation wall time for the read.
+It can support read-level retained RTF, but must not be treated as a piece's
+generation time. Unavailable stages are explicitly marked unsupported. A piece
+plan carries source character indices
 only when every rendered chunk exactly matches forward in the source; otherwise
 all source spans are omitted. Row-completion and ordered-wait offsets remain
 unsupported because their pipeline clock is not joined to the callback clock.

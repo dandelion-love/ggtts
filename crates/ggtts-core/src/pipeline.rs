@@ -179,6 +179,8 @@ pub struct ChunkRecord {
     pub frames_generated: u64,
     /// Per-chunk wall-clock stage totals when timing collection was requested.
     pub timings: Option<StageTimings>,
+    /// Per-piece observations before batched accounting combines overlapping stages.
+    pub stage_timings: Option<PieceStageTimings>,
     /// Raw decoded edge samples removed by the shared trim; zero when trimming was off.
     pub trim_lead_samples: usize,
     pub trim_tail_samples: usize,
@@ -228,6 +230,16 @@ pub struct StageTimings {
     /// The frame-level components' times inside `generate_ns`, summed over the same draws; `None` when the engine
     /// measured none ([`crate::components`]).
     pub components: Option<crate::components::ComponentTimings>,
+}
+
+/// Timing observations that can be attributed to one piece. An absent stage is
+/// unknown, including batched generation whose wall total spans several rows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PieceStageTimings {
+    pub generate_ns: Option<u128>,
+    pub decode_ns: Option<u128>,
+    pub judge_ns: Option<u128>,
+    pub trim_ns: Option<u128>,
 }
 
 impl Read {
@@ -506,6 +518,8 @@ pub struct KeptChunk {
     pub readings: Vec<(u32, serde_json::Value)>,
     /// Stage totals for this chunk's draws, when [`RenderOptions::measure_timings`] is set.
     pub timings: Option<StageTimings>,
+    /// Stage measurements attributable to this piece, independent of scheduler aggregation.
+    pub stage_timings: Option<PieceStageTimings>,
 }
 
 impl KeptChunk {
@@ -891,6 +905,8 @@ struct ChunkDraws {
     draws: Vec<DrawRecord>,
     readings: Vec<(u32, serde_json::Value)>,
     timings: Option<StageTimings>,
+    /// Batched generation time covers more than one row and must not be reported per piece.
+    shared_generate_timing: bool,
     /// The last judged draw's samples and codes: the kept one once the chunk is done.
     kept: Option<(Pcm, Codes)>,
 }
@@ -901,6 +917,7 @@ impl ChunkDraws {
             draws: Vec::new(),
             readings: Vec::new(),
             timings: opts.measure_timings.then(StageTimings::default),
+            shared_generate_timing: false,
             kept: None,
         }
     }
@@ -1190,6 +1207,7 @@ fn finish_chunk(
         draws,
         readings,
         mut timings,
+        shared_generate_timing,
         kept,
     } = acc;
     let (pcm, codes) = kept.expect("at least one draw");
@@ -1223,6 +1241,12 @@ fn finish_chunk(
             timings.trim_ns += started.elapsed().as_nanos();
         }
     }
+    let stage_timings = timings.map(|t| PieceStageTimings {
+        generate_ns: (!shared_generate_timing).then_some(t.generate_ns),
+        decode_ns: Some(t.decode_ns),
+        judge_ns: Some(t.judge_ns),
+        trim_ns: Some(t.trim_ns),
+    });
     Ok(KeptChunk {
         samples,
         sample_rate: pcm.sample_rate,
@@ -1233,6 +1257,7 @@ fn finish_chunk(
         draws,
         readings,
         timings,
+        stage_timings,
     })
 }
 
@@ -1680,6 +1705,7 @@ pub(crate) fn render_plan_with_offset(
             decoded_sample_rate: kept.sample_rate,
             frames_generated: kept.frames(),
             timings: kept.timings,
+            stage_timings: kept.stage_timings,
             trim_lead_samples: kept.trim_lead_samples,
             trim_tail_samples: kept.trim_tail_samples,
             trim_applied: kept.trim_applied,

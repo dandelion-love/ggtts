@@ -1137,6 +1137,7 @@ fn render_document_inner(
                 read_id: read_id.clone().expect("timing ID"),
                 status,
                 delivered_samples: Some(delivered),
+                generation_ms: None,
             });
             for event in terminal_events {
                 if let Ok(line) = event.to_json_line() {
@@ -1161,6 +1162,7 @@ fn render_document_inner(
                 read_id: read_id.clone().expect("timing ID"),
                 status: "cancelled",
                 delivered_samples: Some(delivered_piece_samples.iter().sum()),
+                generation_ms: None,
             });
             for event in terminal_events {
                 if let Ok(line) = event.to_json_line() {

@@ -65,6 +65,7 @@ struct Gen {
 struct Dec {
     log: Shared,
     delay: Duration,
+    vary_delay: bool,
     sendable: bool,
     /// Chunk 0's decode waits for chunk 1's first draw to start (see [`wait_for`]).
     rendezvous: bool,
@@ -119,6 +120,7 @@ impl SplitFake {
             dec: Dec {
                 log,
                 delay,
+                vary_delay: false,
                 sendable: true,
                 rendezvous: false,
                 carried: None,
@@ -262,7 +264,7 @@ impl ChunkDecoder for Dec {
         {
             wait_for(&self.log, "gen 1 0");
         }
-        std::thread::sleep(self.delay);
+        std::thread::sleep(self.delay + Duration::from_millis(if self.vary_delay { ms % 17 } else { 0 }));
         let amp = f32::from(f[2]) / 1000.0;
         let pad = (RATE as usize) * 3 / 10;
         let n = (ms as usize) * (RATE as usize) / 1000;
@@ -409,7 +411,13 @@ fn run(
     let mut codes = Vec::new();
     let mut keep = |i: usize, d: &DrawRecord, c: &Codes| codes.push((i, d.draw, c.clone()));
     // A cancellable render is not traced: the pipeline refuses cancellation beside a trace.
-    let mut trace = Recorder::new(if cancel.is_some() { 0 } else { 1 });
+    let mut trace = Recorder::new(
+        if cancel.is_some() || (opts.scheduler == "batched" && opts.measure_timings) {
+            0
+        } else {
+            1
+        },
+    );
     let mut hooks = Hooks::new();
     let mut pieces = Vec::new();
     let mut started = None;
@@ -1408,6 +1416,48 @@ fn early_batch_delivery_stays_ordered_and_keeps_timing_totals() {
     assert_eq!(c.code_predictor_calls, Some(2));
 }
 
+#[test]
+fn batched_generation_is_aggregate_and_decode_stays_per_row() {
+    let paragraphs = &stories()[2];
+    let render = |scheduler| {
+        let mut engine = batching(4);
+        engine.gen.refills = true;
+        engine.gen.delay = Duration::from_millis(1);
+        engine.dec.delay = Duration::from_millis(1);
+        engine.dec.vary_delay = true;
+        let mut opts = opts_for(scheduler, 0);
+        opts.measure_timings = true;
+        run(&mut engine, paragraphs, &opts, &mut DurationJudge, None, None)
+            .read
+            .unwrap()
+    };
+    let batched = render("batched");
+    assert!(batched.timings.unwrap().generate_ns > 0);
+    let shared = batched
+        .chunks
+        .iter()
+        .filter(|chunk| (1..4).contains(&chunk.i))
+        .collect::<Vec<_>>();
+    assert!(shared.len() >= 2);
+    assert!(shared
+        .iter()
+        .all(|chunk| chunk.stage_timings.unwrap().generate_ns.is_none()));
+    let decode = shared
+        .iter()
+        .map(|chunk| chunk.stage_timings.unwrap().decode_ns.unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        decode.windows(2).any(|pair| pair[0] != pair[1]),
+        "decode measurements were not row-specific: {decode:?}"
+    );
+
+    let sequential = render("sequential");
+    assert!(sequential
+        .chunks
+        .iter()
+        .all(|chunk| chunk.stage_timings.unwrap().generate_ns.is_some()));
+}
+
 /// Once a sink refuses an early row, no subsequent chunk may be handed out,
 /// even if more rows had already finished.
 #[test]
@@ -1501,13 +1551,13 @@ fn cancelling_after_an_early_batch_piece_stops_later_delivery() {
     assert!(!engine.lines().iter().any(|l| l == "end of batch"));
 }
 
-struct RejectSecondOnce {
+struct RejectBatchLastOnce {
     rejected: bool,
 }
-impl Judge for RejectSecondOnce {
+impl Judge for RejectBatchLastOnce {
     fn judge(&mut self, _: &Profile, _: &[f32], _: u32, text: &str) -> ggtts_core::audio::Judgement {
         std::thread::sleep(Duration::from_millis(2));
-        let reject = text == "二。" && !self.rejected;
+        let reject = text == "五。" && !self.rejected;
         if reject {
             self.rejected = true;
         }
@@ -1538,18 +1588,23 @@ fn early_row_redraw_preserves_order_and_component_accounting() {
         &mut engine,
         paragraphs,
         &opts,
-        &mut RejectSecondOnce { rejected: false },
+        &mut RejectBatchLastOnce { rejected: false },
         Some(&signal),
         Some(&mut sink),
     );
     let read = result.read.unwrap();
     assert_eq!(result.pieces, [0, 1, 2, 3, 4, 5]);
-    assert!(engine.lines().iter().any(|l| l == "gen 1 1"), "{:?}", engine.lines());
+    assert!(engine.lines().iter().any(|l| l == "gen 4 1"), "{:?}", engine.lines());
     let timing = read.timings.unwrap();
     assert!(timing.generate_ns >= 240_000_000);
     // Six chunks plus the rejected draw must all reach the totals.
     assert!(timing.decode_ns >= 70_000_000, "decode time lost: {timing:?}");
     assert!(timing.judge_ns >= 14_000_000, "judge time lost: {timing:?}");
+    let redraw_piece = read.chunks.iter().find(|chunk| chunk.i == 4).unwrap();
+    assert!(
+        redraw_piece.stage_timings.unwrap().decode_ns.unwrap() < redraw_piece.timings.unwrap().decode_ns,
+        "redraw row timing included deferred prior-row decode: {redraw_piece:?}"
+    );
     let components = timing.components.unwrap();
     assert_eq!(components.talker_steps, Some(3));
     assert_eq!(components.code_predictor_calls, Some(3));

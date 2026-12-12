@@ -141,7 +141,7 @@ pub fn events_for_read(
         push("extra_hold", punct_start + punctuation, delivered_samples);
         validate_ranges(&ranges, delivered_samples)?;
         let pid = format!("{i}");
-        let timings = record.timings;
+        let timings = record.stage_timings;
         events.push(Event::PieceStage {
             read_id: read_id.clone(),
             piece_id: pid.clone(),
@@ -152,10 +152,10 @@ pub fn events_for_read(
             duration_ms: None,
         });
         for (stage, duration) in [
-            ("generate", timings.map(|t| t.generate_ns)),
-            ("decode", timings.map(|t| t.decode_ns)),
-            ("judge", timings.map(|t| t.judge_ns)),
-            ("trim", timings.map(|t| t.trim_ns)),
+            ("generate", timings.and_then(|t| t.generate_ns)),
+            ("decode", timings.and_then(|t| t.decode_ns)),
+            ("judge", timings.and_then(|t| t.judge_ns)),
+            ("trim", timings.and_then(|t| t.trim_ns)),
         ] {
             let status = if stage == "trim" && !record.trim_applied {
                 "not_applicable"
@@ -220,6 +220,9 @@ pub fn events_for_read(
         read_id,
         status: "completed",
         delivered_samples: Some(read.samples.len()),
+        generation_ms: read
+            .timings
+            .map(|timings| (timings.generate_ns / 1_000_000).min(u64::MAX as u128) as u64),
     });
     Ok(events)
 }
@@ -266,6 +269,7 @@ pub enum Event {
         read_id: String,
         status: &'static str,
         delivered_samples: Option<usize>,
+        generation_ms: Option<u64>,
     },
 }
 
@@ -338,10 +342,17 @@ impl Event {
                 read_id,
                 status,
                 delivered_samples,
-            } => json!({
-                "format": FORMAT, "ev": "read_end", "read_id": read_id,
-                "status": status, "delivered_samples": delivered_samples
-            }),
+                generation_ms,
+            } => {
+                let mut value = json!({
+                    "format": FORMAT, "ev": "read_end", "read_id": read_id,
+                    "status": status, "delivered_samples": delivered_samples
+                });
+                if let Some(ms) = generation_ms {
+                    value["generation_ms"] = json!(ms);
+                }
+                value
+            }
         }
     }
 
@@ -473,6 +484,7 @@ mod tests {
                 read_id: "r0".into(),
                 status: "completed",
                 delivered_samples: Some(4),
+                generation_ms: Some(100),
             },
         ];
         let validator = jsonschema::validator_for(&schema).unwrap();
@@ -536,6 +548,7 @@ mod tests {
             decoded_sample_rate,
             frames_generated: 1,
             timings: None,
+            stage_timings: None,
             trim_lead_samples: 0,
             trim_tail_samples: 0,
             trim_applied: false,

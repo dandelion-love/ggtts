@@ -97,7 +97,8 @@
       "properties": {
         "format": { "const": "ggtts-read-timing/1" }, "ev": { "const": "read_end" },
         "read_id": { "$ref": "#/$defs/id" }, "status": { "enum": ["completed", "cancelled", "failed"] },
-        "delivered_samples": { "type": ["integer", "null"], "minimum": 0 }
+        "delivered_samples": { "type": ["integer", "null"], "minimum": 0 },
+        "generation_ms": { "$ref": "#/$defs/count", "description": "Observed aggregate generation time for the read; absent when unavailable. Never apportioned to pieces." }
       }
     }
   }

@@ -187,11 +187,11 @@ directory and byte-compares every output, so changing a plotted boundary and ref
 its output hash still fails. Pass `--dart PATH` when Dart is not named `dart` on PATH.
 
 ```bash
-python tool/device_flows.py --serial <device> --out /tmp/read-gate --flows live-benchmark
-python tool/build_read_timing_bundle.py --out /tmp/read-bundle --run fold5 gate-2 /tmp/read-gate
+python3 tool/device_flows.py --serial <device> --out /tmp/read-gate --flows live-benchmark
+python3 tool/build_read_timing_bundle.py --out /tmp/read-bundle --run fold5 gate-2 /tmp/read-gate
 dart tool/replay_read_timing.dart --bundle /tmp/read-bundle --out /tmp/read-replay
-python tool/verify_read_timing_replay.py --bundle /tmp/read-bundle --out /tmp/read-replay
-python tool/test_build_read_timing_bundle.py
+python3 tool/verify_read_timing_replay.py --bundle /tmp/read-bundle --out /tmp/read-replay
+python3 tool/test_build_read_timing_bundle.py
 dart tool/test_replay_read_timing.dart
 ```
 

@@ -5,14 +5,14 @@ import '../lib/read_timing.dart';
 import 'sha256.dart';
 
 Future<void> main() async {
-  final repoRoot = File.fromUri(Platform.script).parent.parent.parent.parent.path;
+  final appRoot = File.fromUri(Platform.script).parent.parent.path;
   _expect(
     sha256Hex(utf8.encode('abc')) ==
         'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
     'dependency-free SHA-256 failed its known vector',
   );
   final profile = jsonDecode(
-    await File('$repoRoot/apps/flutter/assets/benchmark/live-read-1.json').readAsString(),
+    await File('$appRoot/assets/benchmark/live-read-1.json').readAsString(),
   ) as Map;
   final fixture = (profile['texts'] as List).cast<Map>().firstWhere(
     (e) => e['id'] == 'hk-100-b',
@@ -78,7 +78,7 @@ Future<void> main() async {
     final manifest = _manifest(catalogBytes, traceBytes, expected);
     await _writeJson(File('${bundle.path}/manifest.json'), manifest);
 
-    final cli = '$repoRoot/apps/flutter/tool/replay_read_timing.dart';
+    final cli = '$appRoot/tool/replay_read_timing.dart';
     final first = await _run(cli, bundle, out);
     if (first.exitCode != 0)
       throw StateError('no-op replay failed: ${first.stderr}');
@@ -178,9 +178,9 @@ Future<void> main() async {
       'replay receipt omitted its selector',
     );
     final selectedVerified = await Process.run(
-      Platform.environment['PYTHON'] ?? 'python',
+      _pythonExecutable(),
       [
-        '$repoRoot/apps/flutter/tool/verify_read_timing_replay.py',
+        '$appRoot/tool/verify_read_timing_replay.py',
         '--dart',
         Platform.resolvedExecutable,
         '--bundle',
@@ -279,6 +279,55 @@ Future<void> main() async {
       'unexpected planted failure',
     );
 
+    // Refresh both the trace hash and saved app snapshot. A coherent +100 ms
+    // arrival change must replay and move the plotted boundary from 857 to 957.
+    final refreshedSnapshot = const ReadTimingReducer()
+        .reduce(
+          ReadTimingTrace.parseJsonLines(_jsonl(delayed)),
+          legacyRtf: 0.73,
+          appClockMs: appClockMs,
+        )
+        .toJson();
+    await _writeJson(
+      File('${bundle.path}/manifest.json'),
+      _manifest(catalogBytes, delayedBytes, refreshedSnapshot),
+    );
+    final refreshedOut = Directory('${temp.path}/out-refreshed-857');
+    final refreshed = await _run(cli, bundle, refreshedOut);
+    _expect(
+      refreshed.exitCode == 0,
+      'coherent 857 to 957 replay failed: ${refreshed.stderr}',
+    );
+    final refreshedReport = jsonDecode(
+      await File('${refreshedOut.path}/reads/fold5/gate1/hk-100-b.json').readAsString(),
+    ) as Map;
+    final refreshedPieces = refreshedReport['snapshot']['pieces'] as List;
+    final refreshedSecondPiece = refreshedPieces[1] as Map;
+    _expect(
+      refreshedSecondPiece['shortage_ms'] == 957,
+      'refreshed numeric report did not move shortage to 957 ms',
+    );
+    final refreshedSvg = await File(
+      '${refreshedOut.path}/reads/fold5/gate1/hk-100-b.svg',
+    ).readAsString();
+    _expect(
+      refreshedSvg.contains('shortage 957 ms') && !refreshedSvg.contains('shortage 857 ms'),
+      'refreshed plot did not move from 857 to 957 ms',
+    );
+    final refreshedVerified = await Process.run(
+      _pythonExecutable(),
+      [
+        '$appRoot/tool/verify_read_timing_replay.py',
+        '--dart', Platform.resolvedExecutable,
+        '--bundle', bundle.path,
+        '--out', refreshedOut.path,
+      ],
+    );
+    _expect(
+      refreshedVerified.exitCode == 0,
+      'refreshed 957 ms replay did not verify: ${refreshedVerified.stderr}',
+    );
+
     // The 475 ms per-piece shortage is a different measurement from the
     // v1.0.9 callback summary's 195 ms longest gap. Preserve each as its own
     // quantity; there are no reference arrivals to infer from that summary.
@@ -352,9 +401,9 @@ Future<void> main() async {
           sha256Hex(utf8.encode(regeneratedSvg)),
       'regenerated SVG is not recorded in the verified output artifact manifest',
     );
-    final verifier = '$repoRoot/apps/flutter/tool/verify_read_timing_replay.py';
+    final verifier = '$appRoot/tool/verify_read_timing_replay.py';
     final verification = await Process.run(
-      Platform.environment['PYTHON'] ?? 'python',
+      _pythonExecutable(),
       [verifier, '--bundle', bundle.path, '--out', regeneratedOut.path],
     );
     _expect(
@@ -377,7 +426,7 @@ Future<void> main() async {
       regeneratedManifest,
     );
     final alteredVerification = await Process.run(
-      Platform.environment['PYTHON'] ?? 'python',
+      _pythonExecutable(),
       [
         verifier,
         '--dart',
@@ -472,7 +521,7 @@ Future<void> main() async {
       'lead changed retained RTF',
     );
     stdout.writeln(
-      'timing replay fixture passed: 857 ms, 475 vs callback 195 separated, coherent +100 ms => 575, Unicode highlights, lead onset',
+      'timing replay fixture passed: 857 => 957, 475 vs callback 195 separated, coherent +100 ms => 575, Unicode highlights, lead onset',
     );
   } finally {
     await temp.delete(recursive: true);
@@ -717,6 +766,12 @@ Future<ProcessResult> _run(String cli, Directory bundle, Directory out) {
     '--out',
     out.path,
   ], workingDirectory: Directory.fromUri(Platform.script).parent.parent.path);
+}
+
+String _pythonExecutable() {
+  final configured = Platform.environment['PYTHON'];
+  if (configured != null && configured.isNotEmpty) return configured;
+  return Platform.isWindows ? 'python' : 'python3';
 }
 
 void _expect(bool condition, String message) {

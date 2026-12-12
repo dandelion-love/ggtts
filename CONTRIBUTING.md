@@ -184,6 +184,11 @@ gh release upload vX.Y.Z benchmarks/releases/vX.Y.Z/benchmark-*.json benchmark-s
 
 No workflow job uploads them.
 
+**The release's stage timings.** `rc-gate.json`'s `stages` records when the device gate and the CUDA gate started and
+finished (UTC), and the release workflow attaches `release-timings.json` with the changelog, promotion, release build
+and asset upload. `python3 scripts/release_timings.py render --markdown rc-gate.json release-timings.json` prints each
+stage and the total for the release's README ([benchmarks/releases/README.md](benchmarks/releases/README.md#release-timings)).
+
 **What a gate run may take from earlier evidence.** Two stages need not rerun on every release candidate:
 
 * **The CPU stage** (fmt, clippy, build, test) is taken from CI when every required CI check run on the gated

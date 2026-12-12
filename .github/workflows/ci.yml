@@ -30,6 +30,23 @@ jobs:
           persist-credentials: false
       - name: Test release publication decisions
         run: bash scripts/test_publish_release.sh
+      - name: Test the release stage timings (a planted order fault is red)
+        run: |
+          set -euo pipefail
+          python3 scripts/test_release_timings.py
+          cp scripts/release_timings.py "$RUNNER_TEMP/release_timings.py"
+          sed -i 's/times\["finished"\] < times\["started"\]/False/' scripts/release_timings.py
+          if cmp -s scripts/release_timings.py "$RUNNER_TEMP/release_timings.py"; then
+            echo "::error::the plant did not apply"; exit 1
+          fi
+          if python3 scripts/test_release_timings.py > planted-timings.txt 2>&1; then
+            cat planted-timings.txt
+            echo "::error::the timing tests passed with a stage allowed to end before it starts"
+            exit 1
+          fi
+          grep -F 'test_an_end_before_its_start_is_named' planted-timings.txt
+          cp "$RUNNER_TEMP/release_timings.py" scripts/release_timings.py
+          rm planted-timings.txt
       # rust-toolchain.toml pins the toolchain and its components; rustup installs it on first use.
       - run: rustup show active-toolchain || rustup toolchain install
       # A missing lockfile is resolved here so fmt and clippy still report, and the job fails at its last step.

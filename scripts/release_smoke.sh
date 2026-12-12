@@ -36,7 +36,8 @@
 #
 # `published` downloads every asset of the published release TAG of REPO (owner/name) with gh, and passes only when
 # each asset's sha256 equals the digest GitHub reports for it and, with SUMS_DIR, the one its build job recorded
-# (and SUMS_DIR names no asset that was not published), and `gh attestation verify` accepts each asset as built by
+# (and SUMS_DIR names no asset that was not published; release-timings.json needs a recorded sum only when SUMS_DIR
+# has one), and `gh attestation verify` accepts each asset as built by
 # REPO's release.yml at refs/tags/TAG. It needs GH_TOKEN; read access to the repository is enough for a public one.
 set -euo pipefail
 
@@ -265,7 +266,11 @@ published() {
         got=$(sha256_of "$f")
         digest=$(awk -v n="$name" '$1 == n {print $2}' "$work/digests.txt")
         [ "$digest" = "sha256:$got" ] || die "$name downloads with sha256 $got; GitHub reports '${digest:-no digest}'"
-        if [ -n "$sums" ]; then check_sum "$f" "$sums"; fi
+        # release-timings.json is written after the release is public, and its sum reaches SUMS_DIR only once it
+        # is attached (release.yml); a timing step that failed leaves neither, so it is checked when its sum is there.
+        if [ -n "$sums" ] && { [ "$name" != release-timings.json ] || [ -e "$sums/$name.sha256" ]; }; then
+            check_sum "$f" "$sums"
+        fi
         gh attestation verify "$f" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
             --source-ref "refs/tags/$tag" > "$work/attest.txt" 2>&1 \
             || { cat "$work/attest.txt" >&2; die "gh attestation verify refused $name"; }

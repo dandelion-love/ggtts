@@ -30,6 +30,8 @@ jobs:
           persist-credentials: false
       - name: Test release publication decisions
         run: bash scripts/test_publish_release.sh
+      - name: Test the published-release check (release-timings.json's sum is checked when present, not required)
+        run: bash scripts/test_release_smoke_published.sh
       - name: Test the release stage timings (a planted order fault is red)
         run: |
           set -euo pipefail

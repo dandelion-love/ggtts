@@ -8,6 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/benchmark.dart';
+import 'package:ggtts_app/live_benchmark.dart';
+import 'package:ggtts_app/playback_timeline.dart';
+
+import 'read_timing_fixture.dart';
 
 Future<Map<String, Object?>> _ready(Map<String, Object?> _) async => {
   'schema': <String, Object?>{},
@@ -746,4 +750,134 @@ void main() {
       });
     }
   });
+
+  testWidgets(
+    'copy saved live diagnostics omits private input, paths, options, and audio',
+    (tester) async {
+      const privateInput = 'PRIVATE_READER_INPUT_早晨';
+      const privatePath = 'C:/private/person/story.flac';
+      const privateOption = 'PRIVATE_RENDER_OPTION_TOKEN';
+      const audioSentinel = 'PRIVATE_AUDIO_BASE64_SENTINEL';
+      final root = Directory.systemTemp.createTempSync(
+        'ggtts-live-diagnostics-private-',
+      );
+      final inbox = ReceivePort();
+      Future<void> tick() async {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+
+      final benchmarkDir = Directory('${root.path}/benchmarks')
+        ..createSync(recursive: true);
+      final savedRead = LiveRead.of(
+        const LiveBenchmarkText('private-fixture-id', 7, privateInput),
+        const [DeliveryTiming(7464, 3660), DeliveryTiming(4517, 857)],
+        completed: true,
+        timingTraceJsonl: annotatedTwoPieceTrace,
+        attempt: 1,
+      );
+      final report = <String, Object?>{
+        'format': liveBenchmarkReportFormat,
+        'profile_id': 'private-fixture-id',
+        'profile_schema': liveBenchmarkProfileSchema,
+        'texts_sha256': 'f' * 64,
+        'texts_source': 'bundled public fixture',
+        'created_utc': '2026-12-12T00:00:00Z',
+        'app_revision': 'test',
+        'platform_version': 'test',
+        'device': null,
+        'options': {
+          'selected_model': 'public-test-model',
+          'load_non_file_settings': {'speaker': 'Default'},
+          'render_document': {'other_options_omitted': true},
+        },
+        'thermal': {'warning': false},
+        'timing_trace_status': 'complete',
+        'reads': [savedRead.toJson()],
+      };
+      File(
+        '${benchmarkDir.path}/live-private.json',
+      ).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(report));
+
+      try {
+        await tester.pumpWidget(
+          _page(
+            control: _fakeControl(),
+            render: _fakeRender(inbox.sendPort),
+            reads: () async => root,
+            settings: {
+              'render': {
+                'instruct': privateOption,
+                'seed_salt': privateOption,
+                'audio_path': privatePath,
+              },
+            },
+          ),
+        );
+        await _prepare(tester);
+        await tester.enterText(find.byKey(const Key('text')), privateInput);
+        await tester.tap(find.byTooltip('Benchmark current model'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Previous reports'));
+        for (
+          var i = 0;
+          i < 200 && find.text('Previous benchmark reports').evaluate().isEmpty;
+          i++
+        ) {
+          await tick();
+        }
+        expect(find.text('Previous benchmark reports'), findsOneWidget);
+        expect(find.byType(ListTile), findsNWidgets(2));
+        await tester.tap(find.byType(ListTile).last);
+        await tester.pumpAndSettle();
+        expect(find.text('Benchmark private-fixture-id'), findsOneWidget);
+
+        String? copied;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              if (call.method == 'Clipboard.setData') {
+                copied = (call.arguments as Map)['text'] as String?;
+              }
+              return null;
+            });
+        await tester.tap(find.byTooltip('Copy report'));
+        await tester.pumpAndSettle();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+
+        expect(copied, isNotNull);
+        expect(copied, contains('ggtts-read-timing/1'));
+        expect(copied, contains('timing_snapshot'));
+        expect(copied, isNot(contains(privateInput)));
+        expect(copied, isNot(contains(privatePath)));
+        expect(copied, isNot(contains(privateOption)));
+        expect(copied, isNot(contains(audioSentinel)));
+        final copiedReport = jsonDecode(copied!) as Map;
+        expect(copiedReport['timing_trace_status'], 'complete');
+        final copiedReads = copiedReport['reads'] as List;
+        expect(copiedReads, hasLength(1));
+        for (final rawRead in copiedReads) {
+          final copiedRead = rawRead as Map;
+          expect(copiedRead['timing_trace_status'], 'captured');
+          expect(copiedRead.containsKey('audio'), isFalse);
+          expect(copiedRead.containsKey('audio_base64'), isFalse);
+        }
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        inbox.close();
+        await tester.runAsync(() async {
+          for (var i = 0; i < 30; i++) {
+            try {
+              root.deleteSync(recursive: true);
+              break;
+            } on FileSystemException {
+              await Future<void>.delayed(const Duration(milliseconds: 50));
+            }
+          }
+        });
+      }
+    },
+  );
 }

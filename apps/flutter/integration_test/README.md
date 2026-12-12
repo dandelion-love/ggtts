@@ -46,9 +46,11 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
 * **Speed.** The report's `ladder` lists each size and its character count, and `speed_check` gives the verdict, the
   bars applied, each size's RTF (from the timing panel's RTF line) and first audio, and each read compared with the
   baseline. The bars live in one place, `device_flows.py`:
-  * `RTF_BAR` (1.0): a `size-ladder` size of `SHORT_READ_CHARS` (20) or more characters fails when the median of its
-    three reads is at or above it, and `SHORT_RTF_BAR` (1.15) holds the shorter gated sizes, from `MIN_GATED_CHARS`
-    (15) characters ([#971](https://github.com/dandelion-love/ggtts/issues/971)). A ladder whose sizes all come from one
+  * `RTF_BAR` (1.0): a `size-ladder` size of `SHORT_READ_CHARS` (60) or more characters fails when the median of its
+    three reads is at or above it. Each shorter gated size, from `MIN_GATED_CHARS` (15) characters, has its own bar in
+    `SHORT_RTF_BARS` (1.44 at 15, 1.32 at 20, 1.22 at 25, 1.46 at 30): the median of three cold runs' reads plus the
+    spread between those runs' medians ([#971](https://github.com/dandelion-love/ggtts/issues/971),
+    [#991](https://github.com/dandelion-love/ggtts/issues/991)). A ladder whose sizes all come from one
     source text is refused ([#991](https://github.com/dandelion-love/ggtts/issues/991)).
   * `GAP_BAR_S` (1.0 s): the silence after first audio, summed over every gap in a read, from the engine's log
     (`adb logcat`, tag `ggtts`, captured during the run as `engine-log.txt` beside the report). A size whose median is
@@ -64,7 +66,10 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
     baseline, and a read that ended another way than its baseline is listed as not compared. A stopped read is
     judged on first audio only (`UNJUDGED_RTF`): its RTF depends on when the stop lands, so it is reported and not
     judged. A baselined number the read does not give, such as an RTF line that does not parse, is listed as not
-    compared rather than skipped.
+    compared rather than skipped. `size-ladder` reads are listed but not judged one by one, since a single shuffled
+    read varies by more than 15% between cold runs: each size is judged by the median of its reads against the median
+    of the same texts' baseline reads, with the same allowances (`ladder_sizes` in the verdict,
+    [#991](https://github.com/dandelion-love/ggtts/issues/991)).
   * Each failure names the flow, the read, the baseline number and the new one, for example
     `story-46s / whole story: RTF 0.64 -> 0.75 (+0.11, allowed +0.10) against the SM-F946W v1.0.7 baseline`.
 

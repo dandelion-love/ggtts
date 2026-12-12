@@ -3,8 +3,8 @@
   "profile_id": "live-read-1",
   "profile_schema": "ggtts-benchmark-profile/1",
   "texts_sha256": "d01dee84be929d672285739c36e303abe93cd8bcbe316ba4d3d180a0fca5ddd6",
-  "created_utc": "2026-12-12T06:43:22.024793Z",
-  "app_revision": "40f8963bcebd5c49a60ca034823be75b165466d9",
+  "created_utc": "2026-12-12T10:45:36.727857Z",
+  "app_revision": "00f7ee9ef0faafd501eb59c3f5af15ee95cdcf49",
   "platform_version": "CP2A.260605.016.F946WVLU8HZIJ",
   "device": {
     "manufacturer": "samsung",
@@ -41,11 +41,11 @@
   },
   "thermal": {
     "start": {
-      "battery_c": 29.3,
+      "battery_c": 27.6,
       "status": 0
     },
     "end": {
-      "battery_c": 36.6,
+      "battery_c": 35.9,
       "status": 1
     },
     "warning": false
@@ -56,240 +56,240 @@
       "size": 25,
       "completed": true,
       "audio_ms": 7780,
-      "first_audio_ms": 5996,
+      "first_audio_ms": 5942,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 0.771
+      "rtf": 0.764
     },
     {
       "id": "hk-240-c",
       "size": 240,
       "completed": true,
-      "audio_ms": 70530,
-      "first_audio_ms": 6357,
+      "audio_ms": 70420,
+      "first_audio_ms": 6420,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 0.497
+      "rtf": 0.51
     },
     {
       "id": "hk-020-a",
       "size": 20,
       "completed": true,
-      "audio_ms": 6280,
-      "first_audio_ms": 7022,
+      "audio_ms": 5970,
+      "first_audio_ms": 6389,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 1.118
+      "rtf": 1.07
     },
     {
       "id": "hk-100-a",
       "size": 100,
       "completed": true,
-      "audio_ms": 30190,
-      "first_audio_ms": 6243,
+      "audio_ms": 34478,
+      "first_audio_ms": 3413,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 0.598
+      "rtf": 0.464
     },
     {
       "id": "hk-240-a",
       "size": 240,
       "completed": true,
-      "audio_ms": 69620,
-      "first_audio_ms": 8020,
-      "silence_ms": 411,
-      "longest_gap_ms": 411,
-      "rtf": 0.55
+      "audio_ms": 74398,
+      "first_audio_ms": 5746,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.459
     },
     {
       "id": "hk-240-b",
       "size": 240,
       "completed": true,
-      "audio_ms": 71920,
-      "first_audio_ms": 11242,
+      "audio_ms": 74339,
+      "first_audio_ms": 6302,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 0.53
+      "rtf": 0.575
     },
     {
       "id": "hk-060-c",
       "size": 60,
       "completed": true,
-      "audio_ms": 17110,
-      "first_audio_ms": 9309,
+      "audio_ms": 16990,
+      "first_audio_ms": 8980,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 0.544
+      "rtf": 0.617
     },
     {
       "id": "hk-100-c",
       "size": 100,
       "completed": true,
-      "audio_ms": 27090,
-      "first_audio_ms": 6601,
-      "silence_ms": 637,
-      "longest_gap_ms": 637,
-      "rtf": 0.607
+      "audio_ms": 29214,
+      "first_audio_ms": 6973,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.499
     },
     {
       "id": "hk-015-b",
       "size": 15,
       "completed": true,
       "audio_ms": 3750,
-      "first_audio_ms": 4162,
+      "first_audio_ms": 4069,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 1.11
+      "rtf": 1.085
     },
     {
       "id": "hk-015-a",
       "size": 15,
       "completed": true,
-      "audio_ms": 4502,
-      "first_audio_ms": 3244,
-      "silence_ms": 624,
-      "longest_gap_ms": 624,
-      "rtf": 1.235
+      "audio_ms": 6003,
+      "first_audio_ms": 3100,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.907
     },
     {
       "id": "hk-060-a",
       "size": 60,
       "completed": true,
-      "audio_ms": 18270,
-      "first_audio_ms": 7818,
-      "silence_ms": 2353,
-      "longest_gap_ms": 2353,
-      "rtf": 0.778
+      "audio_ms": 17060,
+      "first_audio_ms": 7544,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.573
     },
     {
       "id": "hk-030-c",
       "size": 30,
       "completed": true,
       "audio_ms": 8570,
-      "first_audio_ms": 8622,
+      "first_audio_ms": 8765,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 1.006
+      "rtf": 1.023
     },
     {
       "id": "hk-060-b",
       "size": 60,
       "completed": true,
-      "audio_ms": 17360,
-      "first_audio_ms": 12638,
+      "audio_ms": 16880,
+      "first_audio_ms": 8922,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 0.865
+      "rtf": 0.814
     },
     {
       "id": "hk-025-a",
       "size": 25,
       "completed": true,
       "audio_ms": 7290,
-      "first_audio_ms": 5707,
+      "first_audio_ms": 5299,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 0.911
+      "rtf": 0.852
     },
     {
       "id": "hk-025-b",
       "size": 25,
       "completed": true,
-      "audio_ms": 6630,
-      "first_audio_ms": 6559,
+      "audio_ms": 6780,
+      "first_audio_ms": 6402,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 1.199
+      "rtf": 1.118
     },
     {
       "id": "hk-015-c",
       "size": 15,
       "completed": true,
       "audio_ms": 5030,
-      "first_audio_ms": 3997,
-      "silence_ms": 441,
-      "longest_gap_ms": 441,
-      "rtf": 1.342
+      "first_audio_ms": 4119,
+      "silence_ms": 447,
+      "longest_gap_ms": 447,
+      "rtf": 1.367
     },
     {
       "id": "hk-020-c",
       "size": 20,
       "completed": true,
-      "audio_ms": 5580,
-      "first_audio_ms": 8655,
+      "audio_ms": 5610,
+      "first_audio_ms": 6274,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 1.551
+      "rtf": 1.118
     },
     {
       "id": "hk-150-a",
       "size": 150,
       "completed": true,
-      "audio_ms": 49430,
-      "first_audio_ms": 6223,
+      "audio_ms": 44375,
+      "first_audio_ms": 10218,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 0.605
+      "rtf": 0.755
     },
     {
       "id": "hk-150-c",
       "size": 150,
       "completed": true,
-      "audio_ms": 43651,
-      "first_audio_ms": 9859,
+      "audio_ms": 49512,
+      "first_audio_ms": 9544,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 0.808
+      "rtf": 0.713
     },
     {
       "id": "hk-100-b",
       "size": 100,
       "completed": true,
-      "audio_ms": 28620,
-      "first_audio_ms": 6950,
-      "silence_ms": 1680,
-      "longest_gap_ms": 1306,
-      "rtf": 0.642
+      "audio_ms": 27418,
+      "first_audio_ms": 6596,
+      "silence_ms": 195,
+      "longest_gap_ms": 195,
+      "rtf": 0.614
     },
     {
       "id": "hk-030-b",
       "size": 30,
       "completed": true,
       "audio_ms": 9610,
-      "first_audio_ms": 10585,
+      "first_audio_ms": 11090,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 1.101
+      "rtf": 1.154
     },
     {
       "id": "hk-030-a",
       "size": 30,
       "completed": true,
       "audio_ms": 8850,
-      "first_audio_ms": 8371,
+      "first_audio_ms": 8976,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 0.946
+      "rtf": 1.014
     },
     {
       "id": "hk-020-b",
       "size": 20,
       "completed": true,
-      "audio_ms": 5950,
-      "first_audio_ms": 7511,
+      "audio_ms": 5420,
+      "first_audio_ms": 6354,
       "silence_ms": 0,
       "longest_gap_ms": 0,
-      "rtf": 1.262
+      "rtf": 1.172
     },
     {
       "id": "hk-150-b",
       "size": 150,
       "completed": true,
-      "audio_ms": 43780,
-      "first_audio_ms": 6171,
-      "silence_ms": 135,
-      "longest_gap_ms": 135,
-      "rtf": 0.675
+      "audio_ms": 47486,
+      "first_audio_ms": 6907,
+      "silence_ms": 0,
+      "longest_gap_ms": 0,
+      "rtf": 0.651
     }
   ],
   "limits": "Times come from the delivery callbacks, as the read chart draws them: silence is unplanned waiting after first audio, estimated by playing each piece once it has arrived and the one before it has ended; device playback is not measured. RTF is generation time over audio. first_audio_ms is stream start to the first piece, model load excluded: not the size ladder software-handoff first audio. Battery temperature and Android thermal status only.",
@@ -297,12 +297,12 @@
     {
       "size": 15,
       "reads": 3,
-      "longest_gap_median_ms": 441,
-      "longest_gap_worst_ms": 624,
-      "silence_median_ms": 441,
-      "silence_worst_ms": 624,
-      "rtf_median": 1.235,
-      "first_audio_median_ms": 3997
+      "longest_gap_median_ms": 0,
+      "longest_gap_worst_ms": 447,
+      "silence_median_ms": 0,
+      "silence_worst_ms": 447,
+      "rtf_median": 1.085,
+      "first_audio_median_ms": 4069
     },
     {
       "size": 20,
@@ -311,8 +311,8 @@
       "longest_gap_worst_ms": 0,
       "silence_median_ms": 0,
       "silence_worst_ms": 0,
-      "rtf_median": 1.262,
-      "first_audio_median_ms": 7511
+      "rtf_median": 1.118,
+      "first_audio_median_ms": 6354
     },
     {
       "size": 25,
@@ -321,8 +321,8 @@
       "longest_gap_worst_ms": 0,
       "silence_median_ms": 0,
       "silence_worst_ms": 0,
-      "rtf_median": 0.911,
-      "first_audio_median_ms": 5996
+      "rtf_median": 0.852,
+      "first_audio_median_ms": 5942
     },
     {
       "size": 30,
@@ -331,48 +331,48 @@
       "longest_gap_worst_ms": 0,
       "silence_median_ms": 0,
       "silence_worst_ms": 0,
-      "rtf_median": 1.006,
-      "first_audio_median_ms": 8622
+      "rtf_median": 1.023,
+      "first_audio_median_ms": 8976
     },
     {
       "size": 60,
       "reads": 3,
       "longest_gap_median_ms": 0,
-      "longest_gap_worst_ms": 2353,
+      "longest_gap_worst_ms": 0,
       "silence_median_ms": 0,
-      "silence_worst_ms": 2353,
-      "rtf_median": 0.778,
-      "first_audio_median_ms": 9309
+      "silence_worst_ms": 0,
+      "rtf_median": 0.617,
+      "first_audio_median_ms": 8922
     },
     {
       "size": 100,
       "reads": 3,
-      "longest_gap_median_ms": 637,
-      "longest_gap_worst_ms": 1306,
-      "silence_median_ms": 637,
-      "silence_worst_ms": 1680,
-      "rtf_median": 0.607,
-      "first_audio_median_ms": 6601
+      "longest_gap_median_ms": 0,
+      "longest_gap_worst_ms": 195,
+      "silence_median_ms": 0,
+      "silence_worst_ms": 195,
+      "rtf_median": 0.499,
+      "first_audio_median_ms": 6596
     },
     {
       "size": 150,
       "reads": 3,
       "longest_gap_median_ms": 0,
-      "longest_gap_worst_ms": 135,
+      "longest_gap_worst_ms": 0,
       "silence_median_ms": 0,
-      "silence_worst_ms": 135,
-      "rtf_median": 0.675,
-      "first_audio_median_ms": 6223
+      "silence_worst_ms": 0,
+      "rtf_median": 0.713,
+      "first_audio_median_ms": 9544
     },
     {
       "size": 240,
       "reads": 3,
       "longest_gap_median_ms": 0,
-      "longest_gap_worst_ms": 411,
+      "longest_gap_worst_ms": 0,
       "silence_median_ms": 0,
-      "silence_worst_ms": 411,
-      "rtf_median": 0.53,
-      "first_audio_median_ms": 8020
+      "silence_worst_ms": 0,
+      "rtf_median": 0.51,
+      "first_audio_median_ms": 6302
     }
   ]
 }

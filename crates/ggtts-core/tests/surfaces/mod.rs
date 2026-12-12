@@ -92,6 +92,13 @@ pub const NOT_OPTIONS: &[(Surface, &str, &str)] = &[
     ),
     (Surface::C, "pcm", "an out-parameter"),
     (Surface::C, "on_piece", "the stream's callback, not a value"),
+    (
+        Surface::C,
+        "on_timing",
+        "the timing trace callback, not a render option",
+    ),
+    (Surface::C, "timing_user", "the timing callback context pointer"),
+    (Surface::C, "piece_user", "the PCM callback context pointer"),
     (Surface::Dart, "onPiece", "the stream's callback, not a value"),
     (
         Surface::Dart,
@@ -151,6 +158,17 @@ pub fn operation_parameter(surface: Surface, item: &str, name: &str) -> bool {
         (Surface::C, "ggtts_render_opts_adaptive_cancellable") => {
             ["cancel_id", "clock_id", "opening_ceiling"].contains(&name)
         }
+        (Surface::C, "ggtts_render_opts_timing_cancellable") => [
+            "handle",
+            "text",
+            "options_json",
+            "token",
+            "on_timing",
+            "timing_user",
+            "on_piece",
+            "piece_user",
+        ]
+        .contains(&name),
         (Surface::Dart, "renderBoundaryStream") => ["adaptiveClock", "openingCeiling"].contains(&name),
         // Book paths and cancellation handles identify this operation's inputs and output.
         (Surface::C, "ggtts_book_render_offline_cancellable") => ["epub_path", "out_dir", "cancel_id"].contains(&name),
@@ -180,6 +198,18 @@ fn prefetch_exemptions_do_not_hide_other_parameters() {
         Surface::C,
         "ggtts_render_opts_cancellable",
         "opening_ceiling"
+    ));
+    for name in ["on_timing", "timing_user", "on_piece", "piece_user"] {
+        assert!(operation_parameter(
+            Surface::C,
+            "ggtts_render_opts_timing_cancellable",
+            name
+        ));
+    }
+    assert!(!operation_parameter(
+        Surface::C,
+        "ggtts_render_opts_timing_cancellable",
+        "invented_option"
     ));
     assert!(operation_parameter(Surface::Dart, "renderBookOffline", "epubPath"));
     assert!(!operation_parameter(Surface::Dart, "renderBookOffline", "newOption"));
@@ -329,6 +359,11 @@ pub fn c_names() -> Vec<String> {
     out.extend(names(between(&h, "int32_t ggtts_cancel_signal(", ");")));
     out.extend(names(between(&h, "int32_t ggtts_cancel_free(", ");")));
     out.extend(names(between(&h, "int32_t ggtts_render_opts_cancellable(", ");")));
+    out.extend(names(between(
+        &h,
+        "int32_t ggtts_render_opts_timing_cancellable(",
+        ");",
+    )));
     out.extend(names(between(
         &h,
         "int32_t ggtts_render_opts_boundaries_cancellable(",
@@ -656,6 +691,30 @@ fn dart_reader_finds_new_public_calls_and_parameters() {
     let after = dart_entries(&planted);
     assert_eq!(after.len(), before.len() + 1);
     assert!(after.iter().any(|e| e.line() == "dart added: handle, text"));
+}
+
+#[test]
+fn a_planted_c_timing_parameter_still_fails_the_operation_coverage_check() {
+    let src = read("crates/ggtts-ffi/include/ggtts.h");
+    let planted = src.replacen(
+        "ggtts_piece_fn on_piece, void *piece_user);",
+        "ggtts_piece_fn on_piece, void *piece_user, int invented_option);",
+        1,
+    );
+    assert_ne!(src, planted, "the C timing parameter plant applies");
+    let entry = header_entries(&planted)
+        .into_iter()
+        .find(|entry| entry.item == "ggtts_render_opts_timing_cancellable")
+        .expect("the C operations reader sees the timing entry point");
+    let unexplained: Vec<String> = entry
+        .names
+        .into_iter()
+        .filter(|name| {
+            !known(ggtts_core::options::TABLE, Surface::C, name)
+                && !operation_parameter(Surface::C, "ggtts_render_opts_timing_cancellable", name)
+        })
+        .collect();
+    assert_eq!(unexplained, ["invented_option"]);
 }
 
 /// The binding surfaces as they are in the tree.

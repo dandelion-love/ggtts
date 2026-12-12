@@ -26,7 +26,9 @@
  *  15  ggtts_render_opts_adaptive_cancellable
  *  16  ggtts_book_render_offline_cancellable
  *  17  ggtts_book_export_cancellable
- *  18  ggtts_adaptive_enable_boundary_prefetch */
+ *  18  ggtts_adaptive_enable_boundary_prefetch
+ *  19  boundary speech-end offsets and adaptive playback defaults
+ *  20  ggtts_render_opts_timing_cancellable */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -37,7 +39,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 19
+#define GGTTS_ABI_VERSION 20
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -49,6 +51,9 @@ extern "C" {
 
 /* Return 0 to go on, anything else to stop the render (GGTTS_ERR_STOPPED). */
 typedef int32_t (*ggtts_piece_fn)(void *user, const float *samples, size_t len, uint32_t rate);
+/* Version 20: one NUL-terminated ggtts-read-timing/1 JSON object per callback.
+ * The string is borrowed only for the callback. Return zero to continue. */
+typedef int32_t (*ggtts_timing_fn)(void *user, const char *event_json);
 
 /* engine: "qwen3-tts", "kitten-tts-2" or "fake". codec and voice may be NULL where the engine needs none. */
 int32_t ggtts_load(const char *engine, const char *model, const char *codec, const char *voice, int32_t threads,
@@ -161,6 +166,13 @@ int32_t ggtts_cancel_signal(uint64_t token);
 int32_t ggtts_cancel_free(uint64_t token);
 int32_t ggtts_render_opts_cancellable(uint64_t handle, const char *text,
     const char *options_json, uint64_t token, ggtts_piece_fn on_piece, void *user);
+/* Raw pieces plus a separate versioned timing event stream. Existing piece APIs
+ * retain their shape. Timing events are delivered after successful rendering;
+ * cancel_id 0 disables cancellation, otherwise it names a one-shot token.
+ * Refusal from either callback returns GGTTS_ERR_STOPPED. */
+int32_t ggtts_render_opts_timing_cancellable(uint64_t handle, const char *text,
+    const char *options_json, uint64_t token, ggtts_timing_fn on_timing, void *timing_user,
+    ggtts_piece_fn on_piece, void *piece_user);
 /* Version 9: ordered raw PCM and planned chunk completion. The text is UTF-8,
  * not NUL-terminated; all pointers are borrowed only for the callback. PCM start
  * is a sample offset, not bytes; on completion it is the end of all preceding

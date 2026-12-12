@@ -70,9 +70,9 @@ pub struct RenderOptions {
     /// Whether a live plan's streamed read holds unavoidable silence at the marks between its chunks
     /// (`render.pause_holds`, #1003, [`crate::planning::LiveHolds`]). A read returned whole never holds.
     pub pause_holds: bool,
-    /// How much later first audio a live read accepts for an opening that batches more (`render.efficiency_grace_s`,
-    /// #1003); the profile's [`efficiency_grace_s`](Profile::efficiency_grace_s) unless the options set it.
-    pub efficiency_grace_s: f64,
+    /// What a live read's opening is chosen for (#1003): the profile's [`objectives`](Profile::objectives), with
+    /// `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie` over them. The planner takes the same.
+    pub objectives: crate::planning::Objectives,
     /// The clock the holds read each piece's arrival from, in seconds since the read started; the wall clock when
     /// unset. A test drives it with a virtual clock.
     pub clock: ReadClock,
@@ -110,7 +110,7 @@ impl RenderOptions {
             batch_decode: "auto".into(),
             live_plan: false,
             pause_holds: false,
-            efficiency_grace_s: profile.efficiency_grace_s,
+            objectives: profile.objectives,
             clock: ReadClock::default(),
         }
     }
@@ -1440,7 +1440,7 @@ pub(crate) fn render_plan_with_offset(
     let mut holds = if opts.pause_holds && stream.borrow().is_some() && !opts.frame_streams() {
         let pieces = crate::planning::Piece::of_plan(&profile, chunks);
         let rate = profile.stream_rate;
-        let alone = crate::planning::playback_alone(&pieces, &rate, profile.balance_rows, opts.efficiency_grace_s);
+        let alone = crate::planning::playback_alone(&pieces, &rate, profile.balance_rows, &opts.objectives);
         crate::planning::LiveHolds::new(&pieces, &rate, profile.balance_rows, alone)
     } else {
         None

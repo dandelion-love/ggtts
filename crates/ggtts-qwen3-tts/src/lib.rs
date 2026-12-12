@@ -129,10 +129,7 @@ pub const PROFILE: Profile = Profile {
     // Set with the stream rate where the voice batches ([`BATCH_HOLDS`]).
     hold_clause_s: 0.0,
     hold_sentence_s: 0.0,
-    // A live read on a phone takes a plan that batches more if it starts at most 3 s later, gap-free (#1003): on a
-    // Galaxy Z Fold5 drawing a 25 or 30-character read in one pass gave RTF 0.83 and 0.96, against 1.14 and 1.11 with
-    // its first chunk drawn alone, for first audio about 1 to 3 s later and no gap either way.
-    efficiency_grace_s: 3.0,
+    objectives: ggtts_core::planning::Objectives::DEFAULT,
     target_rms_db: -20.0,
     level_floor: 1e-3,
     clip: 0.999,

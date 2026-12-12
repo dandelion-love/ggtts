@@ -85,10 +85,11 @@ pub struct Profile {
     /// As [`hold_clause_s`](Self::hold_clause_s), at a sentence end ([`sentence_end_marks`](Self::sentence_end_marks))
     /// or a paragraph end.
     pub hold_sentence_s: f64,
-    /// How much later first audio a live read accepts for a more efficient plan, in seconds (#1003): one that batches
-    /// more and so finishes generating sooner (a lower RTF), gap-free at the rate and at the pessimistic rate
-    /// ([`choose_playback`](crate::planning::choose_playback)). 0 always takes the quickest start the score prefers.
-    pub efficiency_grace_s: f64,
+    /// What a live read is planned for, in order (#1003): the longest gap mid-read it may leave, the latest first audio,
+    /// and the RTF tie ([`Objectives`](crate::planning::Objectives)). Every voice declares
+    /// [`Objectives::DEFAULT`](crate::planning::Objectives::DEFAULT); they act only on a live plan, which runs only for
+    /// a voice that batches with a declared [`stream_rate`](Self::stream_rate).
+    pub objectives: crate::planning::Objectives,
 
     // ── level ──
     /// The read's loudness target: RMS over the samples above [`level_floor`](Self::level_floor), in dBFS.

@@ -695,9 +695,6 @@
     "render": {
       "additionalProperties": false,
       "dependentRequired": {
-        "efficiency_grace_s": [
-          "live_plan"
-        ],
         "steer_layers": [
           "steer"
         ],
@@ -737,15 +734,6 @@
           "type": "number",
           "x-ggtts-flags": [
             "--edge-s"
-          ],
-          "x-ggtts-phase": "render"
-        },
-        "efficiency_grace_s": {
-          "description": "With the live plan, how many seconds later first audio may come for a plan that batches more and so finishes generating sooner (a lower RTF), when it plays without a gap even with steps 1.4 times as long (#1003). 0 always takes the quickest start. Unset is the model profile's: 3 s for a batching Qwen3-TTS voice. A read written whole ignores it.",
-          "minimum": 0.0,
-          "type": "number",
-          "x-ggtts-flags": [
-            "--efficiency-grace-s"
           ],
           "x-ggtts-phase": "render"
         },
@@ -794,6 +782,24 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "max_first_audio_s": {
+          "description": "The live plan's start ceiling (#1003): plans predicted to start later than this many seconds are dropped before RTF is compared, unless that drops them all, when the earliest is taken. It keeps the lowest-RTF plan from pushing first audio out without bound. Unset is the model profile's (10 s). A read written whole ignores it.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--max-first-audio-s"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "max_gap_s": {
+          "description": "The live plan's first objective (#1003): the longest silence mid-read a plan may leave, in seconds, both at the predicted rate and with steps 1.4 times as long. Holds at marks within their caps are not silence, nor is the wait before first audio. If no plan qualifies, the one with the shortest longest gap at the slower rate is taken. Unset is the model profile's (0.8 s). A read written whole ignores it.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--max-gap-s"
+          ],
+          "x-ggtts-phase": "render"
+        },
         "measure_timings": {
           "default": false,
           "description": "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",
@@ -816,6 +822,15 @@
           "type": "integer",
           "x-ggtts-flags": [
             "--redraw"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "rtf_tie": {
+          "description": "The live plan's second objective, after no long gap (#1003): the lowest predicted RTF, where plans within this fraction of the lowest count as a tie, broken by the earliest first audio. Unset is the model profile's (0.05, 5%). A read written whole ignores it.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--rtf-tie"
           ],
           "x-ggtts-phase": "render"
         },

@@ -3048,6 +3048,13 @@ class _ReadPageState extends State<ReadPage> {
     }
   }
 
+  ReadTimingSnapshot? _completedReadTimingSnapshot() {
+    final snapshot = _readTimingSnapshot();
+    return snapshot == null || snapshot.completion == 'incomplete'
+        ? null
+        : snapshot;
+  }
+
   Future<void> _persistReadTimingTrace() async {
     try {
       final events = List<String>.unmodifiable(_readTimingEvents);
@@ -3803,8 +3810,10 @@ class _ReadPageState extends State<ReadPage> {
                 mono <= developer.Timeline.now) {
               setState(() {
                 _firstAudioAfter ??= Duration(microseconds: mono - start);
-                _readTicker?.cancel();
-                _readTicker = null;
+                if (!_playbackDiagnostics) {
+                  _readTicker?.cancel();
+                  _readTicker = null;
+                }
               });
             }
             continue;
@@ -4180,6 +4189,7 @@ class _ReadPageState extends State<ReadPage> {
                     unawaited(_persistReadTimingTrace());
                   }
                 } catch (_) {}
+                if (mounted) setState(() {});
               }
             }
             continue;
@@ -5961,13 +5971,7 @@ class _ReadPageState extends State<ReadPage> {
                       ],
                       if (_playbackDiagnostics) ...[
                         const SizedBox(height: 10),
-                        if (_readTimingEvents.isEmpty)
-                          Text(
-                            _readTimingUnavailableReason ??
-                                'Collecting timing trace…',
-                            key: const Key('read_timing_unavailable'),
-                          )
-                        else if (_readTimingSnapshot() case final snapshot?)
+                        if (_completedReadTimingSnapshot() case final snapshot?)
                           PlaybackTimingPanel(
                             snapshot: snapshot,
                             inputText: _diagnosticInputText,
@@ -5985,6 +5989,25 @@ class _ReadPageState extends State<ReadPage> {
                             benchmarkVerdict: _diagnosticFixtureId == null
                                 ? 'Not applicable'
                                 : 'Not recorded here; device gate result is separate',
+                          )
+                        else if (_readLive)
+                          ProvisionalPlaybackTiming(
+                            elapsedMs: _readClock?.elapsed.inMilliseconds,
+                            modelReadyMs: _loadedAfter?.inMilliseconds,
+                            firstSoftwareCallbackMs:
+                                _firstAudioAfter?.inMilliseconds,
+                            deliveries: List.unmodifiable(_deliveryTimings),
+                          )
+                        else if (_readTimingEvents.isEmpty)
+                          Text(
+                            _readTimingUnavailableReason ??
+                                'Timing trace unavailable.',
+                            key: const Key('read_timing_unavailable'),
+                          )
+                        else if (_readTimingSnapshot() != null)
+                          const Text(
+                            'Waiting for the native timing trace to finish.',
+                            key: Key('read_timing_pending'),
                           )
                         else
                           const Text(

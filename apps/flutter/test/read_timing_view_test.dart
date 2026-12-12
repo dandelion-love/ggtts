@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ggtts_app/playback_timeline.dart';
 import 'package:ggtts_app/read_timing.dart';
 import 'package:ggtts_app/read_timing_view.dart';
 
@@ -106,6 +107,11 @@ void main() {
         find.textContaining('Estimated queue shortage 857 ms'),
         findsOneWidget,
       );
+      expect(find.textContaining('Timeline axis: 0–12857 ms'), findsOneWidget);
+      expect(
+        find.textContaining('Duration bars use a separate zero-based scale'),
+        findsOneWidget,
+      );
 
       // Selecting the first chart row moves the selected source back to piece 1.
       await tester.ensureVisible(chart);
@@ -136,4 +142,38 @@ void main() {
       );
     },
   );
+
+  testWidgets('provisional app clock and callback summary update while live', (
+    tester,
+  ) async {
+    Widget app({
+      required int elapsed,
+      required List<DeliveryTiming> deliveries,
+    }) => MaterialApp(
+      home: Scaffold(
+        body: ProvisionalPlaybackTiming(
+          elapsedMs: elapsed,
+          modelReadyMs: 400,
+          firstSoftwareCallbackMs: deliveries.isEmpty ? null : 850,
+          deliveries: deliveries,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(app(elapsed: 700, deliveries: const []));
+    expect(find.text('Live provisional timing'), findsOneWidget);
+    expect(find.textContaining('elapsed 700 ms'), findsOneWidget);
+    expect(find.textContaining('0 callbacks · 0 ms'), findsOneWidget);
+    expect(
+      find.textContaining('Native pipeline stages and sample-based onset'),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(
+      app(elapsed: 1200, deliveries: const [DeliveryTiming(850, 3660)]),
+    );
+    await tester.pump();
+    expect(find.textContaining('elapsed 1200 ms'), findsOneWidget);
+    expect(find.textContaining('1 callbacks · 3660 ms'), findsOneWidget);
+  });
 }

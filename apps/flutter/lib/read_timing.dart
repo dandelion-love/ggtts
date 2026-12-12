@@ -439,15 +439,24 @@ class ReadTimingReducer {
     var generationKnown = pieces.isNotEmpty;
     double retainedTotalMs = 0;
     var allRetainedKnown = true;
-    var estimatedRetainedSampleMs = 0;
-    var retainedSampleKnown = false;
+    double? firstRetainedSampleMs;
     final reduced = <ReadTimingPiece>[];
     for (var i = 0; i < pieces.length; i++) {
       final p = pieces[i];
       final arrival = p.estimatedArrivalMs;
       final retained = p.retainedMs;
       final deliveredAudio = p.deliveredAudioMs;
-      final deadline = i == 0 ? null : timelineEndMs?.round();
+      final previousEnd = timelineEndMs;
+      final deadline = i == 0 ? null : previousEnd?.round();
+      final outputStart = arrival == null
+          ? null
+          : i == 0
+          ? arrival.toDouble()
+          : previousEnd == null
+          ? null
+          : arrival > previousEnd
+          ? arrival.toDouble()
+          : previousEnd;
       final reserve = arrival == null || deadline == null
           ? null
           : (deadline - arrival).clamp(0, 0x7fffffff);
@@ -468,15 +477,14 @@ class ReadTimingReducer {
             : previousEnd;
         timelineEndMs = start + p.deliveredSamples! * 1000 / p.sampleRate!;
       }
-      if (!retainedSampleKnown &&
-          arrival != null &&
+      if (firstRetainedSampleMs == null &&
+          outputStart != null &&
           p.sampleRate != null &&
           p.sampleRate! > 0) {
-        final lead = _rangeSamples(deliveries[p.pieceId], 'lead');
-        if (lead != null) {
-          estimatedRetainedSampleMs =
-              arrival + (lead * 1000 / p.sampleRate!).round();
-          retainedSampleKnown = true;
+        final retainedStart = _firstRetainedSample(deliveries[p.pieceId]);
+        if (retainedStart != null) {
+          firstRetainedSampleMs =
+              outputStart + retainedStart * 1000 / p.sampleRate!;
         }
       }
       if (retained == null)
@@ -553,9 +561,7 @@ class ReadTimingReducer {
           ? null
           : generation / retainedAudio,
       legacyRtf: legacyRtf,
-      estimatedRetainedSampleMs: retainedSampleKnown
-          ? estimatedRetainedSampleMs
-          : null,
+      estimatedRetainedSampleMs: firstRetainedSampleMs?.round(),
       appClockMs: Map.unmodifiable(appClockMs),
     );
   }
@@ -654,4 +660,16 @@ int? _rangeSamples(Map<String, Object?>? delivery, String kind) {
     total += end - start;
   }
   return total;
+}
+
+int? _firstRetainedSample(Map<String, Object?>? delivery) {
+  if (delivery == null || delivery['ranges'] is! List) return null;
+  for (final range in delivery['ranges'] as List) {
+    if (range is! Map) return null;
+    if (range['kind'] != 'retained') continue;
+    final start = range['start'], end = range['end'];
+    if (start is! int || end is! int || end <= start) continue;
+    return start;
+  }
+  return null;
 }

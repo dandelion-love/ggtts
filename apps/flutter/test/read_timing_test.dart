@@ -93,6 +93,65 @@ void main() {
     },
   );
 
+  test('skips lead-only pieces and offsets onset by queued audio', () {
+    final queuedLeadOnly = fixture
+        .replaceFirst('"offset_ms":11981', '"offset_ms":9000')
+        .replaceFirst('"offset_ms":11981', '"offset_ms":9000')
+        .replaceFirst('"offset_ms":11981', '"offset_ms":9000')
+        .replaceFirst('"offset_ms":11981', '"offset_ms":9000')
+        .replaceFirst(
+          '"kind":"retained","start":0,"end":3660',
+          '"kind":"lead","start":0,"end":3660',
+        )
+        .replaceFirst(
+          '"kind":"retained","start":0,"end":857',
+          '"kind":"lead","start":0,"end":50},{"kind":"retained","start":50,"end":857',
+        );
+    final result = const ReadTimingReducer().reduce(
+      ReadTimingTrace.parseJsonLines(queuedLeadOnly),
+    );
+    expect(result.pieces.first.retainedMs, 0);
+    expect(result.estimatedRetainedSampleMs, 11174);
+  });
+
+  test(
+    'first retained sample remains unknown if output cursor is unresolved',
+    () {
+      const partial = '''
+{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"partial","origin":"read_start","offset_ms":0}
+{"format":"ggtts-read-timing/1","ev":"piece_plan","read_id":"partial","piece_id":"lead","order":0,"chars":1,"planned_arrival":{"kind":"unsupported"}}
+{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"partial","piece_id":"lead","order":0,"stage":"delivery","status":"unsupported"}
+{"format":"ggtts-read-timing/1","ev":"piece_plan","read_id":"partial","piece_id":"speech","order":1,"chars":1,"planned_arrival":{"kind":"unsupported"}}
+{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"partial","piece_id":"speech","order":1,"stage":"delivery","status":"observed","offset_ms":500}
+{"format":"ggtts-read-timing/1","ev":"piece_delivery","read_id":"partial","piece_id":"speech","order":1,"offset_ms":500,"frames":1,"stop":"eos","decoded_samples":100,"decoded_sample_rate":1000,"trim_lead_samples":0,"trim_tail_samples":0,"sample_rate":1000,"delivered_samples":100,"ranges":[{"kind":"retained","start":0,"end":100}]}
+{"format":"ggtts-read-timing/1","ev":"read_end","read_id":"partial","status":"cancelled","delivered_samples":100}
+''';
+      final result = const ReadTimingReducer().reduce(
+        ReadTimingTrace.parseJsonLines(partial),
+      );
+      expect(result.estimatedRetainedSampleMs, isNull);
+    },
+  );
+
+  test(
+    'first retained sample is unknown when all delivered pieces are lead',
+    () {
+      final allLead = fixture
+          .replaceFirst(
+            '"kind":"retained","start":0,"end":3660',
+            '"kind":"lead","start":0,"end":3660',
+          )
+          .replaceFirst(
+            '"kind":"retained","start":0,"end":857',
+            '"kind":"lead","start":0,"end":857',
+          );
+      final result = const ReadTimingReducer().reduce(
+        ReadTimingTrace.parseJsonLines(allLead),
+      );
+      expect(result.estimatedRetainedSampleMs, isNull);
+    },
+  );
+
   test('preserves unsupported timing rather than reporting zero', () {
     final source = fixture.replaceFirst(
       '"stage":"delivery","status":"observed","offset_ms":11981',

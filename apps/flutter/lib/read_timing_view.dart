@@ -2,7 +2,73 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'playback_timeline.dart';
 import 'read_timing.dart';
+
+class ProvisionalPlaybackTiming extends StatelessWidget {
+  const ProvisionalPlaybackTiming({
+    super.key,
+    required this.elapsedMs,
+    required this.modelReadyMs,
+    required this.firstSoftwareCallbackMs,
+    required this.deliveries,
+  });
+
+  final int? elapsedMs, modelReadyMs, firstSoftwareCallbackMs;
+  final List<DeliveryTiming> deliveries;
+
+  @override
+  Widget build(BuildContext context) {
+    final deliveredMs = deliveries.fold<int>(
+      0,
+      (sum, item) => sum + item.audioMs,
+    );
+    String ms(int? value) => value == null ? 'Unknown' : '$value ms';
+    return Card(
+      key: const Key('provisional_playback_timing'),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Live provisional timing',
+              key: const Key('provisional_timing_caption'),
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            Text(
+              'App clock from read tap: elapsed ${ms(elapsedMs)} · model ready ${ms(modelReadyMs)} · first software callback ${ms(firstSoftwareCallbackMs)}.',
+            ),
+            Text(
+              'Software output so far: ${deliveries.length} callbacks · $deliveredMs ms of delivered audio.',
+            ),
+            const Text(
+              'Native pipeline stages and sample-based onset are not available until rendering completes. Device presentation and audible onset are unknown.',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+int readTimingMaxTimelineMs(List<ReadTimingPiece> pieces) {
+  var maximum = 1;
+  for (final piece in pieces) {
+    maximum = math.max(maximum, piece.plannedArrival.offsetMs ?? 0);
+    maximum = math.max(maximum, piece.estimatedArrivalMs ?? 0);
+    maximum = math.max(maximum, piece.deadlineMs ?? 0);
+    final outputStart = piece.estimatedArrivalMs == null
+        ? piece.deadlineMs
+        : piece.deadlineMs == null
+        ? piece.estimatedArrivalMs
+        : math.max(piece.estimatedArrivalMs!, piece.deadlineMs!);
+    if (outputStart != null && piece.deliveredAudioMs != null) {
+      maximum = math.max(maximum, outputStart + piece.deliveredAudioMs!);
+    }
+  }
+  return maximum;
+}
 
 /// The opt-in, text-local diagnostic view. It displays estimates and measured
 /// engine events from the same snapshot the replay tool serializes.
@@ -195,6 +261,10 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
               const Text(
                 'Aligned tracks: generation duration, decode duration, reserve or shortage, and estimated output. Duration bars start at zero; their stage completion times are not measured.',
               ),
+              Text(
+                'Timeline axis: 0–${readTimingMaxTimelineMs(pieces)} ms · Duration bars use a separate zero-based scale.',
+                key: const Key('read_timing_scales'),
+              ),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: SizedBox(
@@ -302,18 +372,9 @@ class _TimingChartPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final axisWidth = math.max(1.0, size.width - left - 16);
-    var maxMs = 1.0;
+    final maxMs = readTimingMaxTimelineMs(pieces).toDouble();
     var maxStageMs = 1.0;
     for (final p in pieces) {
-      maxMs = [
-        maxMs,
-        (p.plannedArrival.offsetMs ?? 0).toDouble(),
-        (p.estimatedArrivalMs ?? 0).toDouble(),
-        (p.deadlineMs ?? 0).toDouble(),
-        ((p.deadlineMs ?? p.estimatedArrivalMs ?? 0) +
-                (p.deliveredAudioMs ?? 0))
-            .toDouble(),
-      ].reduce(math.max);
       maxStageMs = [
         maxStageMs,
         (p.stages['generate']?.durationMs ?? 0).toDouble(),
@@ -325,13 +386,14 @@ class _TimingChartPainter extends CustomPainter {
     final line = Paint()..strokeWidth = 2;
     final tickCount = 4;
     _label(canvas, 'Read timeline (ms)', Offset(left, 2), 10);
+    _label(canvas, 'Duration bars (ms; zero-based)', Offset(left + 125, 2), 10);
     for (var tick = 0; tick <= tickCount; tick++) {
       final x = left + axisWidth * tick / tickCount;
       line
         ..color = const Color(0xffaab2bb)
         ..strokeWidth = 1;
       canvas.drawLine(
-        Offset(x, headerHeight - 5),
+        Offset(x, headerHeight + 47),
         Offset(x, size.height),
         line,
       );
@@ -412,11 +474,7 @@ class _TimingChartPainter extends CustomPainter {
         );
       }
       _label(canvas, 'Output', Offset(6, top + 68), 9);
-      final outputStart = arrival == null
-          ? null
-          : deadline == null
-          ? arrival
-          : math.max(arrival, deadline);
+      final outputStart = _outputStart(p);
       if (outputStart != null && p.deliveredAudioMs != null) {
         final start = left + outputStart * timeScale;
         final end = left + (outputStart + p.deliveredAudioMs!) * timeScale;
@@ -446,6 +504,14 @@ class _TimingChartPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _TimingChartPainter old) =>
       old.pieces != pieces || old.selectedIndex != selectedIndex;
+
+  static int? _outputStart(ReadTimingPiece piece) {
+    final arrival = piece.estimatedArrivalMs;
+    final deadline = piece.deadlineMs;
+    if (arrival == null) return deadline;
+    if (deadline == null) return arrival;
+    return math.max(arrival, deadline);
+  }
 
   static void _label(Canvas canvas, String text, Offset position, double size) {
     final painter = TextPainter(

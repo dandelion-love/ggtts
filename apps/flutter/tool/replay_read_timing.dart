@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-import 'package:ggtts_app/read_timing.dart';
+import '../lib/read_timing.dart';
+import 'sha256.dart';
 
 /// Offline replay: the same pure Dart reducer used by the Flutter timeline.
-/// Usage: dart run tool/replay_read_timing.dart --bundle DIR --out DIR
+/// Usage: dart tool/replay_read_timing.dart --bundle DIR --out DIR
 Future<void> main(List<String> args) async {
   try {
     final options = _arguments(args);
@@ -192,11 +192,11 @@ Future<void> _writeOutputManifest(
     final relative = entity.path
         .substring(out.path.length + 1)
         .replaceAll('\\', '/');
-    outputs[relative] = _hex(_sha256(await entity.readAsBytes()));
+    outputs[relative] = sha256Hex(await entity.readAsBytes());
   }
   final report = {
     'format': 'ggtts-read-timing-replay-output/1',
-    'input_manifest_sha256': _hex(_sha256(inputManifest)),
+    'input_manifest_sha256': sha256Hex(inputManifest),
     'payloads': outputs,
   };
   await File('${out.path}/replay-manifest.json')
@@ -250,7 +250,7 @@ void _validateCatalog(
         fixture['kind'] != 'public_cantonese_read' ||
         fixture['span_index'] != 'unicode_scalar_end_exclusive_identity' ||
         fixture['actual_length'] != text.runes.length ||
-        fixture['text_sha256'] != _hex(_sha256(utf8.encode(text)))) {
+        fixture['text_sha256'] != sha256Hex(utf8.encode(text))) {
       throw FormatException(
         'invalid pinned public fixture context: ${entry.key}',
       );
@@ -354,7 +354,7 @@ Future<void> _verifyPayloads(
     if (expected is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(expected)) {
       throw FormatException('invalid sha256 for ${entry.key}');
     }
-    final digest = _hex(_sha256(await file.readAsBytes()));
+    final digest = sha256Hex(await file.readAsBytes());
     if (digest != expected)
       throw FormatException('sha256 mismatch: ${entry.key}');
   }
@@ -408,11 +408,6 @@ Object? _sort(Object? value) {
   if (value is List) return value.map(_sort).toList();
   return value;
 }
-
-List<int> _sha256(List<int> bytes) => sha256.convert(bytes).bytes;
-
-String _hex(List<int> bytes) =>
-    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
 Map<String, Object?> _summary(List<Map<String, Object?>> reads) {
   final byDevice = <String, List<Map<String, Object?>>>{};

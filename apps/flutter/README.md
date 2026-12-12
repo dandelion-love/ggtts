@@ -150,8 +150,9 @@ GGTTS_LIB=native/linux-x64/libggtts_ffi.so dart run tool/smoke.dart /tmp/spike.w
 
 An opt-in `device_flows.py --flows live-benchmark` output can be packaged and replayed
 without the phone. `build_read_timing_bundle.py` verifies the profile's public fixture
-source hash and exact text before it writes the separate `catalog.json`; the manifest
-contains only its hash, and traces remain text-free. The replay verifies the catalog
+source hash and exact text before it writes the separate `catalog.json`; the catalog
+contains the public fixture passage, while the manifest contains its hash and traces
+remain text-free. The replay verifies the catalog
 digest, each text digest and Unicode-scalar length. It shows the complete public passage
 and offers per-piece highlighting only when native end-exclusive spans cover the passage
 in order with no gaps or overlap. Otherwise it displays the passage with an explicit
@@ -164,13 +165,24 @@ delivery timing is a different quantity from a legacy callback summary's longest
 the Fold5 gate read's 475 ms shortage is not the v1.0.9 callback reference's 195 ms
 longest-gap summary, and no individual reference arrivals can be reconstructed from that
 summary.
+Failed or interrupted attempts stay indexed as incomplete runs with missing reads and
+unavailable traces; the packager does not invent partial measurements.
+
+When native generation attribution is shared across batched pieces, the replay uses the
+optional `read_end.generation_ms` aggregate. It leaves per-piece generation unsupported
+and does not sum or invent piece durations. If the aggregate is absent, generation time
+stays unknown. Replay hashing is implemented locally with Dart and does not need pub get;
+the CLI imports the same `lib/read_timing.dart` reducer as the app through a relative
+source import. Keep that exact reducer beside the CLI in any runtime distribution. Use
+the standalone Python verifier to check generated artifacts against the replay receipt.
 
 ```bash
 python tool/device_flows.py --serial <device> --out /tmp/read-gate --flows live-benchmark
 python tool/build_read_timing_bundle.py --out /tmp/read-bundle --run fold5 gate-2 /tmp/read-gate
-dart run tool/replay_read_timing.dart --bundle /tmp/read-bundle --out /tmp/read-replay
+dart tool/replay_read_timing.dart --bundle /tmp/read-bundle --out /tmp/read-replay
+python tool/verify_read_timing_replay.py --bundle /tmp/read-bundle --out /tmp/read-replay
 python tool/test_build_read_timing_bundle.py
-dart run tool/test_replay_read_timing.dart
+dart tool/test_replay_read_timing.dart
 ```
 
 `--dart-define=GGTTS_AUTOSPEAK=true` makes a build speak on launch and log to `flutter` in logcat, so a device

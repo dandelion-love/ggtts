@@ -57,6 +57,8 @@ def validate_trace(data: bytes, where: str) -> dict[str, Any]:
     for line_no, event in enumerate(lines, 1):
         if not isinstance(event, dict) or event.get("format") != "ggtts-read-timing/1":
             raise SystemExit(f"bundle: unknown timing event at {where}:{line_no}")
+        if "generation_ms" in event and event.get("ev") != "read_end":
+            raise SystemExit(f"bundle: generation_ms is only valid on read_end in {where}:{line_no}")
         def check(value: Any) -> None:
             if isinstance(value, dict):
                 for key, child in value.items():
@@ -69,6 +71,10 @@ def validate_trace(data: bytes, where: str) -> dict[str, Any]:
         check(event)
     if lines[0].get("ev") != "read_start" or not isinstance(lines[0].get("read_id"), str):
         raise SystemExit(f"bundle: trace has no read_start identity: {where}")
+    if "generation_ms" in lines[-1]:
+        duration = lines[-1]["generation_ms"]
+        if not isinstance(duration, int) or isinstance(duration, bool) or duration < 0:
+            raise SystemExit(f"bundle: invalid aggregate generation_ms in {where}")
     return {"read_id": lines[0]["read_id"], "completion": lines[-1].get("status") if lines[-1].get("ev") == "read_end" else "incomplete"}
 
 

@@ -1,10 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-import 'package:ggtts_app/read_timing.dart';
+import '../lib/read_timing.dart';
+import 'sha256.dart';
 
 Future<void> main() async {
+  _expect(
+    sha256Hex(utf8.encode('abc')) ==
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    'dependency-free SHA-256 failed its known vector',
+  );
   final profile = jsonDecode(
     await File('apps/flutter/assets/benchmark/live-read-1.json').readAsString(),
   ) as Map;
@@ -19,6 +24,22 @@ Future<void> main() async {
   final expected = const ReadTimingReducer()
       .reduce(trace, legacyRtf: 0.73)
       .toJson();
+  _expect(
+    expected['generation_ms'] == 120,
+    'read_end aggregate generation was not preserved',
+  );
+  final noAggregate = _events(passage.runes.length, split)
+    ..removeWhere((event) => event['ev'] == 'read_end');
+  noAggregate.add(
+    {..._events(passage.runes.length, split).last}..remove('generation_ms'),
+  );
+  final unknownGeneration = const ReadTimingReducer()
+      .reduce(ReadTimingTrace.parseJsonLines(_jsonl(noAggregate)))
+      .toJson();
+  _expect(
+    unknownGeneration['generation_ms'] == null,
+    'aggregate generation was synthesized',
+  );
   final temp = await Directory.systemTemp.createTemp('ggtts-timing-replay-');
   try {
     final bundle = Directory('${temp.path}/bundle')..createSync();
@@ -36,7 +57,7 @@ Future<void> main() async {
           'nominal_size': fixture['size'],
           'actual_length': passage.runes.length,
           'text': passage,
-          'text_sha256': sha256.convert(utf8.encode(passage)).toString(),
+          'text_sha256': sha256Hex(utf8.encode(passage)),
           'span_index': 'unicode_scalar_end_exclusive_identity',
           'planned_spans': 'from_native_trace_per_read',
         },
@@ -111,8 +132,7 @@ Future<void> main() async {
       'output manifest omits overview',
     );
     _expect(
-      outputPayloads['fold5-gate1-hk-100-b.svg'] ==
-          sha256.convert(utf8.encode(svg)).toString(),
+      outputPayloads['fold5-gate1-hk-100-b.svg'] == sha256Hex(utf8.encode(svg)),
       'output manifest has the wrong SVG hash',
     );
     final secondOut = Directory('${temp.path}/out-noop');
@@ -237,6 +257,45 @@ Future<void> main() async {
       regeneratedSvg.contains('shortage 575 ms'),
       'coherent +100 ms replay did not show 575 ms',
     );
+    final regeneratedManifest = jsonDecode(
+      await File('${regeneratedOut.path}/replay-manifest.json').readAsString(),
+    ) as Map;
+    _expect(
+      (regeneratedManifest['payloads'] as Map)['fold5-gate1-hk-100-b.svg'] ==
+          sha256Hex(utf8.encode(regeneratedSvg)),
+      'regenerated SVG is not recorded in the verified output artifact manifest',
+    );
+    final verifier = File('apps/flutter/tool/verify_read_timing_replay.py')
+        .absolute
+        .path;
+    final verification = await Process.run(
+      Platform.environment['PYTHON'] ?? 'python',
+      [verifier, '--bundle', bundle.path, '--out', regeneratedOut.path],
+    );
+    _expect(
+      verification.exitCode == 0,
+      'fresh output receipt failed: ${verification.stderr}',
+    );
+    final alteredSvg =
+        '${regeneratedSvg.replaceFirst('shortage 575 ms', 'shortage 475 ms')}\n';
+    await File('${regeneratedOut.path}/fold5-gate1-hk-100-b.svg')
+        .writeAsString(alteredSvg);
+    _expect(
+      (regeneratedManifest['payloads'] as Map)['fold5-gate1-hk-100-b.svg'] !=
+          sha256Hex(utf8.encode(alteredSvg)),
+      'altered regenerated SVG still matched its verified artifact manifest',
+    );
+    await File('${regeneratedOut.path}/fold5-gate1-hk-100-b.svg')
+        .writeAsString(alteredSvg);
+    final alteredVerification = await Process.run(
+      Platform.environment['PYTHON'] ?? 'python',
+      [verifier, '--bundle', bundle.path, '--out', regeneratedOut.path],
+    );
+    _expect(
+      alteredVerification.exitCode != 0 &&
+          alteredVerification.stderr.toString().contains('digest mismatch'),
+      'altered regenerated SVG passed standalone receipt verification',
+    );
 
     final missingSpans = regenerated
         .map((event) => Map<String, Object?>.from(event)..remove('source_span'))
@@ -340,9 +399,9 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_stage',
     'read_id': 'r0',
-    'piece_id': 'p1',
-    'order': 1,
-    'stage': 'row_completion',
+    'piece_id': 'p0',
+    'order': 0,
+    'stage': 'generate',
     'status': 'unsupported',
   },
   {
@@ -350,15 +409,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'ev': 'piece_stage',
     'read_id': 'r0',
     'piece_id': 'p0',
-    'stage': 'generate',
-    'status': 'observed',
-    'duration_ms': 100,
-  },
-  {
-    'format': 'ggtts-read-timing/1',
-    'ev': 'piece_stage',
-    'read_id': 'r0',
-    'piece_id': 'p0',
+    'order': 0,
     'stage': 'delivery',
     'status': 'observed',
     'offset_ms': 7464,
@@ -397,15 +448,25 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'ev': 'piece_stage',
     'read_id': 'r0',
     'piece_id': 'p1',
-    'stage': 'generate',
-    'status': 'observed',
-    'duration_ms': 20,
+    'order': 1,
+    'stage': 'row_completion',
+    'status': 'unsupported',
   },
   {
     'format': 'ggtts-read-timing/1',
     'ev': 'piece_stage',
     'read_id': 'r0',
     'piece_id': 'p1',
+    'order': 1,
+    'stage': 'generate',
+    'status': 'unsupported',
+  },
+  {
+    'format': 'ggtts-read-timing/1',
+    'ev': 'piece_stage',
+    'read_id': 'r0',
+    'piece_id': 'p1',
+    'order': 1,
     'stage': 'delivery',
     'status': 'observed',
     'offset_ms': 11981,
@@ -434,6 +495,7 @@ List<Map<String, Object?>> _events(int length, int split) => [
     'ev': 'read_end',
     'read_id': 'r0',
     'status': 'completed',
+    'generation_ms': 120,
     'delivered_samples': 3677,
   },
 ];
@@ -482,8 +544,8 @@ Map<String, Object?> _manifest(
       'd01dee84be929d672285739c36e303abe93cd8bcbe316ba4d3d180a0fca5ddd6',
   'catalog_file': 'catalog.json',
   'payloads': {
-    'catalog.json': sha256.convert(catalog).toString(),
-    'gate.jsonl': sha256.convert(trace).toString(),
+    'catalog.json': sha256Hex(catalog),
+    'gate.jsonl': sha256Hex(trace),
   },
   'runs': [
     {
@@ -531,11 +593,7 @@ Future<void> _writeJson(File file, Object value) => file.writeAsString(
 );
 
 Future<ProcessResult> _run(String cli, Directory bundle, Directory out) {
-  final packages =
-      Platform.environment['GGTTS_TEST_PACKAGES'] ??
-      '.dart_tool/package_config.json';
   return Process.run(Platform.resolvedExecutable, [
-    '--packages=$packages',
     cli,
     '--bundle',
     bundle.path,

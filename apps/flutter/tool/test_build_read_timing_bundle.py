@@ -15,11 +15,20 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(bundle)
 
 TRACE = """{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"r0","origin":"render_start","offset_ms":0}
-{"format":"ggtts-read-timing/1","ev":"read_end","read_id":"r0","status":"completed","delivered_samples":0}
+{"format":"ggtts-read-timing/1","ev":"read_end","read_id":"r0","status":"completed","delivered_samples":0,"generation_ms":120}
 """
 
 
 class BundleBuildTest(unittest.TestCase):
+
+    def test_optional_aggregate_generation_time_is_validated(self):
+        self.assertEqual(bundle.validate_trace(TRACE.encode(), "generation" )["completion"], "completed")
+        invalid = TRACE.replace('"generation_ms":120', '"generation_ms":-1')
+        with self.assertRaises(SystemExit):
+            bundle.validate_trace(invalid.encode(), "bad-generation")
+        misplaced = TRACE.replace('"ev":"read_start"', '"ev":"read_start","generation_ms":120')
+        with self.assertRaises(SystemExit):
+            bundle.validate_trace(misplaced.encode(), "misplaced-generation")
 
     def test_failed_attempt_without_live_report_is_indexed_unavailable(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -106,6 +115,7 @@ class BundleBuildTest(unittest.TestCase):
             self.assertEqual(len(manifest["reads"]), len(profile["texts"]))
             read = next(row for row in manifest["reads"] if row["fixture_id"] == fixture_id)
             self.assertEqual(read["trace_file"], f"traces/fold5/gate1/{fixture_id}.jsonl")
+            self.assertIn('"generation_ms":120', (out / read["trace_file"]).read_text(encoding="utf-8"))
             for relative, expected in manifest["payloads"].items():
                 self.assertEqual(hashlib.sha256((out / relative).read_bytes()).hexdigest(), expected)
             published = manifest_bytes

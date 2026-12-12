@@ -14,12 +14,29 @@ bundle = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(bundle)
 
-TRACE = """{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"r0","origin":"render_start","offset_ms":0}
+TRACE = """{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"r0","origin":"read_start","offset_ms":0}
 {"format":"ggtts-read-timing/1","ev":"read_end","read_id":"r0","status":"completed","delivered_samples":0,"generation_ms":120}
 """
 
 
 class BundleBuildTest(unittest.TestCase):
+
+    def test_privacy_allowlists_reject_unknown_trace_snapshot_and_run_fields(self):
+        with self.assertRaisesRegex(SystemExit, "unsupported fields"):
+            bundle.validate_trace((TRACE.splitlines()[0][:-1] + ',"user_text":"private"}\n' + TRACE.splitlines()[1] + "\n").encode(), "privacy")
+        snapshot = {
+            "format": "ggtts-read-timeline/1", "read_id": "r0", "clock_origin": "read_start",
+            "completion": "completed", "presentation": "unknown", "generation_ms": 120,
+            "retained_audio_ms": 0, "retained_rtf": None, "legacy_rtf": 0.73,
+            "estimated_retained_sample_ms": None, "pieces": [],
+            "app_clock_origin": "read_tap",
+            "app_clock_ms": {"tap": 0, "model_ready": 34, "first_software_callback": 7464},
+            "device_serial": "private",
+        }
+        with self.assertRaisesRegex(SystemExit, "unsupported fields"):
+            bundle.validate_snapshot(snapshot, "privacy")
+        with self.assertRaisesRegex(SystemExit, "unsupported fields"):
+            bundle._validate_run_values({"device_serial": "private"})
 
     def test_optional_aggregate_generation_time_is_validated(self):
         self.assertEqual(bundle.validate_trace(TRACE.encode(), "generation" )["completion"], "completed")
@@ -63,7 +80,7 @@ class BundleBuildTest(unittest.TestCase):
             self.assertTrue(all(row["trace_status"] == "not_recorded" for row in manifest["reads"]))
             self.assertTrue(all("trace_file" not in row for row in manifest["reads"]))
 
-    def test_measured_run_outputs_hash_pinned_text_free_bundle(self):
+    def test_measured_run_outputs_hash_pinned_bundle_without_private_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_dir = root / "run"
@@ -80,7 +97,7 @@ class BundleBuildTest(unittest.TestCase):
                 "format": "ggtts-live-benchmark/1",
                 "profile_id": profile["id"],
                 "texts_sha256": profile["texts_sha256"],
-                "app_revision": "app-revision",
+            "app_revision": "a" * 40,
                 "options": options,
                 "thermal": {"start": {"battery_c": 25.0}, "end": {"battery_c": 26.0}},
                 "reads": [{
@@ -89,12 +106,19 @@ class BundleBuildTest(unittest.TestCase):
                     "completed": True,
                     "rtf": 0.73,
                     "timing_trace_jsonl": TRACE,
-                    "timing_snapshot": {},
+                    "timing_snapshot": {
+                        "format": "ggtts-read-timeline/1", "read_id": "r0", "clock_origin": "read_start",
+                        "completion": "completed", "presentation": "unknown", "generation_ms": 120,
+                        "retained_audio_ms": 0, "retained_rtf": None, "legacy_rtf": 0.73,
+                        "estimated_retained_sample_ms": None, "pieces": [],
+                        "app_clock_origin": "read_tap",
+                        "app_clock_ms": {"tap": 0, "model_ready": 34, "first_software_callback": 7464},
+                    },
                 }],
             }
             host = {
                 "phone": {"serial": "SECRET-SERIAL", "model": "fixture-phone"},
-                "commit": "source-revision",
+                "commit": "b" * 40,
                 "native": {"libggtts_ffi.so": "b" * 64},
                 "timeouts": {"whole_run_limit_seconds": 60, "cool_down_per_flow_limit_seconds": None},
                 "speed_check": {"status": "fail"},

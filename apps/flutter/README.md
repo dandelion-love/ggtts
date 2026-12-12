@@ -168,6 +168,14 @@ summary.
 Failed or interrupted attempts stay indexed as incomplete runs with missing reads and
 unavailable traces; the packager does not invent partial measurements.
 
+Exported run metadata, read rows, native events and snapshots use explicit field
+allowlists, including nested structures. The bundle excludes device serials, user-entered
+read text, audio and device-side paths; the catalog includes only the pinned public fixture
+and its public source reference. Unrecognized fields fail packaging or replay. Saved app clock
+origin and millisecond values are fed back into the shared reducer and must match the
+saved snapshot. Per-read files use `reads/<device>/<attempt>/<fixture>.*` paths, so
+distinct run identities cannot collide through concatenated names.
+
 When native generation attribution is shared across batched pieces, the replay uses the
 optional `read_end.generation_ms` aggregate. It leaves per-piece generation unsupported
 and does not sum or invent piece durations. If the aggregate is absent, generation time

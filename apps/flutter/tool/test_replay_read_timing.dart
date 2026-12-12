@@ -5,24 +5,30 @@ import '../lib/read_timing.dart';
 import 'sha256.dart';
 
 Future<void> main() async {
+  final repoRoot = File.fromUri(Platform.script).parent.parent.parent.parent.path;
   _expect(
     sha256Hex(utf8.encode('abc')) ==
         'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
     'dependency-free SHA-256 failed its known vector',
   );
   final profile = jsonDecode(
-    await File('apps/flutter/assets/benchmark/live-read-1.json').readAsString(),
+    await File('$repoRoot/apps/flutter/assets/benchmark/live-read-1.json').readAsString(),
   ) as Map;
   final fixture = (profile['texts'] as List).cast<Map>().firstWhere(
     (e) => e['id'] == 'hk-100-b',
   );
   final passage = fixture['text'] as String;
   final split = passage.runes.length ~/ 2;
+  const appClockMs = <String, int?>{
+    'tap': 0,
+    'model_ready': 34,
+    'first_software_callback': 7464,
+  };
   final events = _events(passage.runes.length, split);
   final traceText = _jsonl(events);
   final trace = ReadTimingTrace.parseJsonLines(traceText);
   final expected = const ReadTimingReducer()
-      .reduce(trace, legacyRtf: 0.73)
+      .reduce(trace, legacyRtf: 0.73, appClockMs: appClockMs)
       .toJson();
   _expect(
     expected['generation_ms'] == 120,
@@ -72,12 +78,12 @@ Future<void> main() async {
     final manifest = _manifest(catalogBytes, traceBytes, expected);
     await _writeJson(File('${bundle.path}/manifest.json'), manifest);
 
-    final cli = File('apps/flutter/tool/replay_read_timing.dart').absolute.path;
+    final cli = '$repoRoot/apps/flutter/tool/replay_read_timing.dart';
     final first = await _run(cli, bundle, out);
     if (first.exitCode != 0)
       throw StateError('no-op replay failed: ${first.stderr}');
     final report = jsonDecode(
-      await File('${out.path}/fold5-gate1-hk-100-b.json').readAsString(),
+      await File('${out.path}/reads/fold5/gate1/hk-100-b.json').readAsString(),
     ) as Map;
     final pieces = report['snapshot']['pieces'] as List;
     final gap = pieces[1] as Map;
@@ -87,7 +93,7 @@ Future<void> main() async {
       'arrival: ${gap['estimated_arrival_ms']}',
     );
     _expect(gap['shortage_ms'] == 857, 'shortage: ${gap['shortage_ms']}');
-    final svg = await File('${out.path}/fold5-gate1-hk-100-b.svg')
+    final svg = await File('${out.path}/reads/fold5/gate1/hk-100-b.svg')
         .readAsString();
     _expect(svg.contains('deadline 11124 ms'), 'SVG omits deadline');
     _expect(svg.contains('arrival 11981 ms'), 'SVG omits arrival');
@@ -96,7 +102,7 @@ Future<void> main() async {
       report['snapshot']['presentation'] == 'unknown',
       'fabricated presentation',
     );
-    final detail = await File('${out.path}/fold5-gate1-hk-100-b.html')
+    final detail = await File('${out.path}/reads/fold5/gate1/hk-100-b.html')
         .readAsString();
     _expect(
       detail.contains('Deadline') && detail.contains('11124 ms'),
@@ -124,7 +130,7 @@ Future<void> main() async {
     ) as Map;
     final outputPayloads = outputManifest['payloads'] as Map;
     _expect(
-      outputPayloads.containsKey('fold5-gate1-hk-100-b.svg'),
+      outputPayloads.containsKey('reads/fold5/gate1/hk-100-b.svg'),
       'output manifest omits SVG',
     );
     _expect(
@@ -132,17 +138,17 @@ Future<void> main() async {
       'output manifest omits overview',
     );
     _expect(
-      outputPayloads['fold5-gate1-hk-100-b.svg'] == sha256Hex(utf8.encode(svg)),
+      outputPayloads['reads/fold5/gate1/hk-100-b.svg'] == sha256Hex(utf8.encode(svg)),
       'output manifest has the wrong SVG hash',
     );
     final secondOut = Directory('${temp.path}/out-noop');
     final second = await _run(cli, bundle, secondOut);
     if (second.exitCode != 0) throw StateError('second no-op replay failed');
-    final report2 = await File('${secondOut.path}/fold5-gate1-hk-100-b.json')
+    final report2 = await File('${secondOut.path}/reads/fold5/gate1/hk-100-b.json')
         .readAsString();
     _expect(
       report2 ==
-          await File('${out.path}/fold5-gate1-hk-100-b.json').readAsString(),
+          await File('${out.path}/reads/fold5/gate1/hk-100-b.json').readAsString(),
       'no-op changed the JSON report',
     );
     _expect(
@@ -174,7 +180,7 @@ Future<void> main() async {
     final selectedVerified = await Process.run(
       Platform.environment['PYTHON'] ?? 'python',
       [
-        File('apps/flutter/tool/verify_read_timing_replay.py').absolute.path,
+        '$repoRoot/apps/flutter/tool/verify_read_timing_replay.py',
         '--dart',
         Platform.resolvedExecutable,
         '--bundle',
@@ -186,6 +192,48 @@ Future<void> main() async {
     _expect(
       selectedVerified.exitCode == 0,
       'selected replay did not verify: ${selectedVerified.stderr}',
+    );
+
+    // These pairs collided under concatenated `device-attempt-fixture` names.
+    final collidingManifest = jsonDecode(jsonEncode(manifest)) as Map<String, Object?>;
+    final runs = collidingManifest['runs'] as List;
+    final reads = collidingManifest['reads'] as List;
+    runs[0] = {...Map<String, Object?>.from(runs.first as Map), 'device': 'fold-5', 'attempt': 'gate'};
+    reads[0] = {...Map<String, Object?>.from(reads.first as Map), 'device': 'fold-5', 'attempt': 'gate'};
+    runs.add({...Map<String, Object?>.from(runs.first as Map), 'device': 'fold', 'attempt': '5-gate'});
+    reads.add({...Map<String, Object?>.from(reads.first as Map), 'device': 'fold', 'attempt': '5-gate'});
+    final collisionBundle = Directory('${temp.path}/bundle-collision')..createSync();
+    await File('${collisionBundle.path}/catalog.json').writeAsBytes(catalogBytes);
+    await File('${collisionBundle.path}/gate.jsonl').writeAsBytes(traceBytes);
+    await _writeJson(File('${collisionBundle.path}/manifest.json'), collidingManifest);
+    final collisionOut = Directory('${temp.path}/out-collision');
+    final collisionResult = await _run(cli, collisionBundle, collisionOut);
+    _expect(collisionResult.exitCode == 0, 'collision replay failed: ${collisionResult.stderr}');
+    final collisionReceipt = jsonDecode(
+      await File('${collisionOut.path}/replay-manifest.json').readAsString(),
+    ) as Map;
+    final collisionOutputs = (collisionReceipt['payloads'] as Map).keys.toSet();
+    _expect(
+      collisionOutputs.contains('reads/fold-5/gate/hk-100-b.svg') &&
+          collisionOutputs.contains('reads/fold/5-gate/hk-100-b.svg'),
+      'ambiguous run identities collided in output paths: $collisionOutputs',
+    );
+
+    // Unknown fields that could carry private content must fail before replay.
+    final privateSnapshotManifest = jsonDecode(jsonEncode(manifest)) as Map<String, Object?>;
+    final privateRead = (privateSnapshotManifest['reads'] as List).first as Map;
+    (privateRead['timing_snapshot'] as Map)['device_serial'] = 'private';
+    final privateSnapshotBundle = Directory('${temp.path}/bundle-private-snapshot')..createSync();
+    await File('${privateSnapshotBundle.path}/catalog.json').writeAsBytes(catalogBytes);
+    await File('${privateSnapshotBundle.path}/gate.jsonl').writeAsBytes(traceBytes);
+    await _writeJson(File('${privateSnapshotBundle.path}/manifest.json'), privateSnapshotManifest);
+    final privateSnapshotResult = await _run(
+      cli, privateSnapshotBundle, Directory('${temp.path}/out-private-snapshot'),
+    );
+    _expect(
+      privateSnapshotResult.exitCode != 0 &&
+          privateSnapshotResult.stderr.toString().contains('unsupported fields'),
+      'snapshot privacy allowlist accepted unknown metadata',
     );
 
     // Plant +100 ms at the second arrival and refresh the payload hash. The app
@@ -243,6 +291,7 @@ Future<void> main() async {
         .reduce(
           ReadTimingTrace.parseJsonLines(_jsonl(measured)),
           legacyRtf: 0.73,
+          appClockMs: appClockMs,
         )
         .toJson();
     final measuredPiece = (measuredSnapshot['pieces'] as List)[1] as Map;
@@ -273,6 +322,7 @@ Future<void> main() async {
         .reduce(
           ReadTimingTrace.parseJsonLines(regeneratedText),
           legacyRtf: 0.73,
+          appClockMs: appClockMs,
         )
         .toJson();
     await File('${bundle.path}/gate.jsonl').writeAsBytes(regeneratedBytes);
@@ -288,7 +338,7 @@ Future<void> main() async {
       );
     }
     final regeneratedSvg = await File(
-      '${regeneratedOut.path}/fold5-gate1-hk-100-b.svg',
+      '${regeneratedOut.path}/reads/fold5/gate1/hk-100-b.svg',
     ).readAsString();
     _expect(
       regeneratedSvg.contains('shortage 575 ms'),
@@ -298,13 +348,11 @@ Future<void> main() async {
       await File('${regeneratedOut.path}/replay-manifest.json').readAsString(),
     ) as Map;
     _expect(
-      (regeneratedManifest['payloads'] as Map)['fold5-gate1-hk-100-b.svg'] ==
+      (regeneratedManifest['payloads'] as Map)['reads/fold5/gate1/hk-100-b.svg'] ==
           sha256Hex(utf8.encode(regeneratedSvg)),
       'regenerated SVG is not recorded in the verified output artifact manifest',
     );
-    final verifier = File('apps/flutter/tool/verify_read_timing_replay.py')
-        .absolute
-        .path;
+    final verifier = '$repoRoot/apps/flutter/tool/verify_read_timing_replay.py';
     final verification = await Process.run(
       Platform.environment['PYTHON'] ?? 'python',
       [verifier, '--bundle', bundle.path, '--out', regeneratedOut.path],
@@ -316,13 +364,13 @@ Future<void> main() async {
     final alteredSvg =
         '${regeneratedSvg.replaceFirst('shortage 575 ms', 'shortage 475 ms')}\n';
     _expect(
-      (regeneratedManifest['payloads'] as Map)['fold5-gate1-hk-100-b.svg'] !=
+      (regeneratedManifest['payloads'] as Map)['reads/fold5/gate1/hk-100-b.svg'] !=
           sha256Hex(utf8.encode(alteredSvg)),
       'altered regenerated SVG still matched its verified artifact manifest',
     );
-    (regeneratedManifest['payloads'] as Map)['fold5-gate1-hk-100-b.svg'] =
+    (regeneratedManifest['payloads'] as Map)['reads/fold5/gate1/hk-100-b.svg'] =
         sha256Hex(utf8.encode(alteredSvg));
-    await File('${regeneratedOut.path}/fold5-gate1-hk-100-b.svg')
+    await File('${regeneratedOut.path}/reads/fold5/gate1/hk-100-b.svg')
         .writeAsString(alteredSvg);
     await _writeJson(
       File('${regeneratedOut.path}/replay-manifest.json'),
@@ -343,7 +391,7 @@ Future<void> main() async {
     _expect(
       alteredVerification.exitCode != 0 &&
           alteredVerification.stderr.toString().contains(
-            'differs from regenerated output: fold5-gate1-hk-100-b.svg',
+            'differs from regenerated output: reads/fold5/gate1/hk-100-b.svg',
           ),
       'refreshed receipt let an altered SVG pass regeneration verification',
     );
@@ -357,6 +405,7 @@ Future<void> main() async {
         .reduce(
           ReadTimingTrace.parseJsonLines(missingSpansText),
           legacyRtf: 0.73,
+          appClockMs: appClockMs,
         )
         .toJson();
     await File('${bundle.path}/gate.jsonl').writeAsBytes(missingSpansBytes);
@@ -372,7 +421,7 @@ Future<void> main() async {
       );
     }
     final missingSpansHtml = await File(
-      '${missingSpansOut.path}/fold5-gate1-hk-100-b.html',
+      '${missingSpansOut.path}/reads/fold5/gate1/hk-100-b.html',
     ).readAsString();
     _expect(
       missingSpansHtml.contains('Highlight unavailable') &&
@@ -402,10 +451,12 @@ Future<void> main() async {
     final baseSnapshot = const ReadTimingReducer().reduce(
       ReadTimingTrace.parseJsonLines(_jsonl(base)),
       legacyRtf: 0.73,
+      appClockMs: appClockMs,
     );
     final leadSnapshot = const ReadTimingReducer().reduce(
       ReadTimingTrace.parseJsonLines(_jsonl(withLead)),
       legacyRtf: 0.73,
+      appClockMs: appClockMs,
     );
     _expect(
       leadSnapshot.estimatedRetainedSampleMs ==
@@ -603,19 +654,24 @@ Map<String, Object?> _manifest(
       'device': 'fold5',
       'attempt': 'gate1',
       'device_model': 'fixture',
-      'app_revision': 'app-rev',
-      'native_revision': 'native-rev',
+      'app_revision': 'a' * 40,
+      'native_revision': 'c' * 40,
       'native_artifact_sha256': {'libggtts_ffi.so': 'b' * 64},
       'decoder': 'fixture-decoder',
       'model_identity': 'fixture-model',
-      'seed': 'not_set',
+      'voice_identity': null,
+      'seed': {
+        'kind': 'story_seed_salt',
+        'value': '',
+        'source': 'core_default_empty_salt',
+      },
       'settings_sha256': 'c' * 64,
       'profile_sha256': 'd' * 64,
       'clock_units': {
         'event_offset': 'ms since read_start',
         'sample_ranges': 'samples at declared sample_rate',
       },
-      'thermal': {'status': 'fixture'},
+      'thermal': {'start': null, 'end': null},
       'timeouts': {'whole_run_limit_seconds': 1},
       'run_completion': 'completed',
       'metadata_complete': true,
@@ -629,12 +685,22 @@ Map<String, Object?> _manifest(
       'device': 'fold5',
       'attempt': 'gate1',
       'fixture_id': 'hk-100-b',
-      'read_id': 'r0',
-      'trace_file': 'gate.jsonl',
       'completion': 'completed',
       'legacy_rtf': 0.73,
       'run_gate_status': 'fail',
+      'trace_status': 'captured',
+      'model_identity': 'fixture-model',
+      'voice_identity': null,
+      'decoder': 'fixture-decoder',
+      'app_revision': 'a' * 40,
+      'native_revision': 'c' * 40,
+      'native_artifact_sha256': {'libggtts_ffi.so': 'b' * 64},
       'timing_snapshot': snapshot,
+      'planned_spans': [],
+      'span_coverage': 'unavailable',
+      'replay_status': 'pending',
+      'read_id': 'r0',
+      'trace_file': 'gate.jsonl',
     },
   ],
 };
@@ -650,7 +716,7 @@ Future<ProcessResult> _run(String cli, Directory bundle, Directory out) {
     bundle.path,
     '--out',
     out.path,
-  ], workingDirectory: Directory('apps/flutter').absolute.path);
+  ], workingDirectory: Directory.fromUri(Platform.script).parent.parent.path);
 }
 
 void _expect(bool condition, String message) {

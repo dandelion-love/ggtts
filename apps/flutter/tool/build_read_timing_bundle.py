@@ -20,7 +20,24 @@ from typing import Any
 
 APP = Path(__file__).resolve().parents[1]
 PROFILE = APP / "assets/benchmark/live-read-1.json"
-FORBIDDEN = {"text", "transcript", "audio", "path", "serial", "device_id"}
+EVENT_FIELDS = {
+    "read_start": {"format", "ev", "read_id", "origin", "offset_ms"},
+    "piece_plan": {"format", "ev", "read_id", "piece_id", "order", "chars", "planned_arrival", "source_span"},
+    "piece_stage": {"format", "ev", "read_id", "piece_id", "order", "stage", "status", "offset_ms", "duration_ms"},
+    "piece_delivery": {"format", "ev", "read_id", "piece_id", "order", "offset_ms", "frames", "stop", "decoded_samples", "decoded_sample_rate", "trim_lead_samples", "trim_tail_samples", "sample_rate", "delivered_samples", "ranges"},
+    "read_end": {"format", "ev", "read_id", "status", "delivered_samples", "generation_ms"},
+}
+SNAPSHOT_FIELDS = {
+    "format", "read_id", "clock_origin", "completion", "presentation", "generation_ms",
+    "retained_audio_ms", "retained_rtf", "legacy_rtf", "estimated_retained_sample_ms",
+    "pieces", "app_clock_origin", "app_clock_ms",
+}
+PIECE_FIELDS = {
+    "piece_id", "order", "characters", "source_span", "planned_arrival", "stages", "frames",
+    "stop", "sample_rate", "delivered_samples", "ranges", "deadline_ms", "estimated_arrival_ms",
+    "reserve_ms", "shortage_ms", "retained_ms", "delivered_audio_ms", "decoded_samples",
+    "decoded_sample_rate", "trim_lead_samples", "trim_tail_samples",
+}
 
 
 def canonical(value: Any) -> bytes:
@@ -47,6 +64,148 @@ def safe_id(value: str, label: str) -> str:
     return value
 
 
+def allow_keys(value: dict[str, Any], allowed: set[str], label: str) -> None:
+    extra = set(value) - allowed
+    if extra:
+        raise SystemExit(f"bundle: {label} contains unsupported fields: {sorted(extra)}")
+
+
+def validate_snapshot(value: Any, where: str) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise SystemExit(f"bundle: {where} snapshot must be an object or null")
+    allow_keys(value, SNAPSHOT_FIELDS, where)
+    required = SNAPSHOT_FIELDS - {"app_clock_origin", "app_clock_ms"}
+    if not required <= set(value):
+        raise SystemExit(f"bundle: {where} snapshot is missing canonical fields")
+    if ("app_clock_origin" in value) != ("app_clock_ms" in value):
+        raise SystemExit(f"bundle: {where} app clock fields must appear together")
+    if "app_clock_ms" in value:
+        clock = value["app_clock_ms"]
+        if value["app_clock_origin"] != "read_tap" or not isinstance(clock, dict):
+            raise SystemExit(f"bundle: invalid {where} app clock")
+        clock_keys = {"tap", "model_ready", "first_software_callback"}
+        allow_keys(clock, clock_keys, f"{where} app clock")
+        if set(clock) != clock_keys or any(v is not None and (not isinstance(v, int) or isinstance(v, bool)) for v in clock.values()):
+            raise SystemExit(f"bundle: invalid {where} app clock values")
+    if not isinstance(value["pieces"], list):
+        raise SystemExit(f"bundle: {where} snapshot pieces must be an array")
+    for piece in value["pieces"]:
+        if not isinstance(piece, dict):
+            raise SystemExit(f"bundle: {where} snapshot piece must be an object")
+        allow_keys(piece, PIECE_FIELDS, f"{where} snapshot piece")
+        for field, allowed in (("source_span", {"start_char", "end_char"}), ("planned_arrival", {"status", "offset_ms", "duration_ms"})):
+            if field in piece:
+                if not isinstance(piece[field], dict):
+                    raise SystemExit(f"bundle: invalid {where} {field}")
+                allow_keys(piece[field], allowed, f"{where} {field}")
+        stages = piece.get("stages")
+        if not isinstance(stages, dict):
+            raise SystemExit(f"bundle: invalid {where} snapshot stages")
+        stage_names = {"generate", "decode", "judge", "trim", "ordered_wait", "row_completion", "delivery"}
+        allow_keys(stages, stage_names, f"{where} stages")
+        for stage in stages.values():
+            if not isinstance(stage, dict):
+                raise SystemExit(f"bundle: invalid {where} snapshot stage")
+            allow_keys(stage, {"status", "offset_ms", "duration_ms"}, f"{where} snapshot stage")
+        ranges = piece.get("ranges")
+        if not isinstance(ranges, list):
+            raise SystemExit(f"bundle: invalid {where} snapshot ranges")
+        for sample_range in ranges:
+            if not isinstance(sample_range, dict):
+                raise SystemExit(f"bundle: invalid {where} sample range")
+            allow_keys(sample_range, {"kind", "start", "end"}, f"{where} sample range")
+
+
+def _story_seed_record(render_settings: dict[str, Any]) -> dict[str, Any]:
+    if "seed_salt" in render_settings:
+        salt = render_settings["seed_salt"]
+        if not isinstance(salt, str):
+            raise SystemExit("bundle: render.seed_salt must be a string")
+        return {
+            "kind": "story_seed_salt",
+            "value": "" if salt == "" else digest(salt.encode("utf-8")),
+            "source": "render_document" if salt == "" else "render_document_sha256",
+        }
+    if "seed" in render_settings:
+        return {
+            "kind": "story_seed_salt",
+            "value": None,
+            "source": "unknown_exact_seed_is_not_story_salt",
+        }
+    return {
+        "kind": "story_seed_salt",
+        "value": "",
+        "source": "core_default_empty_salt",
+    }
+
+
+def _validate_thermal(value: Any) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise SystemExit("bundle: thermal metadata must be an object or null")
+    allow_keys(value, {"start", "end", "warning"}, "thermal metadata")
+    if "warning" in value and not isinstance(value["warning"], bool):
+        raise SystemExit("bundle: invalid thermal warning metadata")
+    for key, reading in value.items():
+        if key == "warning":
+            continue
+        if reading is None:
+            continue
+        if not isinstance(reading, dict):
+            raise SystemExit("bundle: thermal reading must be an object or null")
+        allow_keys(reading, {"battery_c", "status"}, "thermal reading")
+        battery, status = reading.get("battery_c"), reading.get("status")
+        if battery is not None and (not isinstance(battery, (int, float)) or isinstance(battery, bool)):
+            raise SystemExit("bundle: invalid battery temperature metadata")
+        if status is not None and (not isinstance(status, int) or isinstance(status, bool)):
+            raise SystemExit("bundle: invalid thermal status metadata")
+
+
+def _validate_run_values(run: dict[str, Any]) -> None:
+    allow_keys(run, {
+        "device", "attempt", "device_model", "app_revision", "native_revision",
+        "native_artifact_sha256", "decoder", "model_identity", "voice_identity",
+        "seed", "settings_sha256", "profile_sha256", "clock_units", "thermal",
+        "timeouts", "run_completion", "gate_status", "gate_passed", "metadata_missing",
+        "metadata_complete", "report_unavailable",
+    }, "run metadata")
+    model = run.get("device_model")
+    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,63}", model):
+        raise SystemExit("bundle: unsafe or invalid device model metadata")
+    for key in ("app_revision", "native_revision"):
+        revision = run.get(key)
+        if revision is not None and (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{7,64}", revision)):
+            raise SystemExit(f"bundle: invalid {key} metadata")
+    for key in ("decoder", "model_identity"):
+        value = run.get(key)
+        if value is not None:
+            safe_id(value, key)
+    voice = run.get("voice_identity")
+    if voice is not None and voice not in {"hk_voice_343", "hk_voice_777"}:
+        raise SystemExit("bundle: unknown voice identity")
+    native = run.get("native_artifact_sha256")
+    if not isinstance(native, dict):
+        raise SystemExit("bundle: native artifact metadata must be a digest map")
+    for filename, value in native.items():
+        if not re.fullmatch(r"[A-Za-z0-9_.+-]+", filename) or not re.fullmatch(r"[0-9a-f]{64}", str(value)):
+            raise SystemExit("bundle: invalid native artifact digest")
+    for key in ("settings_sha256", "profile_sha256"):
+        value = run.get(key)
+        if value is not None and not re.fullmatch(r"[0-9a-f]{64}", value):
+            raise SystemExit(f"bundle: invalid {key}")
+    _validate_thermal(run.get("thermal"))
+    timeouts = run.get("timeouts")
+    timeout_keys = {"whole_run_base_limit_seconds", "whole_run_limit_seconds", "cool_down_per_flow_limit_seconds"}
+    if not isinstance(timeouts, dict):
+        raise SystemExit("bundle: timeouts metadata must be an object")
+    allow_keys(timeouts, timeout_keys, "timeouts")
+    if any(v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)) for v in timeouts.values()):
+        raise SystemExit("bundle: invalid timeout value")
+
+
 def validate_trace(data: bytes, where: str) -> dict[str, Any]:
     try:
         lines = [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
@@ -57,18 +216,28 @@ def validate_trace(data: bytes, where: str) -> dict[str, Any]:
     for line_no, event in enumerate(lines, 1):
         if not isinstance(event, dict) or event.get("format") != "ggtts-read-timing/1":
             raise SystemExit(f"bundle: unknown timing event at {where}:{line_no}")
+        kind = event.get("ev")
+        allowed = EVENT_FIELDS.get(kind)
+        if allowed is None:
+            raise SystemExit(f"bundle: unknown timing event at {where}:{line_no}")
+        allow_keys(event, allowed, f"{where}:{line_no} event")
         if "generation_ms" in event and event.get("ev") != "read_end":
             raise SystemExit(f"bundle: generation_ms is only valid on read_end in {where}:{line_no}")
-        def check(value: Any) -> None:
-            if isinstance(value, dict):
-                for key, child in value.items():
-                    if str(key).lower() in FORBIDDEN:
-                        raise SystemExit(f"bundle: forbidden field {key} in {where}:{line_no}")
-                    check(child)
-            elif isinstance(value, list):
-                for child in value:
-                    check(child)
-        check(event)
+        if kind == "piece_plan":
+            for name, nested_keys in (("planned_arrival", {"kind", "offset_ms"}), ("source_span", {"start_char", "end_char"})):
+                nested = event.get(name)
+                if nested is not None:
+                    if not isinstance(nested, dict):
+                        raise SystemExit(f"bundle: invalid {name} at {where}:{line_no}")
+                    allow_keys(nested, nested_keys, f"{where}:{line_no} {name}")
+        elif kind == "piece_delivery":
+            ranges = event.get("ranges")
+            if not isinstance(ranges, list):
+                raise SystemExit(f"bundle: invalid ranges at {where}:{line_no}")
+            for sample_range in ranges:
+                if not isinstance(sample_range, dict):
+                    raise SystemExit(f"bundle: invalid range at {where}:{line_no}")
+                allow_keys(sample_range, {"kind", "start", "end"}, f"{where}:{line_no} range")
     if lines[0].get("ev") != "read_start" or not isinstance(lines[0].get("read_id"), str):
         raise SystemExit(f"bundle: trace has no read_start identity: {where}")
     if "generation_ms" in lines[-1]:
@@ -156,9 +325,9 @@ def build_run(run_dir: Path, device: str, attempt: str, fixtures: dict[str, Any]
     render = options.get("render_document") if isinstance(options.get("render_document"), dict) else {}
     render_settings = render.get("render") if isinstance(render.get("render"), dict) else {}
     timeout = host.get("timeouts") if isinstance(host.get("timeouts"), dict) else {
-        "whole_run_limit_minutes": None,
-        "per_flow_limit_seconds": None,
-        "cool_down_limit_seconds": None,
+        "whole_run_base_limit_seconds": None,
+        "whole_run_limit_seconds": None,
+        "cool_down_per_flow_limit_seconds": None,
     }
     run = {
         "device": device,
@@ -170,15 +339,7 @@ def build_run(run_dir: Path, device: str, attempt: str, fixtures: dict[str, Any]
         "decoder": options.get("codec_runtime_observed"),
         "model_identity": options.get("selected_model"),
         "voice_identity": (options.get("load_non_file_settings") or {}).get("speaker") if isinstance(options.get("load_non_file_settings"), dict) else None,
-        "seed": (
-            None if live.get("report_unavailable") is True else {
-                "kind": "story_seed_salt",
-                "value": render_settings.get("seed_salt") if "seed_salt" in render_settings else ("" if "seed" not in render_settings else None),
-                "source": "render_document" if "seed_salt" in render_settings else (
-                    "unknown_exact_seed_is_not_story_salt" if "seed" in render_settings else "core_default_empty_salt"
-                ),
-            }
-        ),
+        "seed": None if live.get("report_unavailable") is True else _story_seed_record(render_settings),
         "settings_sha256": None if live.get("report_unavailable") is True else digest(canonical(options)),
         "profile_sha256": digest(profile_path.read_bytes()),
         "clock_units": {"event_offset": "ms since read_start", "sample_ranges": "samples at declared sample_rate"},
@@ -188,6 +349,7 @@ def build_run(run_dir: Path, device: str, attempt: str, fixtures: dict[str, Any]
         "gate_status": host.get("speed_check", {}).get("status") if isinstance(host.get("speed_check"), dict) else None,
         "gate_passed": host.get("passed"),
     }
+    _validate_run_values(run)
     live_reads = {}
     for item in live.get("reads", []):
         if not isinstance(item, dict):
@@ -217,6 +379,9 @@ def build_run(run_dir: Path, device: str, attempt: str, fixtures: dict[str, Any]
         }
         if item:
             row["timing_snapshot"] = item.get("timing_snapshot")
+            validate_snapshot(row["timing_snapshot"], f"{device}/{attempt}/{fixture_id}")
+            if row["completion"] == "completed" and row["timing_snapshot"] is None:
+                raise SystemExit(f"bundle: completed read {fixture_id} has no verified timing snapshot")
             rel = item.get("timing_trace_file")
             raw = item.get("timing_trace_jsonl")
             if isinstance(raw, str) and raw:
@@ -252,6 +417,12 @@ def build_run(run_dir: Path, device: str, attempt: str, fixtures: dict[str, Any]
             row["replay_status"] = "unavailable"
         else:
             row["replay_status"] = "pending"
+        allow_keys(row, {
+            "device", "attempt", "fixture_id", "completion", "legacy_rtf", "run_gate_status",
+            "trace_status", "model_identity", "voice_identity", "decoder", "app_revision",
+            "native_revision", "native_artifact_sha256", "timing_snapshot", "read_id",
+            "trace_file", "planned_spans", "span_coverage", "replay_status",
+        }, "read index entry")
         indexed.append(row)
     run["run_completion"] = "completed" if len(indexed) == len(fixtures) and all(r["completion"] == "completed" and r.get("trace_file") for r in indexed) else "incomplete"
     required_metadata = ("device_model", "app_revision", "native_revision", "native_artifact_sha256", "decoder", "model_identity", "seed", "settings_sha256", "profile_sha256", "thermal", "timeouts")

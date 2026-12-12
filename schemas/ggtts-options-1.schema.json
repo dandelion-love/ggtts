@@ -773,10 +773,46 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "live_plan": {
+          "description": "Plan a read heard as it is made (a sink, --stream) against the engine's cost model: pieces sized so queued audio covers the predicted wait for the next, its first chunks drawn alone where that is predicted to help (#672). Unset is on (#1003): on a Galaxy Z Fold5 it left far less silence than the balanced plan from 60 characters up, at about the same first audio below. --no-live-plan keeps the balanced plan, as a file does. A read written whole ignores it.",
+          "type": "boolean",
+          "x-ggtts-flags": [
+            "--live-plan",
+            "--no-live-plan"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "max_first_audio_s": {
+          "description": "The live plan's start ceiling (#1003): plans predicted to start later than this many seconds are dropped before RTF is compared, unless that drops them all, when the earliest is taken. It keeps the lowest-RTF plan from pushing first audio out without bound. Unset is the model profile's (10 s). A read written whole ignores it.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--max-first-audio-s"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "max_gap_s": {
+          "description": "The live plan's first objective (#1003): the longest silence mid-read a plan may leave, in seconds, both at the predicted rate and with steps 1.4 times as long. Holds at marks within their caps are not silence, nor is the wait before first audio. If no plan qualifies, those with the shortest longest gap at the slower rate stay, ranked on that gap only (the gap at the predicted rate is not compared). Unset is the model profile's (0.8 s). A read written whole ignores it.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--max-gap-s"
+          ],
+          "x-ggtts-phase": "render"
+        },
         "measure_timings": {
           "default": false,
           "description": "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",
           "type": "boolean",
+          "x-ggtts-phase": "render"
+        },
+        "pause_holds": {
+          "description": "With the live plan, silence the read cannot avoid is held at the clause and sentence marks between its chunks, up to the model profile's cap at each (about 0.4 s at a comma, 0.8 s at a full stop), and what the marks cannot absorb is held before first audio, rather than left as a gap mid-read; the holds are planned again as each piece arrives (#1003). It also changes the chunk plan, not only the silence: the live plan chooses its chunks knowing a mark may hold, so with holds it may cut the read differently. Unset is on with the live plan; a read written whole never holds.",
+          "type": "boolean",
+          "x-ggtts-flags": [
+            "--pause-holds",
+            "--no-pause-holds"
+          ],
           "x-ggtts-phase": "render"
         },
         "redraw": {
@@ -786,6 +822,15 @@
           "type": "integer",
           "x-ggtts-flags": [
             "--redraw"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "rtf_tie": {
+          "description": "The live plan's third objective, after no long gap and the start ceiling (#1003): the lowest predicted RTF, where plans within this fraction of the lowest count as a tie, broken by the earliest first audio. Unset is the model profile's (0.05, 5%). A read written whole ignores it.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--rtf-tie"
           ],
           "x-ggtts-phase": "render"
         },

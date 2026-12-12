@@ -642,6 +642,49 @@ pub const TABLE: &[Descriptor] = &[
         ..row("split_at_sentence_end", SR, R, Kind::Bool, "null")
     },
     Descriptor {
+        flags: &["--live-plan", "--no-live-plan"],
+        help: "Plan a read heard as it is made (a sink, --stream) against the engine's cost model: pieces sized so \
+               queued audio covers the predicted wait for the next, its first chunks drawn alone where that is \
+               predicted to help (#672). Unset is on (#1003): on a Galaxy Z Fold5 it left far less silence than the \
+               balanced plan from 60 characters up, at about the same first audio below. --no-live-plan keeps the \
+               balanced plan, as a file does. A read written whole ignores it.",
+        ..row("live_plan", SR, R, Kind::Bool, "null")
+    },
+    Descriptor {
+        flags: &["--pause-holds", "--no-pause-holds"],
+        help: "With the live plan, silence the read cannot avoid is held at the clause and sentence marks between \
+               its chunks, up to the model profile's cap at each (about 0.4 s at a comma, 0.8 s at a full stop), \
+               and what the marks cannot absorb is held before first audio, rather than left as a gap mid-read; the \
+               holds are planned again as each piece arrives (#1003). It also changes the chunk plan, not only the \
+               silence: the live plan chooses its chunks knowing a mark may hold, so with holds it may cut the read \
+               differently. Unset is on with the live plan; a read written whole never holds.",
+        ..row("pause_holds", SR, R, Kind::Bool, "null")
+    },
+    Descriptor {
+        flags: &["--max-gap-s"],
+        help: "The live plan's first objective (#1003): the longest silence mid-read a plan may leave, in seconds, \
+               both at the predicted rate and with steps 1.4 times as long. Holds at marks within their caps are not \
+               silence, nor is the wait before first audio. If no plan qualifies, those with the shortest longest \
+               gap at the slower rate stay, ranked on that gap only (the gap at the predicted rate is not \
+               compared). Unset is the model profile's (0.8 s). A read written whole ignores it.",
+        ..row("max_gap_s", SR, R, seconds(), "null")
+    },
+    Descriptor {
+        flags: &["--max-first-audio-s"],
+        help: "The live plan's start ceiling (#1003): plans predicted to start later than this many seconds are \
+               dropped before RTF is compared, unless that drops them all, when the earliest is taken. It keeps the \
+               lowest-RTF plan from pushing first audio out without bound. Unset is the model profile's (10 s). A \
+               read written whole ignores it.",
+        ..row("max_first_audio_s", SR, R, seconds(), "null")
+    },
+    Descriptor {
+        flags: &["--rtf-tie"],
+        help: "The live plan's third objective, after no long gap and the start ceiling (#1003): the lowest \
+               predicted RTF, where plans within this fraction of the lowest count as a tie, broken by the earliest \
+               first audio. Unset is the model profile's (0.05, 5%). A read written whole ignores it.",
+        ..row("rtf_tie", SR, R, seconds(), "null")
+    },
+    Descriptor {
         help: "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",
         ..row("measure_timings", SR, R, Kind::Bool, "false")
     },
@@ -1121,6 +1164,26 @@ pub struct Render {
     /// The story's first chunk ceiling (#863); unset is the model's profile ([`Options::chunk_profile`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_chunk_ceiling: Option<u32>,
+    /// Whether a read heard as it is made is planned against the engine's cost model (#672); unset is on (#1003),
+    /// off is the balanced plan ([`Options::chunk_profile_for`], [`Render::live_plan_on`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live_plan: Option<bool>,
+    /// Whether a live plan holds unavoidable silence at the marks between its chunks (#1003); unset is on with the
+    /// live plan ([`Options::chunk_profile_for`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pause_holds: Option<bool>,
+    /// The longest gap mid-read a live plan may leave (#1003); unset is the profile's
+    /// [`Objectives::max_gap_s`](crate::planning::Objectives::max_gap_s).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_gap_s: Option<f64>,
+    /// A live plan's start ceiling (#1003); unset is the profile's
+    /// [`Objectives::max_first_audio_s`](crate::planning::Objectives::max_first_audio_s).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_first_audio_s: Option<f64>,
+    /// A live plan's RTF tie, as a fraction (#1003); unset is the profile's
+    /// [`Objectives::rtf_tie`](crate::planning::Objectives::rtf_tie).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rtf_tie: Option<f64>,
     #[serde(skip_serializing_if = "is_false")]
     pub measure_timings: bool,
     /// The scheduler variant ([`crate::variants`]); [`DEFAULT_SCHEDULER`] when not given. Always written, as
@@ -1135,6 +1198,23 @@ pub struct Render {
     /// The steering read from [`steer`](Self::steer) by [`Options::read_steering`]; never in a document.
     #[serde(skip)]
     pub steering: Option<Steering>,
+}
+
+impl Render {
+    /// Whether the live plan is on: `render.live_plan` unset or true (#1003).
+    pub fn live_plan_on(&self) -> bool {
+        self.live_plan != Some(false)
+    }
+
+    /// `base` with the objectives these options set over it (`render.max_gap_s`, `render.max_first_audio_s`,
+    /// `render.rtf_tie`, #1003).
+    pub fn objectives(&self, base: crate::planning::Objectives) -> crate::planning::Objectives {
+        crate::planning::Objectives {
+            max_gap_s: self.max_gap_s.unwrap_or(base.max_gap_s),
+            max_first_audio_s: self.max_first_audio_s.unwrap_or(base.max_first_audio_s),
+            rtf_tie: self.rtf_tie.unwrap_or(base.rtf_tie),
+        }
+    }
 }
 
 impl Default for Render {
@@ -1155,6 +1235,11 @@ impl Default for Render {
             chunk_ceiling: None,
             split_at_sentence_end: None,
             first_chunk_ceiling: None,
+            live_plan: None,
+            pause_holds: None,
+            max_gap_s: None,
+            max_first_audio_s: None,
+            rtf_tie: None,
             measure_timings: false,
             scheduler: DEFAULT_SCHEDULER.into(),
             stream_unit: DEFAULT_STREAM_UNIT.into(),
@@ -1669,20 +1754,70 @@ impl Options {
     /// A plan balanced for the batch ([`Profile::balance_rows`], #971) is kept only where the read can batch: it is
     /// turned off by an explicit `render.chunk_ceiling`, a `render.scheduler` other than `auto` or `batched`, steering,
     /// a trace, layer statistics or `render.stream_unit` `frame_all`, each of which runs the read one chunk at a time.
+    ///
+    /// This is the plan of a read nobody hears as it is made (a file, a book export): the engine's
+    /// [`stream_rate`](Profile::stream_rate) is cleared, so the read keeps the full-speed balanced plan. A read
+    /// someone hears live plans with [`chunk_profile_for`](Self::chunk_profile_for) and
+    /// [`PlanningMode::Playback`](crate::planning::PlanningMode::Playback).
     pub fn chunk_profile(&self, base: &Profile) -> Profile {
+        self.chunk_profile_for(base, crate::planning::PlanningMode::Offline)
+    }
+
+    /// Whether a read with these options is heard as it is made (#672): [`PlanningMode::Playback`] when the front end
+    /// hands its pieces to a sink as they are kept (`sink`: the app's reader, the Android TTS service, a binding's
+    /// stream) or the options stream it (`output.stream`, the CLI's `--stream`); [`PlanningMode::Offline`] when the
+    /// read is only returned or written whole (`output.out` alone, a book export). The goal comes from the path the
+    /// read takes, so no option names it.
+    ///
+    /// [`PlanningMode::Playback`]: crate::planning::PlanningMode::Playback
+    /// [`PlanningMode::Offline`]: crate::planning::PlanningMode::Offline
+    pub fn planning_mode(&self, sink: bool) -> crate::planning::PlanningMode {
+        if sink || self.output.stream.is_some() {
+            crate::planning::PlanningMode::Playback
+        } else {
+            crate::planning::PlanningMode::Offline
+        }
+    }
+
+    /// [`chunk_profile`](Self::chunk_profile) for a read in `mode`. Under
+    /// [`Playback`](crate::planning::PlanningMode::Playback) with `render.live_plan` on, the engine's
+    /// [`stream_rate`](Profile::stream_rate) is kept where the read can batch, an explicit `render.chunk_ceiling` included (as the most a chunk may hold), so
+    /// the read is planned with
+    /// [`playback_plan`](crate::planning::playback_plan): pieces sized so the audio already queued covers the predicted
+    /// wait for the next one, split only at real clause marks. Under
+    /// [`Offline`](crate::planning::PlanningMode::Offline), with `render.live_plan` set false, and wherever
+    /// the read cannot batch, it is cleared, so the read keeps the balanced plan.
+    pub fn chunk_profile_for(&self, base: &Profile, mode: crate::planning::PlanningMode) -> Profile {
         let mut p = *base;
         if let Some(c) = self.render.chunk_ceiling {
             p.story_ceiling = c as usize;
         }
-        let batches = matches!(self.render.scheduler.as_str(), "auto" | "batched")
-            && self.render.chunk_ceiling.is_none()
+        let batching = matches!(self.render.scheduler.as_str(), "auto" | "batched")
             && self.render.steer.is_none()
             && self.observe.trace.is_none()
             && self.observe.layer_stats.is_none()
             && self.render.stream_unit != "frame_all";
-        if !batches {
+        // A read someone hears as it is made is planned against the engine's cost model (#672) when
+        // `render.live_plan` asks, with a chunk ceiling set or not: the ceiling is then the most a chunk may hold, not
+        // the size every chunk takes. On unless set false (#1003): on a Galaxy Z Fold5 it left far less silence than
+        // the balanced plan from 60 characters up.
+        let live = self.render.live_plan_on()
+            && batching
+            && mode == crate::planning::PlanningMode::Playback
+            && p.stream_rate.is_known();
+        let balanced = batching && self.render.chunk_ceiling.is_none();
+        if !(balanced || live) {
             p.balance_rows = 0;
         }
+        if !live {
+            p.stream_rate = crate::planning::StreamRate::UNKNOWN;
+        }
+        // Holds are the live plan's (#1003): a read written whole, or one that asks for none, holds nothing.
+        if !live || self.render.pause_holds == Some(false) {
+            p.hold_clause_s = 0.0;
+            p.hold_sentence_s = 0.0;
+        }
+        p.objectives = self.render.objectives(p.objectives);
         if let Some(s) = self.render.split_at_sentence_end {
             p.split_at_sentence_end = s;
         }
@@ -1719,6 +1854,9 @@ impl Options {
         o.scheduler.clone_from(&r.scheduler);
         o.stream_unit.clone_from(&r.stream_unit);
         o.batch_decode = r.batch_decode.clone().unwrap_or_else(|| "auto".into());
+        o.live_plan = r.live_plan_on();
+        o.pause_holds = r.live_plan_on() && r.pause_holds != Some(false);
+        o.objectives = r.objectives(o.objectives);
         Ok(o)
     }
 }

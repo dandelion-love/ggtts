@@ -145,6 +145,16 @@ pub struct ReadLog {
     first_s: Option<f64>,
     /// The start event's settings, backend and chunk sizes, until [`started`](Self::started) logs them.
     pending: Option<(serde_json::Value, String, Vec<usize>)>,
+    /// The read's per-frame step times for the end event ([`steps`](Self::steps)), when it measured them.
+    steps: serde_json::Value,
+}
+
+/// Milliseconds per item, to 0.01 ms; `None` when either side was not measured or there were no items.
+fn per_ms(ns: Option<u128>, n: Option<u64>) -> Option<f64> {
+    match (ns, n) {
+        (Some(ns), Some(n)) if n > 0 => Some((ns as f64 / n as f64 / 1e6 * 100.0).round() / 100.0),
+        _ => None,
+    }
 }
 
 impl ReadLog {
@@ -170,7 +180,35 @@ impl ReadLog {
             audio_s: 0.0,
             first_s: None,
             pending,
+            steps: serde_json::Value::Null,
         }
+    }
+
+    /// Whether this read logs at all: a front end without a subscriber taking `ggtts` at `info` logs nothing, and needs
+    /// no timings measured for it.
+    pub fn is_on(&self) -> bool {
+        self.on
+    }
+
+    /// The read's step times per spoken frame, for the end event (#991): the talker's step, the code predictor (its
+    /// prefill and steps) and the codec's decode, in ms a frame, with the frame count and the talker prefill in ms.
+    /// A gain in these holds for any text; a gain in RTF alone may be the plan's, and depend on the text. A time the
+    /// engine did not measure is `null`. Logged only when the read measured timings
+    /// ([`RenderOptions::measure_timings`](ggtts_core::pipeline::RenderOptions)).
+    pub fn steps(&mut self, timings: Option<&ggtts_core::pipeline::StageTimings>) {
+        let Some(t) = timings else {
+            return;
+        };
+        let c = t.components.unwrap_or_default();
+        let frames = c.code_predictor_calls.or(c.talker_steps);
+        self.steps = serde_json::json!({
+            "frames": frames,
+            "talker_step_ms": per_ms(c.talker_step_ns, c.talker_steps),
+            "code_predictor_ms": per_ms(c.code_predictor_ns, c.code_predictor_calls),
+            "decode_ms": per_ms(Some(t.decode_ns), frames),
+            "generate_ms": per_ms(Some(t.generate_ns), frames),
+            "talker_prefill_ms": per_ms(c.talker_prefill_ns, Some(1)),
+        });
     }
 
     /// The start event: the resolved settings, with `ran` as the scheduler ([`options::record_scheduler`]), the backend
@@ -254,18 +292,29 @@ impl ReadLog {
         };
         let rtf = (audio > 0.0).then(|| engine / audio);
         let fields = serde_json::json!({"outcome": outcome, "pieces": self.pieces, "audio_s": audio,
-            "total_s": engine, "wall_s": wall, "rtf": rtf, "first_piece_s": self.first_s});
+            "total_s": engine, "wall_s": wall, "rtf": rtf, "first_piece_s": self.first_s, "steps": self.steps});
         let rtf = rtf.map_or("n/a".to_string(), |r| format!("{r:.3}"));
         let first = self
             .first_s
             .map_or(String::new(), |s| format!(", first piece at {s:.2} s"));
+        let ms = |k: &str| self.steps[k].as_f64().map_or("n/a".to_string(), |v| format!("{v:.1}"));
+        let steps = if self.steps.is_null() {
+            String::new()
+        } else {
+            format!(
+                "; ms a frame: talker step {}, code predictor {}, decode {}",
+                ms("talker_step_ms"),
+                ms("code_predictor_ms"),
+                ms("decode_ms")
+            )
+        };
         tracing::info!(
             target: "ggtts",
             component = "render",
             event = "end",
             fields_json = %fields,
             "read {outcome}: {} pieces, {audio:.2} s of audio in {engine:.2} s of engine time (RTF {rtf}; {wall:.2} s \
-             wall){first}",
+             wall){first}{steps}",
             self.pieces
         );
     }
@@ -277,6 +326,42 @@ mod tests {
 
     /// The level is the process's, so tests that set it take turns.
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn the_end_event_carries_the_step_times_per_spoken_frame() {
+        let mut log = ReadLog::begin(|| serde_json::Value::Null, "ggml-cpu", &[]);
+        log.steps(None);
+        assert!(log.steps.is_null(), "a read that measured nothing logs no step times");
+        let c = ggtts_core::components::ComponentTimings {
+            talker_prefill_ns: Some(400_000_000),
+            talker_step_ns: Some(6_120_000_000),
+            talker_steps: Some(100),
+            code_predictor_ns: Some(3_850_000_000),
+            code_predictor_calls: Some(100),
+            code_predictor_prefill_ns: None,
+        };
+        let t = ggtts_core::pipeline::StageTimings {
+            generate_ns: 10_500_000_000,
+            decode_ns: 710_000_000,
+            judge_ns: 0,
+            components: Some(c),
+        };
+        log.steps(Some(&t));
+        assert_eq!(log.steps["frames"], 100);
+        assert_eq!(log.steps["talker_step_ms"], 61.2);
+        assert_eq!(log.steps["code_predictor_ms"], 38.5);
+        assert_eq!(log.steps["decode_ms"], 7.1);
+        assert_eq!(log.steps["generate_ms"], 105.0);
+        assert_eq!(log.steps["talker_prefill_ms"], 400.0);
+        // An engine without component timers: the stage times stand, the component times are null, never 0.
+        let mut log = ReadLog::begin(|| serde_json::Value::Null, "ggml-cpu", &[]);
+        log.steps(Some(&ggtts_core::pipeline::StageTimings { components: None, ..t }));
+        assert!(log.steps["talker_step_ms"].is_null());
+        assert!(
+            log.steps["decode_ms"].is_null(),
+            "no frame count: decode per frame is unknown"
+        );
+    }
 
     #[test]
     fn the_level_gates_engine_targets_only() {

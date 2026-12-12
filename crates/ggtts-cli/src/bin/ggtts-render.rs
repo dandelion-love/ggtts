@@ -205,7 +205,7 @@ const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--of
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
 [--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
-[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--first-chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--batch-decode auto|whole|carried] [--stream-unit chunk|frame] \
+[--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--first-chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--live-plan | --no-live-plan] [--pause-holds | --no-pause-holds] [--max-gap-s S] [--max-first-audio-s S] [--rtf-tie F] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--batch-decode auto|whole|carried] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
 [--instrument-device cpu|cuda|auto] [--on-instrument-error continue|abort] [--instrument-timeout S] [--report DIR] [--run ID] \
 [--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --configure [--profile P] [--device cpu|cuda] [--offline] [--log-format text|json]\n       ggtts-render --version";
@@ -979,7 +979,9 @@ fn render_with_models(
             "kitten-tts-2" => ggtts_kitten::engine::PROFILE,
             _ => return Err(format!("no available profile for architecture {name:?}")),
         };
-        let profile = a.chunk_profile(&base);
+        // A read streamed to a listener (`--stream`) is planned so it plays without gaps; one written to a file only
+        // keeps the full-speed plan (#672).
+        let profile = a.chunk_profile_for(&base, a.planning_mode(false));
         let chunks = plan_story(&profile, &paragraphs).map_err(|e| e.to_string())?;
         if chunks.is_empty() {
             return Err("the story has no chunk to render".into());
@@ -1048,7 +1050,7 @@ fn render_with_models(
         None => {
             let (title, chunks, paragraphs, planned_with) = preplanned.expect("a story was planned before loading");
             // The loaded model's own chunking wins over the one guessed before loading (a model downloaded by name).
-            let profile = a.chunk_profile(engine.profile());
+            let profile = a.chunk_profile_for(engine.profile(), a.planning_mode(false));
             if profile == planned_with {
                 (title, chunks)
             } else {
@@ -1177,9 +1179,12 @@ fn render_with_models(
         };
         let read = render_plan(engine.as_mut(), &chunks, seeds, judge, &options, obs, output);
         match &read {
-            Ok(r) => read_log
-                .borrow_mut()
-                .end("done", Some((r.samples.len(), r.sample_rate))),
+            Ok(r) => {
+                read_log.borrow_mut().steps(r.timings.as_ref());
+                read_log
+                    .borrow_mut()
+                    .end("done", Some((r.samples.len(), r.sample_rate)))
+            }
             Err(_) => read_log.borrow_mut().end("failed", None),
         }
         let read = read.map_err(|e| match e {
@@ -2275,6 +2280,9 @@ mod tests {
                 pauses: &[],
                 default_pause_s: 0.0,
                 para_extra_s: 0.0,
+                hold_clause_s: 0.0,
+                hold_sentence_s: 0.0,
+                objectives: ggtts_core::planning::Objectives::DEFAULT,
                 ..*inner.profile()
             };
             Self {

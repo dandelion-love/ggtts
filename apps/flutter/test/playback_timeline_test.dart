@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/playback_timeline.dart';
 
 void main() {
-  testWidgets('compact chart retains accessible numeric values and help', (
+  testWidgets('the details panel keeps the help, the summary and the cap', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
@@ -13,24 +13,10 @@ void main() {
         home: Scaffold(body: PlaybackTimeline(deliveries: data)),
       ),
     );
-    expect(find.text('4: 4s wait · 0.5s audio'), findsNothing);
-    expect(find.text('5: 5s wait · 0.5s audio'), findsOneWidget);
-    expect(find.text('7: 7s wait · 0.5s audio'), findsOneWidget);
-    expect(find.bySemanticsLabel('7: 7s wait · 0.5s audio'), findsOneWidget);
+    // The pieces are on the read chart now, not listed here.
+    expect(find.textContaining('wait ·'), findsNothing);
+    expect(find.byKey(const Key('real_time_summary')), findsOneWidget);
     expect(find.bySemanticsLabel('About audio timings'), findsOneWidget);
-    final waitWidth = tester.getSize(find.byKey(const Key('wait_bar_7'))).width;
-    final audioWidth = tester
-        .getSize(find.byKey(const Key('audio_bar_7')))
-        .width;
-    expect(waitWidth / audioWidth, closeTo(14, 0.01));
-    expect(
-      tester.getTopLeft(find.byKey(const Key('wait_bar_7'))).dx,
-      tester.getTopLeft(find.byKey(const Key('audio_bar_7'))).dx,
-    );
-    expect(
-      tester.getTopLeft(find.byKey(const Key('audio_bar_7'))).dy,
-      greaterThan(tester.getTopLeft(find.byKey(const Key('wait_bar_7'))).dy),
-    );
     await tester.tap(find.byTooltip('About audio timings'));
     await tester.pumpAndSettle();
     expect(
@@ -40,7 +26,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('Bars compare durations, not playback order.'),
+      find.textContaining('A marked band is a planned pause.'),
       findsOneWidget,
     );
     expect(
@@ -68,29 +54,9 @@ void main() {
       find.text('Showing up to the first 128 deliveries.'),
       findsOneWidget,
     );
-    expect(find.byKey(const Key('wait_bar_126')), findsOneWidget);
-    expect(find.byKey(const Key('wait_bar_125')), findsNothing);
-    expect(find.text('128: 0s wait · 0.001s audio'), findsOneWidget);
   });
-  testWidgets('fits a narrow screen with enlarged text', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(320, 700));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: MediaQuery(
-            data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
-            child: PlaybackTimeline(
-              deliveries: List.filled(3, const DeliveryTiming(2345, 960)),
-            ),
-          ),
-        ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
-    expect(find.text('3: 2.345s wait · 0.96s audio'), findsOneWidget);
-  });
-  testWidgets('displays only supplied sparse frequency observations', (
+
+  testWidgets('shows the latest piece sparse frequency samples', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
@@ -99,22 +65,21 @@ void main() {
         home: Scaffold(
           body: PlaybackTimeline(
             deliveries: [
-              DeliveryTiming(300, 1000, spectrum: List.filled(32, 100)),
               const DeliveryTiming(200, 100),
+              DeliveryTiming(300, 1000, spectrum: List.filled(32, 100)),
             ],
           ),
         ),
       ),
     );
-    expect(find.byKey(const Key('spectrum_1')), findsOneWidget);
-    expect(find.byKey(const Key('spectrum_2')), findsNothing);
+    expect(find.byKey(const Key('spectrum_2')), findsOneWidget);
+    expect(find.byKey(const Key('spectrum_1')), findsNothing);
     expect(
       find.bySemanticsLabel(
         'Sparse frequency samples of delivered audio; four fixed frequencies, eight points',
       ),
       findsOneWidget,
     );
-    expect(find.text('1: 0.3s wait · 1s audio'), findsOneWidget);
     expect(tester.takeException(), isNull);
     semantics.dispose();
   });

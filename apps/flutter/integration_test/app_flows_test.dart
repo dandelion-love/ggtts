@@ -61,9 +61,10 @@ String get longText => _text('long');
 int get longCeiling => (_texts['long_ceiling'] as int?) ?? 120;
 String get epubName => (_texts['epub'] as String?) ?? '';
 
-/// The clip-size ladder (tool/device_flows.py's LADDER): one text per size,
-/// read one after another by the size-ladder flow.
-List<({int size, String text})> get sizeLadder {
+/// The clip-size ladder (tool/device_flows.py's ladder()): every text of the
+/// clip-size fixture, three per size, in the order the runner shuffled them,
+/// each with the label its read is reported under.
+List<({int size, String label, String text})> get sizeLadder {
   final rungs = _texts['ladder'];
   if (rungs is! List || rungs.isEmpty) {
     throw StateError(
@@ -72,12 +73,20 @@ List<({int size, String text})> get sizeLadder {
   }
   return [
     for (final r in rungs.cast<Map>())
-      (size: r['size'] as int, text: r['text'] as String),
+      (
+        size: r['size'] as int,
+        label: (r['label'] as String?) ?? 'size ${r['size']}',
+        text: r['text'] as String,
+      ),
   ];
 }
 
 const runId = String.fromEnvironment('FLOW_RUN_ID', defaultValue: 'local');
 const onlyFlows = String.fromEnvironment('FLOW_ONLY');
+// device_flows.py --cool-to: wait for the host's signal before each flow, so
+// every flow starts on a cool phone.
+const coolGate = bool.fromEnvironment('FLOW_COOL_GATE');
+const coolWaitLimit = Duration(minutes: 50);
 const offlineEpub = String.fromEnvironment('FLOW_OFFLINE_EPUB');
 const offlineOutput = String.fromEnvironment('FLOW_OFFLINE_OUTPUT');
 const compareAdaptive = bool.fromEnvironment('FLOW_COMPARE_ADAPTIVE');
@@ -95,6 +104,8 @@ bool selected(String name) {
       (offlineEpub.isEmpty || offlineOutput.isEmpty)) {
     return false;
   }
+  // The live-read profile takes about half an hour: run only when named.
+  if (name == 'live-benchmark') return onlyFlows.split(',').contains(name);
   return onlyFlows.isEmpty || onlyFlows.split(',').contains(name);
 }
 
@@ -109,6 +120,9 @@ class FlowRecord {
   String? error;
   String? screenshot;
 
+  /// Screenshots a passing flow keeps (the live benchmark's details view).
+  final screenshots = <String>[];
+
   Map<String, Object?> toJson() => {
     'name': name,
     'passed': passed,
@@ -117,6 +131,7 @@ class FlowRecord {
     'notes': notes,
     'error': error,
     'screenshot': screenshot,
+    'screenshots': screenshots,
   };
 }
 
@@ -351,6 +366,9 @@ class Driver {
     String button = 'Speak',
   }) async {
     final clock = Stopwatch()..start();
+    // On the phone's clock, so tool/device_flows.py can match the engine's own
+    // log (logcat) to this read: its gaps and per-frame step times.
+    final startedEpochMs = DateTime.now().millisecondsSinceEpoch;
     await tap(find.text(button));
     var uiEmptyTransitions = 0;
     var empty = false;
@@ -420,6 +438,8 @@ class Driver {
       'ui_empty_transitions': uiEmptyTransitions,
       'decoder': text(find.byKey(const Key('active_codec_runtime'))),
       'wall_s': clock.elapsedMilliseconds / 1000,
+      'started_epoch_ms': startedEpochMs,
+      'ended_epoch_ms': DateTime.now().millisecondsSinceEpoch,
     };
     record.reads.add(read);
     return read;
@@ -459,6 +479,25 @@ class Driver {
   }
 }
 
+/// With [coolGate]: names the flow in ui-flows/cool-wait.txt and waits for
+/// the host to write ui-flows/cool-go.txt once the phone has cooled.
+Future<void> waitForCoolDown(String name) async {
+  final dir = await reportDir();
+  final wait = File('${dir.path}/cool-wait.txt');
+  final go = File('${dir.path}/cool-go.txt');
+  if (await go.exists()) await go.delete();
+  await wait.writeAsString(name, flush: true);
+  final until = DateTime.now().add(coolWaitLimit);
+  while (!await go.exists()) {
+    if (DateTime.now().isAfter(until)) {
+      throw StateError('no cool-down signal from the host for $name');
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+  }
+  await go.delete();
+  if (await wait.exists()) await wait.delete();
+}
+
 /// Runs [body] as one recorded flow: the entry is written whatever happens,
 /// with a screenshot when it fails, and the failure still fails the test.
 void flow(
@@ -472,6 +511,7 @@ void flow(
       markTestSkipped('not selected');
       return;
     }
+    if (coolGate) await tester.runAsync(() => waitForCoolDown(name));
     final record = FlowRecord(name);
     final d = Driver(tester, record);
     try {
@@ -515,7 +555,7 @@ void flow(
         await writeRecord(record);
       }
     }
-  }, timeout: Timeout(timeout));
+  }, timeout: Timeout(coolGate ? timeout + coolWaitLimit : timeout));
 }
 
 Future<File> settingsFile() async =>
@@ -642,6 +682,67 @@ void main() {
     await d.tap(find.text('Close'));
   }, timeout: const Duration(minutes: 25));
 
+  // The live-read benchmark profile (#1017), opt-in: the app's own run of
+  // assets/benchmark/live-read-1.json, its report kept in the notes and its
+  // details view kept as screenshots, a page at a time.
+  flow('live-benchmark', (d) async {
+    await d.ready();
+    final dir = Directory(
+      '${(await readAppSupportDirectory()).path}/benchmarks',
+    );
+    final before = await dir.exists()
+        ? dir.listSync().map((f) => f.path).toSet()
+        : <String>{};
+    await d.tap(find.byTooltip('Benchmark current model'));
+    await d.tap(find.text('Live-read profile'));
+    await d.waitAny(
+      [find.byKey(const ValueKey('live-benchmark-details'))],
+      const Duration(minutes: 75),
+      what: 'live benchmark details',
+    );
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .where(
+          (f) =>
+              f.path.contains('/live-') &&
+              f.path.endsWith('.json') &&
+              !before.contains(f.path),
+        )
+        .toList();
+    if (files.length != 1) {
+      throw StateError(
+        'Expected one new live benchmark report, got ${files.length}',
+      );
+    }
+    final report = jsonDecode(await files.single.readAsString()) as Map;
+    d.record.notes.add('live ${jsonEncode(report)}');
+    final details = find.byKey(const ValueKey('live-benchmark-details'));
+    final scroll = find.descendant(
+      of: details,
+      matching: find.byType(Scrollable),
+    );
+    for (var page = 1; page <= 8; page++) {
+      d.record.screenshots.add(await d.screenshot('live-details-$page'));
+      final position = d.tester.state<ScrollableState>(scroll.first).position;
+      if (position.pixels >= position.maxScrollExtent) break;
+      position.jumpTo(
+        (position.pixels + position.viewportDimension * 0.9).clamp(
+          0,
+          position.maxScrollExtent,
+        ),
+      );
+      await d.pump(300);
+    }
+    final reads = report['reads'] as List;
+    if (report['format'] != 'ggtts-live-benchmark/1' ||
+        reads.length != 24 ||
+        reads.any((r) => (r as Map)['completed'] != true)) {
+      throw StateError('Live benchmark incomplete: ${jsonEncode(report)}');
+    }
+    await d.tap(find.byTooltip('Close'));
+  }, timeout: const Duration(minutes: 80));
+
   // v1.0.0's stopped release: this passage gave a chunk past the default
   // LiteRT decoder's largest signature on a Galaxy Tab S9 and the read failed.
   flow('story-154', (d) async {
@@ -714,31 +815,33 @@ void main() {
     },
   );
 
-  // One read per clip size, 15 to about 243 characters, at the app's default
-  // settings. Each read's RTF and first audio go into the report under the
-  // label "size N"; tool/device_flows.py holds every size of 15 or more
-  // characters under its RTF bar, and the release gate checks it again.
+  // Every text of the clip-size fixture, three at each size from 15 to 240
+  // characters, in a shuffled order, at the app's default settings. Each
+  // read's RTF and first audio go into the report under its label ("size 60
+  // hk-060-b"); tool/device_flows.py holds each size's median under its RTF
+  // bar and measures the silence after first audio, and the release gate
+  // checks both again.
   flow('size-ladder', (d) async {
     await d.ready();
     for (final rung in sizeLadder) {
       await d.enterText(rung.text);
       final read = await d.speak(
-        'size ${rung.size}',
+        rung.label,
         limit: const Duration(minutes: 12),
       );
       d.mustComplete(read);
       if ('${read['timing_line']}'.contains('replayed')) {
         throw StateError(
-          'Size ${rung.size} replayed saved audio: ${read['timing_line']}',
+          '${rung.label} replayed saved audio: ${read['timing_line']}',
         );
       }
       d.record.notes.add(
-        'size ${rung.size}: ${read['rtf_line']}, '
+        '${rung.label}: ${read['rtf_line']}, '
         'first audio ${read['first_audio_s']} s',
       );
       await d.discard();
     }
-  }, timeout: const Duration(minutes: 40));
+  }, timeout: const Duration(minutes: 75));
 
   // A finished read spoken again plays its saved audio: no load, no render,
   // first audio under 1 s. Render again renders it anew.

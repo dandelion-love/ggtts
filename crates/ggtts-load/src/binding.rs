@@ -818,7 +818,15 @@ fn render_document_inner(
             refuse_with_exact_seed(options)?;
             ggtts_core::pipeline::exact::chunks(text).map_err(refusal_err)?
         }
-        None => plan_with(&options.chunk_profile(engine.profile()), text)?,
+        // A read handed to a sink piece by piece is heard as it is made, so it is planned to play without gaps;
+        // a read returned whole keeps the full-speed plan (#672).
+        None => {
+            let live = on_piece.is_some() || evidence.is_some() || boundaries.is_some();
+            plan_with(
+                &options.chunk_profile_for(engine.profile(), options.planning_mode(live)),
+                text,
+            )?
+        }
     };
     let mut o = options::check(options, &engine.capabilities())
         .map_err(refusal_err)?
@@ -856,6 +864,8 @@ fn render_document_inner(
         &engine.info().backend,
         &chunks,
     ));
+    // A logged read measures its step times for the end event (#991): the timers are a clock read per component call.
+    opts.measure_timings |= log.borrow().is_on();
     let mut on_start = |ran: &'static str| log.borrow_mut().started(ran);
     let mut hooks = Hooks::new();
     let mut obs = Observers::new(events, &mut hooks).with_on_start(&mut on_start);
@@ -947,6 +957,7 @@ fn render_document_inner(
             .end("cancelled", Some((read.samples.len(), read.sample_rate)));
         return Err((ERR_STOPPED, "render cancelled".into()));
     }
+    log.borrow_mut().steps(read.timings.as_ref());
     log.borrow_mut()
         .end("done", Some((read.samples.len(), read.sample_rate)));
     if let Some(w) = trace {

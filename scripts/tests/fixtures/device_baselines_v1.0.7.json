@@ -1,0 +1,97 @@
+{
+  "schema": "ggtts-device-baselines/1",
+  "about": "Per phone model (the device report's phone.model), the RTF and first audio of every read in the device flows, keyed by flow and read label, from the release named. The release gate compares each read with this (bars in device_flows.py). Write an entry with device_flows.py --record-baseline REPORT --release vX.Y.Z; a phone with no entry is held to the clip-size RTF bar only.",
+  "devices": {
+    "SM-F946W": {
+      "release": "v1.0.7",
+      "commit": "037ae198682c8cceb413910fa44113ed4c16083e",
+      "reads": {
+        "epub-chapter": {
+          "chapter 1 start": {
+            "ended": "stopped",
+            "rtf": 0.9,
+            "first_audio_s": 5.9
+          }
+        },
+        "fresh-install": {
+          "short line": {
+            "ended": "completed",
+            "rtf": 1.34,
+            "first_audio_s": 6.0
+          }
+        },
+        "long-chunks": {
+          "long chunks (ceiling 120)": {
+            "ended": "completed",
+            "rtf": 1.26,
+            "first_audio_s": 80.6
+          }
+        },
+        "replay": {
+          "story start, render again": {
+            "ended": "completed",
+            "rtf": 0.83,
+            "first_audio_s": 13.2
+          },
+          "story start, rendered": {
+            "ended": "completed",
+            "rtf": 0.84,
+            "first_audio_s": 13.9
+          },
+          "story start, spoken again": {
+            "ended": "completed",
+            "rtf": null,
+            "first_audio_s": 0.5
+          }
+        },
+        "short-line": {
+          "short line": {
+            "ended": "completed",
+            "rtf": 1.33,
+            "first_audio_s": 5.9
+          }
+        },
+        "stop-and-speak-again": {
+          "speak again": {
+            "ended": "completed",
+            "rtf": 0.67,
+            "first_audio_s": 2.4
+          },
+          "stopped story": {
+            "ended": "stopped",
+            "rtf": 1.37,
+            "first_audio_s": 2.6
+          }
+        },
+        "story-154": {
+          "story start": {
+            "ended": "completed",
+            "rtf": 1.02,
+            "first_audio_s": 17.3
+          }
+        },
+        "story-46s": {
+          "whole story": {
+            "ended": "completed",
+            "rtf": 0.64,
+            "first_audio_s": 2.6
+          }
+        },
+        "ui-benchmark": {
+          "benchmark median": {
+            "ended": "completed",
+            "rtf": 1.441,
+            "first_audio_s": 15.2
+          }
+        },
+        "voice-and-decoder": {
+          "hk_voice_777 on ggml": {
+            "ended": "completed",
+            "rtf": 3.72,
+            "first_audio_s": 15.2
+          }
+        }
+      }
+    }
+  }
+}

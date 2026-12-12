@@ -13,7 +13,7 @@ app's default settings on a connected Android phone:
 | `ui-benchmark` | Launches the fixed-passage benchmark from the reader, checks all four runs and report provenance |
 | `story-46s` | The whole story, about 46 s of audio, plays to the end |
 | `long-chunks` | The story as one paragraph with `render.chunk_ceiling` 120: every chunk is about 20 s, longer than the default LiteRT decoder file's 192-frame (16 s) signature, and the read plays to the end |
-| `size-ladder` | One read per clip size, at the default settings: the short line (15 characters), the story's opening cut at the punctuation mark nearest 30, 60 and 100 characters, `story-154`'s text and the whole story (about 243). Every read plays to the end, and every size of 15 or more characters must read under RTF 1.0 (see "Speed" below) |
+| `size-ladder` | Every text of the clip-size fixture (`crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, three at each of 15, 20, 25, 30, 60, 100, 150 and 240 characters) at the default settings, in an order shuffled per run, each read labelled by size and item ("size 60 hk-060-b"). Every read plays to the end, each size's median must read under its RTF bar, and the silence after first audio is measured (see "Speed" below) |
 | `stop-and-speak-again` | Stop mid-story: the status says the read stopped and the RTF line says "so far"; then a new read plays to the end |
 | `voice-and-decoder` | Another voice on the page and the ggml decoder in Settings: the page shows `Decoder: ggml`, and the next read's options carry both |
 | `epub-chapter` | Open a two-chapter EPUB made from the story fixture in the system picker; the first chapter starts playing |
@@ -27,7 +27,16 @@ Run it from the repository on a host with `adb`, Flutter and the app's Android n
 ```sh
 python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --fresh
 python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story-154,long-chunks
+python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --fresh --cool-to 33
 ```
+
+* `--cool-to C` measures every flow cold ([#1013](https://github.com/dandelion-love/ggtts/issues/1013)). Before each
+  flow the test names it in `ui-flows/cool-wait.txt` and waits. The runner rests the phone at least `--cool-min-s`
+  (120 s), then until the battery and the processor's `AP` sensor (where the phone has one) read C or below, and then
+  writes `ui-flows/cool-go.txt`. After `--cool-max-s` (40 min) the flow starts anyway and the wait is recorded as
+  timed out. The report's `cool_downs` lists each wait: the flow, the seconds, the temperatures at its start and end,
+  and whether it timed out. Without the option nothing waits. All flows still run in one report, as the release gate
+  needs.
 
 * It installs the app as `dev.ggtts.ggtts_app.uiflows` (`GGTTS_UI_FLOWS=1` adds the suffix to the debug build), so a
   run never replaces or uninstalls the installed app, and `flutter test` runs with `--no-uninstall`, so later runs
@@ -46,8 +55,19 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
 * **Speed.** The report's `ladder` lists each size and its character count, and `speed_check` gives the verdict, the
   bars applied, each size's RTF (from the timing panel's RTF line) and first audio, and each read compared with the
   baseline. The bars live in one place, `device_flows.py`:
-  * `RTF_BAR` (1.0): a `size-ladder` read of `SHORT_READ_CHARS` (20) or more characters fails at or above it, and
-    `SHORT_RTF_BAR` (1.15) holds the shorter gated reads, from `MIN_GATED_CHARS` (15) characters ([#971](https://github.com/dandelion-love/ggtts/issues/971)).
+  * `RTF_BAR` (1.0): a `size-ladder` size of `SHORT_READ_CHARS` (60) or more characters fails when the median of its
+    three reads is at or above it. Each shorter gated size, from `MIN_GATED_CHARS` (15) characters, has its own bar in
+    `SHORT_RTF_BARS` (1.44 at 15, 1.32 at 20, 1.22 at 25, 1.46 at 30): the median of three cold runs' reads plus the
+    spread between those runs' medians ([#971](https://github.com/dandelion-love/ggtts/issues/971),
+    [#991](https://github.com/dandelion-love/ggtts/issues/991)). A ladder whose sizes all come from one
+    source text is refused ([#991](https://github.com/dandelion-love/ggtts/issues/991)).
+  * `GAP_BAR_S` (1.0 s): the silence after first audio, summed over every gap in a read, from the engine's log
+    (`adb logcat`, tag `ggtts`, captured during the run as `engine-log.txt` beside the report). A size whose median is
+    over it is a gap problem, reported under `gaps` and failing the run only when `GAPS_BLOCK` is `True`. It is
+    `False` until a default plan passes it ([#991](https://github.com/dandelion-love/ggtts/issues/991)). Each read's
+    `engine` record also carries its chunk plan, its pieces and the step times per spoken frame (talker step, code
+    predictor, decode, in ms), so a speed change can be told apart as per step or per plan. The report also gives the
+    rank correlation between a read's place in the shuffled order and its speed, to show that order does not matter.
   * Against the phone's stored baseline, every read of every flow, keyed by flow and read label (the `ui-benchmark`
     flow counts as one read, `benchmark median`, the median of its measured runs): a read fails when its RTF rises
     by more than `RTF_RISE_ABS` (0.10) or `RTF_RISE_REL` (15%) of the baseline, whichever is larger, or its first
@@ -55,7 +75,10 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
     baseline, and a read that ended another way than its baseline is listed as not compared. A stopped read is
     judged on first audio only (`UNJUDGED_RTF`): its RTF depends on when the stop lands, so it is reported and not
     judged. A baselined number the read does not give, such as an RTF line that does not parse, is listed as not
-    compared rather than skipped.
+    compared rather than skipped. `size-ladder` reads are listed but not judged one by one, since a single shuffled
+    read varies by more than 15% between cold runs: each size is judged by the median of its reads against the median
+    of the same texts' baseline reads, with the same allowances (`ladder_sizes` in the verdict,
+    [#991](https://github.com/dandelion-love/ggtts/issues/991)).
   * Each failure names the flow, the read, the baseline number and the new one, for example
     `story-46s / whole story: RTF 0.64 -> 0.75 (+0.11, allowed +0.10) against the SM-F946W v1.0.7 baseline`.
 
@@ -63,8 +86,9 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
   release, its commit and the numbers. A phone with no entry is held to the RTF bar only. A failed check fails the run
   (exit 1). Check a report with `device_flows.py --check-speed REPORT`; store a release's report, every flow passed and
   from a clean checkout, as its phone's baseline with `device_flows.py --record-baseline REPORT --release vX.Y.Z`.
-  The stored Fold5 baseline is v1.0.7's, slow sizes included: the baseline is the floor the next release must not
-  fall below, and the RTF bar is the absolute one.
+  The stored Fold5 baseline is v1.0.8's (it has no `fresh-install` read; that stage was not run for v1.0.8): the
+  baseline is the floor the next release must not fall below, and the RTF bar is the absolute one. The gate's tests use
+  a frozen v1.0.7 copy (`scripts/tests/fixtures/device_baselines_v1.0.7.json`), so re-recording never touches them.
 * `scripts/rc_gate.py` takes this report (`--device-report`), runs it on an attached phone (`--device-serial`), or
   records a waiver (`--device-waiver`): see CONTRIBUTING.md, "The app on a phone".
 * On Windows the runner compiles Kotlin without incremental caches

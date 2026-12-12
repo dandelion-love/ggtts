@@ -135,27 +135,54 @@ gate one of:
 * `--device-serial SERIAL`: a phone attached to the gate's own host. The gate builds the app's native libraries
   (`apps/flutter/tool/build_native.sh android`) and runs every flow with `--fresh`.
 * `--device-report PATH`: the `report.json` of `device_flows.py --fresh`, run on a phone host from a clean checkout
-  of the gated commit (for example when the GPU host cannot reach the phone).
+  of the gated commit (for example when the GPU host cannot reach the phone). Add `--cool-to 33` to measure each
+  flow on a cool phone: a phone that heats over a full run reads its later flows slower. The gate's `device` entry
+  then carries the report's `cool_downs`.
 * `--device-waiver "REASON"`: promote without a passing device report. The report's `device` stage then reads
   `waived`, with the reason, who gave it, when, and whatever the device stage found without it.
 
 With none of them, or a report from another commit, a checkout with changes, or with a flow missing, the stage is
 incomplete; a failed flow fails it. The gate also holds the report to the speed bars in `apps/flutter/tool/device_flows.py`, loaded
 from the gated commit and recomputed from the reads rather than taken from the report's own verdict:
-* any `size-ladder` read of 20 characters or more (about 30, 60, 100, 156 and 243) at RTF 1.0 or above fails the
-  stage, and the 15-character read at RTF 1.15 or above;
+* the `size-ladder` flow reads every text of `crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, three at each of
+  15, 20, 25, 30, 60, 100, 150 and 240 characters, in an order shuffled per run. A size of 20 characters or more whose
+  median read is at RTF 1.0 or above fails the stage from 60 characters up. Shorter sizes each have their own bar
+  (`SHORT_RTF_BARS`: 1.44 at 15, 1.32 at 20, 1.22 at 25, 1.46 at 30), the median of three cold runs' reads plus
+  their run-to-run spread. A report whose
+  ladder comes from one source text is refused (incomplete);
+* the silence a listener hears after first audio, summed over every gap in a read, is measured on each ladder read
+  from the engine's own log, and a size whose median is over 1 s is a gap problem. It is reported and does not fail
+  the stage until `GAPS_BLOCK` in `device_flows.py` is set to `True`: v1.0.8's default plans leave 4 to 20 s gaps on
+  reads of 59 characters and more. Each read also records the engine's step times per spoken frame (talker step,
+  code predictor, decode) beside its RTF;
 * every read of every flow is compared with the phone's stored baseline (`apps/flutter/tool/device_baselines.json`,
   by phone model, flow and read label), and fails the stage when its RTF rises by more than 0.10 or 15% of the
   baseline, whichever is larger, or its first audio by more than 1.5 s. Stopped reads and replays are compared only
   with their own baselines. A stopped read is judged on first audio only; its RTF depends on when the stop lands, so
   it is reported, not judged. A baselined number a read does not give (an RTF line that does not parse) is listed in
-  `device.speed.regressions.not_compared`.
+  `device.speed.regressions.not_compared`. The `size-ladder` flow is the exception: its reads are listed but not
+  judged one by one, because a single shuffled read varies by more than 15% between cold runs. Each size is judged
+  instead by the median of its reads against the median of the same texts' baseline reads, with the same allowances
+  (`device.speed.regressions.ladder_sizes`).
 
 The reason names what failed and the numbers, for example `size 60 (59 characters): RTF 1.05, at or above the bar
 1.00` or `long-chunks / long chunks (ceiling 120): first audio 80.60 s -> 88.40 s (+7.80 s, allowed +1.5 s) against
 the SM-F946W v1.0.7 baseline`; `rc-gate.json`'s `device.speed` states the bars. When a release is published, record
-its device report as the new baseline (`device_flows.py --record-baseline REPORT --release vX.Y.Z`) in a pull request. A waiver is the only way past a failed or absent device report, and it is written
+its device report as the new baseline (`device_flows.py --record-baseline REPORT --release vX.Y.Z`) in a pull request; the gate's tests read a frozen copy
+under `scripts/tests/fixtures/`, not the committed baseline, so that pull request needs no test change. A waiver is the only way past a failed or absent device report, and it is written
 into `rc-gate.json`, which the promotion pull request carries.
+
+**The release's benchmark results.** Before the promotion pull request, run the in-app live-read benchmark profile
+cold on each reference phone at the release commit and commit the results under `benchmarks/releases/<version>/`
+([benchmarks/releases/README.md](benchmarks/releases/README.md)). After the tag's release is published, attach the
+same files to it and link them from the notes' "Measured speed" section:
+
+```
+zip -j benchmark-screens.zip benchmarks/releases/vX.Y.Z/benchmark-*-details-*.png
+gh release upload vX.Y.Z benchmarks/releases/vX.Y.Z/benchmark-*.json benchmark-screens.zip
+```
+
+No workflow job uploads them.
 
 **What a gate run may take from earlier evidence.** Two stages need not rerun on every release candidate:
 

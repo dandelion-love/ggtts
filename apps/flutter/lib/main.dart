@@ -23,6 +23,7 @@ import 'playback_session.dart';
 import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
+import 'read_chart.dart';
 import 'queue_controller.dart';
 import 'replay.dart';
 import 'queue_monitor.dart';
@@ -60,6 +61,7 @@ import 'read_worker_outcome.dart';
 import 'read_cleanup.dart';
 import 'read_timings.dart';
 import 'benchmark.dart';
+import 'live_benchmark.dart';
 import 'pcm_queue.dart';
 import 'settings_page.dart';
 import 'shared_text.dart';
@@ -2389,8 +2391,7 @@ class _ReadPageState extends State<ReadPage> {
     if (!await _systemEngine.readStarted()) {
       if (mounted) {
         setState(
-          () => _status =
-              "Android's text-to-speech is reading with ggtts. Prepare the model when it ends.",
+          () => _status = "Android's text-to-speech is reading with ggtts. Prepare the model when it ends.",
         );
       }
       return;
@@ -2992,6 +2993,15 @@ class _ReadPageState extends State<ReadPage> {
     _readClock?.stop();
   }
 
+  /// A read is running: its queue is shown and the page is busy with it.
+  bool get _readLive => _busy && _queue.running && !_preparing;
+
+  ReadChartSnapshot _readChartSnapshot() => ReadChartSnapshot(
+    deliveries: _deliveryTimings,
+    live: mounted && _readLive && !_paused,
+    partial: !_readCompleted,
+  );
+
   static String _seconds(Duration d) =>
       '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
 
@@ -3250,8 +3260,7 @@ class _ReadPageState extends State<ReadPage> {
     if (!await _systemEngine.readStarted()) {
       if (mounted) {
         setState(
-          () => _error =
-              "Android's text-to-speech is reading with ggtts. Try again when it ends.",
+          () => _error = "Android's text-to-speech is reading with ggtts. Try again when it ends.",
         );
       }
       return;
@@ -4338,6 +4347,16 @@ class _ReadPageState extends State<ReadPage> {
           try {
             final json = await file.readAsString();
             final report = jsonDecode(json);
+            if (report is Map &&
+                report['format'] == liveBenchmarkReportFormat) {
+              final device = report['device'];
+              entries.add((
+                title:
+                    '${report['created_utc'] ?? 'Unknown date'} · ${report['profile_id']} · ${device is Map ? device['model'] : 'unknown device'}',
+                json: json,
+              ));
+              continue;
+            }
             if (report is! Map || report['format'] != 'ggtts-app-benchmark/1')
               continue;
             final options = report['options'];
@@ -4373,6 +4392,16 @@ class _ReadPageState extends State<ReadPage> {
                           title: Text(entry.title),
                           trailing: const Icon(Icons.copy),
                           onTap: () async {
+                            final report = jsonDecode(entry.json);
+                            if (report is Map &&
+                                report['format'] == liveBenchmarkReportFormat) {
+                              Navigator.pop(context);
+                              await _showLiveBenchmarkDetails(
+                                report.cast<String, Object?>(),
+                                entry.json,
+                              );
+                              return;
+                            }
                             await Clipboard.setData(
                               ClipboardData(text: entry.json),
                             );
@@ -4393,6 +4422,216 @@ class _ReadPageState extends State<ReadPage> {
     );
   }
 
+  Future<ThermalReading?> _benchmarkThermal() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return ThermalReading.fromMap(
+        await const MethodChannel('ggtts/benchmark_device')
+            .invokeMapMethod<String, Object?>('thermal'),
+      );
+    } catch (_) {
+      return null; // Older hosts do not report thermals.
+    }
+  }
+
+  /// The live-read profile (#1017): a warm-up, then every text of the profile
+  /// once, in its order, through the normal live read with the current model
+  /// and voice. Each read is scored from its delivery timings, as the read chart
+  /// draws them, and the report is saved beside the passage benchmark's.
+  Future<void> _runLiveBenchmark() async {
+    final LiveBenchmarkProfile profile;
+    try {
+      profile = LiveBenchmarkProfile.parse(
+        await rootBundle.loadString(liveBenchmarkProfileAsset),
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Benchmark profile unavailable: $error');
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _benchmarking = true;
+      _benchmarkCancel = false;
+    });
+    var progressOpen = true;
+    final progress = ValueNotifier<String>('Warming up');
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: Text('Benchmark ${profile.id}'),
+            content: ValueListenableBuilder<String>(
+              valueListenable: progress,
+              builder: (_, value, _) => Text(
+                '$value. Keep the app open; audio plays normally. Stop keeps the reads so far.',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  _benchmarkCancel = true;
+                  if (_busy) _stopRead();
+                },
+                child: const Text('Stop benchmark'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final previousPending = _pendingToken;
+    Map<String, Object?>? device;
+    if (Platform.isAndroid) {
+      try {
+        device = await const MethodChannel('ggtts/benchmark_device')
+            .invokeMapMethod<String, Object?>('info');
+      } catch (_) {}
+    }
+    final start = await _benchmarkThermal();
+    var warning = start?.warning ?? false;
+    final reads = <LiveRead>[];
+    Map<String, Object?>? options;
+    String? saveError;
+    final report = <String, Object?>{
+      'format': liveBenchmarkReportFormat,
+      'profile_id': profile.id,
+      'profile_schema': liveBenchmarkProfileSchema,
+      'texts_sha256': profile.textsSha256,
+      'created_utc': DateTime.now().toUtc().toIso8601String(),
+      'app_revision': const String.fromEnvironment(
+        'GGTTS_GIT_REV',
+        defaultValue: 'not supplied',
+      ),
+      'platform_version': Platform.operatingSystemVersion,
+      'device': device,
+      'options': null,
+      'thermal': {'start': start?.toJson()},
+      'reads': <Object?>[],
+      'limits': 'Times come from the delivery callbacks, as the read chart draws them: silence is unplanned waiting after first audio, estimated by playing each piece once it has arrived and the one before it has ended; device playback is not measured. RTF is generation time over audio. first_audio_ms is stream start to the first piece, model load excluded: not the size ladder software-handoff first audio. Battery temperature and Android thermal status only.',
+    };
+    try {
+      final texts = [profile.warmup, ...profile.order];
+      for (var i = 0; i < texts.length && mounted && !_benchmarkCancel; i++) {
+        progress.value = i == 0
+            ? 'Warming up'
+            : 'Read $i of ${profile.order.length} (${texts[i].size} characters)';
+        _benchmarkOptions = null;
+        _readClock = null;
+        _loadedAfter = null;
+        _firstAudioAfter = null;
+        _deliveryTimings.clear();
+        _readCompleted = false;
+        _error = null;
+        _errorDetails = null;
+        await _speak(benchmarkText: texts[i].text, renderAgain: true);
+        options ??= _benchmarkOptions;
+        if (i > 0) {
+          reads.add(
+            LiveRead.of(
+              texts[i],
+              List.of(_deliveryTimings),
+              completed:
+                  _readCompleted && _deliveryTimings.length < maxDeliveries,
+            ),
+          );
+        }
+        final generated = _pendingToken;
+        if (generated != null &&
+            generated != previousPending &&
+            _library != null) {
+          try {
+            await _library!.discardPending(generated);
+          } catch (_) {}
+        }
+        _pendingToken = previousPending;
+        warning = warning || ((await _benchmarkThermal())?.warning ?? false);
+        if (!_readCompleted) break;
+      }
+      final end = await _benchmarkThermal();
+      report['options'] = options;
+      report['thermal'] = {
+        'start': start?.toJson(),
+        'end': end?.toJson(),
+        'warning': warning || (end?.warning ?? false),
+      };
+      report['reads'] = [for (final r in reads) r.toJson()];
+      report['sizes'] = [for (final s in liveSizeScores(reads)) s.toJson()];
+      final json = const JsonEncoder.withIndent('  ').convert(report);
+      try {
+        final dir = await _benchmarkDirectory();
+        await dir.create(recursive: true);
+        await File(
+          '${dir.path}/live-${DateTime.now().toUtc().microsecondsSinceEpoch}.json',
+        ).writeAsString(json, flush: true);
+      } catch (error) {
+        saveError = 'Could not save report: $error';
+      }
+      if (!mounted) return;
+      if (progressOpen) {
+        Navigator.of(context, rootNavigator: true).pop();
+        progressOpen = false;
+      }
+      if (saveError != null) setState(() => _error = saveError);
+      await _showLiveBenchmarkDetails(report, json);
+    } finally {
+      if (mounted && progressOpen) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      // After the dialog's route is gone, so its builder no longer listens.
+      WidgetsBinding.instance.addPostFrameCallback((_) => progress.dispose());
+      _pendingToken = previousPending;
+      if (mounted) {
+        setState(() => _benchmarking = false);
+        unawaited(_refreshPending());
+      }
+    }
+  }
+
+  /// The details view of a live-read report, full screen so a screenshot
+  /// carries it: the profile name first, then device, temperatures, per-size
+  /// medians and every read.
+  Future<void> _showLiveBenchmarkDetails(
+    Map<String, Object?> report,
+    String json,
+  ) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => Dialog.fullscreen(
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text('Benchmark ${report['profile_id']}'),
+            leading: IconButton(
+              tooltip: 'Close',
+              icon: const Icon(Icons.close),
+              onPressed: () => Navigator.pop(context),
+            ),
+            actions: [
+              IconButton(
+                tooltip: 'Copy report',
+                icon: const Icon(Icons.copy),
+                onPressed: () => Clipboard.setData(ClipboardData(text: json)),
+              ),
+            ],
+          ),
+          body: SingleChildScrollView(
+            key: const ValueKey('live-benchmark-details'),
+            padding: const EdgeInsets.all(16),
+            child: SelectableText(
+              liveBenchmarkDetails(report),
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _launchBenchmark() async {
     if (_busy || _benchmarking) return;
     final repetitions = await showDialog<int>(
@@ -4400,7 +4639,7 @@ class _ReadPageState extends State<ReadPage> {
       builder: (context) => AlertDialog(
         title: const Text('Benchmark this model'),
         content: const Text(
-          'The app will read a fixed Cantonese passage once to warm up, then run it 3 or 10 more times. Audio will play normally. Keep the app open and use the same settings on each device. Switch models in settings and run again to compare.',
+          'The app will read a fixed Cantonese passage once to warm up, then run it 3 or 10 more times. Audio will play normally. Keep the app open and use the same settings on each device. Switch models in settings and run again to compare.\n\nLive-read profile: reads 24 texts of 15 to 240 characters once each after a warm-up, with the default model, voice and settings, and reports silence, RTF and first audio per read, to compare with the reference phones in the release notes.',
         ),
         actions: [
           TextButton(
@@ -4410,6 +4649,10 @@ class _ReadPageState extends State<ReadPage> {
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: _caps == null ? null : () => Navigator.pop(context, -2),
+            child: const Text('Live-read profile'),
           ),
           FilledButton(
             onPressed: _caps == null ? null : () => Navigator.pop(context, 3),
@@ -4425,6 +4668,10 @@ class _ReadPageState extends State<ReadPage> {
     if (repetitions == null || !mounted || _busy) return;
     if (repetitions == -1) {
       await _openBenchmarkHistory();
+      return;
+    }
+    if (repetitions == -2) {
+      await _runLiveBenchmark();
       return;
     }
     setState(() {
@@ -5436,7 +5683,15 @@ class _ReadPageState extends State<ReadPage> {
                       ),
                       if (_error == null &&
                           (_status != 'Model ready.' || _queue.visible)) ...[
-                        if (_busy && !_paused) ...[
+                        // A read shows its chart (#1005), which replaces the
+                        // indeterminate bar; other work keeps the bar, and a
+                        // model download keeps its determinate one.
+                        if (_readLive ||
+                            (_showEngineDetails &&
+                                _deliveryTimings.isNotEmpty)) ...[
+                          const SizedBox(height: 10),
+                          ReadChart(snapshot: _readChartSnapshot),
+                        ] else if (_busy && !_paused) ...[
                           const SizedBox(height: 10),
                           LinearProgressIndicator(
                             key: const Key('activity_progress'),

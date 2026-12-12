@@ -23,41 +23,80 @@ both drawing every chunk in passes), the planner's predicted piece arrivals agai
   runs.
 
 **The change.**
-- A step costs more as its rows' context grows: `kv_step_s`, 0.48 ms a step for each frame the live rows have already
-  made, on average across them. Each step attends over every earlier frame, so this is the term the shape points at;
-  offered a warm-up term as well, the fit put it at zero.
-- The batched terms are refitted to these arrivals: pass 102 ms + 6 ms a live row (was 90 + 12). `solo_step_s` is not
-  touched: no read in those runs drew a chunk alone.
-- Each later piece may also come `DRAW_SPREAD` (a tenth) of its own generation time late. A plan is scored that way
+- A batched step costs more as its rows' context grows: `kv_step_s`, 0.48 ms a step for each frame the live rows
+  have already made, on average across them. Each step attends over every earlier frame, so this is the term the
+  shape points at; offered a warm-up term as well, the fit put it at zero. It applies to the padded graph only: a
+  one-row step stays at `solo_step_s` flat, as fitted in #1003, since no read in these runs drew a chunk alone.
+- The batched terms are refitted to these arrivals: pass 102 ms + 6 ms a live row (was 90 + 12).
+- Each later piece may also come `DRAW_SPREAD` (a fifth) of its own generation time late. A plan is scored that way
   too, and its holds, offline and live, allow for it.
 
 **Held out.** Fitted on two thirds of the texts and checked on the third (the -a, -b and -c texts in turn), the median
 error per arrival is 8.4%, 8.4% and 11.8% (90th percentile 18.9%, 25.2%, 29.1%). The old constants on the same
-held-out texts: 9.0%, 13.3%, 12.9% (23.3%, 28.0%, 25.6%), and early on average by 9.1%, 10.5% and 5.1%. By size, mean
-error per arrival, old then new:
+held-out texts: 9.0%, 13.3%, 12.9% (23.3%, 28.0%, 25.6%), and early on average by 9.1%, 10.5% and 5.1%. A plain refit
+of the pass and row terms without the context term gives 11.0%, 8.6% and 13.6%: the context term adds 0.2 to 2.6
+points, real but modest. Holding out one run instead: 8.2% on the gate run (fitted on the reference) and 10.1% on the
+reference run. By size, mean error per arrival, old then new:
 
 | size | 15 | 20 | 25 | 30 | 60 | 100 | 150 | 240 |
 |---|---|---|---|---|---|---|---|---|
 | old | +2% | −14% | −8% | −16% | −14% | −1% | −14% | −5% |
 | new | +11% | 0% | 0% | −4% | −6% | +6% | −5% | +3% |
 
-The 15-character reads are the one size the refit makes worse on average (two chunks, nearly all edge frames). With
-the draw spread, 86% of later pieces came within the predicted time, against 43% without; the three reads that left a
-gap over 0.8 s (hk-060-a, hk-100-c, hk-240-a) are all flagged. Replaying the measured arrivals through the live loop:
-rc's holds leave a gap over 0.8 s on four reads of 48 (11.2 s in all); the changed holds on three (4.1 s, the longest
-1.4 s). The replay holds the measured arrivals fixed, so it cannot count what the new plans would change.
-`scripts/fit_stream_rate.py` reproduces the fit and the held-out numbers from
+The 15-character reads are the one size the refit makes worse on average (two chunks, nearly all edge frames); they
+are over-predicted, which is conservative for gaps.
+
+**The draw spread is a margin chosen on two cold runs of one phone.** It is measured as the live loop predicts: once
+the first piece has arrived, the later predictions are rescaled by its measured over predicted arrival (clamped to 0.5
+to 4, as `LiveHolds` does), and a later piece is covered if it came no later than that plus the spread. The spread is
+the least, in steps of 0.05, that covers 85% of the later pieces of the training reads, with the costs refitted on
+those reads alone. Share of held-out later pieces covered:
+
+| held out | chosen | at the chosen spread | at 0.1 |
+|---|---|---|---|
+| -a texts | 0.20 | 91% | 83% |
+| -b texts | 0.20 | 91% | 73% |
+| -c texts | 0.20 | 92% | 75% |
+| gate run | 0.20 | 78% | 61% |
+| reference run | 0.20 | 97% | 88% |
+
+In-sample with the shipped constants: 38% with no spread, 74% at 0.1, 90% at 0.2. An earlier version of this change
+shipped 0.1, chosen in-sample on a comparison without the rescale (86% that way); measured as the loop predicts, 0.1
+covered 74%. Replaying the measured arrivals through the live loop, rc's holds leave a gap over 0.8 s on four reads of
+48 (11.2 s in all), the changed holds at 0.2 on none (0.1 s in all). That replay is in-sample: the spread was chosen on
+the same runs, and the replay holds the measured arrivals fixed, so it cannot count what the new plans change.
+`scripts/fit_stream_rate.py` reproduces every number in this section from
 `crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes-fold5-live.json`.
 
-**What the planner now picks.** Nine of 24 texts change plan; all 24 predict no gap over 0.8 s at 1.4 times the step
-times and with the draw spread. First audio at the rate is within 10 s on 23 texts. On hk-150-a no plan without a gap
-starts by 10 s, so the earliest is taken (10.5 s). At 1.4 times the step times, first audio is past 10 s on most texts
-over 20 characters (10.8 to 22.8 s): the start ceiling is judged at the rate, by design (#1003).
+**What the planner now picks.**
+- On the 24 size-ladder texts, every plan predicts no gap over 0.8 s at 1.4 times the step times and with the draw
+  spread, and first audio at the rate is within 10 s on all 24 (at most 9.9 s). At 1.4 times the step times, first
+  audio is past 10 s on most texts over 20 characters: the start ceiling is judged at the rate, by design (#1003).
+- On the story ladder the start rises, because the holds now cover the draw spread. Start hold, then first audio:
+
+  | read | before | after |
+  |---|---|---|
+  | 59 characters | 0.61 s, 5.23 s | 2.59 s, 7.08 s |
+  | 95 characters | 0.90 s, 5.52 s | 5.25 s, 9.74 s |
+  | 154 characters | 0.90 s, 5.52 s | 2.51 s, 6.99 s |
+  | whole story (238) | 0, 3.66 s | 1.60 s, 5.11 s |
+
+  This is within the owner's order (no long silence first, then the 10 s start ceiling), and
+  `the_start_hold_comes_from_the_same_rate_and_closes_every_gap` pins it about 0.2 s above these values.
+- v1.0.8's first audio, the one check on reads opened by a chunk drawn alone, is predicted as before (+0.05 to
+  +0.35 s on the 59 to 238-character reads), since the context term does not touch a one-row step.
 
 **Limits.**
-- The context term is fitted on chunks up to about 45 characters (some 170 frames). It runs high past that: the
-  ceiling-120 read, two chunks of about 118 characters, now predicts 80 s to first audio against 58.8 s measured.
-- One phone, two cold runs, one seed per text. The phone check comes after the merge.
+- Both runs come from one phone, in one session, cold. Fitted on one run and checked on the other, `kv_step_s` came
+  out at 0.29 ms and 0.69 ms: the term is real in both runs but its size is not pinned down. The text folds share
+  that phone and session, so they cross-validate the constants, not the choice of terms: the context term and the
+  spread's form were chosen with all the data in view.
+- The context term is fitted on chunks up to about 45 characters (some 170 frames), the default ceiling. It runs high
+  past that: the ceiling-120 read, two chunks of about 118 characters, now predicts 80 s to first audio against
+  58.8 s measured. That over-prediction is conservative for gaps.
+- The spread does not cover a run that drifts more after its first piece than these two did, such as a warmer or
+  throttled phone: holding out the gate run already drops its coverage to 78%.
+- The phone check comes after the merge.
 
 # Status, 2026-12-12: the live plan is chosen by objective order (#1003)
 

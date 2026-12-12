@@ -27,6 +27,7 @@ EDGE_FRAMES, FRAMES_PER_CHAR, CHUNK_S, SOLO_STEP_S = 16.0, 3.5, 0.0, 0.085
 SHIPPED = dict(pass_step_s=0.102, row_step_s=0.006, kv_step_s=0.00048)
 EARLIER = dict(pass_step_s=0.090, row_step_s=0.012, kv_step_s=0.0)
 ROWS = 4
+SHIPPED_SPREAD = 0.2  # `planning::DRAW_SPREAD`
 MARKS = set("，。！？、；：,.!?;:")
 
 
@@ -60,7 +61,7 @@ def arrivals(chars, rate, alone=0):
         step = SOLO_STEP_S if graph <= 1 else rate["pass_step_s"] + rate["row_step_s"] * min(len(live), graph)
         least = min(row[1] for row in live)
         made = sum(row[2] for row in live) / len(live)
-        t += steps(least, step, made)
+        t += steps(least, step, made) if graph > 1 else least * step
         for row in live:
             row[1] -= least
             row[2] += least
@@ -132,6 +133,55 @@ def fit(reads, start=SHIPPED, keys=("pass_step_s", "row_step_s", "kv_step_s")):
     return dict(start, **{k: math.exp(v) for k, v in zip(keys, best)})
 
 
+def spreads(chars, rate, alone=0):
+    """Each piece's own generation time, as `planning::draw_spread_s` scales it (0 for the first)."""
+    n = len(chars)
+    batched = ROWS > 1 and n - alone > 1
+    out = []
+    for i, c in enumerate(chars):
+        f = EDGE_FRAMES + FRAMES_PER_CHAR * c
+        if i == 0:
+            out.append(0.0)
+        elif i < alone or not batched:
+            out.append(f * SOLO_STEP_S)
+        else:
+            step = rate["pass_step_s"] + rate["row_step_s"] * ROWS
+            out.append(f * (step + rate["kv_step_s"] * f / 2))
+    return out
+
+
+def covered(rate, reads, spread):
+    """Share of later pieces that arrived no later than the live loop expects them once the first has arrived.
+
+    As `LiveHolds::on_piece` predicts at the first piece: the later predictions rescaled by the first piece's
+    measured over predicted arrival (clamped to 0.5 to 4), plus `spread` of each piece's own generation time, in order.
+    """
+    within = total = 0
+    for r in reads:
+        pred = arrivals(r["spoken"], rate, r["alone"])
+        own = spreads(r["spoken"], rate, r["alone"])
+        m0 = r["arrivals_s"][0]
+        factor = min(max(m0 / pred[0], 0.5), 4.0)
+        last = m0
+        for j in range(1, len(pred)):
+            last = max(last, m0 + (pred[j] - pred[0]) * factor + spread * own[j])
+            within += r["arrivals_s"][j] <= last + 1e-9
+            total += 1
+    return within / total
+
+
+GRID = [round(0.05 * k, 2) for k in range(13)]
+TARGET = 0.85
+
+
+def choose(rate, reads):
+    """The least spread on the grid whose coverage of `reads` reaches TARGET (the largest if none does)."""
+    for s in GRID:
+        if covered(rate, reads, s) >= TARGET:
+            return s
+    return GRID[-1]
+
+
 def terms(rate):
     return (
         f"pass {1000 * rate['pass_step_s']:.1f} ms + {1000 * rate['row_step_s']:.1f} ms a live row "
@@ -156,6 +206,28 @@ def main():
         print(f"  fitted  on the held-out texts: {report(rate, held)}")
     rate = fit(reads)
     print(f"all texts: fitted {terms(rate)}: {report(rate, reads)}")
+    for run in sorted({r["run"] for r in reads}):
+        train = [r for r in reads if r["run"] != run]
+        held = [r for r in reads if r["run"] == run]
+        fitted = fit(train)
+        print(f"held out the {run} run: fitted {terms(fitted)}")
+        print(f"  fitted on the held-out run: {report(fitted, held)}")
+
+    print(f"\ndraw spread: the least on the grid covering {TARGET:.0%} of later pieces on the training reads,")
+    print("as the live loop predicts them after the first piece (rescaled by its arrival)")
+    print(f"  in-sample, shipped constants: " + ", ".join(f"{s}: {covered(SHIPPED, reads, s):.0%}" for s in GRID))
+    folds = [(f"-{x} texts", lambda r, x=x: r["id"].endswith("-" + x)) for x in "abc"]
+    folds += [(f"{run} run", lambda r, run=run: r["run"] == run) for run in sorted({r["run"] for r in reads})]
+    for name, out in folds:
+        train = [r for r in reads if not out(r)]
+        held = [r for r in reads if out(r)]
+        fitted = fit(train)
+        s = choose(fitted, train)
+        print(
+            f"  held out the {name}: chosen {s:.2f} (training {covered(fitted, train, s):.0%}), held out "
+            f"{covered(fitted, held, s):.0%}; at the shipped {SHIPPED_SPREAD}: held out "
+            f"{covered(fitted, held, SHIPPED_SPREAD):.0%}"
+        )
 
 
 if __name__ == "__main__":

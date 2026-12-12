@@ -74,7 +74,8 @@ pub const BATCH_STREAM_RATE: ggtts_core::planning::StreamRate = ggtts_core::plan
     // the old app ladder and predicted these arrivals 8% early on average, and early for 52% of pieces by more than 10%;
     // its later pieces came a median 1.27 times later after the first than predicted. Held out, the refit is within
     // 8 to 12% (median) and 19 to 29% (90th percentile) per fold; see `docs/android/knowledge/research/cost-model.md`.
-    // The one-row step is not refitted: no read in those runs drew a chunk alone.
+    // The one-row step is not refitted, and the context term does not apply to it: no read in those runs drew a
+    // chunk alone. Fitted on one run and checked on the other, the context term came out at 0.29 and 0.69 ms.
     pass_step_s: 0.102,
     row_step_s: 0.006,
     kv_step_s: 0.00048,

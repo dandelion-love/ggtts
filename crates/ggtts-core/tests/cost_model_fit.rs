@@ -331,19 +331,23 @@ fn the_cost_model_fits_the_live_arrivals_it_was_refitted_to() {
 }
 
 /// The draw spread the live plan is also scored with ([`DRAW_SPREAD`](ggtts_core::planning::DRAW_SPREAD), #1022): each
-/// later piece late by that share of its own generation time, after a first piece on time. On the same live reads, most
-/// later pieces came no later than that after the first; with no spread, fewer than half did, so a plan scored on the
-/// prediction alone would expect pieces on time that come late.
+/// later piece late by that share of its own generation time. Measured as the live loop predicts: once the first piece
+/// has arrived, the later predictions are rescaled by its measured over predicted arrival (clamped to 0.5 to 4, as
+/// `LiveHolds` does), and a later piece is covered if it came no later than that plus the spread. In-sample, most
+/// later pieces are covered; with no spread, under 40%. The held-out coverage is in `scripts/fit_stream_rate.py`.
 #[test]
 fn the_draw_spread_covers_most_later_pieces() {
     let covered = |spread: f64| {
         let (mut within, mut all) = (0usize, 0usize);
         for (_, pieces, measured, predicted) in live_arrivals(&RATE) {
+            let factor = (measured[0] / predicted[0]).clamp(0.5, 4.0);
+            let mut last = measured[0];
             for j in 1..pieces.len() {
-                let step = RATE.step_s(4, 4);
-                let own = RATE.steps_s(RATE.frames(pieces[j].chars), step, 0.0);
+                let frames = RATE.frames(pieces[j].chars);
+                let own = RATE.steps_s(frames, RATE.step_s(4, 4), 0.0);
+                last = last.max(measured[0] + (predicted[j] - predicted[0]) * factor + spread * own);
                 all += 1;
-                within += usize::from(measured[j] - measured[0] <= predicted[j] - predicted[0] + spread * own + 1e-9);
+                within += usize::from(measured[j] <= last + 1e-9);
             }
         }
         within as f64 / all as f64
@@ -355,6 +359,6 @@ fn the_draw_spread_covers_most_later_pieces() {
         spread * 100.0,
         none * 100.0
     );
-    assert!(spread >= 0.85, "{:.0}%", spread * 100.0);
-    assert!(none <= 0.5, "{:.0}%", none * 100.0);
+    assert!(spread >= 0.88, "{:.0}%", spread * 100.0);
+    assert!(none <= 0.4, "{:.0}%", none * 100.0);
 }

@@ -177,9 +177,9 @@ fn the_live_plan_has_no_gap_after_the_opener_on_the_fold5_rate() {
     );
     assert!(plays_without_gaps(&p), "{p:?}");
     // The price is first audio: about 2 s later. Since #1022 (the costs refitted to the Fold5's live reads, and later
-    // pieces held for their draw spread) about 4.3 s, still within 2.5 s of the balanced plan's.
+    // pieces held for their draw spread) about 5.1 s, within 3 s of the balanced plan's.
     assert!(
-        p.first_audio_s() < 5.0 && p.first_audio_s() < b.first_audio_s() + 2.5,
+        p.first_audio_s() < 5.3 && p.first_audio_s() < b.first_audio_s() + 3.0,
         "first audio grows only a little: {:.2} s against {:.2} s",
         p.first_audio_s(),
         b.first_audio_s()
@@ -546,7 +546,7 @@ impl ChunkGenerator for RateGen {
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         let g = draw(&self.rate, req);
         let frames = g.codes.frames.len() as f64;
-        *self.clock.lock().unwrap() += self.rate.chunk_s + self.rate.steps_s(frames, self.rate.solo_step_s, 0.0);
+        *self.clock.lock().unwrap() += self.rate.chunk_s + frames * self.rate.solo_step_s;
         Ok(g)
     }
     fn batch_rows(&self) -> usize {
@@ -578,8 +578,13 @@ impl ChunkGenerator for RateGen {
             let width = rows.iter().filter(|r| r.is_some()).count();
             // Each step also costs the context its live rows have made, on average, as the cost model counts it.
             let made = rows.iter().flatten().map(|(_, done)| *done as f64).sum::<f64>() / width as f64;
-            let step = self.rate.step_s(width, (self.graph)(reqs.len()));
-            *self.clock.lock().unwrap() += self.rate.steps_s(1.0, step, made);
+            let graph = (self.graph)(reqs.len());
+            let step = self.rate.step_s(width, graph);
+            *self.clock.lock().unwrap() += if graph > 1 {
+                self.rate.steps_s(1.0, step, made)
+            } else {
+                step
+            };
             for row in rows.iter_mut() {
                 let Some((i, done)) = row.as_mut() else { continue };
                 on_frame(*i, &out[*i].codes.frames[*done..*done + 1]);
@@ -821,18 +826,29 @@ fn the_start_hold_comes_from_the_same_rate_and_closes_every_gap() {
         let live = predicted(&plan_for(&paragraphs, PlanningMode::Playback), PlanningMode::Playback);
         let offline = predicted(&plan_for(&paragraphs, PlanningMode::Offline), PlanningMode::Offline);
         eprintln!(
-            "{label}: hold for a gapless read: balanced {:.2} s (first audio {:.2} s), live {:.2} s (first audio {:.2} s)",
+            "{label}: hold for a gapless read: balanced {:.2} s (first audio {:.2} s), live {:.2} s; live plan, {} \
+             alone: start hold {:.2} s, first audio {:.2} s",
             offline.hold_s(),
             offline.first_audio_s() + offline.hold_s(),
             live.hold_s(),
-            live.first_audio_s() + live.hold_s()
+            live.alone,
+            live.start_hold_s,
+            live.first_audio_s()
         );
         // Since #1003 the live plan spends what its plan cannot avoid at the marks between its chunks, within their
         // caps, and plays without a gap.
-        // Since #1022 the holds also cover each later piece's draw spread; under the default objectives a plan may
-        // then start later for a lower RTF, within the start ceiling.
+        // Since #1022 the holds also cover each later piece's draw spread, and the live plan starts later: start hold
+        // and first audio went from 0.61 s and 5.23 s to 2.59 s and 7.08 s at 59 characters, from 0.90 s and 5.52 s
+        // to 5.25 s and 9.74 s at 95, from 0.90 s and 5.52 s to 2.51 s and 6.99 s at 154, and from 0 and 3.66 s to
+        // 1.60 s and 5.11 s on the whole story. Pinned about 0.2 s above those, so a further rise fails here.
+        let (hold, first) = match label {
+            "59" => (2.8, 7.3),
+            "95" => (5.5, 9.95),
+            "154" => (2.7, 7.2),
+            _ => (1.8, 5.3),
+        };
         assert!(
-            live.start_s[0] <= Objectives::DEFAULT.max_first_audio_s + 1e-9 && live.underrun_s() < 1e-6,
+            live.start_hold_s <= hold && live.first_audio_s() <= first && live.underrun_s() < 1e-6,
             "{label}: {live:?}"
         );
         assert!(
@@ -1214,8 +1230,8 @@ fn every_read_starts_within_a_second_of_today_or_no_plan_can_without_a_gap() {
     // 2.25 to 2.85 s means a first pass whose later pieces come late on a warm phone; the plan starts at 3.7 to 5.5 s
     // instead, gap-free at both rates. So 20 of 29 met both targets and 4 more could not. Since #1022 the cost model
     // is refitted to the Fold5's own live reads, which ran later than it predicted, and a plan is also scored with each
-    // later piece a tenth of its own generation time late: 19 of 29 meet both.
-    assert!(met >= 19, "met on {met} of {}", reads.len());
+    // later piece a fifth of its own generation time late (`DRAW_SPREAD`): 17 of 29 meet both.
+    assert!(met >= 17, "met on {met} of {}", reads.len());
 }
 
 /// The search is bounded: openings are compared over the first
@@ -2005,7 +2021,13 @@ fn the_scheduler_opens_as_the_planner_chose() {
                 "{label} at {ceiling} s: planned {} alone, the scheduler drew {drawn_alone} alone",
                 p.alone
             );
-            assert_eq!(drawn_alone, p.alone.min(chunks.len()), "{label} at {ceiling} s");
+            // A plan of one chunk is drawn on one row however it is opened.
+            let expected = if chunks.len() == 1 {
+                1
+            } else {
+                p.alone.min(chunks.len())
+            };
+            assert_eq!(drawn_alone, expected, "{label} at {ceiling} s");
             openings.insert(p.alone);
             // The holds heard are the ones planned on the scheduler's opening, to the sample.
             let heard = holds_heard(&read, &read_off);

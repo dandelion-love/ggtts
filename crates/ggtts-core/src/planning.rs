@@ -341,9 +341,10 @@ impl AdaptivePlanningSession {
 /// * **Steps.** One row steps every [`solo_step_s`](Self::solo_step_s). A batched pass with `w` ≥ 2 rows live steps
 ///   every [`pass_step_s`](Self::pass_step_s) + `w` · [`row_step_s`](Self::row_step_s) ([`step_s`](Self::step_s)),
 ///   every live row making one frame. Each chunk also costs [`chunk_s`](Self::chunk_s) once (its prefill).
-/// * **Context.** Every step also costs [`kv_step_s`](Self::kv_step_s) for each frame its live rows have generated so
-///   far, on average across them (#1022): a step attends over everything its row has made, so a chunk's late frames
-///   cost more than its early ones. Without it the model predicts a pass's first piece late and its later pieces
+/// * **Context.** Every batched step also costs [`kv_step_s`](Self::kv_step_s) for each frame its live rows have
+///   generated so far, on average across them (#1022): a step attends over everything its row has made, so a chunk's
+///   late frames cost more than its early ones. It was fitted on batched passes only, so a one-row step is
+///   [`solo_step_s`](Self::solo_step_s) flat, as fitted (#1003). Without it the model predicts a pass's first piece late and its later pieces
 ///   early, which is the shape the live loop cannot correct from the first piece's arrival.
 ///
 /// So the RTF of a read is about `step_s(w) / (w · frame_s)` × `frames generated / frames played` + the chunk costs.
@@ -368,7 +369,8 @@ pub struct StreamRate {
     pub pass_step_s: f64,
     /// Seconds each live row adds to a batched step.
     pub row_step_s: f64,
-    /// Seconds each step adds per frame its live rows have already generated, on average across them (#1022).
+    /// Seconds each batched step adds per frame its live rows have already generated, on average across them (#1022).
+    /// Not applied to a one-row step.
     pub kv_step_s: f64,
 }
 
@@ -435,8 +437,9 @@ impl StreamRate {
         self.pass_step_s + self.row_step_s * width.clamp(1, rows) as f64
     }
 
-    /// Seconds for `frames` steps at `step` seconds a step, starting when the live rows have generated `from` frames
-    /// on average: each step adds [`kv_step_s`](Self::kv_step_s) for the context it attends over.
+    /// Seconds for `frames` batched steps at `step` seconds a step, starting when the live rows have generated `from`
+    /// frames on average: each step adds [`kv_step_s`](Self::kv_step_s) for the context it attends over. A one-row step
+    /// costs [`solo_step_s`](Self::solo_step_s) flat.
     pub fn steps_s(&self, frames: f64, step: f64, from: f64) -> f64 {
         frames * (step + self.kv_step_s * (from + frames / 2.0))
     }
@@ -664,7 +667,7 @@ impl Timeline {
         if self.ready.len() < self.alone {
             let after = self.free.first().copied().unwrap_or(0.0);
             let frames = self.rate.frames(chars);
-            return after + self.rate.chunk_s + self.rate.steps_s(frames, self.rate.solo_step_s, 0.0);
+            return after + self.rate.chunk_s + frames * self.rate.solo_step_s;
         }
         let step = self.rate.step_s(self.rows, self.rows);
         let frames = self.rate.frames(chars);
@@ -703,7 +706,7 @@ fn arrivals(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> V
     let mut done = vec![0.0; n];
     let mut t = 0.0;
     for (i, piece) in pieces.iter().enumerate().take(alone) {
-        t += rate.chunk_s + rate.steps_s(rate.frames(piece.chars), rate.solo_step_s, 0.0);
+        t += rate.chunk_s + rate.frames(piece.chars) * rate.solo_step_s;
         done[i] = t;
     }
     let mut next = alone;
@@ -724,7 +727,12 @@ fn arrivals(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> V
         let step = rate.step_s(live.len(), graph);
         let least = live.iter().map(|(_, left, _)| *left).fold(f64::INFINITY, f64::min);
         let made = live.iter().map(|(_, _, made)| *made).sum::<f64>() / live.len() as f64;
-        t += rate.steps_s(least, step, made);
+        // The context term was fitted on the padded graph only; a graph of one row steps at its flat cost.
+        t += if graph > 1 {
+            rate.steps_s(least, step, made)
+        } else {
+            least * step
+        };
         for (_, left, made) in live.iter_mut() {
             *left -= least;
             *made += least;
@@ -903,13 +911,15 @@ pub fn predict_playback(pieces: &[Piece], rate: &StreamRate, rows: usize, alone:
 
 /// How much longer than its predicted generation time a later piece of a live read is also scored as taking
 /// ([`predict_playback`], #1022). A draw's length varies with the seed, and the live loop sees only the first piece's
-/// arrival. Measured on a Galaxy Z Fold5 over the 24 `hk-sizes.json` texts (two cold runs, 138 later pieces), 86% of
-/// later pieces came within this share of their own generation time of when the refitted model put them after the
-/// first, against 43% with none, and every plan that left a gap over 0.8 s on those runs is flagged by it. Scaling the
-/// whole time after the first piece by [`PESSIMISM`] instead covered 68%, and grows with the read where draws do not;
-/// a quarter covered 94% but put first audio on long reads at 12 to 17 s. The holds a plan is given, offline and live
-/// ([`LiveHolds`]), allow for it too.
-pub const DRAW_SPREAD: f64 = 0.1;
+/// arrival. **A margin chosen on two cold runs of one phone** (a Galaxy Z Fold5, the 24 `hk-sizes.json` texts, 138
+/// later pieces), not a property of the model: the least share, in steps of 0.05, under which 85% of the later pieces
+/// of the training reads came no later than the live loop expects them once the first has arrived (its predictions
+/// rescaled by the first piece's measured arrival, as [`LiveHolds`] does). Chosen with the costs refitted on the
+/// training reads alone, it came out at 0.2 on every fold: holding out a third of the texts at a time, 91%, 91% and
+/// 92% of the held-out later pieces were covered; holding out one run, 78% and 97%. At 0.1 those were 83%, 73%, 75%,
+/// 61% and 88%; with none, 38% in-sample (`scripts/fit_stream_rate.py`). A run that drifts more after its first piece,
+/// a warmer or throttled phone, is not covered. The holds a plan is given, offline and live, allow for it too.
+pub const DRAW_SPREAD: f64 = 0.2;
 
 /// The longest gap a live read of `pieces` leaves when its first piece arrives when `ready` predicts and each later
 /// piece [`DRAW_SPREAD`] of its own generation time late, its holds planned by [`LiveHolds`] as the pieces arrive
@@ -950,12 +960,13 @@ fn draw_spread_s(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize)
             if i == 0 {
                 return 0.0;
             }
-            let step = if i < alone || !batched {
-                rate.solo_step_s
-            } else {
-                rate.step_s(rows, rows)
-            };
-            DRAW_SPREAD * rate.steps_s(rate.frames(piece.chars), step, 0.0)
+            let frames = rate.frames(piece.chars);
+            DRAW_SPREAD
+                * if i < alone || !batched {
+                    frames * rate.solo_step_s
+                } else {
+                    rate.steps_s(frames, rate.step_s(rows, rows), 0.0)
+                }
         })
         .collect()
 }

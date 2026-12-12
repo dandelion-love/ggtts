@@ -181,7 +181,8 @@ def device_speed_check(work):
     the run-to-run spread, the largest minus the smallest of the three runs' medians (the table is in device_flows.py).
     And, against the phone's stored
     baseline (apps/flutter/tool/device_baselines.json at the same commit), no read whose RTF rises by more than 0.10 or 15%
-    (the larger) or whose first audio rises by more than 1.5 s. A ladder size is judged by the median of its three fixture
+    (the larger) or whose first audio rises by more than 1.5 s; size-ladder reads are compared per size, by the median
+    of the size's reads against the median of the same texts' baseline reads, not read by read. A ladder size is judged by the median of its three fixture
     texts, a ladder from one source text is refused, and the silence after first audio is gated at GAP_BAR_S only when
     GAPS_BLOCK is set (reported otherwise)."""
     spec = importlib.util.spec_from_file_location("device_flows_gated", Path(work) / DEVICE_FLOWS_SCRIPT)

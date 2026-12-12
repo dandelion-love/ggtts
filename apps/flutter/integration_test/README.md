@@ -66,7 +66,10 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
     baseline, and a read that ended another way than its baseline is listed as not compared. A stopped read is
     judged on first audio only (`UNJUDGED_RTF`): its RTF depends on when the stop lands, so it is reported and not
     judged. A baselined number the read does not give, such as an RTF line that does not parse, is listed as not
-    compared rather than skipped.
+    compared rather than skipped. `size-ladder` reads are listed but not judged one by one, since a single shuffled
+    read varies by more than 15% between cold runs: each size is judged by the median of its reads against the median
+    of the same texts' baseline reads, with the same allowances (`ladder_sizes` in the verdict,
+    [#991](https://github.com/dandelion-love/ggtts/issues/991)).
   * Each failure names the flow, the read, the baseline number and the new one, for example
     `story-46s / whole story: RTF 0.64 -> 0.75 (+0.11, allowed +0.10) against the SM-F946W v1.0.7 baseline`.
 

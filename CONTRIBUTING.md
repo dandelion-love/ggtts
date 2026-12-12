@@ -158,7 +158,10 @@ from the gated commit and recomputed from the reads rather than taken from the r
   baseline, whichever is larger, or its first audio by more than 1.5 s. Stopped reads and replays are compared only
   with their own baselines. A stopped read is judged on first audio only; its RTF depends on when the stop lands, so
   it is reported, not judged. A baselined number a read does not give (an RTF line that does not parse) is listed in
-  `device.speed.regressions.not_compared`.
+  `device.speed.regressions.not_compared`. The `size-ladder` flow is the exception: its reads are listed but not
+  judged one by one, because a single shuffled read varies by more than 15% between cold runs. Each size is judged
+  instead by the median of its reads against the median of the same texts' baseline reads, with the same allowances
+  (`device.speed.regressions.ladder_sizes`).
 
 The reason names what failed and the numbers, for example `size 60 (59 characters): RTF 1.05, at or above the bar
 1.00` or `long-chunks / long chunks (ceiling 120): first audio 80.60 s -> 88.40 s (+7.80 s, allowed +1.5 s) against

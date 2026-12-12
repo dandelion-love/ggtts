@@ -376,6 +376,45 @@ class GateTest(unittest.TestCase):
                             self.assertTrue(value is None or (isinstance(value, (int, float))
                                                               and not isinstance(value, bool)), (model, flow, label, key))
 
+    def test_one_noisy_ladder_read_cannot_fail_the_gate_but_a_shifted_size_median_does(self):
+        df = GATED_SPEED_CHECK(Path(__file__).resolve().parents[1]).__globals__
+        labels = [f"size 60 hk-060-{c}" for c in "abc"]
+        baselines = {"devices": {"SM-X": {"release": "v9.9.9", "commit": "c" * 40, "reads": {
+            "size-ladder": {l: {"ended": "completed", "rtf": 0.60, "first_audio_s": 3.0} for l in labels},
+            "story-154": {"story start": {"ended": "completed", "rtf": 0.60, "first_audio_s": 3.0}}}}}}
+
+        def check(ladder, story=(0.60, 3.0)):
+            reads = [{"label": l, "ended": "completed", "first_audio_s": fa,
+                      "rtf_line": f"RTF {rtf:.2f}: generation time 6.0 s for 10.0 s of audio"}
+                     for l, (rtf, fa) in zip(labels, ladder)]
+            report = {"phone": {"model": "SM-X"}, "flows": [
+                {"name": "size-ladder", "reads": reads},
+                {"name": "story-154", "reads": [{"label": "story start", "ended": "completed", "first_audio_s": story[1],
+                                                 "rtf_line": f"RTF {story[0]:.2f}: generation time 1 s for 1 s"}]}]}
+            return df["check_regressions"](report, baselines)
+
+        # One read far slower and later than its baseline (RTF +0.30, first audio +3 s): the size's median holds, so
+        # the gate passes. The read is still in the report, marked as judged by its size.
+        verdict = check([(0.90, 6.0), (0.60, 3.0), (0.62, 3.1)])
+        self.assertEqual(verdict["status"], "pass", verdict["problems"])
+        noisy = next(r for r in verdict["compared"] if r["read"] == labels[0])
+        self.assertEqual((noisy["rtf"], noisy["first_audio_s"], noisy["gated"]), (0.90, 6.0, False))
+        self.assertEqual(verdict["ladder_sizes"], [{"size": 60, "reads": 3, "rtf": 0.62, "rtf_baseline": 0.60,
+                                                    "first_audio_s": 3.1, "first_audio_baseline_s": 3.0}])
+        # Two of three reads slower: the median shifts by 0.15, over the allowed 0.10, and the size fails.
+        verdict = check([(0.75, 3.0), (0.75, 3.0), (0.60, 3.0)])
+        self.assertEqual(verdict["status"], "fail")
+        self.assertEqual(verdict["problems"], ["size-ladder / size 60 median of 3: RTF 0.60 -> 0.75 (+0.15, allowed "
+                                               "+0.10) against the SM-X v9.9.9 baseline"])
+        # Likewise a shifted first-audio median.
+        verdict = check([(0.60, 5.0), (0.60, 5.0), (0.60, 3.0)])
+        self.assertEqual(verdict["status"], "fail")
+        self.assertIn("size-ladder / size 60 median of 3: first audio 3.00 s -> 5.00 s", verdict["problems"][0])
+        # Other flows are still judged read by read.
+        verdict = check([(0.60, 3.0)] * 3, story=(0.90, 3.0))
+        self.assertEqual(verdict["status"], "fail")
+        self.assertIn("story-154 / story start: RTF 0.60 -> 0.90", verdict["problems"][0])
+
     def test_a_baseline_from_several_reports_replaces_only_their_flows(self):
         root = Path(__file__).resolve().parents[1]
         df = GATED_SPEED_CHECK(root).__globals__

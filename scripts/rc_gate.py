@@ -174,8 +174,12 @@ def device_flow_names(work):
 
 
 def device_speed_check(work):
-    """device_flows.check_speed from the gated commit. The speed bars live in that file and nowhere else: RTF under 1.15
-    for ladder sizes of 15 to 19 characters and under 1.0 from 20 up (rtf_bar()), and, against the phone's stored
+    """device_flows.check_speed from the gated commit. The speed bars live in that file and nowhere else: RTF under 1.0
+    for ladder sizes of 60 characters and up, and under each shorter size's own bar in SHORT_RTF_BARS (1.44 at 15, 1.32
+    at 20, 1.22 at 25, 1.46 at 30; rtf_bar()). Those were set from three cold runs of the clip-size fixture on a Galaxy
+    Z Fold5 at 7c65495c, one with the live plan off and two on: each is the median of the size's nine cold reads plus
+    the run-to-run spread, the largest minus the smallest of the three runs' medians (the table is in device_flows.py).
+    And, against the phone's stored
     baseline (apps/flutter/tool/device_baselines.json at the same commit), no read whose RTF rises by more than 0.10 or 15%
     (the larger) or whose first audio rises by more than 1.5 s. A ladder size is judged by the median of its three fixture
     texts, a ladder from one source text is refused, and the silence after first audio is gated at GAP_BAR_S only when

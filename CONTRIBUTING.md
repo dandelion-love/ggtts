@@ -144,7 +144,9 @@ incomplete; a failed flow fails it. The gate also holds the report to the speed 
 from the gated commit and recomputed from the reads rather than taken from the report's own verdict:
 * the `size-ladder` flow reads every text of `crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, three at each of
   15, 20, 25, 30, 60, 100, 150 and 240 characters, in an order shuffled per run. A size of 20 characters or more whose
-  median read is at RTF 1.0 or above fails the stage, and a 15-character size at RTF 1.15 or above. A report whose
+  median read is at RTF 1.0 or above fails the stage from 60 characters up. Shorter sizes each have their own bar
+  (`SHORT_RTF_BARS`: 1.44 at 15, 1.32 at 20, 1.22 at 25, 1.46 at 30), the median of three cold runs' reads plus
+  their run-to-run spread. A report whose
   ladder comes from one source text is refused (incomplete);
 * the silence a listener hears after first audio, summed over every gap in a read, is measured on each ladder read
   from the engine's own log, and a size whose median is over 1 s is a gap problem. It is reported and does not fail

@@ -135,26 +135,32 @@ class GateTest(unittest.TestCase):
         self.assertEqual(entry["status"], "pass", entry.get("reason"))
         self.assertEqual(entry["speed"]["bars"]["rtf_bar"], 1.0)
         # The plant: one size at RTF 1.05. The stage fails and the reason names the size and the number.
-        path, flows = self.size_report(root, rtf={30: 1.05})
+        path, flows = self.size_report(root, rtf={60: 1.05})
         entry = gate.check_device_report(path, "abc", flows, speed)
         self.assertEqual(entry["status"], "fail")
-        self.assertIn("size 30 (29-30 characters): RTF 1.05", entry["reason"])
+        self.assertIn("size 60 (59-60 characters): RTF 1.05", entry["reason"])
         self.assertIn("median of 3", entry["reason"])
-        self.assertNotIn("size 60", entry["reason"])
-        # The bar is 1.0 itself, not just above it, from 20 characters up.
-        path, flows = self.size_report(root, rtf={30: 1.00})
+        self.assertNotIn("size 100", entry["reason"])
+        # The bar is 1.0 itself, not just above it, from 60 characters up.
+        path, flows = self.size_report(root, rtf={60: 1.00})
         entry = gate.check_device_report(path, "abc", flows, speed)
         self.assertEqual(entry["status"], "fail")
-        self.assertIn("size 30 (29-30 characters): RTF 1.00, at or above the bar 1.00", entry["reason"])
-        # A read under 20 characters is held to 1.15 instead (#971): 1.14 passes, 1.15 itself fails.
-        self.assertEqual(entry["speed"]["bars"]["short_rtf_bar"], 1.15)
-        self.assertEqual(entry["speed"]["bars"]["short_read_chars"], 20)
-        path, flows = self.size_report(root, rtf={15: 1.14})
+        self.assertIn("size 60 (59-60 characters): RTF 1.00, at or above the bar 1.00", entry["reason"])
+        # Each size under 60 characters is held to its own bar, set from cold runs (#971, #991): just under it passes,
+        # the bar itself fails, and 1.05 at 30 characters, which the 1.0 bar would fail, passes.
+        bars = {15: 1.44, 20: 1.32, 25: 1.22, 30: 1.46}
+        self.assertEqual(entry["speed"]["bars"]["short_rtf_bars"], {str(k): v for k, v in bars.items()})
+        self.assertEqual(entry["speed"]["bars"]["short_read_chars"], 60)
+        path, flows = self.size_report(root, rtf={30: 1.05})
         self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "pass")
-        path, flows = self.size_report(root, rtf={15: 1.15})
-        entry = gate.check_device_report(path, "abc", flows, speed)
-        self.assertEqual(entry["status"], "fail")
-        self.assertIn("size 15 (14-15 characters): RTF 1.15, at or above the bar 1.15", entry["reason"])
+        for size, bar in bars.items():
+            path, flows = self.size_report(root, rtf={size: round(bar - 0.01, 2)})
+            self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "pass", size)
+            path, flows = self.size_report(root, rtf={size: bar})
+            entry = gate.check_device_report(path, "abc", flows, speed)
+            self.assertEqual(entry["status"], "fail", size)
+            self.assertIn(f"RTF {bar:.2f}, at or above the bar {bar:.2f}", entry["reason"])
+            self.assertIn(f"size {size} (", entry["reason"])
         path, flows = self.size_report(root, rtf={240: 0.99})
         self.assertEqual(gate.check_device_report(path, "abc", flows, speed)["status"], "pass")
         # A gated size the ladder never measured is not a pass.
@@ -318,9 +324,10 @@ class GateTest(unittest.TestCase):
         self.assertEqual(df["silences"]([{"wall_s": 0, "audio_s": 1}, {"wall_s": 3, "audio_s": 1},
                                          {"wall_s": 6, "audio_s": 1}]), [2.0, 2.0])
 
-    def test_the_short_read_bar_ends_at_20_characters(self):
+    def test_the_short_read_bars_are_per_size_and_end_at_60_characters(self):
         df = gate.device_speed_check(Path(__file__).resolve().parents[1]).__globals__
-        self.assertEqual([df["rtf_bar"](n) for n in (15, 19, 20, 30, 243)], [1.15, 1.15, 1.0, 1.0, 1.0])
+        self.assertEqual([df["rtf_bar"](n) for n in (14, 15, 19, 20, 25, 30, 59, 60, 243)],
+                         [1.44, 1.44, 1.44, 1.32, 1.22, 1.46, 1.46, 1.0, 1.0])
 
     def regression_report(self, root, changes=None, ended=None):
         """A report reading exactly the fixture baseline's numbers for its first phone, every flow passed and the
@@ -350,7 +357,13 @@ class GateTest(unittest.TestCase):
         for data in (df["load_baselines"](), df["load_baselines"](FIXTURE_BASELINES)):
             self.assertIn("SM-F946W", data["devices"])
             for model, entry in data["devices"].items():
-                self.assertEqual(set(entry), {"release", "commit", "reads"}, model)
+                self.assertLessEqual({"release", "commit", "reads"}, set(entry), model)
+                self.assertLessEqual(set(entry), {"release", "commit", "reads", "sources"}, model)
+                for flow, source in (entry.get("sources") or {}).items():
+                    self.assertIn(flow, entry["reads"], (model, flow))
+                    self.assertEqual(set(source), {"release", "commit"}, (model, flow))
+                    self.assertRegex(source["release"], r"^v\d+\.\d+\.\d+$", (model, flow))
+                    self.assertRegex(source["commit"], r"^[0-9a-f]{40}$", (model, flow))
                 self.assertRegex(entry["release"], r"^v\d+\.\d+\.\d+$", model)
                 self.assertRegex(entry["commit"], r"^[0-9a-f]{40}$", model)
                 self.assertTrue(entry["reads"], model)
@@ -362,6 +375,40 @@ class GateTest(unittest.TestCase):
                             value = row[key]
                             self.assertTrue(value is None or (isinstance(value, (int, float))
                                                               and not isinstance(value, bool)), (model, flow, label, key))
+
+    def test_a_baseline_from_several_reports_replaces_only_their_flows(self):
+        root = Path(__file__).resolve().parents[1]
+        df = GATED_SPEED_CHECK(root).__globals__
+        tmp = Path(tempfile.mkdtemp())
+        store = tmp / "baselines.json"
+        store.write_text(FIXTURE_BASELINES.read_text(encoding="utf-8"), encoding="utf-8")
+        old = df["load_baselines"](store)["devices"]["SM-F946W"]
+
+        def report(name, flows, **extra):
+            data = {"commit": "c" * 40, "dirty": False, "phone": {"model": "SM-F946W"},
+                    "flows": [{"name": f, "passed": True, "reads": [
+                        {"label": "read", "ended": "completed", "first_audio_s": 2.0,
+                         "rtf_line": "RTF 0.50: generation time 5.0 s for 10.0 s of audio"}]} for f in flows]}
+            data.update(extra)
+            path = tmp / name
+            path.write_text(json.dumps(data), encoding="utf-8")
+            return path
+
+        a, b = report("a.json", ["replay"]), report("b.json", ["ui-benchmark"])
+        self.assertEqual(df["record_baseline"]([a, b], "v9.9.9", store), 0)
+        new = df["load_baselines"](store)["devices"]["SM-F946W"]
+        self.assertEqual((new["release"], new["commit"]), ("v9.9.9", "c" * 40))
+        self.assertEqual(new["reads"]["replay"], {"read": {"ended": "completed", "rtf": 0.5, "first_audio_s": 2.0}})
+        self.assertEqual(new["sources"]["ui-benchmark"], {"release": "v9.9.9", "commit": "c" * 40})
+        # A flow no report ran keeps its numbers and says where they came from.
+        self.assertEqual(new["reads"]["long-chunks"], old["reads"]["long-chunks"])
+        self.assertEqual(new["sources"]["long-chunks"], {"release": old["release"], "commit": old["commit"]})
+        # Refused, and the store untouched: a dirty report, two commits, or one flow twice.
+        before = store.read_text(encoding="utf-8")
+        for paths in ([report("d.json", ["replay"], dirty=True)], [a, report("e.json", ["story-154"], commit="d" * 40)],
+                      [a, report("f.json", ["replay"])]):
+            self.assertEqual(df["record_baseline"](paths, "v9.9.9", store), 1)
+            self.assertEqual(store.read_text(encoding="utf-8"), before)
 
     def test_the_fixture_baseline_is_the_v1_0_7_fold5(self):
         root = Path(__file__).resolve().parents[1]

@@ -46,9 +46,11 @@ python apps/flutter/tool/device_flows.py --serial SERIAL --out DIR --flows story
 * **Speed.** The report's `ladder` lists each size and its character count, and `speed_check` gives the verdict, the
   bars applied, each size's RTF (from the timing panel's RTF line) and first audio, and each read compared with the
   baseline. The bars live in one place, `device_flows.py`:
-  * `RTF_BAR` (1.0): a `size-ladder` size of `SHORT_READ_CHARS` (20) or more characters fails when the median of its
-    three reads is at or above it, and `SHORT_RTF_BAR` (1.15) holds the shorter gated sizes, from `MIN_GATED_CHARS`
-    (15) characters ([#971](https://github.com/dandelion-love/ggtts/issues/971)). A ladder whose sizes all come from one
+  * `RTF_BAR` (1.0): a `size-ladder` size of `SHORT_READ_CHARS` (60) or more characters fails when the median of its
+    three reads is at or above it. Each shorter gated size, from `MIN_GATED_CHARS` (15) characters, has its own bar in
+    `SHORT_RTF_BARS` (1.44 at 15, 1.32 at 20, 1.22 at 25, 1.46 at 30): the median of three cold runs' reads plus the
+    spread between those runs' medians ([#971](https://github.com/dandelion-love/ggtts/issues/971),
+    [#991](https://github.com/dandelion-love/ggtts/issues/991)). A ladder whose sizes all come from one
     source text is refused ([#991](https://github.com/dandelion-love/ggtts/issues/991)).
   * `GAP_BAR_S` (1.0 s): the silence after first audio, summed over every gap in a read, from the engine's log
     (`adb logcat`, tag `ggtts`, captured during the run as `engine-log.txt` beside the report). A size whose median is

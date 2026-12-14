@@ -51,6 +51,27 @@ callback result or a signalled token stops the render cooperatively. An active c
 that blocks in the callback must wake it on Stop, and the consumer must fence any result that arrives after its own
 operation ended. The API supplies boundaries; it does not itself buffer complete sentences or guarantee continuity.
 
+## Render timing events
+
+ABI 20 adds `ggtts_render_opts_timing_cancellable`, which keeps the raw PCM
+piece callback and adds a callback for `ggtts-read-timing/1` JSON events. Check
+`ggtts_abi_version()` before calling it. The timing callback receives one
+NUL-terminated JSON object at a time; its pointer is borrowed until the callback
+returns. Timing callbacks are buffered until the render attempt finishes, so
+they cannot delay live PCM callbacks or affect adaptive holds. Return zero to
+continue. A nonzero return refuses further trace reporting and returns stopped
+after audio delivery has ended. Pass cancellation token `0` to disable cooperative
+cancellation; a nonzero token must be created and freed as in [Cancellation](#cancellation).
+
+The timing callback receives `read_start`, observed piece delivery offsets,
+planned estimates, available stage durations, exact sample ranges and the
+terminal `read_end` after the render attempt. On failure or
+stop, it ends with `read_end` and the number of samples already handed to the
+piece callback. No text, paths or audio are included. The timing call requires
+raw chunk streaming and refuses frame streaming before generating audio.
+Unsupported measurements are named as such. The trace reports software
+callbacks and does not measure device presentation or audibility.
+
 ## Get it
 
 **From a release.** Releases after v0.1.0-rc.10 carry the library and the header in every archive on the
@@ -690,6 +711,8 @@ struct, a struct field or a code is added. A function never changes its signatur
 | 7 | `ggtts_load_opts_with_progress` |
 | 8 | `ggtts_load_opts_cancellable` |
 | 9 | `ggtts_render_document_evidence_cancellable`: kept-chunk evidence with cooperative cancellation |
+| 19 | Boundary speech-end offsets and shared adaptive playback defaults |
+| 20 | `ggtts_render_opts_timing_cancellable`: versioned timing events alongside raw PCM |
 
 The evidence callback's UTF-8 text and sample pointers are borrowed until the callback returns. Its `start` and `speech_end` are sample offsets in the generated stream, not a device playback position. A caller must copy anything it retains. Evidence is provisional until the render succeeds. Evidence streams refuse frame streaming because frames can arrive before a draw is kept.
 

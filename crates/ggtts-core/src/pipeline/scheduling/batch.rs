@@ -236,13 +236,7 @@ fn settle<'o>(
             defer_timing,
             batch_last,
         } = waiting.pop_front().expect("the front was there");
-        if batch_last {
-            if let Some(t) = acc.timings.as_mut() {
-                t.decode_ns += deferred.decode_ns;
-                t.judge_ns += deferred.judge_ns;
-            }
-            *deferred = StageTimings::default();
-        }
+        let deferred_timing = if batch_last { *deferred } else { StageTimings::default() };
         draw.generated.codes = codes;
         draw.decoded(elapsed, obs, &mut acc)?;
         let k = draw.draw;
@@ -257,6 +251,13 @@ fn settle<'o>(
             obs,
         )? {
             let mut kept = finish_chunk(acc, index, profile, opts, obs, false)?;
+            if let Some(t) = kept.timings.as_mut() {
+                t.decode_ns += deferred_timing.decode_ns;
+                t.judge_ns += deferred_timing.judge_ns;
+            }
+            if batch_last {
+                *deferred = StageTimings::default();
+            }
             if defer_timing {
                 if let Some(t) = kept.timings.take() {
                     deferred.decode_ns += t.decode_ns;
@@ -516,7 +517,11 @@ pub(super) fn batched<'o>(
                                         t0: None,
                                         generated,
                                     },
-                                    acc: ChunkDraws::new(opts),
+                                    acc: {
+                                        let mut acc = ChunkDraws::new(opts);
+                                        acc.shared_generate_timing = true;
+                                        acc
+                                    },
                                     defer_timing: true,
                                     batch_last: false,
                                 });
@@ -606,7 +611,8 @@ pub(super) fn batched<'o>(
             }
             // A chunk rejected between steps is redrawn now, ahead of everything waiting behind it.
             if let Some((i, k, acc)) = stalled.take() {
-                let w = alone(&mut *generator, i, k, acc, obs)?;
+                let mut w = alone(&mut *generator, i, k, acc, obs)?;
+                w.batch_last = true;
                 waiting.push_front(w);
             }
             // With the plan drawn, wait for every decode; otherwise keep what is back and draw the next batch.
@@ -624,7 +630,8 @@ pub(super) fn batched<'o>(
                 obs,
                 &mut *keep,
             )? {
-                let w = alone(&mut *generator, i, k, *acc, obs)?;
+                let mut w = alone(&mut *generator, i, k, *acc, obs)?;
+                w.batch_last = true;
                 waiting.push_front(w);
             }
             if next >= n && waiting.is_empty() {
@@ -688,6 +695,7 @@ fn batch_draws(
     let mut out = Vec::with_capacity(reqs.len());
     for (j, (req, generated)) in reqs.iter().zip(generated).enumerate() {
         let mut acc = ChunkDraws::new(opts);
+        acc.shared_generate_timing = true;
         if let Some(t) = acc.timings.as_mut() {
             t.generate_ns += share;
             let share = if j == 0 {

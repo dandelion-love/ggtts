@@ -15,7 +15,75 @@ and the release keeps, per phone:
   every read);
 * `benchmark-<phone>-details-N.png`: the details view, a page at a time.
 
-The reference phones are a Galaxy Z Fold5 (`fold5`) and a Galaxy Tab S9 (`tabs9`). The promotion step attaches the
-same files to the GitHub release (the JSON files, and the screenshots as `benchmark-screens.zip`, built with
-`zip -j benchmark-screens.zip benchmarks/releases/<version>/benchmark-*-details-*.png`), and the release
-notes' "Measured speed" section links them.
+The reference phones are a Galaxy Z Fold5 (`fold5`) and a Galaxy Tab S9 (`tabs9`). Commit the two JSON reports,
+`benchmark-screens.zip`, `timing-replay.zip` and their entries in `SHA256SUMS.txt` under the version directory before
+tagging. The tag workflow verifies each file against that inventory, copies the four public assets into `dist/`,
+attests them with the release archives, and passes their recorded sums to `verify-published`. The release notes'
+"Measured speed" section links the published assets. Do not attach them manually after publication.
+
+## Release timings
+
+Every release also records how long each of its stages took, as start and end times in UTC
+([scripts/release_timings.py](../../scripts/release_timings.py)):
+
+| Stage | Recorded by | Where |
+|---|---|---|
+| Device gate | `scripts/rc_gate.sh`, from the device report's own run (`apps/flutter/tool/device_flows.py` writes `started` and `finished`), or timed by the gate when it runs the flows itself | `rc-gate.json`, `stages.device_gate` |
+| CUDA gate | `scripts/rc_gate.sh`: the GPU probes and the instrument proof | `rc-gate.json`, `stages.cuda_gate` |
+| Changelog | git: from the author time of the commit that added the tag's `## <tag>` heading to the merge of its pull request into rc | `release-timings.json` |
+| Promotion | git: from the author time of the promotion branch's commit to the merge of the promotion pull request (the tag's commit) | `release-timings.json` |
+| Release build | the release workflow: from the tag's push to the start of its publish job (the smoke jobs included) | `release-timings.json` |
+| Asset upload | the release workflow: `scripts/publish_release.sh` | `release-timings.json` |
+
+The release workflow attaches `release-timings.json` to the release, attested and checked like the other assets. Once
+the release is published, put the promotion's `rc-gate.json` beside it and print every stage and the total:
+
+```
+gh release download vX.Y.Z -p release-timings.json
+python3 scripts/release_timings.py render --markdown rc-gate.json release-timings.json
+```
+
+and paste the table into `<version>/README.md` under "Release timings". The command exits 1, naming the stage, when a
+stage has no start or end, a time has no timezone, or a stage ends before it starts. The total is the wall-clock time
+from the first recorded start to the last recorded end, so it includes any wait between stages; the line also gives
+the stages' sum.
+
+## Timing trace replay
+
+A release with timing diagnostics stores a hash-pinned, text-free bundle under
+`<version>/timing-replay/`. Build it from each measured
+`device_flows.py --flows live-benchmark` output directory, assigning a stable
+device label and a distinct attempt label to every run:
+
+```sh
+python apps/flutter/tool/build_read_timing_bundle.py \
+  --out benchmarks/releases/v1.0.10/timing-replay \
+  --run fold5 gate-1 /path/to/fold5-gate-1 \
+  --run tabs9 gate-1 /path/to/tabs9-gate-1
+cd apps/flutter
+dart run tool/replay_read_timing.dart \
+  --bundle ../../benchmarks/releases/v1.0.10/timing-replay \
+  --out ../../benchmarks/releases/v1.0.10/timing-replay-replayed
+```
+
+The builder copies each per-read JSONL trace, emits a separate pinned fixture
+catalog without text, and records SHA-256 values for the catalog and every trace.
+The manifest records settings and profile hashes, app and native revisions,
+device model, decoder, model identity, seed state, clock units, thermal readings,
+timeouts, run gate status and per-read completion. A missing trace remains indexed
+as unavailable; the builder never fills in missing history. It refuses a
+completed read without a trace.
+
+The offline Dart command uses the same Flutter-free reducer as the app. It checks
+payload digests, safe paths, fixture coverage, read IDs, clock origins, sample
+ranges and equality with the app's exported snapshot. It writes one JSON, SVG and HTML detail page
+per selected read, a device summary, an outlier index and an accessible HTML
+overview. The adjacent replay-manifest.json pins every generated report and SVG.
+The SVG includes deadline, arrival and shortage values; presentation
+remains unknown when no validated cursor was recorded. Use
+`--device`, `--attempt` and `--fixture` together to replay a selected read.
+The command needs only Dart and the downloaded bundle; it does not load a model,
+connect to a phone or use the network.
+
+v1.0.9 predates these event traces. Its summaries remain readable as legacy
+reports but are not upgraded into synthetic timing history.

@@ -36,8 +36,11 @@
 #
 # `published` downloads every asset of the published release TAG of REPO (owner/name) with gh, and passes only when
 # each asset's sha256 equals the digest GitHub reports for it and, with SUMS_DIR, the one its build job recorded
-# (and SUMS_DIR names no asset that was not published), and `gh attestation verify` accepts each asset as built by
-# REPO's release.yml at refs/tags/TAG. It needs GH_TOKEN; read access to the repository is enough for a public one.
+# (and SUMS_DIR names no asset that was not published; release-timings.json needs a recorded sum only when SUMS_DIR
+# has one), and `gh attestation verify` accepts each asset as built by REPO's release.yml at refs/tags/TAG. The only
+# historical exception is the three exact manually attached v1.0.9 benchmark assets of dandelion-love/ggtts when no
+# sums directory is supplied. Their SHA-256 values are pinned below and reported as verified but unattested. It needs
+# GH_TOKEN; read access to the repository is enough for a public one.
 set -euo pipefail
 
 say() { echo "release_smoke: $*" >&2; }
@@ -251,9 +254,23 @@ archive_smoke() {
     say "ok: $(basename "$f") passed the release smoke"
 }
 
+# Captured from `gh release view v1.0.9 --repo dandelion-love/ggtts --json assets` after the manual uploads.
+legacy_v109_benchmark_sha() {
+    case "$1" in
+        benchmark-fold5.json) printf '%s\n' '7ba470d79ea148ab0938ecb3aef6b48216726356a1c41aa9d92e798d807bb08b' ;;
+        benchmark-tabs9.json) printf '%s\n' '7f1a7a6aaf1cad3163c95881862fc624993657bf859a7af96d5d1e189f878b9e' ;;
+        benchmark-screens.zip) printf '%s\n' 'bc3f8d62f86c594df27cbbefc3a682d05d963d0b7532242b890e20df76e99814' ;;
+        *) return 1 ;;
+    esac
+}
+
 published() {
-    local tag=$1 repo=$2 sums=${3:-} work name f got digest n=0
+    local tag=$1 repo=$2 sums=${3:-} work name f got digest n=0 legacy_v109=0 legacy_expected legacy_seen='|'
     command -v gh >/dev/null 2>&1 || die "gh is needed to check a published release"
+    if [ "$tag" = v1.0.9 ] && [ "$repo" = dandelion-love/ggtts ] && [ -z "$sums" ]; then
+        legacy_v109=1
+        say "checking the exact v1.0.9 legacy benchmark assets without a sums directory"
+    fi
     work=$(mktemp -d)
     trap 'rm -rf "$work"' RETURN
     gh release download "$tag" -R "$repo" -D "$work/assets" || die "could not download the assets of $repo $tag"
@@ -265,13 +282,29 @@ published() {
         got=$(sha256_of "$f")
         digest=$(awk -v n="$name" '$1 == n {print $2}' "$work/digests.txt")
         [ "$digest" = "sha256:$got" ] || die "$name downloads with sha256 $got; GitHub reports '${digest:-no digest}'"
-        if [ -n "$sums" ]; then check_sum "$f" "$sums"; fi
+        if [ "$legacy_v109" -eq 1 ] && legacy_expected=$(legacy_v109_benchmark_sha "$name"); then
+            [ "$got" = "$legacy_expected" ] \
+                || die "$name has sha256 $got, not the v1.0.9 legacy hash verified from GitHub ($legacy_expected)"
+            legacy_seen="$legacy_seen$name|"
+            say "ok: $name GitHub digest and legacy hash verified; unattested v1.0.9 benchmark asset"
+            continue
+        fi
+        # release-timings.json is written after the release is public, and its sum reaches SUMS_DIR only once it
+        # is attached (release.yml); a timing step that failed leaves neither, so it is checked when its sum is there.
+        if [ -n "$sums" ] && { [ "$name" != release-timings.json ] || [ -e "$sums/$name.sha256" ]; }; then
+            check_sum "$f" "$sums"
+        fi
         gh attestation verify "$f" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
             --source-ref "refs/tags/$tag" > "$work/attest.txt" 2>&1 \
             || { cat "$work/attest.txt" >&2; die "gh attestation verify refused $name"; }
         say "ok: $name: sha256 $got as GitHub reports it, attested by $repo's release.yml at $tag"
     done
     [ "$n" -gt 0 ] || die "$repo $tag has no assets"
+    if [ "$legacy_v109" -eq 1 ]; then
+        for name in benchmark-fold5.json benchmark-tabs9.json benchmark-screens.zip; do
+            case "$legacy_seen" in *"|$name|"*) ;; *) die "$repo $tag is missing required legacy benchmark asset $name" ;; esac
+        done
+    fi
     if [ -n "$sums" ]; then
         for f in "$sums"/*.sha256; do
             [ -f "$f" ] || continue

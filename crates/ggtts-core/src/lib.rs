@@ -34,6 +34,7 @@ pub mod options;
 pub mod pipeline;
 pub mod planning;
 pub mod profile;
+pub mod read_timing;
 pub mod report;
 pub mod rolling_text;
 pub mod seed;

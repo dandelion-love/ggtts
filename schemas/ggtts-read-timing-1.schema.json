@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ggtts:schema:ggtts-read-timing:1",
+  "title": "ggtts-read-timing/1: pipeline timing event stream",
+  "description": "One JSON object per line. Offsets use the monotonic read_start origin. This trace contains no input text, paths, or audio.",
+  "type": "object",
+  "required": ["format", "ev"],
+  "properties": {
+    "format": { "const": "ggtts-read-timing/1" },
+    "ev": { "enum": ["read_start", "piece_plan", "piece_stage", "piece_delivery", "read_end"] }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/read_start" },
+    { "$ref": "#/$defs/piece_plan" },
+    { "$ref": "#/$defs/piece_stage" },
+    { "$ref": "#/$defs/piece_delivery" },
+    { "$ref": "#/$defs/read_end" }
+  ],
+  "$defs": {
+    "id": { "type": "string", "minLength": 1 },
+    "count": { "type": "integer", "minimum": 0 },
+    "read_start": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "ev", "read_id", "origin", "offset_ms"],
+      "properties": {
+        "format": { "const": "ggtts-read-timing/1" }, "ev": { "const": "read_start" },
+        "read_id": { "$ref": "#/$defs/id" }, "origin": { "const": "read_start" }, "offset_ms": { "$ref": "#/$defs/count" }
+      }
+    },
+    "planned_arrival": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "unsupported" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "offset_ms"], "properties": { "kind": { "const": "estimated" }, "offset_ms": { "$ref": "#/$defs/count" } } }
+      ]
+    },
+    "source_span": {
+      "type": "object", "additionalProperties": false, "required": ["start_char", "end_char"],
+      "properties": {
+        "start_char": { "$ref": "#/$defs/count" }, "end_char": { "$ref": "#/$defs/count" }
+      }
+    },
+    "piece_plan": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "ev", "read_id", "piece_id", "order", "chars", "planned_arrival"],
+      "properties": {
+        "format": { "const": "ggtts-read-timing/1" }, "ev": { "const": "piece_plan" },
+        "read_id": { "$ref": "#/$defs/id" }, "piece_id": { "$ref": "#/$defs/id" },
+        "order": { "$ref": "#/$defs/count" }, "chars": { "$ref": "#/$defs/count" },
+        "planned_arrival": { "$ref": "#/$defs/planned_arrival" },
+        "source_span": { "$ref": "#/$defs/source_span" }
+      }
+    },
+    "piece_stage": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "ev", "read_id", "piece_id", "order", "stage", "status"],
+      "properties": {
+        "format": { "const": "ggtts-read-timing/1" }, "ev": { "const": "piece_stage" },
+        "read_id": { "$ref": "#/$defs/id" }, "piece_id": { "$ref": "#/$defs/id" },
+        "order": { "$ref": "#/$defs/count" },
+        "stage": { "enum": ["row_completion", "generate", "decode", "judge", "trim", "ordered_wait", "delivery"] },
+        "status": { "enum": ["observed", "unsupported", "estimated", "not_applicable"] },
+        "offset_ms": { "$ref": "#/$defs/count" }, "duration_ms": { "$ref": "#/$defs/count" }
+      },
+      "allOf": [
+        { "if": { "properties": { "status": { "const": "observed" } } }, "then": { "anyOf": [{ "required": ["offset_ms"] }, { "required": ["duration_ms"] }] } },
+        { "if": { "properties": { "status": { "const": "estimated" } } }, "then": { "required": ["offset_ms"] } },
+        { "if": { "properties": { "status": { "enum": ["unsupported", "not_applicable"] } } }, "then": { "not": { "anyOf": [{ "required": ["offset_ms"] }, { "required": ["duration_ms"] }] } } }
+      ]
+    },
+    "range": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "start", "end"],
+      "properties": {
+        "kind": { "enum": ["lead", "retained", "normal_punctuation", "extra_hold"] },
+        "start": { "$ref": "#/$defs/count" }, "end": { "$ref": "#/$defs/count" }
+      }
+    },
+    "piece_delivery": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "ev", "read_id", "piece_id", "order", "offset_ms", "frames", "stop", "decoded_samples", "decoded_sample_rate", "trim_lead_samples", "trim_tail_samples", "sample_rate", "delivered_samples", "ranges"],
+      "properties": {
+        "format": { "const": "ggtts-read-timing/1" }, "ev": { "const": "piece_delivery" },
+        "read_id": { "$ref": "#/$defs/id" }, "piece_id": { "$ref": "#/$defs/id" },
+        "order": { "$ref": "#/$defs/count" }, "offset_ms": { "$ref": "#/$defs/count" },
+        "frames": { "type": ["integer", "null"], "minimum": 0 },
+        "stop": { "enum": ["eos", "cap", "abort", null] },
+        "decoded_samples": { "$ref": "#/$defs/count" },
+        "decoded_sample_rate": { "type": "integer", "minimum": 1 },
+        "trim_lead_samples": { "$ref": "#/$defs/count" },
+        "trim_tail_samples": { "$ref": "#/$defs/count" },
+        "sample_rate": { "type": "integer", "minimum": 1 }, "delivered_samples": { "$ref": "#/$defs/count" },
+        "ranges": { "type": "array", "items": { "$ref": "#/$defs/range" } }
+      }
+    },
+    "read_end": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "ev", "read_id", "status", "delivered_samples"],
+      "properties": {
+        "format": { "const": "ggtts-read-timing/1" }, "ev": { "const": "read_end" },
+        "read_id": { "$ref": "#/$defs/id" }, "status": { "enum": ["completed", "cancelled", "failed"] },
+        "delivered_samples": { "type": ["integer", "null"], "minimum": 0 },
+        "generation_ms": { "$ref": "#/$defs/count", "description": "Observed aggregate generation time for the read; absent when unavailable. Never apportioned to pieces." }
+      }
+    }
+  }
+}

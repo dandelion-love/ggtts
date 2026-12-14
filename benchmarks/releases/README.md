@@ -15,10 +15,11 @@ and the release keeps, per phone:
   every read);
 * `benchmark-<phone>-details-N.png`: the details view, a page at a time.
 
-The reference phones are a Galaxy Z Fold5 (`fold5`) and a Galaxy Tab S9 (`tabs9`). The promotion step attaches the
-same files to the GitHub release (the JSON files, and the screenshots as `benchmark-screens.zip`, built with
-`zip -j benchmark-screens.zip benchmarks/releases/<version>/benchmark-*-details-*.png`), and the release
-notes' "Measured speed" section links them.
+The reference phones are a Galaxy Z Fold5 (`fold5`) and a Galaxy Tab S9 (`tabs9`). Commit the two JSON reports,
+`benchmark-screens.zip`, `timing-replay.zip` and their entries in `SHA256SUMS.txt` under the version directory before
+tagging. The tag workflow verifies each file against that inventory, copies the four public assets into `dist/`,
+attests them with the release archives, and passes their recorded sums to `verify-published`. The release notes'
+"Measured speed" section links the published assets. Do not attach them manually after publication.
 
 ## Release timings
 

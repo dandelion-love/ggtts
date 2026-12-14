@@ -38,6 +38,7 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 [dev-dependencies]
 zip = { version = "2.4", default-features = false, features = ["deflate-flate2", "flate2"] }
 ggtts-fake.workspace = true
+jsonschema = { version = "0.60.2", default-features = false }
 
 [features]
 default = []

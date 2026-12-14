@@ -594,6 +594,34 @@ class GateTest(unittest.TestCase):
         args.device_report = None
         self.assertEqual(gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")["status"], "incomplete")
 
+    def test_the_device_gate_records_its_run_times(self):
+        root = Path(__file__).resolve().parents[1]
+        times = {"started": "2026-12-12T06:00:00Z", "finished": "2026-12-12T07:05:00Z"}
+        path, flows = self.device_report(root, **times)
+        entry = gate.check_device_report(path, "abc", flows)
+        self.assertEqual(entry["run"], times)
+        here = ("2026-12-12T08:00:00+00:00", "2026-12-12T08:01:00+00:00")
+        # A report read with --device-report: its own run's times.
+        got = gate.device_gate_times(entry, *here)
+        self.assertEqual((got["started"], got["finished"], got["source"]),
+                         ("2026-12-12T06:00:00Z", "2026-12-12T07:05:00Z", "device report"))
+        # The same report behind a waiver: still the run's times.
+        waived = {"status": "waived", "waiver": "x", "without_waiver": entry}
+        self.assertEqual(gate.device_gate_times(waived, *here)["started"], "2026-12-12T06:00:00Z")
+        # Flows run on a phone attached here: timed here, the native build included.
+        got = gate.device_gate_times(dict(entry, command=["python3"]), *here)
+        self.assertEqual((got["started"], got["finished"]), ("2026-12-12T08:00:00Z", "2026-12-12T08:01:00Z"))
+        # A report from before device_flows.py recorded its times, or a waiver with nothing behind it: no times,
+        # and the release's timing check names the stage.
+        path, _ = self.device_report(root)
+        old = gate.check_device_report(path, "abc", flows)
+        self.assertNotIn("run", old)
+        for entry in (old, {"status": "waived", "waiver": "x", "without_waiver": {"status": "incomplete"}}):
+            got = gate.device_gate_times(entry, *here)
+            self.assertEqual((got["started"], got["finished"]), (None, None))
+            self.assertIn("device_gate: no started time (", gate.timings.problems({"device_gate": got},
+                                                                                  required=("device_gate",))[0])
+
     def test_tq1_entry_passes_only_when_the_checks_ran(self):
         self.assertEqual(gate.tq1_entry(None)["status"], "incomplete")
         self.assertIn("tq1: not run", gate.tq1_entry(None)["reason"])
@@ -1153,6 +1181,23 @@ class MainTest(unittest.TestCase):
         self.assertEqual((report["cpu_source"]["mode"], cargo), ("local", ["fmt", "clippy", "build", "test"]))
         code, report, _, cargo = self.run_gate("--no-reuse", "--cpu-stage", ci=(True, {}))
         self.assertEqual((report["cpu_source"]["reason"], len(cargo)), ("--cpu-stage", 4))
+
+    def test_the_report_records_the_cuda_and_device_gates_times(self):
+        code, report, _, _ = self.run_gate()
+        self.assertEqual((code, report["result"]), (0, "pass"))
+        cuda = report["stages"]["cuda_gate"]
+        self.assertEqual(gate.timings.problems(report["stages"], required=("cuda_gate",)), [])
+        # Stage times are to the second, the report's own to the microsecond.
+        self.assertLessEqual(gate.timings.stamp(report["started"]), cuda["started"])
+        self.assertLessEqual(cuda["finished"], gate.timings.stamp(report["finished"]))
+        # The stubbed device stage read no report, so its stage is recorded without times, saying why.
+        device = report["stages"]["device_gate"]
+        self.assertEqual((device["started"], device["finished"]), (None, None))
+        self.assertTrue(device["reason"])
+        # Nothing the report carried before is dropped.
+        for key in ("schema", "started", "commit", "cpu", "gpu", "instrument", "device", "result", "reuse", "limits",
+                    "machine", "finished"):
+            self.assertIn(key, report)
 
     def test_missing_python_packages_stop_the_gate_before_any_build(self):
         missing = {"interpreter": "py", "packages": {}, "problems": [

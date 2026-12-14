@@ -20,6 +20,7 @@ app_tests() {
   if [ "$tests" = 1 ]; then
     "$app/tool/test_audio_control.sh"
     "$app/tool/test_audio_null_backend.sh"
+    bash "$app/tool/test_read_timing_replay.sh"
   else
     echo "::warning::build_app.sh --no-tests: SKIPPED the app's test suites (tool/test_audio_control.sh, which runs the read fixture tests: cancellation and the error message; tool/test_audio_null_backend.sh). This build is untested by them; see https://github.com/dandelion-love/ggtts/issues/651" >&2
     echo "build_app: SKIPPED app tests: test_audio_control.sh (read fixture tests: cancellation, error message), test_audio_null_backend.sh" >&2

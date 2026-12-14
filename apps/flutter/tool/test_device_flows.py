@@ -130,10 +130,52 @@ class ProfileTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             flows.live_benchmark({"notes": ["live " + json.dumps({**good, "profile_id": "other"})]}, profile)
 
+    def test_timing_traces_are_written_with_order_only_filenames(self):
+        trace = '{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"opaque"}\n'
+        report = {"reads": [
+            {"id": "hk-100-a", "timing_trace_jsonl": trace},
+            {"id": "hk-100-b", "timing_trace_jsonl": ""},
+        ]}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp)
+            flows.export_timing_traces(report, out)
+            read = report["reads"][0]
+            self.assertEqual(read["timing_trace_file"], "timing-traces/read-001.jsonl")
+            self.assertEqual(
+                (out / read["timing_trace_file"]).read_text(encoding="utf-8"),
+                trace,
+            )
+            self.assertNotIn("timing_trace_file", report["reads"][1])
+
+    def test_timing_trace_export_refuses_text_or_malformed_events(self):
+        bad_traces = [
+            '{"format":"ggtts-read-timing/1","ev":"read_start","text":"private input"}',
+            'not-json',
+        ]
+        for trace in bad_traces:
+            with self.subTest(trace=trace), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(SystemExit):
+                    flows.export_timing_traces(
+                        {"reads": [{"timing_trace_jsonl": trace}]},
+                        pathlib.Path(tmp),
+                    )
+
     def test_the_live_benchmark_is_opt_in(self):
         self.assertNotIn("live-benchmark", flows.FLOWS)
         source = (flows.APP / "integration_test/app_flows_test.dart").read_text(encoding="utf-8")
         self.assertIn("if (name == 'live-benchmark') return onlyFlows.split(',').contains(name);", source)
+
+
+class StampTest(unittest.TestCase):
+    def test_run_times_are_utc_to_the_second(self):
+        import datetime as dt
+        pacific = dt.timezone(dt.timedelta(hours=-7))
+        self.assertEqual(flows.utc_stamp(dt.datetime(2026, 12, 12, 7, 24, 45, 900000, tzinfo=pacific)),
+                         "2026-12-12T14:24:45Z")
+        # The report carries both (scripts/rc_gate.py copies them into rc-gate.json's device_gate stage).
+        source = MODULE.read_text(encoding="utf-8")
+        self.assertIn('"started": utc_stamp(run_started)', source)
+        self.assertIn('report["finished"] = utc_stamp(', source)
 
 
 if __name__ == "__main__":

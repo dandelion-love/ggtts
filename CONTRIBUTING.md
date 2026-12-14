@@ -174,15 +174,21 @@ into `rc-gate.json`, which the promotion pull request carries.
 
 **The release's benchmark results.** Before the promotion pull request, run the in-app live-read benchmark profile
 cold on each reference phone at the release commit and commit the results under `benchmarks/releases/<version>/`
-([benchmarks/releases/README.md](benchmarks/releases/README.md)). After the tag's release is published, attach the
-same files to it and link them from the notes' "Measured speed" section:
+([benchmarks/releases/README.md](benchmarks/releases/README.md)). Keep `benchmark-fold5.json`,
+`benchmark-tabs9.json`, `benchmark-screens.zip` and `timing-replay.zip` there with entries in `SHA256SUMS.txt`.
+The tag workflow checks each digest against that inventory, copies the four files into `dist/`, attests them with the
+release archives, publishes them, and supplies their sums to `verify-published`. The release notes link the published
+assets in their "Measured speed" section. Do not upload these assets manually.
 
-```
-zip -j benchmark-screens.zip benchmarks/releases/vX.Y.Z/benchmark-*-details-*.png
-gh release upload vX.Y.Z benchmarks/releases/vX.Y.Z/benchmark-*.json benchmark-screens.zip
-```
+The v1.0.9 benchmark JSON files and screenshot archive were attached manually outside the attestation workflow. The
+published-release check recognizes only those three exact v1.0.9 assets in `dandelion-love/ggtts`, with their pinned
+GitHub SHA-256 values, and reports them as verified but unattested. That narrow historical exception does not apply
+to another tag, repository, filename or a run with a sums directory.
 
-No workflow job uploads them.
+**The release's stage timings.** `rc-gate.json`'s `stages` records when the device gate and the CUDA gate started and
+finished (UTC), and the release workflow attaches `release-timings.json` with the changelog, promotion, release build
+and asset upload. `python3 scripts/release_timings.py render --markdown rc-gate.json release-timings.json` prints each
+stage and the total for the release's README ([benchmarks/releases/README.md](benchmarks/releases/README.md#release-timings)).
 
 **What a gate run may take from earlier evidence.** Two stages need not rerun on every release candidate:
 

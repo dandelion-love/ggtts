@@ -14,6 +14,12 @@ fn fixture() -> Read {
         redraws: draw,
         decoded_samples: 4,
         decoded_sample_rate: 24000,
+        frames_generated: 1,
+        timings: None,
+        stage_timings: None,
+        trim_lead_samples: 0,
+        trim_tail_samples: 0,
+        trim_applied: false,
         first_draw_defect: if draw > 0 { Some(Verdict::Silent) } else { None },
         final_defect: None,
         s_per_char: 1.0,
@@ -31,6 +37,7 @@ fn fixture() -> Read {
         stream: None,
         batches: Vec::new(),
         batch_decode: None,
+        planned_ready_s: None,
     }
 }
 fn decode64(s: &str) -> Vec<u8> {

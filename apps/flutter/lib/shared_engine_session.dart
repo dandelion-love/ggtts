@@ -54,8 +54,24 @@ abstract interface class SharedBoundaryModelApi {
   });
 }
 
+abstract interface class TimingModelApi {
+  bool get supportsReadTiming;
+  void renderWithTiming(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm) onPiece,
+    int? token,
+    void Function(String jsonLine) onTiming,
+  );
+}
+
 class GgttsModelApi
-    implements SharedModelApi, EvidenceModelApi, SharedBoundaryModelApi {
+    implements
+        SharedModelApi,
+        EvidenceModelApi,
+        SharedBoundaryModelApi,
+        TimingModelApi {
   GgttsModelApi(this.engine);
   final Ggtts engine;
 
@@ -85,6 +101,26 @@ class GgttsModelApi
     options,
     onPiece,
     cancellationToken: token,
+  );
+
+  @override
+  bool get supportsReadTiming => engine.supportsReadTiming;
+
+  @override
+  void renderWithTiming(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm) onPiece,
+    int? token,
+    void Function(String jsonLine) onTiming,
+  ) => engine.renderStream(
+    handle,
+    text,
+    options,
+    onPiece,
+    cancellationToken: token,
+    onTiming: onTiming,
   );
   @override
   void renderEvidence(
@@ -182,6 +218,8 @@ class SharedEngineSession {
     void Function(bool provisional)? onBoundaryPcm,
     void Function(int frames, int? rate)? onBoundaryEventEntry,
     void Function()? onBoundaryEventExit,
+    void Function(String jsonLine)? onTiming,
+    void Function(String reason)? onTimingUnavailable,
     bool requireBoundaries = false,
     int? adaptivePlanningClock,
     int? adaptiveOpeningCeiling,
@@ -209,10 +247,21 @@ class SharedEngineSession {
             }
           }
 
+          void timingUnavailable(String reason) {
+            try {
+              onTimingUnavailable?.call(reason);
+            } catch (_) {
+              // Diagnostic status must never interrupt audio delivery.
+            }
+          }
+
           final output = renderDocument['output'];
           final raw =
               output is Map &&
               (output['stream'] == 'raw' || output['stream_raw'] == true);
+          final render = renderDocument['render'];
+          final streamUnit = render is Map ? render['stream_unit'] : null;
+          final frameMode = streamUnit == 'frame' || streamUnit == 'frame_all';
           final boundaryApi = api;
           final available =
               onBoundary != null &&
@@ -233,6 +282,11 @@ class SharedEngineSession {
             );
           }
           if (available) {
+            if (onTiming != null) {
+              timingUnavailable(
+                'Boundary streaming owns this read; timing trace unavailable.',
+              );
+            }
             (boundaryApi as SharedBoundaryModelApi).renderBoundaries(
               handle,
               text,
@@ -277,6 +331,11 @@ class SharedEngineSession {
               },
             );
           } else if (onEvidence != null) {
+            if (onTiming != null) {
+              timingUnavailable(
+                'Evidence streaming owns this read; timing trace unavailable.',
+              );
+            }
             final evidenceApi = api;
             if (evidenceApi is! EvidenceModelApi) {
               throw UnsupportedError("Stream evidence is unavailable.");
@@ -291,6 +350,44 @@ class SharedEngineSession {
               },
               cancellationToken,
             );
+          } else if (onTiming != null && frameMode) {
+            timingUnavailable(
+              'Frame streaming is unsupported by the timing observer; using the normal frame renderer.',
+            );
+            api.render(
+              handle,
+              text,
+              renderDocument,
+              acceptPiece,
+              cancellationToken,
+            );
+          } else if (onTiming != null) {
+            final timingApi = api;
+            if (cancellationToken != null &&
+                timingApi is TimingModelApi &&
+                (timingApi as TimingModelApi).supportsReadTiming) {
+              (timingApi as TimingModelApi).renderWithTiming(
+                handle,
+                text,
+                renderDocument,
+                acceptPiece,
+                cancellationToken,
+                onTiming,
+              );
+            } else {
+              timingUnavailable(
+                cancellationToken == null
+                    ? 'Timing capture requires a cancellable render; using the normal renderer.'
+                    : 'Timing observer unavailable; using the normal renderer.',
+              );
+              api.render(
+                handle,
+                text,
+                renderDocument,
+                acceptPiece,
+                cancellationToken,
+              );
+            }
           } else {
             api.render(
               handle,

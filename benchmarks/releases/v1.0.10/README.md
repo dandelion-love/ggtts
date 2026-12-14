@@ -13,7 +13,7 @@ Download [timing-replay.zip](https://github.com/dandelion-love/ggtts/releases/do
 
 ## Reading the results
 
-All 48 reads completed. The Fold5 also failed a separate fresh-install speed comparison. The full promotion gate runs independently on the integrated release candidate. The screenshots come from the isolated debug integration app and show its debug ribbon.
+All 48 reads completed. The final release gate passed all 11 Fold5 functional flows and waived the separate speed comparison only. Four speed comparisons missed their bars. The details are in [Release timings](#release-timings). The screenshots come from the isolated debug integration app and show its debug ribbon.
 
 The measured revision `1c0bb577` has the same Git tree as the merge into rc at `9272bda8`. Each device ran the 24 public passages with default settings, a cooldown before the profile and a warm-up before measurement. Use the legacy columns to compare with v1.0.9. The earlier release did not record retained-sample timing.
 
@@ -136,8 +136,21 @@ Windows PowerShell, from the archive root: `python apps/flutter/tool/verify_read
 
 ## Release timings
 
-`scripts/release_timings.py` is available. Stage durations cannot be reported until the promotion `rc-gate.json` and workflow `release-timings.json` exist. After publication, render with `python scripts/release_timings.py render --markdown rc-gate.json release-timings.json` and add the resulting table here. No stage duration is inferred.
+Published 2026-12-14 UTC. The changelog was frozen on 2026-12-13. The timings below are the exact output of `scripts/release_timings.py render --markdown` for the published gate receipt and workflow timing JSON. No durations are inferred.
+
+| Stage | Started (UTC) | Finished (UTC) | Time (h:mm:ss) | Source |
+|---|---|---|---|---|
+| Device gate | 2026-12-14T07:15:00Z | 2026-12-14T08:14:04Z | 0:59:04 | device report |
+| CUDA gate | 2026-12-14T08:14:25Z | 2026-12-14T08:25:37Z | 0:11:12 | rc_gate |
+| Changelog | 2026-12-13T00:43:34Z | 2026-12-13T00:58:29Z | 0:14:55 | git |
+| Promotion | 2026-12-14T08:14:53Z | 2026-12-14T09:33:25Z | 1:18:32 | git |
+| Release build | 2026-12-14T09:33:45Z | 2026-12-14T10:22:35Z | 0:48:50 | release workflow |
+| Asset upload | 2026-12-14T10:22:52Z | 2026-12-14T10:23:07Z | 0:00:15 | release workflow |
+
+Total: 33:39:33 from the first recorded start to the last recorded end. The six recorded stages took 3:32:48 between them.
 
 ## Artifacts and context
 
-[repository release overview](https://github.com/dandelion-love/ggtts/tree/v1.0.10/benchmarks/releases/v1.0.10)
+[repository release overview](https://github.com/dandelion-love/ggtts/tree/v1.0.10/benchmarks/releases/v1.0.10) · [promotion #1054](https://github.com/dandelion-love/ggtts/pull/1054) · [#1035 gate receipt, artifact 14](https://github.com/dandelion-love/ggtts/issues/1035/artifacts/14) · [published release timings JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/release-timings.json)
+
+Promotion completed with all 11 Fold5 functional flows passed. The maintainer waived the speed comparison only. Fresh-install RTF rose from 1.09 to 1.29. First handoff with the alternate voice took 21.0 s versus 15.2 s. For 30 characters, median RTF rose from 0.93 to 1.12 and median handoff from 8.3 to 10.0 s. The waiver does not change those measured results or the benchmark claims above. Release downloads were verified, and offline replay regenerated 147 outputs.

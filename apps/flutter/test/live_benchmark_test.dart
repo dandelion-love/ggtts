@@ -50,6 +50,24 @@ void main() {
     );
   });
 
+  test('saved reports reopen only against the matching pinned text source', () {
+    final profile = LiveBenchmarkProfile.parse(profileJson);
+    expect(
+      profileForLiveReport(profile, {
+        'profile_id': profile.id,
+        'texts_sha256': profile.textsSha256,
+      }),
+      same(profile),
+    );
+    expect(
+      profileForLiveReport(profile, {
+        'profile_id': profile.id,
+        'texts_sha256': 'different-source-with-same-fixture-ids',
+      }),
+      isNull,
+    );
+  });
+
   test('a read is scored as the read chart draws it', () {
     const text = LiveBenchmarkText('hk-030-a', 30, 'x');
     // Pieces of 4 s, 3 s and 3 s arriving at 2 s, 7 s and 8 s: the second
@@ -70,6 +88,63 @@ void main() {
     );
   });
 
+  test('a saved read with repeating RTF reopens after report round-trip', () {
+    const trace = '''
+{"format":"ggtts-read-timing/1","ev":"read_start","read_id":"repeat-rtf","origin":"read_start","offset_ms":0}
+{"format":"ggtts-read-timing/1","ev":"piece_plan","read_id":"repeat-rtf","piece_id":"0","order":0,"chars":1,"planned_arrival":{"kind":"estimated","offset_ms":3}}
+{"format":"ggtts-read-timing/1","ev":"piece_stage","read_id":"repeat-rtf","piece_id":"0","order":0,"stage":"generate","status":"observed","duration_ms":1}
+{"format":"ggtts-read-timing/1","ev":"piece_delivery","read_id":"repeat-rtf","piece_id":"0","order":0,"offset_ms":3,"frames":1,"stop":"eos","decoded_samples":3,"decoded_sample_rate":1000,"trim_lead_samples":0,"trim_tail_samples":0,"sample_rate":1000,"delivered_samples":3,"ranges":[{"kind":"retained","start":0,"end":3}]}
+{"format":"ggtts-read-timing/1","ev":"read_end","read_id":"repeat-rtf","status":"completed","delivered_samples":3}
+''';
+    final text = const LiveBenchmarkText('hk-015-a', 15, 'fixture');
+    final original = LiveRead.of(
+      text,
+      const [DeliveryTiming(1, 3)],
+      completed: true,
+      timingTraceJsonl: trace,
+      attempt: 1,
+    );
+    expect(original.rtf, 0.333);
+    final saved = LiveRead.fromJson(
+      jsonDecode(jsonEncode(original.toJson())) as Map,
+    );
+    expect(saved.timingTraceStatus, 'captured');
+    expect(
+      readTimingSnapshotFromSavedRead(saved).toJson(),
+      original.timingSnapshot,
+    );
+    final oldPrecisionJson = Map<String, Object?>.from(saved.toJson());
+    oldPrecisionJson['timing_snapshot'] = {
+      ...saved.timingSnapshot!,
+      'legacy_rtf': 1 / 3,
+    };
+    final oldPrecision = LiveRead.fromJson(oldPrecisionJson);
+    expect(readTimingSnapshotFromSavedRead(oldPrecision).legacyRtf, 0.333);
+  });
+
+  test('unavailable timing reason survives a saved benchmark row', () {
+    final row = LiveRead(
+      id: 'hk-015-a',
+      size: 15,
+      completed: true,
+      timingUnavailableReason:
+          'Frame streaming is unsupported by the timing observer.',
+    );
+    final restored = LiveRead.fromJson(
+      jsonDecode(jsonEncode(row.toJson())) as Map,
+    );
+    expect(restored.timingTraceStatus, 'unavailable');
+    expect(restored.timingUnavailableReason, contains('Frame streaming'));
+    expect(
+      liveBenchmarkDetails({
+        'profile_id': 'live-read-1',
+        'profile_schema': liveBenchmarkProfileSchema,
+        'reads': [restored.toJson()],
+      }),
+      contains('Frame streaming is unsupported'),
+    );
+  });
+
   test('a planned hold is not silence, and a failed read has no numbers', () {
     const text = LiveBenchmarkText('hk-030-a', 30, 'x');
     final held = LiveRead.of(text, const [
@@ -82,6 +157,23 @@ void main() {
     ], completed: false);
     expect(failed.completed, isFalse);
     expect(failed.rtf, isNull);
+  });
+
+  test('legacy benchmark rows load without fabricated timing evidence', () {
+    final old = LiveRead.fromJson({
+      'id': 'hk-030-a',
+      'size': 30,
+      'completed': true,
+      'audio_ms': 9000,
+      'first_audio_ms': 3000,
+      'silence_ms': 0,
+      'longest_gap_ms': 0,
+      'rtf': 0.8,
+    });
+    expect(old.timingTraceJsonl, isNull);
+    expect(old.timingSnapshot, isNull);
+    expect(old.timingTraceStatus, 'unavailable');
+    expect(old.toJson()['completed'], isTrue);
   });
 
   test(

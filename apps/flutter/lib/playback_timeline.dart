@@ -16,6 +16,7 @@ class DeliveryTiming {
     this.audioMs, {
     this.spectrum,
     this.holdMs = 0,
+    this.receivedAtMs,
   });
   final int waitMs;
   final int audioMs;
@@ -24,6 +25,10 @@ class DeliveryTiming {
   /// A planned pause before this piece (a hold at punctuation), which the read
   /// chart marks apart from waits. 0 until playback carries planned holds.
   final int holdMs;
+
+  /// App UI stopwatch offset when the timing message reached the reader isolate.
+  /// This uses the read-tap clock and is distinct from native render offsets.
+  final int? receivedAtMs;
 }
 
 /// The read's real-time factor (#850), as the CHANGELOG defines RTF:

@@ -5,6 +5,7 @@ name: Release
 # each build recorded, and their attestations). A new kind of archive adds a build job or matrix entry that uploads
 # dist-<target> and sums-<target>, and a smoke job or matrix entry for it; publish needs both. The Python wheels are
 # one such kind: build-wheel and smoke-wheel.
+# Publish also attaches release-timings.json, each release stage's start and end (scripts/release_timings.py).
 
 on:
   push:
@@ -575,9 +576,14 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      # The release build's end: every build and smoke job this one needs has finished (release-timings.json).
+      - name: Record the release build's end
+        run: echo "BUILD_FINISHED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      # Full history with rc, so release_timings.py can read the changelog and promotion times from git.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-*
@@ -592,7 +598,52 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          echo "UPLOAD_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
           bash scripts/publish_release.sh dist/*
+          echo "UPLOAD_FINISHED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      # Each stage's start and end in UTC: changelog and promotion from git, the release build from the tag's push to
+      # the start of this job, and the asset upload. The gates' times are in the promotion's rc-gate.json.
+      # The release is public by now, so none of the timing steps below may fail this job: a failure would skip
+      # verify-published for a live release. Each runs only if the one before it succeeded, so the file is never
+      # attached unattested, and its sum is handed to verify-published only once it is attached
+      # (release_smoke.sh published checks it when it is there and does not require it).
+      - name: Write release-timings.json
+        id: timings
+        continue-on-error: true
+        env:
+          TAG: ${{ github.ref_name }}
+          PUSHED_AT: ${{ github.event.repository.pushed_at }}
+        run: |
+          mkdir -p timings timings-sums
+          python3 scripts/release_timings.py collect --tag "$TAG" --out timings/release-timings.json \
+            --commit "$GITHUB_SHA" --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --release-build-started "$PUSHED_AT" --release-build-finished "$BUILD_FINISHED" \
+            --asset-upload-started "$UPLOAD_STARTED" --asset-upload-finished "$UPLOAD_FINISHED"
+          bash scripts/release_smoke.sh sum timings/release-timings.json \
+            > timings-sums/release-timings.json.sha256
+      - name: Attest release-timings.json
+        id: timings-attest
+        if: steps.timings.outcome == 'success'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: timings/release-timings.json
+      - name: Attach release-timings.json
+        id: timings-attach
+        if: steps.timings-attest.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" timings/release-timings.json --repo "$GITHUB_REPOSITORY"
+      - name: Hand release-timings.json's sum to verify-published
+        if: steps.timings-attach.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sums-release-timings
+          path: timings-sums/
+          if-no-files-found: error
 
   verify-published:
     name: verify the published release

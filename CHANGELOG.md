@@ -11,6 +11,25 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.10 (2026-12-13)
+
+### Added
+
+- **See why a read paused.** Open Advanced sound controls and turn on Playback diagnostics before a read, or reopen a saved live benchmark result. Select a piece to see which passage it covers, when audio arrived and how much playable audio remained. The chart identifies the voice, decoder and source when recorded. The timing trace carries counts and events. It excludes reader text and audio.
+- **Replay the benchmark offline.** Download the [timing bundle](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/timing-replay.zip), extract it and open `timing-replay-replayed/index.html`. Select a device and passage to compare the chart with its table and JSON. The [guide](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/README.md) includes the verification command. No phone or model is needed.
+- **C ABI 20** adds `ggtts_render_opts_timing_cancellable` for versioned timing events alongside the existing PCM callback. See the [binding notes](https://github.com/dandelion-love/ggtts/blob/v1.0.10/docs/bindings/c.md).
+
+### Measured speed
+
+Playback defaults are unchanged. [Six comparison runs](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/policy-comparison.md) showed that favoring earlier starts also introduced waits above 800 ms on both devices.
+
+On the default 24-passage profile the Galaxy Z Fold5 reached its first retained audio sample in an estimated 8.00 s at the median and 16.20 s at worst. The Galaxy Tab S9 took 6.64 s and 10.88 s respectively. These are software estimates. Speaker timing remains unknown.
+
+- **Fold5** recorded estimated shortages of 1,130 ms on `hk-015-c` and 854 ms on `hk-100-b`. The benchmark completed. The separate fresh-install short read failed its speed comparison at RTF 1.37 against 1.09 for v1.0.9.
+- **Tab S9** recorded a 229 ms estimated shortage on `hk-100-b`. It has no stored per-read speed baseline. Both devices exceeded 10 s on `hk-030-b`.
+
+[Fold5 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/benchmark-fold5.json) · [Tab S9 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/benchmark-tabs9.json) · [Screenshots](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/benchmark-screens.zip) · [Manifest](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay/manifest.json) · [Overview](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay-replayed/index.html) · [Fold5 chart](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay-replayed/reads/fold5/reference-1/hk-100-b.svg) · [Tab S9 chart](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay-replayed/reads/tabs9/reference-1/hk-100-b.svg)
+
 ## v1.0.9 (2026-12-12)
 
 ### Added
@@ -319,7 +338,7 @@ Desktop numbers are the median of 3 rounds, one app launch per arm per round, id
 
 ## v0.1.0 (2026-12-03)
 
-The first stable release includes the changes through [v0.1.0-rc.18](https://github.com/dandelion-love/ggtts/releases/tag/v0.1.0-rc.18) and the earlier release notes.
+The first stable release includes the changes through v0.1.0-rc.18 and the earlier release notes.
 
 - The Flutter reader retains completed drafts, imports EPUB, can reuse a prepared model, and offers opt-in frame streaming for all planned Qwen3-TTS chunks. Frame output is provisional and is not redrawn or edge-trimmed.
 - Optional adaptive reader buffering uses generation-rate observations and planned sentence boundaries when available. Its software gate can trade startup or refill latency for reserve; it does not guarantee uninterrupted or audible playback.

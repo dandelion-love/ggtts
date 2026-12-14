@@ -72,6 +72,11 @@ PYTHON_REQUIREMENTS = ("instruments/examples/python/loudness-ends/requirements.t
 # none is pinned here; until one is, the operator supplies it as TQ1_GGUF_SHA256 and the report records it.
 TQ1_SHA256 = None
 
+# The stage records every release keeps (scripts/release_timings.py): the gate writes device_gate and cuda_gate.
+_timings_spec = importlib.util.spec_from_file_location("release_timings", Path(__file__).with_name("release_timings.py"))
+timings = importlib.util.module_from_spec(_timings_spec)
+_timings_spec.loader.exec_module(timings)
+
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -202,6 +207,8 @@ def check_device_report(path, commit, flows, check_speed=None):
         return dict(entry, status="incomplete", reason=f"unreadable device report: {exc}")
     entry.update(phone=data.get("phone"), run_id=data.get("run_id"), commit=data.get("commit"),
                  build=data.get("build"))
+    if data.get("started") or data.get("finished"):  # device_flows.py records when its run started and finished
+        entry["run"] = {"started": data.get("started"), "finished": data.get("finished")}
     if data.get("cool_to") is not None:  # device_flows.py --cool-to: each flow started after this wait
         entry.update(cool_to=data["cool_to"], cool_downs=data.get("cool_downs") or [])
     problems = []
@@ -267,6 +274,26 @@ def device_stage(args, work, scratch, commit):
         entry = {"status": "waived", "waiver": args.device_waiver, "by": os.environ.get("USER")
                  or os.environ.get("USERNAME"), "at": now(), "without_waiver": entry}
     return entry
+
+
+def device_gate_times(entry, started, finished):
+    """The device gate's stage record (scripts/release_timings.py) for the `device` entry device_stage returned.
+
+    A run on a phone attached here (`command`) is timed here, from the native build to the report. A report read
+    with --device-report carries its own run's times (device_flows.py's `started` and `finished`). Anything else,
+    such as a waiver with no run behind it, or a report written before device_flows.py recorded its times, has no
+    times, and says why."""
+    ran = entry.get("without_waiver", entry) if entry.get("status") == "waived" else entry
+    if ran.get("command"):
+        return timings.stage(started, finished, "rc_gate (device flows run here)")
+    run = ran.get("run") or {}
+    if run.get("started") or run.get("finished"):
+        return timings.stage(run.get("started"), run.get("finished"), "device report", report=ran.get("report"),
+                             run_id=ran.get("run_id"))
+    if entry.get("status") == "waived" and not ran.get("report"):
+        return timings.missing("rc_gate", "the device stage was waived and no device run was read")
+    return timings.missing("device report", "the device report records no start and end time"
+                           if ran.get("report") else ran.get("reason") or "no device run")
 
 
 def instrument_proof(work, scratch, device_ok, jobs):
@@ -638,13 +665,14 @@ def main():
             previous_path = kept
     scratch.mkdir(parents=True, exist_ok=True)
     report = {"schema": SCHEMA, "started": now(), "commit": None, "cpu": {}, "gpu": {}, "instrument": {}, "device": {},
-              "result": "incomplete",
+              "stages": {}, "result": "incomplete",
               "reuse": {"previous": str(previous_path) if previous else None, "refused": previous_why},
               "limits": ["GPU probes compare each engine with its own references; this is not a CPU/GPU identity claim.",
                          "The Kitten TQ1_0 CUDA checks need TQ1_GGUF and its expected sha256 (TQ1_GGUF_SHA256); without them gpu.kitten.tq1 is incomplete, and so is the result.",
                          "Instrument checks compare within each backend; timing and external artifacts are not covered.",
                          "External CUDA library provenance is supplied by the operator; its build cannot be verified here.",
                          "The device flows run a debug build of the app (flutter test) on one phone; a waived device stage is recorded as waived, not as a pass.",
+                         "Stage times (stages) are the gate host's UTC clock, except a read device report's, which are its phone host's; a reused probe's time is not counted again.",
                          "A reused probe ran on the commit it names; it is reused only on the same GPU, driver, CUDA toolkit and RUSTFLAGS, and inputs outside its listed paths, hashed models and those machine fields are not compared."]}
     root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
     work = root
@@ -676,6 +704,8 @@ def main():
             while Path(args.wait_file).exists():
                 print(f"waiting: {args.wait_file}", flush=True)
                 time.sleep(30)
+        cuda_started = now()
+        report["stages"]["cuda_gate"] = timings.missing("rc_gate", "the CUDA gate did not finish")
         device_log = scratch / "device.log"
         device_ok = command(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
                             work, device_log) == 0
@@ -744,7 +774,11 @@ def main():
         if (all(v == "pass" for v in report["cpu"].values()) and len(report["cpu"]) == len(CPU_COMMANDS)
                 and set(report["gpu"]) == set(PROBES) and all(v["status"] == "pass" for v in report["gpu"].values())):
             report["instrument"] = instrument_proof(work, scratch, device_ok, args.jobs)
+        report["stages"]["cuda_gate"] = timings.stage(cuda_started, now(), "rc_gate")
+        device_started = now()
+        report["stages"]["device_gate"] = timings.missing("rc_gate", "the device gate did not finish")
         report["device"] = device_stage(args, work, scratch, report["commit"])
+        report["stages"]["device_gate"] = device_gate_times(report["device"], device_started, now())
         report["result"] = evaluate(report["cpu"], report["gpu"], report["instrument"], report["device"])
         exit_code = 0 if report["result"] == "pass" else 1
     except (OSError, ValueError, StopIteration, subprocess.CalledProcessError) as exc:

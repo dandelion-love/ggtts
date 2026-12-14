@@ -1,0 +1,42 @@
+[
+  {
+    "device": "fold5",
+    "attempt": "reference-1",
+    "fixture_id": "hk-015-c",
+    "read_id": "r17",
+    "piece_id": "1",
+    "deadline_ms": 6760,
+    "arrival_ms": 7890,
+    "shortage_ms": 1130
+  },
+  {
+    "device": "fold5",
+    "attempt": "reference-1",
+    "fixture_id": "hk-100-b",
+    "read_id": "r21",
+    "piece_id": "1",
+    "deadline_ms": 11689,
+    "arrival_ms": 12543,
+    "shortage_ms": 854
+  },
+  {
+    "device": "tabs9",
+    "attempt": "reference-1",
+    "fixture_id": "hk-100-b",
+    "read_id": "r21",
+    "piece_id": "1",
+    "deadline_ms": 9965,
+    "arrival_ms": 10194,
+    "shortage_ms": 229
+  },
+  {
+    "device": "tabs9",
+    "attempt": "reference-1",
+    "fixture_id": "hk-015-c",
+    "read_id": "r17",
+    "piece_id": "1",
+    "deadline_ms": 5375,
+    "arrival_ms": 5386,
+    "shortage_ms": 11
+  }
+]

@@ -146,6 +146,68 @@ cd apps/flutter && flutter analyze && flutter test
 GGTTS_LIB=native/linux-x64/libggtts_ffi.so dart run tool/smoke.dart /tmp/spike.wav
 ```
 
+## Offline live read timing replay
+
+An opt-in `device_flows.py --flows live-benchmark` output can be packaged and replayed
+without the phone. `build_read_timing_bundle.py` verifies the profile's public fixture
+source hash and exact text before it writes the separate `catalog.json`; the catalog
+contains the public fixture passage, while the manifest contains its hash and traces
+remain text-free. The replay verifies the catalog
+digest, each text digest and Unicode-scalar length. It shows the complete public passage
+and offers per-piece highlighting only when native end-exclusive spans cover the passage
+in order with no gaps or overlap. Otherwise it displays the passage with an explicit
+unavailable context state.
+
+The report keeps run gate verdicts separate from individual read completion, and carries
+attempt, device model, app/native revisions, native library digests, model, voice and
+decoder where reported. Missing fields remain `unknown`. A piece shortage from native
+delivery timing is a different quantity from a legacy callback summary's longest gap:
+the Fold5 gate read's 475 ms shortage is not the v1.0.9 callback reference's 195 ms
+longest-gap summary, and no individual reference arrivals can be reconstructed from that
+summary.
+Failed or interrupted attempts stay indexed as incomplete runs with missing reads and
+unavailable traces; the packager does not invent partial measurements.
+
+Exported run metadata, read rows, native events and snapshots use explicit field
+allowlists, including nested structures. The bundle excludes device serials, user-entered
+read text, audio and device-side paths; the catalog includes only the pinned public fixture
+and its public source reference. Replay resolves every catalog passage against the pinned
+profile and the public `hk-sizes.json` source included with the runtime, so refreshing a
+catalog hash cannot authorize replacement text. Payload inventory is limited to that catalog
+and indexed JSONL traces. Unrecognized fields or out-of-range values fail packaging or replay. Saved app clock
+origin and millisecond values are fed back into the shared reducer and must match the
+saved snapshot. Per-read files use `reads/<device>/<attempt>/<fixture>.*` paths, so
+distinct run identities cannot collide through concatenated names.
+
+The native library was built outside git, so its `libggtts_ffi.so` SHA-256 is the primary
+identity recorded in the bundle. By default the builder records `host.commit` as
+`native_revision` with `native_revision_source: host_commit_assumption`; use
+`--native-revision <40-character-sha>` when the native source revision was independently
+recorded and differs from the device-flow host commit. The manifest also records the host
+commit and the native revision relationship explicitly.
+
+When native generation attribution is shared across batched pieces, the replay uses the
+optional `read_end.generation_ms` aggregate. It leaves per-piece generation unsupported
+and does not sum or invent piece durations. If the aggregate is absent, generation time
+stays unknown. Replay hashing is implemented locally with Dart and does not need pub get;
+the CLI imports the same `lib/read_timing.dart` reducer as the app through a relative
+source import. Keep that exact reducer beside the CLI in any runtime distribution. Use
+the standalone Python verifier replays from the hashed input bundle in a fresh temporary
+directory and byte-compares every output, so changing a plotted boundary and refreshing
+its output hash still fails. Pass `--dart PATH` when Dart is not named `dart` on PATH.
+
+```bash
+python3 tool/device_flows.py --serial <device> --out /tmp/read-gate --flows live-benchmark
+python3 tool/build_read_timing_bundle.py --out /tmp/read-bundle --run fold5 gate-2 /tmp/read-gate
+dart tool/replay_read_timing.dart --bundle /tmp/read-bundle --out /tmp/read-replay
+python3 tool/verify_read_timing_replay.py --bundle /tmp/read-bundle --out /tmp/read-replay
+python3 tool/test_build_read_timing_bundle.py
+dart tool/test_replay_read_timing.dart
+```
+
+When the native revision is independently recorded, add
+`--native-revision <40-character-sha>` to the bundle command.
+
 `--dart-define=GGTTS_AUTOSPEAK=true` makes a build speak on launch and log to `flutter` in logcat, so a device
 check needs no tap. The app must be in the foreground: Android freezes it behind the lock screen.
 

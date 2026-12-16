@@ -82,6 +82,45 @@ typedef _TimingRenderD = int Function(
   Pointer<Void>,
 );
 
+/// Operation-local read observations. The callback must stay on the render isolate.
+typedef ReadProgressCallback = void Function(
+  int kind,
+  int indexOrCount,
+  int value,
+  int rate,
+);
+typedef _ProgressEventC = Void Function(
+  Pointer<Void>,
+  Uint32,
+  Uint64,
+  Uint64,
+  Uint32,
+);
+typedef _ProgressRenderC = Int32 Function(
+  Uint64,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Uint64,
+  Pointer<NativeFunction<_TimingEventC>>,
+  Pointer<Void>,
+  Pointer<NativeFunction<_PieceC>>,
+  Pointer<Void>,
+  Pointer<NativeFunction<_ProgressEventC>>,
+  Pointer<Void>,
+);
+typedef _ProgressRenderD = int Function(
+  int,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  int,
+  Pointer<NativeFunction<_TimingEventC>>,
+  Pointer<Void>,
+  Pointer<NativeFunction<_PieceC>>,
+  Pointer<Void>,
+  Pointer<NativeFunction<_ProgressEventC>>,
+  Pointer<Void>,
+);
+
 final class _NativeEvidence extends Struct {
   @Size()
   external int chunk;
@@ -474,6 +513,10 @@ class Ggtts {
     }
   }
 
+  bool get supportsReadProgress =>
+      _abiVersion() >= 21 &&
+      _lib.providesSymbol('ggtts_render_opts_progress_cancellable');
+
   bool get supportsReadTiming {
     if (_abiVersion() < 20) return false;
     try {
@@ -700,6 +743,7 @@ class Ggtts {
     bool Function(Pcm) onPiece, {
     int? cancellationToken,
     void Function(String jsonLine)? onTiming,
+    ReadProgressCallback? onProgress,
   }) {
     if (onTiming != null && cancellationToken == null) {
       throw ArgumentError('timing capture requires a cancellation token');
@@ -728,6 +772,22 @@ class Ggtts {
         return 1;
       }
     }, exceptionalReturn: 1);
+    final progressCallback =
+        onProgress == null || cancellationToken == null || !supportsReadProgress
+        ? null
+        : NativeCallable<_ProgressEventC>.isolateLocal((
+            Pointer<Void> user,
+            int kind,
+            int indexOrCount,
+            int value,
+            int rate,
+          ) {
+            try {
+              onProgress(kind, indexOrCount, value, rate);
+            } catch (_) {
+              // A progress display cannot veto audio.
+            }
+          });
     final timingCallback = onTiming == null
         ? null
         : NativeCallable<_TimingEventC>.isolateLocal((
@@ -751,7 +811,24 @@ class Ggtts {
             ? nullptr.cast<Utf8>()
             : jsonEncode(options).toNativeUtf8(allocator: arena);
         final int rc;
-        if (timingCallback != null) {
+        if (progressCallback != null) {
+          final render = _lib
+              .lookupFunction<_ProgressRenderC, _ProgressRenderD>(
+                'ggtts_render_opts_progress_cancellable',
+              );
+          rc = render(
+            handle,
+            t,
+            doc,
+            cancellationToken!,
+            timingCallback?.nativeFunction ?? nullptr,
+            nullptr,
+            callback.nativeFunction,
+            nullptr,
+            progressCallback.nativeFunction,
+            nullptr,
+          );
+        } else if (timingCallback != null) {
           if (_abiVersion() < 20) {
             throw UnsupportedError('Read timing requires native ABI 20.');
           }
@@ -803,6 +880,7 @@ class Ggtts {
     } finally {
       callback.close();
       timingCallback?.close();
+      progressCallback?.close();
     }
   }
 

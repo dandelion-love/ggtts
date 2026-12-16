@@ -54,6 +54,19 @@ abstract interface class SharedBoundaryModelApi {
   });
 }
 
+abstract interface class ProgressModelApi {
+  bool get supportsReadProgress;
+  void renderWithProgress(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm) onPiece,
+    int token,
+    ReadProgressCallback onProgress,
+    void Function(String)? onTiming,
+  );
+}
+
 abstract interface class TimingModelApi {
   bool get supportsReadTiming;
   void renderWithTiming(
@@ -71,6 +84,7 @@ class GgttsModelApi
         SharedModelApi,
         EvidenceModelApi,
         SharedBoundaryModelApi,
+        ProgressModelApi,
         TimingModelApi {
   GgttsModelApi(this.engine);
   final Ggtts engine;
@@ -101,6 +115,28 @@ class GgttsModelApi
     options,
     onPiece,
     cancellationToken: token,
+  );
+
+  @override
+  bool get supportsReadProgress => engine.supportsReadProgress;
+
+  @override
+  void renderWithProgress(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm) onPiece,
+    int token,
+    ReadProgressCallback onProgress,
+    void Function(String)? onTiming,
+  ) => engine.renderStream(
+    handle,
+    text,
+    options,
+    onPiece,
+    cancellationToken: token,
+    onProgress: onProgress,
+    onTiming: onTiming,
   );
 
   @override
@@ -219,6 +255,7 @@ class SharedEngineSession {
     void Function(int frames, int? rate)? onBoundaryEventEntry,
     void Function()? onBoundaryEventExit,
     void Function(String jsonLine)? onTiming,
+    ReadProgressCallback? onProgress,
     void Function(String reason)? onTimingUnavailable,
     bool requireBoundaries = false,
     int? adaptivePlanningClock,
@@ -349,6 +386,21 @@ class SharedEngineSession {
                 return acceptPiece(piece.pcm);
               },
               cancellationToken,
+            );
+          } else if (raw &&
+              !frameMode &&
+              onProgress != null &&
+              cancellationToken != null &&
+              api is ProgressModelApi &&
+              (api as ProgressModelApi).supportsReadProgress) {
+            (api as ProgressModelApi).renderWithProgress(
+              handle,
+              text,
+              renderDocument,
+              acceptPiece,
+              cancellationToken,
+              onProgress,
+              onTiming,
             );
           } else if (onTiming != null && frameMode) {
             timingUnavailable(

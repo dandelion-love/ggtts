@@ -330,6 +330,10 @@ Future<void> renderWithSession(
   var unsafeAdaptiveCleanup = false;
   final timingPort = request['timingPort'] as SendPort?;
   Pcm? spectrumPiece;
+  final planClock = Stopwatch();
+  int? embeddedHoldAfterMs;
+  var deliveredPieces = 0;
+  var planReceived = false;
   final observeEvidence = request['observeEvidence'] == true;
   final followEvidence = request['followEvidence'] == true;
   final evidenceIndex = observeEvidence
@@ -346,6 +350,7 @@ Future<void> renderWithSession(
       }
       port.send({
         'pieceMetrics': [wait, audio],
+        'embeddedHoldAfterMs': ?embeddedHoldAfterMs,
         if (spectrum != null) 'spectrum': spectrum,
       });
     },
@@ -533,8 +538,36 @@ Future<void> renderWithSession(
               );
             } finally {
               spectrumPiece = null;
+              embeddedHoldAfterMs = null;
+              deliveredPieces++;
             }
             return true;
+          },
+          onProgress: (kind, indexOrCount, value, rate) {
+            if (kind == 0) {
+              // Only the first complete plan can describe this read. A
+              // subsequent window invalidates its denominator and estimate.
+              final valid =
+                  !planReceived &&
+                  deliveredPieces == 0 &&
+                  indexOrCount > 0 &&
+                  rate == 0;
+              port.send({
+                'readPlan': valid ? indexOrCount : null,
+                if (valid && value > 0 && value <= 0x7fffffff)
+                  'generationEndMs': planClock.elapsedMilliseconds + value,
+              });
+              planReceived = true;
+              embeddedHoldAfterMs = null;
+            } else if (kind == 1) {
+              embeddedHoldAfterMs =
+                  indexOrCount == deliveredPieces &&
+                      rate > 0 &&
+                      value >= 0 &&
+                      value <= 0x7fffffff
+                  ? (value * 1000 / rate).round()
+                  : null;
+            }
           },
           onTiming: request['captureReadTiming'] == true
               ? (line) => port.send({'readTimingEvent': line})
@@ -701,6 +734,7 @@ Future<void> renderWithSession(
               if (nativeLoadUs != null) 'nativeLoadUs': nativeLoadUs,
             });
             timings.beginStream();
+            planClock.start();
             if (request['adaptiveTrial'] == true) {
               adaptiveOutput!.api.clockStart(request['adaptiveClock'] as int);
               adaptiveClockRunning = true;
@@ -1557,6 +1591,7 @@ class _ReadPageState extends State<ReadPage> {
   int _bufferSnapshotSequence = 0;
   Map<String, Object?>? _diagnosticEvidence;
   final List<DeliveryTiming> _deliveryTimings = [];
+  int? _plannedPieces, _generationEndMs;
   final List<String> _readTimingEvents = [];
   String? _readTimingUnavailableReason;
 
@@ -3021,6 +3056,21 @@ class _ReadPageState extends State<ReadPage> {
     deliveries: _deliveryTimings,
     live: mounted && _readLive && !_paused,
     partial: !_readCompleted,
+    expectedPieces:
+        (!_readLive && !_readCompleted) ||
+            _gate.stopRequested ||
+            _deliveryTimings.length >= maxDeliveries
+        ? null
+        : _plannedPieces,
+    expectedEndMs:
+        _gate.stopRequested ||
+            _paused ||
+            !_readLive ||
+            _plannedPieces == null ||
+            _deliveryTimings.length >= _plannedPieces! ||
+            _deliveryTimings.length >= maxDeliveries
+        ? null
+        : _generationEndMs,
   );
 
   ReadTimingSnapshot? _readTimingSnapshot() {
@@ -3435,6 +3485,7 @@ class _ReadPageState extends State<ReadPage> {
     _bufferRate = null;
     _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
+    _plannedPieces = _generationEndMs = null;
     _readTimingEvents.clear();
     _readTimingUnavailableReason = null;
     _readCompleted = false;
@@ -4245,6 +4296,26 @@ class _ReadPageState extends State<ReadPage> {
                 message['timingUnavailable'] as String;
             if (_playbackDiagnostics && mounted) {
               setState(() {});
+            }
+            continue;
+          }
+          if (message.containsKey('readPlan')) {
+            if (mounted &&
+                queueReadId == _queueReadId &&
+                !_gate.terminal &&
+                !_gate.stopRequested) {
+              final total = message['readPlan'];
+              final end = message['generationEndMs'];
+              setState(() {
+                _plannedPieces =
+                    total is int && total > 0 && _deliveryTimings.isEmpty
+                    ? total
+                    : null;
+                _generationEndMs =
+                    _plannedPieces != null && end is int && end > 0
+                    ? end
+                    : null;
+              });
             }
             continue;
           }

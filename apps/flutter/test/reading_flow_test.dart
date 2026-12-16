@@ -101,6 +101,10 @@ void Function(Map<String, Object?>) _fakeRender(SendPort events) =>
             parent.send({'audioReady': true});
           case 'handoff':
             parent.send({'audioHandedOff': true});
+          case 'plan':
+            parent.send({'readPlan': 7, 'generationEndMs': 12000});
+          case 'replan':
+            parent.send({'readPlan': null});
           case 'piece':
             parent.send({
               'pieceMetrics': [3000, 6000],
@@ -365,6 +369,108 @@ void main() {
       root.deleteSync(recursive: true);
     }
   });
+
+  testWidgets(
+    'read plan is visible without diagnostics and invalidated on replan',
+    (tester) async {
+      final root = Directory.systemTemp.createTempSync('ggtts-flow-rtf-');
+      final inbox = ReceivePort();
+      SendPort? worker;
+      inbox.listen((dynamic e) {
+        if (e is Map && e['kind'] == 'worker') worker = e['port'] as SendPort;
+      });
+      Future<void> tick() async {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+
+      try {
+        await tester.pumpWidget(
+          _page(
+            control: _fakeControl(),
+            render: _fakeRender(inbox.sendPort),
+            reads: () async => root,
+          ),
+        );
+        await _prepare(tester);
+        await _tap(tester, 'Speak');
+        for (var i = 0; i < 150 && worker == null; i++) {
+          await tick();
+        }
+
+        worker!.send('loaded');
+        worker!.send('plan');
+        worker!.send('audio');
+        worker!.send('piece');
+        for (
+          var i = 0;
+          i < 100 && find.textContaining('Piece 1 of 7').evaluate().isEmpty;
+          i++
+        ) {
+          await tick();
+        }
+        expect(find.textContaining('Piece 1 of 7'), findsOneWidget);
+        expect(find.textContaining('left to generate'), findsOneWidget);
+        worker!.send('replan');
+        for (
+          var i = 0;
+          i < 100 && find.textContaining('Piece 1 of 7').evaluate().isNotEmpty;
+          i++
+        ) {
+          await tick();
+        }
+        expect(find.textContaining('Piece 1 of 7'), findsNothing);
+        expect(find.textContaining('left to generate'), findsNothing);
+        worker!.send('stopped');
+        for (
+          var i = 0;
+          i < 100 &&
+              (find.text('Speak').evaluate().isEmpty || !_speakEnabled(tester));
+          i++
+        ) {
+          await tick();
+        }
+        expect(find.text('Speak'), findsOneWidget);
+        worker = null;
+        await _tap(tester, 'Speak');
+        for (var i = 0; i < 150 && worker == null; i++) {
+          await tick();
+        }
+        worker!.send('loaded');
+        worker!.send('plan');
+        worker!.send('audio');
+        worker!.send('piece');
+        for (
+          var i = 0;
+          i < 100 && find.textContaining('Piece 1 of 7').evaluate().isEmpty;
+          i++
+        ) {
+          await tick();
+        }
+        expect(find.textContaining('Piece 1 of 7'), findsOneWidget);
+        await _tap(tester, 'Stop');
+        worker!.send('plan');
+        worker!.send('stopped');
+        for (
+          var i = 0;
+          i < 100 &&
+              (find.text('Speak').evaluate().isEmpty || !_speakEnabled(tester));
+          i++
+        ) {
+          await tick();
+        }
+        expect(find.text('Speak'), findsOneWidget);
+        expect(find.textContaining('Piece 1 of 7'), findsNothing);
+        expect(find.textContaining('left to generate'), findsNothing);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        inbox.close();
+        root.deleteSync(recursive: true);
+      }
+    },
+  );
 
   for (final finish in ['done', 'stopped', 'fail']) {
     testWidgets('the RTF line is partial unless the read completed: $finish', (

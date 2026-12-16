@@ -83,6 +83,26 @@ class TimingRouteApi
   }
 }
 
+class ProgressRouteApi extends TimingRouteApi implements ProgressModelApi {
+  @override
+  bool get supportsReadProgress => true;
+  final calls = <bool>[];
+  @override
+  void renderWithProgress(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm) onPiece,
+    int token,
+    ReadProgressCallback onProgress,
+    void Function(String)? onTiming,
+  ) {
+    calls.add(onTiming != null);
+    onProgress(0, 4, 1200, 0);
+    onTiming?.call('{}');
+  }
+}
+
 Future<List<String>> _render(
   TimingRouteApi api, {
   Map<String, Object?> render = const {},
@@ -90,6 +110,7 @@ Future<List<String>> _render(
   bool boundary = false,
   int? cancellationToken = 7,
   bool captureTiming = true,
+  ReadProgressCallback? progress,
 }) async {
   final session = SharedEngineSession(api);
   final unavailable = <String>[];
@@ -102,6 +123,7 @@ Future<List<String>> _render(
     (_) => true,
     cancellationToken: cancellationToken,
     stopped: () => false,
+    onProgress: progress,
     onTiming: captureTiming ? (_) {} : null,
     onTimingUnavailable: captureTiming ? unavailable.add : null,
     onEvidence: evidence ? (_) {} : null,
@@ -112,6 +134,45 @@ Future<List<String>> _render(
 }
 
 void main() {
+  test('full chunk plans arrive independently of tracing and never replace windows', () async {
+    final api = ProgressRouteApi();
+    const raw = {
+      'output': {'stream': 'raw'},
+    };
+    final plans = <int>[];
+    void progress(int kind, int n, int ms, int hz) {
+      expect((kind, ms, hz), (0, 1200, 0));
+      plans.add(n);
+    }
+
+    for (final traced in [false, true]) {
+      await _render(
+        api,
+        render: raw,
+        captureTiming: traced,
+        progress: progress,
+      );
+    }
+    await _render(api, render: raw, boundary: true, progress: progress);
+    await _render(api, render: raw, evidence: true, progress: progress);
+    await _render(
+      api,
+      render: {
+        ...raw,
+        'render': {'stream_unit': 'frame'},
+      },
+      captureTiming: false,
+      progress: progress,
+    );
+    expect(plans, [4, 4]);
+    expect(api.calls, [false, true]);
+    expect((api.boundaryCalls, api.evidenceCalls, api.legacyCalls), (1, 1, 1));
+    final old = TimingRouteApi();
+    await _render(old, render: raw, progress: progress, captureTiming: false);
+    expect(old.legacyCalls, 1);
+    expect(plans, [4, 4]);
+  });
+
   test('timing is used for supported chunk mode', () async {
     final api = TimingRouteApi();
     final unavailable = await _render(api);

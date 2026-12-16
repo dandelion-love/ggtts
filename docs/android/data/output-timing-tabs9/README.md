@@ -5,7 +5,7 @@ The Flutter fixture sent two identical 12,000-frame mono silent PCM pieces at
 It opened fresh output sessions with diagnostics off and on, then recorded one
 second's worth of accepted frames and a head of 24,000 at drain for both.
 The [device trace](synthetic-output.jsonl) preserves the diagnostics-on events.
-Its SHA-256 is 0d393de5904dca8fc9c2ff12d427c7e93947b3ccd89aaf5d3f67c2de0c5f7e2e.
+Its SHA-256 is d57dae2d2dc42c196db7f9ca6d4810fa1a3224b799eb020296115fdcf3ca17de.
 
 | Observation | FIFO accepted | Track written | FIFO pending | Verified head |
 | --- | ---: | ---: | ---: | ---: |

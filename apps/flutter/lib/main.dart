@@ -1373,6 +1373,7 @@ class _ReadPageState extends State<ReadPage> {
       widget.followRecoveryOverride ?? experimentalRouteRecovery;
   late final ResidentWorkerClient _resident;
   final _queue = QueueController();
+  final _activityScroll = ScrollController();
   bool _nativeAdaptiveChecked = false;
   int? _nativeAdaptiveWait;
 
@@ -5608,6 +5609,7 @@ class _ReadPageState extends State<ReadPage> {
       debugPrint('offline export stop failed: $error');
     }
     _stopReplay();
+    _activityScroll.dispose();
     _queue.dispose();
     unawaited(
       _resident.close().catchError((Object error) {
@@ -5802,354 +5804,413 @@ class _ReadPageState extends State<ReadPage> {
                 maxWidth: 960,
                 maxHeight: MediaQuery.sizeOf(context).height * .45,
               ),
-              child: SingleChildScrollView(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const SizedBox(height: 16),
-                      AnimatedBuilder(
-                        animation: _queue,
-                        builder: (context, _) => Wrap(
-                          key: const Key('activity_controls'),
-                          spacing: 8,
-                          runSpacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (!_preparing && !(_busy && _control != null))
-                              FilledButton.icon(
-                                style: _pendingToken == null
-                                    ? null
-                                    : FilledButton.styleFrom(
-                                        backgroundColor: Theme.of(context)
-                                            .colorScheme
-                                            .secondaryContainer,
-                                        foregroundColor: Theme.of(context)
-                                            .colorScheme
-                                            .onSecondaryContainer,
-                                      ),
-                                onPressed:
-                                    !_busy &&
-                                        !_savingStreamChoice &&
-                                        _caps != null &&
-                                        _countedReadable
-                                    ? _speak
-                                    : null,
-                                icon: const Icon(Icons.play_arrow),
-                                label: const Text('Speak'),
-                              ),
-                            if (_offlineExport != null)
-                              TextButton(
-                                onPressed: _offlineExportStopRequested
-                                    ? null
-                                    : _stopOfflineExport,
-                                child: const Text('Stop export'),
-                              ),
-                            if (_preparing)
-                              TextButton(
-                                onPressed: _prepareStopped
-                                    ? null
-                                    : _stopPreparation,
-                                child: const Text('Stop preparation'),
-                              ),
-                            if (_busy && _control != null) ...[
-                              if (_cancellable)
-                                FilledButton.tonalIcon(
-                                  icon: const Icon(Icons.stop),
-                                  onPressed:
-                                      _gate.stopRequested || _gate.terminal
-                                      ? null
-                                      : () => _stopRead(),
-                                  label: const Text('Stop'),
-                                ),
-                              TextButton(
-                                onPressed:
-                                    _audioReady &&
-                                        !_controlPending &&
-                                        !_gate.stopRequested &&
-                                        !_gate.terminal
-                                    ? _togglePause
-                                    : null,
-                                child: Text(_paused ? 'Resume' : 'Pause'),
-                              ),
-                              if (!_cancellable)
-                                const Tooltip(
-                                  message:
-                                      'Stop is unavailable for this engine.',
-                                  child: Text('Stop unavailable'),
-                                ),
-                            ],
-                            if (_replayPlayer != null)
-                              TextButton(
-                                onPressed: _stopReplay,
-                                child: const Text('Stop'),
-                              ),
-                            if (_replayed && _replayPlayer == null)
-                              TextButton(
-                                onPressed: !_busy && _caps != null
-                                    ? () => _speak(renderAgain: true)
-                                    : null,
-                                child: const Text('Render again'),
-                              ),
-                            if (_pendingToken != null) ...[
-                              FilledButton(
-                                onPressed: _busy ? null : _saveRead,
-                                child: const Text('Save read'),
-                              ),
-                              TextButton(
-                                onPressed: _busy ? null : _discardRead,
-                                child: const Text('Discard read'),
-                              ),
-                            ],
-                            if (_error == null &&
-                                (_status != 'Model ready.' ||
-                                    _queue.visible)) ...[
-                              Icon(
-                                _busy
-                                    ? Icons.graphic_eq
-                                    : Icons.multitrack_audio,
-                                size: 20,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                              Semantics(
-                                key: const Key('status'),
-                                container: true,
-                                liveRegion: true,
-                                child: Text(
-                                  _status,
-                                  style: Theme.of(context).textTheme.titleSmall,
-                                ),
-                              ),
-                              if (_preparing && _downloadProgress != null) ...[
-                                Text(
-                                  '${_downloadProgress!.percent}%',
-                                  key: const Key('download_percent'),
-                                  style: Theme.of(context).textTheme.titleSmall,
-                                ),
-                                Text(
-                                  'Current file · ${_downloadProgress!.completedMb.toStringAsFixed(0)} / ${_downloadProgress!.totalMb.toStringAsFixed(0)} MB',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                                if (_downloadProgress!.speedMb > 0)
-                                  Text(
-                                    '${_downloadProgress!.speedMb.toStringAsFixed(1)} MB/s',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall,
-                                  ),
-                              ],
-                              if (_queue.visible)
-                                SoftwareQueueStatus(value: _queue.display),
-                              if (_bufferSnapshot != null)
-                                Text(
-                                  '${_bufferSnapshot!.label}${_bufferRate == null ? '' : ' Sample rate: $_bufferRate Hz.'}',
-                                ),
-                              if (_bufferSnapshotUnavailable)
-                                const Text(
-                                  'Final software callback counters unavailable.',
-                                ),
-                              if (_busy &&
-                                  _follower != null &&
-                                  (!_follower!.valid || _follower!.suspended))
-                                const Tooltip(
-                                  message: 'Audio continues, but the reading position could not be verified.',
-                                  child: Text(
-                                    'Following unavailable',
-                                    key: Key('following_unavailable'),
-                                  ),
-                                ),
-                              if (_readTimingText() != null ||
-                                  _deliveryTimings.isNotEmpty)
-                                TextButton.icon(
-                                  onPressed: () => setState(
-                                    () => _showEngineDetails =
-                                        !_showEngineDetails,
-                                  ),
-                                  icon: Icon(
-                                    _showEngineDetails
-                                        ? Icons.expand_less
-                                        : Icons.insights,
-                                  ),
-                                  label: Text(
-                                    _showEngineDetails
-                                        ? 'Hide details'
-                                        : 'Details',
-                                  ),
-                                ),
-                            ],
-                            if (_adaptiveTrial &&
-                                (_queue.visible ||
-                                    _adaptiveMetricsAtUs != null))
-                              AdaptiveBufferStatus(
-                                pending: _adaptivePending,
-                                target: _adaptiveTarget,
-                                rateMillionths: _adaptiveRateMillionths,
-                                rateStale: _adaptiveRateStale,
-                                fresh:
-                                    _adaptiveMetricsAtUs != null &&
-                                    Timeline.now >= _adaptiveMetricsAtUs! &&
-                                    Timeline.now - _adaptiveMetricsAtUs! <=
-                                        1000000,
-                                paused: _paused,
-                                lastObserved:
-                                    _gate.terminal ||
-                                    _gate.stopRequested ||
-                                    !_busy,
-                              ),
-                          ],
-                        ),
+              child: Stack(
+                children: [
+                  SingleChildScrollView(
+                    key: const Key('activity_scroll'),
+                    controller: _activityScroll,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        0,
+                        16,
+                        _busy &&
+                                _control != null &&
+                                _cancellable &&
+                                (_playbackDiagnostics || _showEngineDetails)
+                            ? 64
+                            : 12,
                       ),
-                      if (_error == null &&
-                          (_status != 'Model ready.' || _queue.visible)) ...[
-                        // A read shows its chart (#1005), which replaces the
-                        // indeterminate bar; other work keeps the bar, and a
-                        // model download keeps its determinate one.
-                        if (_readLive ||
-                            (_showEngineDetails &&
-                                _deliveryTimings.isNotEmpty)) ...[
-                          const SizedBox(height: 10),
-                          ReadChart(snapshot: _readChartSnapshot),
-                        ] else if (_busy && !_paused) ...[
-                          const SizedBox(height: 10),
-                          LinearProgressIndicator(
-                            key: const Key('activity_progress'),
-                            value: _preparing && _downloadProgress != null
-                                ? _downloadProgress!.percent / 100
-                                : null,
-                            semanticsLabel:
-                                _preparing && _downloadProgress != null
-                                ? 'Current file download'
-                                : 'Working',
-                          ),
-                        ],
-                        if (_showEngineDetails) ...[
-                          if (_readTimingText() != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: Text(
-                                _readTimingText()!,
-                                key: const Key('read_timing'),
-                              ),
-                            ),
-                          PlaybackTimeline(
-                            deliveries: _deliveryTimings,
-                            partial: !_readCompleted,
-                          ),
-                        ],
-                      ],
-                      if (_playbackDiagnostics) ...[
-                        const SizedBox(height: 10),
-                        if (_completedReadTimingSnapshot() case final snapshot?)
-                          _playbackTimingPanel(snapshot)
-                        else if (_readLive) ...[
-                          if (_provisionalReadTimingSnapshot()
-                              case final snapshot?)
-                            _playbackTimingPanel(snapshot, provisional: true)
-                          else
-                            const Text(
-                              'App callback timing unavailable.',
-                              key: Key('read_timing_provisional_unavailable'),
-                            ),
-                        ] else if (_readTimingEvents.isEmpty)
-                          Text(
-                            _readTimingUnavailableReason ??
-                                'Timing trace unavailable.',
-                            key: const Key('read_timing_unavailable'),
-                          )
-                        else if (_readTimingSnapshot() != null)
-                          const Text(
-                            'Waiting for the native timing trace to finish.',
-                            key: Key('read_timing_pending'),
-                          )
-                        else
-                          const Text(
-                            'Timing trace unavailable or inconsistent.',
-                            key: Key('read_timing_invalid'),
-                          ),
-                      ],
-                      if (_error != null)
-                        Card(
-                          color: Theme.of(context).colorScheme.errorContainer,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 12,
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const SizedBox(height: 16),
+                          AnimatedBuilder(
+                            animation: _queue,
+                            builder: (context, _) => Wrap(
+                              key: const Key('activity_controls'),
+                              spacing: 8,
+                              runSpacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Icon(
-                                  Icons.error_outline,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onErrorContainer,
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
+                                if (!_preparing && !(_busy && _control != null))
+                                  FilledButton.icon(
+                                    style: _pendingToken == null
+                                        ? null
+                                        : FilledButton.styleFrom(
+                                            backgroundColor: Theme.of(context)
+                                                .colorScheme
+                                                .secondaryContainer,
+                                            foregroundColor: Theme.of(context)
+                                                .colorScheme
+                                                .onSecondaryContainer,
+                                          ),
+                                    onPressed:
+                                        !_busy &&
+                                            !_savingStreamChoice &&
+                                            _caps != null &&
+                                            _countedReadable
+                                        ? _speak
+                                        : null,
+                                    icon: const Icon(Icons.play_arrow),
+                                    label: const Text('Speak'),
+                                  ),
+                                if (_offlineExport != null)
+                                  TextButton(
+                                    onPressed: _offlineExportStopRequested
+                                        ? null
+                                        : _stopOfflineExport,
+                                    child: const Text('Stop export'),
+                                  ),
+                                if (_preparing)
+                                  TextButton(
+                                    onPressed: _prepareStopped
+                                        ? null
+                                        : _stopPreparation,
+                                    child: const Text('Stop preparation'),
+                                  ),
+                                if (_busy && _control != null) ...[
+                                  if (_cancellable)
+                                    FilledButton.tonalIcon(
+                                      icon: const Icon(Icons.stop),
+                                      onPressed:
+                                          _gate.stopRequested || _gate.terminal
+                                          ? null
+                                          : () => _stopRead(),
+                                      label: const Text('Stop'),
+                                    ),
+                                  TextButton(
+                                    onPressed:
+                                        _audioReady &&
+                                            !_controlPending &&
+                                            !_gate.stopRequested &&
+                                            !_gate.terminal
+                                        ? _togglePause
+                                        : null,
+                                    child: Text(_paused ? 'Resume' : 'Pause'),
+                                  ),
+                                  if (!_cancellable)
+                                    const Tooltip(
+                                      message: 'Stop is unavailable for this engine.',
+                                      child: Text('Stop unavailable'),
+                                    ),
+                                ],
+                                if (_replayPlayer != null)
+                                  TextButton(
+                                    onPressed: _stopReplay,
+                                    child: const Text('Stop'),
+                                  ),
+                                if (_replayed && _replayPlayer == null)
+                                  TextButton(
+                                    onPressed: !_busy && _caps != null
+                                        ? () => _speak(renderAgain: true)
+                                        : null,
+                                    child: const Text('Render again'),
+                                  ),
+                                if (_pendingToken != null) ...[
+                                  FilledButton(
+                                    onPressed: _busy ? null : _saveRead,
+                                    child: const Text('Save read'),
+                                  ),
+                                  TextButton(
+                                    onPressed: _busy ? null : _discardRead,
+                                    child: const Text('Discard read'),
+                                  ),
+                                ],
+                                if (_error == null &&
+                                    (_status != 'Model ready.' ||
+                                        _queue.visible)) ...[
+                                  Icon(
+                                    _busy
+                                        ? Icons.graphic_eq
+                                        : Icons.multitrack_audio,
+                                    size: 20,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                  ),
+                                  Semantics(
+                                    key: const Key('status'),
+                                    container: true,
+                                    liveRegion: true,
+                                    child: Text(
+                                      _status,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                    ),
+                                  ),
+                                  if (_preparing &&
+                                      _downloadProgress != null) ...[
+                                    Text(
+                                      '${_downloadProgress!.percent}%',
+                                      key: const Key('download_percent'),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                    ),
+                                    Text(
+                                      'Current file · ${_downloadProgress!.completedMb.toStringAsFixed(0)} / ${_downloadProgress!.totalMb.toStringAsFixed(0)} MB',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall,
+                                    ),
+                                    if (_downloadProgress!.speedMb > 0)
                                       Text(
-                                        _status == 'Model ready.'
-                                            ? 'Could not complete action'
-                                            : _status,
-                                        key: const Key('status'),
+                                        '${_downloadProgress!.speedMb.toStringAsFixed(1)} MB/s',
                                         style: Theme.of(context)
                                             .textTheme
-                                            .titleSmall,
+                                            .bodySmall,
                                       ),
-                                      Semantics(
-                                        key: const Key('error_announcement'),
-                                        container: true,
-                                        liveRegion: true,
-                                        child: Text(
-                                          _error!,
-                                          key: const Key('error'),
-                                        ),
+                                  ],
+                                  if (_queue.visible)
+                                    SoftwareQueueStatus(value: _queue.display),
+                                  if (_bufferSnapshot != null)
+                                    Text(
+                                      '${_bufferSnapshot!.label}${_bufferRate == null ? '' : ' Sample rate: $_bufferRate Hz.'}',
+                                    ),
+                                  if (_bufferSnapshotUnavailable)
+                                    const Text(
+                                      'Final software callback counters unavailable.',
+                                    ),
+                                  if (_busy &&
+                                      _follower != null &&
+                                      (!_follower!.valid ||
+                                          _follower!.suspended))
+                                    const Tooltip(
+                                      message: 'Audio continues, but the reading position could not be verified.',
+                                      child: Text(
+                                        'Following unavailable',
+                                        key: Key('following_unavailable'),
                                       ),
-                                      if (_errorDetails != null &&
-                                          _error == _detailsErrorLabel) ...[
-                                        TextButton.icon(
-                                          onPressed: () => setState(
-                                            () => _showErrorDetails =
-                                                !_showErrorDetails,
-                                          ),
-                                          icon: Icon(
-                                            _showErrorDetails
-                                                ? Icons.expand_less
-                                                : Icons.expand_more,
-                                          ),
-                                          label: Text(
-                                            _showErrorDetails
-                                                ? 'Hide technical details'
-                                                : 'Technical details',
-                                          ),
-                                        ),
-                                        if (_showErrorDetails)
-                                          ConstrainedBox(
-                                            constraints: const BoxConstraints(
-                                              maxHeight: 120,
-                                            ),
-                                            child: SingleChildScrollView(
-                                              child: SelectableText(
-                                                _errorDetails!,
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ],
+                                    ),
+                                  if (_readTimingText() != null ||
+                                      _deliveryTimings.isNotEmpty)
+                                    TextButton.icon(
+                                      onPressed: () => setState(
+                                        () => _showEngineDetails =
+                                            !_showEngineDetails,
+                                      ),
+                                      icon: Icon(
+                                        _showEngineDetails
+                                            ? Icons.expand_less
+                                            : Icons.insights,
+                                      ),
+                                      label: Text(
+                                        _showEngineDetails
+                                            ? 'Hide details'
+                                            : 'Details',
+                                      ),
+                                    ),
+                                ],
+                                if (_adaptiveTrial &&
+                                    (_queue.visible ||
+                                        _adaptiveMetricsAtUs != null))
+                                  AdaptiveBufferStatus(
+                                    pending: _adaptivePending,
+                                    target: _adaptiveTarget,
+                                    rateMillionths: _adaptiveRateMillionths,
+                                    rateStale: _adaptiveRateStale,
+                                    fresh:
+                                        _adaptiveMetricsAtUs != null &&
+                                        Timeline.now >= _adaptiveMetricsAtUs! &&
+                                        Timeline.now - _adaptiveMetricsAtUs! <=
+                                            1000000,
+                                    paused: _paused,
+                                    lastObserved:
+                                        _gate.terminal ||
+                                        _gate.stopRequested ||
+                                        !_busy,
                                   ),
-                                ),
                               ],
                             ),
                           ),
-                        ),
-                    ],
+                          if (_error == null &&
+                              (_status != 'Model ready.' ||
+                                  _queue.visible)) ...[
+                            // A read shows its chart (#1005), which replaces the
+                            // indeterminate bar; other work keeps the bar, and a
+                            // model download keeps its determinate one.
+                            if (_readLive ||
+                                (_showEngineDetails &&
+                                    _deliveryTimings.isNotEmpty)) ...[
+                              const SizedBox(height: 10),
+                              ReadChart(snapshot: _readChartSnapshot),
+                            ] else if (_busy && !_paused) ...[
+                              const SizedBox(height: 10),
+                              LinearProgressIndicator(
+                                key: const Key('activity_progress'),
+                                value: _preparing && _downloadProgress != null
+                                    ? _downloadProgress!.percent / 100
+                                    : null,
+                                semanticsLabel:
+                                    _preparing && _downloadProgress != null
+                                    ? 'Current file download'
+                                    : 'Working',
+                              ),
+                            ],
+                            if (_showEngineDetails) ...[
+                              if (_readTimingText() != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 12),
+                                  child: Text(
+                                    _readTimingText()!,
+                                    key: const Key('read_timing'),
+                                  ),
+                                ),
+                              PlaybackTimeline(
+                                deliveries: _deliveryTimings,
+                                partial: !_readCompleted,
+                              ),
+                            ],
+                          ],
+                          if (_playbackDiagnostics) ...[
+                            const SizedBox(height: 10),
+                            if (_completedReadTimingSnapshot()
+                                case final snapshot?)
+                              _playbackTimingPanel(snapshot)
+                            else if (_readLive) ...[
+                              if (_provisionalReadTimingSnapshot()
+                                  case final snapshot?)
+                                _playbackTimingPanel(
+                                  snapshot,
+                                  provisional: true,
+                                )
+                              else
+                                const Text(
+                                  'App callback timing unavailable.',
+                                  key: Key(
+                                    'read_timing_provisional_unavailable',
+                                  ),
+                                ),
+                            ] else if (_readTimingEvents.isEmpty)
+                              Text(
+                                _readTimingUnavailableReason ??
+                                    'Timing trace unavailable.',
+                                key: const Key('read_timing_unavailable'),
+                              )
+                            else if (_readTimingSnapshot() != null)
+                              const Text(
+                                'Waiting for the native timing trace to finish.',
+                                key: Key('read_timing_pending'),
+                              )
+                            else
+                              const Text(
+                                'Timing trace unavailable or inconsistent.',
+                                key: Key('read_timing_invalid'),
+                              ),
+                          ],
+                          if (_error != null)
+                            Card(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .errorContainer,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onErrorContainer,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            _status == 'Model ready.'
+                                                ? 'Could not complete action'
+                                                : _status,
+                                            key: const Key('status'),
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleSmall,
+                                          ),
+                                          Semantics(
+                                            key: const Key(
+                                              'error_announcement',
+                                            ),
+                                            container: true,
+                                            liveRegion: true,
+                                            child: Text(
+                                              _error!,
+                                              key: const Key('error'),
+                                            ),
+                                          ),
+                                          if (_errorDetails != null &&
+                                              _error == _detailsErrorLabel) ...[
+                                            TextButton.icon(
+                                              onPressed: () => setState(
+                                                () => _showErrorDetails =
+                                                    !_showErrorDetails,
+                                              ),
+                                              icon: Icon(
+                                                _showErrorDetails
+                                                    ? Icons.expand_less
+                                                    : Icons.expand_more,
+                                              ),
+                                              label: Text(
+                                                _showErrorDetails
+                                                    ? 'Hide technical details'
+                                                    : 'Technical details',
+                                              ),
+                                            ),
+                                            if (_showErrorDetails)
+                                              ConstrainedBox(
+                                                constraints:
+                                                    const BoxConstraints(
+                                                      maxHeight: 120,
+                                                    ),
+                                                child: SingleChildScrollView(
+                                                  child: SelectableText(
+                                                    _errorDetails!,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                  if (_busy && _control != null && _cancellable)
+                    AnimatedBuilder(
+                      animation: _activityScroll,
+                      builder: (context, _) {
+                        if (!_activityScroll.hasClients ||
+                            _activityScroll.offset <= 0) {
+                          return const SizedBox.shrink();
+                        }
+                        return Positioned(
+                          right: 16,
+                          bottom: 8,
+                          child: FilledButton.tonalIcon(
+                            key: const Key('pinned_stop'),
+                            icon: const Icon(Icons.stop),
+                            onPressed: _gate.stopRequested || _gate.terminal
+                                ? null
+                                : () => _stopRead(),
+                            label: const Text('Stop'),
+                          ),
+                        );
+                      },
+                    ),
+                ],
               ),
             ),
           ),

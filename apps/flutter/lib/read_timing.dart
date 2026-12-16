@@ -475,6 +475,8 @@ class ReadTimingReducer {
           'trim',
           'row_completion',
           'ordered_wait',
+          'piece_ready',
+          'callback',
           'delivery',
         }.contains(stage))
           throw const ReadTimingFormatException('unknown stage');
@@ -541,7 +543,11 @@ class ReadTimingReducer {
           rate == null || rate <= 0 || deliveredSamples == null
           ? null
           : (deliveredSamples * 1000 / rate).round();
-      final pieceStages = stages[id] ?? const <String, ReadTimingStage>{};
+      final pieceStages = <String, ReadTimingStage>{
+        'piece_ready': const ReadTimingStage('unsupported'),
+        'callback': const ReadTimingStage('unsupported'),
+        ...?stages[id],
+      };
       final arrival = pieceStages['delivery']?.offsetMs;
       pieces.add(
         ReadTimingPiece(

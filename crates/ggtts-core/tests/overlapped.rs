@@ -621,31 +621,34 @@ fn c2_each_piece_arrives_before_chunk_k_plus_2_begins() {
 #[test]
 fn c3_a_cancelled_render_stops_with_nothing_further_kept() {
     let paragraphs = &stories()[2];
-    let mut e = SplitFake::new(0);
-    let opts = opts_for("overlapped", 0);
-    let signal = CancelSignal::new();
-    let mut cancel_after_first = |_: usize| {
-        signal.cancel();
-        Ok(())
-    };
-    let r = run(
-        &mut e,
-        paragraphs,
-        &opts,
-        &mut DurationJudge,
-        Some(&signal),
-        Some(&mut cancel_after_first),
-    );
-    assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
-    assert_eq!(r.pieces, [0]);
-    assert!(!e.lines().iter().any(|l| l.starts_with("gen 2 ")));
+    for observe in [false, true] {
+        let mut e = SplitFake::new(0);
+        let mut opts = opts_for("overlapped", 0);
+        opts.measure_timings = observe;
+        let signal = CancelSignal::new();
+        let mut cancel_after_first = |_: usize| {
+            signal.cancel();
+            Ok(())
+        };
+        let r = run(
+            &mut e,
+            paragraphs,
+            &opts,
+            &mut DurationJudge,
+            Some(&signal),
+            Some(&mut cancel_after_first),
+        );
+        assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
+        assert_eq!(r.pieces, [0]);
+        assert!(!e.lines().iter().any(|l| l.starts_with("gen 2 ")));
 
-    let mut e = SplitFake::new(0);
-    let signal = CancelSignal::new();
-    signal.cancel();
-    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, Some(&signal), None);
-    assert!(matches!(r.read, Err(RenderError::Stopped)));
-    assert!(e.lines().is_empty(), "{:?}", e.lines());
+        let mut e = SplitFake::new(0);
+        let signal = CancelSignal::new();
+        signal.cancel();
+        let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, Some(&signal), None);
+        assert!(matches!(r.read, Err(RenderError::Stopped)));
+        assert!(e.lines().is_empty(), "{:?}", e.lines());
+    }
 }
 
 /// A judge that faults after its first draw.
@@ -1522,6 +1525,97 @@ fn a_later_rows_decode_can_finish_before_an_earlier_row_without_reordering_outpu
         second_decode_end < first_row_end,
         "later row must decode first: {lines:?}"
     );
+}
+
+/// The same monotonic origin follows the true row-stop and decoder worker clocks.
+#[test]
+fn piece_stage_observations_follow_planted_delays_and_keep_delivery_order() {
+    use ggtts_core::read_timing::{events_for_observed_read, ObservedBoundaries};
+    use std::time::Instant;
+
+    struct DelayedJudge(u64);
+    impl Judge for DelayedJudge {
+        fn judge(&mut self, p: &Profile, samples: &[f32], rate: u32, text: &str) -> ggtts_core::audio::Judgement {
+            std::thread::sleep(Duration::from_millis(self.0));
+            DurationJudge.judge(p, samples, rate, text)
+        }
+    }
+
+    let paragraphs = &stories()[2];
+    let observe = |row_delay, decode_delay, judge_delay, row_ends, enabled| {
+        let mut engine = batching(4);
+        engine.gen.refills = true;
+        engine.gen.reverse_ends = true;
+        engine.gen.row_ends = row_ends;
+        engine.gen.delay = Duration::from_millis(row_delay);
+        engine.dec.delay = Duration::from_millis(decode_delay);
+        let profile = *engine.profile();
+        let plan = plan_story(&profile, paragraphs).unwrap();
+        let origin = Instant::now();
+        let mut callbacks = Vec::new();
+        let mut opts = opts_for("batched", 0);
+        opts.measure_timings = enabled;
+        let result = run(
+            &mut engine,
+            paragraphs,
+            &opts,
+            &mut DelayedJudge(judge_delay),
+            Some(&CancelSignal::new()),
+            Some(&mut |_| {
+                callbacks.push(origin.elapsed().as_millis() as u64);
+                Ok(())
+            }),
+        );
+        assert_eq!(result.pieces, [0, 1, 2, 3, 4, 5]);
+        let read = result.read.unwrap();
+        let values = events_for_observed_read(
+            "r0",
+            &read,
+            &plan,
+            &paragraphs.join("\n"),
+            &profile,
+            &callbacks,
+            Some(ObservedBoundaries {
+                origin,
+                callback_end_ms: &callbacks,
+            }),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|event| event.to_json())
+        .collect::<Vec<_>>();
+        (values, bits(&read.samples))
+    };
+    let (stages, traced_pcm) = observe(90, 20, 40, true, true);
+    let (old, untraced_pcm) = observe(0, 0, 0, false, false);
+    assert_eq!(traced_pcm, untraced_pcm, "timing must preserve all PCM bits");
+    let (no_row_callback, _) = observe(0, 0, 0, false, true);
+    fn stage(events: &[Value], order: u64, stage: &str) -> Value {
+        events
+            .iter()
+            .find(|v| v["ev"] == "piece_stage" && v["order"] == order && v["stage"] == stage)
+            .unwrap()
+            .clone()
+    }
+    let offset = |i, name| stage(&stages, i, name)["offset_ms"].as_u64().unwrap();
+    let duration = |i, name| stage(&stages, i, name)["duration_ms"].as_u64().unwrap();
+    assert!(offset(1, "row_completion") >= offset(2, "row_completion") + 89);
+    assert!(offset(2, "decode") + duration(2, "decode") < offset(1, "row_completion"));
+    assert!(duration(2, "decode") >= 19);
+    assert!(duration(2, "judge") >= 39);
+    assert_eq!(offset(2, "ordered_wait"), offset(2, "decode") + duration(2, "decode"));
+    assert!(duration(2, "ordered_wait") >= 80);
+    assert!(offset(2, "ordered_wait") + duration(2, "ordered_wait") <= offset(2, "judge"));
+    assert!(offset(2, "judge") + duration(2, "judge") <= offset(2, "piece_ready"));
+    assert!(offset(2, "piece_ready") <= offset(2, "delivery"));
+    assert!(offset(1, "delivery") <= offset(2, "delivery"));
+    assert_eq!(stage(&stages, 2, "generate")["status"], "unsupported");
+    assert_eq!(stage(&no_row_callback, 2, "row_completion")["status"], "unsupported");
+    for name in ["row_completion", "decode", "judge", "ordered_wait", "piece_ready"] {
+        let missing = stage(&old, 2, name);
+        assert_eq!(missing["status"], "unsupported");
+        assert!(missing.get("offset_ms").is_none() && missing.get("duration_ms").is_none());
+    }
 }
 
 #[test]

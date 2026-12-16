@@ -80,16 +80,32 @@ does not extend `ggtts-trace/3`: that format records model/replay events. Timing
 events use a per-read `read_start` monotonic origin, opaque read and piece IDs,
 and piece order. They contain no text, paths or PCM. Planned readiness is an
 estimate from the same `predict_playback` inputs used by live hold planning;
-measured callback delivery has its own observed offset. Per-piece decode, judge
-and trim durations are recorded when measured; shared batch generation is not
-apportioned to rows and its per-piece stage is marked unsupported. When measured,
-`read_end.generation_ms` carries the aggregate generation wall time for the read.
-It can support read-level retained RTF, but must not be treated as a piece's
-generation time. Unavailable stages are explicitly marked unsupported. A piece
-plan carries source character indices
-only when every rendered chunk exactly matches forward in the source; otherwise
-all source spans are omitted. Row-completion and ordered-wait offsets remain
-unsupported because their pipeline clock is not joined to the callback clock.
+measured callback delivery has its own observed offset. A piece plan carries
+zero-based source character indices only when every rendered chunk exactly
+matches forward in the source. The piece ID is the zero-based plan ordinal within
+the read. Neither ID identifies a passage, model or device.
+
+Recorded instants come from the same host monotonic clock, with zero established
+by the binding after plan and option resolution, before synthesis. Offsets are
+whole milliseconds since that origin. Intervals use the difference of the
+quantized end and start offsets. An observed zero-length interval is possible at
+this resolution. These intervals may overlap across pieces and across stages.
+
+| Stage | Owner and boundary |
+| --- | --- |
+| `row_completion` | Scheduler return from a standalone generation, or receipt of the backend's logical row-end callback. Backends without that callback leave it unsupported for batched rows. |
+| `decode` | Decoder start through PCM availability for the final draw. Carried decode starts at the first processed block and its elapsed span may include time between blocks. |
+| `ordered_wait` | Final draw's PCM availability until the scheduler takes the result for ordered judging. This includes time behind predecessors or between scheduler polls. |
+| `judge` | The judge's entry and return on the final draw. Rejected draws can move later boundaries. |
+| `piece_ready` | After final judging, the kept-codes observer if present, and any trim. The piece can now join the read. |
+| `callback` | Binding entry to and return from the audio sink. The entry is also published as the existing `delivery` offset. Callback time can include backpressure. |
+
+The standalone `generate` duration can include redraws. The `trim` duration covers the kept audio.
+Shared batch generation is unsupported per piece. When measured,
+`read_end.generation_ms` carries aggregate generation wall time for read-level
+retained RTF. Earlier traces may have duration-only decode and judge readings and
+omit some boundaries. Consumers show unavailable observations as unsupported,
+without offsets or durations.
 
 Each successful piece delivery carries its raw decoded sample count and decoder
 rate, trim edge counts, frame count and stop reason, plus exact piece-local

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../lib/output_timing.dart';
 import '../lib/read_timing.dart';
 import 'sha256.dart';
 
@@ -281,6 +282,7 @@ void _validateTracePrivacy(ReadTimingTrace trace) {
       'delivered_samples',
       'ranges',
     },
+    'output_observation': {...common, ...outputTimingFields},
     'read_end': {
       ...common,
       'status',
@@ -412,7 +414,7 @@ Map<String, int?> _validateSnapshotPrivacy(Map<String, Object?> snapshot, String
   const fields = {
     'format', 'read_id', 'clock_origin', 'completion', 'presentation',
     'generation_ms', 'retained_audio_ms', 'retained_rtf', 'legacy_rtf',
-    'estimated_retained_sample_ms', 'pieces', 'app_clock_origin', 'app_clock_ms',
+    'estimated_retained_sample_ms', 'pieces', 'app_clock_origin', 'app_clock_ms', 'output_observations',
   };
   _allowKeys(snapshot, fields, 'snapshot for $label');
   const required = {
@@ -453,6 +455,15 @@ Map<String, int?> _validateSnapshotPrivacy(Map<String, Object?> snapshot, String
     }
     if (clock['tap'] != 0) throw FormatException('app clock tap must be zero for $label');
     appClockMs = Map<String, int?>.from(clock);
+  }
+  if (snapshot.containsKey('output_observations')) {
+    final output = snapshot['output_observations'];
+    if (output is! List) throw FormatException('invalid output observations for $label');
+    for (final observation in output) {
+      if (observation is! Map) throw FormatException('invalid output observation for $label');
+      _allowKeys(observation, outputTimingFields, 'output observation for $label');
+      OutputTimingObservation.fromJson(Map<String, Object?>.from(observation));
+    }
   }
   if (snapshot['pieces'] is! List) throw FormatException('snapshot pieces are invalid for $label');
   for (final value in snapshot['pieces'] as List) {

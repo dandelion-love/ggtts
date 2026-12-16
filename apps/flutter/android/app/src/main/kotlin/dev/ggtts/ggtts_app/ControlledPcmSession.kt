@@ -15,6 +15,7 @@ internal interface ControlledPcmSink {
     fun routeReady(): Boolean = true
     /** Adaptive head is software progress, not proof of audible continuity. */
     fun adaptiveHead(): Long = head()
+    fun diagnosticHead(): Long? = adaptiveHead()
     fun adaptiveObservation(): LongArray = longArrayOf(routeRevision(), if (presentationValid()) 1 else 0, if (routeReady()) 1 else 0)
     fun recoveryRoute(): Int? = null
     /** Optional timestamp sample; it never changes output state. */
@@ -63,6 +64,8 @@ internal class ControlledPcmSession(
     private var submitted = 0L
     private var written = 0L
     private var head = 0L
+    private var diagnosticHead = 0L
+    private var diagnosticHeadReset = false
     private var paused = false
     private var capacity = 0
     private val pending = ArrayDeque<FloatArray>()
@@ -85,6 +88,8 @@ internal class ControlledPcmSession(
         submitted = 0
         written = 0
         head = 0
+        diagnosticHead = 0
+        diagnosticHeadReset = false
         paused = false
         capacity = pcmQueueCapacity(rate)
         clearPending()
@@ -159,6 +164,28 @@ internal class ControlledPcmSession(
         pending.clear()
         pendingOffset = 0
         queued = 0
+    }
+
+    /** Passive accounting. A bad diagnostic cursor never pauses, flushes or invalidates output. */
+    @Synchronized fun outputTiming(session: Long): LongArray {
+        val target = requireSession(session)
+        val before = target.adaptiveObservation()
+        var cursor = -1L
+        if (!diagnosticHeadReset && before.size == 3 && before[1] == 1L && before[2] == 1L) {
+            val candidate = runCatching { target.diagnosticHead() }.getOrNull()
+            val after = target.adaptiveObservation()
+            if (candidate != null && before.contentEquals(after)) {
+                if (candidate in maxOf(head, diagnosticHead)..written) {
+                    diagnosticHead = candidate
+                    cursor = candidate
+                } else {
+                    diagnosticHeadReset = true
+                }
+            }
+        }
+        val epoch = target.routeRevision()
+        if (before.getOrNull(0) != epoch) cursor = -1L
+        return longArrayOf(epoch, submitted, written, queued.toLong(), cursor, if (paused) 1L else 0L)
     }
 
     @Synchronized fun snapshot(session: Long): Snapshot {

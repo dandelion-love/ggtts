@@ -372,6 +372,7 @@ class Driver {
     String button = 'Speak',
     bool captureTimingTrace = false,
     bool observeAdaptiveRtf = false,
+    bool observeReplayHandoff = false,
   }) async {
     final timingDirectory = Directory(
       '${(await readAppSupportDirectory()).path}/playback-diagnostics',
@@ -412,9 +413,10 @@ class Driver {
         await tap(diagnostics);
       }
     }
-    final observation =
-        tester.state(find.byType(ReadPage)) as ReplayHandoffObservation;
-    final previousReadId = observation.readIdForTesting;
+    final observation = observeReplayHandoff
+        ? tester.state(find.byType(ReadPage)) as ReplayHandoffObservation
+        : null;
+    final previousReadId = observation?.readIdForTesting;
     final clock = Stopwatch()..start();
     // On the phone's clock, so tool/device_flows.py can match the engine's own
     // log (logcat) to this read: its gaps and per-frame step times.
@@ -434,12 +436,11 @@ class Driver {
       r'Generation: RTF [0-9]+\.[0-9]+ \(slowest of last 3 windows\)',
     );
     void tick() {
-      final page = find.byType(ReadPage);
-      if (page.evaluate().isNotEmpty) {
-        final handoff = (tester.state(
-          page,
-        ) as ReplayHandoffObservation).replayHandoffForTesting;
-        replayHandoff ??= currentReplayHandoff(previousReadId, handoff);
+      if (observation != null && previousReadId != null) {
+        replayHandoff ??= currentReplayHandoff(
+          previousReadId,
+          observation.replayHandoffForTesting,
+        );
       }
       if (observeAdaptiveRtf) {
         final line = text(adaptiveStatus);
@@ -1006,6 +1007,7 @@ void main() {
     await d.enterText(storyStart);
     final rendered = await d.speak(
       'story start, rendered',
+      observeReplayHandoff: true,
       limit: const Duration(minutes: 8),
     );
     d.mustComplete(rendered);
@@ -1014,6 +1016,7 @@ void main() {
     }
     final again = await d.speak(
       'story start, spoken again',
+      observeReplayHandoff: true,
       limit: const Duration(minutes: 3),
     );
     if (again['ended'] != 'completed') {
@@ -1026,6 +1029,7 @@ void main() {
     );
     final forced = await d.speak(
       'story start, render again',
+      observeReplayHandoff: true,
       button: 'Render again',
       limit: const Duration(minutes: 8),
     );

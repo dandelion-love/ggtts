@@ -63,7 +63,7 @@ that a merge places under a released heading is caught.
 
 ### Measured speed
 
-Both devices completed the 24-passage reference profile after cooling and a warm-up. The values describe these reference runs. In separate repeated tests of v1.0.10 and earlier integrated build a01873f0, the paired differences fell within the measured same-build variation. [Resident controls](https://github.com/dandelion-love/ggtts/pull/1081).
+Both devices completed the 24-passage reference profile after cooling and a warm-up. The values describe these reference runs. In separate repeated resident tests of v1.0.10 and earlier integrated build a01873f0, the paired medians in completed comparisons fell within the measured same-build variation. The interrupted Tab S9 visible comparison was inconclusive. [Resident controls](https://github.com/dandelion-love/ggtts/pull/1081).
 
 - **Galaxy Z Fold5 (unfolded).** Estimated retained start median 7.90 s, worst 15.91 s across 24/24. Largest modeled delivery shortage 1,014 ms on hk-100-b. Aggregate retained RTF 0.838 (v1.0.10 reference 0.828).
 - **Galaxy Tab S9.** Estimated retained start median 6.58 s, worst 9.54 s across 24/24. Largest modeled delivery shortage 135 ms across 24/24. Aggregate retained RTF 0.682 (v1.0.10 reference 0.703).

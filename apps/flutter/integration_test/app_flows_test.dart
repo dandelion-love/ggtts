@@ -22,6 +22,8 @@ import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
+import 'replay_check.dart';
+
 // Texts come from the runner, which reads them from the repository's public
 // fixtures and pushes them as JSON to this app's external files folder
 // (FLOW_TEXTS_FILE names the file); this file holds no copy of them. A file, not
@@ -410,6 +412,9 @@ class Driver {
         await tap(diagnostics);
       }
     }
+    final observation =
+        tester.state(find.byType(ReadPage)) as ReplayHandoffObservation;
+    final previousReadId = observation.readIdForTesting;
     final clock = Stopwatch()..start();
     // On the phone's clock, so tool/device_flows.py can match the engine's own
     // log (logcat) to this read: its gaps and per-frame step times.
@@ -419,6 +424,7 @@ class Driver {
     var empty = false;
     var heard = false;
     double? firstAudioWall;
+    Duration? replayHandoff;
     String? adaptiveRtf;
     final adaptiveStatus = find.descendant(
       of: find.byKey(const Key('adaptive_buffer_status')),
@@ -428,6 +434,13 @@ class Driver {
       r'Generation: RTF [0-9]+\.[0-9]+ \(slowest of last 3 windows\)',
     );
     void tick() {
+      final page = find.byType(ReadPage);
+      if (page.evaluate().isNotEmpty) {
+        final handoff = (tester.state(
+          page,
+        ) as ReplayHandoffObservation).replayHandoffForTesting;
+        replayHandoff ??= currentReplayHandoff(previousReadId, handoff);
+      }
       if (observeAdaptiveRtf) {
         final line = text(adaptiveStatus);
         if (line != null && recentRtf.hasMatch(line)) adaptiveRtf = line;
@@ -508,10 +521,13 @@ class Driver {
         find.textContaining('Software callbacks:'),
       ),
       'timing_line': timing,
-      'first_audio_s': firstAudio == null
+      'first_audio_s': replayHandoff != null
+          ? replayHandoff!.inMicroseconds / 1000000
+          : firstAudio == null
           ? null
           : double.parse(firstAudio.group(1)!),
       'first_audio_wall_s': firstAudioWall,
+      'replay_handoff_ms': replayHandoff?.inMilliseconds,
       'ui_empty_transitions': uiEmptyTransitions,
       'decoder': text(find.byKey(const Key('active_codec_runtime'))),
       'wall_s': clock.elapsedMilliseconds / 1000,
@@ -993,7 +1009,7 @@ void main() {
       limit: const Duration(minutes: 8),
     );
     d.mustComplete(rendered);
-    if ('${rendered['timing_line']}'.contains('replayed')) {
+    if (rendered['replay_handoff_ms'] != null) {
       throw StateError('The first read replayed: ${rendered['timing_line']}');
     }
     final again = await d.speak(
@@ -1003,17 +1019,10 @@ void main() {
     if (again['ended'] != 'completed') {
       throw StateError('The replay ${again['ended']}: ${again['status']}');
     }
-    final timing = '${again['timing_line']}';
-    if (!timing.contains('saved audio replayed')) {
-      throw StateError('Speaking the same text again rendered it: $timing');
-    }
-    final first = again['first_audio_s'] as double?;
-    if (first == null || first >= 1.0) {
-      throw StateError('The replay started after $first s, not under 1 s');
-    }
+    final first = requireReplayHandoff(again['replay_handoff_ms'] as int?);
     d.record.notes.add(
       'rendered first audio ${rendered['first_audio_s']} s, '
-      'replayed first audio $first s',
+      'replayed first audio ${first.inMilliseconds} ms',
     );
     final forced = await d.speak(
       'story start, render again',
@@ -1021,7 +1030,7 @@ void main() {
       limit: const Duration(minutes: 8),
     );
     d.mustComplete(forced);
-    if ('${forced['timing_line']}'.contains('replayed')) {
+    if (forced['replay_handoff_ms'] != null) {
       throw StateError('Render again replayed: ${forced['timing_line']}');
     }
   }, timeout: const Duration(minutes: 25));

@@ -28,6 +28,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the live benchmark profile against the size fixture
+        run: python3 apps/flutter/tool/test_device_flows.py
       - name: Test release publication decisions
         run: bash scripts/test_publish_release.sh
       - name: Test the published-release check (release-timings.json's sum is checked when present, not required)
@@ -1350,6 +1352,24 @@ jobs:
           cd "$RUNNER_TEMP"
           python -c "import ggtts; print(ggtts.VERSION, ggtts.COMMIT, ggtts.ENGINES)"
           python -m pytest -v -rs "$GITHUB_WORKSPACE/crates/ggtts-py/tests"
+
+  flutter-live-benchmark:
+    name: Flutter live benchmark tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, pinned
+        run: |
+          set -eu
+          git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Live benchmark tests
+        working-directory: apps/flutter
+        run: flutter test test/live_benchmark_test.dart test/paired_native_hold_test.dart
 
   flutter-packaging:
     name: Flutter packaging (${{ matrix.platform }}), the release's app recipe

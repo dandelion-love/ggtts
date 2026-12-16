@@ -50,6 +50,21 @@ the stages' sum.
 
 ## Timing trace replay
 
+For a published release, download its replay archive and the matching checksum
+inventory from the repository at the release tag, then verify before unpacking:
+
+```sh
+gh release download v1.0.10 -p timing-replay.zip
+git show v1.0.10:benchmarks/releases/v1.0.10/SHA256SUMS.txt > SHA256SUMS.txt
+sha256sum --ignore-missing -c SHA256SUMS.txt
+unzip timing-replay.zip -d replay-download
+cd replay-download/apps/flutter
+dart run tool/replay_read_timing.dart --bundle ../../timing-replay --out ../../replayed
+```
+
+The archive contains the replay tool and its fixture alongside `timing-replay/`.
+The command above uses those archived sources and needs no model or phone.
+
 A release with timing diagnostics stores a hash-pinned, text-free bundle under
 `<version>/timing-replay/`. Build it from each measured
 `device_flows.py --flows live-benchmark` output directory, assigning a stable

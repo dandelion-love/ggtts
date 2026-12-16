@@ -1,3 +1,5 @@
+import 'package:ggtts_app/read_chart.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -157,6 +159,38 @@ void main() {
     ], completed: false);
     expect(failed.completed, isFalse);
     expect(failed.rtf, isNull);
+  });
+
+  test('piece message hold is accepted only when verified and in bounds', () {
+    expect(
+      embeddedHoldAfterMsFromMessage(
+        {'embeddedHoldAfterMs': 500}['embeddedHoldAfterMs'],
+        2000,
+      ),
+      500,
+    );
+    expect(embeddedHoldAfterMsFromMessage(null, 2000), isNull);
+    expect(embeddedHoldAfterMsFromMessage(-1, 2000), isNull);
+    expect(embeddedHoldAfterMsFromMessage(2001, 2000), isNull);
+    expect(embeddedHoldAfterMsFromMessage('500', 2000), isNull);
+  });
+
+  test('embedded hold is counted once and late delivery leaves a gap', () {
+    const text = LiveBenchmarkText('fixture', 1, 'x');
+    final read = LiveRead.of(text, const [
+      DeliveryTiming(7464, 3660, embeddedHoldAfterMs: 500),
+      DeliveryTiming(4517, 857),
+    ], completed: true);
+    expect(read.audioMs, 4517);
+    expect(read.silenceMs, 857);
+    expect(read.longestGapMs, 857);
+    final chart = ReadChartModel.of(const [
+      DeliveryTiming(7464, 3660, embeddedHoldAfterMs: 500),
+      DeliveryTiming(4517, 857),
+    ]);
+    expect(chart.pieces.last.holdMs, 500);
+    expect(chart.pieces.last.playStartMs, 11981);
+    expect(chart.playEndMs, 12838);
   });
 
   test('legacy benchmark rows load without fabricated timing evidence', () {

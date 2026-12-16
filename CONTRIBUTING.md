@@ -176,6 +176,14 @@ into `rc-gate.json`, which the promotion pull request carries.
 cold on each reference phone at the release commit and commit the results under `benchmarks/releases/<version>/`
 ([benchmarks/releases/README.md](benchmarks/releases/README.md)). Keep `benchmark-fold5.json`,
 `benchmark-tabs9.json`, `benchmark-screens.zip` and `timing-replay.zip` there with entries in `SHA256SUMS.txt`.
+Build the screenshot archive from the reviewed PNGs for both devices, then add its digest to the complete inventory:
+
+```sh
+cd benchmarks/releases/vX.Y.Z
+zip -j benchmark-screens.zip benchmark-fold5-details-*.png benchmark-tabs9-details-*.png
+sha256sum benchmark-screens.zip  # update its line in SHA256SUMS.txt
+```
+
 The tag workflow checks each digest against that inventory, copies the four files into `dist/`, attests them with the
 release archives, publishes them, and supplies their sums to `verify-published`. The release notes link the published
 assets in their "Measured speed" section. Do not upload these assets manually.

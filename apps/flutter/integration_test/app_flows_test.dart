@@ -425,7 +425,7 @@ class Driver {
       matching: find.byType(Text),
     );
     final recentRtf = RegExp(
-      r'Generation: RTF [0-9]+\.[0-9]+ \(slowest recent\)',
+      r'Generation: RTF [0-9]+\.[0-9]+ \(slowest of last 3 windows\)',
     );
     void tick() {
       if (observeAdaptiveRtf) {

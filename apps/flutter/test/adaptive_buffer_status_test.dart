@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/adaptive_buffer_status.dart';
 import 'package:ggtts_app/adaptive_trial_output.dart';
+import 'package:ggtts_app/playback_timeline.dart';
 
 void main() {
   test('timestamp precedes a delayed metrics snapshot', () {
@@ -53,7 +56,7 @@ void main() {
       await show(tester, pending: row.$1, target: 100, rate: 420000);
       expect(find.textContaining(row.$3), findsOneWidget);
       expect(
-        find.textContaining('Generation: RTF 2.38 (slowest recent)'),
+        find.textContaining('Generation: RTF 2.38 (slowest of last 3 windows)'),
         findsOneWidget,
       );
       expect(tester.widget<Icon>(find.byIcon(Icons.circle)).color, row.$2);
@@ -62,6 +65,38 @@ void main() {
     expect(find.textContaining('99% of target'), findsOneWidget);
     expect(tester.widget<Icon>(find.byIcon(Icons.circle)).color, Colors.amber);
   });
+  testWidgets('recorded Tab S9 story distinguishes whole and recent RTF', (
+    tester,
+  ) async {
+    final receipt = File(
+      '../../docs/android/data/adaptive-story-2026-12-16-tabs9/read-events.txt',
+    );
+    final fields = RegExp(r'event=piece .*?wait_ms=(\d+).*?audio_ms=(\d+)');
+    final deliveries = [
+      for (final match in fields.allMatches(receipt.readAsStringSync()))
+        DeliveryTiming(int.parse(match[1]!), int.parse(match[2]!)),
+    ];
+    expect(deliveries, hasLength(21));
+    const whole =
+        'RTF 0.47: generation time 41.4 s for 87.8 s of audio · '
+        'after first audio RTF 0.46';
+    expect(realTimeSummary(deliveries), whole);
+    expect(realTimeSummary(deliveries, partial: true), '$whole · so far');
+    expect(realTimeSummary(const [DeliveryTiming(5000, 0)]), isNull);
+
+    // The native adaptive buffer test replays the same receipt and checks the
+    // precise millionths delivered across the ABI.
+    await show(tester, pending: 0, target: 1, rate: 1355813, last: true);
+    expect(
+      find.textContaining('Generation: RTF 0.74 (slowest of last 3 windows)'),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<Tooltip>(find.byType(Tooltip)).message,
+      contains('highest RTF of the last three'),
+    );
+  });
+
   testWidgets('unknown, stale, paused and terminal are never current green', (
     tester,
   ) async {
@@ -88,7 +123,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('Generation: RTF 2.38 (slowest recent)'),
+      find.textContaining('Generation: RTF 2.38 (slowest of last 3 windows)'),
       findsOneWidget,
     );
     expect(find.byIcon(Icons.circle), findsNothing);

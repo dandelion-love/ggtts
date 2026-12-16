@@ -38,6 +38,30 @@ class PlaybackCoordinatorTest {
         override fun flush() {}
         override fun release() { released++ }
     }
+    @Test fun cleanStopIsDistinctFromFailureAndStaleSessions() {
+        val focus = Focus()
+        val sink = Sink().also { it.writeLimit = 0 }
+        val c = PlaybackCoordinator(focus) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        // Fill a bounded queue while output cannot advance, then Stop wins
+        // before the next retry. Its return is linearized by the coordinator.
+        repeat(235) { c.push(id, FloatArray(2048)) }
+        assertEquals(0, c.push(id, FloatArray(1))) // full: the producer must retry
+        assertEquals(0, c.stop(id))
+        assertEquals(-5, c.push(id, FloatArray(1)))
+        assertEquals(0, c.release(id))
+        assertEquals(-3, c.push(id, FloatArray(1)))
+
+        val other = c.reserve()
+        assertEquals(0, c.init(other, 24000))
+        focus.callback!!()
+        assertEquals(-3, c.push(other, FloatArray(1)))
+        assertEquals(-1, c.stop(other))
+        assertEquals(-3, c.push(other, FloatArray(1)))
+        c.release(other)
+    }
+
     @Test fun outputTimingFencesRouteResetLateSessionsAndFailedWrites() {
         val tracks = mutableListOf<Sink>()
         lateinit var route: () -> Unit

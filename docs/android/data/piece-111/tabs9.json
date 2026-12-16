@@ -1,0 +1,27 @@
+{
+  "piece": 2,
+  "source_scalars": 98,
+  "fields": {
+    "Source range (zero-based, end excluded)": "[14, 31)",
+    "Planned arrival (estimated)": "9705 ms",
+    "Estimated deadline": "9866 ms",
+    "Estimated shortage": "0 ms",
+    "Audio delivered": "5290 ms",
+    "Generation": "Unknown",
+    "Row complete": "9295 ms",
+    "Decode": "2188–9782 ms (7594 ms)",
+    "Ordered wait": "9782–9844 ms (62 ms)",
+    "Judge": "9844–9844 ms (0 ms)",
+    "Piece ready": "9844 ms",
+    "Callback": "9844–9882 ms (38 ms)",
+    "Punctuation": "480 ms",
+    "Extra hold": "0 ms",
+    "Since first PCM callback": "3673 ms",
+    "Accepted by FIFO": "214800 frames",
+    "Written to track": "90730 frames",
+    "Playback head": "88320 frames",
+    "Pending in FIFO": "124070 frames",
+    "Pending on track": "2410 frames",
+    "Output queue": "Audio queued"
+  }
+}

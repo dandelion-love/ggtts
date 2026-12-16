@@ -1,0 +1,117 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import render_cost as study
+
+CANDIDATE = "b" * 40
+
+
+def rows(document):
+    clock = 100
+    for job in document["jobs"]:
+        arm = job["build"]
+        metadata = {
+            "source_commit": document["builds"][arm],
+            "app_sha256": ("a" if arm == "A" else "b") * 64,
+            "native_sha256": ("c" if arm == "A" else "d") * 64,
+            "model_sha256": "e" * 64, "settings_sha256": "f" * 64,
+            "os": "Android 16", "abi": "arm64-v8a", "build_mode": "debug",
+            "display": "folded", "power": "battery", "cooling_timeout": False,
+            "battery_start_c": 30, "battery_end_c": 31,
+            "processor_start_c": 31, "processor_end_c": 32,
+        }
+        reads = []
+        for label in job["labels"]:
+            clock += 100
+            reads.append({
+                "label": label, "job": job["id"], "mode": job["mode"],
+                "renderer": study.RENDERER, "voice": "hk_voice_343",
+                "ordinary": True, "ended": "completed", "has_timing_error": False,
+                "resident": job["state"] == "resident",
+                "trace_requested": job["mode"] != "off",
+                "trace": ['{"ev":"read_end","generation_ms":15}'] if job["mode"] != "off" else [],
+                "chart_paints": int(job["mode"] == "visible"),
+                "audio_ms": 100, "render_wait_ms": 20 if arm == "A" else 40,
+                "first_handoff_ms": 10, "gap_count": 0, "gap_ms": 0, "worst_gap_ms": 0,
+                "started_epoch_ms": clock, "ended_epoch_ms": clock + 1,
+            })
+        yield {"job": job["id"], "metadata": metadata, "reads": reads, "flow_passed": True}
+
+
+class RenderCostTest(unittest.TestCase):
+    def test_pilot_and_full_gate(self):
+        pilot = study.plan(1060, True, CANDIDATE)
+        results = study.compare(pilot, list(rows(pilot)))
+        self.assertTrue(results["pilot_go"])
+        self.assertEqual(len(pilot["jobs"]), 18)
+        self.assertEqual(results["blocks"][0]["contrasts"]["render_rtf"]["verdict"], "inconclusive")
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "full.json"
+            study.save(out, study.plan(1060, False, CANDIDATE))
+            self.assertEqual(len(study.read_json(out)["jobs"]), 72)
+
+    def test_full_order_and_first_reverse_pair(self):
+        document = study.plan(1060, False, CANDIDATE)
+        first = document["jobs"][2:6]
+        self.assertEqual([j["build"] for j in first], list("ABBA"))
+        self.assertEqual(first[0]["labels"], first[-1]["labels"][::-1])
+        self.assertEqual(len(first[0]["labels"]), 24)
+        self.assertEqual(study.runtime_input(document, first[0]["id"], first[0]["labels"][0])["ladder"][0]["label"],
+                         first[0]["labels"][0])
+        with self.assertRaisesRegex(ValueError, "cold jobs"):
+            study.runtime_input(document, first[0]["id"])
+
+    def test_partial_unmatched_and_actual_measurement(self):
+        pilot = study.plan(1060, True, CANDIDATE)
+        receipts = list(rows(pilot))
+        receipts[0]["reads"][0]["trace"] = ["bad flag"]
+        receipts[1]["metadata"]["app_sha256"] = "b" * 64
+        receipts.pop()
+        result = study.compare(pilot, receipts)
+        self.assertFalse(result["pilot_go"])
+        reasons = [reason for block in result["blocks"] for reason in block["errors"]]
+        self.assertTrue(any("trace mismatch" in reason for reason in reasons))
+        self.assertTrue(any("APK or native hash" in reason for reason in reasons))
+        self.assertTrue(any("incomplete" in reason for reason in reasons))
+
+    def test_complete_resident_group_exposes_aggregate_and_paired_values(self):
+        document = study.plan(1060, False, CANDIDATE)
+        document["jobs"] = [job for job in document["jobs"]
+                            if job["state"] == "resident" and job["device"] == "fold5"]
+        result = study.compare(document, list(rows(document)))
+        block = result["blocks"][0]
+        self.assertEqual(block["status"], "matched")
+        self.assertEqual(block["contrasts"]["render_rtf"]["verdict"], "B-higher")
+        self.assertEqual(block["aggregate"]["comparison-1"]["aggregate_render_rtf"], .4)
+        self.assertIsNone(block["aggregate"]["comparison-1"]["aggregate_native_rtf"])
+        self.assertEqual(result["blocks"][1]["aggregate"]["comparison-1"]["aggregate_native_rtf"], .15)
+        self.assertEqual(len(result["mode_differences"]), 4)
+
+    def test_control_floor_and_pair_direction(self):
+        self.assertEqual(study.classify([10], [12], 7), "B-higher")
+        self.assertEqual(study.classify([10], [12], 10), "within-control-or-disagrees")
+        self.assertEqual(study.classify([10], [-12], 0), "within-control-or-disagrees")
+        self.assertEqual(study.classify([10], [12], None), "inconclusive")
+
+    def test_occupancy_groups_and_never_adds_concurrent_graphs(self):
+        receipt = {
+            "job": "B", "reads": [{"label": "p1"}, {"label": "p2"}],
+            "metadata": {"cost_control_p90_ms": 2, "occupancy": []},
+        }
+        for label in ("p1", "p2"):
+            for graph in ("talker", "predictor"):
+                receipt["metadata"]["occupancy"].append(dict(
+                    graph=graph, clock="verified_render_origin", live_rows=1, capacity_rows=4,
+                    start_ms=0, end_ms=10, deadline_ms=5, label=label, row_epoch=0,
+                ))
+        receipt["metadata"]["occupancy"].append(receipt["metadata"]["occupancy"][0])
+        result = study.occupancy_report([receipt, dict(receipt, job="B2")])
+        self.assertEqual(result["excluded"], 2)
+        self.assertEqual([g["elapsed_ms"] for g in result["groups"]], [40, 40])
+        self.assertEqual(result["decision"], "one-live-row experiment supported")
+        self.assertEqual(study.occupancy_report([])["decision"], "inconclusive")
+
+
+if __name__ == "__main__":
+    unittest.main()

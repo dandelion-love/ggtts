@@ -75,6 +75,10 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
     final s = widget.snapshot;
     final appTiming = s.clockOrigin == readTimingAppClockOrigin;
     final pieces = s.pieces;
+    final chartScale = math.max(
+      1.0,
+      MediaQuery.textScalerOf(context).scale(12) / 12,
+    );
     final selected = pieces.isEmpty
         ? null
         : pieces[_selected.clamp(0, pieces.length - 1)];
@@ -270,15 +274,19 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                 scrollDirection: Axis.horizontal,
                 child: SizedBox(
                   width: math
-                      .max(MediaQuery.sizeOf(context).width - 56, 720)
+                      .max(
+                        MediaQuery.sizeOf(context).width - 56,
+                        720 * chartScale,
+                      )
                       .toDouble(),
-                  height: _TimingChartPainter.heightFor(pieces.length),
+                  height:
+                      _TimingChartPainter.heightFor(pieces.length) * chartScale,
                   child: GestureDetector(
                     key: const Key('read_timing_chart'),
                     behavior: HitTestBehavior.opaque,
                     onTapDown: (details) {
                       final row =
-                          ((details.localPosition.dy -
+                          ((details.localPosition.dy / chartScale -
                                       _TimingChartPainter.headerHeight) /
                                   _TimingChartPainter.rowHeight)
                               .floor();
@@ -287,7 +295,12 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                       }
                     },
                     child: CustomPaint(
-                      painter: _TimingChartPainter(pieces, _selected),
+                      painter: _TimingChartPainter(
+                        pieces,
+                        _selected,
+                        Theme.of(context).colorScheme,
+                        chartScale,
+                      ),
                     ),
                   ),
                 ),
@@ -364,7 +377,14 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
 }
 
 class _TimingChartPainter extends CustomPainter {
-  const _TimingChartPainter(this.pieces, this.selectedIndex);
+  const _TimingChartPainter(
+    this.pieces,
+    this.selectedIndex,
+    this.colors,
+    this.scale,
+  );
+  final ColorScheme colors;
+  final double scale;
   final List<ReadTimingPiece> pieces;
   final int selectedIndex;
 
@@ -376,7 +396,16 @@ class _TimingChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final axisWidth = math.max(1.0, size.width - left - 16);
+    canvas.save();
+    canvas.scale(scale);
+    _paintChart(canvas, size / scale);
+    canvas.restore();
+  }
+
+  void _paintChart(Canvas canvas, Size size) {
+    // Leave room for the longest duration and reserve labels at the right edge.
+    final axisWidth = math.max(1.0, size.width - left - 144);
+    final dark = colors.brightness == Brightness.dark;
     final maxMs = readTimingMaxTimelineMs(pieces).toDouble();
     var maxStageMs = 1.0;
     for (final p in pieces) {
@@ -391,11 +420,11 @@ class _TimingChartPainter extends CustomPainter {
     final line = Paint()..strokeWidth = 2;
     final tickCount = 4;
     _label(canvas, 'Read timeline (ms)', Offset(left, 2), 10);
-    _label(canvas, 'Duration bars (ms; zero-based)', Offset(left + 125, 2), 10);
+    _label(canvas, 'Duration bars (ms; zero-based)', Offset(left + 145, 2), 10);
     for (var tick = 0; tick <= tickCount; tick++) {
       final x = left + axisWidth * tick / tickCount;
       line
-        ..color = const Color(0xffaab2bb)
+        ..color = colors.outlineVariant
         ..strokeWidth = 1;
       canvas.drawLine(
         Offset(x, headerHeight + 47),
@@ -415,7 +444,7 @@ class _TimingChartPainter extends CustomPainter {
       if (i == selectedIndex) {
         canvas.drawRect(
           Rect.fromLTWH(0, top, size.width, rowHeight),
-          Paint()..color = const Color(0x223fb8a7),
+          Paint()..color = colors.primary.withValues(alpha: 0.12),
         );
       }
       _label(
@@ -429,13 +458,13 @@ class _TimingChartPainter extends CustomPainter {
           'Gen',
           p.stages['generate']?.durationMs,
           top + 22,
-          const Color(0xff276fbd),
+          dark ? const Color(0xff8fc8ff) : const Color(0xff276fbd),
         ),
         (
           'Decode',
           p.stages['decode']?.durationMs,
           top + 36,
-          const Color(0xff8662b0),
+          dark ? const Color(0xffd9b8ff) : const Color(0xff795198),
         ),
       ];
       for (final (name, duration, y, color) in tracks) {
@@ -465,15 +494,17 @@ class _TimingChartPainter extends CustomPainter {
         final end = left + math.max(arrival, deadline) * timeScale;
         line
           ..color = p.shortageMs != null && p.shortageMs! > 0
-              ? const Color(0xffbb4b24)
-              : const Color(0xff14796f)
+              ? colors.error
+              : colors.primary
           ..strokeWidth = 6;
         canvas.drawLine(Offset(start, top + 54), Offset(end, top + 54), line);
         _label(
           canvas,
           p.shortageMs != null && p.shortageMs! > 0
               ? 'shortage ${p.shortageMs} ms'
-              : 'reserve ${p.reserveMs ?? 0} ms',
+              : p.reserveMs == null
+              ? 'reserve unknown'
+              : 'reserve ${p.reserveMs} ms',
           Offset(end + 5, top + 49),
           9,
         );
@@ -484,14 +515,14 @@ class _TimingChartPainter extends CustomPainter {
         final start = left + outputStart * timeScale;
         final end = left + (outputStart + p.deliveredAudioMs!) * timeScale;
         line
-          ..color = const Color(0xff566d83)
+          ..color = colors.secondary
           ..strokeWidth = 7;
         canvas.drawLine(Offset(start, top + 72), Offset(end, top + 72), line);
       }
       if (p.plannedArrival.offsetMs case final planned?) {
         final x = left + planned * timeScale;
         line
-          ..color = const Color(0xffd3a72d)
+          ..color = dark ? const Color(0xffffda76) : const Color(0xff886700)
           ..strokeWidth = 2;
         canvas.drawLine(Offset(x, top + 16), Offset(x, top + 77), line);
       }
@@ -500,7 +531,7 @@ class _TimingChartPainter extends CustomPainter {
         canvas.drawCircle(
           Offset(x, top + 54),
           4,
-          Paint()..color = const Color(0xff14796f),
+          Paint()..color = colors.primary,
         );
       }
     }
@@ -508,13 +539,19 @@ class _TimingChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TimingChartPainter old) =>
-      old.pieces != pieces || old.selectedIndex != selectedIndex;
+      old.pieces != pieces ||
+      old.selectedIndex != selectedIndex ||
+      old.colors != colors ||
+      old.scale != scale;
 
-  static void _label(Canvas canvas, String text, Offset position, double size) {
+  void _label(Canvas canvas, String text, Offset position, double size) {
     final painter = TextPainter(
       text: TextSpan(
         text: text,
-        style: TextStyle(color: const Color(0xff263238), fontSize: size),
+        style: TextStyle(
+          color: colors.onSurface,
+          fontSize: math.max(size, 11.0),
+        ),
       ),
       textDirection: TextDirection.ltr,
       maxLines: 1,

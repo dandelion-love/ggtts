@@ -5639,18 +5639,28 @@ class _ReadPageState extends State<ReadPage> {
         _schema != null &&
         hasSchemaOption(_schema!, 'render', 'steer') &&
         _caps?['steering'] == true;
+    final colors = Theme.of(context).colorScheme;
+    final type = Theme.of(context).textTheme;
     final voiceControl = DropdownButtonFormField<String>(
       key: const Key('voice'),
       initialValue: _speaker ?? '',
       isExpanded: true,
       itemHeight: null,
-      decoration: const InputDecoration(labelText: 'Voice', isDense: true),
+      decoration: InputDecoration(
+        labelText: 'Voice',
+        labelStyle: TextStyle(color: colors.onSurfaceVariant),
+        filled: true,
+        fillColor: colors.surface,
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
       selectedItemBuilder: (context) => voiceOptions
           .map(
             (name) => Align(
               alignment: Alignment.centerLeft,
               child: Text(
                 name.isEmpty ? 'Model default' : name,
+                style: TextStyle(color: colors.onSurface),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -5672,8 +5682,6 @@ class _ReadPageState extends State<ReadPage> {
             })
           : null,
     );
-    final colors = Theme.of(context).colorScheme;
-    final type = Theme.of(context).textTheme;
     final modelSummary = Row(
       children: [
         CircleAvatar(
@@ -6186,7 +6194,11 @@ class _ReadPageState extends State<ReadPage> {
                               }
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [modelSummary, voiceControl],
+                                children: [
+                                  modelSummary,
+                                  const SizedBox(height: 16),
+                                  voiceControl,
+                                ],
                               );
                             },
                           ),
@@ -6496,6 +6508,8 @@ class _ReadPageState extends State<ReadPage> {
                     TextField(
                       key: const Key('text'),
                       controller: _text,
+                      // The passage remains reading content when editing is locked.
+                      style: TextStyle(color: colors.onSurface),
                       minLines: 4,
                       maxLines: 12,
                       keyboardType: TextInputType.multiline,
@@ -6503,11 +6517,13 @@ class _ReadPageState extends State<ReadPage> {
                       onChanged: (_) => setState(() {
                         _importedBook = null;
                       }),
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Text',
+                        labelStyle: TextStyle(color: colors.onSurfaceVariant),
                         filled: true,
+                        fillColor: colors.surfaceContainerHighest,
                         alignLabelWithHint: true,
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
                       ),
                     ),
                   LayoutBuilder(

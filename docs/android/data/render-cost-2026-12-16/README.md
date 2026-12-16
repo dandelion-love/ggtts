@@ -135,10 +135,12 @@ This block is incomplete. The two controls and first A arm completed
 were unrun. The receipts preserve 91 completed reads and the one failed
 read. The registered stop rule ended this block.
 
-The isolated app process first recorded window focus loss. It recorded
-`onAudioFocusChange(-2)` and an audio focus-loss message 1.247 seconds
-later. The stream stopped approximately 21.3 seconds after those audio
-events. The observations establish event order. The source of the focus
+The [sanitized event excerpt](s9-visible-interruption.json) records
+window focus loss in the isolated app process. The process recorded
+`onAudioFocusChange(-2)` and audio focus loss 1.247 seconds later.
+The render stopped 21.311 seconds after those audio events. The app
+emitted its stream-end event another 189 ms later. The observations
+establish event order. The source of the focus
 change and any underlying AudioTrack fault are unknown. AP temperature
 was 39.2 °C at the beginning of the interrupted arm and 52.6 °C at its
 end.

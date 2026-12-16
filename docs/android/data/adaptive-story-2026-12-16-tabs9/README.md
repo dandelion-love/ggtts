@@ -14,6 +14,8 @@ The 243-character public `outing.txt` story ran on an SM-X710 with Android 16 us
 
 The recent value covers the slowest of the last three generation windows. The whole-read value sums generation waits and divides by the audio length across all delivered pieces. The time between the two log events includes waiting for the consumer after the producer ends. The `drain` line's own `elapsed_ms` measures the later output drain call.
 
+The #859 replay feeds all 21 recorded piece waits and audio durations into the native controller and the Flutter timing summary. The controller uses a 5 s minimum active window for the 10 s adaptive setting. At the end of the replay the slowest of the last three completed windows is 11.447 s for 15.520 s of audio (RTF 0.74). The whole-read calculation uses all 41.444 s of generation waits and 87.819 s of audio (RTF 0.47). The replay uses delivered wait and audio figures as common inputs to both formulas.
+
 - [Completed reader screenshot](adaptive-story-completed.png)
 - [Device flow report](report.json)
 - [Read event excerpt](read-events.txt)

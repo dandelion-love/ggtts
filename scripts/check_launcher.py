@@ -76,4 +76,3 @@ if __name__ == "__main__":
     parser.add_argument("--demo", action="store_true")
     args = parser.parse_args()
     verify(args.apk, args.aapt2, args.demo)
-

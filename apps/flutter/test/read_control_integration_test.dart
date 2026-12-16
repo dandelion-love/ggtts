@@ -254,6 +254,52 @@ void main() {
       await harness.close();
     }
   });
+  for (final size in [const Size(320, 640), const Size(640, 360)]) {
+    testWidgets(
+      'active Stop stays reachable while diagnostics scroll at $size',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final harness = await Harness.start(tester, enlargedText: true);
+        try {
+          await tester.ensureVisible(
+            find.byKey(const Key('advanced_controls')),
+          );
+          await tester.tap(find.byKey(const Key('advanced_controls')));
+          await tester.pumpAndSettle();
+          final diagnosticsSwitch = find.descendant(
+            of: find.byKey(const Key('playback_diagnostics')),
+            matching: find.byType(Switch),
+          );
+          await tester.ensureVisible(diagnosticsSwitch);
+          expect(diagnosticsSwitch.hitTestable(), findsOneWidget);
+          await tester.tap(diagnosticsSwitch);
+          await tester.pump();
+          await harness.speak();
+          await harness.waitFor('worker');
+          await tester.drag(
+            find.byKey(const Key('activity_scroll')),
+            const Offset(0, -300),
+          );
+          await tester.pump();
+          final pinned = find.byKey(const Key('pinned_stop'));
+          expect(pinned.hitTestable(), findsOneWidget);
+          expect(
+            tester.getBottomRight(pinned).dy,
+            lessThanOrEqualTo(size.height),
+          );
+          await tester.tap(pinned);
+          await harness.waitFor('stop');
+          harness.worker!.send('stopped');
+          await harness.waitText('Read stopped.');
+          expect(tester.takeException(), isNull);
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+  }
   testWidgets('book playback and chapter navigation fit enlarged text', (
     tester,
   ) async {
@@ -269,6 +315,8 @@ void main() {
     );
     try {
       expect(find.text('Open book'), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('Open EPUB'));
+      expect(find.byTooltip('Open EPUB').hitTestable(), findsOneWidget);
       await tester.tap(find.byTooltip('Open EPUB'));
       await tester.pumpAndSettle();
       expect(find.text('Change book'), findsOneWidget);
@@ -282,7 +330,9 @@ void main() {
       await harness.waitFor('worker');
       expect(
         tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Change book'))
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Change book'),
+            )
             .onPressed,
         isNull,
       );
@@ -358,6 +408,11 @@ void main() {
       }
       expect(find.text('1 / 2 · One'), findsOneWidget);
       expect(find.byKey(const Key('resume_following')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('resume_following')));
+      expect(
+        find.byKey(const Key('resume_following')).hitTestable(),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('resume_following')));
       await tester.pump();
       await harness.waitText('2 / 2 · Two');
@@ -405,6 +460,11 @@ void main() {
       harness.followMonitor!.send(7);
       await harness.tick();
       expect(find.text('1 / 2 · One'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('resume_following')));
+      expect(
+        find.byKey(const Key('resume_following')).hitTestable(),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('resume_following')));
       await tester.pump();
       expect(find.text('2 / 2 · Two'), findsOneWidget);
@@ -562,6 +622,11 @@ void main() {
       await tester.tap(find.byTooltip('Previous chapter'));
       await tester.pump();
       expect(find.byKey(const Key('resume_following')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('resume_following')));
+      expect(
+        find.byKey(const Key('resume_following')).hitTestable(),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('resume_following')));
       await tester.pump();
       expect(find.text('2 / 2 · Two'), findsOneWidget);

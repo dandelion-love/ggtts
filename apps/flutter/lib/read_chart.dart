@@ -280,8 +280,6 @@ class _ReadChartState extends State<ReadChart>
         Text(
           status,
           key: const Key('read_chart_status'),
-          maxLines: widget.fullScreen ? null : 1,
-          overflow: widget.fullScreen ? null : TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.bodySmall,
         ),
         if (widget.fullScreen) ...[
@@ -506,7 +504,12 @@ class ReadChartPainter extends CustomPainter {
   bool shouldRepaint(ReadChartPainter old) =>
       old.nowMs != nowMs ||
       old.model != model ||
+      old.colors.generated != colors.generated ||
       old.colors.played != colors.played ||
+      old.colors.wait != colors.wait ||
+      old.colors.hold != colors.hold ||
+      old.colors.tick != colors.tick ||
+      old.colors.axis != colors.axis ||
       old.expectedEndMs != expectedEndMs;
 }
 

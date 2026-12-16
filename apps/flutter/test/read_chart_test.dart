@@ -281,4 +281,41 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('theme switch repaints the live chart and keeps pause labels', (
+    tester,
+  ) async {
+    var brightness = Brightness.light;
+    var clock = 0;
+    final deliveries = <DeliveryTiming>[
+      const DeliveryTiming(1000, 1000),
+      const DeliveryTiming(2500, 1000, holdMs: 500),
+    ];
+    Widget app() => MaterialApp(
+      theme: ThemeData(colorSchemeSeed: Colors.teal, brightness: brightness),
+      home: Scaffold(
+        body: ReadChart(
+          snapshot: () => ReadChartSnapshot(
+            deliveries: deliveries,
+            live: true,
+            partial: true,
+          ),
+          clockMs: () => clock,
+        ),
+      ),
+    );
+    await tester.pumpWidget(app());
+    final before = _painter(tester);
+    brightness = Brightness.dark;
+    clock += 100;
+    await tester.pumpWidget(app());
+    await tester.pump(const Duration(milliseconds: 300));
+    final after = _painter(tester);
+    expect(after.colors.played, isNot(before.colors.played));
+    expect(after.shouldRepaint(before), isTrue);
+    expect(after.nowMs, greaterThanOrEqualTo(before.nowMs));
+    expect(find.textContaining('waiting'), findsOneWidget);
+    expect(find.textContaining('planned pauses'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

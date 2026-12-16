@@ -7,17 +7,19 @@
   "required": ["format", "ev"],
   "properties": {
     "format": { "const": "ggtts-read-timing/1" },
-    "ev": { "enum": ["read_start", "piece_plan", "piece_stage", "piece_delivery", "read_end"] }
+    "ev": { "enum": ["read_start", "piece_plan", "piece_stage", "piece_delivery", "output_observation", "read_end"] }
   },
   "oneOf": [
     { "$ref": "#/$defs/read_start" },
     { "$ref": "#/$defs/piece_plan" },
     { "$ref": "#/$defs/piece_stage" },
     { "$ref": "#/$defs/piece_delivery" },
+    { "$ref": "#/$defs/output_observation" },
     { "$ref": "#/$defs/read_end" }
   ],
   "$defs": {
     "id": { "type": "string", "minLength": 1 },
+    "nullable_count": { "type": ["integer", "null"], "minimum": 0 },
     "count": { "type": "integer", "minimum": 0 },
     "read_start": {
       "type": "object", "additionalProperties": false,
@@ -89,6 +91,26 @@
         "trim_tail_samples": { "$ref": "#/$defs/count" },
         "sample_rate": { "type": "integer", "minimum": 1 }, "delivered_samples": { "$ref": "#/$defs/count" },
         "ranges": { "type": "array", "items": { "$ref": "#/$defs/range" } }
+      }
+    },
+    "output_observation": {
+      "description": "Separate Android FIFO and playback-head evidence on a read-local output clock. Counters are absent as null when unobservable.",
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "ev", "read_id", "output_session", "clock_origin", "order", "piece_id", "callback_start_ms", "elapsed_ms", "sample_rate", "piece_samples", "piece_accepted_start_frame", "epoch", "accepted_frames", "written_frames", "fifo_pending_frames", "cursor_frames", "cursor_source", "track_pending_frames", "paused"],
+      "properties": {
+        "format": { "const": "ggtts-read-timing/1" }, "ev": { "const": "output_observation" },
+        "read_id": { "$ref": "#/$defs/id" }, "output_session": { "const": "0" },
+        "clock_origin": { "const": "first_pcm_callback" },
+        "piece_id": { "type": ["string", "null"], "pattern": "^(0|[1-9][0-9]*)$" },
+        "order": { "$ref": "#/$defs/nullable_count" }, "callback_start_ms": { "$ref": "#/$defs/nullable_count" },
+        "elapsed_ms": { "$ref": "#/$defs/count" },
+        "sample_rate": { "type": "integer", "minimum": 1, "maximum": 192000 },
+        "piece_samples": { "$ref": "#/$defs/nullable_count" },
+        "piece_accepted_start_frame": { "$ref": "#/$defs/nullable_count" },
+        "epoch": { "$ref": "#/$defs/nullable_count" }, "accepted_frames": { "$ref": "#/$defs/nullable_count" },
+        "written_frames": { "$ref": "#/$defs/nullable_count" }, "fifo_pending_frames": { "$ref": "#/$defs/nullable_count" },
+        "cursor_frames": { "$ref": "#/$defs/nullable_count" }, "cursor_source": { "enum": ["audio_track_head", null] },
+        "track_pending_frames": { "$ref": "#/$defs/nullable_count" }, "paused": { "type": ["boolean", "null"] }
       }
     },
     "read_end": {

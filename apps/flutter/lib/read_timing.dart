@@ -6,6 +6,8 @@ library;
 
 import 'dart:convert';
 
+import 'output_timing.dart';
+
 const readTimingFormat = 'ggtts-read-timing/1';
 const readTimingSnapshotFormat = 'ggtts-read-timeline/1';
 const readTimingAppCallbackFormat = 'ggtts-app-callback-timing/1';
@@ -28,6 +30,7 @@ class ReadTimingTrace {
     this.endStatus,
     this.endSamples,
     this.endGenerationMs,
+    this.outputObservations,
   );
 
   final String readId;
@@ -36,6 +39,7 @@ class ReadTimingTrace {
   final String? endStatus;
   final int? endSamples;
   final int? endGenerationMs;
+  final List<OutputTimingObservation> outputObservations;
 
   static ReadTimingTrace parseJsonLines(String source) {
     final events = <Map<String, Object?>>[];
@@ -71,6 +75,10 @@ class ReadTimingTrace {
     int? endSamples;
     int? endGenerationMs;
     final pieces = <String>{};
+    final output = <OutputTimingObservation>[];
+    int? outputEpoch, outputCursor;
+    var lastOutputOrder = -1;
+    var outputClosed = false;
     for (final event in events.skip(1)) {
       if (event['read_id'] != readId) {
         throw const ReadTimingFormatException('mixed read_id values');
@@ -82,6 +90,35 @@ class ReadTimingTrace {
           throw const ReadTimingFormatException('piece event has no piece_id');
         }
         pieces.add(id);
+      } else if (ev == 'output_observation') {
+        final OutputTimingObservation observation;
+        try {
+          observation = OutputTimingObservation.fromJson(event);
+        } on FormatException catch (error) {
+          throw ReadTimingFormatException(error.message);
+        }
+        final order = observation.order;
+        if (outputClosed ||
+            (order != null && (order <= lastOutputOrder || !pieces.contains(observation.pieceId)))) {
+          throw const ReadTimingFormatException('output event has no ordered piece');
+        }
+        final snapshot = observation.snapshot;
+        final epoch = snapshot?.epoch;
+        final cursor = snapshot?.cursorFrames;
+        if ((epoch != null && outputEpoch != null && epoch < outputEpoch) ||
+            (output.isNotEmpty && observation.elapsedMs < output.last.elapsedMs) ||
+            (cursor != null && epoch == outputEpoch && outputCursor != null && cursor < outputCursor)) {
+          continue; // A stale observation cannot describe the current output epoch.
+        }
+        if (epoch != null && epoch != outputEpoch) outputCursor = null;
+        if (epoch != null) outputEpoch = epoch;
+        if (cursor != null) outputCursor = cursor;
+        if (order == null) {
+          outputClosed = true;
+        } else {
+          lastOutputOrder = order;
+        }
+        output.add(observation);
       } else if (ev == 'read_end') {
         if (endStatus != null ||
             !const {
@@ -125,6 +162,7 @@ class ReadTimingTrace {
       endStatus,
       endSamples,
       endGenerationMs,
+      List.unmodifiable(output),
     );
   }
 }
@@ -223,6 +261,7 @@ class ReadTimingSnapshot {
     this.legacyRtf,
     this.estimatedRetainedSampleMs,
     this.appClockMs = const {},
+    this.outputObservations = const [],
   });
   final String readId, clockOrigin, completion, presentation;
   final List<ReadTimingPiece> pieces;
@@ -230,6 +269,7 @@ class ReadTimingSnapshot {
   final double? retainedRtf, legacyRtf;
   final int? estimatedRetainedSampleMs;
   final Map<String, int?> appClockMs;
+  final List<OutputTimingObservation> outputObservations;
 
   Map<String, Object?> toJson() => {
     'format': readTimingSnapshotFormat,
@@ -247,6 +287,8 @@ class ReadTimingSnapshot {
       'app_clock_ms': appClockMs,
     },
     'pieces': pieces.map((p) => p.toJson()).toList(growable: false),
+    if (outputObservations.isNotEmpty)
+      'output_observations': outputObservations.map((row) => row.toJson()).toList(growable: false),
   };
   String toJsonString() => jsonEncode(toJson());
 }
@@ -668,6 +710,7 @@ class ReadTimingReducer {
     return ReadTimingSnapshot(
       readId: trace.readId,
       clockOrigin: trace.origin,
+      outputObservations: trace.outputObservations,
       pieces: List.unmodifiable(reduced),
       completion: trace.endStatus ?? 'incomplete',
       presentation: 'unknown',

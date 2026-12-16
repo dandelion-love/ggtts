@@ -21,17 +21,19 @@ from typing import Any
 
 APP = Path(__file__).resolve().parents[1]
 PROFILE = APP / "assets/benchmark/live-read-1.json"
+OUTPUT_FIELDS = {"output_session", "clock_origin", "order", "piece_id", "callback_start_ms", "elapsed_ms", "sample_rate", "piece_samples", "piece_accepted_start_frame", "epoch", "accepted_frames", "written_frames", "fifo_pending_frames", "cursor_frames", "cursor_source", "track_pending_frames", "paused"}
 EVENT_FIELDS = {
     "read_start": {"format", "ev", "read_id", "origin", "offset_ms"},
     "piece_plan": {"format", "ev", "read_id", "piece_id", "order", "chars", "planned_arrival", "source_span"},
     "piece_stage": {"format", "ev", "read_id", "piece_id", "order", "stage", "status", "offset_ms", "duration_ms"},
     "piece_delivery": {"format", "ev", "read_id", "piece_id", "order", "offset_ms", "frames", "stop", "decoded_samples", "decoded_sample_rate", "trim_lead_samples", "trim_tail_samples", "sample_rate", "delivered_samples", "ranges"},
+    "output_observation": {"format", "ev", "read_id", *OUTPUT_FIELDS},
     "read_end": {"format", "ev", "read_id", "status", "delivered_samples", "generation_ms"},
 }
 SNAPSHOT_FIELDS = {
     "format", "read_id", "clock_origin", "completion", "presentation", "generation_ms",
     "retained_audio_ms", "retained_rtf", "legacy_rtf", "estimated_retained_sample_ms",
-    "pieces", "app_clock_origin", "app_clock_ms",
+    "pieces", "app_clock_origin", "app_clock_ms", "output_observations",
 }
 PIECE_FIELDS = {
     "piece_id", "order", "characters", "source_span", "planned_arrival", "stages", "frames",
@@ -111,13 +113,52 @@ def allow_keys(value: dict[str, Any], allowed: set[str], label: str) -> None:
         raise SystemExit(f"bundle: {label} contains unsupported fields: {sorted(extra)}")
 
 
+def validate_output(value: Any, where: str) -> None:
+    if not isinstance(value, dict):
+        raise SystemExit(f"bundle: invalid {where} output observation")
+    allow_keys(value, OUTPUT_FIELDS, f"{where} output observation")
+    if value.get("output_session") != "0" or value.get("clock_origin") != "first_pcm_callback":
+        raise SystemExit(f"bundle: invalid {where} output clock or session")
+    for name in OUTPUT_FIELDS - {"output_session", "clock_origin", "piece_id", "cursor_source", "paused"}:
+        optional_int(value.get(name), f"{where} output {name}")
+    order = value.get("order")
+    if value.get("piece_id") != (str(order) if order is not None else None):
+        raise SystemExit(f"bundle: invalid {where} output piece")
+    elapsed = require_int(value.get("elapsed_ms"), f"{where} output time")
+    require_int(value.get("sample_rate"), f"{where} output sample rate", minimum=1, maximum=192000)
+    start = value.get("callback_start_ms")
+    samples = value.get("piece_samples")
+    accepted_start = value.get("piece_accepted_start_frame")
+    if order is None:
+        if any(v is not None for v in (start, samples, accepted_start)):
+            raise SystemExit(f"bundle: invalid {where} terminal output fields")
+    elif start is None or start > elapsed or samples is None:
+        raise SystemExit(f"bundle: incomplete {where} output callback fields")
+    accepted, written, fifo = (value.get(k) for k in ("accepted_frames", "written_frames", "fifo_pending_frames"))
+    cursor = value.get("cursor_frames")
+    pending = value.get("track_pending_frames")
+    source = value.get("cursor_source")
+    paused = value.get("paused")
+    if value.get("epoch") is None:
+        if any(v is not None for v in (accepted, written, fifo, cursor, pending, source, paused, accepted_start)):
+            raise SystemExit(f"bundle: unavailable {where} output has counters")
+    elif (None in (accepted, written, fifo) or written + fifo != accepted or not isinstance(paused, bool)
+          or (accepted_start is not None and not 0 <= accepted - accepted_start <= samples)):
+        raise SystemExit(f"bundle: inconsistent {where} output counters")
+    if cursor is not None:
+        if source != "audio_track_head" or written is None or pending != written - cursor:
+            raise SystemExit(f"bundle: inconsistent {where} output cursor")
+    elif source is not None or pending is not None:
+        raise SystemExit(f"bundle: unverified {where} output cursor")
+
+
 def validate_snapshot(value: Any, where: str) -> None:
     if value is None:
         return
     if not isinstance(value, dict):
         raise SystemExit(f"bundle: {where} snapshot must be an object or null")
     allow_keys(value, SNAPSHOT_FIELDS, where)
-    required = SNAPSHOT_FIELDS - {"app_clock_origin", "app_clock_ms"}
+    required = SNAPSHOT_FIELDS - {"app_clock_origin", "app_clock_ms", "output_observations"}
     if not required <= set(value):
         raise SystemExit(f"bundle: {where} snapshot is missing canonical fields")
     if ("app_clock_origin" in value) != ("app_clock_ms" in value):
@@ -142,6 +183,12 @@ def validate_snapshot(value: Any, where: str) -> None:
         allow_keys(clock, clock_keys, f"{where} app clock")
         if set(clock) != clock_keys or any(v is not None and (not isinstance(v, int) or isinstance(v, bool) or v < 0) for v in clock.values()) or clock["tap"] != 0:
             raise SystemExit(f"bundle: invalid {where} app clock values")
+    if "output_observations" in value:
+        rows = value["output_observations"]
+        if not isinstance(rows, list) or len(rows) > 129:
+            raise SystemExit(f"bundle: invalid {where} output observations")
+        for row in rows:
+            validate_output(row, where)
     if not isinstance(value["pieces"], list):
         raise SystemExit(f"bundle: {where} snapshot pieces must be an array")
     for piece in value["pieces"]:
@@ -538,6 +585,7 @@ def validate_trace(data: bytes, where: str) -> dict[str, Any]:
             "piece_plan": {"format", "ev", "read_id", "piece_id", "order", "chars", "planned_arrival"},
             "piece_stage": {"format", "ev", "read_id", "piece_id", "order", "stage", "status"},
             "piece_delivery": {"format", "ev", "read_id", "piece_id", "order", "offset_ms", "frames", "stop", "sample_rate", "delivered_samples", "ranges"},
+            "output_observation": EVENT_FIELDS["output_observation"],
             "read_end": {"format", "ev", "read_id", "status", "delivered_samples"},
         }[kind]
         if not required <= set(event):
@@ -605,6 +653,8 @@ def validate_trace(data: bytes, where: str) -> dict[str, Any]:
                     cursor = end
                 if cursor != event["delivered_samples"]:
                     raise SystemExit(f"bundle: ranges do not cover delivery at {where}:{line_no}")
+        elif kind == "output_observation":
+            validate_output({key: event[key] for key in OUTPUT_FIELDS}, f"{where}:{line_no}")
         else:
             if event.get("status") not in {"completed", "cancelled", "failed"}:
                 raise SystemExit(f"bundle: invalid terminal status at {where}:{line_no}")

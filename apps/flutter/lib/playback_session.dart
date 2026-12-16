@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:jni/jni.dart';
 import 'package:mp_audio_stream/ggtts_audio_session.dart';
 
+import 'output_timing.dart';
+
 /// Android uses controlled AudioTrack playback to observe the presentation
 /// head. A build can opt out if the platform output is unavailable.
 const bool experimentalAndroidPlayback = bool.fromEnvironment(
@@ -67,6 +69,12 @@ abstract interface class BufferedReadPlayback {
   int endInput();
 }
 
+/// Optional, passive diagnostics from the controlled Android output.
+abstract interface class PlaybackOutputTimingSource {
+  bool get supportsOutputTiming;
+  PlaybackOutputSnapshot? outputTiming();
+}
+
 /// Whether the current output still supports trustworthy text following.
 abstract interface class PlaybackTrackingValidity {
   bool trackingValid();
@@ -100,6 +108,7 @@ class PlaybackSession
         PlaybackTrackingValidity,
         PlaybackRecoverySource,
         PlaybackHandoffSource,
+        PlaybackOutputTimingSource,
         BufferedReadPlayback {
   PlaybackSession._(this.id, this._native);
   final int id;
@@ -254,6 +263,32 @@ class PlaybackSession
         if (values.length != 5)
           throw StateError('Invalid AudioTrack snapshot.');
         return List<int>.generate(5, (i) => values[i], growable: false);
+      } finally {
+        values.release();
+      }
+    } finally {
+      host.release();
+    }
+  }
+
+  @override
+  bool get supportsOutputTiming => _native == null;
+
+  @override
+  PlaybackOutputSnapshot? outputTiming() {
+    if (!supportsOutputTiming) return null;
+    final host = _host;
+    try {
+      final values = host.staticMethodId('outputTiming', '(J)[J').call(
+        host,
+        JLongArray.type,
+        [id],
+      );
+      try {
+        if (values.length != 6) return null;
+        return PlaybackOutputSnapshot.fromPacked(
+          List<int>.generate(6, (i) => values[i], growable: false),
+        );
       } finally {
         values.release();
       }

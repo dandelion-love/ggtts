@@ -48,6 +48,7 @@ internal object AndroidPlaybackBridge {
     @JvmStatic fun reserve(): Long = coordinator?.reserve() ?: 0
     @JvmStatic fun init(id: Long, rate: Int): Int = coordinator?.init(id, rate) ?: -1
     @JvmStatic fun push(id: Long, samples: FloatArray): Int = coordinator?.push(id, samples) ?: -3
+    @JvmStatic fun outputTiming(id: Long): LongArray = coordinator?.outputTiming(id) ?: longArrayOf()
     @JvmStatic fun adaptiveProgress(id: Long): LongArray = coordinator?.adaptiveProgress(id) ?: longArrayOf(-1, 0, 0, 0, 0)
     @JvmStatic fun submitted(id: Long): Long = coordinator?.submitted(id) ?: -1
     @JvmStatic fun head(id: Long): Long = coordinator?.head(id) ?: -1

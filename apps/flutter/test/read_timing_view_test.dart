@@ -158,15 +158,29 @@ void main() {
       ),
     );
 
+    String highlightedText() {
+      final text = tester.widget<Text>(
+        find.byKey(const Key('selected_planned_text')),
+      );
+      final spans = (text.textSpan! as TextSpan).children!.cast<TextSpan>();
+      final highlighted = spans
+          .where(
+            (span) =>
+                span.style?.fontWeight == FontWeight.bold &&
+                span.style?.backgroundColor != null,
+          )
+          .toList();
+      expect(highlighted, hasLength(1));
+      expect(text.textSpan!.toPlainText(), 'Context: 甲乙');
+      return highlighted.single.text!;
+    }
+
     final secondPiece = find.byKey(const Key('timing-piece-1'));
     await tester.ensureVisible(secondPiece);
     await tester.pumpAndSettle();
     await tester.tap(secondPiece);
     await tester.pump();
-    var plannedText = tester.widget<Text>(
-      find.byKey(const Key('selected_planned_text')),
-    );
-    expect(plannedText.textSpan!.toPlainText(), contains('乙'));
+    expect(highlightedText(), '乙');
 
     final chart = find.byKey(const Key('read_timing_chart'));
     await tester.ensureVisible(chart);
@@ -174,10 +188,54 @@ void main() {
     final chartRect = tester.getRect(chart);
     await tester.tapAt(Offset(chartRect.center.dx, chartRect.top + 35));
     await tester.pump();
-    plannedText = tester.widget<Text>(
-      find.byKey(const Key('selected_planned_text')),
-    );
-    expect(plannedText.textSpan!.toPlainText(), contains('甲'));
+    expect(highlightedText(), '甲');
+  });
+
+  testWidgets('missing or out-of-range spans do not highlight text', (
+    tester,
+  ) async {
+    for (final end in <int?>[null, 3]) {
+      final snapshot = ReadTimingSnapshot(
+        readId: 'unverified',
+        clockOrigin: 'read_start',
+        completion: 'completed',
+        presentation: 'unknown',
+        estimatedRetainedSampleMs: null,
+        pieces: [
+          ReadTimingPiece(
+            pieceId: 'p0',
+            order: 0,
+            characters: 1,
+            sourceStartChar: end == null ? null : 0,
+            sourceEndChar: end,
+            plannedArrival: const ReadTimingStage('unsupported'),
+            stages: const {},
+            ranges: const [],
+            sampleRate: null,
+            deliveredSamples: null,
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlaybackTimingPanel(
+              snapshot: snapshot,
+              inputText: '甲乙',
+              language: 'Cantonese',
+              voice: 'Default',
+              decoder: 'Unknown',
+              audioAvailable: false,
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('selected_planned_text')), findsNothing);
+      expect(
+        find.text('Verified source span unavailable for the selected plan.'),
+        findsOneWidget,
+      );
+    }
   });
 
   testWidgets('provisional app intervals use the same chart and table', (

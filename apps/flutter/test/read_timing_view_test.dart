@@ -5,11 +5,67 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/live_benchmark.dart';
 import 'package:ggtts_app/playback_timeline.dart';
 import 'package:ggtts_app/read_timing.dart';
+import 'package:ggtts_app/piece_explanation.dart';
 import 'package:ggtts_app/read_timing_view.dart';
 
 import 'read_timing_fixture.dart';
 
 void main() {
+  testWidgets(
+    'diagnostic chart repaints for dark mode and scales its tap rows',
+    (tester) async {
+      final snapshot = const ReadTimingReducer().reduce(
+        ReadTimingTrace.parseJsonLines(annotatedTwoPieceTrace),
+      );
+      Future<CustomPainter> paint(Brightness brightness, double scale) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            themeAnimationDuration: Duration.zero,
+            theme: ThemeData(brightness: brightness),
+            home: Scaffold(
+              body: MediaQuery(
+                data: MediaQueryData(
+                  size: const Size(800, 600),
+                  textScaler: TextScaler.linear(scale),
+                ),
+                child: PlaybackTimingPanel(
+                  snapshot: snapshot,
+                  inputText: '',
+                  language: 'Unknown',
+                  voice: 'Default',
+                  decoder: 'Unknown',
+                  audioAvailable: false,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        return tester
+            .widget<CustomPaint>(
+              find.descendant(
+                of: find.byKey(const Key('read_timing_chart')),
+                matching: find.byType(CustomPaint),
+              ),
+            )
+            .painter!;
+      }
+
+      final light = await paint(Brightness.light, 1);
+      final dark = await paint(Brightness.dark, 1);
+      expect(dark.shouldRepaint(light), isTrue);
+      final larger = await paint(Brightness.dark, 1.6);
+      expect(larger.shouldRepaint(dark), isTrue);
+      final chart = find.byKey(const Key('read_timing_chart'));
+      expect(tester.getSize(chart).height, closeTo((28 + 2 * 82) * 1.6, 0.01));
+      await tester.ensureVisible(chart);
+      await tester.pumpAndSettle();
+      await tester.tapAt(tester.getTopLeft(chart) + const Offset(45, 222));
+      await tester.pump();
+      expect(find.text('Piece 2 · 5 characters'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'artifact trace round-trips and plots the same 857 to 957 ms shift',
     (tester) async {
@@ -80,6 +136,25 @@ void main() {
         find.textContaining('Duration bars use a separate zero-based scale'),
         findsOneWidget,
       );
+
+      final details = find.byKey(const Key('piece_explanation'));
+      await tester.ensureVisible(details);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Piece timing and output'));
+      await tester.pumpAndSettle();
+      final replay = explainTimingPiece(base.toJson(), 1, verifiedSpan: false);
+      for (final entry in replay.entries) {
+        expect(find.widgetWithText(ListTile, entry.key), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.widgetWithText(ListTile, entry.key),
+            matching: find.text(entry.value),
+          ),
+          findsOneWidget,
+        );
+      }
+      await tester.tap(find.text('Piece timing and output'));
+      await tester.pumpAndSettle();
 
       // Selecting the first chart row moves selection back to piece 1.
       await tester.ensureVisible(chart);

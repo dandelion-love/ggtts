@@ -170,3 +170,31 @@ same model and device: first handoff, chunk-boundary and presented-audio
 observations where available, total render time, software buffer events,
 quality and memory. Include slow producer, cancellation, output refusal and
 resume cases. A single end-to-end RTF is not enough to decide between policies.
+
+### Following a piece from Advanced to replay
+
+In Playback diagnostics, select a chart row and open **Piece timing and output**.
+In a replay, choose the same piece on the read’s HTML page. The corresponding
+JSON file has a `piece_explanations` list in plan order. Both views call
+[`explainTimingPiece`](../apps/flutter/lib/piece_explanation.dart) after the
+same [reducer](../apps/flutter/lib/read_timing.dart). They show a text span only
+when the ordered spans cover the complete input in Unicode scalars. End positions
+are exclusive. The explanation contains no passage text.
+
+| Question | Evidence | Limit |
+| --- | --- | --- |
+| Was generation late? | Compare the planned arrival and estimated deadline to row completion, then check decode and ordered wait. | A batched row can finish without a per-row generation duration. |
+| Was the result held? | Inspect the interval from PCM availability to ordered judging. Compare piece readiness with callback entry and duration. | Overlapping intervals cannot be summed to get elapsed time. |
+| Did the plan insert silence? | Compare punctuation and extra hold ranges in the delivered samples. | Those ranges already occupy playback time. |
+| Was output waiting? | Compare FIFO and track depths at the observation. Track depth requires a verified playback head. | An empty queue at one instant cannot establish an audible underrun. |
+
+Missing boundaries are shown as Unknown. The replay verifies the original
+snapshot before adding the explanation. For example, the two-piece test derived
+from an earlier capture has a shortage of 857 ms, increasing to 957 ms with
+100 ms added at delivery. The separate v1.0.10 Fold5 reference for `hk-100-b`
+has five pieces and a second-piece shortage of 854 ms. Keep the run identifier
+with the measurement.
+
+From `apps/flutter`, run
+`dart tool/replay_read_timing.dart --bundle ../../benchmarks/releases/v1.0.10/timing-replay --out <new-directory>`.
+Verify with `python tool/verify_read_timing_replay.py` and the same arguments.

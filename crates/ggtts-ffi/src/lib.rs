@@ -2606,7 +2606,15 @@ mod cancellation_ffi_tests {
         assert_eq!(events.last().unwrap()["ev"], "read_end");
         assert_eq!(events.last().unwrap()["status"], "cancelled");
         assert_eq!(events.last().unwrap()["delivered_samples"], traced.samples.len());
-        assert_eq!(events.iter().filter(|e| e["ev"] == "piece_stage").count(), 1);
+        let stages = events.iter().filter(|e| e["ev"] == "piece_stage").collect::<Vec<_>>();
+        assert_eq!(stages.len(), 2);
+        assert_eq!(stages[0]["stage"], "delivery");
+        assert_eq!(stages[1]["stage"], "callback");
+        assert!(stages
+            .iter()
+            .all(|stage| stage["order"] == 0 && stage["piece_id"] == "0"));
+        assert_eq!(stages[0]["offset_ms"], stages[1]["offset_ms"]);
+        assert!(stages[1]["duration_ms"].as_u64().is_some());
         assert!(!events
             .iter()
             .any(|e| e["ev"] == "piece_plan" || e["ev"] == "piece_delivery"));

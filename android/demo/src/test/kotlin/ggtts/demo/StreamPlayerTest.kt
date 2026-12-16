@@ -94,14 +94,24 @@ class StreamPlayerTest {
     fun stopReturnsWithoutWaitingForThePlayerThread() {
         player.begin(24000)
         val sink = sinks.single()
-        sink.blockWrites = true
-        val gate = CountDownLatch(1)
-        sink.onRelease = { awaitIgnoringInterrupts(gate) } // the player thread is held in release (stop interrupts it)
-        player.play(FloatArray(10))
-        assertTrue("stop returned while the player thread was still finishing", returnsWithin(1000) { player.stop() })
-        assertTrue("the pause ended the blocking write", sink.paused.await(1, TimeUnit.SECONDS))
-        gate.countDown()
-        assertTrue(sink.released.await(2, TimeUnit.SECONDS))
+        val enteredWrite = CountDownLatch(1)
+        val finishWrite = CountDownLatch(1)
+        sink.beforeWrite = {
+            enteredWrite.countDown()
+            awaitIgnoringInterrupts(finishWrite)
+        }
+        try {
+            player.play(FloatArray(10))
+            assertTrue("writer did not enter write", enteredWrite.await(2, TimeUnit.SECONDS))
+            assertTrue("stop waited for the in-flight write", returnsWithin(1000) { player.stop() })
+            assertTrue("stop did not pause the sink", sink.paused.await(1, TimeUnit.SECONDS))
+            assertEquals("writer must still own the sink", 1L, sink.released.count)
+        } finally {
+            finishWrite.countDown()
+        }
+        assertTrue("player did not release the sink", sink.released.await(2, TimeUnit.SECONDS))
+        assertEquals(1, sink.calls.count { it.startsWith("release@") })
+        assertEquals(emptyList<String>(), sink.misuse)
     }
 
     @Test
@@ -183,16 +193,49 @@ class StreamPlayerTest {
     }
 
     @Test
-    fun aRefusedWriteIsReportedByFinishNotTakenForTheEnd() {
+    fun refusedWriteAfterEnqueueIsReportedByFinish() {
+        val enteredWrite = CountDownLatch(1)
+        val returnRefusal = CountDownLatch(1)
+        setUp = { sink ->
+            sink.writeResult = -6
+            sink.beforeWrite = {
+                enteredWrite.countDown()
+                awaitIgnoringInterrupts(returnRefusal)
+            }
+        }
+        player.begin(24000)
+        val sink = sinks.single()
+        try {
+            player.play(FloatArray(10))
+            assertTrue("writer did not enter write", enteredWrite.await(2, TimeUnit.SECONDS))
+            // The refusal cannot be stored until this second enqueue has completed.
+            player.play(FloatArray(10))
+        } finally {
+            returnRefusal.countDown()
+        }
+        val error = runCatching { player.finish() }.exceptionOrNull()
+        assertTrue("finish reports the refusal: $error", error is PlaybackFailed && error.code == -6)
+        assertTrue(sink.released.await(2, TimeUnit.SECONDS))
+        assertEquals(1, sink.calls.count { it.startsWith("write@") })
+        assertEquals(1, sink.calls.count { it.startsWith("release@") })
+        assertEquals(emptyList<String>(), sink.misuse)
+    }
+
+    @Test
+    fun refusedWriteBeforeNextEnqueueIsReportedByPlayAndFinish() {
         setUp = { it.writeResult = -6 }
         player.begin(24000)
-        player.play(FloatArray(10))
-        player.play(FloatArray(10))
-        val e = runCatching { player.finish() }.exceptionOrNull()
-        assertTrue("finish reports the refusal: $e", e is PlaybackFailed && e.code == -6)
         val sink = sinks.single()
-        assertTrue(sink.isReleased)
-        assertEquals("the stream ended at the refused write", 1, sink.calls.count { it.startsWith("write@") })
+        player.play(FloatArray(10))
+        // release follows the stored refusal on the writer thread.
+        assertTrue("refused writer did not release", sink.released.await(2, TimeUnit.SECONDS))
+        val playError = runCatching { player.play(FloatArray(10)) }.exceptionOrNull()
+        assertTrue("play reports the refusal: $playError", playError is PlaybackFailed && playError.code == -6)
+        val finishError = runCatching { player.finish() }.exceptionOrNull()
+        assertTrue("finish reports the refusal: $finishError", finishError is PlaybackFailed && finishError.code == -6)
+        assertEquals(1, sink.calls.count { it.startsWith("write@") })
+        assertEquals(1, sink.calls.count { it.startsWith("release@") })
+        assertEquals(emptyList<String>(), sink.misuse)
     }
 
     @Test

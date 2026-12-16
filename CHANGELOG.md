@@ -11,7 +11,36 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.11 (2026-12-16)
+
+### Added
+
+- **Recognize ggtts by the 粵 icon.** The Android reader uses the same
+  Cantonese launcher mark as the demo and appears as ggtts.
+  [Launcher evidence](https://github.com/dandelion-love/ggtts/pull/1065).
+- **See how a read is progressing.** The reader shows planned pieces and,
+  when the renderer supplies enough information, an estimate for the end of
+  generation. Speak and Stop stay in the playback controls. The startup
+  status clears at the first software handoff, so playback progress can take
+  over while generation continues.
+- **Inspect the timing of a selected piece.** Playback diagnostics show the
+  planned text span, generation boundaries, decode, ordered delivery and
+  intentional holds where recorded. Android output observations distinguish
+  accepted and written frames and report a valid track cursor when available.
+  Missing timing stays unknown. A track cursor alone leaves speaker
+  presentation unknown. The downloadable offline replay uses the same
+  timing calculation and piece identifiers.
+
 ### Changed
+
+- **The Android reader follows the system theme.** The Material reader
+  separates text, model and playback controls. On the unfolded Fold5 and
+  Tab S9, the compact and expanded chart layouts provide access to progress
+  and Advanced diagnostics. Core controls have accessible labels and support
+  large text. [Reader captures](https://github.com/dandelion-love/ggtts/tree/70d39be2/docs/images/reader-theme-evidence).
+- **Stop preserves a requested stop during adaptive output.** The reader
+  distinguishes a clean Stop for that read from an unexpected output
+  interruption. [Tab S9 verification](https://github.com/dandelion-love/ggtts/issues/1079#issuecomment-7765737082).
 
 - **The reader labels which generation RTF it shows.** Audio delivery timing
   divides total generation wait by delivered audio for the measured read.
@@ -31,6 +60,17 @@ that a merge places under a released heading is caught.
   to restrict the ladder to sizes 15–30 and toggle `render.live_plan`. The
   [cold-run comparison](benchmarks/calibration/fold5-30.md) keeps the active
   performance limits unchanged.
+
+### Measured speed
+
+Both devices completed the 24-passage reference profile after cooling and a warm-up. The values describe these reference runs. In separate repeated resident tests of v1.0.10 and earlier integrated build a01873f0, the paired medians in completed comparisons fell within the measured same-build variation. The interrupted Tab S9 visible comparison was inconclusive. [Resident controls](https://github.com/dandelion-love/ggtts/pull/1081).
+
+- **Galaxy Z Fold5 (unfolded).** Estimated retained start median 7.90 s, worst 15.91 s across 24/24. Largest modeled delivery shortage 1,014 ms on hk-100-b. Aggregate retained RTF 0.838 (v1.0.10 reference 0.828).
+- **Galaxy Tab S9.** Estimated retained start median 6.58 s, worst 9.54 s across 24/24. Largest modeled delivery shortage 135 ms across 24/24. Aggregate retained RTF 0.682 (v1.0.10 reference 0.703).
+
+Retained onset and delivery shortages are software estimates. Speaker presentation remains unknown.
+
+[Fold5 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.11/benchmark-fold5.json) · [Tab S9 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.11/benchmark-tabs9.json) · [Screenshots](https://github.com/dandelion-love/ggtts/releases/download/v1.0.11/benchmark-screens.zip) · [Offline timing replay](https://github.com/dandelion-love/ggtts/releases/download/v1.0.11/timing-replay.zip) · [Reference guide and verification](https://github.com/dandelion-love/ggtts/blob/v1.0.11/benchmarks/releases/v1.0.11/README.md)
 
 ## v1.0.10 (2026-12-13)
 

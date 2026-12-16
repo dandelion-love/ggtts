@@ -178,19 +178,19 @@ void main() {
   test('embedded hold is counted once and late delivery leaves a gap', () {
     const text = LiveBenchmarkText('fixture', 1, 'x');
     final read = LiveRead.of(text, const [
-      DeliveryTiming(1000, 2000, embeddedHoldAfterMs: 500),
-      DeliveryTiming(2500, 1000),
+      DeliveryTiming(7464, 3660, embeddedHoldAfterMs: 500),
+      DeliveryTiming(4517, 857),
     ], completed: true);
-    expect(read.audioMs, 3000);
-    expect(read.silenceMs, 500);
-    expect(read.longestGapMs, 500);
+    expect(read.audioMs, 4517);
+    expect(read.silenceMs, 857);
+    expect(read.longestGapMs, 857);
     final chart = ReadChartModel.of(const [
-      DeliveryTiming(1000, 2000, embeddedHoldAfterMs: 500),
-      DeliveryTiming(2500, 1000),
+      DeliveryTiming(7464, 3660, embeddedHoldAfterMs: 500),
+      DeliveryTiming(4517, 857),
     ]);
     expect(chart.pieces.last.holdMs, 500);
-    expect(chart.pieces.last.playStartMs, 3500);
-    expect(chart.playEndMs, 4500);
+    expect(chart.pieces.last.playStartMs, 11981);
+    expect(chart.playEndMs, 12838);
   });
 
   test('legacy benchmark rows load without fabricated timing evidence', () {

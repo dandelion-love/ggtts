@@ -1,8 +1,8 @@
 //! Overlap generation with decoding while preserving plan order.
 
 use super::super::{
-    finish_chunk, generate_draw, judge_draw, ChunkDraws, Codes, EngineError, GeneratedDraw, Halves, Keep, Observers,
-    Pcm, RenderError, Scheduler, Work,
+    finish_chunk, generate_draw, judge_draw, ChunkDraws, Codes, DecodeTime, EngineError, GeneratedDraw, Halves, Keep,
+    Observers, Pcm, RenderError, Scheduler, Work,
 };
 
 /// `overlapped` (#595): chunk k's draw is decoded on a worker thread while the calling thread generates chunk k+1's
@@ -104,12 +104,15 @@ pub(super) fn overlapped<'o>(
     std::thread::scope(|scope| -> Result<(), RenderError> {
         // One draw's codes in flight at a time; each comes back with its samples and the decode's wall time.
         let (jobs, inbox) = std::sync::mpsc::channel::<Codes>();
-        let (done, results) = std::sync::mpsc::channel::<(Codes, Result<Pcm, EngineError>, std::time::Duration)>();
+        let (done, results) = std::sync::mpsc::channel::<(Codes, Result<Pcm, EngineError>, DecodeTime)>();
         scope.spawn(move || {
             for codes in inbox {
                 let start = std::time::Instant::now();
                 let pcm = decoder.decode(&codes);
-                if done.send((codes, pcm, start.elapsed())).is_err() {
+                if done
+                    .send((codes, pcm, DecodeTime::finish(start, None, std::time::Duration::ZERO)))
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -126,7 +129,7 @@ pub(super) fn overlapped<'o>(
             );
             jobs.send(codes).map_err(|_| lost())
         };
-        let receive = |draw: &mut GeneratedDraw| -> Result<(Pcm, std::time::Duration), RenderError> {
+        let receive = |draw: &mut GeneratedDraw| -> Result<(Pcm, DecodeTime), RenderError> {
             let (codes, pcm, elapsed) = results.recv().map_err(|_| lost())?;
             draw.generated.codes = codes;
             Ok((pcm?, elapsed))

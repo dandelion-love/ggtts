@@ -326,7 +326,7 @@ void _validateTracePrivacy(ReadTimingTrace trace) {
     } else if (kind == 'piece_stage') {
       _requirePattern(event['piece_id'], RegExp(r'^(0|[1-9][0-9]{0,8})$'), 'native piece_id');
       _requireInt(event['order'], 'piece order');
-      if (!const {'generate', 'decode', 'judge', 'trim', 'ordered_wait', 'row_completion', 'delivery'}.contains(event['stage']) ||
+      if (!const {'generate', 'decode', 'judge', 'trim', 'ordered_wait', 'row_completion', 'piece_ready', 'callback', 'delivery'}.contains(event['stage']) ||
           !const {'observed', 'estimated', 'unsupported', 'not_applicable'}.contains(event['status'])) {
         throw const FormatException('invalid native stage or status');
       }
@@ -492,7 +492,7 @@ Map<String, int?> _validateSnapshotPrivacy(Map<String, Object?> snapshot, String
     }
     if (value['stages'] is! Map) throw FormatException('snapshot stages are invalid for $label');
     for (final stage in (value['stages'] as Map).entries) {
-      if (!const {'generate', 'decode', 'judge', 'trim', 'ordered_wait', 'row_completion', 'delivery'}.contains(stage.key)) {
+      if (!const {'generate', 'decode', 'judge', 'trim', 'ordered_wait', 'row_completion', 'piece_ready', 'callback', 'delivery'}.contains(stage.key)) {
         throw FormatException('unknown snapshot stage for $label');
       }
       if (stage.value is! Map) throw FormatException('snapshot stage is invalid for $label');

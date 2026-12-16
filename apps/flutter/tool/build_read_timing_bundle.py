@@ -48,7 +48,7 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 DECODERS = {"ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"}
 VOICES = {"hk_voice_343", "hk_voice_777"}
 RANGE_KINDS = {"lead", "retained", "normal_punctuation", "extra_hold"}
-TRACE_STAGES = {"generate", "decode", "judge", "trim", "ordered_wait", "row_completion", "delivery"}
+TRACE_STAGES = {"generate", "decode", "judge", "trim", "ordered_wait", "row_completion", "piece_ready", "callback", "delivery"}
 TRACE_STAGE_STATUSES = {"observed", "estimated", "unsupported", "not_applicable"}
 GATE_STATES = {"pass", "fail", "incomplete"}
 
@@ -174,8 +174,7 @@ def validate_snapshot(value: Any, where: str) -> None:
         stages = piece.get("stages")
         if not isinstance(stages, dict):
             raise SystemExit(f"bundle: invalid {where} snapshot stages")
-        stage_names = {"generate", "decode", "judge", "trim", "ordered_wait", "row_completion", "delivery"}
-        allow_keys(stages, stage_names, f"{where} stages")
+        allow_keys(stages, TRACE_STAGES, f"{where} stages")
         for name, stage in stages.items():
             if not isinstance(stage, dict):
                 raise SystemExit(f"bundle: invalid {where} snapshot stage")

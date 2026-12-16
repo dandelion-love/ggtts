@@ -99,7 +99,7 @@ class SoftwareQueueStatus extends StatelessWidget {
               child: Icon(
                 value.state == QueueDisplayState.empty
                     ? Icons.circle
-                    : Icons.graphic_eq,
+                    : Icons.layers_outlined,
                 color: value.state == QueueDisplayState.empty
                     ? Theme.of(context).colorScheme.error
                     : Theme.of(context).colorScheme.onSurfaceVariant,

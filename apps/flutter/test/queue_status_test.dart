@@ -100,7 +100,7 @@ void main() {
       ),
     );
     expect(find.text('Buffer 1.5 s'), findsOneWidget);
-    expect(find.byIcon(Icons.graphic_eq), findsOneWidget);
+    expect(find.byIcon(Icons.layers_outlined), findsOneWidget);
     expect(find.byType(FilledButton), findsNothing);
     expect(find.text('Buffer 1.5 s'), findsOneWidget);
   });
@@ -130,7 +130,7 @@ void main() {
       expect(find.text('Buffer unavailable'), findsOneWidget);
       expect(find.bySemanticsLabel('Buffer unavailable'), findsOneWidget);
       expect(find.byType(FilledButton), findsNothing);
-      final icon = tester.widget<Icon>(find.byIcon(Icons.graphic_eq));
+      final icon = tester.widget<Icon>(find.byIcon(Icons.layers_outlined));
       final colors = Theme.of(tester.element(find.text('Buffer unavailable')))
           .colorScheme;
       final a = icon.color!.computeLuminance();

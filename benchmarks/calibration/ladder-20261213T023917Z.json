@@ -1,0 +1,1104 @@
+{
+  "run_id": "20261213T023917Z",
+  "commit": "4d1701c1ec51a684c5ae379673a70ebea28b91a7",
+  "dirty": false,
+  "passed": false,
+  "build": "debug (flutter test)",
+  "native": {
+    "libc++_shared.so": "f9992c4ba6b7c5a716e3a202fceb1ce029d6a2b0605838ac6b3219f489dd7970",
+    "libggml-base.so": "a705caa9edb74320c85fe8b4f4198464960c79769b51f56937557e9806060f87",
+    "libggml-cpu-android_armv8.0_1.so": "0c69b3ef32f5a6f22d77d1075a15cf42e9cecd292dae0e7988c1dda91c34a224",
+    "libggml-cpu-android_armv8.2_1.so": "6d2a65d6ec826f10a905251baf3e912edc310787faac2ac65dcc384095f6b7ee",
+    "libggml-cpu-android_armv8.2_2.so": "72d61e329a272fcf4bac852be1605802106cc24a343a6cd9d610ca9dbfa3e7f7",
+    "libggml-cpu-android_armv8.6_1.so": "9ca7641c4f767623041d03b4f25c9a51f74e471c2881feb1eae8c8462ca80435",
+    "libggml-cpu-android_armv9.0_1.so": "1195eb4a4390716a0708e65b9c8f096338c29123b2c9a235ce5fa734aa8a477f",
+    "libggml-cpu-android_armv9.2_1.so": "89488f4f4191b530e25e35622e2abd4fb007e4556ff0650749f418f6a160b70f",
+    "libggml-cpu-android_armv9.2_2.so": "a9c5d486b69f23f99e98c1e8ace7e20590cd561a8ac4e4884965f92bdfd45237",
+    "libggml.so": "6a4e8e61486fdf20eeaf4337774d4a540006f9cace731781b8d25ca2b4a2b112",
+    "libggtts_ffi.so": "394b1cfb119f01198a654a99ea5d86a80f6397a9992d8158ae064f9cd7e858fb",
+    "libLiteRt.so": "5ec8af1570c2e9e150e0489f3bcdd15e1398ffa73999c3daa2eb5959dd5e5e88",
+    "libLiteRtClGlAccelerator.so": "89e582f47e3d36c5bf5a644c063897d877c0ac2cafab45b1092ff1c8041aa859"
+  },
+  "cool_down": {
+    "flow": "size-ladder",
+    "waited_s": 345,
+    "start": {
+      "battery_c": 31.4,
+      "ap_c": 35.7
+    },
+    "end": {
+      "battery_c": 29.1,
+      "ap_c": 30.0
+    },
+    "timed_out": false
+  },
+  "speed_status": "fail",
+  "ladder_passed": true,
+  "reads": [
+    {
+      "label": "size 20 hk-020-b",
+      "ended": "completed",
+      "rtf_line": "RTF 1.06: generation time 5.7 s for 5.4 s of audio",
+      "first_audio_s": 5.9,
+      "timing_line": "First audio handed to output after 5.9 s (model reused; ready after 0.1 s, handoff after ready 5.8 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 12.406,
+      "engine": {
+        "chunk_chars": [
+          19
+        ],
+        "pieces": 1,
+        "piece_wall_s": [
+          5.731
+        ],
+        "piece_audio_s": [
+          5.42
+        ],
+        "silences_s": [],
+        "rtf": 1.057344604797048,
+        "steps": {
+          "code_predictor_ms": 35.55,
+          "decode_ms": 9.36,
+          "frames": 79,
+          "generate_ms": 63.16,
+          "talker_prefill_ms": 116.01,
+          "talker_step_ms": 25.57
+        }
+      }
+    },
+    {
+      "label": "size 25 hk-025-c",
+      "ended": "completed",
+      "rtf_line": "RTF 0.82: generation time 6.4 s for 7.8 s of audio · after first audio RTF 0.00",
+      "first_audio_s": 6.5,
+      "timing_line": "First audio handed to output after 6.5 s (model reused; ready after 0.0 s, handoff after ready 6.4 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 15.401,
+      "engine": {
+        "chunk_chars": [
+          11,
+          9,
+          5
+        ],
+        "pieces": 3,
+        "piece_wall_s": [
+          6.4,
+          6.461,
+          6.483
+        ],
+        "piece_audio_s": [
+          3.56,
+          2.76,
+          1.46
+        ],
+        "silences_s": [
+          0.0,
+          0.0
+        ],
+        "rtf": 0.82275380874036,
+        "steps": {
+          "code_predictor_ms": 26.72,
+          "decode_ms": 12.12,
+          "frames": 124,
+          "generate_ms": 50.41,
+          "talker_prefill_ms": 324.26,
+          "talker_step_ms": 18.95
+        }
+      }
+    },
+    {
+      "label": "size 20 hk-020-c",
+      "ended": "completed",
+      "rtf_line": "RTF 0.95: generation time 5.3 s for 5.6 s of audio",
+      "first_audio_s": 5.4,
+      "timing_line": "First audio handed to output after 5.4 s (model reused; ready after 0.0 s, handoff after ready 5.4 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 12.084,
+      "engine": {
+        "chunk_chars": [
+          20
+        ],
+        "pieces": 1,
+        "piece_wall_s": [
+          5.336
+        ],
+        "piece_audio_s": [
+          5.61
+        ],
+        "silences_s": [],
+        "rtf": 0.9513461912655972,
+        "steps": {
+          "code_predictor_ms": 33.83,
+          "decode_ms": 9.78,
+          "frames": 76,
+          "generate_ms": 60.42,
+          "talker_prefill_ms": 103.34,
+          "talker_step_ms": 25.03
+        }
+      }
+    },
+    {
+      "label": "size 15 hk-015-b",
+      "ended": "completed",
+      "rtf_line": "RTF 1.01: generation time 3.8 s for 3.8 s of audio · after first audio RTF 0.00",
+      "first_audio_s": 3.9,
+      "timing_line": "First audio handed to output after 3.9 s (model reused; ready after 0.1 s, handoff after ready 3.8 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 8.807,
+      "engine": {
+        "chunk_chars": [
+          8,
+          6
+        ],
+        "pieces": 2,
+        "piece_wall_s": [
+          3.8,
+          3.847
+        ],
+        "piece_audio_s": [
+          2.25,
+          1.5
+        ],
+        "silences_s": [
+          0.0
+        ],
+        "rtf": 1.0136293330666666,
+        "steps": {
+          "code_predictor_ms": 32.01,
+          "decode_ms": 13.08,
+          "frames": 63,
+          "generate_ms": 57.94,
+          "talker_prefill_ms": 205.16,
+          "talker_step_ms": 22.35
+        }
+      }
+    },
+    {
+      "label": "size 15 hk-015-c",
+      "ended": "completed",
+      "rtf_line": "RTF 1.07: generation time 5.4 s for 5.0 s of audio · after first audio RTF 0.85",
+      "first_audio_s": 3.2,
+      "timing_line": "First audio handed to output after 3.2 s (model reused; ready after 0.1 s, handoff after ready 3.1 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 9.461,
+      "engine": {
+        "chunk_chars": [
+          7,
+          8
+        ],
+        "pieces": 2,
+        "piece_wall_s": [
+          3.095,
+          5.452
+        ],
+        "piece_audio_s": [
+          2.31,
+          2.72
+        ],
+        "silences_s": [
+          0.05
+        ],
+        "rtf": 1.0744529383697814,
+        "steps": {
+          "code_predictor_ms": 39.43,
+          "decode_ms": 12.96,
+          "frames": 76,
+          "generate_ms": 69.74,
+          "talker_prefill_ms": 184.83,
+          "talker_step_ms": 27.03
+        }
+      }
+    },
+    {
+      "label": "size 240 hk-240-b",
+      "ended": "completed",
+      "rtf_line": "RTF 0.54: generation time 40.7 s for 75.0 s of audio · after first audio RTF 0.51",
+      "first_audio_s": 6.7,
+      "timing_line": "First audio handed to output after 6.7 s (model reused; ready after 0.0 s, handoff after ready 6.6 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 82.658,
+      "engine": {
+        "chunk_chars": [
+          17,
+          9,
+          14,
+          20,
+          23,
+          26,
+          41,
+          45,
+          45
+        ],
+        "pieces": 9,
+        "piece_wall_s": [
+          6.522,
+          11.432,
+          13.631,
+          18.328,
+          19.511,
+          25.423,
+          34.113,
+          40.067,
+          50.868
+        ],
+        "piece_audio_s": [
+          8.142791666666668,
+          2.68,
+          4.29,
+          6.19,
+          8.0705,
+          7.82,
+          12.23,
+          12.24,
+          13.31
+        ],
+        "silences_s": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.5433871129485556,
+        "steps": {
+          "code_predictor_ms": 23.85,
+          "decode_ms": 11.14,
+          "frames": 965,
+          "generate_ms": 52.56,
+          "talker_prefill_ms": 1252.78,
+          "talker_step_ms": 16.81
+        }
+      }
+    },
+    {
+      "label": "size 240 hk-240-c",
+      "ended": "completed",
+      "rtf_line": "RTF 0.55: generation time 38.7 s for 70.4 s of audio · after first audio RTF 0.48",
+      "first_audio_s": 6.8,
+      "timing_line": "First audio handed to output after 6.8 s (model reused; ready after 0.1 s, handoff after ready 6.7 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 78.223,
+      "engine": {
+        "chunk_chars": [
+          14,
+          18,
+          10,
+          11,
+          22,
+          23,
+          33,
+          38,
+          46,
+          27
+        ],
+        "pieces": 10,
+        "piece_wall_s": [
+          6.63,
+          9.56,
+          9.627,
+          9.647,
+          17.646,
+          19.791,
+          26.772,
+          28.818,
+          47.221,
+          49.725
+        ],
+        "piece_audio_s": [
+          3.74,
+          5.07,
+          3.25,
+          3.08,
+          6.17,
+          7.11,
+          10.54,
+          11.46,
+          12.76,
+          7.24
+        ],
+        "silences_s": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.5499334267679636,
+        "steps": {
+          "code_predictor_ms": 22.02,
+          "decode_ms": 11.39,
+          "frames": 974,
+          "generate_ms": 48.31,
+          "talker_prefill_ms": 1258.07,
+          "talker_step_ms": 16.18
+        }
+      }
+    },
+    {
+      "label": "size 30 hk-030-a",
+      "ended": "completed",
+      "rtf_line": "RTF 0.91: generation time 8.0 s for 8.8 s of audio · after first audio RTF 0.00",
+      "first_audio_s": 8.2,
+      "timing_line": "First audio handed to output after 8.2 s (model reused; ready after 0.0 s, handoff after ready 8.1 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 17.948,
+      "engine": {
+        "chunk_chars": [
+          17,
+          12
+        ],
+        "pieces": 2,
+        "piece_wall_s": [
+          8.038,
+          8.144
+        ],
+        "piece_audio_s": [
+          4.73,
+          4.12
+        ],
+        "silences_s": [
+          0.0
+        ],
+        "rtf": 0.9083753703954802,
+        "steps": {
+          "code_predictor_ms": 33.82,
+          "decode_ms": 11.31,
+          "frames": 133,
+          "generate_ms": 59.32,
+          "talker_prefill_ms": 200.77,
+          "talker_step_ms": 23.81
+        }
+      }
+    },
+    {
+      "label": "size 25 hk-025-a",
+      "ended": "completed",
+      "rtf_line": "RTF 0.72: generation time 5.2 s for 7.3 s of audio · after first audio RTF 0.15",
+      "first_audio_s": 4.6,
+      "timing_line": "First audio handed to output after 4.6 s (model reused; ready after 0.0 s, handoff after ready 4.5 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 13.044,
+      "engine": {
+        "chunk_chars": [
+          8,
+          10,
+          7
+        ],
+        "pieces": 3,
+        "piece_wall_s": [
+          4.493,
+          5.296,
+          5.325
+        ],
+        "piece_audio_s": [
+          2.37,
+          2.85,
+          2.07
+        ],
+        "silences_s": [
+          0.0,
+          0.0
+        ],
+        "rtf": 0.71947561563786,
+        "steps": {
+          "code_predictor_ms": 24.27,
+          "decode_ms": 12.74,
+          "frames": 115,
+          "generate_ms": 44.82,
+          "talker_prefill_ms": 283.42,
+          "talker_step_ms": 17.35
+        }
+      }
+    },
+    {
+      "label": "size 100 hk-100-c",
+      "ended": "completed",
+      "rtf_line": "RTF 0.50: generation time 14.5 s for 29.1 s of audio · after first audio RTF 0.31",
+      "first_audio_s": 7.0,
+      "timing_line": "First audio handed to output after 7.0 s (model reused; ready after 0.0 s, handoff after ready 6.9 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 37.069,
+      "engine": {
+        "chunk_chars": [
+          14,
+          8,
+          26,
+          30,
+          20
+        ],
+        "pieces": 5,
+        "piece_wall_s": [
+          6.873,
+          6.958,
+          12.742,
+          14.544,
+          14.878
+        ],
+        "piece_audio_s": [
+          4.6702916666666665,
+          3.09,
+          7.66,
+          8.56,
+          5.17
+        ],
+        "silences_s": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.4986609212429264,
+        "steps": {
+          "code_predictor_ms": 21.42,
+          "decode_ms": 11.58,
+          "frames": 378,
+          "generate_ms": 38.95,
+          "talker_prefill_ms": 532.43,
+          "talker_step_ms": 15.04
+        }
+      }
+    },
+    {
+      "label": "size 100 hk-100-b",
+      "ended": "completed",
+      "rtf_line": "RTF 0.74: generation time 21.0 s for 28.2 s of audio · after first audio RTF 0.55",
+      "first_audio_s": 7.6,
+      "timing_line": "First audio handed to output after 7.6 s (model reused; ready after 0.0 s, handoff after ready 7.5 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 39.473,
+      "engine": {
+        "chunk_chars": [
+          14,
+          17,
+          22,
+          27,
+          18
+        ],
+        "pieces": 5,
+        "piece_wall_s": [
+          7.477,
+          13.675,
+          14.691,
+          15.496,
+          21.265
+        ],
+        "piece_audio_s": [
+          3.66,
+          6.09,
+          6.46,
+          7.25,
+          4.74
+        ],
+        "silences_s": [
+          2.54,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.74372886535461,
+        "steps": {
+          "code_predictor_ms": 26.98,
+          "decode_ms": 12.43,
+          "frames": 400,
+          "generate_ms": 52.78,
+          "talker_prefill_ms": 544.5,
+          "talker_step_ms": 23.61
+        }
+      }
+    },
+    {
+      "label": "size 25 hk-025-b",
+      "ended": "completed",
+      "rtf_line": "RTF 1.07: generation time 7.2 s for 6.7 s of audio · after first audio RTF 0.32",
+      "first_audio_s": 6.1,
+      "timing_line": "First audio handed to output after 6.1 s (model reused; ready after 0.0 s, handoff after ready 6.0 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 13.711,
+      "engine": {
+        "chunk_chars": [
+          11,
+          14
+        ],
+        "pieces": 2,
+        "piece_wall_s": [
+          5.99,
+          7.224
+        ],
+        "piece_audio_s": [
+          3.050291666666667,
+          3.64
+        ],
+        "silences_s": [
+          0.0
+        ],
+        "rtf": 1.0721588257113852,
+        "steps": {
+          "code_predictor_ms": 37.84,
+          "decode_ms": 11.18,
+          "frames": 104,
+          "generate_ms": 68.02,
+          "talker_prefill_ms": 198.73,
+          "talker_step_ms": 27.42
+        }
+      }
+    },
+    {
+      "label": "size 60 hk-060-b",
+      "ended": "completed",
+      "rtf_line": "RTF 0.81: generation time 13.7 s for 16.9 s of audio · after first audio RTF 0.39",
+      "first_audio_s": 8.6,
+      "timing_line": "First audio handed to output after 8.6 s (model reused; ready after 0.1 s, handoff after ready 8.6 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 26.476,
+      "engine": {
+        "chunk_chars": [
+          14,
+          6,
+          13,
+          9,
+          17
+        ],
+        "pieces": 5,
+        "piece_wall_s": [
+          8.527,
+          8.596,
+          8.617,
+          8.684,
+          13.832
+        ],
+        "piece_audio_s": [
+          3.83,
+          1.93,
+          3.81,
+          2.9,
+          4.41
+        ],
+        "silences_s": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.8090472851303318,
+        "steps": {
+          "code_predictor_ms": 28.9,
+          "decode_ms": 12.18,
+          "frames": 258,
+          "generate_ms": 53.04,
+          "talker_prefill_ms": 553.98,
+          "talker_step_ms": 21.14
+        }
+      }
+    },
+    {
+      "label": "size 150 hk-150-a",
+      "ended": "completed",
+      "rtf_line": "RTF 0.77: generation time 33.2 s for 43.0 s of audio · after first audio RTF 0.70",
+      "first_audio_s": 9.0,
+      "timing_line": "First audio handed to output after 9.0 s (model reused; ready after 0.1 s, handoff after ready 9.0 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 52.938,
+      "engine": {
+        "chunk_chars": [
+          28,
+          11,
+          12,
+          25,
+          31,
+          30,
+          12
+        ],
+        "pieces": 7,
+        "piece_wall_s": [
+          8.829,
+          15.634,
+          15.663,
+          21.765,
+          26.274,
+          33.649,
+          33.77
+        ],
+        "piece_audio_s": [
+          8.378791666666666,
+          3.2407083333333335,
+          3.64,
+          7.15,
+          9.08,
+          8.42,
+          3.08
+        ],
+        "silences_s": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.7727012479558962,
+        "steps": {
+          "code_predictor_ms": 32.37,
+          "decode_ms": 11.59,
+          "frames": 586,
+          "generate_ms": 57.18,
+          "talker_prefill_ms": 1097.36,
+          "talker_step_ms": 22.07
+        }
+      }
+    },
+    {
+      "label": "size 150 hk-150-c",
+      "ended": "completed",
+      "rtf_line": "RTF 0.73: generation time 33.5 s for 45.9 s of audio · after first audio RTF 0.63",
+      "first_audio_s": 8.3,
+      "timing_line": "First audio handed to output after 8.3 s (model reused; ready after 0.1 s, handoff after ready 8.3 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 55.329,
+      "engine": {
+        "chunk_chars": [
+          12,
+          13,
+          15,
+          31,
+          35,
+          44
+        ],
+        "pieces": 6,
+        "piece_wall_s": [
+          8.135,
+          8.698,
+          9.806,
+          16.869,
+          28.377,
+          34.054
+        ],
+        "piece_audio_s": [
+          5.727458333333334,
+          4.17,
+          5.68,
+          9.08,
+          9.75,
+          11.46
+        ],
+        "silences_s": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.7313083960360423,
+        "steps": {
+          "code_predictor_ms": 32.6,
+          "decode_ms": 11.07,
+          "frames": 593,
+          "generate_ms": 57.17,
+          "talker_prefill_ms": 695.13,
+          "talker_step_ms": 22.42
+        }
+      }
+    },
+    {
+      "label": "size 100 hk-100-a",
+      "ended": "completed",
+      "rtf_line": "RTF 0.51: generation time 18.0 s for 35.1 s of audio · after first audio RTF 0.53",
+      "first_audio_s": 4.0,
+      "timing_line": "First audio handed to output after 4.0 s (model reused; ready after 0.1 s, handoff after ready 3.9 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 40.126,
+      "engine": {
+        "chunk_chars": [
+          10,
+          11,
+          17,
+          21,
+          27,
+          14
+        ],
+        "pieces": 6,
+        "piece_wall_s": [
+          3.787,
+          9.265,
+          12.538,
+          16.614,
+          18.245,
+          18.392
+        ],
+        "piece_audio_s": [
+          8.023291666666667,
+          3.31,
+          4.94,
+          6.68,
+          7.97,
+          4.22
+        ],
+        "silences_s": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.5134846664382368,
+        "steps": {
+          "code_predictor_ms": 24.61,
+          "decode_ms": 11.08,
+          "frames": 413,
+          "generate_ms": 44.17,
+          "talker_prefill_ms": 783.17,
+          "talker_step_ms": 16.99
+        }
+      }
+    },
+    {
+      "label": "size 240 hk-240-a",
+      "ended": "completed",
+      "rtf_line": "RTF 0.60: generation time 45.1 s for 75.0 s of audio · after first audio RTF 0.55",
+      "first_audio_s": 6.9,
+      "timing_line": "First audio handed to output after 6.9 s (model reused; ready after 0.0 s, handoff after ready 6.9 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 82.976,
+      "engine": {
+        "chunk_chars": [
+          10,
+          17,
+          21,
+          27,
+          36,
+          34,
+          36,
+          44,
+          14
+        ],
+        "pieces": 9,
+        "piece_wall_s": [
+          6.794,
+          9.695,
+          11.803,
+          14.233,
+          28.588,
+          33.177,
+          35.416,
+          47.974,
+          58.705
+        ],
+        "piece_audio_s": [
+          5.86275,
+          4.93,
+          6.09,
+          7.12,
+          10.08,
+          10.68,
+          10.55,
+          12.28,
+          7.4
+        ],
+        "silences_s": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.6020563471535582,
+        "steps": {
+          "code_predictor_ms": 26.43,
+          "decode_ms": 11.09,
+          "frames": 950,
+          "generate_ms": 61.64,
+          "talker_prefill_ms": 1263.64,
+          "talker_step_ms": 19.51
+        }
+      }
+    },
+    {
+      "label": "size 30 hk-030-c",
+      "ended": "completed",
+      "rtf_line": "RTF 0.89: generation time 7.7 s for 8.6 s of audio · after first audio RTF 0.00",
+      "first_audio_s": 7.7,
+      "timing_line": "First audio handed to output after 7.7 s (model reused; ready after 0.0 s, handoff after ready 7.7 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 17.237,
+      "engine": {
+        "chunk_chars": [
+          14,
+          6,
+          9
+        ],
+        "pieces": 3,
+        "piece_wall_s": [
+          7.648,
+          7.706,
+          7.72
+        ],
+        "piece_audio_s": [
+          4.14,
+          2.08,
+          2.35
+        ],
+        "silences_s": [
+          0.0,
+          0.0
+        ],
+        "rtf": 0.8926675050175029,
+        "steps": {
+          "code_predictor_ms": 31.15,
+          "decode_ms": 11.0,
+          "frames": 136,
+          "generate_ms": 55.39,
+          "talker_prefill_ms": 308.72,
+          "talker_step_ms": 21.83
+        }
+      }
+    },
+    {
+      "label": "size 60 hk-060-a",
+      "ended": "completed",
+      "rtf_line": "RTF 0.59: generation time 10.1 s for 17.1 s of audio · after first audio RTF 0.19",
+      "first_audio_s": 7.8,
+      "timing_line": "First audio handed to output after 7.8 s (model reused; ready after 0.0 s, handoff after ready 7.8 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 25.936,
+      "engine": {
+        "chunk_chars": [
+          14,
+          14,
+          20,
+          12
+        ],
+        "pieces": 4,
+        "piece_wall_s": [
+          7.698,
+          8.265,
+          10.287,
+          10.363
+        ],
+        "piece_audio_s": [
+          4.04,
+          4.6,
+          5.4,
+          3.02
+        ],
+        "silences_s": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.5940606496483002,
+        "steps": {
+          "code_predictor_ms": 22.29,
+          "decode_ms": 11.29,
+          "frames": 251,
+          "generate_ms": 40.39,
+          "talker_prefill_ms": 433.03,
+          "talker_step_ms": 15.51
+        }
+      }
+    },
+    {
+      "label": "size 150 hk-150-b",
+      "ended": "completed",
+      "rtf_line": "RTF 0.65: generation time 30.1 s for 46.2 s of audio · after first audio RTF 0.56",
+      "first_audio_s": 6.5,
+      "timing_line": "First audio handed to output after 6.5 s (model reused; ready after 0.0 s, handoff after ready 6.4 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 53.69,
+      "engine": {
+        "chunk_chars": [
+          11,
+          9,
+          21,
+          30,
+          38,
+          41
+        ],
+        "pieces": 6,
+        "piece_wall_s": [
+          6.352,
+          6.426,
+          12.665,
+          15.82,
+          25.943,
+          30.52
+        ],
+        "piece_audio_s": [
+          3.53,
+          3.21,
+          7.98,
+          9.47,
+          10.24,
+          11.75
+        ],
+        "silences_s": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rtf": 0.6509594598310957,
+        "steps": {
+          "code_predictor_ms": 29.36,
+          "decode_ms": 11.08,
+          "frames": 577,
+          "generate_ms": 52.62,
+          "talker_prefill_ms": 709.43,
+          "talker_step_ms": 21.1
+        }
+      }
+    },
+    {
+      "label": "size 20 hk-020-a",
+      "ended": "completed",
+      "rtf_line": "RTF 1.14: generation time 6.8 s for 6.0 s of audio",
+      "first_audio_s": 6.9,
+      "timing_line": "First audio handed to output after 6.9 s (model reused; ready after 0.1 s, handoff after ready 6.9 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 13.989,
+      "engine": {
+        "chunk_chars": [
+          20
+        ],
+        "pieces": 1,
+        "piece_wall_s": [
+          6.791
+        ],
+        "piece_audio_s": [
+          5.97
+        ],
+        "silences_s": [],
+        "rtf": 1.1377393299832497,
+        "steps": {
+          "code_predictor_ms": 37.62,
+          "decode_ms": 10.1,
+          "frames": 89,
+          "generate_ms": 66.18,
+          "talker_prefill_ms": 104.69,
+          "talker_step_ms": 27.32
+        }
+      }
+    },
+    {
+      "label": "size 15 hk-015-a",
+      "ended": "completed",
+      "rtf_line": "RTF 0.99: generation time 6.2 s for 6.3 s of audio · after first audio RTF 0.95",
+      "first_audio_s": 3.7,
+      "timing_line": "First audio handed to output after 3.7 s (model reused; ready after 0.0 s, handoff after ready 3.6 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 10.899,
+      "engine": {
+        "chunk_chars": [
+          5,
+          10
+        ],
+        "pieces": 2,
+        "piece_wall_s": [
+          3.559,
+          6.295
+        ],
+        "piece_audio_s": [
+          3.473625,
+          2.81
+        ],
+        "silences_s": [
+          0.0
+        ],
+        "rtf": 0.9904962299628002,
+        "steps": {
+          "code_predictor_ms": 49.02,
+          "decode_ms": 11.66,
+          "frames": 71,
+          "generate_ms": 86.54,
+          "talker_prefill_ms": 220.94,
+          "talker_step_ms": 33.24
+        }
+      }
+    },
+    {
+      "label": "size 30 hk-030-b",
+      "ended": "completed",
+      "rtf_line": "RTF 1.38: generation time 13.3 s for 9.6 s of audio · after first audio RTF 0.00",
+      "first_audio_s": 13.4,
+      "timing_line": "First audio handed to output after 13.4 s (model reused; ready after 0.0 s, handoff after ready 13.4 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 24.084,
+      "engine": {
+        "chunk_chars": [
+          14,
+          16
+        ],
+        "pieces": 2,
+        "piece_wall_s": [
+          13.307,
+          13.434
+        ],
+        "piece_audio_s": [
+          5.49,
+          4.12
+        ],
+        "silences_s": [
+          0.0
+        ],
+        "rtf": 1.3848218159209158,
+        "steps": {
+          "code_predictor_ms": 47.46,
+          "decode_ms": 11.88,
+          "frames": 158,
+          "generate_ms": 83.3,
+          "talker_prefill_ms": 200.06,
+          "talker_step_ms": 34.39
+        }
+      }
+    },
+    {
+      "label": "size 60 hk-060-c",
+      "ended": "completed",
+      "rtf_line": "RTF 0.82: generation time 13.9 s for 17.0 s of audio · after first audio RTF 0.15",
+      "first_audio_s": 12.2,
+      "timing_line": "First audio handed to output after 12.2 s (model reused; ready after 0.1 s, handoff after ready 12.2 s)",
+      "decoder": "Decoder: litert-gpu-fp16",
+      "wall_s": 30.266,
+      "engine": {
+        "chunk_chars": [
+          17,
+          20,
+          23
+        ],
+        "pieces": 3,
+        "piece_wall_s": [
+          12.07,
+          13.988,
+          14.059
+        ],
+        "piece_audio_s": [
+          5.22,
+          5.72,
+          6.05
+        ],
+        "silences_s": [
+          0.0,
+          0.0
+        ],
+        "rtf": 0.8171414953502061,
+        "steps": {
+          "code_predictor_ms": 30.15,
+          "decode_ms": 11.17,
+          "frames": 254,
+          "generate_ms": 54.49,
+          "talker_prefill_ms": 314.84,
+          "talker_step_ms": 22.56
+        }
+      }
+    }
+  ]
+}

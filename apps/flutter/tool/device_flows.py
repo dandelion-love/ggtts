@@ -121,8 +121,8 @@ MIN_GATED_CHARS = 15
 #   25    1.00         0.94, 1.12, 1.16           0.22    1.22
 #   30    1.13         1.12, 1.13, 1.45           0.33    1.46
 # The two short-only runs were dirty. Local FLOW_SIZES restricted the fixture to 15-30; FLOW_RENDER supplied
-# renderFlags to app_flows_test.dart to switch render.live_plan off/on. These are historical filters, not inputs
-# supported by this runner. The clean comparison in benchmarks/calibration/fold5-30.md uses all sizes unfiltered.
+# renderFlags to app_flows_test.dart to switch render.live_plan off/on. Both filters are now restricted to the historical
+# short-only comparison. The clean comparison in benchmarks/calibration/fold5-30.md uses all sizes unfiltered.
 # The 1.15 bar below 20 characters that these replace was set on the earlier story-cut ladder, whose short texts read
 # faster (1.07 at 15 characters on v1.0.8); every build read the fixture's 15 to 30 character texts above it.
 SHORT_READ_CHARS = 60
@@ -496,11 +496,23 @@ TEXTS_FILE = "flow_texts.json"  # in the app's external files folder; the test r
 DEFINES_LIMIT = 1000  # characters of dart-define values, all of which Gradle gets on its command line
 
 
+def calibration_filters(chosen: list[str]) -> dict[str, str]:
+    """The two historical short runs are deliberately ineligible as full ladders."""
+    sizes = os.environ.get("FLOW_SIZES")
+    render = os.environ.get("FLOW_RENDER")
+    if sizes is None and render is None:
+        return {}
+    if chosen != [LADDER_FLOW] or sizes != "15,20,25,30" or render not in ("on", "off"):
+        raise SystemExit("calibration requires --flows size-ladder, FLOW_SIZES=15,20,25,30 and FLOW_RENDER=on or off")
+    return {"FLOW_SIZES": sizes, "FLOW_RENDER": render}
+
+
 def flow_defines(run_id: str, chosen: list[str], cool: bool = False) -> dict[str, str]:
     """The dart-defines the flows run with: short values only, since Flutter passes each to Gradle on its command
     line, and a Windows command line holds about 8,000 characters. The texts travel as a file (TEXTS_FILE). With
     `cool`, the test waits for the host's signal (CoolHelper) before each flow."""
     defines = {"FLOW_TEXTS_FILE": TEXTS_FILE, "FLOW_RUN_ID": run_id, "FLOW_ONLY": ",".join(chosen)}
+    defines.update(calibration_filters(chosen))
     if cool:
         defines["FLOW_COOL_GATE"] = "true"  # bool.fromEnvironment reads only "true"
     head = git_head()
@@ -1242,6 +1254,7 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         say(f"unknown flows: {unknown}")
         return 2
+    filters = calibration_filters(chosen)
     profile = load_profile() if "live-benchmark" in chosen else None
     if not args.fresh and "fresh-install" in chosen:
         if args.flows:
@@ -1407,6 +1420,7 @@ def main(argv: list[str] | None = None) -> int:
         "package": PACKAGE,
         "build": "debug (flutter test)",
         "selected": chosen,
+        **({"calibration_filters": filters} if filters else {}),
         "missing": missing,
         "flutter_exit": code,
         "seconds": seconds,

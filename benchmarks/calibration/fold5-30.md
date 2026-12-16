@@ -43,3 +43,30 @@ filters plus renderFlags in app_flows_test.dart to limit sizes to 15–30 and
 switch render.live_plan off or on. The historical 1.46 short-size bar includes
 those runs. For the current comparison use the full size-ladder flow without
 those filters. No historical release entry has been rewritten.
+
+### Review the candidate separately
+
+The [per-text candidate baseline](fold5-30-candidate.json) is an input to review.
+It changes the median by +0.10 RTF and +0.6 seconds. It is deliberately outside
+the runner's active baseline file. Each raw ladder includes the original RTF
+line, first audio, engine measurements and gate outcome. All four ladders
+completed, but **all four overall speed checks failed**. These runs can inform
+calibration and cannot establish release readiness. The extracts omit unrelated
+flows, device serials and private paths. Original report digests are in the
+[measurement extract](fold5-30.json).
+
+| Run | Raw ladder |
+| --- | --- |
+| 1 | [20261213T005930Z](ladder-20261213T005930Z.json) |
+| 2 | [20261213T023917Z](ladder-20261213T023917Z.json) |
+| 3 | [20261213T041127Z](ladder-20261213T041127Z.json) |
+| Separate comparison | [20261214T071500Z](ladder-20261214T071500Z.json) |
+
+To reproduce the historical short selection from a clean checkout, set
+`FLOW_SIZES=15,20,25,30` and `FLOW_RENDER=off` in the environment of the
+device runner with `--flows size-ladder`. Repeat with `FLOW_RENDER=on`.
+The integration test temporarily overrides only `render.live_plan` and
+restores the original settings. A partial report cannot pass the complete
+ladder check. Unset both variables for the default full run. The host test
+checks the two configurations, rejects mixed flows and reconstructs all
+candidate values directly from the raw ladders. It does not rerun synthesis.

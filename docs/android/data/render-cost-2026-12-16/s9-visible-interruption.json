@@ -1,0 +1,36 @@
+{
+  "job": "tab-s9-resident-visible-comparison-1",
+  "label": "hk-240-a",
+  "source": "Sanitized event excerpt from the isolated Android app process",
+  "clock": "Log timestamps in milliseconds relative to the first observed window focus loss",
+  "events": [
+    {
+      "event": "window_focus_changed",
+      "elapsed_ms": 0,
+      "has_window_focus": false
+    },
+    {
+      "event": "audio_focus_change",
+      "elapsed_ms": 1247,
+      "code": -2
+    },
+    {
+      "event": "audio_focus_lost",
+      "elapsed_ms": 1247
+    },
+    {
+      "event": "render_stopped",
+      "elapsed_ms": 22558,
+      "pieces": 5
+    },
+    {
+      "event": "stream_end",
+      "elapsed_ms": 22747,
+      "pieces": 5
+    },
+    {
+      "event": "playback_interruption_reported",
+      "elapsed_ms": 24141
+    }
+  ]
+}

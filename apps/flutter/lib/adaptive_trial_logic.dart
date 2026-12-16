@@ -142,7 +142,7 @@ String adaptiveRateLabel(int? millionths, bool stale) {
 /// conservative recent figure, not the read's overall RTF.
 String adaptiveRtfLabel(int millionths) {
   if (millionths <= 0) return 'no audio in the recent windows';
-  return 'RTF ${(1000000 / millionths).toStringAsFixed(2)} (slowest recent)';
+  return 'RTF ${(1000000 / millionths).toStringAsFixed(2)} (slowest of last 3 windows)';
 }
 
 /// What the producer allows past the audio still to play when it waits for the

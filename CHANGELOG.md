@@ -13,6 +13,19 @@ that a merge places under a released heading is caught.
 
 ### Changed
 
+- **The reader labels which generation RTF it shows.** Audio delivery timing
+  divides total generation wait by delivered audio for the measured read.
+  Adaptive buffering shows “slowest of last 3 windows” beside its recent
+  generation RTF. Lower is faster for both.
+  [Galaxy Tab S9 reader screenshot](https://github.com/dandelion-love/ggtts/blob/main/docs/android/data/adaptive-story-2026-12-16-tabs9/tabs9-release859.png) ·
+  [Build and read receipt](https://github.com/dandelion-love/ggtts/blob/main/docs/android/data/adaptive-story-2026-12-16-tabs9/README.md#release-mode-reader-capture).
+
+- **Android APK update compatibility.** The Flutter APK still uses debug signing.
+  The published v1.0.10 APK and the local test APK have different signing
+  certificates, so an in-place update is not guaranteed. Compare the installed
+  and candidate signing certificates and preserve app data before considering
+  replacement. [Signing compatibility tracking](https://github.com/dandelion-love/ggtts/issues/1064).
+
 - Recording a device baseline now rejects incomplete size ladders. Two earlier
   short runs used local `FLOW_SIZES` and `FLOW_RENDER` filters and `renderFlags`
   to restrict the ladder to sizes 15–30 and toggle `render.live_plan`. The

@@ -63,7 +63,9 @@ void main() {
         var i = 0;
         i < 100 &&
             find
-                .textContaining('Generation: RTF 2.38 (slowest recent)')
+                .textContaining(
+                  'Generation: RTF 2.38 (slowest of last 3 windows)',
+                )
                 .evaluate()
                 .isEmpty;
         i++
@@ -81,7 +83,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.textContaining('Generation: RTF 2.38 (slowest recent)'),
+        find.textContaining('Generation: RTF 2.38 (slowest of last 3 windows)'),
         findsOneWidget,
       );
     } finally {
@@ -101,7 +103,9 @@ void main() {
           var i = 0;
           i < 100 &&
               find
-                  .textContaining('Generation: RTF 2.38 (slowest recent)')
+                  .textContaining(
+                    'Generation: RTF 2.38 (slowest of last 3 windows)',
+                  )
                   .evaluate()
                   .isEmpty;
           i++
@@ -142,7 +146,9 @@ void main() {
         var i = 0;
         i < 100 &&
             find
-                .textContaining('Generation: RTF 2.38 (slowest recent)')
+                .textContaining(
+                  'Generation: RTF 2.38 (slowest of last 3 windows)',
+                )
                 .evaluate()
                 .isEmpty;
         i++
@@ -150,7 +156,7 @@ void main() {
         await harness.tick();
       }
       expect(
-        find.textContaining('Generation: RTF 2.38 (slowest recent)'),
+        find.textContaining('Generation: RTF 2.38 (slowest of last 3 windows)'),
         findsOneWidget,
       );
       harness.worker!.send('adaptive-safe-failure');

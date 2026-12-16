@@ -58,7 +58,7 @@ class AdaptiveBufferStatus extends StatelessWidget {
         ? 'paused'
         : '';
     return Tooltip(
-      message: 'Pending software render buffer relative to the adaptive target, rounded down to a whole percent. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation is shown as RTF (generation time over audio length, lower is faster) for the slowest of the last three generation windows, so it can read higher than the overall RTF of the read; it includes generated gap audio.',
+      message: 'Pending software render buffer relative to the adaptive target, rounded down to a whole percent. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation RTF is active generation time divided by audio length, including generated gaps. Lower is faster. This shows the highest RTF of the last three completed generation windows. A window gathers PCM until an arrival reaches the minimum active time, which is half the configured adaptive wait, with a minimum of 250 ms. The read timing panel divides total generation wait by total delivered audio, so the figures can differ.',
       child: Semantics(
         key: const Key('adaptive_buffer_status'),
         child: Row(

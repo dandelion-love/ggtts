@@ -1472,7 +1472,7 @@ fn render_holds(
     pause_holds: bool,
     streamed: bool,
 ) -> (Vec<f32>, ggtts_core::pipeline::Read) {
-    let (out, read, _) = render_holds_timed(profile, chunks, pause_holds, streamed, None);
+    let (out, read, _) = render_holds_timed(profile, chunks, pause_holds, streamed, None, None);
     (out, read)
 }
 
@@ -1484,6 +1484,7 @@ fn render_holds_timed(
     pause_holds: bool,
     streamed: bool,
     progress: Option<ggtts_core::pipeline::ProgressObserver<'_>>,
+    fixed_arrivals: Option<&[f64]>,
 ) -> (Vec<f32>, ggtts_core::pipeline::Read, Vec<f64>) {
     let clock = Clock::default();
     let mut engine = RateFake {
@@ -1510,7 +1511,14 @@ fn render_holds_timed(
     opts.level = false;
     opts.redraw = 0;
     let read_clock = clock.clone();
-    opts.clock = ggtts_core::pipeline::ReadClock(Some(Arc::new(move || *read_clock.lock().unwrap())));
+    opts.clock = ggtts_core::pipeline::ReadClock(Some(match fixed_arrivals {
+        Some(arrivals) => {
+            let arrivals = arrivals.to_vec();
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            Arc::new(move || arrivals[next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)])
+        }
+        None => Arc::new(move || *read_clock.lock().unwrap()),
+    }));
     let seeds = StorySeeds {
         story_id: "pause-holds",
         salt: "",
@@ -1607,12 +1615,6 @@ fn read_progress_reports_the_actual_hold_already_embedded_in_each_chunk() {
     let profile = live_opts().chunk_profile_for(&LIVE_HOLDS, PlanningMode::Playback);
     let paragraphs = story()[1..4].to_vec();
     let chunks = plan(&profile, &paragraphs, profile.story_ceiling).unwrap();
-    let (_, without_holds) = render_holds(LIVE_HOLDS, &chunks, false, true);
-    let (plain_pcm, _) = render_holds(LIVE_HOLDS, &chunks, true, true);
-    let mut progress = Vec::new();
-    let (pcm, read, _) = render_holds_timed(LIVE_HOLDS, &chunks, true, true, Some(&mut |event| progress.push(event)));
-    assert_eq!(pcm, plain_pcm);
-    assert_eq!(progress.len(), chunks.len() + 1);
     let pieces = Piece::of_plan(&LIVE_HOLDS, &chunks);
     let alone = ggtts_core::planning::playback_alone(
         &pieces,
@@ -1621,6 +1623,22 @@ fn read_progress_reports_the_actual_hold_already_embedded_in_each_chunk() {
         &RenderOptions::for_profile(&LIVE_HOLDS).objectives,
     );
     let predicted = predict_playback(&pieces, &LIVE_HOLDS.stream_rate, 4, alone);
+    // Replay the same piece arrivals for both renders. The asynchronous decode worker can
+    // settle on different generation steps in separate runs, shifting actual live holds.
+    let arrivals = Some(predicted.ready_s.as_slice());
+    let (_, without_holds) = render_holds(LIVE_HOLDS, &chunks, false, true);
+    let (plain_pcm, _, _) = render_holds_timed(LIVE_HOLDS, &chunks, true, true, None, arrivals);
+    let mut progress = Vec::new();
+    let (pcm, read, _) = render_holds_timed(
+        LIVE_HOLDS,
+        &chunks,
+        true,
+        true,
+        Some(&mut |event| progress.push(event)),
+        arrivals,
+    );
+    assert!(pcm == plain_pcm, "progress changed PCM with identical arrivals");
+    assert_eq!(progress.len(), chunks.len() + 1);
     let generation_ms = (predicted.generated_s() * 1_000.0).round() as u64;
     let playback_ms = (predicted.end_s * 1_000.0).round() as u64;
     assert!(
@@ -2067,7 +2085,7 @@ fn the_scheduler_opens_as_the_planner_chose() {
         for (label, paragraphs) in &reads {
             let chunks = plan(&profile, paragraphs, profile.story_ceiling).unwrap();
             let (_, p) = live_plan_of(&profile, paragraphs);
-            let (_, read, arrived) = render_holds_timed(profile, &chunks, true, true, None);
+            let (_, read, arrived) = render_holds_timed(profile, &chunks, true, true, None, None);
             let (_, read_off) = render_holds(profile, &chunks, false, true);
             // The opener is drawn alone and each later chunk drawn alone as a pass of one row; the first pass of more
             // rows starts at the first chunk not drawn alone.

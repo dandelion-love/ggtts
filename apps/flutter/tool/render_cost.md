@@ -21,22 +21,22 @@ can exercise all three modes.
 
 From the harness source checkout:
 
-`sh
+```sh
 python apps/flutter/tool/render_cost.py patch /path/to/disposable-checkout
-`
+```
 
 In each overlaid Flutter app, build the same debug target and Dart defines. Use
 the release's Android native library build and the same Android target ABI.
 Keep the exact same APK and settings for all mode toggles and relaunches for
 that source and device. The suffix keeps the regular app's package separate.
 
-`sh
+```sh
 GGTTS_APPLICATION_ID_SUFFIX=.cost111 flutter build apk --debug \
   --target-platform android-arm64 --target integration_test/app_flows_test.dart \
   --dart-define=FLOW_ONLY=size-ladder \
   --dart-define=FLOW_TEXTS_FILE=cost-flow-texts.json \
   --dart-define=FLOW_RUN_ID=cost111
-`
+```
 
 Verify the package ID before installing the test APK. Use an authorized device
 session and only the isolated package. Prepare the existing model with LiteRT GPU FP16. The test selects voice 343
@@ -49,10 +49,10 @@ Unmatched conditions are failures to match.
 
 ## Pilot and capture
 
-`sh
+```sh
 python apps/flutter/tool/render_cost.py plan pilot.json --pilot --candidate CANDIDATE_SHA
 python apps/flutter/tool/render_cost.py input pilot.json fold5-resident-off-control-0 cost-flow-texts.json
-`
+```
 
 Copy that runtime input to the isolated package's external files directory before
 launching the previously built APK. The file includes public fixture text for
@@ -73,7 +73,7 @@ cost fields, label, terminal status and sanitized trace to the public receipt.
 
 Example metadata fields:
 
-`json
+```json
 {
   "source_commit": "<40-character source commit>",
   "app_sha256": "<APK SHA-256>",
@@ -91,7 +91,7 @@ Example metadata fields:
   "processor_end_c": 33,
   "cooling_timeout": false
 }
-`
+```
 
 Record the fixed display and power settings and their digest alongside the raw
 capture. Public receipts use closed posture and power categories. Use actual
@@ -100,11 +100,11 @@ separate per-label receipts. Prefix the receipt filenames with acquisition ordin
 The app report's per-read start/end timestamps check job order. Test setup and
 renderer failure details belong with the operator's local raw artifacts.
 
-`sh
+```sh
 python apps/flutter/tool/render_cost.py collect pilot.json JOB report.json metadata.json receipt.json
 python apps/flutter/tool/render_cost.py compare pilot.json pilot-result.json receipts/*.json
 python apps/flutter/tool/render_cost.py plan full.json --candidate CANDIDATE_SHA --pilot-receipt pilot-result.json
-`
+```
 
 The full plan requires a clean same-fixture, same-source pilot result. For each
 device, mode and load stratum it emits two same-build controls followed by
@@ -152,3 +152,19 @@ is needed to measure whether suppressing padded work changes the missed deadline
 Without those observations the occupancy decision remains inconclusive.
 The next discriminating test is to capture those matched graph intervals and
 the scheduler's deadline boundary in a short verified pair.
+
+## Fold5 short pilot on 2026-12-16
+
+The resident pilot passed all 18 jobs on the 15-character fixture label.
+The isolated debug APKs used v1.0.10 and candidate
+a01873f0760f1e39bb4425f45d1e7f5496f65318. Each scored read completed
+with voice 343 and LiteRT GPU FP16. The off route recorded no native
+events or chart paints. Hidden recorded 20 native events on A and 27 on B
+and did not paint the chart. Visible captured the same event counts and
+painted the chart 40–44 times. The receipts were regenerated and validated
+after completing acquisition. These observations verify the three routes.
+The one-label pilot does not estimate the release effect.
+
+The full acquisition starts with the Fold5 resident trace-off A/A and ABBA
+block. The current sizing estimate is 12–18 minutes per 24-label resident
+job. Start later blocks only if the timebox permits completing them.

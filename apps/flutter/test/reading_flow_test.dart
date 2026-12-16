@@ -450,6 +450,16 @@ void main() {
           await tick();
         }
         expect(find.textContaining('Piece 1 of 7'), findsOneWidget);
+        worker!.send('generationEnded');
+        for (
+          var i = 0;
+          i < 100 &&
+              find.textContaining('left to generate').evaluate().isNotEmpty;
+          i++
+        ) {
+          await tick();
+        }
+        expect(find.textContaining('left to generate'), findsNothing);
         await _tap(tester, 'Stop');
         worker!.send('plan');
         worker!.send('stopped');

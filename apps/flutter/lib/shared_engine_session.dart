@@ -390,17 +390,21 @@ class SharedEngineSession {
           } else if (raw &&
               !frameMode &&
               onProgress != null &&
-              cancellationToken != null &&
               api is ProgressModelApi &&
               (api as ProgressModelApi).supportsReadProgress) {
+            if (onTiming != null && cancellationToken == null) {
+              timingUnavailable(
+                'Timing capture requires a cancellable render. Plan progress remains available.',
+              );
+            }
             (api as ProgressModelApi).renderWithProgress(
               handle,
               text,
               renderDocument,
               acceptPiece,
-              cancellationToken,
+              cancellationToken ?? 0,
               onProgress,
-              onTiming,
+              cancellationToken == null ? null : onTiming,
             );
           } else if (onTiming != null && frameMode) {
             timingUnavailable(

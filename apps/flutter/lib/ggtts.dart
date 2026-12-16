@@ -772,8 +772,7 @@ class Ggtts {
         return 1;
       }
     }, exceptionalReturn: 1);
-    final progressCallback =
-        onProgress == null || cancellationToken == null || !supportsReadProgress
+    final progressCallback = onProgress == null || !supportsReadProgress
         ? null
         : NativeCallable<_ProgressEventC>.isolateLocal((
             Pointer<Void> user,
@@ -820,7 +819,7 @@ class Ggtts {
             handle,
             t,
             doc,
-            cancellationToken!,
+            cancellationToken ?? 0,
             timingCallback?.nativeFunction ?? nullptr,
             nullptr,
             callback.nativeFunction,

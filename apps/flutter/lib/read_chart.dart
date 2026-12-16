@@ -94,6 +94,7 @@ class ReadChartSnapshot {
     this.partial = false,
     this.expectedPieces,
     this.expectedEndMs,
+    this.streamElapsedMs,
   });
   final List<DeliveryTiming> deliveries;
 
@@ -105,6 +106,9 @@ class ReadChartSnapshot {
 
   /// The planned piece count, when the scheduler gives one.
   final int? expectedPieces;
+
+  /// Time since the render worker entered this stream. Excludes model load.
+  final int? streamElapsedMs;
 
   /// The predicted end of generation in ms since the stream began, when the
   /// scheduler gives one.
@@ -207,6 +211,12 @@ class _ReadChartState extends State<ReadChart>
       }
     }
     if (_snap.live) {
+      // This chart can mount before a cold load. Use the same stream origin
+      // as the prediction until the first actual delivery anchors the plot.
+      if (count == 0 && _snap.streamElapsedMs != null) {
+        _anchorModelMs = _snap.streamElapsedMs!;
+        _anchorClockMs = clock;
+      }
       _nowMs = _anchorModelMs + clock - _anchorClockMs;
       if (!_ticker.isActive) _ticker.start();
     } else {

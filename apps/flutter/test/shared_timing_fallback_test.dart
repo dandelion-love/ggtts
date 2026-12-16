@@ -167,10 +167,18 @@ void main() {
     expect(plans, [4, 4]);
     expect(api.calls, [false, true]);
     expect((api.boundaryCalls, api.evidenceCalls, api.legacyCalls), (1, 1, 1));
+    final missing = await _render(
+      api,
+      render: raw,
+      cancellationToken: null,
+      progress: progress,
+    );
+    expect(missing.single, contains('cancellable'));
+    expect(api.calls, [false, true, false]);
     final old = TimingRouteApi();
     await _render(old, render: raw, progress: progress, captureTiming: false);
     expect(old.legacyCalls, 1);
-    expect(plans, [4, 4]);
+    expect(plans, [4, 4, 4]);
   });
 
   test('timing is used for supported chunk mode', () async {

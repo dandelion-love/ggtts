@@ -14,6 +14,35 @@ ReadChartPainter _painter(WidgetTester tester, [String key = 'read_chart']) {
 }
 
 void main() {
+  testWidgets('a slow model load consumes none of the generation estimate', (
+    tester,
+  ) async {
+    var clock = 0;
+    var snap = const ReadChartSnapshot(deliveries: [], live: true);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReadChart(snapshot: () => snap, clockMs: () => clock),
+        ),
+      ),
+    );
+    clock = 20000;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_painter(tester).nowMs, 20000);
+    snap = const ReadChartSnapshot(
+      deliveries: [],
+      live: true,
+      expectedPieces: 4,
+      expectedEndMs: 9200,
+      streamElapsedMs: 200,
+    );
+    clock += 200;
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(_painter(tester).nowMs, 200);
+    expect(_painter(tester).expectedEndMs, 9200);
+    expect(find.textContaining('9.0 s left to generate'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('plan count and estimated generation end expire independently', (
     tester,
   ) async {

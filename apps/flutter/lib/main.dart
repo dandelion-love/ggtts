@@ -330,7 +330,7 @@ Future<void> renderWithSession(
   var unsafeAdaptiveCleanup = false;
   final timingPort = request['timingPort'] as SendPort?;
   Pcm? spectrumPiece;
-  final planClock = Stopwatch();
+  int? streamStartUs;
   int? embeddedHoldAfterMs;
   var deliveredPieces = 0;
   var planReceived = false;
@@ -554,8 +554,14 @@ Future<void> renderWithSession(
                   rate == 0;
               port.send({
                 'readPlan': valid ? indexOrCount : null,
-                if (valid && value > 0 && value <= 0x7fffffff)
-                  'generationEndMs': planClock.elapsedMilliseconds + value,
+                if (valid && streamStartUs != null)
+                  'streamStartUs': streamStartUs,
+                if (valid &&
+                    streamStartUs != null &&
+                    value > 0 &&
+                    value <= 0x7fffffff)
+                  'generationEndMs':
+                      (Timeline.now - streamStartUs!) ~/ 1000 + value,
               });
               planReceived = true;
               embeddedHoldAfterMs = null;
@@ -734,7 +740,7 @@ Future<void> renderWithSession(
               if (nativeLoadUs != null) 'nativeLoadUs': nativeLoadUs,
             });
             timings.beginStream();
-            planClock.start();
+            streamStartUs = Timeline.now;
             if (request['adaptiveTrial'] == true) {
               adaptiveOutput!.api.clockStart(request['adaptiveClock'] as int);
               adaptiveClockRunning = true;
@@ -1591,7 +1597,7 @@ class _ReadPageState extends State<ReadPage> {
   int _bufferSnapshotSequence = 0;
   Map<String, Object?>? _diagnosticEvidence;
   final List<DeliveryTiming> _deliveryTimings = [];
-  int? _plannedPieces, _generationEndMs;
+  int? _plannedPieces, _generationEndMs, _planStreamStartUs;
   final List<String> _readTimingEvents = [];
   String? _readTimingUnavailableReason;
 
@@ -3056,6 +3062,9 @@ class _ReadPageState extends State<ReadPage> {
     deliveries: _deliveryTimings,
     live: mounted && _readLive && !_paused,
     partial: !_readCompleted,
+    streamElapsedMs: _planStreamStartUs == null
+        ? null
+        : (Timeline.now - _planStreamStartUs!) ~/ 1000,
     expectedPieces:
         (!_readLive && !_readCompleted) ||
             _gate.stopRequested ||
@@ -3485,7 +3494,7 @@ class _ReadPageState extends State<ReadPage> {
     _bufferRate = null;
     _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
-    _plannedPieces = _generationEndMs = null;
+    _plannedPieces = _generationEndMs = _planStreamStartUs = null;
     _readTimingEvents.clear();
     _readTimingUnavailableReason = null;
     _readCompleted = false;
@@ -4263,6 +4272,9 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['generationEnded'] == true) {
+            if (mounted && _generationEndMs != null) {
+              setState(() => _generationEndMs = null);
+            }
             if (message['benchmarkEndUs'] is int) {
               _benchmarkEndUs = message['benchmarkEndUs'] as int;
             }
@@ -4306,10 +4318,18 @@ class _ReadPageState extends State<ReadPage> {
                 !_gate.stopRequested) {
               final total = message['readPlan'];
               final end = message['generationEndMs'];
+              final startUs = message['streamStartUs'];
               setState(() {
                 _plannedPieces =
                     total is int && total > 0 && _deliveryTimings.isEmpty
                     ? total
+                    : null;
+                _planStreamStartUs =
+                    _plannedPieces != null &&
+                        startUs is int &&
+                        startUs >= 0 &&
+                        startUs <= Timeline.now
+                    ? startUs
                     : null;
                 _generationEndMs =
                     _plannedPieces != null && end is int && end > 0

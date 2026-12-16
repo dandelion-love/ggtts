@@ -57,7 +57,7 @@
         "format": { "const": "ggtts-read-timing/1" }, "ev": { "const": "piece_stage" },
         "read_id": { "$ref": "#/$defs/id" }, "piece_id": { "$ref": "#/$defs/id" },
         "order": { "$ref": "#/$defs/count" },
-        "stage": { "enum": ["row_completion", "generate", "decode", "judge", "trim", "ordered_wait", "delivery"] },
+        "stage": { "enum": ["row_completion", "generate", "decode", "judge", "trim", "ordered_wait", "piece_ready", "callback", "delivery"] },
         "status": { "enum": ["observed", "unsupported", "estimated", "not_applicable"] },
         "offset_ms": { "$ref": "#/$defs/count" }, "duration_ms": { "$ref": "#/$defs/count" }
       },

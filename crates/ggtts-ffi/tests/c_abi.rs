@@ -219,6 +219,18 @@ extern "C" fn collect_audio(user: *mut c_void, samples: *const f32, len: usize, 
     0
 }
 
+extern "C" fn collect_audio_with_first_callback_delay(
+    user: *mut c_void,
+    samples: *const f32,
+    len: usize,
+    rate: u32,
+) -> i32 {
+    if unsafe { &*(user as *const AudioPieces) }.lens.is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(35));
+    }
+    collect_audio(user, samples, len, rate)
+}
+
 extern "C" fn collect_timing(user: *mut c_void, event_json: *const std::ffi::c_char) -> i32 {
     let events = unsafe { &mut *(user as *mut TimingLines) };
     events.0.push(
@@ -316,7 +328,7 @@ fn timing_trace_is_versioned_and_sample_ranges_match_each_piece() {
             0,
             Some(collect_timing),
             &mut events as *mut TimingLines as *mut c_void,
-            Some(collect_audio),
+            Some(collect_audio_with_first_callback_delay),
             &mut pieces as *mut AudioPieces as *mut c_void,
         )
     };
@@ -336,6 +348,20 @@ fn timing_trace_is_versioned_and_sample_ranges_match_each_piece() {
     }
     assert_eq!(parsed.first().unwrap()["format"], "ggtts-read-timing/1");
     assert_eq!(parsed.first().unwrap()["ev"], "read_start");
+    let first_stage = |stage| {
+        parsed
+            .iter()
+            .find(|p| p["ev"] == "piece_stage" && p["order"] == 0 && p["stage"] == stage)
+            .expect("first piece stage")
+    };
+    let callback = first_stage("callback");
+    assert_eq!(callback["offset_ms"], first_stage("delivery")["offset_ms"]);
+    assert!(callback["duration_ms"].as_u64().unwrap() >= 34);
+    assert_eq!(first_stage("row_completion")["status"], "observed");
+    let recorded_ids = parsed.iter().filter_map(|p| p["piece_id"].as_str());
+    assert!(recorded_ids.clone().all(|id| id.parse::<usize>().is_ok()));
+    assert!(parsed.iter().all(|p| p["read_id"] == parsed[0]["read_id"]));
+    assert!(events.0.iter().all(|line| !line.contains(TEXT)));
     assert_ne!(parsed.first().unwrap()["read_id"], "0");
     let plans = parsed.iter().filter(|v| v["ev"] == "piece_plan").collect::<Vec<_>>();
     let deliveries = parsed

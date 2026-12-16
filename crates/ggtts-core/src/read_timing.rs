@@ -4,10 +4,11 @@
 //! events. Timing events contain no input text, paths, or audio samples.
 
 use serde_json::{json, Value};
+use std::time::Instant;
 
 pub const FORMAT: &str = "ggtts-read-timing/1";
 
-use crate::pipeline::Read;
+use crate::pipeline::{Read, StageSpan};
 use crate::profile::Profile;
 use crate::text::PlannedChunk;
 
@@ -79,10 +80,14 @@ pub fn source_spans(source: &str, chunks: &[PlannedChunk]) -> Option<Vec<(usize,
     (cursor == input.len()).then_some(spans)
 }
 
-/// Build the canonical event sequence for a completed read. Delivery offsets are
-/// captured at the stream callback by the binding, in piece order. Stage durations
-/// come from the pipeline's existing per-chunk timers; unsupported measurements
-/// remain explicitly unsupported.
+/// Bindings capture callback boundaries on the same monotonic clock as the pipeline.
+/// Each return offset belongs to the callback identified by the same delivery index.
+pub struct ObservedBoundaries<'a> {
+    pub origin: Instant,
+    pub callback_end_ms: &'a [u64],
+}
+
+/// Build a completed timing trace from delivery offsets and legacy durations.
 pub fn events_for_read(
     read_id: impl Into<String>,
     read: &Read,
@@ -91,7 +96,37 @@ pub fn events_for_read(
     profile: &Profile,
     delivery_offsets_ms: &[u64],
 ) -> Result<Vec<Event>, String> {
+    events_for_observed_read(read_id, read, chunks, source_text, profile, delivery_offsets_ms, None)
+}
+
+/// Build a completed timing trace, optionally including read-local observed boundaries.
+pub fn events_for_observed_read(
+    read_id: impl Into<String>,
+    read: &Read,
+    chunks: &[PlannedChunk],
+    source_text: &str,
+    profile: &Profile,
+    delivery_offsets_ms: &[u64],
+    observed: Option<ObservedBoundaries<'_>>,
+) -> Result<Vec<Event>, String> {
     let read_id = read_id.into();
+    if observed
+        .as_ref()
+        .is_some_and(|o| o.callback_end_ms.len() != chunks.len())
+    {
+        return Err("callback ends must have the same piece count as the plan".into());
+    }
+    let origin = observed.as_ref().map(|o| o.origin);
+    let offset = |time: Instant| {
+        origin
+            .and_then(|start| time.checked_duration_since(start))
+            .map(|elapsed| elapsed.as_millis().min(u64::MAX as u128) as u64)
+    };
+    let interval = |span: StageSpan| {
+        let start = offset(span.start)?;
+        let end = offset(span.end)?;
+        Some((start, end.checked_sub(start)?))
+    };
     if read.chunks.len() != chunks.len() || delivery_offsets_ms.len() != chunks.len() {
         return Err("read, plan, and delivery offsets must have the same piece count".into());
     }
@@ -142,24 +177,11 @@ pub fn events_for_read(
         validate_ranges(&ranges, delivered_samples)?;
         let pid = format!("{i}");
         let timings = record.stage_timings;
-        events.push(Event::PieceStage {
-            read_id: read_id.clone(),
-            piece_id: pid.clone(),
-            order: i as u32,
-            stage: "row_completion",
-            status: "unsupported",
-            offset_ms: None,
-            duration_ms: None,
-        });
-        for (stage, duration) in [
-            ("generate", timings.and_then(|t| t.generate_ns)),
-            ("decode", timings.and_then(|t| t.decode_ns)),
-            ("judge", timings.and_then(|t| t.judge_ns)),
-            ("trim", timings.and_then(|t| t.trim_ns)),
-        ] {
-            let status = if stage == "trim" && !record.trim_applied {
+        let boundaries = timings.map(|t| t.boundaries).unwrap_or_default();
+        let mut push_stage = |stage, offset_ms: Option<u64>, duration_ms: Option<u64>, not_applicable| {
+            let status = if not_applicable {
                 "not_applicable"
-            } else if duration.is_some() {
+            } else if offset_ms.is_some() || duration_ms.is_some() {
                 "observed"
             } else {
                 "unsupported"
@@ -167,31 +189,46 @@ pub fn events_for_read(
             events.push(Event::PieceStage {
                 read_id: read_id.clone(),
                 piece_id: pid.clone(),
-                stage,
                 order: i as u32,
+                stage,
                 status,
-                offset_ms: None,
-                duration_ms: duration.map(|ns| (ns / 1_000_000).min(u64::MAX as u128) as u64),
+                offset_ms,
+                duration_ms,
             });
+        };
+        push_stage(
+            "row_completion",
+            boundaries.row_completion.and_then(offset),
+            None,
+            false,
+        );
+        for (stage, span, duration_ns, not_applicable) in [
+            ("generate", None, timings.and_then(|t| t.generate_ns), false),
+            ("decode", boundaries.decode, timings.and_then(|t| t.decode_ns), false),
+            ("judge", boundaries.judge, timings.and_then(|t| t.judge_ns), false),
+            ("trim", None, timings.and_then(|t| t.trim_ns), !record.trim_applied),
+            ("ordered_wait", boundaries.ordered_wait, None, false),
+        ] {
+            if let Some((start, duration)) = span.and_then(interval) {
+                push_stage(stage, Some(start), Some(duration), false);
+            } else {
+                let duration = duration_ns
+                    .filter(|_| !not_applicable)
+                    .map(|ns| (ns / 1_000_000).min(u64::MAX as u128) as u64);
+                push_stage(stage, None, duration, not_applicable);
+            }
         }
-        events.push(Event::PieceStage {
-            read_id: read_id.clone(),
-            piece_id: pid.clone(),
-            stage: "ordered_wait",
-            order: i as u32,
-            status: "unsupported",
-            offset_ms: None,
-            duration_ms: None,
-        });
-        events.push(Event::PieceStage {
-            read_id: read_id.clone(),
-            piece_id: pid.clone(),
-            stage: "delivery",
-            order: i as u32,
-            status: "observed",
-            offset_ms: Some(delivery_offsets_ms[i]),
-            duration_ms: None,
-        });
+        push_stage("piece_ready", boundaries.ready.and_then(offset), None, false);
+        let callback_start = delivery_offsets_ms[i];
+        if let Some(bounds) = &observed {
+            let duration = bounds.callback_end_ms[i]
+                .checked_sub(callback_start)
+                .ok_or_else(|| format!("piece {i} callback ended before it started"))?;
+            push_stage("callback", Some(callback_start), Some(duration), false);
+        } else {
+            push_stage("callback", None, None, false);
+        }
+        push_stage("delivery", Some(callback_start), None, false);
         events.push(Event::PieceDelivery {
             read_id: read_id.clone(),
             piece_id: pid,

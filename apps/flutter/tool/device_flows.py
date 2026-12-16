@@ -15,6 +15,7 @@ new user would. Without it the flows reuse the model a previous run installed, a
 The texts are the repository's public story fixture (crates/ggtts-qwen3-tts/fixtures/story/outing.txt):
   story-154    paragraphs 1 to 3, the 154 characters whose read failed v1.0.0's release build on a Galaxy Tab S9
   story-46s    the whole story, about 46 s of audio
+  story-adaptive    the same story with 10 s adaptive buffering
   long-chunks  the story as one paragraph with render.chunk_ceiling 120, so every chunk is about 20 s, past the
                default LiteRT decoder file's 192-frame (16 s) signature
   size-ladder  every text of the independent clip-size fixture (SIZES_FIXTURE: three texts at each size in LADDER,
@@ -79,6 +80,7 @@ FLOWS = [
     "ui-benchmark",
     "story-154",
     "story-46s",
+    "story-adaptive",
     "long-chunks",
     "size-ladder",
     "replay",

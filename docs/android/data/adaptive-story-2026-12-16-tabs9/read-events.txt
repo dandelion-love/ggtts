@@ -1,0 +1,23 @@
+12-15 23:29:47.981  4935  7955 I flutter : ggtts-read event=piece index=1 outcome=ok wait_ms=2102 setup_ms=19 save_ms=14 handoff_ms=2 audio_ms=1760
+12-15 23:29:53.780  4935  7955 I flutter : ggtts-read event=piece index=2 outcome=ok wait_ms=5787 setup_ms=0 save_ms=11 handoff_ms=0 audio_ms=2300
+12-15 23:29:54.490  4935  7955 I flutter : ggtts-read event=piece index=3 outcome=ok wait_ms=689 setup_ms=0 save_ms=19 handoff_ms=0 audio_ms=4020
+12-15 23:29:54.500  4935  7955 I flutter : ggtts-read event=piece index=4 outcome=ok wait_ms=1 setup_ms=0 save_ms=7 handoff_ms=0 audio_ms=1625
+12-15 23:29:54.528  4935  7955 I flutter : ggtts-read event=piece index=5 outcome=ok wait_ms=0 setup_ms=0 save_ms=27 handoff_ms=0 audio_ms=2990
+12-15 23:29:58.568  4935  7955 I flutter : ggtts-read event=piece index=6 outcome=ok wait_ms=4016 setup_ms=0 save_ms=23 handoff_ms=0 audio_ms=4240
+12-15 23:29:58.587  4935  7955 I flutter : ggtts-read event=piece index=7 outcome=ok wait_ms=0 setup_ms=0 save_ms=18 handoff_ms=0 audio_ms=1900
+12-15 23:29:59.541  4935  7955 I flutter : ggtts-read event=piece index=8 outcome=ok wait_ms=925 setup_ms=0 save_ms=27 handoff_ms=0 audio_ms=3650
+12-15 23:30:00.413  4935  7955 I flutter : ggtts-read event=piece index=9 outcome=ok wait_ms=855 setup_ms=0 save_ms=16 handoff_ms=0 audio_ms=3270
+12-15 23:30:04.796  4935  7955 I flutter : ggtts-read event=piece index=10 outcome=ok wait_ms=4362 setup_ms=0 save_ms=20 handoff_ms=0 audio_ms=4110
+12-15 23:30:06.057  4935  7955 I flutter : ggtts-read event=piece index=11 outcome=ok wait_ms=1236 setup_ms=0 save_ms=23 handoff_ms=0 audio_ms=4730
+12-15 23:30:16.354  4935  7955 I flutter : ggtts-read event=piece index=12 outcome=ok wait_ms=10211 setup_ms=0 save_ms=85 handoff_ms=0 audio_ms=10790
+12-15 23:30:16.369  4935  7955 I flutter : ggtts-read event=piece index=13 outcome=ok wait_ms=1 setup_ms=0 save_ms=13 handoff_ms=0 audio_ms=2910
+12-15 23:30:16.399  4935  7955 I flutter : ggtts-read event=piece index=14 outcome=ok wait_ms=0 setup_ms=0 save_ms=28 handoff_ms=0 audio_ms=4600
+12-15 23:30:16.415  4935  7955 I flutter : ggtts-read event=piece index=15 outcome=ok wait_ms=0 setup_ms=0 save_ms=15 handoff_ms=0 audio_ms=1390
+12-15 23:30:16.444  4935  7955 I flutter : ggtts-read event=piece index=16 outcome=ok wait_ms=0 setup_ms=0 save_ms=27 handoff_ms=0 audio_ms=2690
+12-15 23:30:16.445  4935  7955 I flutter : ggtts-read event=piece index=17 outcome=ok wait_ms=0 setup_ms=0 save_ms=1 handoff_ms=0 audio_ms=200
+12-15 23:30:25.004  4935  7955 I flutter : ggtts-read event=piece index=18 outcome=ok wait_ms=6056 setup_ms=0 save_ms=109 handoff_ms=2392 audio_ms=13384
+12-15 23:30:32.755  4935  7955 I flutter : ggtts-read event=piece index=19 outcome=ok wait_ms=5199 setup_ms=0 save_ms=41 handoff_ms=2508 audio_ms=7760
+12-15 23:30:39.454  4935  7955 I flutter : ggtts-read event=piece index=20 outcome=ok wait_ms=3 setup_ms=0 save_ms=70 handoff_ms=6624 audio_ms=6700
+12-15 23:30:42.255  4935  7955 I flutter : ggtts-read event=piece index=21 outcome=ok wait_ms=1 setup_ms=0 save_ms=25 handoff_ms=2772 audio_ms=2800
+12-15 23:30:42.260  4935  7955 I flutter : ggtts-read event=stream_end pieces=21
+12-15 23:31:22.283  4935  7955 I flutter : ggtts-read event=drain elapsed_ms=0

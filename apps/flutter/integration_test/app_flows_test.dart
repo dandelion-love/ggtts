@@ -369,6 +369,7 @@ class Driver {
     Future<void> Function()? whilePlaying,
     String button = 'Speak',
     bool captureTimingTrace = false,
+    bool observeAdaptiveRtf = false,
   }) async {
     final timingDirectory = Directory(
       '${(await readAppSupportDirectory()).path}/playback-diagnostics',
@@ -418,7 +419,19 @@ class Driver {
     var empty = false;
     var heard = false;
     double? firstAudioWall;
+    String? adaptiveRtf;
+    final adaptiveStatus = find.descendant(
+      of: find.byKey(const Key('adaptive_buffer_status')),
+      matching: find.byType(Text),
+    );
+    final recentRtf = RegExp(
+      r'Generation: RTF [0-9]+\.[0-9]+ \(slowest recent\)',
+    );
     void tick() {
+      if (observeAdaptiveRtf) {
+        final line = text(adaptiveStatus);
+        if (line != null && recentRtf.hasMatch(line)) adaptiveRtf = line;
+      }
       final timing = text(find.byKey(const Key('read_timing'))) ?? '';
       if (!heard && timing.startsWith('First audio')) {
         heard = true;
@@ -489,6 +502,8 @@ class Driver {
       'status': statusLine(),
       'error': end == 2 ? errorLine() : null,
       'rtf_line': rtf,
+      if (observeAdaptiveRtf) 'adaptive_rtf_during_read': adaptiveRtf,
+      if (observeAdaptiveRtf) 'adaptive_status_at_end': text(adaptiveStatus),
       'software_output_counters': text(
         find.textContaining('Software callbacks:'),
       ),
@@ -864,6 +879,37 @@ void main() {
             return {...s, 'render': render, 'output': output};
           }
         : null,
+  );
+
+  flow(
+    'story-adaptive',
+    (d) async {
+      await d.ready();
+      await d.enterText(storyText);
+      final read = await d.speak(
+        'whole adaptive story (10 s)',
+        limit: const Duration(minutes: 12),
+        observeAdaptiveRtf: true,
+      );
+      d.mustComplete(read);
+      if (read['adaptive_rtf_during_read'] == null) {
+        throw StateError(
+          'Adaptive story completed without a recent generation RTF',
+        );
+      }
+      d.record.screenshots.add(await d.screenshot('adaptive-story-completed'));
+    },
+    settings: (s) {
+      final render = Map<String, Object?>.from((s['render'] as Map?) ?? {})
+        ..['scheduler'] = 'auto'
+        ..['stream_unit'] = 'chunk'
+        ..['first_chunk_ceiling'] = 12
+        ..['split_at_sentence_end'] = true;
+      final output = Map<String, Object?>.from((s['output'] as Map?) ?? {})
+        ..remove('playback_prebuffer_ms')
+        ..['adaptive_buffer_ms'] = 10000;
+      return {...s, 'render': render, 'output': output};
+    },
   );
 
   // Chunks of about 20 s each: a chunk ceiling well past the default 45

@@ -1,0 +1,68 @@
+{
+  "run_id": "adaptive907-20261216",
+  "flows": [
+    {
+      "name": "fresh-install",
+      "passed": true,
+      "seconds": 319.408,
+      "reads": [
+        {
+          "label": "short line",
+          "characters": "15 characters",
+          "ended": "completed",
+          "status": "Ready to save",
+          "error": null,
+          "rtf_line": "RTF 0.98: generation time 4.4 s for 4.4 s of audio · after first audio RTF 0.10",
+          "software_output_counters": null,
+          "timing_line": "First audio handed to output after 4.5 s (model reused; ready after 0.2 s, handoff after ready 4.3 s)",
+          "first_audio_s": 4.5,
+          "first_audio_wall_s": 4.78,
+          "ui_empty_transitions": 0,
+          "decoder": "Decoder: litert-gpu-fp16",
+          "wall_s": 10.028,
+          "started_epoch_ms": 1797402567184,
+          "ended_epoch_ms": 1797402577212
+        }
+      ],
+      "notes": [
+        "download started",
+        "model ready 306 s after Download model"
+      ],
+      "error": null,
+      "screenshot": null,
+      "screenshots": []
+    },
+    {
+      "name": "story-adaptive",
+      "passed": true,
+      "seconds": 105.75,
+      "reads": [
+        {
+          "label": "whole adaptive story (10 s)",
+          "characters": "243 characters",
+          "ended": "completed",
+          "status": "Ready to save",
+          "error": null,
+          "rtf_line": "RTF 0.47: generation time 41.4 s for 87.8 s of audio · after first audio RTF 0.46",
+          "adaptive_rtf_during_read": "Render buffer: empty · Generation: RTF 0.74 (slowest recent)",
+          "adaptive_status_at_end": "Render buffer (last observed): empty · Generation: RTF 0.74 (slowest recent)",
+          "software_output_counters": null,
+          "timing_line": "First audio handed to output after 8.8 s (model reused; ready after 0.1 s, handoff after ready 8.7 s)",
+          "first_audio_s": 8.8,
+          "first_audio_wall_s": 8.978,
+          "ui_empty_transitions": 0,
+          "decoder": "Decoder: litert-gpu-fp16",
+          "wall_s": 97.512,
+          "started_epoch_ms": 1797402585626,
+          "ended_epoch_ms": 1797402683138
+        }
+      ],
+      "notes": [],
+      "error": null,
+      "screenshot": null,
+      "screenshots": [
+        "adaptive-story-completed.png"
+      ]
+    }
+  ]
+}

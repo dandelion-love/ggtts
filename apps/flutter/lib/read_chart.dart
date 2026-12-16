@@ -43,8 +43,16 @@ class ReadChartModel {
     for (var i = 0; i < deliveries.length; i++) {
       final d = deliveries[i];
       arrival += d.waitMs;
-      final hold = i == 0 ? 0 : d.holdMs;
-      final planned = i == 0 ? arrival : end + hold;
+      final separateHold = i == 0 ? 0 : d.holdMs;
+      final embeddedHold = i == 0
+          ? 0
+          : (deliveries[i - 1].embeddedHoldAfterMs ?? 0).clamp(
+              0,
+              deliveries[i - 1].audioMs,
+            );
+      final hold = separateHold + embeddedHold;
+      // Embedded hold is already in the preceding piece's audio duration.
+      final planned = i == 0 ? arrival : end + separateHold;
       final start = math.max(arrival, planned);
       pieces.add(
         ReadChartPiece(

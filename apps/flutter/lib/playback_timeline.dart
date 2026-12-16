@@ -10,12 +10,17 @@ List<int>? validateSpectrum(Object? value) {
   return List<int>.unmodifiable(value.cast<int>());
 }
 
+/// Unknown or invalid metadata stays unknown; the duration cannot exceed PCM.
+int? embeddedHoldAfterMsFromMessage(Object? value, int audioMs) =>
+    value is int && value >= 0 && value <= audioMs ? value : null;
+
 class DeliveryTiming {
   const DeliveryTiming(
     this.waitMs,
     this.audioMs, {
     this.spectrum,
     this.holdMs = 0,
+    this.embeddedHoldAfterMs,
     this.receivedAtMs,
   });
   final int waitMs;
@@ -25,6 +30,10 @@ class DeliveryTiming {
   /// A planned pause before this piece (a hold at punctuation), which the read
   /// chart marks apart from waits. 0 until playback carries planned holds.
   final int holdMs;
+
+  /// Extra hold already included at the end of this piece's PCM. Null means
+  /// the source did not report it; it must never be inferred as zero.
+  final int? embeddedHoldAfterMs;
 
   /// App UI stopwatch offset when the timing message reached the reader isolate.
   /// This uses the read-tap clock and is distinct from native render offsets.

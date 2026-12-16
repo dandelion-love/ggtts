@@ -53,6 +53,20 @@ void main() {
     expect(result.toJsonString(), isNot(contains('唔')));
   });
 
+  test('replay keeps an embedded hold inside PCM and the residual delay', () {
+    final trace = annotatedTwoPieceTrace.replaceFirst(
+      '{"kind":"retained","start":0,"end":3660}',
+      '{"kind":"retained","start":0,"end":3160},{"kind":"extra_hold","start":3160,"end":3660}',
+    );
+    final read = const ReadTimingReducer().reduce(
+      ReadTimingTrace.parseJsonLines(trace),
+    );
+    expect(read.pieces.first.deliveredAudioMs, 3660);
+    expect(read.pieces.first.ranges.last['kind'], 'extra_hold');
+    expect(read.pieces.last.deadlineMs, 11124);
+    expect(read.pieces.last.shortageMs, 857);
+  });
+
   test('a 100 ms arrival shift moves only the plotted shortage boundary', () {
     final before = const ReadTimingReducer().reduce(
       ReadTimingTrace.parseJsonLines(annotatedTwoPieceTrace),

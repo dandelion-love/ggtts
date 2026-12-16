@@ -4264,6 +4264,10 @@ class _ReadPageState extends State<ReadPage> {
                 DeliveryTiming(
                   metrics[0] as int,
                   metrics[1] as int,
+                  embeddedHoldAfterMs: embeddedHoldAfterMsFromMessage(
+                    message['embeddedHoldAfterMs'],
+                    metrics[1] as int,
+                  ),
                   spectrum: validateSpectrum(message['spectrum']),
                   receivedAtMs: _readClock?.elapsedMilliseconds,
                 ),

@@ -52,11 +52,11 @@ All 144 scored reads passed across the two A/A arms and four A/B arms. B-minus-A
 | Metric | A/A absolute paired p90 | First pair median / p90 | Reverse pair median / p90 |
 | --- | ---: | ---: | ---: |
 | Render-wait RTF | 0.155 | −0.047 / +0.066 | −0.003 / +0.051 |
-| First software handoff | 1001 ms | −521 / +462 ms | −85 / +350 ms |
+| First software handoff | 1001 ms | −520.5 / +462 ms | −84.5 / +350 ms |
 | Worst modeled unplanned gap | 239 ms | 0 / 0 ms | 0 / 0 ms |
 | Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
 
-Each measured metric had at least one paired median within the A/A floor. The attribution rule uses the two medians. The p90 tails are reported separately. The two A/A arms had aggregate render-wait RTF 0.728 and 0.748. The forward A/B pair had aggregate RTF 0.732 and 0.708 and the reverse B/A pair 0.700 and 0.712. Each comparison arm had two modeled unplanned gaps across the fixture. The largest ranged from 319 to 624 ms. The A/A arms had two and three modeled gaps, with maxima of 770 and 1067 ms.
+The two A/A arms had aggregate render-wait RTF 0.728 and 0.748. The forward A/B pair had aggregate RTF 0.732 and 0.708 and the reverse B/A pair 0.700 and 0.712. Each comparison arm had two modeled unplanned gaps across the fixture. The largest ranged from 319 to 624 ms. The A/A arms had two and three modeled gaps, with maxima of 770 and 1067 ms.
 
 The per-arm elapsed acquisition times ranged from 14m06s to 14m47s. Start and end AP temperatures spanned 39.2–47.0 °C. These are resident trace-off observations. The actual retained boundary, native generation RTF in this route and deadline-aligned occupancy remain unknown.
 
@@ -72,7 +72,27 @@ All 144 scored reads passed with complete validated native traces and zero chart
 | Worst modeled unplanned gap | 0 ms | 0 / 0 ms | 0 / 0 ms |
 | Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
 
-Each measured metric had at least one paired median within the A/A floor. The attribution rule uses the two medians. The p90 tails are reported separately. Aggregate native generation RTF was 0.749 and 0.750 in A/A, 0.747 and 0.745 in the forward A/B pair, and 0.736 and 0.755 in the reverse B/A pair. Each arm recorded two modeled unplanned gaps. The largest comparison gap was 615 ms.
+Aggregate native generation RTF was 0.749 and 0.750 in A/A, 0.747 and 0.745 in the forward A/B pair, and 0.736 and 0.755 in the reverse B/A pair. Each arm recorded two modeled unplanned gaps. The largest comparison gap was 615 ms.
+
+### Fold5 resident trace on, panel and chart visible
+
+All 144 scored reads passed with complete native traces and at least one actual
+chart paint per read.
+
+| Metric | A/A absolute paired p90 | First pair median / p90 | Reverse pair median / p90 |
+| --- | ---: | ---: | ---: |
+| Render-wait RTF | 0.098 | −0.010 / +0.035 | −0.024 / +0.005 |
+| Native generation RTF | 0.088 | −0.005 / +0.034 | −0.020 / +0.005 |
+| First software handoff | 820 ms | +78.5 / +381 ms | −161.5 / +179 ms |
+| Worst modeled unplanned gap | 0 ms | 0 / 0 ms | 0 / 0 ms |
+| Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
+
+Aggregate native generation RTF was
+0.758 and 0.769 in A/A,
+0.775 and 0.761 in the forward A/B pair,
+and 0.755 and 0.774 in the reverse B/A pair.
+The forward and reverse pairs had 4 and 4 modeled unplanned
+gaps across their 48 reads each. The largest comparison gap was 938 ms.
 
 ### Tab S9 resident trace off
 
@@ -85,7 +105,7 @@ All 144 scored reads passed on the cross-check using the same fixture, builds an
 | Worst modeled unplanned gap | 0 ms | 0 / 0 ms | 0 / 0 ms |
 | Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
 
-Every metric stayed within the registered control threshold. Aggregate render-wait RTF was 0.564 and 0.581 in A/A, 0.587 and 0.591 in the forward A/B pair, and 0.591 and 0.590 in the reverse B/A pair. Each A/B arm had one modeled unplanned gap, with a worst gap of 133 ms across those four arms. The controls had zero and one gap, with a worst gap of 149 ms.
+Aggregate render-wait RTF was 0.564 and 0.581 in A/A, 0.587 and 0.591 in the forward A/B pair, and 0.591 and 0.590 in the reverse B/A pair. Each A/B arm had one modeled unplanned gap, with a worst gap of 133 ms across those four arms. The controls had zero and one gap, with a worst gap of 149 ms.
 
 AP temperatures spanned 28.6–42.9 °C, with near-matched AP starts within each comparison pair (38.5/38.9 and 40.3/40.2 °C). The two effect orders also differed in sign for render-wait RTF and first handoff. This cross-check supplies an independent observation within its measured same-build variation.
 
@@ -101,7 +121,7 @@ All 144 scored reads passed with complete validated native traces and zero chart
 | Worst modeled unplanned gap | 0 ms | 0 / 0 ms | 0 / 0 ms |
 | Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
 
-Each measured metric had at least one paired median within the A/A floor. The attribution rule uses the two medians. The p90 tails are reported separately. Aggregate
+Aggregate
 native generation RTF was 0.655 and 0.657 in A/A, 0.658 and 0.655 in the
 forward A/B pair, and 0.657 and 0.655 in the reverse B/A pair. The four
 comparison arms recorded five modeled unplanned gaps in total, with a
@@ -140,11 +160,37 @@ lists per-label median and p90 changes for the two repeats.
 | Tab S9 A | +0.003 / +0.016 and +0.002 / +0.017 | +24 / +183 ms and −3 / +203 ms |
 | Tab S9 B | +0.003 / +0.010 and +0.005 / +0.017 | −17 / +80 ms and +57 / +191 ms |
 
-### Other blocks
+The Fold5 visible-minus-hidden contrast adds the populated playback timing
+panel and the live chart. These comparisons also use fixed route order.
 
-The Fold5 visible panel and chart block is pending. Process-cold rows remain
-unrun. The model-ready step initializes the model before Speak, so process-cold
-timing requires a route that measures startup.
+| Build | Render-wait RTF median / p90 | Native generation RTF median / p90 | First software handoff median / p90 |
+| --- | ---: | ---: | ---: |
+| A | +0.018 / +0.065 and +0.025 / +0.078 | +0.012 / +0.065 and +0.021 / +0.075 | +124 / +454 ms and +233 / +783 ms |
+| B | +0.023 / +0.078 and +0.026 / +0.055 | +0.016 / +0.077 and +0.022 / +0.047 | +176 / +658 ms and −40 / +580 ms |
+
+### Coverage and next discriminating test
+
+| Device | Resident trace off | Resident hidden | Resident visible |
+| --- | ---: | ---: | ---: |
+| Fold5 | 144 completed | 144 completed | 144 completed |
+| Tab S9 | 144 completed | 144 completed | 91 completed, 1 failed, 52 unrun |
+
+Across the five completed blocks, no measured build comparison cleared the
+registered requirement for both paired medians. Tail p90s are reported
+separately. These observations leave the reader, tracing and generation
+priorities unresolved. The Tab S9 visible block
+ended at the output interruption. Process-cold rows remain unrun. The
+model-ready step initializes the model before Speak, so process-cold timing
+requires a route that measures startup.
+
+The next occupancy test is a short, warm candidate pair with a verified shared
+render clock. Record each talker and predictor graph pass with live and
+padded rows, the matching scheduler deadline, and the observed output
+handoff. Keep the two graph durations separate. Compare repeated padded
+one-live-row intervals that overlap missed deadlines with the same-build
+gap floor before deciding whether to run a one-live-row experiment. The
+current receipts leave actual retained onset and deadline-aligned graph
+occupancy unknown.
 
 ## Replay
 

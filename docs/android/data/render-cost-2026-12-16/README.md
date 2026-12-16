@@ -56,7 +56,7 @@ All 144 scored reads passed across the two A/A arms and four A/B arms. B-minus-A
 | Worst modeled unplanned gap | 239 ms | 0 / 0 ms | 0 / 0 ms |
 | Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
 
-Every measured metric stayed within the registered control threshold. The two A/A arms had aggregate render-wait RTF 0.728 and 0.748. The forward A/B pair had aggregate RTF 0.732 and 0.708 and the reverse B/A pair 0.700 and 0.712. Each comparison arm had two modeled unplanned gaps across the fixture. The largest ranged from 319 to 624 ms. The A/A arms had two and three modeled gaps, with maxima of 770 and 1067 ms.
+Each measured metric had at least one paired median within the A/A floor. The attribution rule uses the two medians. The p90 tails are reported separately. The two A/A arms had aggregate render-wait RTF 0.728 and 0.748. The forward A/B pair had aggregate RTF 0.732 and 0.708 and the reverse B/A pair 0.700 and 0.712. Each comparison arm had two modeled unplanned gaps across the fixture. The largest ranged from 319 to 624 ms. The A/A arms had two and three modeled gaps, with maxima of 770 and 1067 ms.
 
 The per-arm elapsed acquisition times ranged from 14m06s to 14m47s. Start and end AP temperatures spanned 39.2–47.0 °C. These are resident trace-off observations. The actual retained boundary, native generation RTF in this route and deadline-aligned occupancy remain unknown.
 
@@ -72,7 +72,7 @@ All 144 scored reads passed with complete validated native traces and zero chart
 | Worst modeled unplanned gap | 0 ms | 0 / 0 ms | 0 / 0 ms |
 | Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
 
-Every measured metric stayed within the registered control threshold. Aggregate native generation RTF was 0.749 and 0.750 in A/A, 0.747 and 0.745 in the forward A/B pair, and 0.736 and 0.755 in the reverse B/A pair. Each arm recorded two modeled unplanned gaps. The largest comparison gap was 615 ms.
+Each measured metric had at least one paired median within the A/A floor. The attribution rule uses the two medians. The p90 tails are reported separately. Aggregate native generation RTF was 0.749 and 0.750 in A/A, 0.747 and 0.745 in the forward A/B pair, and 0.736 and 0.755 in the reverse B/A pair. Each arm recorded two modeled unplanned gaps. The largest comparison gap was 615 ms.
 
 ### Tab S9 resident trace off
 
@@ -101,11 +101,31 @@ All 144 scored reads passed with complete validated native traces and zero chart
 | Worst modeled unplanned gap | 0 ms | 0 / 0 ms | 0 / 0 ms |
 | Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
 
-Every measured metric stayed within the registered control threshold. Aggregate
+Each measured metric had at least one paired median within the A/A floor. The attribution rule uses the two medians. The p90 tails are reported separately. Aggregate
 native generation RTF was 0.655 and 0.657 in A/A, 0.658 and 0.655 in the
 forward A/B pair, and 0.657 and 0.655 in the reverse B/A pair. The four
 comparison arms recorded five modeled unplanned gaps in total, with a
 maximum of 141 ms. AP temperature spanned 37.3–42.5 °C.
+
+### Tab S9 resident trace on, panel and chart visible
+
+This block is incomplete. The two controls and first A arm completed
+72 reads. The first B arm completed 19 and failed on label
+`hk-240-a`. Four further labels in that job and the reverse B/A jobs
+were unrun. The receipts preserve 91 completed reads and the one failed
+read. The registered stop rule ended this block.
+
+The isolated app process first recorded window focus loss. It recorded
+`onAudioFocusChange(-2)` and an audio focus-loss message 1.247 seconds
+later. The stream stopped approximately 21.3 seconds after those audio
+events. The observations establish event order. The source of the focus
+change and any underlying AudioTrack fault are unknown. AP temperature
+was 39.2 °C at the beginning of the interrupted arm and 52.6 °C at its
+end.
+
+The source-build comparison and hidden-to-visible contrast are inconclusive
+on S9. A separate later S9 build passed two requested Stop interactions
+reported in [#1079](https://github.com/dandelion-love/ggtts/issues/1079#issuecomment-7765737082).
 
 ### Descriptive trace-route contrasts
 
@@ -122,7 +142,9 @@ lists per-label median and p90 changes for the two repeats.
 
 ### Other blocks
 
-The visible panel and chart blocks are pending on both devices. Process-cold acquisition remains unmatched because the current route prepares the model before the first scored read.
+The Fold5 visible panel and chart block is pending. Process-cold rows remain
+unrun. The model-ready step initializes the model before Speak, so process-cold
+timing requires a route that measures startup.
 
 ## Replay
 

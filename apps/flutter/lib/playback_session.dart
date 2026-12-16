@@ -309,6 +309,18 @@ class PlaybackSession
   @override
   int push(Float32List samples) {
     if (_native != null) return _native.push(samples);
+    final result = pushAdaptive(samples);
+    return result == -5 ? -3 : result;
+  }
+
+  /// Android returns -5 only when this output session was stopped cleanly.
+  /// Native backends retain their original return codes.
+  int pushAdaptive(Float32List samples) {
+    if (_native != null) {
+      final result = _native.push(samples);
+      // Only the Android coordinator proves the origin of -5.
+      return result == -5 ? -3 : result;
+    }
     final deadline = Stopwatch()..start();
     var offset = 0;
     while (offset < samples.length) {
@@ -316,7 +328,8 @@ class PlaybackSession
         throw StateError('Android audio output stalled.');
       }
       final status = state();
-      if (status == 3 || status < 0) return -3;
+      if (status == 3) return -5;
+      if (status < 0) return -3;
       if (status == 2) {
         sleep(const Duration(milliseconds: 10));
         continue;
@@ -328,6 +341,7 @@ class PlaybackSession
       } finally {
         buffer.release();
       }
+      if (written == -5) return -5;
       if (written == -3) throw StateError('Android audio was interrupted.');
       if (written < 0) throw StateError('Android audio write failed.');
       if (written == 0) {

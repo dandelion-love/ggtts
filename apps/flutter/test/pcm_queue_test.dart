@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/pcm_queue.dart';
+import 'package:ggtts_app/adaptive_trial_output.dart';
 import 'package:ggtts_app/playback_session.dart';
 
 void main() {
@@ -125,6 +126,18 @@ void main() {
     );
     queue.add(Float32List(10));
     expect(events, ['push 1 4', 'first', 'push 2 4', 'push 3 2']);
+  });
+
+  test('adaptive stop classification requires the stopped output result', () {
+    expect(
+      () => adaptivePushResult(-5, () => true),
+      throwsA(isA<ReadStopped>()),
+    );
+    expect(() => adaptivePushResult(-5, () => false), throwsStateError);
+    // Even a Stop arriving after an interruption cannot rewrite its cause.
+    expect(() => adaptivePushResult(-3, () => true), throwsStateError);
+    expect(() => adaptivePushResult(-3, () => false), throwsStateError);
+    expect(adaptivePushResult(0, () => false), 0);
   });
 
   test('no first handoff for an empty read or a push that never succeeds', () {

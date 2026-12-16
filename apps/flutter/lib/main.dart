@@ -4433,9 +4433,14 @@ class _ReadPageState extends State<ReadPage> {
     } catch (error) {
       _queue.failed();
       completedStatus = null;
+      final detail = error.toString();
+      if (_adaptiveTrial) {
+        debugPrint(
+          'ggtts-read event=adaptive_failure detail=${jsonEncode(detail)}',
+        );
+      }
       if (mounted) {
         setState(() {
-          final detail = error.toString();
           _schedulerRefused = isSchedulerRefusal(error);
           _error = readFailureMessage(
             error,

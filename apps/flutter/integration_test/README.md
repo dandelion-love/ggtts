@@ -12,6 +12,7 @@ app's default settings on a connected Android phone:
 | `story-154` | Paragraphs 1 to 3 of the story fixture (154 characters), whose read failed v1.0.0's release build, play to the end |
 | `ui-benchmark` | Launches the fixed-passage benchmark from the reader, checks all four runs and report provenance |
 | `story-46s` | The whole story, about 46 s of audio, plays to the end |
+| `story-adaptive` | The same story plays to the end with 10 s adaptive buffering and automatic scheduling. A numeric recent generation RTF is observed during the read, and the completed reader is captured. |
 | `long-chunks` | The story as one paragraph with `render.chunk_ceiling` 120: every chunk is about 20 s, longer than the default LiteRT decoder file's 192-frame (16 s) signature, and the read plays to the end |
 | `size-ladder` | Every text of the clip-size fixture (`crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, three at each of 15, 20, 25, 30, 60, 100, 150 and 240 characters) at the default settings, in an order shuffled per run, each read labelled by size and item ("size 60 hk-060-b"). Every read plays to the end, each size's median must read under its RTF bar, and the silence after first audio is measured (see "Speed" below) |
 | `stop-and-speak-again` | Stop mid-story: the status says the read stopped and the RTF line says "so far"; then a new read plays to the end |

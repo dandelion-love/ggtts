@@ -3854,6 +3854,10 @@ class _ReadPageState extends State<ReadPage> {
                 start != null &&
                 mono >= start &&
                 mono <= developer.Timeline.now) {
+              // The direct consumer handoff can arrive long before its relay
+              // through the busy producer. Until the output monitor reports,
+              // occupancy is unavailable, not still starting.
+              _queue.audioReady();
               setState(() {
                 _firstAudioAfter ??= Duration(microseconds: mono - start);
                 if (!_playbackDiagnostics) {

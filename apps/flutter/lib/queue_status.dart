@@ -90,19 +90,23 @@ class SoftwareQueueStatus extends StatelessWidget {
     };
     return Tooltip(
       message: 'Estimated audio remaining in the output queue, not proof of what has been heard.',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.secondaryContainer,
-          borderRadius: BorderRadius.circular(20),
-        ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (value.state == QueueDisplayState.empty)
-              const Icon(Icons.circle, color: Colors.red, size: 12),
-            if (value.state == QueueDisplayState.empty)
-              const SizedBox(width: 6),
+            ExcludeSemantics(
+              child: Icon(
+                value.state == QueueDisplayState.empty
+                    ? Icons.circle
+                    : Icons.graphic_eq,
+                color: value.state == QueueDisplayState.empty
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+                size: 16,
+              ),
+            ),
+            const SizedBox(width: 6),
             Flexible(child: Text(label)),
           ],
         ),

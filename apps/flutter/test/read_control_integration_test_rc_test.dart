@@ -179,6 +179,7 @@ void main() {
         await harness.speak();
         await harness.waitFor('worker');
         await harness.tap('Details');
+        expect(find.text('Buffer starting'), findsOneWidget);
         harness.worker!.send('direct-future');
         harness.worker!.send('direct-old');
         await tester.pump(const Duration(milliseconds: 100));
@@ -186,6 +187,7 @@ void main() {
           find.textContaining('First audio handed to output'),
           findsNothing,
         );
+        expect(find.text('Buffer starting'), findsOneWidget);
         harness.worker!.send('direct-handoff');
         for (
           var i = 0;
@@ -201,6 +203,8 @@ void main() {
         }
         final found = find.textContaining('First audio handed to output');
         expect(found, findsOneWidget);
+        expect(find.text('Buffer starting'), findsNothing);
+        expect(find.text('Buffer unavailable'), findsOneWidget);
         final value = tester.widget<Text>(found).data;
         harness.worker!.send('delayed-relay');
         await tester.pump(const Duration(milliseconds: 50));

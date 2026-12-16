@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="ggtts_app"
+        android:label="ggtts"
+        android:roundIcon="@mipmap/ic_launcher"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <!-- LiteRT's GPU accelerator uses the vendor OpenCL driver when it can load it, and falls back to OpenGL

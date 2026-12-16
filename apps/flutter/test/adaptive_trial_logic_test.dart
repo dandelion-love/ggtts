@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,43 @@ class _Producer implements AdaptiveProducerPort {
 }
 
 void main() {
+  test('adaptive failure logs identify the stage without leaking messages', () {
+    const path = '/sentinel/private/example.txt';
+    const text = 'sentinel private read text';
+    const message = '$path: $text';
+    final cases = [
+      (
+        AdaptiveFailureStage.drain,
+        TimeoutException(message),
+        'cause=timeout code=drain_timeout',
+      ),
+      (
+        AdaptiveFailureStage.consumer,
+        GgttsException(-3, message, key: path),
+        'cause=native code=ggtts_-3',
+      ),
+      (
+        AdaptiveFailureStage.monitor,
+        StateError(message),
+        'cause=invalid_state code=invalid_state',
+      ),
+      (
+        AdaptiveFailureStage.read,
+        Exception(message),
+        'cause=unexpected code=unknown',
+      ),
+    ];
+    for (final (stage, error, expected) in cases) {
+      final record = adaptiveFailureLog(stage, error);
+      expect(
+        record,
+        'ggtts-read event=adaptive_failure stage=${stage.name} $expected',
+      );
+      expect(record, isNot(contains(path)));
+      expect(record, isNot(contains(text)));
+    }
+  });
+
   test(
     'track progress waits for completed submissions and rejects invalid epochs',
     () {

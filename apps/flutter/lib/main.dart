@@ -4435,9 +4435,7 @@ class _ReadPageState extends State<ReadPage> {
       completedStatus = null;
       final detail = error.toString();
       if (_adaptiveTrial) {
-        debugPrint(
-          'ggtts-read event=adaptive_failure detail=${jsonEncode(detail)}',
-        );
+        debugPrint(adaptiveFailureLog(AdaptiveFailureStage.read, error));
       }
       if (mounted) {
         setState(() {

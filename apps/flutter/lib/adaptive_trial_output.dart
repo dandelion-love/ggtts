@@ -3,6 +3,8 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import 'adaptive_trial.dart';
 import 'adaptive_trial_logic.dart';
 import 'ggtts.dart';
@@ -116,6 +118,7 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
     }
   } catch (error) {
     if (error is! ReadStopped) {
+      debugPrint(adaptiveFailureLog(AdaptiveFailureStage.consumer, error));
       status.send({
         'adaptiveReadId': args['readId'],
         'adaptiveFailure': error.toString(),
@@ -181,6 +184,7 @@ void adaptiveTrialMonitor(
     void fail(Object error) async {
       if (failing) return;
       failing = true;
+      debugPrint(adaptiveFailureLog(AdaptiveFailureStage.monitor, error));
       status.send({
         'adaptiveReadId': args['readId'],
         'adaptiveFailure': error.toString(),
@@ -329,6 +333,7 @@ void adaptiveTrialMonitor(
     });
     report.send({'adaptiveMonitorReady': commands.sendPort});
   } catch (error) {
+    debugPrint(adaptiveFailureLog(AdaptiveFailureStage.monitor, error));
     timer?.cancel();
     try {
       if (id != null) AdaptiveTrialApi(openGgtts()).stop(id!);
@@ -646,12 +651,17 @@ class AdaptiveTrialOutput {
       }
       api.end(_id!);
     }
-    await adaptiveDrainWithin(
-      _consumerDone.future,
-      framesLeft: framesLeft,
-      rate: _rate,
-      margin: margin,
-    );
+    try {
+      await adaptiveDrainWithin(
+        _consumerDone.future,
+        framesLeft: framesLeft,
+        rate: _rate,
+        margin: margin,
+      );
+    } on TimeoutException catch (error) {
+      debugPrint(adaptiveFailureLog(AdaptiveFailureStage.drain, error));
+      rethrow;
+    }
     if (_failure != null) throw _failure!;
   }
 

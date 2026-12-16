@@ -74,6 +74,7 @@ import 'saved_reads_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
 import 'offline_book_export.dart';
+import 'output_timing.dart';
 import 'android_epub_import.dart';
 import 'system_engine.dart';
 import 'android_epub_inspection.dart'
@@ -317,6 +318,7 @@ Future<void> renderWithSession(
   int? sampleRate;
   var adaptiveFollowStart = 0;
   PcmQueue? queue;
+  OutputTimingRecorder? outputTiming;
   PendingRead? pending;
   // Sink-owned policy, validated before dispatch. The trial override remains
   // available for isolated measurements and never overrides a saved choice.
@@ -381,6 +383,15 @@ Future<void> renderWithSession(
       }
       audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
       audioAttached = true;
+      final output = audio;
+      if (request['captureReadTiming'] == true &&
+          request['adaptiveTrial'] != true &&
+          output is PlaybackOutputTimingSource) {
+        final source = output as PlaybackOutputTimingSource;
+        if (source.supportsOutputTiming) {
+          outputTiming = OutputTimingRecorder(source.outputTiming);
+        }
+      }
       if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
         if (audio is! BufferedReadPlayback ||
             !(audio as BufferedReadPlayback).supportsBufferedStart ||
@@ -454,7 +465,7 @@ Future<void> renderWithSession(
                 piece.samples.isEmpty;
             spectrumPiece = piece;
             try {
-              timings.piece(
+              void deliver() => timings.piece(
                 samples: piece.samples.length,
                 rate: piece.rate,
                 setup: () {
@@ -531,13 +542,27 @@ Future<void> renderWithSession(
                   }
                 },
               );
+              final recorder = outputTiming;
+              if (recorder == null) {
+                deliver();
+              } else {
+                recorder.piece(piece.rate, piece.samples.length, deliver);
+              }
             } finally {
               spectrumPiece = null;
             }
             return true;
           },
           onTiming: request['captureReadTiming'] == true
-              ? (line) => port.send({'readTimingEvent': line})
+              ? (line) {
+                  void emit(String event) => port.send({'readTimingEvent': event});
+                  final recorder = outputTiming;
+                  if (recorder == null) {
+                    emit(line);
+                  } else {
+                    recorder.nativeEvent(line, emit);
+                  }
+                }
               : null,
           onTimingUnavailable: request['captureReadTiming'] == true
               ? (reason) => port.send({'timingUnavailable': reason})
@@ -778,6 +803,10 @@ Future<void> renderWithSession(
     },
     cleanup: () => closeReadResources(
       closeAudio: () async {
+        outputTiming?.finish(
+          readTimingFormat,
+          (line) => port.send({'readTimingEvent': line}),
+        );
         Object? adaptiveClosedFailure;
         if (unsafeAdaptiveCleanup) {
           throw StateError(

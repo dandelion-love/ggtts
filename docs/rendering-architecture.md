@@ -126,6 +126,37 @@ not gain fields. Flutter's Dart binding consumes these events and owns the
 timeline reducer. Kotlin and Python do not expose the timing event stream and
 must report those fields as unsupported.
 
+### Android output observations
+
+With read diagnostics enabled on the controlled Android chunk output, the
+Flutter worker appends bounded `output_observation` rows before `read_end`.
+A row uses the native read and piece IDs. The terminal row, sampled before
+the output is released, has no piece ID. `output_session` is a read-local
+ordinal. A restarted read has its own output session and does not inherit
+observations or cursors.
+
+The Kotlin output owns all three frame counters under the FIFO lock.
+`accepted_frames` counts mono frames accepted by the software FIFO.
+`written_frames` counts frames the track actually took, including partial
+writes. `fifo_pending_frames` is their difference. A known piece range starts
+at `piece_accepted_start_frame` and ends at `accepted_frames`. A track-written
+prefix can cover only part of that range. All frame counts use `sample_rate`.
+
+The playback head is observable only within the same verified route epoch and
+tracker bounds. When checked, `cursor_source` is `audio_track_head` and
+`track_pending_frames` is written frames less the cursor. Route changes,
+a reset or a closed session can leave the cursor, track pending depth, or the
+entire observation unavailable. A pause holds the FIFO. A cursor reports
+software-visible AudioTrack position and does not establish audibility.
+
+Output callback entry and observation times use whole milliseconds from the
+first PCM callback on the Flutter render isolate. This clock excludes planning
+and model load. The native time origin precedes synthesis. Join these records
+by piece ID rather than adding elapsed times from different origins. The
+recorder samples after the PCM callback's output attempt and again after drain,
+with a 128-piece capture bound. Adaptive, frame and fallback outputs without a
+compatible timing stream leave output observations unavailable.
+
 For a long read, a future controller can feed the paragraph planner a bounded
 window, pass planned work to a scheduler, and adjust its lookahead using queue
 and generation observations. That requires an explicit global identity and

@@ -50,6 +50,7 @@ struct Gen {
     rows: usize,
     /// Reports frame-level component times, each field 1 per call, as an engine with timers does.
     components: bool,
+    batch_occupancy: Option<usize>,
     /// What [`ChunkGenerator::auto_batches`] answers: the device profile asking `auto` to batch (#885).
     auto_batches: bool,
     /// Whether [`ChunkGenerator::generate_batch`] reports each row's end as it stops; `false` is an engine that
@@ -111,6 +112,7 @@ impl SplitFake {
                 rendezvous: false,
                 rows: 1,
                 components: false,
+                batch_occupancy: None,
                 auto_batches: false,
                 row_ends: true,
                 refills: false,
@@ -172,6 +174,17 @@ impl ChunkGenerator for Gen {
         self.refills
     }
     fn take_component_times(&mut self) -> Option<ggtts_core::components::ComponentTimings> {
+        use ggtts_core::components::{BatchComponentTimings, MAX_TIMED_BATCH_ROWS};
+        let batch_by_live_rows = self.batch_occupancy.take().map(|live| {
+            let mut bins = [BatchComponentTimings::default(); MAX_TIMED_BATCH_ROWS];
+            bins[live - 1] = BatchComponentTimings {
+                talker_steps: 1,
+                talker_step_ns: 1,
+                code_predictor_calls: 1,
+                code_predictor_ns: 1,
+            };
+            bins
+        });
         self.components.then_some(ggtts_core::components::ComponentTimings {
             talker_prefill_ns: Some(1),
             talker_step_ns: Some(1),
@@ -179,6 +192,7 @@ impl ChunkGenerator for Gen {
             code_predictor_ns: Some(1),
             code_predictor_calls: Some(1),
             code_predictor_prefill_ns: Some(1),
+            batch_by_live_rows,
         })
     }
     /// Exact, unlike the engine's: each row is the draw [`generate`](ChunkGenerator::generate) gives, so a batched
@@ -222,6 +236,7 @@ impl ChunkGenerator for Gen {
                 wait_for(&self.log, "carried block");
             }
         }
+        self.batch_occupancy = Some(reqs.len().min(self.rows));
         self.log.lock().unwrap().lines.push("end of batch".into());
         Ok(CancelOutcome::Completed(out))
     }
@@ -1229,6 +1244,23 @@ fn batched_records_its_batches_and_every_component() {
     }
 }
 
+#[test]
+fn no_component_timers_stay_null_across_schedulers() {
+    for scheduler in ["sequential", "overlapped", "batched"] {
+        let mut e = batching(4);
+        let mut opts = opts_for(scheduler, 0);
+        opts.measure_timings = true;
+        let read = run_untraced(&mut e, &stories()[2], &opts).read.unwrap();
+        let timings = read.timings.unwrap();
+        assert!(timings.components.is_none(), "{scheduler}");
+        let report = ggtts_core::components::ComponentTimings::report(timings.components.as_ref());
+        assert!(
+            report.as_object().unwrap().values().all(serde_json::Value::is_null),
+            "{scheduler}: {report}"
+        );
+    }
+}
+
 /// #885: `auto` runs `batched` only for an engine whose device profile asks for it, on a read of at least two chunks (#971)
 /// that `batched` can run; anything else runs as before (overlapped), never refused. The record then names `batched`,
 /// picked by `auto`. On this exact fake the samples are `sequential`'s either way.
@@ -1608,6 +1640,21 @@ fn early_row_redraw_preserves_order_and_component_accounting() {
     let components = timing.components.unwrap();
     assert_eq!(components.talker_steps, Some(3));
     assert_eq!(components.code_predictor_calls, Some(3));
+    assert_eq!(components.live_row_calls(), (Some(6), Some(6)));
+    let report = ggtts_core::components::ComponentTimings::report(Some(&components));
+    let bins = report["batch_by_live_rows"].as_array().unwrap();
+    assert_eq!(bins.len(), 4);
+    assert_eq!(bins[3]["live_rows"], 4);
+    for stage in [
+        "talker_steps",
+        "talker_step_ns",
+        "code_predictor_calls",
+        "code_predictor_ns",
+    ] {
+        assert_eq!(bins[3][stage], 1);
+        assert_eq!(report[stage], 3);
+        assert!(bins[..3].iter().all(|bin| bin[stage] == 0));
+    }
 }
 
 #[test]

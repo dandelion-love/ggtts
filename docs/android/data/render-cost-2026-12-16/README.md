@@ -32,13 +32,28 @@ All 144 scored reads passed across the two A/A arms and four A/B arms. B-minus-A
 | Worst modeled unplanned gap | 239 ms | 0 / 0 ms | 0 / 0 ms |
 | Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
 
-The registered attribution gate did not clear for any measured metric. The two A/A arms had aggregate render-wait RTF 0.728 and 0.748. The forward A/B pair had aggregate RTF 0.732 and 0.708 and the reverse B/A pair 0.700 and 0.712. Each comparison arm had two modeled unplanned gaps across the fixture. The largest ranged from 319 to 624 ms. The A/A arms had two and three modeled gaps, with maxima of 770 and 1067 ms.
+Every measured metric stayed within the registered control threshold. The two A/A arms had aggregate render-wait RTF 0.728 and 0.748. The forward A/B pair had aggregate RTF 0.732 and 0.708 and the reverse B/A pair 0.700 and 0.712. Each comparison arm had two modeled unplanned gaps across the fixture. The largest ranged from 319 to 624 ms. The A/A arms had two and three modeled gaps, with maxima of 770 and 1067 ms.
 
 The per-arm elapsed acquisition times ranged from 14m06s to 14m47s. Start and end AP temperatures spanned 39.2–47.0 °C. These are resident trace-off observations. The actual retained boundary, native generation RTF in this route and deadline-aligned occupancy remain unknown.
 
+### Tab S9 resident trace off
+
+All 144 scored reads passed on the cross-check using the same fixture, builds and mode. The controls give a separate variation floor for this device.
+
+| Metric | A/A absolute paired p90 | First pair median / p90 | Reverse pair median / p90 |
+| --- | ---: | ---: | ---: |
+| Render-wait RTF | 0.0278 | +0.0032 / +0.0176 | −0.0012 / +0.0116 |
+| First software handoff | 245 ms | +19 / +224 ms | −4.5 / +145 ms |
+| Worst modeled unplanned gap | 0 ms | 0 / 0 ms | 0 / 0 ms |
+| Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
+
+Every metric stayed within the registered control threshold. Aggregate render-wait RTF was 0.564 and 0.581 in A/A, 0.587 and 0.591 in the forward A/B pair, and 0.591 and 0.590 in the reverse B/A pair. Each A/B arm had one modeled unplanned gap, with a worst gap of 133 ms across those four arms. The controls had zero and one gap, with a worst gap of 149 ms.
+
+AP temperatures spanned 28.6–42.9 °C, with near-matched AP starts within each comparison pair (38.5/38.9 and 40.3/40.2 °C). The two effect orders also differed in sign for render-wait RTF and first handoff. This cross-check supplies an independent observation within its measured same-build variation.
+
 ### Other blocks
 
-The resident hidden and visible blocks and the Tab S9 comparison are pending. Process-cold acquisition remains unmatched because the current route prepares the model before the first scored read.
+The resident hidden and visible blocks are pending. Process-cold acquisition remains unmatched because the current route prepares the model before the first scored read.
 
 ## Replay
 

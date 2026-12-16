@@ -455,10 +455,8 @@
       "device": "tab-s9",
       "state": "resident",
       "mode": "off",
-      "status": "inconclusive",
-      "errors": [
-        "tab-s9-resident-off-comparison-3: incomplete or out-of-order labels"
-      ],
+      "status": "matched",
+      "errors": [],
       "contrasts": {
         "render_rtf": {
           "control_absolute_p90": 0.02779661016949153,
@@ -469,10 +467,10 @@
             "worst": 0.021563981042654
           },
           "reverse": {
-            "n": 0,
-            "median": null,
-            "p90": null,
-            "worst": null
+            "n": 24,
+            "median": -0.0011667227084742327,
+            "p90": 0.01155921613178068,
+            "worst": 0.053092182030338386
           },
           "first_by_label": {
             "hk-015-a": 0.0037986312141327083,
@@ -500,8 +498,33 @@
             "hk-240-b": 0.002598885141801177,
             "hk-240-c": 0.00732746378869642
           },
-          "reverse_by_label": {},
-          "verdict": "inconclusive"
+          "reverse_by_label": {
+            "hk-015-a": -0.00588193220210631,
+            "hk-015-b": -0.0037333333333333663,
+            "hk-015-c": -0.00337972166998024,
+            "hk-020-a": 0.006197654941373587,
+            "hk-020-b": -0.0011070110701107971,
+            "hk-020-c": 0.009447415329768227,
+            "hk-025-a": 0.0064471879286693845,
+            "hk-025-b": -0.002564102564102555,
+            "hk-025-c": -0.005912596401028258,
+            "hk-030-a": 0.003728813559321975,
+            "hk-030-b": 0.0014568158168575263,
+            "hk-030-c": 0.053092182030338386,
+            "hk-060-a": -0.0043376318874560615,
+            "hk-060-b": -0.0027843601895735093,
+            "hk-060-c": -0.009064155385520856,
+            "hk-100-a": -0.0012264343468376682,
+            "hk-100-b": 0.005255474452554698,
+            "hk-100-c": -0.009672272387878711,
+            "hk-150-a": -0.021801169590643266,
+            "hk-150-b": -0.005024455313472731,
+            "hk-150-c": 0.018092533091982888,
+            "hk-240-a": 0.0015707576479107033,
+            "hk-240-b": 0.0021834228652972687,
+            "hk-240-c": 0.01155921613178068
+          },
+          "verdict": "within-control-or-disagrees"
         },
         "native_rtf": {
           "control_absolute_p90": null,
@@ -530,10 +553,10 @@
             "worst": 331
           },
           "reverse": {
-            "n": 0,
-            "median": null,
-            "p90": null,
-            "worst": null
+            "n": 24,
+            "median": -4.5,
+            "p90": 145,
+            "worst": 417
           },
           "first_by_label": {
             "hk-015-a": -16,
@@ -561,8 +584,33 @@
             "hk-240-b": 71,
             "hk-240-c": 161
           },
-          "reverse_by_label": {},
-          "verdict": "inconclusive"
+          "reverse_by_label": {
+            "hk-015-a": -56,
+            "hk-015-b": 15,
+            "hk-015-c": -3,
+            "hk-020-a": -16,
+            "hk-020-b": -18,
+            "hk-020-c": 0,
+            "hk-025-a": -47,
+            "hk-025-b": -26,
+            "hk-025-c": -64,
+            "hk-030-a": 56,
+            "hk-030-b": 18,
+            "hk-030-c": 417,
+            "hk-060-a": -46,
+            "hk-060-b": -39,
+            "hk-060-c": -124,
+            "hk-100-a": 36,
+            "hk-100-b": 145,
+            "hk-100-c": -82,
+            "hk-150-a": -44,
+            "hk-150-b": 95,
+            "hk-150-c": 99,
+            "hk-240-a": -6,
+            "hk-240-b": 131,
+            "hk-240-c": 257
+          },
+          "verdict": "within-control-or-disagrees"
         },
         "retained_start_ms": {
           "control_absolute_p90": null,
@@ -591,10 +639,10 @@
             "worst": 0
           },
           "reverse": {
-            "n": 0,
-            "median": null,
-            "p90": null,
-            "worst": null
+            "n": 24,
+            "median": 0.0,
+            "p90": 0,
+            "worst": 0
           },
           "first_by_label": {
             "hk-015-a": 0,
@@ -622,8 +670,33 @@
             "hk-240-b": 0,
             "hk-240-c": 0
           },
-          "reverse_by_label": {},
-          "verdict": "inconclusive"
+          "reverse_by_label": {
+            "hk-015-a": 0,
+            "hk-015-b": 0,
+            "hk-015-c": 0,
+            "hk-020-a": 0,
+            "hk-020-b": 0,
+            "hk-020-c": 0,
+            "hk-025-a": 0,
+            "hk-025-b": 0,
+            "hk-025-c": 0,
+            "hk-030-a": 0,
+            "hk-030-b": 0,
+            "hk-030-c": 0,
+            "hk-060-a": 0,
+            "hk-060-b": 0,
+            "hk-060-c": 0,
+            "hk-100-a": 0,
+            "hk-100-b": 0,
+            "hk-100-c": 0,
+            "hk-150-a": 0,
+            "hk-150-b": 0,
+            "hk-150-c": 0,
+            "hk-240-a": 0,
+            "hk-240-b": 0,
+            "hk-240-c": 0
+          },
+          "verdict": "within-control-or-disagrees"
         },
         "worst_gap_ms": {
           "control_absolute_p90": 0,
@@ -634,10 +707,10 @@
             "worst": 0
           },
           "reverse": {
-            "n": 0,
-            "median": null,
-            "p90": null,
-            "worst": null
+            "n": 24,
+            "median": 0.0,
+            "p90": 0,
+            "worst": 23
           },
           "first_by_label": {
             "hk-015-a": 0,
@@ -665,8 +738,33 @@
             "hk-240-b": 0,
             "hk-240-c": 0
           },
-          "reverse_by_label": {},
-          "verdict": "inconclusive"
+          "reverse_by_label": {
+            "hk-015-a": 0,
+            "hk-015-b": 0,
+            "hk-015-c": 0,
+            "hk-020-a": 0,
+            "hk-020-b": 0,
+            "hk-020-c": 0,
+            "hk-025-a": 0,
+            "hk-025-b": 0,
+            "hk-025-c": 0,
+            "hk-030-a": 0,
+            "hk-030-b": 0,
+            "hk-030-c": 0,
+            "hk-060-a": 0,
+            "hk-060-b": 0,
+            "hk-060-c": 0,
+            "hk-100-a": 0,
+            "hk-100-b": 23,
+            "hk-100-c": 0,
+            "hk-150-a": 0,
+            "hk-150-b": 0,
+            "hk-150-c": 0,
+            "hk-240-a": 0,
+            "hk-240-b": 0,
+            "hk-240-c": 0
+          },
+          "verdict": "within-control-or-disagrees"
         },
         "gap_ms": {
           "control_absolute_p90": 0,
@@ -677,10 +775,10 @@
             "worst": 0
           },
           "reverse": {
-            "n": 0,
-            "median": null,
-            "p90": null,
-            "worst": null
+            "n": 24,
+            "median": 0.0,
+            "p90": 0,
+            "worst": 23
           },
           "first_by_label": {
             "hk-015-a": 0,
@@ -708,8 +806,33 @@
             "hk-240-b": 0,
             "hk-240-c": 0
           },
-          "reverse_by_label": {},
-          "verdict": "inconclusive"
+          "reverse_by_label": {
+            "hk-015-a": 0,
+            "hk-015-b": 0,
+            "hk-015-c": 0,
+            "hk-020-a": 0,
+            "hk-020-b": 0,
+            "hk-020-c": 0,
+            "hk-025-a": 0,
+            "hk-025-b": 0,
+            "hk-025-c": 0,
+            "hk-030-a": 0,
+            "hk-030-b": 0,
+            "hk-030-c": 0,
+            "hk-060-a": 0,
+            "hk-060-b": 0,
+            "hk-060-c": 0,
+            "hk-100-a": 0,
+            "hk-100-b": 23,
+            "hk-100-c": 0,
+            "hk-150-a": 0,
+            "hk-150-b": 0,
+            "hk-150-c": 0,
+            "hk-240-a": 0,
+            "hk-240-b": 0,
+            "hk-240-c": 0
+          },
+          "verdict": "within-control-or-disagrees"
         }
       },
       "aggregate": {
@@ -764,14 +887,14 @@
           "worst_gap_ms": 106
         },
         "comparison-3": {
-          "n": 0,
-          "render_wait_ms": 0,
-          "audio_ms": 0,
-          "aggregate_render_rtf": null,
+          "n": 24,
+          "render_wait_ms": 337475,
+          "audio_ms": 572313,
+          "aggregate_render_rtf": 0.5896685904391478,
           "native_generation_ms": null,
           "aggregate_native_rtf": null,
-          "gap_count": 0,
-          "worst_gap_ms": null
+          "gap_count": 1,
+          "worst_gap_ms": 83
         }
       }
     },

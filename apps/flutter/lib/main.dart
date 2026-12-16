@@ -5672,49 +5672,55 @@ class _ReadPageState extends State<ReadPage> {
             })
           : null,
     );
+    final colors = Theme.of(context).colorScheme;
+    final type = Theme.of(context).textTheme;
     final modelSummary = Row(
       children: [
-        Icon(
-          _caps == null ? Icons.memory_outlined : Icons.check_circle_outline,
-          size: 18,
-        ),
-        const SizedBox(width: 8),
-        if (_caps != null ||
-            (_settingsKnown && _selectedPublishedModel != null)) ...[
-          Flexible(
-            child: Text(
-              _selectedPublishedModel?.title ?? 'Custom model',
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
+        CircleAvatar(
+          radius: 20,
+          backgroundColor: colors.secondaryContainer,
+          foregroundColor: colors.onSecondaryContainer,
+          child: Icon(
+            _caps == null ? Icons.memory_outlined : Icons.check_circle_outline,
           ),
-          const SizedBox(width: 8),
-        ],
+        ),
+        const SizedBox(width: 12),
         Expanded(
-          child: Text(
-            _preparing
-                ? 'Preparing model…'
-                : _missingCachedModel && _selectedPublishedModel != null
-                ? 'Up to ${((_deviceProfile?.installBytes(_selectedPublishedModel!) ?? _publishedInstallBytes(_selectedPublishedModel!)) / 1000000000).toStringAsFixed(2)} GB'
-                : _caps == null
-                ? 'Model not ready'
-                : _status == 'Model ready.'
-                ? 'Model ready.'
-                : 'Model ready',
-            key: const Key('model_state'),
-            overflow: TextOverflow.ellipsis,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_caps != null ||
+                  (_settingsKnown && _selectedPublishedModel != null))
+                Text(
+                  _selectedPublishedModel?.title ?? 'Custom model',
+                  style: type.titleMedium,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              Text(
+                _preparing
+                    ? 'Preparing model…'
+                    : _missingCachedModel && _selectedPublishedModel != null
+                    ? 'Up to ${((_deviceProfile?.installBytes(_selectedPublishedModel!) ?? _publishedInstallBytes(_selectedPublishedModel!)) / 1000000000).toStringAsFixed(2)} GB'
+                    : _caps == null
+                    ? 'Model not ready'
+                    : _status == 'Model ready.'
+                    ? 'Model ready.'
+                    : 'Model ready',
+                key: const Key('model_state'),
+                style: type.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              if (_caps != null && _activeCodecRuntime != null)
+                Text(
+                  'Decoder: $_activeCodecRuntime',
+                  key: const Key('active_codec_runtime'),
+                  style: type.bodySmall,
+                ),
+            ],
           ),
         ),
-        if (_caps != null && _activeCodecRuntime != null)
-          Flexible(
-            child: Text(
-              'Decoder: $_activeCodecRuntime',
-              key: const Key('active_codec_runtime'),
-              overflow: TextOverflow.ellipsis,
-              softWrap: false,
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
-          ),
         if (Platform.isAndroid &&
             _sharedModelLoad != null &&
             _selectedPublishedModel != null)
@@ -5733,7 +5739,9 @@ class _ReadPageState extends State<ReadPage> {
       ],
     );
     final page = Scaffold(
+      backgroundColor: colors.surface,
       appBar: AppBar(
+        backgroundColor: colors.surfaceContainer,
         title: const Text('ggtts'),
         actions: [
           IconButton(
@@ -5771,7 +5779,7 @@ class _ReadPageState extends State<ReadPage> {
       bottomNavigationBar: SafeArea(
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
+            color: colors.surfaceContainerHigh,
             border: Border(
               top: BorderSide(
                 color: Theme.of(context).colorScheme.outlineVariant,
@@ -5840,12 +5848,13 @@ class _ReadPageState extends State<ReadPage> {
                               ),
                             if (_busy && _control != null) ...[
                               if (_cancellable)
-                                TextButton(
+                                FilledButton.tonalIcon(
+                                  icon: const Icon(Icons.stop),
                                   onPressed:
                                       _gate.stopRequested || _gate.terminal
                                       ? null
                                       : () => _stopRead(),
-                                  child: const Text('Stop'),
+                                  label: const Text('Stop'),
                                 ),
                               TextButton(
                                 onPressed:
@@ -6144,128 +6153,158 @@ class _ReadPageState extends State<ReadPage> {
           constraints: const BoxConstraints(maxWidth: 960),
           child: SingleChildScrollView(
             key: const Key('reader_content'),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
+            child: SafeArea(
+              top: false,
+              bottom: false,
+              minimum: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      if (!speakerAvailable) return modelSummary;
-                      if (constraints.maxWidth /
-                              MediaQuery.textScalerOf(context).scale(1) >=
-                          650) {
-                        return Row(
-                          children: [
-                            Expanded(child: modelSummary),
-                            const SizedBox(width: 16),
-                            SizedBox(width: 220, child: voiceControl),
-                          ],
-                        );
-                      }
-                      return Column(
+                  Card.filled(
+                    key: const Key('model_panel'),
+                    margin: EdgeInsets.zero,
+                    color: colors.surfaceContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [modelSummary, voiceControl],
-                      );
-                    },
-                  ),
-                  if (_deviceProfile != null || _caps != null)
-                    Wrap(
-                      key: const Key('device_profile'),
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          _deviceProfile == null
-                              ? 'Device profile: not set up'
-                              : 'Device profile: ${_deviceProfile!.summary}',
-                        ),
-                        if (_configureError != null)
-                          Text(
-                            ' (configure failed: $_configureError)',
-                            key: const Key('configure_error'),
+                        children: [
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              if (!speakerAvailable) return modelSummary;
+                              if (constraints.maxWidth /
+                                      MediaQuery.textScalerOf(context)
+                                          .scale(1) >=
+                                  650) {
+                                return Row(
+                                  children: [
+                                    Expanded(child: modelSummary),
+                                    const SizedBox(width: 16),
+                                    SizedBox(width: 220, child: voiceControl),
+                                  ],
+                                );
+                              }
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [modelSummary, voiceControl],
+                              );
+                            },
                           ),
-                        TextButton(
-                          key: const Key('optimize_for_device'),
-                          onPressed: _busy ? null : _optimizeForDevice,
-                          child: const Text('Optimize for this device'),
-                        ),
-                      ],
+                          if (_deviceProfile != null || _caps != null)
+                            Wrap(
+                              key: const Key('device_profile'),
+                              spacing: 12,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  _deviceProfile == null
+                                      ? 'Device profile: not set up'
+                                      : 'Device profile: ${_deviceProfile!.summary}',
+                                  style: type.bodyMedium?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                                if (_configureError != null)
+                                  Text(
+                                    ' (configure failed: $_configureError)',
+                                    key: const Key('configure_error'),
+                                  ),
+                                TextButton(
+                                  key: const Key('optimize_for_device'),
+                                  onPressed: _busy ? null : _optimizeForDevice,
+                                  child: const Text('Optimize for this device'),
+                                ),
+                              ],
+                            ),
+                          if (_optimizeNote != null)
+                            Text(
+                              _optimizeNote!,
+                              key: const Key('optimize_note'),
+                            ),
+                          if (_decoderOffer != null && !_preparing)
+                            Row(
+                              key: const Key('faster_decoder_offer'),
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'A faster decoder is available '
+                                    '(${(_decoderOffer! / 1000000).round()} MB).',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: _busy ? null : _downloadDecoder,
+                                  child: const Text('Download'),
+                                ),
+                              ],
+                            ),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              if ((_missingSharedModel &&
+                                      _sharedFolderChosen) ||
+                                  _unavailableSharedModel != null)
+                                OutlinedButton.icon(
+                                  onPressed: _busy ? null : _changeSharedFolder,
+                                  icon: const Icon(Icons.folder_open),
+                                  label: const Text('Change model folder'),
+                                ),
+                              if (_unavailableSharedModel != null)
+                                OutlinedButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : _redownloadSharedModel,
+                                  child: const Text('Download model again'),
+                                ),
+                              if (_missingCachedModel)
+                                FilledButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _prepare(offline: false),
+                                  child: Text(
+                                    _missingSharedModel
+                                        ? 'Download model'
+                                        : 'Download missing model files',
+                                  ),
+                                )
+                              else if (_caps == null && !_preparing)
+                                FilledButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _prepare(offline: true),
+                                  child: const Text('Retry preparation'),
+                                ),
+                              if (_schedulerRefused && !_preparing)
+                                OutlinedButton(
+                                  key: const Key('use_default_scheduler'),
+                                  onPressed: _busy
+                                      ? null
+                                      : _useDefaultScheduler,
+                                  child: const Text(
+                                    'Use the fastest available scheduler',
+                                  ),
+                                ),
+                              if (_codecRuntimeRefused &&
+                                  _caps == null &&
+                                  !_preparing)
+                                OutlinedButton(
+                                  key: const Key('use_ggml_decoder'),
+                                  onPressed: _busy ? null : _useGgmlDecoder,
+                                  child: const Text('Use the ggml decoder'),
+                                ),
+                              if (_missingCachedModel)
+                                OutlinedButton(
+                                  onPressed: _busy ? null : _openSettings,
+                                  child: const Text('Choose model or files'),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                  if (_optimizeNote != null)
-                    Text(_optimizeNote!, key: const Key('optimize_note')),
-                  if (_decoderOffer != null && !_preparing)
-                    Row(
-                      key: const Key('faster_decoder_offer'),
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'A faster decoder is available '
-                            '(${(_decoderOffer! / 1000000).round()} MB).',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: _busy ? null : _downloadDecoder,
-                          child: const Text('Download'),
-                        ),
-                      ],
-                    ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if ((_missingSharedModel && _sharedFolderChosen) ||
-                          _unavailableSharedModel != null)
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _changeSharedFolder,
-                          icon: const Icon(Icons.folder_open),
-                          label: const Text('Change model folder'),
-                        ),
-                      if (_unavailableSharedModel != null)
-                        OutlinedButton(
-                          onPressed: _busy ? null : _redownloadSharedModel,
-                          child: const Text('Download model again'),
-                        ),
-                      if (_missingCachedModel)
-                        FilledButton(
-                          onPressed: _busy
-                              ? null
-                              : () => _prepare(offline: false),
-                          child: Text(
-                            _missingSharedModel
-                                ? 'Download model'
-                                : 'Download missing model files',
-                          ),
-                        )
-                      else if (_caps == null && !_preparing)
-                        FilledButton(
-                          onPressed: _busy
-                              ? null
-                              : () => _prepare(offline: true),
-                          child: const Text('Retry preparation'),
-                        ),
-                      if (_schedulerRefused && !_preparing)
-                        OutlinedButton(
-                          key: const Key('use_default_scheduler'),
-                          onPressed: _busy ? null : _useDefaultScheduler,
-                          child: const Text(
-                            'Use the fastest available scheduler',
-                          ),
-                        ),
-                      if (_codecRuntimeRefused && _caps == null && !_preparing)
-                        OutlinedButton(
-                          key: const Key('use_ggml_decoder'),
-                          onPressed: _busy ? null : _useGgmlDecoder,
-                          child: const Text('Use the ggml decoder'),
-                        ),
-                      if (_missingCachedModel)
-                        OutlinedButton(
-                          onPressed: _busy ? null : _openSettings,
-                          child: const Text('Choose model or files'),
-                        ),
-                    ],
                   ),
-                  const Divider(height: 32),
+                  const SizedBox(height: 16),
                   if (_sharedPending != null) ...[
                     Text(
                       'Shared text: ${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
@@ -6296,7 +6335,7 @@ class _ReadPageState extends State<ReadPage> {
                             : _importedBook!.title.isEmpty
                             ? 'Your book'
                             : _importedBook!.title,
-                        style: Theme.of(context).textTheme.headlineSmall,
+                        style: type.titleLarge,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       );
@@ -6307,7 +6346,7 @@ class _ReadPageState extends State<ReadPage> {
                       }
                       final openBook = Tooltip(
                         message: 'Open EPUB',
-                        child: TextButton.icon(
+                        child: FilledButton.tonalIcon(
                           onPressed: _busy ? null : _openEpub,
                           icon: const Icon(Icons.book_outlined),
                           label: Text(
@@ -6466,6 +6505,7 @@ class _ReadPageState extends State<ReadPage> {
                       }),
                       decoration: const InputDecoration(
                         labelText: 'Text',
+                        filled: true,
                         alignLabelWithHint: true,
                         border: OutlineInputBorder(),
                       ),
@@ -6511,148 +6551,162 @@ class _ReadPageState extends State<ReadPage> {
                     },
                   ),
                   const SizedBox(height: 8),
-                  ExpansionTile(
-                    key: const Key('advanced_controls'),
-                    initiallyExpanded: _frameSelected,
-                    tilePadding: EdgeInsets.zero,
-                    title: const Text('Advanced sound controls'),
-                    subtitle: const Text('Steering and streaming'),
-                    children: [
-                      SwitchListTile(
-                        key: const Key('playback_diagnostics'),
-                        title: const Text('Playback diagnostics'),
-                        subtitle: const Text(
-                          'Collect a timing trace for the next read. It records timing and sample counts only; it does not copy your text or audio.',
-                        ),
-                        value: _playbackDiagnostics,
-                        onChanged: _busy
-                            ? null
-                            : (value) =>
-                                  setState(() => _playbackDiagnostics = value),
-                      ),
-                      if (_presetsAvailable || _steeringPreset != null)
-                        DropdownButtonFormField<String>(
-                          key: const Key('steering_preset'),
-                          initialValue: _steeringPreset ?? '',
-                          isExpanded: true,
-                          itemHeight: null,
-                          selectedItemBuilder: (context) => const [
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                'Use saved or manual steering',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text('Angry'),
-                            ),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text('Fearful'),
-                            ),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text('Sad'),
-                            ),
-                          ],
-                          decoration: const InputDecoration(
-                            labelText: 'Emotion preset',
-                            helperText: 'For the published Cantonese model; downloaded on first use.',
+                  Card.outlined(
+                    key: const Key('advanced_panel'),
+                    margin: EdgeInsets.zero,
+                    color: colors.surfaceContainerLow,
+                    clipBehavior: Clip.antiAlias,
+                    child: ExpansionTile(
+                      key: const Key('advanced_controls'),
+                      leading: const Icon(Icons.tune),
+                      shape: const Border(),
+                      collapsedShape: const Border(),
+                      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      initiallyExpanded: _frameSelected,
+                      title: const Text('Advanced sound controls'),
+                      subtitle: const Text('Steering and streaming'),
+                      children: [
+                        SwitchListTile(
+                          key: const Key('playback_diagnostics'),
+                          title: const Text('Playback diagnostics'),
+                          subtitle: const Text(
+                            'Collect a timing trace for the next read. It records timing and sample counts only; it does not copy your text or audio.',
                           ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: '',
-                              child: Text('Use saved or manual steering'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'angry',
-                              child: Text('Angry'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'fear',
-                              child: Text('Fearful'),
-                            ),
-                            DropdownMenuItem(value: 'sad', child: Text('Sad')),
-                          ],
+                          value: _playbackDiagnostics,
                           onChanged: _busy
                               ? null
-                              : (value) => setState(() {
-                                  _steeringPreset =
-                                      value == null || value.isEmpty
-                                      ? null
-                                      : value;
-                                }),
+                              : (value) => setState(
+                                  () => _playbackDiagnostics = value,
+                                ),
                         ),
-                      TextField(
-                        key: const Key('steering'),
-                        controller: _steering,
-                        enabled:
-                            !_busy &&
-                            steeringAvailable &&
-                            _steeringPreset == null,
-                        decoration: const InputDecoration(
-                          labelText: 'Steering file or URL',
-                          helperText: 'Optional; local file or cached URL',
-                        ),
-                      ),
-                      if (_adaptiveTrial)
-                        const Text(
-                          'Text following is unavailable while adaptive buffering is enabled.',
-                        ),
-                      if (supportsAllFrameStreaming(_schema, _caps))
-                        DropdownButtonFormField<String>(
-                          key: const Key('stream_unit'),
-                          initialValue: _streamSelected,
-                          decoration: const InputDecoration(
-                            labelText: 'Streaming mode',
+                        if (_presetsAvailable || _steeringPreset != null)
+                          DropdownButtonFormField<String>(
+                            key: const Key('steering_preset'),
+                            initialValue: _steeringPreset ?? '',
+                            isExpanded: true,
+                            itemHeight: null,
+                            selectedItemBuilder: (context) => const [
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  'Use saved or manual steering',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text('Angry'),
+                              ),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text('Fearful'),
+                              ),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text('Sad'),
+                              ),
+                            ],
+                            decoration: const InputDecoration(
+                              labelText: 'Emotion preset',
+                              helperText: 'For the published Cantonese model; downloaded on first use.',
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: '',
+                                child: Text('Use saved or manual steering'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'angry',
+                                child: Text('Angry'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'fear',
+                                child: Text('Fearful'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'sad',
+                                child: Text('Sad'),
+                              ),
+                            ],
+                            onChanged: _busy
+                                ? null
+                                : (value) => setState(() {
+                                    _steeringPreset =
+                                        value == null || value.isEmpty
+                                        ? null
+                                        : value;
+                                  }),
                           ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'chunk',
-                              child: Text('Complete chunks'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'frame',
-                              child: Text('First chunk by frame'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'frame_all',
-                              child: Text('All chunks by frame'),
-                            ),
-                          ],
-                          onChanged: _busy || _savingStreamChoice
-                              ? null
-                              : (value) {
-                                  if (value != null) _chooseStreamUnit(value);
-                                },
-                        ),
-                      if (!supportsAllFrameStreaming(_schema, _caps))
-                        SwitchListTile(
-                          key: const Key('frame_streaming'),
-                          title: const Text('Start audio sooner'),
-                          subtitle: const Text(
-                            'Streams the first part as it is generated. Text following is unavailable in this mode, and the sound may differ. Output settings may still delay playback.',
-                          ),
-                          value: _frameSelected,
-                          onChanged:
+                        TextField(
+                          key: const Key('steering'),
+                          controller: _steering,
+                          enabled:
                               !_busy &&
-                                  !_savingStreamChoice &&
-                                  _caps != null &&
-                                  (supportsFrameStreaming(_schema, _caps) ||
-                                      _frameSelected)
-                              ? (value) =>
-                                    _chooseStreamUnit(value ? 'frame' : 'chunk')
-                              : null,
+                              steeringAvailable &&
+                              _steeringPreset == null,
+                          decoration: const InputDecoration(
+                            labelText: 'Steering file or URL',
+                            helperText: 'Optional; local file or cached URL',
+                          ),
                         ),
-                      if (_caps != null &&
-                          !supportsFrameStreaming(_schema, _caps))
-                        const Text(
-                          'Earlier playback is unavailable for this model.',
-                        ),
-                    ],
+                        if (_adaptiveTrial)
+                          const Text(
+                            'Text following is unavailable while adaptive buffering is enabled.',
+                          ),
+                        if (supportsAllFrameStreaming(_schema, _caps))
+                          DropdownButtonFormField<String>(
+                            key: const Key('stream_unit'),
+                            initialValue: _streamSelected,
+                            decoration: const InputDecoration(
+                              labelText: 'Streaming mode',
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'chunk',
+                                child: Text('Complete chunks'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'frame',
+                                child: Text('First chunk by frame'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'frame_all',
+                                child: Text('All chunks by frame'),
+                              ),
+                            ],
+                            onChanged: _busy || _savingStreamChoice
+                                ? null
+                                : (value) {
+                                    if (value != null) _chooseStreamUnit(value);
+                                  },
+                          ),
+                        if (!supportsAllFrameStreaming(_schema, _caps))
+                          SwitchListTile(
+                            key: const Key('frame_streaming'),
+                            title: const Text('Start audio sooner'),
+                            subtitle: const Text(
+                              'Streams the first part as it is generated. Text following is unavailable in this mode, and the sound may differ. Output settings may still delay playback.',
+                            ),
+                            value: _frameSelected,
+                            onChanged:
+                                !_busy &&
+                                    !_savingStreamChoice &&
+                                    _caps != null &&
+                                    (supportsFrameStreaming(_schema, _caps) ||
+                                        _frameSelected)
+                                ? (value) => _chooseStreamUnit(
+                                    value ? 'frame' : 'chunk',
+                                  )
+                                : null,
+                          ),
+                        if (_caps != null &&
+                            !supportsFrameStreaming(_schema, _caps))
+                          const Text(
+                            'Earlier playback is unavailable for this model.',
+                          ),
+                      ],
+                    ),
                   ),
                   if (_pendingCount != null && _pendingCount! > 0)
                     TextButton(

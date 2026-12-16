@@ -82,6 +82,8 @@ List<({int size, String label, String text})> get sizeLadder {
 }
 
 const runId = String.fromEnvironment('FLOW_RUN_ID', defaultValue: 'local');
+const calibrationSizes = String.fromEnvironment('FLOW_SIZES');
+const calibrationRender = String.fromEnvironment('FLOW_RENDER');
 const onlyFlows = String.fromEnvironment('FLOW_ONLY');
 // device_flows.py --cool-to: wait for the host's signal before each flow, so
 // every flow starts on a cool phone.
@@ -896,27 +898,44 @@ void main() {
   // hk-060-b"); tool/device_flows.py holds each size's median under its RTF
   // bar and measures the silence after first audio, and the release gate
   // checks both again.
-  flow('size-ladder', (d) async {
-    await d.ready();
-    for (final rung in sizeLadder) {
-      await d.enterText(rung.text);
-      final read = await d.speak(
-        rung.label,
-        limit: const Duration(minutes: 12),
-      );
-      d.mustComplete(read);
-      if ('${read['timing_line']}'.contains('replayed')) {
-        throw StateError(
-          '${rung.label} replayed saved audio: ${read['timing_line']}',
+  flow(
+    'size-ladder',
+    (d) async {
+      await d.ready();
+      final sizes = calibrationSizes.split(',');
+      for (final rung in sizeLadder) {
+        if (calibrationSizes.isNotEmpty && !sizes.contains('${rung.size}')) {
+          continue;
+        }
+        await d.enterText(rung.text);
+        final read = await d.speak(
+          rung.label,
+          limit: const Duration(minutes: 12),
         );
+        d.mustComplete(read);
+        if ('${read['timing_line']}'.contains('replayed')) {
+          throw StateError(
+            '${rung.label} replayed saved audio: ${read['timing_line']}',
+          );
+        }
+        d.record.notes.add(
+          '${rung.label}: ${read['rtf_line']}, '
+          'first audio ${read['first_audio_s']} s',
+        );
+        await d.discard();
       }
-      d.record.notes.add(
-        '${rung.label}: ${read['rtf_line']}, '
-        'first audio ${read['first_audio_s']} s',
-      );
-      await d.discard();
-    }
-  }, timeout: const Duration(minutes: 75));
+    },
+    timeout: const Duration(minutes: 75),
+    settings: calibrationRender.isEmpty
+        ? null
+        : (s) {
+            final render = Map<String, Object?>.from(
+              (s['render'] as Map?) ?? {},
+            );
+            render['live_plan'] = calibrationRender == 'on';
+            return {...s, 'render': render};
+          },
+  );
 
   // A finished read spoken again plays its saved audio: no load, no render,
   // first audio under 1 s. Render again renders it anew.

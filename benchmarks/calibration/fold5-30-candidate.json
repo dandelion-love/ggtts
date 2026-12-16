@@ -1,0 +1,17 @@
+{
+  "size 30 hk-030-a": {
+    "ended": "completed",
+    "rtf": 0.91,
+    "first_audio_s": 8.2
+  },
+  "size 30 hk-030-b": {
+    "ended": "completed",
+    "rtf": 1.08,
+    "first_audio_s": 10.5
+  },
+  "size 30 hk-030-c": {
+    "ended": "completed",
+    "rtf": 1.03,
+    "first_audio_s": 8.9
+  }
+}

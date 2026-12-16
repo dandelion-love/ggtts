@@ -11,6 +11,14 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Changed
+
+- Recording a device baseline now rejects incomplete size ladders. Two earlier
+  short runs used local `FLOW_SIZES` and `FLOW_RENDER` filters and `renderFlags`
+  to restrict the ladder to sizes 15–30 and toggle `render.live_plan`. The
+  [cold-run comparison](benchmarks/calibration/fold5-30.md) keeps the active
+  performance limits unchanged.
+
 ## v1.0.10 (2026-12-13)
 
 ### Added

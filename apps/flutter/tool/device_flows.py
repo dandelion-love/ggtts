@@ -51,6 +51,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -119,6 +120,9 @@ MIN_GATED_CHARS = 15
 #   20    1.18         1.28, 1.15, 1.14           0.14    1.32
 #   25    1.00         0.94, 1.12, 1.16           0.22    1.22
 #   30    1.13         1.12, 1.13, 1.45           0.33    1.46
+# The two short-only runs were dirty. Local FLOW_SIZES restricted the fixture to 15-30; FLOW_RENDER supplied
+# renderFlags to app_flows_test.dart to switch render.live_plan off/on. Both filters are now restricted to the historical
+# short-only comparison. The clean comparison in benchmarks/calibration/fold5-30.md uses all sizes unfiltered.
 # The 1.15 bar below 20 characters that these replace was set on the earlier story-cut ladder, whose short texts read
 # faster (1.07 at 15 characters on v1.0.8); every build read the fixture's 15 to 30 character texts above it.
 SHORT_READ_CHARS = 60
@@ -492,11 +496,23 @@ TEXTS_FILE = "flow_texts.json"  # in the app's external files folder; the test r
 DEFINES_LIMIT = 1000  # characters of dart-define values, all of which Gradle gets on its command line
 
 
+def calibration_filters(chosen: list[str]) -> dict[str, str]:
+    """The two historical short runs are deliberately ineligible as full ladders."""
+    sizes = os.environ.get("FLOW_SIZES")
+    render = os.environ.get("FLOW_RENDER")
+    if sizes is None and render is None:
+        return {}
+    if chosen != [LADDER_FLOW] or sizes != "15,20,25,30" or render not in ("on", "off"):
+        raise SystemExit("calibration requires --flows size-ladder, FLOW_SIZES=15,20,25,30 and FLOW_RENDER=on or off")
+    return {"FLOW_SIZES": sizes, "FLOW_RENDER": render}
+
+
 def flow_defines(run_id: str, chosen: list[str], cool: bool = False) -> dict[str, str]:
     """The dart-defines the flows run with: short values only, since Flutter passes each to Gradle on its command
     line, and a Windows command line holds about 8,000 characters. The texts travel as a file (TEXTS_FILE). With
     `cool`, the test waits for the host's signal (CoolHelper) before each flow."""
     defines = {"FLOW_TEXTS_FILE": TEXTS_FILE, "FLOW_RUN_ID": run_id, "FLOW_ONLY": ",".join(chosen)}
+    defines.update(calibration_filters(chosen))
     if cool:
         defines["FLOW_COOL_GATE"] = "true"  # bool.fromEnvironment reads only "true"
     head = git_head()
@@ -1050,6 +1066,25 @@ def baseline_entry(report: dict, release: str) -> dict[str, object]:
     return {"release": release, "commit": report.get("commit"), "reads": reads}
 
 
+def complete_ladder(report: dict) -> bool:
+    """Check the entire fixed fixture, independently of the subset declared in a report."""
+    expected = {r["label"]: (r["size"], r["source"], r["characters"]) for r in ladder()}
+    declared = report.get("ladder")
+    if not isinstance(declared, list) or len(declared) != len(expected):
+        return False
+    actual = {r["label"]: (r.get("size"), r.get("source"), r.get("characters"))
+              for r in declared if isinstance(r, dict) and isinstance(r.get("label"), str)}
+    if actual != expected:
+        return False
+    reads = {label: row for (flow, label), row in flow_reads(report).items() if flow == LADDER_FLOW}
+    return reads.keys() == expected.keys() and all(
+        row["ended"] == "completed" and all(
+            type(row[key]) in (int, float) and math.isfinite(row[key]) and row[key] > 0
+            for key in ("rtf", "first_audio_s")
+        ) for row in reads.values()
+    )
+
+
 def record_baseline(report_paths, release: str, path: Path = BASELINES) -> int:
     """Stores reports' numbers as the baseline for their phone model. Each report must be from a clean checkout, with
     every flow passed; its speed is recorded as it was, so a slow release is the bar the next one must not fall below.
@@ -1066,6 +1101,10 @@ def record_baseline(report_paths, release: str, path: Path = BASELINES) -> int:
         if not model or report.get("dirty") is not False or not flows or not all(f.get("passed") is True for f in flows):
             say(f"not a baseline: {report_path}: phone model {model!r}, dirty {report.get('dirty')!r}, "
                 f"flows passed {[f.get('name') for f in flows if f.get('passed') is True]}")
+            return 1
+        if any(f.get("name") == LADDER_FLOW for f in flows) and not complete_ladder(report):
+            say(f"not a baseline: {report_path}: size-ladder needs every fixture label exactly once, "
+                "with completed reads, RTF and first audio")
             return 1
         reports.append(report)
     models = {r["phone"]["model"] for r in reports}
@@ -1187,7 +1226,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="print the speed verdict for a report: the clip-size bar and the baseline comparison")
     ap.add_argument("--record-baseline", type=Path, metavar="REPORT", nargs="+",
                     help="store the reports' RTF and first audio per read as their phone's baseline (needs --release); "
-                         "several reports of one phone and commit, each a run of some flows, replace those flows only")
+                         "several reports of one phone and commit, each replacing whole flows only. "
+                         "A partial size-ladder is refused. See benchmarks/calibration/fold5-30.md for cold repeats.")
     ap.add_argument("--release", help="the release the baseline was measured on")
     if argv is None:
         argv = sys.argv[1:]
@@ -1214,6 +1254,7 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         say(f"unknown flows: {unknown}")
         return 2
+    filters = calibration_filters(chosen)
     profile = load_profile() if "live-benchmark" in chosen else None
     if not args.fresh and "fresh-install" in chosen:
         if args.flows:
@@ -1379,6 +1420,7 @@ def main(argv: list[str] | None = None) -> int:
         "package": PACKAGE,
         "build": "debug (flutter test)",
         "selected": chosen,
+        **({"calibration_filters": filters} if filters else {}),
         "missing": missing,
         "flutter_exit": code,
         "seconds": seconds,

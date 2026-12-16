@@ -621,31 +621,34 @@ fn c2_each_piece_arrives_before_chunk_k_plus_2_begins() {
 #[test]
 fn c3_a_cancelled_render_stops_with_nothing_further_kept() {
     let paragraphs = &stories()[2];
-    let mut e = SplitFake::new(0);
-    let opts = opts_for("overlapped", 0);
-    let signal = CancelSignal::new();
-    let mut cancel_after_first = |_: usize| {
-        signal.cancel();
-        Ok(())
-    };
-    let r = run(
-        &mut e,
-        paragraphs,
-        &opts,
-        &mut DurationJudge,
-        Some(&signal),
-        Some(&mut cancel_after_first),
-    );
-    assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
-    assert_eq!(r.pieces, [0]);
-    assert!(!e.lines().iter().any(|l| l.starts_with("gen 2 ")));
+    for observe in [false, true] {
+        let mut e = SplitFake::new(0);
+        let mut opts = opts_for("overlapped", 0);
+        opts.measure_timings = observe;
+        let signal = CancelSignal::new();
+        let mut cancel_after_first = |_: usize| {
+            signal.cancel();
+            Ok(())
+        };
+        let r = run(
+            &mut e,
+            paragraphs,
+            &opts,
+            &mut DurationJudge,
+            Some(&signal),
+            Some(&mut cancel_after_first),
+        );
+        assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
+        assert_eq!(r.pieces, [0]);
+        assert!(!e.lines().iter().any(|l| l.starts_with("gen 2 ")));
 
-    let mut e = SplitFake::new(0);
-    let signal = CancelSignal::new();
-    signal.cancel();
-    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, Some(&signal), None);
-    assert!(matches!(r.read, Err(RenderError::Stopped)));
-    assert!(e.lines().is_empty(), "{:?}", e.lines());
+        let mut e = SplitFake::new(0);
+        let signal = CancelSignal::new();
+        signal.cancel();
+        let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, Some(&signal), None);
+        assert!(matches!(r.read, Err(RenderError::Stopped)));
+        assert!(e.lines().is_empty(), "{:?}", e.lines());
+    }
 }
 
 /// A judge that faults after its first draw.

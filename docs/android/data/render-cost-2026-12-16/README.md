@@ -9,7 +9,7 @@ The 18-run Fold5 short pilot passed. The app used the ordinary Speak path for th
 | Field | Value |
 | --- | --- |
 | Baseline A | v1.0.10, 9f6e1ebdce85ec76ced40fcc8e9863b76a8cd945 |
-| Candidate B | a01873f0760f1e39bb4425f45d1e7f5496f65318 |
+| Candidate B | local integration a01873f0760f1e39bb4425f45d1e7f5496f65318, tree df9912b934d2a4cffcfda56efb532444f3f887d7 |
 | Acquisition | Isolated ordinary-reader debug APKs, arm64-v8a, voice hk_voice_343, LiteRT GPU FP16 |
 | Device displays | Fold5 Android 17, unfolded 1812×2176. Tab S9 Android 16, native 1600×2560. |
 | Power | USB, documented separately in each device receipt |
@@ -18,6 +18,30 @@ The 18-run Fold5 short pilot passed. The app used the ordinary Speak path for th
 | Cutoff | 15:24:45 UTC, eight hours from the integrated candidate commit |
 
 Receipts pin the APK, native library inventory, model inventory and fixed-settings digests. Temperatures and timing are recorded per acquisition. The [provenance inventory](provenance.json) records shared model-role digests and identical per-APK native members across the devices. The comparison reports each device separately.
+
+## Reconstruct candidate B
+
+The measured integration commit ID identifies the acquisition receipt. Its
+public source inputs rebuild tree
+`df9912b934d2a4cffcfda56efb532444f3f887d7`.
+The [reconstruction script](candidate-source.sh) starts from public
+`f7feec40da2874ecf822ddb75b46566c70fd970f`, merges 13 pinned public commits
+in the acquisition order and checks each intermediate tree. The later reader
+UI updates and the adaptive Stop fix in #1080 fall outside this measured
+tree.
+
+In a source clone containing this evidence folder:
+
+```sh
+git fetch origin rc 10091545fed5dee047f2a6bb38655de54b156334
+revision=$(sh docs/android/data/render-cost-2026-12-16/candidate-source.sh)
+git rev-parse "$revision^{tree}"
+```
+
+Use the verified reconstruction in a disposable checkout before applying
+the acquisition overlay. The reconstruction commit ID is synthetic.
+The tree hash is the source identity check. The APK and native binary hashes
+remain the identities of the measured artifacts.
 
 ## Full results
 

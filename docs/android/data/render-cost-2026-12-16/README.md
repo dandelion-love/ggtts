@@ -60,6 +60,20 @@ Every measured metric stayed within the registered control threshold. The two A/
 
 The per-arm elapsed acquisition times ranged from 14m06s to 14m47s. Start and end AP temperatures spanned 39.2–47.0 °C. These are resident trace-off observations. The actual retained boundary, native generation RTF in this route and deadline-aligned occupancy remain unknown.
 
+### Fold5 resident trace on, chart hidden
+
+All 144 scored reads passed with complete validated native traces and zero chart paints.
+
+| Metric | A/A absolute paired p90 | First pair median / p90 | Reverse pair median / p90 |
+| --- | ---: | ---: | ---: |
+| Render-wait RTF | 0.087 | +0.001 / +0.047 | −0.012 / +0.019 |
+| Native generation RTF | 0.087 | +0.002 / +0.050 | −0.009 / +0.018 |
+| First software handoff | 720 ms | −113 / +388 ms | −32 / +185 ms |
+| Worst modeled unplanned gap | 0 ms | 0 / 0 ms | 0 / 0 ms |
+| Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
+
+Every measured metric stayed within the registered control threshold. Aggregate native generation RTF was 0.749 and 0.750 in A/A, 0.747 and 0.745 in the forward A/B pair, and 0.736 and 0.755 in the reverse B/A pair. Each arm recorded two modeled unplanned gaps. The largest comparison gap was 615 ms.
+
 ### Tab S9 resident trace off
 
 All 144 scored reads passed on the cross-check using the same fixture, builds and mode. The controls give a separate variation floor for this device.
@@ -75,9 +89,40 @@ Every metric stayed within the registered control threshold. Aggregate render-wa
 
 AP temperatures spanned 28.6–42.9 °C, with near-matched AP starts within each comparison pair (38.5/38.9 and 40.3/40.2 °C). The two effect orders also differed in sign for render-wait RTF and first handoff. This cross-check supplies an independent observation within its measured same-build variation.
 
+### Tab S9 resident trace on, chart hidden
+
+All 144 scored reads passed with complete validated native traces and zero chart paints.
+
+| Metric | A/A absolute paired p90 | First pair median / p90 | Reverse pair median / p90 |
+| --- | ---: | ---: | ---: |
+| Render-wait RTF | 0.0237 | −0.0007 / +0.0095 | +0.0035 / +0.0139 |
+| Native generation RTF | 0.0243 | −0.0005 / +0.0064 | +0.0026 / +0.0143 |
+| First software handoff | 172 ms | 0 / +143 ms | +44.5 / +203 ms |
+| Worst modeled unplanned gap | 0 ms | 0 / 0 ms | 0 / 0 ms |
+| Modeled unplanned gap count | 0 | 0 / 0 | 0 / 0 |
+
+Every measured metric stayed within the registered control threshold. Aggregate
+native generation RTF was 0.655 and 0.657 in A/A, 0.658 and 0.655 in the
+forward A/B pair, and 0.657 and 0.655 in the reverse B/A pair. The four
+comparison arms recorded five modeled unplanned gaps in total, with a
+maximum of 141 ms. AP temperature spanned 37.3–42.5 °C.
+
+### Descriptive trace-route contrasts
+
+The hidden-minus-off contrast toggles the requested timing observer while the
+chart stays hidden. Acquisition order across routes is fixed. The table
+lists per-label median and p90 changes for the two repeats.
+
+| Device and build | Render-wait RTF, repeat 1 / repeat 2 | First software handoff, repeat 1 / repeat 2 |
+| --- | ---: | ---: |
+| Fold5 A | −0.031 / +0.102 and +0.023 / +0.045 | −439 / +889 ms and +72 / +344 ms |
+| Fold5 B | −0.004 / +0.092 and −0.004 / +0.033 | −21 / +529 ms and +37 / +247 ms |
+| Tab S9 A | +0.003 / +0.016 and +0.002 / +0.017 | +24 / +183 ms and −3 / +203 ms |
+| Tab S9 B | +0.003 / +0.010 and +0.005 / +0.017 | −17 / +80 ms and +57 / +191 ms |
+
 ### Other blocks
 
-The resident hidden and visible blocks are pending. Process-cold acquisition remains unmatched because the current route prepares the model before the first scored read.
+The visible panel and chart blocks are pending on both devices. Process-cold acquisition remains unmatched because the current route prepares the model before the first scored read.
 
 ## Replay
 

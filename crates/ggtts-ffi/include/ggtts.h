@@ -28,7 +28,8 @@
  *  17  ggtts_book_export_cancellable
  *  18  ggtts_adaptive_enable_boundary_prefetch
  *  19  boundary speech-end offsets and adaptive playback defaults
- *  20  ggtts_render_opts_timing_cancellable */
+ *  20  ggtts_render_opts_timing_cancellable
+ *  21  ggtts_render_opts_progress_cancellable */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -39,7 +40,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 20
+#define GGTTS_ABI_VERSION 21
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -173,6 +174,16 @@ int32_t ggtts_render_opts_cancellable(uint64_t handle, const char *text,
 int32_t ggtts_render_opts_timing_cancellable(uint64_t handle, const char *text,
     const char *options_json, uint64_t token, ggtts_timing_fn on_timing, void *timing_user,
     ggtts_piece_fn on_piece, void *piece_user);
+/* Version 21: read progress for raw chunk streams. Kind 0 is the plan before
+ * audio: count, predicted generation end in milliseconds (0 unknown), rate 0.
+ * Kind 1 precedes the matching PCM callback: zero-based chunk index, number of
+ * samples of planned trailing hold already in that PCM (excluding punctuation
+ * silence), and sample rate in Hz. The timing callback may be NULL. */
+typedef void (*ggtts_progress_fn)(void *user, uint32_t kind, uint64_t index_or_count,
+    uint64_t value, uint32_t rate);
+int32_t ggtts_render_opts_progress_cancellable(uint64_t handle, const char *text,
+    const char *options_json, uint64_t token, ggtts_timing_fn on_timing, void *timing_user,
+    ggtts_piece_fn on_piece, void *piece_user, ggtts_progress_fn on_progress, void *progress_user);
 /* Version 9: ordered raw PCM and planned chunk completion. The text is UTF-8,
  * not NUL-terminated; all pointers are borrowed only for the callback. PCM start
  * is a sample offset, not bytes; on completion it is the end of all preceding

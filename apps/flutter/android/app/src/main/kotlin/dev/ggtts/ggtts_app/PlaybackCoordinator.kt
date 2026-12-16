@@ -93,6 +93,12 @@ internal class PlaybackCoordinator(
         } catch (_: Throwable) { longArrayOf(-1, 0, 0, 0, 0) }
     }
 
+    /** Separate from the playback and following cursor, whose reads can change session state. */
+    @Synchronized fun outputTiming(session: Long): LongArray? {
+        if (!valid(session)) return null
+        return runCatching { bridge!!.outputTiming(inner) }.getOrNull()
+    }
+
     @Synchronized fun submitted(session: Long): Long = snapshot(session)?.submitted ?: -1
     @Synchronized fun head(session: Long): Long = snapshot(session)?.head ?: -1
     private fun snapshot(session: Long): ControlledPcmSession.Snapshot? {

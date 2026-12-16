@@ -74,6 +74,7 @@ import 'saved_reads_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
 import 'offline_book_export.dart';
+import 'output_timing.dart';
 import 'android_epub_import.dart';
 import 'system_engine.dart';
 import 'android_epub_inspection.dart'
@@ -323,6 +324,7 @@ Future<void> renderWithSession(
   int? sampleRate;
   var adaptiveFollowStart = 0;
   PcmQueue? queue;
+  OutputTimingRecorder? outputTiming;
   PendingRead? pending;
   // Sink-owned policy, validated before dispatch. The trial override remains
   // available for isolated measurements and never overrides a saved choice.
@@ -336,6 +338,10 @@ Future<void> renderWithSession(
   var unsafeAdaptiveCleanup = false;
   final timingPort = request['timingPort'] as SendPort?;
   Pcm? spectrumPiece;
+  int? streamStartUs;
+  int? embeddedHoldAfterMs;
+  var deliveredPieces = 0;
+  var planReceived = false;
   final observeEvidence = request['observeEvidence'] == true;
   final followEvidence = request['followEvidence'] == true;
   final evidenceIndex = observeEvidence
@@ -352,6 +358,7 @@ Future<void> renderWithSession(
       }
       port.send({
         'pieceMetrics': [wait, audio],
+        'embeddedHoldAfterMs': ?embeddedHoldAfterMs,
         if (spectrum != null) 'spectrum': spectrum,
       });
     },
@@ -387,6 +394,15 @@ Future<void> renderWithSession(
       }
       audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
       audioAttached = true;
+      final output = audio;
+      if (request['captureReadTiming'] == true &&
+          request['adaptiveTrial'] != true &&
+          output is PlaybackOutputTimingSource) {
+        final source = output as PlaybackOutputTimingSource;
+        if (source.supportsOutputTiming) {
+          outputTiming = OutputTimingRecorder(source.outputTiming);
+        }
+      }
       if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
         if (audio is! BufferedReadPlayback ||
             !(audio as BufferedReadPlayback).supportsBufferedStart ||
@@ -460,7 +476,7 @@ Future<void> renderWithSession(
                 piece.samples.isEmpty;
             spectrumPiece = piece;
             try {
-              timings.piece(
+              void deliver() => timings.piece(
                 samples: piece.samples.length,
                 rate: piece.rate,
                 setup: () {
@@ -537,13 +553,61 @@ Future<void> renderWithSession(
                   }
                 },
               );
+              final recorder = outputTiming;
+              if (recorder == null) {
+                deliver();
+              } else {
+                recorder.piece(piece.rate, piece.samples.length, deliver);
+              }
             } finally {
               spectrumPiece = null;
+              embeddedHoldAfterMs = null;
+              deliveredPieces++;
             }
             return true;
           },
+          onProgress: (kind, indexOrCount, value, rate) {
+            if (kind == 0) {
+              // Only the first complete plan can describe this read. A
+              // subsequent window invalidates its denominator and estimate.
+              final valid =
+                  !planReceived &&
+                  deliveredPieces == 0 &&
+                  indexOrCount > 0 &&
+                  rate == 0;
+              port.send({
+                'readPlan': valid ? indexOrCount : null,
+                if (valid && streamStartUs != null)
+                  'streamStartUs': streamStartUs,
+                if (valid &&
+                    streamStartUs != null &&
+                    value > 0 &&
+                    value <= 0x7fffffff)
+                  'generationEndMs':
+                      (Timeline.now - streamStartUs!) ~/ 1000 + value,
+              });
+              planReceived = true;
+              embeddedHoldAfterMs = null;
+            } else if (kind == 1) {
+              embeddedHoldAfterMs =
+                  indexOrCount == deliveredPieces &&
+                      rate > 0 &&
+                      value >= 0 &&
+                      value <= 0x7fffffff
+                  ? (value * 1000 / rate).round()
+                  : null;
+            }
+          },
           onTiming: request['captureReadTiming'] == true
-              ? (line) => port.send({'readTimingEvent': line})
+              ? (line) {
+                  void emit(String event) => port.send({'readTimingEvent': event});
+                  final recorder = outputTiming;
+                  if (recorder == null) {
+                    emit(line);
+                  } else {
+                    recorder.nativeEvent(line, emit);
+                  }
+                }
               : null,
           onTimingUnavailable: request['captureReadTiming'] == true
               ? (reason) => port.send({'timingUnavailable': reason})
@@ -707,6 +771,7 @@ Future<void> renderWithSession(
               if (nativeLoadUs != null) 'nativeLoadUs': nativeLoadUs,
             });
             timings.beginStream();
+            streamStartUs = Timeline.now;
             if (request['adaptiveTrial'] == true) {
               adaptiveOutput!.api.clockStart(request['adaptiveClock'] as int);
               adaptiveClockRunning = true;
@@ -784,6 +849,10 @@ Future<void> renderWithSession(
     },
     cleanup: () => closeReadResources(
       closeAudio: () async {
+        outputTiming?.finish(
+          readTimingFormat,
+          (line) => port.send({'readTimingEvent': line}),
+        );
         Object? adaptiveClosedFailure;
         if (unsafeAdaptiveCleanup) {
           throw StateError(
@@ -1568,6 +1637,7 @@ class _ReadPageState extends State<ReadPage> {
   int _bufferSnapshotSequence = 0;
   Map<String, Object?>? _diagnosticEvidence;
   final List<DeliveryTiming> _deliveryTimings = [];
+  int? _plannedPieces, _generationEndMs, _planStreamStartUs;
   final List<String> _readTimingEvents = [];
   String? _readTimingUnavailableReason;
 
@@ -3032,6 +3102,24 @@ class _ReadPageState extends State<ReadPage> {
     deliveries: _deliveryTimings,
     live: mounted && _readLive && !_paused,
     partial: !_readCompleted,
+    streamElapsedMs: _planStreamStartUs == null
+        ? null
+        : (Timeline.now - _planStreamStartUs!) ~/ 1000,
+    expectedPieces:
+        (!_readLive && !_readCompleted) ||
+            _gate.stopRequested ||
+            _deliveryTimings.length >= maxDeliveries
+        ? null
+        : _plannedPieces,
+    expectedEndMs:
+        _gate.stopRequested ||
+            _paused ||
+            !_readLive ||
+            _plannedPieces == null ||
+            _deliveryTimings.length >= _plannedPieces! ||
+            _deliveryTimings.length >= maxDeliveries
+        ? null
+        : _generationEndMs,
   );
 
   ReadTimingSnapshot? _readTimingSnapshot() {
@@ -3446,6 +3534,7 @@ class _ReadPageState extends State<ReadPage> {
     _bufferRate = null;
     _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
+    _plannedPieces = _generationEndMs = _planStreamStartUs = null;
     _readTimingEvents.clear();
     _readTimingUnavailableReason = null;
     _readCompleted = false;
@@ -4227,6 +4316,9 @@ class _ReadPageState extends State<ReadPage> {
             continue;
           }
           if (message['generationEnded'] == true) {
+            if (mounted && _generationEndMs != null) {
+              setState(() => _generationEndMs = null);
+            }
             if (message['benchmarkEndUs'] is int) {
               _benchmarkEndUs = message['benchmarkEndUs'] as int;
             }
@@ -4260,6 +4352,34 @@ class _ReadPageState extends State<ReadPage> {
                 message['timingUnavailable'] as String;
             if (_playbackDiagnostics && mounted) {
               setState(() {});
+            }
+            continue;
+          }
+          if (message.containsKey('readPlan')) {
+            if (mounted &&
+                queueReadId == _queueReadId &&
+                !_gate.terminal &&
+                !_gate.stopRequested) {
+              final total = message['readPlan'];
+              final end = message['generationEndMs'];
+              final startUs = message['streamStartUs'];
+              setState(() {
+                _plannedPieces =
+                    total is int && total > 0 && _deliveryTimings.isEmpty
+                    ? total
+                    : null;
+                _planStreamStartUs =
+                    _plannedPieces != null &&
+                        startUs is int &&
+                        startUs >= 0 &&
+                        startUs <= Timeline.now
+                    ? startUs
+                    : null;
+                _generationEndMs =
+                    _plannedPieces != null && end is int && end > 0
+                    ? end
+                    : null;
+              });
             }
             continue;
           }

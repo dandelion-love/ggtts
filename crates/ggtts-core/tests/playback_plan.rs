@@ -1472,7 +1472,7 @@ fn render_holds(
     pause_holds: bool,
     streamed: bool,
 ) -> (Vec<f32>, ggtts_core::pipeline::Read) {
-    let (out, read, _) = render_holds_timed(profile, chunks, pause_holds, streamed);
+    let (out, read, _) = render_holds_timed(profile, chunks, pause_holds, streamed, None, None);
     (out, read)
 }
 
@@ -1483,6 +1483,8 @@ fn render_holds_timed(
     chunks: &[PlannedChunk],
     pause_holds: bool,
     streamed: bool,
+    progress: Option<ggtts_core::pipeline::ProgressObserver<'_>>,
+    fixed_arrivals: Option<&[f64]>,
 ) -> (Vec<f32>, ggtts_core::pipeline::Read, Vec<f64>) {
     let clock = Clock::default();
     let mut engine = RateFake {
@@ -1509,7 +1511,14 @@ fn render_holds_timed(
     opts.level = false;
     opts.redraw = 0;
     let read_clock = clock.clone();
-    opts.clock = ggtts_core::pipeline::ReadClock(Some(Arc::new(move || *read_clock.lock().unwrap())));
+    opts.clock = ggtts_core::pipeline::ReadClock(Some(match fixed_arrivals {
+        Some(arrivals) => {
+            let arrivals = arrivals.to_vec();
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            Arc::new(move || arrivals[next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)])
+        }
+        None => Arc::new(move || *read_clock.lock().unwrap()),
+    }));
     let seeds = StorySeeds {
         story_id: "pause-holds",
         salt: "",
@@ -1517,6 +1526,9 @@ fn render_holds_timed(
     let mut trace = Recorder::new(0);
     let mut hooks = Hooks::new();
     let mut obs = Observers::new(&mut trace, &mut hooks);
+    if let Some(observer) = progress {
+        obs = obs.with_progress(observer);
+    }
     let mut out = Vec::new();
     let mut arrived: Vec<f64> = Vec::new();
     let sink_clock = clock.clone();
@@ -1595,6 +1607,71 @@ fn offline_output_is_unchanged_and_live_holds_add_silence_only_at_joins() {
         read_on.chunks[0].span.0 as f64 / rate,
         held as f64 / rate
     );
+}
+
+#[test]
+fn read_progress_reports_the_actual_hold_already_embedded_in_each_chunk() {
+    use ggtts_core::pipeline::ReadProgress;
+    let profile = live_opts().chunk_profile_for(&LIVE_HOLDS, PlanningMode::Playback);
+    let paragraphs = story()[1..4].to_vec();
+    let chunks = plan(&profile, &paragraphs, profile.story_ceiling).unwrap();
+    let pieces = Piece::of_plan(&LIVE_HOLDS, &chunks);
+    let alone = ggtts_core::planning::playback_alone(
+        &pieces,
+        &LIVE_HOLDS.stream_rate,
+        4,
+        &RenderOptions::for_profile(&LIVE_HOLDS).objectives,
+    );
+    let predicted = predict_playback(&pieces, &LIVE_HOLDS.stream_rate, 4, alone);
+    // Replay the same piece arrivals for both renders. The asynchronous decode worker can
+    // settle on different generation steps in separate runs, shifting actual live holds.
+    let arrivals = Some(predicted.ready_s.as_slice());
+    let (_, without_holds) = render_holds(LIVE_HOLDS, &chunks, false, true);
+    let (plain_pcm, _, _) = render_holds_timed(LIVE_HOLDS, &chunks, true, true, None, arrivals);
+    let mut progress = Vec::new();
+    let (pcm, read, _) = render_holds_timed(
+        LIVE_HOLDS,
+        &chunks,
+        true,
+        true,
+        Some(&mut |event| progress.push(event)),
+        arrivals,
+    );
+    assert!(pcm == plain_pcm, "progress changed PCM with identical arrivals");
+    assert_eq!(progress.len(), chunks.len() + 1);
+    let generation_ms = (predicted.generated_s() * 1_000.0).round() as u64;
+    let playback_ms = (predicted.end_s * 1_000.0).round() as u64;
+    assert!(
+        generation_ms > 0 && generation_ms < playback_ms,
+        "fixture separates the clocks"
+    );
+    assert_eq!(
+        progress[0],
+        ReadProgress::Plan {
+            chunks: chunks.len(),
+            predicted_generation_end_ms: Some(generation_ms),
+        }
+    );
+    let mut inserted = 0;
+    for (i, event) in progress[1..].iter().enumerate() {
+        let expected = if i + 1 < chunks.len() {
+            let live_gap = read.chunks[i + 1].span.0 - read.chunks[i].span.1;
+            let base_gap = without_holds.chunks[i + 1].span.0 - without_holds.chunks[i].span.1;
+            live_gap - base_gap
+        } else {
+            0
+        };
+        inserted += expected;
+        assert_eq!(
+            *event,
+            ReadProgress::Piece {
+                index: i,
+                trailing_hold_samples: expected,
+                sample_rate: read.sample_rate,
+            }
+        );
+    }
+    assert!(inserted > 0, "fixture must exercise a nonzero trailing hold");
 }
 
 /// The comparison #1003 asks for before any phone round, at the refitted rate: v1.0.8's plan as it plays today, the
@@ -2008,7 +2085,7 @@ fn the_scheduler_opens_as_the_planner_chose() {
         for (label, paragraphs) in &reads {
             let chunks = plan(&profile, paragraphs, profile.story_ceiling).unwrap();
             let (_, p) = live_plan_of(&profile, paragraphs);
-            let (_, read, arrived) = render_holds_timed(profile, &chunks, true, true);
+            let (_, read, arrived) = render_holds_timed(profile, &chunks, true, true, None, None);
             let (_, read_off) = render_holds(profile, &chunks, false, true);
             // The opener is drawn alone and each later chunk drawn alone as a pass of one row; the first pass of more
             // rows starts at the first chunk not drawn alone.

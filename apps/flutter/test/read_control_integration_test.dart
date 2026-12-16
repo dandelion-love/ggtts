@@ -849,6 +849,52 @@ void main() {
     }
   });
 
+  testWidgets('saved replay hides live diagnostics and stops cleanly', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      adaptive: true,
+      replayTesting: true,
+    );
+    try {
+      await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+      await tester.tap(find.byKey(const Key('advanced_controls')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('playback_diagnostics')));
+      await tester.tap(find.byKey(const Key('playback_diagnostics')));
+      await tester.pumpAndSettle();
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.speak();
+      await harness.waitText('Playing the saved read…');
+      expect(find.widgetWithText(FilledButton, 'Stop'), findsOneWidget);
+      expect(find.text('Speak'), findsNothing);
+      expect(find.text('Save read'), findsNothing);
+      expect(find.text('Discard read'), findsNothing);
+      expect(find.text('Buffer starting'), findsNothing);
+      expect(find.text('Output queue unavailable'), findsNothing);
+      expect(find.textContaining('Render buffer:'), findsNothing);
+      expect(find.textContaining('Waiting for first audio'), findsNothing);
+      expect(find.text('Details'), findsNothing);
+      expect(
+        find.byKey(const Key('read_timing_provisional_unavailable')),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('read_timing_unavailable')), findsNothing);
+      await harness.tap('Stop');
+      await harness.waitText('Replay stopped.');
+      expect(find.text('Render again'), findsOneWidget);
+      expect(find.text('Save read'), findsOneWidget);
+      expect(find.text('Discard read'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await harness.close();
+    }
+  });
   testWidgets('multiple completed reads survive another failure and restart', (
     tester,
   ) async {
@@ -1275,6 +1321,7 @@ class Harness {
     bool holdStop = false,
     bool cancellable = true,
     bool realPending = false,
+    bool replayTesting = false,
     bool failRecovery = false,
     bool delayInitial = false,
     bool delayManagerScan = false,
@@ -1334,7 +1381,7 @@ class Harness {
       holdStop,
     );
     final fakeRender = realPending
-        ? makePendingRender(eventPort)
+        ? makePendingRender(eventPort, replayTesting: replayTesting)
         : makeFakeRender(eventPort);
     final choiceStore = MemoryReaderSettings(
       playbackPrebufferMs != null
@@ -1362,6 +1409,7 @@ class Harness {
               )
             : null,
         home: ReadPage(
+          replayPlayForTesting: replayTesting ? (_) async {} : null,
           offlineExportEnabledOverride: offlineExportEnabled,
           offlineBookPicker: offlineBookPicker,
           offlineSavePicker: offlineSavePicker,
@@ -1775,17 +1823,25 @@ void Function(Map<String, Object?>) makeFollowMonitor(
   };
 }
 
-void Function(Map<String, Object?>) makePendingRender(SendPort eventPort) {
+void Function(Map<String, Object?>) makePendingRender(
+  SendPort eventPort, {
+  bool replayTesting = false,
+}) {
   return (request) {
     final commands = ReceivePort();
     final parent = request['port'] as SendPort;
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) async {
       if (command == 'done') {
-        final pending = await SavedReads(
-          Directory(request['library'] as String),
-        ).begin(text: request['text'] as String, options: {});
+        final pending =
+            await SavedReads(Directory(request['library'] as String)).begin(
+              text: request['text'] as String,
+              options: replayTesting
+                  ? Map<String, Object?>.from(request['options'] as Map)
+                  : {},
+            );
         pending.append(Pcm(Float32List.fromList([0.1, -0.1]), 24000));
+        if (replayTesting) parent.send({'adaptiveSafe': true});
         parent.send({'done': true, 'token': pending.finish()});
       } else if (command == 'unsupported') {
         parent.send({'error': 'planted failure'});

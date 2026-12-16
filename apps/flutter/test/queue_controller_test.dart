@@ -42,6 +42,8 @@ void main() {
       now += 1;
       queue.receive(sample(1, 1, now, 0));
       expect(queue.display.state, QueueDisplayState.empty);
+      queue.audioReady(); // Delayed duplicate relay must preserve the sample.
+      expect(queue.display.state, QueueDisplayState.empty);
       now += 1;
       queue.receive(sample(99, 99, now, 24000));
       queue.receive(sample(1, 1, now, 24000));
@@ -88,6 +90,8 @@ void main() {
       now += 1;
       queue.receive(sample(2, 1, now, 24000));
       queue.draining();
+      queue.audioReady(); // A late relay cannot revive a draining read.
+      expect(queue.display.state, QueueDisplayState.draining);
       queue.completed();
       expect(queue.visible, false);
       queue.receive(sample(2, 2, now + 1, 0));

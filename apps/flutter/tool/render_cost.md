@@ -12,7 +12,9 @@ Apply the study overlay to two disposable checkouts, one at v1.0.10 and one
 at the pinned candidate SHA. A clean overlay check is available with `--check`.
 The overlay drives the existing ordinary size-ladder flow through the Speak
 button and refuses benchmark mode. Off and hidden both suppress the live chart;
-visible enables it. Hidden and visible both request the native timing observer.
+visible enables the live chart and populated playback timing panel. Hidden and
+visible both request the native timing observer. A hidden-to-visible comparison
+includes the cost of both the panel and the live chart.
 The test records whether trace lines arrived and whether the actual chart painter
 ran. The trace request is read from the runtime input file, so one APK per source
 can exercise all three modes.
@@ -37,8 +39,8 @@ GGTTS_APPLICATION_ID_SUFFIX=.cost111 flutter build apk --debug \
 `
 
 Verify the package ID before installing the test APK. Use an authorized device
-session and only the isolated package. Configure the existing model with voice
-343 and LiteRT GPU FP16. Pin model and codec file hashes, thread count, seed
+session and only the isolated package. Prepare the existing model with LiteRT GPU FP16. The test selects voice 343
+through the reader voice control before warming up or measuring. Pin model and codec file hashes, thread count, seed
 policy, scheduler and batch settings, output and display mode, power conditions,
 and the Android OS. The ordinary progress/evidence routes are mutually exclusive
 in the app, so the overlay suppresses the following/evidence stream in every arm.
@@ -81,8 +83,8 @@ Example metadata fields:
   "abi": "arm64-v8a",
   "build_mode": "debug",
   "os": "Android 16",
-  "display": "Fold5 folded native resolution and refresh mode",
-  "power": "battery, fixed power profile",
+  "display": "unfolded",
+  "power": "usb",
   "battery_start_c": 31,
   "battery_end_c": 32,
   "processor_start_c": 32,
@@ -91,7 +93,9 @@ Example metadata fields:
 }
 `
 
-Use actual settings and temperatures per receipt. A cold job can have several
+Record the fixed display and power settings and their digest alongside the raw
+capture. Public receipts use closed posture and power categories. Use actual
+settings and temperatures per receipt. A cold job can have several
 separate per-label receipts. Prefix the receipt filenames with acquisition ordinals so that the shell expansion passes them in order.
 The app report's per-read start/end timestamps check job order. Test setup and
 renderer failure details belong with the operator's local raw artifacts.
@@ -104,8 +108,10 @@ python apps/flutter/tool/render_cost.py plan full.json --candidate CANDIDATE_SHA
 
 The full plan requires a clean same-fixture, same-source pilot result. For each
 device, mode and load stratum it emits two same-build controls followed by
-A B B A. The second pair reverses the same seeded 24-label order. Stop at the
-one-working-day timebox. Supply partial receipts to `compare` instead of filling
+A B B A. The second pair reverses the same seeded 24-label order. Start with the Fold5
+resident trace-off block and the Tab S9 resident trace-off cross-check. The
+remaining routes and cold blocks stay inconclusive if their matched receipts
+are missing when the one-working-day timebox ends. Supply partial receipts to `compare` instead of filling
 missing entries. Fold5 and Tab S9 are summarized separately.
 
 ## Read the results
@@ -124,8 +130,10 @@ once. The chart model measures the residual unplanned gaps.
 The result gives per-label B-minus-A values for both orderings and the median,
 p90 and maximum. It calls a direction only when both medians agree and each
 exceeds the absolute same-build paired p90 for that metric. Incomplete,
-unmatched or pilot blocks remain inconclusive. Within-build mode contrasts
-are descriptive because mode order is not counterbalanced.
+unmatched or pilot blocks remain inconclusive. Within-build mode contrasts are descriptive because mode order is not
+counterbalanced. Each successful traced read must contain a complete validated
+trace, with its terminal delivered samples matching its piece deliveries and
+app-side PCM duration within per-piece rounding.
 
 Component occupancy needs a separate instrumentation receipt. The baseline
 cannot report it. Candidate aggregate occupancy bins show graph work, but
@@ -133,10 +141,14 @@ do not identify the interval or missed deadline. Optional metadata `occupancy`
 rows can describe individually observed graph passes using `graph`,
 `live_rows`, `capacity_rows`, `label`, `row_epoch`, `start_ms`, `end_ms` and
 `deadline_ms`, all aligned by a verified `clock: "verified_render_origin"`.
+Attach the aligned source receipt digest as `occupancy_evidence_sha256`.
 The analysis rejects overlapping intervals within each graph and piece, and
 keeps the talker and predictor totals separate. It supports a one-live-row
 experiment only when verified one-live-row padded work overlaps a missed
 deadline and exceeds the matched control gap variation in at least two
-candidate jobs. Otherwise the occupancy decision remains inconclusive.
+candidate jobs. The result lists the overlapping intervals and matched deadlines
+for inspection. Coincident work supplies an experiment target. A targeted arm
+is needed to measure whether suppressing padded work changes the missed deadline.
+Without those observations the occupancy decision remains inconclusive.
 The next discriminating test is to capture those matched graph intervals and
 the scheduler's deadline boundary in a short verified pair.

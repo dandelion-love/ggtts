@@ -63,6 +63,9 @@ def plan(seed, pilot, candidate):
                             index=index, build=arm,
                             labels=labels[::-1] if index >= 2 else list(labels),
                         ))
+    if not pilot:
+        priority = {("fold5", "resident", "off"): 0, ("tab-s9", "resident", "off"): 1}
+        jobs.sort(key=lambda job: priority.get((job["device"], job["state"], job["mode"]), 2))
     return dict(format=PLAN_FORMAT, pilot=pilot, seed=seed,
                 fixture_sha256=data["texts_sha256"], builds={"A": BASELINE, "B": candidate}, jobs=jobs)
 
@@ -192,13 +195,19 @@ def patch_sources(checkout, check=False):
   final trace = cost?['trace'] as List?;
   if (cost?['ordinary'] != true ||
       cost?['renderer'] != 'litert-gpu-fp16' ||
+      cost?['voice'] != 'hk_voice_343' ||
       (ggttsCostMode == 'off' ? trace?.isNotEmpty == true : trace?.isNotEmpty != true) ||
       (((cost?['chart_paints'] as int?) ?? 0) > 0) != (ggttsCostMode == 'visible') ||
       cost?['has_timing_error'] == true) {
     throw StateError('ordinary-reader cost route mismatch; stop this block');
   }
 }"""
-    warmup = """final costWarmup = _texts['cost_warmup'];
+    warmup = """if (ggttsCostMode != null) {
+  await d.tap(find.byKey(const Key('voice')));
+  await d.pump(500);
+  await d.tap(find.text('hk_voice_343').last);
+}
+final costWarmup = _texts['cost_warmup'];
 if (costWarmup is String) {
   await d.enterText(costWarmup);
   d.mustComplete(await d.speak('cost warmup'));
@@ -220,9 +229,9 @@ def collect(plan_doc, job_id, app_report, sidecar):
     flow = next((flow for flow in app_report.get("flows", []) if flow.get("name") == "size-ladder"), None)
     if flow is None:
         raise ValueError("missing ordinary size-ladder flow")
-    fields = {"mode", "ordinary", "trace_requested", "renderer", "voice", "resident",
-              "has_timing_error", "trace", "render_wait_ms", "audio_ms", "first_handoff_ms",
-              "gap_count", "gap_ms", "worst_gap_ms", "job", "chart_paints"}
+    numbers = ("render_wait_ms", "audio_ms", "first_handoff_ms", "gap_count", "gap_ms",
+               "worst_gap_ms", "chart_paints")
+    flags = ("ordinary", "trace_requested", "resident", "has_timing_error")
     rows = []
     for read in flow.get("reads", []):
         if read.get("label") == "cost warmup":
@@ -230,10 +239,21 @@ def collect(plan_doc, job_id, app_report, sidecar):
         if read.get("label") not in job["labels"]:
             raise ValueError("unregistered read label")
         captured = read.get("cost") or {}
-        row = {key: captured[key] for key in fields if key in captured}
-        row.update(label=read["label"], ended=read.get("ended"),
-                   started_epoch_ms=read.get("started_epoch_ms"),
-                   ended_epoch_ms=read.get("ended_epoch_ms"))
+        row = {key: captured[key] for key in numbers
+               if type(captured.get(key)) is int and 0 <= captured[key] <= 2**31 - 1}
+        row.update({key: captured[key] for key in flags if type(captured.get(key)) is bool})
+        if "trace" in captured:
+            row["trace"] = captured["trace"]
+        for key, accepted in (
+            ("mode", (job["mode"],)), ("job", (job_id,)),
+            ("renderer", (RENDERER,)), ("voice", ("hk_voice_343",)),
+        ):
+            if captured.get(key) in accepted:
+                row[key] = captured[key]
+        row.update(label=read["label"], ended="completed" if read.get("ended") == "completed" else "failed")
+        for key in ("started_epoch_ms", "ended_epoch_ms"):
+            if finite(read.get(key)):
+                row[key] = read[key]
         if not isinstance(row.get("trace", []), list):
             raise ValueError("timing trace must be an array")
         try:
@@ -250,15 +270,36 @@ def collect(plan_doc, job_id, app_report, sidecar):
             row["retained_source"] = retained["source"]
             row["retained_evidence_sha256"] = retained["evidence_sha256"]
         rows.append(row)
-    meta_fields = {"source_commit", "app_sha256", "native_sha256", "model_sha256", "settings_sha256", "os",
-                   "abi", "build_mode", "display", "power", "battery_start_c", "processor_start_c",
-                   "battery_end_c", "processor_end_c", "cooling_timeout", "cost_control_p90_ms"}
-    metadata = {key: sidecar[key] for key in meta_fields if key in sidecar}
+    temperatures = ("battery_start_c", "processor_start_c", "battery_end_c", "processor_end_c")
+    metadata = {key: sidecar[key] for key in temperatures
+                if finite(sidecar.get(key)) and sidecar[key] <= 150}
+    if type(sidecar.get("cooling_timeout")) is bool:
+        metadata["cooling_timeout"] = sidecar["cooling_timeout"]
+    for key in ("source_commit", "app_sha256", "native_sha256", "model_sha256", "settings_sha256"):
+        pattern = r"[0-9a-f]{40}" if key == "source_commit" else r"[0-9a-f]{64}"
+        if isinstance(sidecar.get(key), str) and re.fullmatch(pattern, sidecar[key]):
+            metadata[key] = sidecar[key]
+    for key, accepted in (
+        ("abi", ("arm64-v8a",)), ("build_mode", ("debug",)),
+        ("display", ("folded", "unfolded", "tab-native")),
+        ("power", ("battery", "usb", "ac", "wireless")),
+    ):
+        if sidecar.get(key) in accepted:
+            metadata[key] = sidecar[key]
+    if isinstance(sidecar.get("os"), str) and re.fullmatch(r"Android [0-9]{1,2}(\.[0-9]{1,2})?", sidecar["os"]):
+        metadata["os"] = sidecar["os"]
     fields = {"graph", "clock", "live_rows", "capacity_rows", "start_ms", "end_ms",
               "deadline_ms", "label", "row_epoch"}
+    occupancy_digest = sidecar.get("occupancy_evidence_sha256")
+    if isinstance(occupancy_digest, str) and HEX.fullmatch(occupancy_digest):
+        metadata["occupancy_evidence_sha256"] = occupancy_digest
     if "occupancy" in sidecar:
         metadata["occupancy"] = [
-            {k: v for k, v in row.items() if k in fields and type(v) in (int, float, str)}
+            {k: v for k, v in row.items() if k in fields and finite(v)}
+            | {k: row[k] for k, allowed in (
+                ("graph", ("talker", "predictor")), ("clock", ("verified_render_origin",)),
+                ("label", job["labels"]),
+            ) if row.get(k) in allowed}
             for row in sidecar["occupancy"] if isinstance(row, dict)
         ]
     return {"job": job_id, "metadata": metadata, "reads": rows, "flow_passed": flow.get("passed") is True}
@@ -337,7 +378,7 @@ def row_problems(row, job):
         problems.append("output failure")
     if row.get("renderer") != RENDERER:
         problems.append("renderer mismatch")
-    if row.get("voice") not in (343, "343", "hk_voice_343"):
+    if row.get("voice") != "hk_voice_343":
         problems.append("voice mismatch")
     if row.get("resident") is not (job["state"] == "resident"):
         problems.append("load-state mismatch")
@@ -346,6 +387,20 @@ def row_problems(row, job):
     traced = mode != "off"
     if row.get("trace_requested") is not traced or bool(row.get("trace")) is not traced or row.get("has_timing_error"):
         problems.append("trace mismatch")
+    if traced and row.get("trace"):
+        try:
+            validate_trace_privacy(row["trace"])
+            events = [json.loads(line) for line in row["trace"]]
+            terminal = next(event for event in reversed(events) if event["ev"] == "read_end")
+            deliveries = [e for e in events if e["ev"] == "piece_delivery" and e["delivered_samples"]]
+            if (terminal["status"] != row.get("ended") or not deliveries
+                    or terminal["delivered_samples"] != sum(e["delivered_samples"] for e in deliveries)):
+                raise ValueError("native terminal does not match PCM delivery")
+            duration = sum(e["delivered_samples"] * 1000 / e["sample_rate"] for e in deliveries)
+            if not finite(row.get("audio_ms")) or abs(row["audio_ms"] - duration) > len(deliveries):
+                raise ValueError("native and app audio durations differ")
+        except (SystemExit, ValueError, TypeError, KeyError, StopIteration):
+            problems.append("incomplete or invalid trace")
     if not finite(row.get("chart_paints")) or (row["chart_paints"] > 0) != (mode == "visible"):
         problems.append("chart mismatch")
     if (not finite(row.get("started_epoch_ms")) or not finite(row.get("ended_epoch_ms"))
@@ -387,10 +442,11 @@ def occupancy_report(receipts):
     An optional metadata.occupancy array holds candidate-reader observations from
     a separate instrument. Times must be in a calibration-pinned shared clock.
     """
-    bins, matched, excluded = {}, set(), 0
+    bins, matched, excluded = {}, {}, 0
     for receipt in receipts:
         spans = {}
         meta = receipt.get("metadata", {})
+        evidence = meta.get("occupancy_evidence_sha256")
         for row in meta.get("occupancy", []):
             if not isinstance(row, dict):
                 excluded += 1
@@ -419,11 +475,17 @@ def occupancy_report(receipts):
                 bucket["passes"] += 1
                 bucket["elapsed_ms"] += end - start
                 control = meta.get("cost_control_p90_ms")
-                if live == 1 and capacity > live and finite(control) and finite(deadline) and start <= deadline < end and end - start > control:
-                    matched.add((receipt.get("job"), passage))
+                if (HEX.fullmatch(str(evidence)) and live == 1 and capacity > live
+                        and finite(control) and finite(deadline)
+                        and start <= deadline < end and end - start > control):
+                    matched.setdefault((receipt.get("job"), passage), []).append(
+                        dict(graph=graph, start_ms=start, end_ms=end, deadline_ms=deadline,
+                             control_gap_p90_ms=control, evidence_sha256=evidence))
     # Never add elapsed times across graph kinds: the observations can overlap.
     rows = [dict(graph=k[0], live_rows=k[1], padded_rows=k[2], **v) for k, v in sorted(bins.items())]
     return {"groups": rows, "excluded": excluded, "repeated_missed_labels": len(matched),
+            "deadline_overlaps": [dict(job=job, label=label, intervals=intervals)
+                                  for (job, label), intervals in sorted(matched.items())],
             "decision": "one-live-row experiment supported" if len({job for job, _ in matched}) >= 2 else "inconclusive"}
 
 
@@ -439,6 +501,8 @@ def classify(first, reverse, control):
 def compare(document, receipts):
     if document.get("format") != PLAN_FORMAT:
         raise ValueError("unsupported plan")
+    if document["pilot"] and document != plan(document["seed"], True, document["builds"]["B"]):
+        raise ValueError("pilot plan does not match the registered short matrix")
     jobs = {j["id"]: j for j in document["jobs"]}
     by_job = {}
     for receipt in receipts:
@@ -584,6 +648,7 @@ def compare(document, receipts):
                 values[metric] = repeats
             mode_differences.append(dict(device=device, state=state, build=build,
                                          earlier=earlier_mode, later=mode,
+                                         scope="timing observer" if mode == "hidden" else "populated timing panel and live chart",
                                          status="descriptive; mode order is not counterbalanced",
                                          metrics=values))
     return dict(format=REPORT_FORMAT, pilot=document["pilot"], fixture_sha256=document["fixture_sha256"],

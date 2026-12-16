@@ -8,6 +8,17 @@ import render_cost as study
 CANDIDATE = "b" * 40
 
 
+def complete_trace():
+    common = {"format": "ggtts-read-timing/1", "read_id": "r0"}
+    return [json.dumps(common | event) for event in (
+        dict(ev="read_start", origin="read_start", offset_ms=0),
+        dict(ev="piece_delivery", piece_id="0", order=0, frames=1, offset_ms=5,
+             stop="eos", sample_rate=24000, delivered_samples=2400,
+             ranges=[dict(kind="retained", start=0, end=2400)]),
+        dict(ev="read_end", status="completed", delivered_samples=2400, generation_ms=15),
+    )]
+
+
 def rows(document):
     clock = 100
     for job in document["jobs"]:
@@ -31,7 +42,7 @@ def rows(document):
                 "ordinary": True, "ended": "completed", "has_timing_error": False,
                 "resident": job["state"] == "resident",
                 "trace_requested": job["mode"] != "off",
-                "trace": ['{"ev":"read_end","generation_ms":15}'] if job["mode"] != "off" else [],
+                "trace": complete_trace() if job["mode"] != "off" else [],
                 "chart_paints": int(job["mode"] == "visible"),
                 "audio_ms": 100, "render_wait_ms": 20 if arm == "A" else 40,
                 "first_handoff_ms": 10, "gap_count": 0, "gap_ms": 0, "worst_gap_ms": 0,
@@ -58,10 +69,10 @@ class RenderCostTest(unittest.TestCase):
         self.assertEqual([j["build"] for j in first], list("ABBA"))
         self.assertEqual(first[0]["labels"], first[-1]["labels"][::-1])
         self.assertEqual(len(first[0]["labels"]), 24)
-        self.assertEqual(study.runtime_input(document, first[0]["id"], first[0]["labels"][0])["ladder"][0]["label"],
+        self.assertEqual(study.runtime_input(document, first[0]["id"])["ladder"][0]["label"],
                          first[0]["labels"][0])
         with self.assertRaisesRegex(ValueError, "cold jobs"):
-            study.runtime_input(document, first[0]["id"])
+            study.runtime_input(document, next(j["id"] for j in document["jobs"] if j["state"] == "cold"))
 
     def test_partial_unmatched_and_actual_measurement(self):
         pilot = study.plan(1060, True, CANDIDATE)
@@ -113,10 +124,29 @@ class RenderCostTest(unittest.TestCase):
         self.assertNotIn("trace", invalid["reads"][0])
         self.assertTrue(invalid["reads"][0]["has_timing_error"])
 
+    def test_rejects_truncated_trace_and_private_receipt_values(self):
+        document = study.plan(1060, True, CANDIDATE)
+        receipts = list(rows(document))
+        traced = next(r for r in receipts if r["reads"][0]["trace"])
+        traced["reads"][0]["trace"] = traced["reads"][0]["trace"][-1:]
+        self.assertFalse(study.compare(document, receipts)["pilot_go"])
+        job = document["jobs"][0]
+        private = "/private/sentinel"
+        report = {"flows": [{"name": "size-ladder", "passed": True, "reads": [
+            {"label": job["labels"][0], "ended": private, "started_epoch_ms": private,
+             "cost": {"mode": private, "job": private, "voice": private, "gap_ms": private}}
+        ]}]}
+        sidecar = {"display": private, "source_commit": private,
+                   "occupancy": [{"label": private, "graph": private, "clock": private,
+                                  "row_epoch": private, "deadline_ms": private}]}
+        receipt = study.collect(document, job["id"], report, sidecar)
+        self.assertNotIn(private, json.dumps(receipt))
+        self.assertEqual(receipt["reads"][0]["ended"], "failed")
+
     def test_occupancy_groups_and_never_adds_concurrent_graphs(self):
         receipt = {
             "job": "B", "reads": [{"label": "p1"}, {"label": "p2"}],
-            "metadata": {"cost_control_p90_ms": 2, "occupancy": []},
+            "metadata": {"cost_control_p90_ms": 2, "occupancy": [], "occupancy_evidence_sha256": "f" * 64},
         }
         for label in ("p1", "p2"):
             for graph in ("talker", "predictor"):

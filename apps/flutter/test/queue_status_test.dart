@@ -127,12 +127,13 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Buffer unavailable'), findsOneWidget);
-      expect(find.bySemanticsLabel('Buffer unavailable'), findsOneWidget);
+      expect(find.text('Output queue unavailable'), findsOneWidget);
+      expect(find.bySemanticsLabel('Output queue unavailable'), findsOneWidget);
       expect(find.byType(FilledButton), findsNothing);
       final icon = tester.widget<Icon>(find.byIcon(Icons.layers_outlined));
-      final colors = Theme.of(tester.element(find.text('Buffer unavailable')))
-          .colorScheme;
+      final colors = Theme.of(
+        tester.element(find.text('Output queue unavailable')),
+      ).colorScheme;
       final a = icon.color!.computeLuminance();
       final b = colors.surface.computeLuminance();
       final contrast =

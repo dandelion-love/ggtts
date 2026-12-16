@@ -82,7 +82,7 @@ class SoftwareQueueStatus extends StatelessWidget {
             ? 'Buffer <0.1 s'
             : 'Buffer ${value.queuedSeconds!.toStringAsFixed(1)} s',
       QueueDisplayState.empty => 'Buffer empty',
-      QueueDisplayState.unknown => 'Buffer unavailable',
+      QueueDisplayState.unknown => 'Output queue unavailable',
       QueueDisplayState.paused => 'Buffer paused',
       QueueDisplayState.stopped => 'Buffer stopped',
       QueueDisplayState.draining => 'Buffer finishing',

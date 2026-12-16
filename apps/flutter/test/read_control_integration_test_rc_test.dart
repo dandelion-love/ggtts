@@ -204,7 +204,7 @@ void main() {
         final found = find.textContaining('First audio handed to output');
         expect(found, findsOneWidget);
         expect(find.text('Buffer starting'), findsNothing);
-        expect(find.text('Buffer unavailable'), findsOneWidget);
+        expect(find.text('Output queue unavailable'), findsOneWidget);
         final value = tester.widget<Text>(found).data;
         harness.worker!.send('delayed-relay');
         await tester.pump(const Duration(milliseconds: 50));

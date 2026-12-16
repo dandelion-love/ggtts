@@ -1251,6 +1251,7 @@ class ReadPage extends StatefulWidget {
     this.offlineSavePicker,
     this.offlineExportFactory,
     this.systemEngine,
+    this.replayPlayForTesting,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -1327,6 +1328,8 @@ class ReadPage extends StatefulWidget {
   /// Android's text-to-speech side of the app; a test passes its own.
   @visibleForTesting
   final SystemEngine? systemEngine;
+  @visibleForTesting
+  final Future<void> Function(String)? replayPlayForTesting;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -1493,6 +1496,7 @@ class _ReadPageState extends State<ReadPage> {
 
   /// Playing a finished read's saved audio instead of rendering it (#862).
   AudioPlayer? _replayPlayer;
+  bool _replayActive = false;
   Completer<bool>? _replayDone;
 
   /// The last Speak replayed saved audio; offers Render again.
@@ -3015,7 +3019,7 @@ class _ReadPageState extends State<ReadPage> {
   }
 
   /// A read is running: its queue is shown and the page is busy with it.
-  bool get _readLive => _busy && _queue.running && !_preparing;
+  bool get _readLive => _busy && _queue.running && !_preparing && !_replayed;
 
   ReadChartSnapshot _readChartSnapshot() => ReadChartSnapshot(
     deliveries: _deliveryTimings,
@@ -5202,10 +5206,10 @@ class _ReadPageState extends State<ReadPage> {
   /// Play a finished read's saved audio. Returns the status to show after,
   /// or null when the player cannot open the file, so the read renders.
   Future<String?> _playReplay(PendingReadInfo saved, int queueReadId) async {
-    final player = AudioPlayer();
+    final player = widget.replayPlayForTesting == null ? AudioPlayer() : null;
     final done = Completer<bool>();
     Object? playError;
-    final ended = player.onPlayerComplete.listen(
+    final ended = player?.onPlayerComplete.listen(
       (_) {
         if (!done.isCompleted) done.complete(false);
       },
@@ -5214,6 +5218,7 @@ class _ReadPageState extends State<ReadPage> {
       onError: (Object error) => playError ??= error,
     );
     _replayPlayer = player;
+    _replayActive = true;
     _replayDone = done;
     try {
       setState(() {
@@ -5224,7 +5229,11 @@ class _ReadPageState extends State<ReadPage> {
         _status = 'Playing the saved read…';
       });
       try {
-        await player.play(DeviceFileSource(saved.audioPath));
+        if (player != null) {
+          await player.play(DeviceFileSource(saved.audioPath));
+        } else {
+          await widget.replayPlayForTesting!(saved.audioPath);
+        }
       } catch (error) {
         playError ??= error;
       }
@@ -5248,10 +5257,11 @@ class _ReadPageState extends State<ReadPage> {
       _readCompleted = !stopped;
       return stopped ? 'Replay stopped.' : 'Ready to save';
     } finally {
-      await ended.cancel();
+      await ended?.cancel();
       _replayPlayer = null;
+      _replayActive = false;
       _replayDone = null;
-      await player.dispose();
+      await player?.dispose();
     }
   }
 
@@ -5807,7 +5817,9 @@ class _ReadPageState extends State<ReadPage> {
                           runSpacing: 8,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            if (!_preparing && !(_busy && _control != null))
+                            if (!_preparing &&
+                                !_replayActive &&
+                                !(_busy && _control != null))
                               FilledButton.icon(
                                 style: _pendingToken == null
                                     ? null
@@ -5869,19 +5881,20 @@ class _ReadPageState extends State<ReadPage> {
                                   child: Text('Stop unavailable'),
                                 ),
                             ],
-                            if (_replayPlayer != null)
-                              TextButton(
+                            if (_replayActive)
+                              FilledButton.tonalIcon(
                                 onPressed: _stopReplay,
-                                child: const Text('Stop'),
+                                icon: const Icon(Icons.stop),
+                                label: const Text('Stop'),
                               ),
-                            if (_replayed && _replayPlayer == null)
+                            if (_replayed && !_replayActive)
                               TextButton(
                                 onPressed: !_busy && _caps != null
                                     ? () => _speak(renderAgain: true)
                                     : null,
                                 child: const Text('Render again'),
                               ),
-                            if (_pendingToken != null) ...[
+                            if (_pendingToken != null && !_replayActive) ...[
                               FilledButton(
                                 onPressed: _busy ? null : _saveRead,
                                 child: const Text('Save read'),
@@ -5928,7 +5941,7 @@ class _ReadPageState extends State<ReadPage> {
                                         .bodySmall,
                                   ),
                               ],
-                              if (_queue.visible)
+                              if (_queue.visible && !_replayed)
                                 SoftwareQueueStatus(value: _queue.display),
                               if (_bufferSnapshot != null)
                                 Text(
@@ -5948,8 +5961,9 @@ class _ReadPageState extends State<ReadPage> {
                                     key: Key('following_unavailable'),
                                   ),
                                 ),
-                              if (_readTimingText() != null ||
-                                  _deliveryTimings.isNotEmpty)
+                              if (!_replayed &&
+                                  (_readTimingText() != null ||
+                                      _deliveryTimings.isNotEmpty))
                                 TextButton.icon(
                                   onPressed: () => setState(
                                     () => _showEngineDetails =
@@ -5967,7 +5981,8 @@ class _ReadPageState extends State<ReadPage> {
                                   ),
                                 ),
                             ],
-                            if (_adaptiveTrial &&
+                            if (!_replayed &&
+                                _adaptiveTrial &&
                                 (_queue.visible ||
                                     _adaptiveMetricsAtUs != null))
                               AdaptiveBufferStatus(
@@ -5999,7 +6014,7 @@ class _ReadPageState extends State<ReadPage> {
                                 _deliveryTimings.isNotEmpty)) ...[
                           const SizedBox(height: 10),
                           ReadChart(snapshot: _readChartSnapshot),
-                        ] else if (_busy && !_paused) ...[
+                        ] else if (_busy && !_paused && !_replayed) ...[
                           const SizedBox(height: 10),
                           LinearProgressIndicator(
                             key: const Key('activity_progress'),
@@ -6012,7 +6027,7 @@ class _ReadPageState extends State<ReadPage> {
                                 : 'Working',
                           ),
                         ],
-                        if (_showEngineDetails) ...[
+                        if (_showEngineDetails && !_replayed) ...[
                           if (_readTimingText() != null)
                             Padding(
                               padding: const EdgeInsets.only(top: 12),
@@ -6027,7 +6042,7 @@ class _ReadPageState extends State<ReadPage> {
                           ),
                         ],
                       ],
-                      if (_playbackDiagnostics) ...[
+                      if (_playbackDiagnostics && !_replayed) ...[
                         const SizedBox(height: 10),
                         if (_completedReadTimingSnapshot() case final snapshot?)
                           _playbackTimingPanel(snapshot)

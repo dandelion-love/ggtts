@@ -390,11 +390,12 @@ pub fn c_names() -> Vec<String> {
         "int32_t ggtts_render_opts_timing_cancellable(",
         ");",
     )));
-    out.extend(names(between(
-        &h,
-        "int32_t ggtts_render_opts_progress_cancellable(",
-        ");",
-    )));
+    let progress = "ggtts_render_opts_progress_cancellable";
+    out.extend(
+        names(between(&h, &format!("int32_t {progress}("), ");"))
+            .into_iter()
+            .filter(|name| !operation_parameter(Surface::C, progress, name)),
+    );
     out.extend(names(between(
         &h,
         "int32_t ggtts_render_opts_boundaries_cancellable(",

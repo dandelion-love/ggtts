@@ -119,6 +119,10 @@ class RenderCostTest(unittest.TestCase):
         valid = study.collect(document, job["id"], report, {"private_note":"do not export"})
         self.assertEqual(valid["reads"][0]["trace"], trace)
         self.assertEqual(valid["metadata"], {})
+        trace[0] = '{"origin":"/private/trace-sentinel",' + trace[0][1:]
+        duplicate = study.collect(document, job["id"], report, {})
+        self.assertNotIn("/private/trace-sentinel", json.dumps(duplicate))
+        self.assertTrue(duplicate["reads"][0]["has_timing_error"])
         trace[0] = '{"user_text":"private"}'
         invalid = study.collect(document, job["id"], report, {})
         self.assertNotIn("trace", invalid["reads"][0])

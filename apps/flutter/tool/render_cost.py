@@ -305,13 +305,22 @@ def collect(plan_doc, job_id, app_report, sidecar):
     return {"job": job_id, "metadata": metadata, "reads": rows, "flow_passed": flow.get("passed") is True}
 
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate trace field")
+        result[key] = value
+    return result
+
+
 def validate_trace_privacy(lines):
     if not lines:
         return
     # Author both app versions from the same copier. The base release validator
     # predates Android output rows, which have their own strictly numeric shape.
     from build_read_timing_bundle import validate_trace
-    decoded = [json.loads(line) for line in lines]
+    decoded = [json.loads(line, object_pairs_hook=unique_json_object) for line in lines]
     if not all(isinstance(event, dict) for event in decoded):
         raise ValueError("timing event is not an object")
     output_fields = {"format", "ev", "read_id", "output_session", "clock_origin", "order",

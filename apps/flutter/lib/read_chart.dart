@@ -102,6 +102,7 @@ class ReadChartSnapshot {
     this.partial = false,
     this.expectedPieces,
     this.expectedEndMs,
+    this.streamElapsedMs,
   });
   final List<DeliveryTiming> deliveries;
 
@@ -113,6 +114,9 @@ class ReadChartSnapshot {
 
   /// The planned piece count, when the scheduler gives one.
   final int? expectedPieces;
+
+  /// Time since the render worker entered this stream. Excludes model load.
+  final int? streamElapsedMs;
 
   /// The predicted end of generation in ms since the stream began, when the
   /// scheduler gives one.
@@ -215,6 +219,12 @@ class _ReadChartState extends State<ReadChart>
       }
     }
     if (_snap.live) {
+      // This chart can mount before a cold load. Use the same stream origin
+      // as the prediction until the first actual delivery anchors the plot.
+      if (count == 0 && _snap.streamElapsedMs != null) {
+        _anchorModelMs = _snap.streamElapsedMs!;
+        _anchorClockMs = clock;
+      }
       _nowMs = _anchorModelMs + clock - _anchorClockMs;
       if (!_ticker.isActive) _ticker.start();
     } else {
@@ -299,7 +309,13 @@ String _s(int ms) => '${(ms / 1000).toStringAsFixed(1)} s';
 /// holds, and the expected end when the scheduler predicts one.
 String readChartStatus(ReadChartModel m, int now, ReadChartSnapshot snap) {
   if (m.pieces.isEmpty) {
-    return snap.live ? 'Waiting for first audio · ${_s(now)}' : 'No audio yet';
+    if (!snap.live) return 'No audio yet';
+    return [
+      if (snap.expectedPieces != null) 'Piece 0 of ${snap.expectedPieces}',
+      'Waiting for first audio · ${_s(now)}',
+      if (snap.expectedEndMs != null && snap.expectedEndMs! > now)
+        'about ${_s(snap.expectedEndMs! - now)} left to generate',
+    ].join(' · ');
   }
   final arrived = m.arrivedAt(now);
   final played = m.playedAt(now);
@@ -309,12 +325,12 @@ String readChartStatus(ReadChartModel m, int now, ReadChartSnapshot snap) {
     total != null && total >= arrived
         ? 'Piece $arrived of $total'
         : '$arrived ${arrived == 1 ? 'piece' : 'pieces'}',
+    if (snap.live && snap.expectedEndMs != null && snap.expectedEndMs! > now)
+      'about ${_s(snap.expectedEndMs! - now)} left to generate',
     '${_s(played)} of ${_s(m.generatedAt(now))} played',
     if (snap.live && ahead > 0) '${_s(ahead)} ready ahead',
     if (m.waitMs > 0) '${_s(m.waitMs)} waiting',
     if (m.holdMs > 0) '${_s(m.holdMs)} planned pauses',
-    if (snap.live && snap.expectedEndMs != null && snap.expectedEndMs! > now)
-      'about ${_s(snap.expectedEndMs! - now)} left',
   ];
   return parts.join(' · ');
 }

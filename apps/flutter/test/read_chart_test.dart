@@ -14,6 +14,68 @@ ReadChartPainter _painter(WidgetTester tester, [String key = 'read_chart']) {
 }
 
 void main() {
+  testWidgets('a slow model load consumes none of the generation estimate', (
+    tester,
+  ) async {
+    var clock = 0;
+    var snap = const ReadChartSnapshot(deliveries: [], live: true);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReadChart(snapshot: () => snap, clockMs: () => clock),
+        ),
+      ),
+    );
+    clock = 20000;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_painter(tester).nowMs, 20000);
+    snap = const ReadChartSnapshot(
+      deliveries: [],
+      live: true,
+      expectedPieces: 4,
+      expectedEndMs: 9200,
+      streamElapsedMs: 200,
+    );
+    clock += 200;
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(_painter(tester).nowMs, 200);
+    expect(_painter(tester).expectedEndMs, 9200);
+    expect(find.textContaining('9.0 s left to generate'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('plan count and estimated generation end expire independently', (
+    tester,
+  ) async {
+    var clock = 0;
+    var snap = const ReadChartSnapshot(
+      deliveries: [],
+      live: true,
+      expectedPieces: 4,
+      expectedEndMs: 9000,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReadChart(snapshot: () => snap, clockMs: () => clock),
+        ),
+      ),
+    );
+    expect(find.textContaining('Piece 0 of 4'), findsOneWidget);
+    expect(find.textContaining('9.0 s left to generate'), findsOneWidget);
+    expect(_painter(tester).expectedEndMs, 9000);
+    snap = const ReadChartSnapshot(
+      deliveries: [DeliveryTiming(2000, 6000)],
+      live: true,
+      expectedPieces: 4,
+    );
+    clock += 60;
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.textContaining('Piece 1 of 4'), findsOneWidget);
+    expect(find.textContaining('left to generate'), findsNothing);
+    expect(_painter(tester).expectedEndMs, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('playback starts with the first piece and every gap is a wait', () {
     final m = ReadChartModel.of(const [
       DeliveryTiming(3000, 2000), // arrives 3 s, plays 3-5

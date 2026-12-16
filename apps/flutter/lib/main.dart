@@ -87,6 +87,12 @@ class ReadApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'ggtts',
     theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+    darkTheme: ThemeData(
+      colorSchemeSeed: Colors.teal,
+      brightness: Brightness.dark,
+      useMaterial3: true,
+    ),
+    themeMode: ThemeMode.system,
     home: const ReadPage(),
   );
 }

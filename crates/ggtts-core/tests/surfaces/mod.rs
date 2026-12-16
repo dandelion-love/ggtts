@@ -174,6 +174,11 @@ pub fn operation_parameter(surface: Surface, item: &str, name: &str) -> bool {
             "piece_user",
         ]
         .contains(&name),
+        (Surface::C, "ggtts_render_opts_progress_cancellable") => {
+            ["on_progress", "progress_user"].contains(&name)
+                || operation_parameter(Surface::C, "ggtts_render_opts_timing_cancellable", name)
+        }
+        (Surface::Dart, "renderStream") => name == "onProgress",
         (Surface::Dart, "renderBoundaryStream") => ["adaptiveClock", "openingCeiling"].contains(&name),
         // Book paths and cancellation handles identify this operation's inputs and output.
         (Surface::C, "ggtts_book_render_offline_cancellable") => ["epub_path", "out_dir", "cancel_id"].contains(&name),
@@ -215,6 +220,22 @@ fn prefetch_exemptions_do_not_hide_other_parameters() {
         Surface::C,
         "ggtts_render_opts_timing_cancellable",
         "invented_option"
+    ));
+    assert!(operation_parameter(
+        Surface::C,
+        "ggtts_render_opts_progress_cancellable",
+        "on_progress"
+    ));
+    assert!(!operation_parameter(
+        Surface::C,
+        "ggtts_render_opts_timing_cancellable",
+        "on_progress"
+    ));
+    assert!(operation_parameter(Surface::Dart, "renderStream", "onProgress"));
+    assert!(!operation_parameter(
+        Surface::Dart,
+        "renderBoundaryStream",
+        "onProgress"
     ));
     assert!(operation_parameter(Surface::Dart, "renderBookOffline", "epubPath"));
     assert!(!operation_parameter(Surface::Dart, "renderBookOffline", "newOption"));
@@ -367,6 +388,11 @@ pub fn c_names() -> Vec<String> {
     out.extend(names(between(
         &h,
         "int32_t ggtts_render_opts_timing_cancellable(",
+        ");",
+    )));
+    out.extend(names(between(
+        &h,
+        "int32_t ggtts_render_opts_progress_cancellable(",
         ");",
     )));
     out.extend(names(between(

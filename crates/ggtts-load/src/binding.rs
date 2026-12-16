@@ -684,6 +684,7 @@ struct RenderCallbacks<'a> {
     evidence: Option<EvidenceSink<'a>>,
     boundaries: Option<&'a mut dyn FnMut(ggtts_core::pipeline::BoundaryStreamEvent<'_>) -> bool>,
     timing: Option<&'a mut dyn FnMut(&str) -> bool>,
+    progress: Option<ggtts_core::pipeline::ProgressObserver<'a>>,
     cancel: Option<&'a ggtts_core::cancel::CancelSignal>,
 }
 
@@ -702,6 +703,7 @@ pub fn render_document(
             evidence: None,
             boundaries: None,
             timing: None,
+            progress: None,
             cancel: None,
         },
     )
@@ -724,6 +726,7 @@ pub fn render_document_cancellable(
             evidence: None,
             boundaries: None,
             timing: None,
+            progress: None,
             cancel: Some(signal),
         },
     )
@@ -756,6 +759,7 @@ pub fn render_document_timing_cancellable(
             evidence: None,
             boundaries: None,
             timing: Some(on_timing),
+            progress: None,
             cancel: Some(signal),
         },
     )
@@ -784,7 +788,39 @@ pub fn render_document_timing(
             evidence: None,
             boundaries: None,
             timing: Some(on_timing),
+            progress: None,
             cancel: None,
+        },
+    )
+}
+
+/// Stream raw chunks and optionally report early progress and the completed timing trace.
+pub fn render_document_progress<'a>(
+    engine: &mut dyn Engine,
+    text: &str,
+    options: &Options,
+    on_piece: PieceSink<'a>,
+    on_timing: Option<&'a mut dyn FnMut(&str) -> bool>,
+    on_progress: Option<ggtts_core::pipeline::ProgressObserver<'a>>,
+    signal: Option<&'a ggtts_core::cancel::CancelSignal>,
+) -> Result<(Vec<f32>, u32), Fail> {
+    if stream_mode(options) != StreamMode::Raw {
+        return Err(key_err(
+            "output.stream",
+            "output.stream: read progress requires raw streaming",
+        ));
+    }
+    render_document_inner(
+        engine,
+        text,
+        options,
+        RenderCallbacks {
+            on_piece: Some(on_piece),
+            evidence: None,
+            boundaries: None,
+            timing: on_timing,
+            progress: on_progress,
+            cancel: signal,
         },
     )
 }
@@ -805,6 +841,7 @@ pub fn render_document_evidence(
             evidence: Some(sink),
             boundaries: None,
             timing: None,
+            progress: None,
             cancel: None,
         },
     )
@@ -901,6 +938,7 @@ pub fn render_document_boundaries_cancellable(
             evidence: None,
             boundaries: Some(sink),
             timing: None,
+            progress: None,
             cancel: Some(signal),
         },
     )
@@ -923,6 +961,7 @@ pub fn render_document_evidence_cancellable(
             evidence: Some(sink),
             boundaries: None,
             timing: None,
+            progress: None,
             cancel: Some(signal),
         },
     )
@@ -939,6 +978,7 @@ fn render_document_inner(
         evidence,
         boundaries,
         timing: timing_sink,
+        progress,
         cancel,
     } = callbacks;
     let exact_seed = options.render.seed;
@@ -975,9 +1015,10 @@ fn render_document_inner(
     }
     let read_id = timing_enabled.then(|| format!("r{}", NEXT_TIMING_READ_ID.fetch_add(1, Ordering::Relaxed)));
     let timing_started = timing_enabled.then(std::time::Instant::now);
-    let mut delivery_offsets_ms = Vec::with_capacity(chunks.len());
-    let mut delivered_piece_samples = Vec::with_capacity(chunks.len());
-    let mut delivery_stage_events = Vec::with_capacity(chunks.len());
+    let timing_capacity = if timing_enabled { chunks.len() } else { 0 };
+    let mut delivery_offsets_ms = Vec::with_capacity(timing_capacity);
+    let mut delivered_piece_samples = Vec::with_capacity(timing_capacity);
+    let mut delivery_stage_events = Vec::with_capacity(timing_capacity);
     let timing_sink = std::cell::RefCell::new(timing_sink);
     opts.measure_timings |= timing_enabled;
     if exact_seed.is_some() {
@@ -1015,6 +1056,9 @@ fn render_document_inner(
     let mut obs = Observers::new(events, &mut hooks).with_on_start(&mut on_start);
     if let Some(signal) = cancel {
         obs = obs.with_cancel(signal);
+    }
+    if let Some(progress) = progress {
+        obs = obs.with_progress(progress);
     }
     let story = StorySeeds {
         story_id: STORY,

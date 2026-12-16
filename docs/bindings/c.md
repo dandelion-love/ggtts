@@ -53,6 +53,8 @@ operation ended. The API supplies boundaries; it does not itself buffer complete
 
 ## Render timing events
 
+ABI 21 adds `ggtts_render_opts_progress_cancellable` for raw chunk streams. Progress kind 0 runs before generation and carries the planned chunk count and predicted generation end in milliseconds from read start. A zero prediction means the live playback model is unavailable. Kind 1 runs before the corresponding PCM callback and carries the zero-based chunk index, the planned trailing hold already embedded in the PCM in samples, and the sample rate in Hz. The hold excludes the punctuation pause and any leading hold. The progress callback observes only. A null timing callback skips the timing trace, and cancellation and PCM refusal use the same return codes as other raw streams.
+
 ABI 20 adds `ggtts_render_opts_timing_cancellable`, which keeps the raw PCM
 piece callback and adds a callback for `ggtts-read-timing/1` JSON events. Check
 `ggtts_abi_version()` before calling it. The timing callback receives one
@@ -713,6 +715,7 @@ struct, a struct field or a code is added. A function never changes its signatur
 | 9 | `ggtts_render_document_evidence_cancellable`: kept-chunk evidence with cooperative cancellation |
 | 19 | Boundary speech-end offsets and shared adaptive playback defaults |
 | 20 | `ggtts_render_opts_timing_cancellable`: versioned timing events alongside raw PCM |
+| 21 | `ggtts_render_opts_progress_cancellable` sends live plan and piece progress alongside raw PCM |
 
 The evidence callback's UTF-8 text and sample pointers are borrowed until the callback returns. Its `start` and `speech_end` are sample offsets in the generated stream, not a device playback position. A caller must copy anything it retains. Evidence is provisional until the render succeeds. Evidence streams refuse frame streaming because frames can arrive before a draw is kept.
 

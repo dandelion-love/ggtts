@@ -311,6 +311,17 @@ void main() {
         await tick();
       }
       expect(worker, isNotNull);
+      final editor = find.byKey(const Key('text'));
+      final colors = Theme.of(tester.element(editor)).colorScheme;
+      expect(tester.widget<TextField>(editor).enabled, isFalse);
+      final editable = find.descendant(
+        of: editor,
+        matching: find.byType(EditableText),
+      );
+      expect(
+        tester.widget<EditableText>(editable).style.color,
+        colors.onSurface,
+      );
       expect(find.byKey(const Key('read_timing')), findsNothing);
       await _tap(tester, 'Details');
       expect(

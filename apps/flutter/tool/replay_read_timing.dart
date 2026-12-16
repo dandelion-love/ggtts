@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../lib/read_timing.dart';
+import '../lib/piece_explanation.dart';
 import 'sha256.dart';
 
 /// Offline replay: the same pure Dart reducer used by the Flutter timeline.
@@ -116,7 +117,12 @@ Future<void> main(List<String> args) async {
       }
       final snapshot = actualWithAppClock.toJson();
       final context = _clipContext(fixtures[fixture], snapshot);
+      final explanations = [
+        for (var i = 0; i < actualWithAppClock.pieces.length; i++)
+          explainTimingPiece(snapshot, i, verifiedSpan: context['clip_context_status'] == 'verified'),
+      ];
       final displayRead = {
+        'piece_explanations': explanations,
         ...row,
         'device_model': runMetadata['$device/$attempt']?['device_model'],
         ...context,
@@ -132,7 +138,7 @@ Future<void> main(List<String> args) async {
         ..createSync(recursive: true);
       await File('${detailDir.path}/$fixture.json').writeAsString(
         const JsonEncoder.withIndent('  ')
-                .convert({...row, ...context, 'snapshot': snapshot}) +
+                .convert({...row, ...context, 'snapshot': snapshot, 'piece_explanations': explanations}) +
             '\n',
       );
       await File('${detailDir.path}/$fixture.svg').writeAsString(_svg(displayRead, snapshot));
@@ -597,32 +603,15 @@ Map<String, Object?> _clipContext(
   final pieces =
       (snapshot['pieces'] as List? ?? const []).whereType<Map>().toList()
         ..sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
-  final spans = <Map>[];
-  var cursor = 0;
-  var valid = text is String && pieces.isNotEmpty;
-  for (final piece in pieces) {
-    final span = piece['source_span'];
-    if (span is! Map ||
-        span['start_char'] is! int ||
-        span['end_char'] is! int ||
-        span['start_char'] != cursor ||
-        span['end_char'] <= cursor ||
-        span['end_char'] > (text is String ? text.runes.length : 0)) {
-      valid = false;
-      break;
-    }
-    spans.add({
-      'piece_id': piece['piece_id'],
-      'start_char': span['start_char'],
-      'end_char': span['end_char'],
-    });
-    cursor = span['end_char'] as int;
-  }
-  valid = valid && text is String && cursor == text.runes.length;
+  final valid = verifiedPieceCoverage(pieces, text is String ? text.runes.length : null);
+  final spans = valid ? [
+    for (final piece in pieces)
+      {'piece_id': piece['piece_id'], ...piece['source_span'] as Map},
+  ] : null;
   return {
     'clip_context_status': valid ? 'verified' : 'highlight_unavailable',
     'fixture_context': fixture,
-    'verified_planned_spans': valid ? spans : null,
+    'verified_planned_spans': spans,
   };
 }
 
@@ -1041,6 +1030,33 @@ String _detailHtml(Map<String, Object?> read, Map<String, Object?> snapshot) {
     }
   } else {
     out.write('<p>Public fixture passage unavailable.</p>');
+  }
+  final explanations = read['piece_explanations'] as List;
+  if (explanations.isNotEmpty) {
+    if (read['verified_planned_spans'] == null) {
+      out.write('<label for="piece-select">Inspect piece </label><select id="piece-select"><option value="all">All pieces</option>');
+      for (var i = 0; i < explanations.length; i++) {
+        out.write('<option value="$i">Piece ${i + 1}</option>');
+      }
+      out.write('</select>');
+    }
+    out.write('<h2>Piece timing and output</h2><p>Intervals can overlap. Output uses a separate clock. The playback head cannot confirm what was audible.</p>');
+    for (var i = 0; i < explanations.length; i++) {
+      out.write('<details data-explanation="$i"><summary>Piece ${i + 1}</summary><table><tbody>');
+      for (final field in (explanations[i] as Map).entries) {
+        out.write('<tr><th>${_xml(field.key)}</th><td>${_xml(field.value)}</td></tr>');
+      }
+      out.write('</tbody></table></details>');
+    }
+    out.write('''<script>
+      document.getElementById("piece-select").addEventListener("change", e => {
+        const value = e.target.value;
+        document.querySelectorAll("[data-explanation]").forEach(row => {
+          row.hidden = value !== "all" && value !== row.dataset.explanation;
+          row.open = value === row.dataset.explanation;
+        });
+      });
+    </script>''');
   }
   out.write(
     '<h2>Read measurements</h2><p class="muted">Read completion ${_xml(read['completion'])} · run gate ${_xml(read['run_gate_status'])} · clock origin ${_xml(snapshot['clock_origin'])} · presentation ${_xml(snapshot['presentation'])}</p>',

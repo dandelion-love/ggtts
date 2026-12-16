@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/live_benchmark.dart';
 import 'package:ggtts_app/playback_timeline.dart';
 import 'package:ggtts_app/read_timing.dart';
+import 'package:ggtts_app/piece_explanation.dart';
 import 'package:ggtts_app/read_timing_view.dart';
 
 import 'read_timing_fixture.dart';
@@ -80,6 +81,25 @@ void main() {
         find.textContaining('Duration bars use a separate zero-based scale'),
         findsOneWidget,
       );
+
+      final details = find.byKey(const Key('piece_explanation'));
+      await tester.ensureVisible(details);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Piece timing and output'));
+      await tester.pumpAndSettle();
+      final replay = explainTimingPiece(base.toJson(), 1, verifiedSpan: false);
+      for (final entry in replay.entries) {
+        expect(find.widgetWithText(ListTile, entry.key), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.widgetWithText(ListTile, entry.key),
+            matching: find.text(entry.value),
+          ),
+          findsOneWidget,
+        );
+      }
+      await tester.tap(find.text('Piece timing and output'));
+      await tester.pumpAndSettle();
 
       // Selecting the first chart row moves selection back to piece 1.
       await tester.ensureVisible(chart);

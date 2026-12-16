@@ -543,11 +543,10 @@ class ReadTimingReducer {
           rate == null || rate <= 0 || deliveredSamples == null
           ? null
           : (deliveredSamples * 1000 / rate).round();
-      final pieceStages = <String, ReadTimingStage>{
-        'piece_ready': const ReadTimingStage('unsupported'),
-        'callback': const ReadTimingStage('unsupported'),
-        ...?stages[id],
-      };
+      // Keep the exact set of reported stages. Synthesizing unsupported rows
+      // changes the canonical v1.0.10 snapshot and breaks strict replay.
+      // The presentation layer labels absent measurements as unknown.
+      final pieceStages = stages[id] ?? const <String, ReadTimingStage>{};
       final arrival = pieceStages['delivery']?.offsetMs;
       pieces.add(
         ReadTimingPiece(

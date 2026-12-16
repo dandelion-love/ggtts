@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import 'read_timing.dart';
+import 'piece_explanation.dart';
 
 int readTimingMaxTimelineMs(List<ReadTimingPiece> pieces) {
   var maximum = 1;
@@ -79,12 +80,18 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
         : pieces[_selected.clamp(0, pieces.length - 1)];
     final plannedChars = pieces.fold<int>(0, (n, p) => n + (p.characters ?? 0));
     final inputRunes = widget.inputText.runes.toList(growable: false);
-    final spansValid =
-        pieces.isNotEmpty &&
-        pieces.every(
-          (p) => p.sourceStartChar != null && p.sourceEndChar != null,
-        ) &&
-        pieces.last.sourceEndChar! <= inputRunes.length;
+    final wire = s.toJson();
+    final spansValid = verifiedPieceCoverage(
+      (wire['pieces'] as List).cast<Map>(),
+      inputRunes.length,
+    );
+    final explanation = selected == null
+        ? const <String, String>{}
+        : explainTimingPiece(
+            wire,
+            _selected.clamp(0, pieces.length - 1),
+            verifiedSpan: spansValid,
+          );
     final selectedText = spansValid && selected != null
         ? String.fromCharCodes(
             inputRunes
@@ -198,6 +205,26 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                   'Generate ${_ms(selected.stages['generate']?.durationMs)} · Decode ${_ms(selected.stages['decode']?.durationMs)} · Output duration ${_ms(selected.deliveredAudioMs)}',
                   key: const Key('selected_stage_values'),
                 ),
+                ExpansionTile(
+                  key: const Key('piece_explanation'),
+                  title: const Text('Piece timing and output'),
+                  subtitle: const Text(
+                    'Intervals can overlap. Output uses a separate clock.',
+                  ),
+                  children: [
+                    for (final field in explanation.entries)
+                      ListTile(
+                        dense: true,
+                        title: Text(field.key),
+                        subtitle: Text(field.value),
+                      ),
+                    const ListTile(
+                      title: Text(
+                        'The playback head cannot confirm what was audible.',
+                      ),
+                    ),
+                  ],
+                ),
                 if (selectedText != null)
                   Text.rich(
                     TextSpan(
@@ -233,7 +260,7 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
               Text(
                 appTiming
                     ? 'App receive times and delivered durations share the same interval chart and table. Native stage durations are unknown and are not inferred.'
-                    : 'Aligned tracks: generation duration, decode duration, reserve or shortage, and estimated output. Duration bars start at zero; their stage completion times are not measured.',
+                    : 'Aligned tracks: generation duration, decode duration, reserve or shortage, and estimated output. Duration bars start at zero. Open Piece timing and output for observed intervals.',
               ),
               Text(
                 'Timeline axis: 0–${readTimingMaxTimelineMs(pieces)} ms · Duration bars use a separate zero-based scale.',

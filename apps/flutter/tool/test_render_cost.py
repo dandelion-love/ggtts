@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,6 +94,24 @@ class RenderCostTest(unittest.TestCase):
         self.assertEqual(study.classify([10], [12], 10), "within-control-or-disagrees")
         self.assertEqual(study.classify([10], [-12], 0), "within-control-or-disagrees")
         self.assertEqual(study.classify([10], [12], None), "inconclusive")
+
+    def test_collector_preserves_valid_trace_and_reports_malformed_trace(self):
+        document = study.plan(1060, True, CANDIDATE)
+        job = next(j for j in document["jobs"] if j["mode"] == "hidden")
+        trace = [
+            json.dumps({"format":"ggtts-read-timing/1","ev":"read_start","read_id":"r0","origin":"read_start","offset_ms":0}),
+            json.dumps({"format":"ggtts-read-timing/1","ev":"read_end","read_id":"r0","status":"completed","delivered_samples":0}),
+        ]
+        report = {"flows": [{"name":"size-ladder","passed":True,"reads":[
+            {"label":job["labels"][0],"ended":"completed","cost":{"trace":trace}}
+        ]}]}
+        valid = study.collect(document, job["id"], report, {"private_note":"do not export"})
+        self.assertEqual(valid["reads"][0]["trace"], trace)
+        self.assertEqual(valid["metadata"], {})
+        trace[0] = '{"user_text":"private"}'
+        invalid = study.collect(document, job["id"], report, {})
+        self.assertNotIn("trace", invalid["reads"][0])
+        self.assertTrue(invalid["reads"][0]["has_timing_error"])
 
     def test_occupancy_groups_and_never_adds_concurrent_graphs(self):
         receipt = {

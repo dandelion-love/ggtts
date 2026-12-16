@@ -294,7 +294,7 @@ def validate_trace_privacy(lines):
             value = event[key]
             if value is not None and (type(value) is not int or value < 0):
                 raise ValueError("non-numeric Android timing payload")
-    validate_trace(("\\n".join(native) + "\\n").encode(), "cost trace")
+    validate_trace(("\n".join(native) + "\n").encode(), "cost trace")
 
 
 def p90(values):

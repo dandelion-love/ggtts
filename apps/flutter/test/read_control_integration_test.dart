@@ -849,6 +849,72 @@ void main() {
     }
   });
 
+  testWidgets(
+    'replay handoff observation belongs to the current successful play',
+    (tester) async {
+      final play = Completer<void>();
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        replayTesting: true,
+        replayPlay: (_) => play.future,
+      );
+      ReplayHandoffObservation observation() =>
+          tester.state(find.byType(ReadPage)) as ReplayHandoffObservation;
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        final firstId = observation().readIdForTesting;
+        expect(observation().replayHandoffForTesting, isNull);
+        await harness.speak();
+        await harness.waitText('Playing the saved read…');
+        expect(observation().readIdForTesting, greaterThan(firstId));
+        expect(observation().replayHandoffForTesting, isNull);
+        play.complete();
+        await tester.pump();
+        expect(
+          observation().replayHandoffForTesting?.$1,
+          observation().readIdForTesting,
+        );
+        await harness.tap('Stop');
+        await harness.waitText('Replay stopped.');
+      } finally {
+        if (!play.isCompleted) play.complete();
+        await harness.close();
+      }
+    },
+  );
+
+  testWidgets(
+    'failed replay falls back to render without a handoff observation',
+    (tester) async {
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        replayTesting: true,
+        replayPlay: (_) async => throw StateError('play failed'),
+      );
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        await harness.speak();
+        await harness.waitFor('worker', count: 2);
+        final observation =
+            tester.state(find.byType(ReadPage)) as ReplayHandoffObservation;
+        expect(observation.replayHandoffForTesting, isNull);
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        expect(observation.replayHandoffForTesting, isNull);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
   testWidgets('saved replay hides live diagnostics and stops cleanly', (
     tester,
   ) async {
@@ -1322,6 +1388,7 @@ class Harness {
     bool cancellable = true,
     bool realPending = false,
     bool replayTesting = false,
+    Future<void> Function(String)? replayPlay,
     bool failRecovery = false,
     bool delayInitial = false,
     bool delayManagerScan = false,
@@ -1409,7 +1476,8 @@ class Harness {
               )
             : null,
         home: ReadPage(
-          replayPlayForTesting: replayTesting ? (_) async {} : null,
+          replayPlayForTesting:
+              replayPlay ?? (replayTesting ? (_) async {} : null),
           offlineExportEnabledOverride: offlineExportEnabled,
           offlineBookPicker: offlineBookPicker,
           offlineSavePicker: offlineSavePicker,

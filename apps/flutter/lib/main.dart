@@ -1440,7 +1440,23 @@ String readFailureMessage(
   return 'The read could not be completed. Check your settings and try again.';
 }
 
-class _ReadPageState extends State<ReadPage> {
+/// Read-only test observation of the saved player's completed handoff.
+@visibleForTesting
+abstract interface class ReplayHandoffObservation {
+  int get readIdForTesting;
+  (int, Duration)? get replayHandoffForTesting;
+}
+
+class _ReadPageState extends State<ReadPage>
+    implements ReplayHandoffObservation {
+  @override
+  int get readIdForTesting => _queueReadId;
+  @override
+  (int, Duration)? get replayHandoffForTesting =>
+      _replayed && _firstAudioAfter != null
+      ? (_queueReadId, _firstAudioAfter!)
+      : null;
+
   bool get _routeRecoveryEnabled =>
       widget.followRecoveryOverride ?? experimentalRouteRecovery;
   late final ResidentWorkerClient _resident;

@@ -1,0 +1,646 @@
+[
+  {
+    "run_id": "20261213T005930Z",
+    "report_sha256": "accc2138d0b09f5e053fdcd11a78fa0fe0b7a8d24b1002ee8814988aaa2d7c0f",
+    "commit": "4d1701c1ec51a684c5ae379673a70ebea28b91a7",
+    "model": "SM-F946W",
+    "build": "debug (flutter test)",
+    "dirty": false,
+    "native_sha256": "394b1cfb119f01198a654a99ea5d86a80f6397a9992d8158ae064f9cd7e858fb",
+    "temperature_c": {
+      "battery_c": 29.1,
+      "ap_c": 29.9
+    },
+    "order": [
+      "size 100 hk-100-c",
+      "size 30 hk-030-b",
+      "size 100 hk-100-a",
+      "size 150 hk-150-a",
+      "size 20 hk-020-a",
+      "size 20 hk-020-c",
+      "size 240 hk-240-b",
+      "size 240 hk-240-a",
+      "size 15 hk-015-a",
+      "size 100 hk-100-b",
+      "size 150 hk-150-c",
+      "size 60 hk-060-c",
+      "size 15 hk-015-b",
+      "size 25 hk-025-a",
+      "size 150 hk-150-b",
+      "size 25 hk-025-b",
+      "size 25 hk-025-c",
+      "size 15 hk-015-c",
+      "size 60 hk-060-a",
+      "size 30 hk-030-c",
+      "size 30 hk-030-a",
+      "size 240 hk-240-c",
+      "size 20 hk-020-b",
+      "size 60 hk-060-b"
+    ],
+    "reads": {
+      "size 100 hk-100-a": {
+        "ended": "completed",
+        "rtf": 0.47,
+        "first_audio_s": 3.6
+      },
+      "size 100 hk-100-b": {
+        "ended": "completed",
+        "rtf": 0.63,
+        "first_audio_s": 6.9
+      },
+      "size 100 hk-100-c": {
+        "ended": "completed",
+        "rtf": 0.47,
+        "first_audio_s": 6.7
+      },
+      "size 15 hk-015-a": {
+        "ended": "completed",
+        "rtf": 0.88,
+        "first_audio_s": 3.0
+      },
+      "size 15 hk-015-b": {
+        "ended": "completed",
+        "rtf": 1.15,
+        "first_audio_s": 4.4
+      },
+      "size 15 hk-015-c": {
+        "ended": "completed",
+        "rtf": 1.27,
+        "first_audio_s": 3.8
+      },
+      "size 150 hk-150-a": {
+        "ended": "completed",
+        "rtf": 0.66,
+        "first_audio_s": 8.4
+      },
+      "size 150 hk-150-b": {
+        "ended": "completed",
+        "rtf": 0.64,
+        "first_audio_s": 6.1
+      },
+      "size 150 hk-150-c": {
+        "ended": "completed",
+        "rtf": 0.68,
+        "first_audio_s": 7.8
+      },
+      "size 20 hk-020-a": {
+        "ended": "completed",
+        "rtf": 1.07,
+        "first_audio_s": 6.5
+      },
+      "size 20 hk-020-b": {
+        "ended": "completed",
+        "rtf": 1.28,
+        "first_audio_s": 7.0
+      },
+      "size 20 hk-020-c": {
+        "ended": "completed",
+        "rtf": 1.01,
+        "first_audio_s": 5.8
+      },
+      "size 240 hk-240-a": {
+        "ended": "completed",
+        "rtf": 0.54,
+        "first_audio_s": 6.0
+      },
+      "size 240 hk-240-b": {
+        "ended": "completed",
+        "rtf": 0.59,
+        "first_audio_s": 7.4
+      },
+      "size 240 hk-240-c": {
+        "ended": "completed",
+        "rtf": 0.69,
+        "first_audio_s": 7.9
+      },
+      "size 25 hk-025-a": {
+        "ended": "completed",
+        "rtf": 0.74,
+        "first_audio_s": 4.8
+      },
+      "size 25 hk-025-b": {
+        "ended": "completed",
+        "rtf": 1.09,
+        "first_audio_s": 6.3
+      },
+      "size 25 hk-025-c": {
+        "ended": "completed",
+        "rtf": 0.88,
+        "first_audio_s": 7.0
+      },
+      "size 30 hk-030-a": {
+        "ended": "completed",
+        "rtf": 1.15,
+        "first_audio_s": 10.2
+      },
+      "size 30 hk-030-b": {
+        "ended": "completed",
+        "rtf": 1.04,
+        "first_audio_s": 10.1
+      },
+      "size 30 hk-030-c": {
+        "ended": "completed",
+        "rtf": 1.03,
+        "first_audio_s": 8.9
+      },
+      "size 60 hk-060-a": {
+        "ended": "completed",
+        "rtf": 0.61,
+        "first_audio_s": 8.2
+      },
+      "size 60 hk-060-b": {
+        "ended": "completed",
+        "rtf": 0.88,
+        "first_audio_s": 9.3
+      },
+      "size 60 hk-060-c": {
+        "ended": "completed",
+        "rtf": 0.67,
+        "first_audio_s": 9.9
+      }
+    }
+  },
+  {
+    "run_id": "20261213T023917Z",
+    "report_sha256": "7b61f5c3f219398319e61561df4a3b7904b7b866100043c06242b6ef7f6781a5",
+    "commit": "4d1701c1ec51a684c5ae379673a70ebea28b91a7",
+    "model": "SM-F946W",
+    "build": "debug (flutter test)",
+    "dirty": false,
+    "native_sha256": "394b1cfb119f01198a654a99ea5d86a80f6397a9992d8158ae064f9cd7e858fb",
+    "temperature_c": {
+      "battery_c": 29.1,
+      "ap_c": 30.0
+    },
+    "order": [
+      "size 20 hk-020-b",
+      "size 25 hk-025-c",
+      "size 20 hk-020-c",
+      "size 15 hk-015-b",
+      "size 15 hk-015-c",
+      "size 240 hk-240-b",
+      "size 240 hk-240-c",
+      "size 30 hk-030-a",
+      "size 25 hk-025-a",
+      "size 100 hk-100-c",
+      "size 100 hk-100-b",
+      "size 25 hk-025-b",
+      "size 60 hk-060-b",
+      "size 150 hk-150-a",
+      "size 150 hk-150-c",
+      "size 100 hk-100-a",
+      "size 240 hk-240-a",
+      "size 30 hk-030-c",
+      "size 60 hk-060-a",
+      "size 150 hk-150-b",
+      "size 20 hk-020-a",
+      "size 15 hk-015-a",
+      "size 30 hk-030-b",
+      "size 60 hk-060-c"
+    ],
+    "reads": {
+      "size 100 hk-100-a": {
+        "ended": "completed",
+        "rtf": 0.51,
+        "first_audio_s": 4.0
+      },
+      "size 100 hk-100-b": {
+        "ended": "completed",
+        "rtf": 0.74,
+        "first_audio_s": 7.6
+      },
+      "size 100 hk-100-c": {
+        "ended": "completed",
+        "rtf": 0.5,
+        "first_audio_s": 7.0
+      },
+      "size 15 hk-015-a": {
+        "ended": "completed",
+        "rtf": 0.99,
+        "first_audio_s": 3.7
+      },
+      "size 15 hk-015-b": {
+        "ended": "completed",
+        "rtf": 1.01,
+        "first_audio_s": 3.9
+      },
+      "size 15 hk-015-c": {
+        "ended": "completed",
+        "rtf": 1.07,
+        "first_audio_s": 3.2
+      },
+      "size 150 hk-150-a": {
+        "ended": "completed",
+        "rtf": 0.77,
+        "first_audio_s": 9.0
+      },
+      "size 150 hk-150-b": {
+        "ended": "completed",
+        "rtf": 0.65,
+        "first_audio_s": 6.5
+      },
+      "size 150 hk-150-c": {
+        "ended": "completed",
+        "rtf": 0.73,
+        "first_audio_s": 8.3
+      },
+      "size 20 hk-020-a": {
+        "ended": "completed",
+        "rtf": 1.14,
+        "first_audio_s": 6.9
+      },
+      "size 20 hk-020-b": {
+        "ended": "completed",
+        "rtf": 1.06,
+        "first_audio_s": 5.9
+      },
+      "size 20 hk-020-c": {
+        "ended": "completed",
+        "rtf": 0.95,
+        "first_audio_s": 5.4
+      },
+      "size 240 hk-240-a": {
+        "ended": "completed",
+        "rtf": 0.6,
+        "first_audio_s": 6.9
+      },
+      "size 240 hk-240-b": {
+        "ended": "completed",
+        "rtf": 0.54,
+        "first_audio_s": 6.7
+      },
+      "size 240 hk-240-c": {
+        "ended": "completed",
+        "rtf": 0.55,
+        "first_audio_s": 6.8
+      },
+      "size 25 hk-025-a": {
+        "ended": "completed",
+        "rtf": 0.72,
+        "first_audio_s": 4.6
+      },
+      "size 25 hk-025-b": {
+        "ended": "completed",
+        "rtf": 1.07,
+        "first_audio_s": 6.1
+      },
+      "size 25 hk-025-c": {
+        "ended": "completed",
+        "rtf": 0.82,
+        "first_audio_s": 6.5
+      },
+      "size 30 hk-030-a": {
+        "ended": "completed",
+        "rtf": 0.91,
+        "first_audio_s": 8.2
+      },
+      "size 30 hk-030-b": {
+        "ended": "completed",
+        "rtf": 1.38,
+        "first_audio_s": 13.4
+      },
+      "size 30 hk-030-c": {
+        "ended": "completed",
+        "rtf": 0.89,
+        "first_audio_s": 7.7
+      },
+      "size 60 hk-060-a": {
+        "ended": "completed",
+        "rtf": 0.59,
+        "first_audio_s": 7.8
+      },
+      "size 60 hk-060-b": {
+        "ended": "completed",
+        "rtf": 0.81,
+        "first_audio_s": 8.6
+      },
+      "size 60 hk-060-c": {
+        "ended": "completed",
+        "rtf": 0.82,
+        "first_audio_s": 12.2
+      }
+    }
+  },
+  {
+    "run_id": "20261213T041127Z",
+    "report_sha256": "d9a2fc2faf9e065ee4a38906223d638442996c95bea5ec1b0b72c4128e205a62",
+    "commit": "4d1701c1ec51a684c5ae379673a70ebea28b91a7",
+    "model": "SM-F946W",
+    "build": "debug (flutter test)",
+    "dirty": false,
+    "native_sha256": "394b1cfb119f01198a654a99ea5d86a80f6397a9992d8158ae064f9cd7e858fb",
+    "temperature_c": {
+      "battery_c": 31.6,
+      "ap_c": 32.9
+    },
+    "order": [
+      "size 30 hk-030-b",
+      "size 20 hk-020-b",
+      "size 30 hk-030-a",
+      "size 20 hk-020-a",
+      "size 100 hk-100-b",
+      "size 240 hk-240-a",
+      "size 60 hk-060-b",
+      "size 25 hk-025-b",
+      "size 15 hk-015-b",
+      "size 60 hk-060-a",
+      "size 240 hk-240-c",
+      "size 15 hk-015-c",
+      "size 100 hk-100-a",
+      "size 240 hk-240-b",
+      "size 150 hk-150-b",
+      "size 100 hk-100-c",
+      "size 25 hk-025-a",
+      "size 60 hk-060-c",
+      "size 15 hk-015-a",
+      "size 150 hk-150-c",
+      "size 150 hk-150-a",
+      "size 25 hk-025-c",
+      "size 30 hk-030-c",
+      "size 20 hk-020-c"
+    ],
+    "reads": {
+      "size 100 hk-100-a": {
+        "ended": "completed",
+        "rtf": 0.48,
+        "first_audio_s": 3.9
+      },
+      "size 100 hk-100-b": {
+        "ended": "completed",
+        "rtf": 0.62,
+        "first_audio_s": 6.8
+      },
+      "size 100 hk-100-c": {
+        "ended": "completed",
+        "rtf": 0.55,
+        "first_audio_s": 8.1
+      },
+      "size 15 hk-015-a": {
+        "ended": "completed",
+        "rtf": 0.95,
+        "first_audio_s": 3.4
+      },
+      "size 15 hk-015-b": {
+        "ended": "completed",
+        "rtf": 1.26,
+        "first_audio_s": 4.8
+      },
+      "size 15 hk-015-c": {
+        "ended": "completed",
+        "rtf": 1.08,
+        "first_audio_s": 3.1
+      },
+      "size 150 hk-150-a": {
+        "ended": "completed",
+        "rtf": 0.82,
+        "first_audio_s": 9.4
+      },
+      "size 150 hk-150-b": {
+        "ended": "completed",
+        "rtf": 0.66,
+        "first_audio_s": 6.1
+      },
+      "size 150 hk-150-c": {
+        "ended": "completed",
+        "rtf": 0.73,
+        "first_audio_s": 9.0
+      },
+      "size 20 hk-020-a": {
+        "ended": "completed",
+        "rtf": 1.06,
+        "first_audio_s": 6.5
+      },
+      "size 20 hk-020-b": {
+        "ended": "completed",
+        "rtf": 1.03,
+        "first_audio_s": 5.7
+      },
+      "size 20 hk-020-c": {
+        "ended": "completed",
+        "rtf": 1.26,
+        "first_audio_s": 7.2
+      },
+      "size 240 hk-240-a": {
+        "ended": "completed",
+        "rtf": 0.51,
+        "first_audio_s": 6.3
+      },
+      "size 240 hk-240-b": {
+        "ended": "completed",
+        "rtf": 0.68,
+        "first_audio_s": 7.4
+      },
+      "size 240 hk-240-c": {
+        "ended": "completed",
+        "rtf": 0.65,
+        "first_audio_s": 7.5
+      },
+      "size 25 hk-025-a": {
+        "ended": "completed",
+        "rtf": 0.82,
+        "first_audio_s": 5.0
+      },
+      "size 25 hk-025-b": {
+        "ended": "completed",
+        "rtf": 1.03,
+        "first_audio_s": 5.8
+      },
+      "size 25 hk-025-c": {
+        "ended": "completed",
+        "rtf": 0.98,
+        "first_audio_s": 7.7
+      },
+      "size 30 hk-030-a": {
+        "ended": "completed",
+        "rtf": 0.91,
+        "first_audio_s": 8.1
+      },
+      "size 30 hk-030-b": {
+        "ended": "completed",
+        "rtf": 1.08,
+        "first_audio_s": 10.5
+      },
+      "size 30 hk-030-c": {
+        "ended": "completed",
+        "rtf": 1.24,
+        "first_audio_s": 10.7
+      },
+      "size 60 hk-060-a": {
+        "ended": "completed",
+        "rtf": 0.65,
+        "first_audio_s": 8.5
+      },
+      "size 60 hk-060-b": {
+        "ended": "completed",
+        "rtf": 0.75,
+        "first_audio_s": 8.0
+      },
+      "size 60 hk-060-c": {
+        "ended": "completed",
+        "rtf": 0.82,
+        "first_audio_s": 12.0
+      }
+    }
+  },
+  {
+    "run_id": "20261214T071500Z",
+    "report_sha256": "8f21a4d1a1d44830dbbd995c88e627193f236df589df3dcb3596f66e90b6306a",
+    "commit": "cd05205088569a6dbe7127ccbcef5a2f199e3125",
+    "model": "SM-F946W",
+    "build": "debug (flutter test)",
+    "dirty": false,
+    "native_sha256": "394b1cfb119f01198a654a99ea5d86a80f6397a9992d8158ae064f9cd7e858fb",
+    "temperature_c": {
+      "battery_c": 31.5,
+      "ap_c": 32.8
+    },
+    "order": [
+      "size 25 hk-025-c",
+      "size 15 hk-015-b",
+      "size 240 hk-240-b",
+      "size 30 hk-030-c",
+      "size 15 hk-015-a",
+      "size 60 hk-060-c",
+      "size 20 hk-020-c",
+      "size 20 hk-020-a",
+      "size 100 hk-100-a",
+      "size 15 hk-015-c",
+      "size 60 hk-060-b",
+      "size 60 hk-060-a",
+      "size 150 hk-150-c",
+      "size 25 hk-025-b",
+      "size 100 hk-100-c",
+      "size 30 hk-030-b",
+      "size 25 hk-025-a",
+      "size 150 hk-150-a",
+      "size 240 hk-240-c",
+      "size 150 hk-150-b",
+      "size 20 hk-020-b",
+      "size 100 hk-100-b",
+      "size 240 hk-240-a",
+      "size 30 hk-030-a"
+    ],
+    "reads": {
+      "size 100 hk-100-a": {
+        "ended": "completed",
+        "rtf": 0.52,
+        "first_audio_s": 4.4
+      },
+      "size 100 hk-100-b": {
+        "ended": "completed",
+        "rtf": 0.76,
+        "first_audio_s": 8.0
+      },
+      "size 100 hk-100-c": {
+        "ended": "completed",
+        "rtf": 0.54,
+        "first_audio_s": 7.6
+      },
+      "size 15 hk-015-a": {
+        "ended": "completed",
+        "rtf": 0.87,
+        "first_audio_s": 3.0
+      },
+      "size 15 hk-015-b": {
+        "ended": "completed",
+        "rtf": 1.01,
+        "first_audio_s": 3.9
+      },
+      "size 15 hk-015-c": {
+        "ended": "completed",
+        "rtf": 1.17,
+        "first_audio_s": 3.5
+      },
+      "size 150 hk-150-a": {
+        "ended": "completed",
+        "rtf": 0.79,
+        "first_audio_s": 9.0
+      },
+      "size 150 hk-150-b": {
+        "ended": "completed",
+        "rtf": 0.67,
+        "first_audio_s": 6.5
+      },
+      "size 150 hk-150-c": {
+        "ended": "completed",
+        "rtf": 0.74,
+        "first_audio_s": 8.6
+      },
+      "size 20 hk-020-a": {
+        "ended": "completed",
+        "rtf": 1.14,
+        "first_audio_s": 6.9
+      },
+      "size 20 hk-020-b": {
+        "ended": "completed",
+        "rtf": 1.17,
+        "first_audio_s": 6.5
+      },
+      "size 20 hk-020-c": {
+        "ended": "completed",
+        "rtf": 0.96,
+        "first_audio_s": 5.5
+      },
+      "size 240 hk-240-a": {
+        "ended": "completed",
+        "rtf": 0.64,
+        "first_audio_s": 7.9
+      },
+      "size 240 hk-240-b": {
+        "ended": "completed",
+        "rtf": 0.59,
+        "first_audio_s": 6.5
+      },
+      "size 240 hk-240-c": {
+        "ended": "completed",
+        "rtf": 0.63,
+        "first_audio_s": 7.8
+      },
+      "size 25 hk-025-a": {
+        "ended": "completed",
+        "rtf": 0.75,
+        "first_audio_s": 4.8
+      },
+      "size 25 hk-025-b": {
+        "ended": "completed",
+        "rtf": 1.03,
+        "first_audio_s": 5.8
+      },
+      "size 25 hk-025-c": {
+        "ended": "completed",
+        "rtf": 0.84,
+        "first_audio_s": 6.6
+      },
+      "size 30 hk-030-a": {
+        "ended": "completed",
+        "rtf": 1.12,
+        "first_audio_s": 10.0
+      },
+      "size 30 hk-030-b": {
+        "ended": "completed",
+        "rtf": 1.17,
+        "first_audio_s": 11.4
+      },
+      "size 30 hk-030-c": {
+        "ended": "completed",
+        "rtf": 0.86,
+        "first_audio_s": 7.6
+      },
+      "size 60 hk-060-a": {
+        "ended": "completed",
+        "rtf": 0.63,
+        "first_audio_s": 8.5
+      },
+      "size 60 hk-060-b": {
+        "ended": "completed",
+        "rtf": 0.9,
+        "first_audio_s": 9.4
+      },
+      "size 60 hk-060-c": {
+        "ended": "completed",
+        "rtf": 0.66,
+        "first_audio_s": 9.6
+      }
+    }
+  }
+]

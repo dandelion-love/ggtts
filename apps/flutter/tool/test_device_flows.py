@@ -16,6 +16,55 @@ flows = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(flows)
 
 
+class BaselineTest(unittest.TestCase):
+    def test_cold_candidate_is_replayable_without_changing_the_reference(self):
+        data = flows.ROOT / "benchmarks/calibration/fold5-30.json"
+        runs = json.loads(data.read_text(encoding="utf-8"))
+        self.assertEqual(len({r["run_id"] for r in runs}), 4)
+        self.assertEqual(len({r["commit"] for r in runs[:3]}), 1)
+        self.assertEqual(len({r["native_sha256"] for r in runs}), 1)
+        labels = {r["label"] for r in flows.ladder()}
+        for run in runs:
+            self.assertFalse(run["dirty"])
+            self.assertEqual(run["model"], "SM-F946W")
+            self.assertLessEqual(max(run["temperature_c"].values()), 33)
+            self.assertCountEqual(run["order"], labels)
+            self.assertEqual(set(run["reads"]), labels)
+            self.assertTrue(all(r["ended"] == "completed" for r in run["reads"].values()))
+        short = sorted(label for label in labels if label.startswith("size 30 "))
+        self.assertEqual(len(short), 3)
+        for metric, expected, later in (("rtf", 1.03, 1.12), ("first_audio_s", 8.9, 10.0)):
+            by_text = [flows._median([r["reads"][label][metric] for r in runs[:3]]) for label in short]
+            self.assertEqual(flows._median(by_text), expected)
+            self.assertEqual(flows._median([runs[3]["reads"][label][metric] for label in short]), later)
+
+    def test_incomplete_ladder_never_replaces_a_whole_flow(self):
+        rungs = flows.ladder()
+        reads = [{"label": rung["label"], "ended": "completed", "rtf_line": "RTF 0.9",
+                  "first_audio_s": 1.2} for rung in rungs]
+
+        def report(declared, observed):
+            return {"phone": {"model": "test"}, "commit": "abc", "dirty": False, "ladder": declared,
+                    "flows": [{"name": flows.LADDER_FLOW, "passed": True, "reads": observed}]}
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "baseline.json"
+            source = pathlib.Path(folder) / "report.json"
+            source.write_text(json.dumps(report(rungs, reads)), encoding="utf-8")
+            self.assertEqual(flows.record_baseline(source, "v1", path), 0)
+            original = path.read_bytes()
+            for declared, observed in (
+                (rungs[:-1], reads[:-1]), (rungs, reads[:-1]), (rungs, reads + reads[:1]),
+                (rungs, reads[:-1] + [dict(reads[-1], ended="stopped")]),
+                (rungs, reads[:-1] + [dict(reads[-1], first_audio_s=None)]),
+                (rungs, reads[:-1] + [dict(reads[-1], rtf_line="unmeasured")]),
+                (rungs[:-1] + [dict(rungs[-1], source="wrong")], reads),
+            ):
+                source.write_text(json.dumps(report(declared, observed)), encoding="utf-8")
+                self.assertEqual(flows.record_baseline(source, "v2", path), 1)
+                self.assertEqual(path.read_bytes(), original)
+
+
 class DefinesTest(unittest.TestCase):
     def test_every_flow_runs_with_short_defines(self):
         defines = flows.flow_defines("20261209T000000Z", list(flows.FLOWS))

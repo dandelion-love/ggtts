@@ -1,0 +1,129 @@
+{
+  "expected_delivery_offsets_ms": [
+    1200,
+    4800
+  ],
+  "ordinary_punctuation_gap_samples": 11520,
+  "pcm_digest_encoding": "SHA-256 of raw little-endian f32 samples",
+  "producer_commit": "afbe2b852c034e490ff66501225d45161ba5ad73",
+  "runs": [
+    {
+      "events": [
+        {
+          "event": "progress",
+          "index_or_count": 2,
+          "kind": 0,
+          "rate": 0,
+          "value": 4800
+        },
+        {
+          "event": "progress",
+          "index_or_count": 0,
+          "kind": 1,
+          "rate": 24000,
+          "value": 0
+        },
+        {
+          "event": "pcm",
+          "f32le_sha256": "6655ae6414f4684e7f710385abaf4b4528d6655eebbc5ce758b53968f54c9312",
+          "index": 0,
+          "offset_ms": 1200,
+          "rate": 24000,
+          "sample_end": 91680,
+          "sample_start": 0
+        },
+        {
+          "event": "progress",
+          "index_or_count": 1,
+          "kind": 1,
+          "rate": 24000,
+          "value": 0
+        },
+        {
+          "event": "pcm",
+          "f32le_sha256": "536fb3dac5f9f6cda565b24b5f13340e89f4c34a8b6fa1ac3f060675c6ab3727",
+          "index": 1,
+          "offset_ms": 6300,
+          "rate": 24000,
+          "sample_end": 115680,
+          "sample_start": 91680
+        }
+      ],
+      "f32le_sha256": "7597425c1f4a5abf904b2e29645f4db0b7c955f428e537edd4f65818d5ff7045",
+      "pause_holds": false,
+      "sample_count": 115680,
+      "speech": [
+        {
+          "f32le_sha256": "7d61cfdadd5dc2710758924407711ffe7c5fa80f26892b8470343392bbaa8bd6",
+          "sample_end": 80160,
+          "sample_start": 0
+        },
+        {
+          "f32le_sha256": "536fb3dac5f9f6cda565b24b5f13340e89f4c34a8b6fa1ac3f060675c6ab3727",
+          "sample_end": 115680,
+          "sample_start": 91680
+        }
+      ]
+    },
+    {
+      "events": [
+        {
+          "event": "progress",
+          "index_or_count": 2,
+          "kind": 0,
+          "rate": 0,
+          "value": 4800
+        },
+        {
+          "event": "progress",
+          "index_or_count": 0,
+          "kind": 1,
+          "rate": 24000,
+          "value": 12000
+        },
+        {
+          "event": "pcm",
+          "f32le_sha256": "16645bab52b6a45ce2114d6a39d98b8a9451d9c9d27d155acb9a2f20d1925626",
+          "index": 0,
+          "offset_ms": 1200,
+          "rate": 24000,
+          "sample_end": 103680,
+          "sample_start": 0
+        },
+        {
+          "event": "progress",
+          "index_or_count": 1,
+          "kind": 1,
+          "rate": 24000,
+          "value": 0
+        },
+        {
+          "event": "pcm",
+          "f32le_sha256": "536fb3dac5f9f6cda565b24b5f13340e89f4c34a8b6fa1ac3f060675c6ab3727",
+          "index": 1,
+          "offset_ms": 6300,
+          "rate": 24000,
+          "sample_end": 127680,
+          "sample_start": 103680
+        }
+      ],
+      "f32le_sha256": "8485fb35084979553001622dde6c61e6d6cc9968d038a323077fa36d52ae9299",
+      "pause_holds": true,
+      "sample_count": 127680,
+      "speech": [
+        {
+          "f32le_sha256": "7d61cfdadd5dc2710758924407711ffe7c5fa80f26892b8470343392bbaa8bd6",
+          "sample_end": 80160,
+          "sample_start": 0
+        },
+        {
+          "f32le_sha256": "536fb3dac5f9f6cda565b24b5f13340e89f4c34a8b6fa1ac3f060675c6ab3727",
+          "sample_end": 127680,
+          "sample_start": 103680
+        }
+      ]
+    }
+  ],
+  "sample_rate": 24000,
+  "unexpected_generation_delay_ms": 1500
+}

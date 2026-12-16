@@ -1369,7 +1369,7 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Live benchmark tests
         working-directory: apps/flutter
-        run: flutter test test/live_benchmark_test.dart
+        run: flutter test test/live_benchmark_test.dart test/paired_native_hold_test.dart
 
   flutter-packaging:
     name: Flutter packaging (${{ matrix.platform }}), the release's app recipe

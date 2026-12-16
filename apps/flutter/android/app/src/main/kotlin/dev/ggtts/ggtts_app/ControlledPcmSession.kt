@@ -169,9 +169,13 @@ internal class ControlledPcmSession(
     /** Passive accounting. A bad diagnostic cursor never pauses, flushes or invalidates output. */
     @Synchronized fun outputTiming(session: Long): LongArray {
         val target = requireSession(session)
+        // The adaptive callback fence and the route epoch are separate counters.
+        // Initial route discovery advances only the adaptive fence.
+        val epochBefore = target.routeRevision()
         val before = target.adaptiveObservation()
         var cursor = -1L
-        if (!diagnosticHeadReset && before.size == 3 && before[1] == 1L && before[2] == 1L) {
+        if (!diagnosticHeadReset && target.presentationValid() &&
+            before.size == 3 && before[1] == 1L && before[2] == 1L) {
             val candidate = runCatching { target.diagnosticHead() }.getOrNull()
             val after = target.adaptiveObservation()
             if (candidate != null && before.contentEquals(after)) {
@@ -184,7 +188,7 @@ internal class ControlledPcmSession(
             }
         }
         val epoch = target.routeRevision()
-        if (before.getOrNull(0) != epoch) cursor = -1L
+        if (epochBefore != epoch || !target.presentationValid()) cursor = -1L
         return longArrayOf(epoch, submitted, written, queued.toLong(), cursor, if (paused) 1L else 0L)
     }
 

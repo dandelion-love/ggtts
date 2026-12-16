@@ -49,6 +49,7 @@ class PlaybackCoordinatorTest {
         assertNull(c.outputTiming(first))
         assertEquals(0, c.init(first, 24000))
         val sink = tracks.single()
+        sink.adaptiveRoute = RouteBaseline().also { it.initialEvent(1) }
         assertEquals(8, c.push(first, FloatArray(8)))
         sink.position = 4
         assertArrayEquals(longArrayOf(0, 8, 8, 0, 4, 0), c.outputTiming(first))
@@ -59,6 +60,7 @@ class PlaybackCoordinatorTest {
         assertArrayEquals(longArrayOf(0, 8, 8, 0, -1, 0), c.outputTiming(first))
         sink.revision = 1
         sink.presentationOk = false
+        sink.adaptiveRoute!!.initialEvent(2)
         route()
         assertArrayEquals(longArrayOf(1, 8, 8, 0, -1, 0), c.outputTiming(first))
         assertEquals(0, c.stop(first))

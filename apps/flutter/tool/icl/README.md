@@ -9,7 +9,8 @@ Deleting a reference deletes its prepared file. Previously exported audio remain
 ### Story reads
 
 A prepared Qwen voice uses sentence boundaries by default for live reading and export.
-The model still splits sentences longer than 45 characters. The Android scheduler can
+The model uses its 26-character passage limit and splits longer sentences at clause
+boundaries where possible. The Android scheduler can
 batch those chunks. Named voices keep their usual playback plan. Waiting for a complete
 sentence can delay first audio, but avoids isolating a short introductory clause from
 the rest of its sentence. Explicit chunking options still apply.

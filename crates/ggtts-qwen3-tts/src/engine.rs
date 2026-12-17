@@ -134,12 +134,14 @@ pub fn batch_planning(profile: Profile, voice: &Voice) -> Profile {
 
 /// ICL replays the reference at every chunk. The short opening clauses chosen for
 /// named speakers can produce silence or dropped words with that prompt. Keep the
-/// model's sentence boundaries and length cap without the live or balanced planner.
+/// sentence boundaries and use the model's shorter passage limit so longer
+/// sentences can break at a clause before the model drops their last words.
 /// The scheduler can still generate several of these chunks in parallel.
 fn voice_profile(base: Profile, voice: &Voice, has_reference: bool) -> Profile {
     if has_reference {
         Profile {
             split_at_sentence_end: true,
+            story_ceiling: base.passage_ceiling.min(base.story_ceiling),
             ..base
         }
     } else {
@@ -1328,7 +1330,7 @@ mod batch_planning_tests {
             let named = super::voice_profile(base, &voice, false);
             assert_eq!(named, batch_planning(base, &voice));
             let cloned = super::voice_profile(base, &voice, true);
-            assert_eq!(cloned.story_ceiling, base.story_ceiling);
+            assert_eq!(cloned.story_ceiling, base.passage_ceiling);
             for mode in [PlanningMode::Playback, PlanningMode::Offline] {
                 let options = Options::default();
                 let p = options.chunk_profile_for(&cloned, mode);
@@ -1342,6 +1344,16 @@ mod batch_planning_tests {
                 assert_ne!(control[0].text, opening);
             }
         }
+    }
+
+    #[test]
+    fn reference_splits_a_long_question_at_a_clause() {
+        let p = super::voice_profile(crate::PROFILE, &Voice::default(), true);
+        let text = "直到對面賣報紙嘅伯伯行過嚟，笑住問佢，仲記唔記得舊年打風嗰晚呀？";
+        let chunks = ggtts_core::text::plan(&p, &[text.into()], p.story_ceiling).unwrap();
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[1].text, "仲記唔記得舊年打風嗰晚呀？");
+        assert_eq!(chunks.iter().map(|c| c.text.as_str()).collect::<String>(), text);
     }
 
     #[test]

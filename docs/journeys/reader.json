@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "component": "Reader",
+  "component": "Reader", "surface": "Flutter",
   "start": "input",
   "nodes": [
     {

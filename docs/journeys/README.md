@@ -1,12 +1,18 @@
-# Reader journeys
+# ggtts user journeys
 
-[Explore the reader](reader.md) · [Run Widgetbook](../../apps/widgetbook/README.md)
+[Explore Speak and Render](reader.md) · [Run Widgetbook](../../apps/widgetbook/README.md)
 
-The map follows a fresh read. Widgetbook simulates generation and the audio clock. A shared playback step can be reached from either completed story. The two examples in the review outline link to their own rows. A generation failure is tested in the app and has no separate preview.
+<!-- catalog:start -->
+| Journey | Surface | Steps | Preview |
+| --- | --- | ---: | --- |
+| [Reader](reader.md) | Flutter | 10 | Widgetbook |
+<!-- catalog:end -->
+
+Follow a path in the diagram, then use its table to open the acceptance example, preview, evidence or capture. The examples describe expected behavior. Cucumber compiles them for indexing. It does not drive the product. A link to a test identifies a declaration. Check its assertions and run history before drawing conclusions about coverage.
 
 ## Edit and verify
 
-Use Node 22 or later in this directory. GitHub renders the generated Mermaid flowchart directly. The local syntax check uses the locked Mermaid version.
+Run these commands here with Node 22 or later. Commit the inputs and generated changes together.
 
 ```sh
 npm ci --ignore-scripts
@@ -14,13 +20,11 @@ npm run generate
 npm test
 ```
 
-Commit the input and regenerated Markdown and Dart together. CI runs the drift check and Flutter tests. The generator replaces only the marked section of each guide. The surrounding narrative and screenshot comparisons remain editable.
-
 ## Model version 1
 
-- In [reader.json](reader.json), give each step a stable Dart identifier and a short label. Set the start step and list transitions as source, action, destination. Cycles are allowed. Every step must be reachable.
-- A story title creates a Widgetbook entry in JSON order. Implement its behavior in the matching preview switch. Omitting the title keeps an evidence-only step off the menu.
-- Give each [scenario](reader.feature) one unique tag. Reference it without the @ sign. For an outline append a colon and the first column of the example row, such as `review:Render`. Every compiled example must be linked.
-- Supply the repository-relative Flutter test file and the exact single-quoted test title. The generator links its declaration. A matching title establishes a reference only. Cucumber parses examples but does not execute Flutter steps.
-- Optional PNG captures use paths relative to this directory. Label simulations explicitly. Current device evidence is limited to the instrumented Tab S9 records under `../android/data/`.
-- For a new component, add its lower-case basename to the list in generate.mjs, create matching JSON, feature and Markdown files with the same marker pair, and include the generated Dart part in its preview. Register the component in Widgetbook. Keep voice setup separate from generating speech.
+- Create matching lower-case JSON, feature and Markdown files. Use [system.json](system.json) for an evidence-only guide or [reader.json](reader.json) for a preview. The component lowercased must match the basename. Supply a surface and an optional display title. Copy the journey marker pair into the guide. Text outside the markers remains editable.
+- Set the start step, give each node a stable identifier and short label, and list transitions as source, action, destination. Cycles are allowed. Every step must be reachable.
+- Give each scenario one unique tag and reference it without the @ sign. For an outline append a colon and the first column of the example row, such as `review:Render`. Map every compiled example once.
+- For Widgetbook, a story title creates an enum entry in JSON order. Include the generated part in the preview, implement the matching switch and register the component. Set `external: true` for a guide with no preview, including system UI and command-line flows.
+- Supply one evidence object per step. Use repository-relative path and anchor. For dart use the exact single-quoted test title on one line. The original test pair remains valid. For kotlin, rust and python use the exact test function name. The checker recognizes simple declarations only. For source use a unique literal excerpt and explain its limits in `limit`. For gap omit path and anchor and explain what remains unverified in `limit`.
+- For an optional PNG, record its relative path, kind, SHA-256 and repository-relative provenance source in [captures.json](captures.json). Review the origin before assigning a device label. The hash pins the image to the reviewed entry. Simulations use the Simulation label.

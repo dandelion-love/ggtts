@@ -953,17 +953,63 @@ void main() {
       await harness.close();
     }
   });
+  testWidgets('Speak replays a saved match without offering Save or Discard', (
+    tester,
+  ) async {
+    final plays = <String>[];
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      replayTesting: true,
+      replayPlay: (path) async {
+        plays.add(path);
+      },
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.tap('Save read');
+      await harness.waitText('Read saved.');
+      await harness.waitSpeakReady();
+      final library = SavedReads(harness.root);
+      final saved = (await tester.runAsync(library.list))!.single;
+      expect((await tester.runAsync(library.completedPending))!, isEmpty);
+      await harness.speak();
+      await harness.waitText('Playing the saved read…');
+      await tester.pump();
+      expect(plays, [saved.audioPath]);
+      expect(harness.events.where((e) => e == 'worker'), hasLength(1));
+      await harness.tap('Stop');
+      await harness.waitText('Replay stopped.');
+      await harness.waitSpeakReady();
+      expect(find.text('Save read'), findsNothing);
+      expect(find.text('Discard read'), findsNothing);
+      expect(find.text('Render again'), findsOneWidget);
+      await harness.tap('Render');
+      await harness.waitFor('worker', count: 2);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      expect(plays, [saved.audioPath]);
+      expect(
+        (await tester.runAsync(library.list))!.single.audioPath,
+        saved.audioPath,
+      );
+      expect((await tester.runAsync(library.completedPending))!, hasLength(1));
+    } finally {
+      await harness.close();
+    }
+  });
   testWidgets(
-    'Speak generates again after the only match moves to Saved reads',
+    'a saved replay completes in the player and a later failure renders safely',
     (tester) async {
-      final plays = <String>[];
+      final ends = StreamController<void>.broadcast();
       final harness = await Harness.start(
         tester,
         realPending: true,
         replayTesting: true,
-        replayPlay: (path) async {
-          plays.add(path);
-        },
+        replayEnds: ends.stream,
       );
       try {
         await harness.speak();
@@ -974,18 +1020,44 @@ void main() {
         await harness.waitText('Read saved.');
         await harness.waitSpeakReady();
         final library = SavedReads(harness.root);
-        expect((await tester.runAsync(library.list))!, hasLength(1));
-        expect((await tester.runAsync(library.completedPending))!, isEmpty);
+        final saved = (await tester.runAsync(library.list))!.single;
         await harness.speak();
+        await harness.waitText('Playing the saved read…');
+        ends.add(null);
+        await harness.waitText('Replay complete.');
+        await harness.waitSpeakReady();
+        expect(find.text('Save read'), findsNothing);
+        expect(find.text('Discard read'), findsNothing);
+        final player = tester.widget<CompletedReadPlayer>(
+          find.byType(CompletedReadPlayer),
+        );
+        expect(player.path, saved.audioPath);
+        expect(harness.events.where((e) => e == 'worker'), hasLength(1));
+
+        await harness.speak();
+        await harness.waitText('Playing the saved read…');
+        ends.addError(StateError('decoder failed'));
         await harness.waitFor('worker', count: 2);
         harness.worker!.send('done');
         await harness.waitSpeakReady();
-        expect(plays, isEmpty);
+        expect(
+          (await tester.runAsync(library.list))!.single.audioPath,
+          saved.audioPath,
+        );
+        expect(
+          (await tester.runAsync(library.completedPending))!,
+          hasLength(1),
+        );
+        final observation =
+            tester.state(find.byType(ReadPage)) as ReplayHandoffObservation;
+        expect(observation.replayHandoffForTesting, isNull);
       } finally {
         await harness.close();
+        await ends.close();
       }
     },
   );
+
   testWidgets('saved replay hides live diagnostics and stops cleanly', (
     tester,
   ) async {
@@ -1510,6 +1582,7 @@ class Harness {
     bool realPending = false,
     bool replayTesting = false,
     Future<void> Function(String)? replayPlay,
+    Stream<void>? replayEnds,
     bool failRecovery = false,
     bool delayInitial = false,
     bool delayManagerScan = false,
@@ -1597,6 +1670,7 @@ class Harness {
               )
             : null,
         home: ReadPage(
+          replayEndsForTesting: replayEnds,
           replayPlayForTesting:
               replayPlay ?? (replayTesting ? (_) async {} : null),
           offlineExportEnabledOverride: offlineExportEnabled,

@@ -13,9 +13,16 @@ Feature: Review Cantonese speech at a convenient time
 
     @live
     Scenario: Listen to a new passage immediately
-      Given no pending read matches the passage
+      Given no eligible saved or pending read matches the passage
       When I choose Speak
       Then playback starts as speech is generated
+
+    @reuse
+    Scenario: Speak again after saving
+      Given I saved the only matching recording
+      When I choose Speak with the same text, model, voice and render settings
+      Then the saved audio plays without another generation
+      And the reader offers no Save or Discard action for that copy
 
     @silent
     Scenario: Prepare quietly even with a pending match

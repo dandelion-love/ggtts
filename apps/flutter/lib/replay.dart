@@ -93,10 +93,13 @@ bool mayReplayRead({
 /// The options key a read's stage stores its replay key under.
 const replayKeyOption = 'replay_key';
 
-/// The newest completed, unsaved read whose stored key is [key], or null.
-/// Only a stage marked ready holds a whole read: a stopped read's stage is
-/// discarded and a failed one is never marked, so neither is ever replayed.
-Future<PendingReadInfo?> findReplay(SavedReads library, String key) async {
+/// The token identifies the completed player. Only pending audio can be
+/// published or discarded through the reader.
+typedef ReplayMatch = ({String token, String audioPath, bool pending});
+
+/// Compare original completion times across both stores. A pending match
+/// wins a tie so the latest unsaved take remains available to save.
+Future<ReplayMatch?> findReplay(SavedReads library, String key) async {
   PendingReadInfo? best;
   for (final read in await library.completedPending()) {
     if (read.invalid || read.options[replayKeyOption] != key) continue;
@@ -104,7 +107,16 @@ Future<PendingReadInfo?> findReplay(SavedReads library, String key) async {
       best = read;
     }
   }
-  return best;
+  final saved = await library.newestSavedMatch(
+    replayKeyOption,
+    key,
+    newerThan: best?.completedAt,
+  );
+  if (saved != null) {
+    return (token: saved.id, audioPath: saved.audioPath, pending: false);
+  }
+  if (best == null) return null;
+  return (token: best.token, audioPath: best.audioPath, pending: true);
 }
 
 /// How many completed, unsaved reads the device keeps for replay.

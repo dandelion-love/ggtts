@@ -42,11 +42,24 @@ Feature: Keep or replay a recording
     When I recover it
     Then the player follows the published path
 
-  @fresh
+  @savedReplay
   Scenario: Speak after saving
     Given the only match was saved
     When I choose Speak
-    Then a worker runs again
+    Then the saved file plays without starting another worker
+    And Save and Discard stay hidden
+
+  @savedFinish
+  Scenario: Finish a saved replay
+    Given the player is replaying a saved take
+    When playback finishes
+    Then the completed player keeps the saved file selected
+
+  @newest
+  Scenario: Compare saved and pending takes
+    Given several takes have the same replay key
+    When I save an older take and choose Speak
+    Then the most recently completed eligible take still wins
 
   @play
   Scenario: Play from Saved reads

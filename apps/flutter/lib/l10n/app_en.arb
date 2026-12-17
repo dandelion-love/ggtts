@@ -777,6 +777,7 @@
   "readerReadFailed": "Read failed.",
   "readerPlayingSaved": "Playing the saved read…",
   "readerSavedPlayFailed": "The saved audio did not play; rendering the read.",
+  "readerReplayComplete": "Replay complete.",
   "readerReplayStopped": "Replay stopped.",
   "readerSwitchingChapter": "Switching chapter…",
   "readerStopping": "Stopping...",

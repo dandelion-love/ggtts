@@ -245,6 +245,48 @@ class SavedReads {
     await staging.delete(recursive: true);
   }
 
+  /// Save renames the entire stage, preserving the original ready marker.
+  /// Skip older files before reading potentially large text and option maps.
+  Future<({String id, String audioPath})?> newestSavedMatch(
+    String option,
+    String value, {
+    DateTime? newerThan,
+  }) async {
+    if (!await root.exists()) return null;
+    ({String id, String audioPath})? best;
+    await for (final entity in root.list(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final id = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
+      if (!_idPattern.hasMatch(id)) continue;
+      final marker = '${entity.path}${Platform.pathSeparator}ready';
+      try {
+        if (!await _regularFile(marker)) continue;
+        final completed = (await FileStat.stat(marker)).modified.toUtc();
+        if (newerThan != null && !completed.isAfter(newerThan)) continue;
+        final metadata = await _metadata(
+          '${entity.path}${Platform.pathSeparator}read.json',
+          id,
+        );
+        final savedAt = metadata['saved_at'];
+        if (savedAt is! String ||
+            DateTime.tryParse(savedAt) == null ||
+            metadata['options'][option] != value ||
+            !await _ready(marker) ||
+            !await _regularFile(_audio(id))) {
+          continue;
+        }
+        best = (id: id, audioPath: _audio(id));
+        newerThan = completed;
+      } on FileSystemException {
+        // A removed or unreadable entry cannot disqualify other matches.
+        continue;
+      } on FormatException {
+        continue;
+      }
+    }
+    return best;
+  }
+
   Future<List<SavedRead>> list() async {
     if (!await root.exists()) return [];
     final reads = <SavedRead>[];

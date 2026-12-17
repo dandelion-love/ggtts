@@ -28,6 +28,15 @@
       }
     },
     {
+      "id": "reuse",
+      "label": "Replay matching saved audio",
+      "example": "reuse",
+      "test": [
+        "apps/flutter/test/read_control_integration_test.dart",
+        "Speak replays a saved match without offering Save or Discard"
+      ]
+    },
+    {
       "id": "render",
       "label": "Generate without sound",
       "story": "Render silently",
@@ -127,7 +136,10 @@
     }
   ],
   "edges": [
-    ["input", "Speak", "speak"],
+    ["input", "Speak without a match", "speak"],
+    ["input", "Speak with saved match", "reuse"],
+    ["reuse", "Finish", "completedSpeak"],
+    ["reuse", "Cannot play", "speak"],
     ["input", "Render", "render"],
     ["speak", "Finish", "completedSpeak"],
     ["render", "Finish", "completedRender"],

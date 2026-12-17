@@ -407,6 +407,7 @@
   "readerReadFailed": "朗讀失敗。",
   "readerPlayingSaved": "正在播放已儲存的朗讀…",
   "readerSavedPlayFailed": "無法播放已儲存的音訊，正在重新生成。",
+  "readerReplayComplete": "重播完畢。",
   "readerReplayStopped": "已停止重播。",
   "readerSwitchingChapter": "正在切換章節…",
   "readerStopping": "正在停止…",

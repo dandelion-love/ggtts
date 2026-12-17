@@ -1,0 +1,77 @@
+{
+  "@@locale": "en",
+  "settingsTitle": "Settings",
+  "settingsDisplayLanguage": "Display language",
+  "settingsLanguageEnglish": "English",
+  "settingsLanguageHongKong": "繁體中文（香港）",
+  "settingsLanguageSaveFailed": "Display language could not be saved. Try again.",
+  "settingsLoadFailed": "Settings could not be opened. Check the settings file and try again.",
+  "settingsPickFailed": "Could not select or import the file. Please try again.",
+  "settingsChooseModel": "Choose model file",
+  "settingsChooseCodec": "Choose codec file",
+  "settingsChooseVoice": "Choose voice file",
+  "settingsDevice": "Device",
+  "settingsDefault": "Default",
+  "settingsDecoderRuntime": "Decoder runtime",
+  "settingsDecoderRuntimeHelp": "Prepare the model to list the runtimes it supports.",
+  "settingsFastestDefault": "Fastest available (default)",
+  "settingsSavedChoice": "{choice} (saved)",
+  "@settingsSavedChoice": {
+    "placeholders": {
+      "choice": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsScheduler": "Scheduler",
+  "settingsSchedulerHelp": "Prepare the model to list the schedulers it supports.",
+  "settingsSchedulerDescription": "How a read draws and decodes its chunks.",
+  "settingsThreads": "Threads (blank for default)",
+  "settingsNeedVoice": "Choose a prepared reference voice for this model.",
+  "settingsThreadsNumber": "Threads must be a whole number.",
+  "settingsAdaptiveNumber": "Adaptive buffer wait must be a whole number from 0 to 20000 ms.",
+  "settingsPrebufferNumber": "Playback prebuffer must be a whole number.",
+  "settingsSaveFailed": "Settings could not be saved. Check access to the settings folder and try again.",
+  "settingsSave": "Save settings",
+  "settingsLoading": "Loading…",
+  "settingsModels": "Models",
+  "settingsModelsHelp": "Choose a published voice model or use your own files.",
+  "settingsModelSearch": "Find a model",
+  "settingsModelSelected": "Selected: {model}",
+  "@settingsModelSelected": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsNoModels": "No matching published models.",
+  "settingsMoreModels": "Show more models",
+  "settingsManualModel": "Manual model files",
+  "settingsManualModelHelp": "Choose your own model, codec and prepared voice",
+  "settingsPreparedVoiceHelp": "Choose a prepared reference voice to use this model.",
+  "settingsKittenLicense": "Powered by KittenML. Model: Stellon Labs Community License; decoder: MIT.",
+  "settingsPreparedVoicePath": "Prepared voice file path",
+  "settingsEngine": "Engine",
+  "settingsAutomatic": "Automatic",
+  "settingsFakeSaved": "Fake test engine (saved)",
+  "settingsFilePickerHelp": "Choose a file or enter an app-readable path. Android keeps selected documents in their original location.",
+  "settingsModelPath": "Model file path (blank for default)",
+  "settingsCodecPath": "Codec file path (blank for default)",
+  "settingsVoicePath": "Prepared voice file path (optional)",
+  "settingsPicking": "Selecting or importing a file…",
+  "settingsRuntime": "Runtime",
+  "settingsRuntimeHelp": "Choose how the engine runs.",
+  "settingsLiteRtPath": "LiteRT decoder file path",
+  "settingsLiteRtOptional": "Optional. With the decoder exported to LiteRT (.tflite), the fastest LiteRT runtime that loads decodes, GPU fp16 first; without one, ggml.",
+  "settingsLiteRtRequired": "The codec decoder exported to LiteRT (.tflite), as an app-readable path.",
+  "settingsAdaptiveWait": "Adaptive buffer wait (ms; blank or 0 = off)",
+  "settingsAdaptiveWaitHelp": "Optional gate wait, up to 20000 ms.",
+  "settingsPrebuffer": "Playback prebuffer in ms (blank or 0: off)",
+  "settingsPrebufferHelp": "Optional, 0–20000. Requires a compatible output; may increase waiting.",
+  "settingsCache": "Engine cache",
+  "settingsCacheDefault": "Standard location",
+  "settingsCacheCustom": "Custom location",
+  "settingsCacheSharedHelp": "Published models use the shared folder selected when downloading.",
+  "settingsCachePath": "Cache folder (blank for default)"
+}

@@ -5736,10 +5736,25 @@ class _ReadPageState extends State<ReadPage>
           MaterialPageRoute(builder: (_) => SavedReadsPage(library: library)),
         );
         await _refreshPending(reconcileCurrent: true);
+        await _reconcileCompletedRead(library);
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
+  }
+
+  Future<void> _reconcileCompletedRead(SavedReads library) async {
+    final source = _completedRead;
+    if (!mounted || source == null || await File(source.path).exists()) return;
+    final saved = await library.list();
+    if (!mounted || _completedRead != source) return;
+    for (final read in saved) {
+      if (read.id == source.token && !read.invalid && !read.missing) {
+        setState(() => _selectCompletedRead(source.token, read.audioPath));
+        return;
+      }
+    }
+    setState(() => _completedRead = null);
   }
 
   // A change solely to this reader-owned output option does not affect the

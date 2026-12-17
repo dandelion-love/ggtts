@@ -11,6 +11,34 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.12 (2026-12-17)
+
+### Choose how to read
+
+- **Speak** starts playback while the reader generates speech. **Render** generates a new recording silently, without waiting for the playback device. Press Play when you are ready.
+- After either mode completes, use Play, Pause, the seek bar and Restart on the completed file. Replaying it does not run the model again. Stopping a new render discards unfinished audio.
+- The reader shows progress without the old animated chunk graph. Advanced retains the selectable timing chart. The player shows time in the saved file. It does not claim exact character alignment.
+- The [Tab S9 playback check and screenshots](https://github.com/dandelion-love/ggtts/tree/v1.0.12/docs/android/data/playback-tabs9-v1.0.12) cover an instrumented development build. Silent generation took less time in three matched examples. The sample is too small for a general speed claim.
+
+### Display language
+
+English is the default. Choose **繁體中文（香港）** in Settings to use Traditional Chinese. This changes the interface independently of the text, speech language and voice. [See the Tab S9 language switch and playback test](https://github.com/dandelion-love/ggtts/tree/v1.0.12/docs/android/data/language-tabs9-v1.0.12). The [English](https://github.com/dandelion-love/ggtts/blob/v1.0.12/apps/flutter/lib/l10n/app_en.arb) and [Hong Kong](https://github.com/dandelion-love/ggtts/blob/v1.0.12/apps/flutter/lib/l10n/app_zh_Hant_HK.arb) messages are standard Flutter ARB resources.
+
+### Android installation
+
+The Flutter APK still uses a debug signing certificate. Preserve your saved reads and settings before replacing an older installation. Android may refuse an in-place update when certificates differ. See [signing compatibility](https://github.com/dandelion-love/ggtts/issues/1064).
+
+### Measured speed
+
+On each reference device, all 24 scored passages completed after cooldown and warm-up. The summary covers these two runs. The promotion gate has its own results.
+
+- **unfolded Galaxy Z Fold5.** Estimated retained start median 7.83 s, worst 16.19 s across 24/24. Largest modeled delivery shortage 928 ms across 24/24. Aggregate retained RTF 0.819 (v1.0.11 reference 0.838).
+- **Galaxy Tab S9.** Estimated retained start median 6.49 s, worst 9.94 s across 24/24. Largest modeled delivery shortage 140 ms across 24/24. Aggregate retained RTF 0.682 (v1.0.11 reference 0.682).
+
+The reported retained onset and shortages are timeline estimates. No acoustic measurements were taken.
+
+[Fold5 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/benchmark-fold5.json) · [Tab S9 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/benchmark-tabs9.json) · [Screenshots](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/benchmark-screens.zip) · [Offline timing replay](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/timing-replay.zip) · [Reference guide and verification](https://github.com/dandelion-love/ggtts/blob/v1.0.12/benchmarks/releases/v1.0.12/README.md)
+
 ## v1.0.11 (2026-12-17)
 
 ### Added

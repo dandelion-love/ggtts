@@ -962,6 +962,50 @@ void main() {
       await harness.close();
     }
   });
+  testWidgets(
+    'recovering the current read moves its transport to the saved file',
+    (tester) async {
+      final harness = await Harness.start(tester, realPending: true);
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        await harness.waitText('1 unsaved read on this device — manage');
+        final player = find.byType(CompletedReadPlayer);
+        final stagePath = tester.widget<CompletedReadPlayer>(player).path;
+
+        await harness.tap('1 unsaved read on this device — manage');
+        await harness.waitText('Completed reads to recover');
+        await tester.tap(find.byTooltip('Recover'));
+        final library = SavedReads(harness.root);
+        List<SavedRead> saved = [];
+        for (var i = 0; i < 100 && saved.isEmpty; i++) {
+          await harness.tick();
+          saved = (await tester.runAsync(library.list))!;
+        }
+        final published = saved.single.audioPath;
+        expect(published, isNot(stagePath));
+        await tester.pageBack();
+        await tester.pump();
+        for (var i = 0; i < 100; i++) {
+          await harness.tick();
+          if (player.evaluate().isNotEmpty &&
+              tester.widget<CompletedReadPlayer>(player).path == published) {
+            break;
+          }
+        }
+        expect(tester.widget<CompletedReadPlayer>(player).path, published);
+        expect(
+          harness.events.where((event) => event == 'worker'),
+          hasLength(1),
+        );
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
   testWidgets('multiple completed reads survive another failure and restart', (
     tester,
   ) async {

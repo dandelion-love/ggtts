@@ -132,6 +132,21 @@ pub fn batch_planning(profile: Profile, voice: &Voice) -> Profile {
     }
 }
 
+/// ICL replays the reference at every chunk. The short opening clauses chosen for
+/// named speakers can produce silence or dropped words with that prompt. Keep the
+/// model's sentence boundaries and length cap without the live or balanced planner.
+/// The scheduler can still generate several of these chunks in parallel.
+fn voice_profile(base: Profile, voice: &Voice, has_reference: bool) -> Profile {
+    if has_reference {
+        Profile {
+            split_at_sentence_end: true,
+            ..base
+        }
+    } else {
+        batch_planning(base, voice)
+    }
+}
+
 /// Whether a batched read refills a stopped chunk's row with the next chunk (#811), from `GGTTS_BATCH_REFILL`: on
 /// unless it is `0`. Off, the batched scheduler draws batches of [`BATCH_ROWS`](crate::talker::BATCH_ROWS) chunks,
 /// each as long as its longest. A chunk's tokens are the same either way.
@@ -302,7 +317,7 @@ impl Qwen3Tts {
         // The runtime that loaded, so the backend and every report name it rather than "auto".
         voice.codec_runtime = runtime.to_string();
         Ok(Self {
-            profile: batch_planning(crate::profile_for(talker.model_size()), &voice),
+            profile: voice_profile(crate::profile_for(talker.model_size()), &voice, talker.has_reference()),
             info: EngineInfo {
                 family: "qwen3-tts".into(),
                 backend: match (voice.device.is_cuda(), voice.codec_runtime.as_str()) {
@@ -1298,6 +1313,50 @@ mod tests {
 #[cfg(test)]
 mod batch_planning_tests {
     use super::{batch_planning, Voice, BATCH_OPENING};
+
+    #[test]
+    fn reference_keeps_whole_sentences_in_playback_and_export() {
+        use ggtts_core::{options::Options, planning::PlanningMode, text::plan};
+        let voice = Voice {
+            auto_batches: true,
+            ..Voice::default()
+        };
+        let opening = "落咗成晚雨，朝早六點，阿晴照舊去碼頭開舖。";
+        let next = "佢打開咗把紅遮。";
+        let paragraphs = [format!("{opening}{next}").repeat(3)];
+        for base in [crate::PROFILE, crate::PROFILE_0B6] {
+            let named = super::voice_profile(base, &voice, false);
+            assert_eq!(named, batch_planning(base, &voice));
+            let cloned = super::voice_profile(base, &voice, true);
+            assert_eq!(cloned.story_ceiling, base.story_ceiling);
+            for mode in [PlanningMode::Playback, PlanningMode::Offline] {
+                let options = Options::default();
+                let p = options.chunk_profile_for(&cloned, mode);
+                let chunks = plan(&p, &paragraphs, p.story_ceiling).unwrap();
+                assert_eq!(
+                    chunks.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+                    [opening, next, opening, next, opening, next]
+                );
+                let p = options.chunk_profile_for(&named, mode);
+                let control = plan(&p, &paragraphs, p.story_ceiling).unwrap();
+                assert_ne!(control[0].text, opening);
+            }
+        }
+    }
+
+    #[test]
+    fn reference_respects_shorter_explicit_ceiling_for_long_sentences() {
+        use ggtts_core::{options::Options, text::plan};
+        let base = super::voice_profile(crate::PROFILE, &Voice::default(), true);
+        let mut opts = Options::default();
+        opts.render.chunk_ceiling = Some(12);
+        let p = opts.chunk_profile(&base);
+        let text = "落咗成晚雨，朝早六點，阿晴照舊去碼頭開舖。";
+        let chunks = plan(&p, &[text.into()], p.story_ceiling).unwrap();
+        assert!(chunks.len() > 1);
+        assert!(chunks.iter().all(|c| c.text.chars().count() <= 12));
+        assert_eq!(chunks.iter().map(|c| c.text.as_str()).collect::<String>(), text);
+    }
 
     /// #971: a voice that batches under `auto` plans for its rows with a short opener, and #1003 its hold caps; one that
     /// does not, or one drawn a row at a time (speculative codebooks), keeps the protocol profile as it is.

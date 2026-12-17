@@ -6,6 +6,14 @@ speaker, ideally 5–10 seconds in a quiet room. Save, then tap **Use**. The sel
 applies to reading and offline export until you change voices or restart the app.
 Deleting a reference deletes its prepared file. Previously exported audio remains.
 
+### Story reads
+
+A prepared Qwen voice uses sentence boundaries by default for live reading and export.
+The model still splits sentences longer than 45 characters. The Android scheduler can
+batch those chunks. Named voices keep their usual playback plan. Waiting for a complete
+sentence can delay first audio, but avoids isolating a short introductory clause from
+the rest of its sentence. Explicit chunking options still apply.
+
 ## Build
 
 Use Linux, the normal Flutter Android prerequisites, CMake, Ninja, the NDK and a Python

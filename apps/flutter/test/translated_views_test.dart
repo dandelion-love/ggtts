@@ -9,6 +9,10 @@ import 'package:ggtts_app/read_timing.dart';
 import 'package:ggtts_app/read_timing_view.dart';
 import 'package:ggtts_app/queue_status.dart';
 
+import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/playback_timeline.dart';
+
+import '../integration_test/flow_display_settings.dart';
 import 'read_timing_fixture.dart';
 
 void main() {
@@ -26,6 +30,38 @@ void main() {
     ],
     home: Scaffold(body: child),
   );
+  testWidgets('flow collector sees English queue and RTF on both platforms', (
+    tester,
+  ) async {
+    final platform = tester.binding.platformDispatcher;
+    addTearDown(platform.clearLocalesTestValue);
+    for (final locale in [hk, const Locale('en')]) {
+      platform.localesTestValue = [locale];
+      await tester.pumpWidget(
+        ReadApp(
+          key: ValueKey(locale),
+          openDisplaySettings: flowDisplaySettings,
+          home: const Scaffold(
+            body: Column(
+              children: [
+                SoftwareQueueStatus(
+                  value: QueueDisplay(QueueDisplayState.empty),
+                ),
+                PlaybackTimeline(deliveries: [DeliveryTiming(200, 400)]),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Buffer empty'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('real_time_summary'))).data,
+        'RTF 0.50: generation time 0.2 s for 0.4 s of audio',
+      );
+    }
+  });
+
   test('Both languages supply each visible supporting message', () {
     Map<String, dynamic> arb(String lang) =>
         jsonDecode(File('lib/l10n/app_$lang.arb').readAsStringSync())

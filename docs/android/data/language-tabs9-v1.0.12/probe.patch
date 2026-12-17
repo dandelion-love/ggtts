@@ -1,0 +1,240 @@
+--- a/apps/flutter/integration_test/app_flows_test.dart
++++ b/apps/flutter/integration_test/app_flows_test.dart
+@@ -22,7 +22,10 @@
+ import 'package:ggtts_app/ggtts.dart';
+ import 'package:ggtts_app/saved_reads.dart';
+ 
+-import 'flow_display_settings.dart';
++import 'package:flutter/services.dart' show rootBundle;
++import 'package:crypto/crypto.dart' show sha256;
++import 'package:ggtts_app/live_benchmark.dart';
++import 'package:ggtts_app/completed_read_player.dart';
+ import 'replay_check.dart';
+ 
+ // Texts come from the runner, which reads them from the repository's public
+@@ -179,7 +182,7 @@
+       RepaintBoundary(
+         key: boundary,
+         child: offlineEpub.isEmpty
+-            ? const ReadApp(openDisplaySettings: flowDisplaySettings)
++            ? const ReadApp()
+             : MaterialApp(
+                 locale: const Locale('en'),
+                 home: ReadPage(
+@@ -697,6 +700,188 @@
+ void main() {
+   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+   setUpAll(_loadTexts);
++  flow('display-language-probe', (d) async {
++    final tester = d.tester;
++    final reader = find.byType(ReadPage);
++    final player = find.byType(CompletedReadPlayer);
++    final textBox = find.byKey(const Key('text'));
++    final settingsPicker = find.byKey(const Key('display_language'));
++    final english = const Locale('en');
++    final hongKong = const Locale.fromSubtags(
++      languageCode: 'zh', scriptCode: 'Hant', countryCode: 'HK',
++    );
++    final home = await readAppSupportDirectory();
++    final uiFile = File('${home.path}/reader-ui.json');
++    final engineFile = await settingsFile();
++    Future<String?> engineDigest() async => await engineFile.exists()
++        ? sha256.convert(await engineFile.readAsBytes()).toString()
++        : null;
++    final engineBefore = await engineDigest();
++    if (await uiFile.exists()) throw StateError('Expected no existing UI preference');
++
++    Future<void> check(Finder finder, String expected) async {
++      await d.waitAny([finder], const Duration(seconds: 20), what: expected);
++    }
++
++    var step = 0;
++    Future<void> tap(Finder finder, String expected) async {
++      await check(finder, expected);
++      final name = 'tap-${++step}';
++      await d.screenshot('$name-before');
++      await d.tap(finder);
++      await d.screenshot('$name-after');
++    }
++
++    Future<void> shot(String name) async {
++      d.record.screenshots.add(await d.screenshot(name));
++      await writeRecord(d.record);
++    }
++
++    final profile = LiveBenchmarkProfile.parse(
++      await rootBundle.loadString(liveBenchmarkProfileAsset),
++    );
++    final fixture = profile.order.singleWhere((line) => line.id == 'hk-060-b');
++    await d.ready();
++    final readerState = tester.state(reader);
++    if (Localizations.localeOf(tester.element(textBox)) != english) {
++      throw StateError('Default display locale did not remain English');
++    }
++    await d.screenshot('input-before');
++    await d.enterText(fixture.text);
++    FocusManager.instance.primaryFocus?.unfocus();
++    await d.pump(200);
++    await d.screenshot('input-after');
++    await tap(find.text('Render'), 'English Render');
++    await d.waitAny([player], const Duration(minutes: 4), what: 'completed Render');
++    final playerState = tester.state(player);
++    final path = tester.widget<CompletedReadPlayer>(player).path;
++    final flac = File(path);
++    final digest = sha256.convert(await flac.readAsBytes()).toString();
++    final library = SavedReads(Directory('${home.path}/reads'));
++    final stages = await library.completedPending();
++    final stage = stages.singleWhere((entry) => entry.audioPath == path && !entry.invalid);
++    final stageOptions = jsonEncode(stage.options);
++    final replayKey = stage.options['replay_key'];
++    if (stage.text != fixture.text || replayKey is! String || replayKey.isEmpty) {
++      throw StateError('Expected a completed public fixture with replay identity');
++    }
++    final expectedPrepares = localeProbePrepares;
++    final expectedRenders = localeProbeRenders;
++    if (expectedPrepares < 1 || expectedRenders != 1) {
++      throw StateError('Expected one render after the model is prepared');
++    }
++
++    final slider = find.descendant(of: player, matching: find.byType(Slider));
++    Future<double> waitAdvance(double past) async {
++      final clock = Stopwatch()..start();
++      while (tester.widget<Slider>(slider).value < past) {
++        if (clock.elapsed > const Duration(seconds: 12)) {
++          throw StateError('Completed playback position did not advance');
++        }
++        await d.pump(100);
++      }
++      return tester.widget<Slider>(slider).value;
++    }
++
++    await tap(find.byTooltip('Play completed read'), 'English Play');
++    await check(find.byTooltip('Pause completed read'), 'native playback');
++    await waitAdvance(500);
++    await tap(find.byTooltip('Pause completed read'), 'English Pause');
++    await check(find.byTooltip('Resume completed read'), 'paused player');
++    await d.pump(700);
++    final paused = tester.widget<Slider>(slider).value;
++    final duration = tester.widget<Slider>(slider).max;
++    if (paused <= 0 || duration <= paused + 1000) {
++      throw StateError('Invalid paused point or duration');
++    }
++    await shot('english-paused');
++
++    final settingsIcon = find.descendant(
++      of: find.byType(AppBar), matching: find.byIcon(Icons.settings),
++    );
++    Future<void> settings() async {
++      await tap(settingsIcon, 'reader Settings');
++      await check(settingsPicker, 'display language setting');
++    }
++
++    Future<void> closeSettings() async {
++      final material = MaterialLocalizations.of(tester.element(settingsPicker));
++      await tap(find.byTooltip(material.backButtonTooltip), 'Settings back');
++      await check(textBox, 'reader restored');
++      await d.pump(350);
++    }
++
++    Future<void> assertRetained(Locale expected, String resumeLabel) async {
++      await check(find.byTooltip(resumeLabel), 'localized Resume');
++      if (Localizations.localeOf(tester.element(textBox)) != expected ||
++          !identical(tester.state(reader), readerState) ||
++          !identical(tester.state(player), playerState) ||
++          tester.widget<TextField>(textBox).controller!.text != fixture.text ||
++          tester.widget<CompletedReadPlayer>(player).path != path ||
++          localeProbePrepares != expectedPrepares || localeProbeRenders != expectedRenders) {
++        throw StateError('Display switch changed the reader, file, text or model lifecycle');
++      }
++      final position = tester.widget<Slider>(slider);
++      if ((position.value - paused).abs() > 250 || position.max != duration) {
++        throw StateError('Display switch changed the paused transport');
++      }
++    }
++
++    await settings();
++    await shot('settings-english');
++    await tap(settingsPicker, 'English display-language menu');
++    await tap(find.text('\u7e41\u9ad4\u4e2d\u6587\uff08\u9999\u6e2f\uff09').last, 'Hong Kong language');
++    await check(find.text('\u986f\u793a\u8a9e\u8a00'), 'Hong Kong settings labels');
++    if (jsonDecode(await uiFile.readAsString())['display_language'] != 'zh-Hant-HK') {
++      throw StateError('Hong Kong choice was not persisted');
++    }
++    await shot('settings-hong-kong');
++    await closeSettings();
++    await assertRetained(hongKong, '\u7e7c\u7e8c\u64ad\u653e\u5df2\u5b8c\u6210\u7684\u6717\u8b80');
++    final hkPaused = tester.widget<Slider>(slider).value;
++    await shot('hong-kong-paused');
++
++    await settings();
++    await tap(settingsPicker, 'Hong Kong display-language menu');
++    await tap(find.text('English').last, 'restore English display language');
++    await check(find.text('Display language'), 'English settings restored');
++    if (jsonDecode(await uiFile.readAsString())['display_language'] != 'en') {
++      throw StateError('English reset was not persisted');
++    }
++    await shot('settings-english-restored');
++    await closeSettings();
++    await assertRetained(english, 'Resume completed read');
++    final enPaused = tester.widget<Slider>(slider).value;
++    await tap(find.byTooltip('Resume completed read'), 'resume original audio');
++    await check(find.byTooltip('Pause completed read'), 'resumed original audio');
++    final resumed = await waitAdvance(paused + 400);
++    await tap(find.byTooltip('Pause completed read'), 'leave original playback paused');
++
++    final retained = (await library.completedPending())
++        .singleWhere((entry) => entry.audioPath == path && !entry.invalid);
++    if (sha256.convert(await flac.readAsBytes()).toString() != digest ||
++        retained.text != fixture.text || jsonEncode(retained.options) != stageOptions ||
++        await engineDigest() != engineBefore ||
++        localeProbePrepares != expectedPrepares || localeProbeRenders != expectedRenders) {
++      throw StateError('The completed file, replay options or TTS configuration changed');
++    }
++    d.record.reads.add({
++      'id': fixture.id,
++      'locales': ['en', 'zh_Hant_HK', 'en'],
++      'restored_display_preference': 'en',
++      'prepared_model_calls_unchanged': expectedPrepares,
++      'render_calls_unchanged': expectedRenders,
++      'engine_options_unchanged': true,
++      'input_unchanged': true,
++      'replay_options_unchanged': true,
++      'completed_audio_sha256_unchanged': digest,
++      'paused_ms': paused.round(), 'hk_paused_ms': hkPaused.round(),
++      'en_paused_ms': enPaused.round(), 'resumed_ms': resumed.round(),
++      'duration_ms': duration.round(),
++    });
++    await shot('english-resumed');
++  }, timeout: const Duration(minutes: 10));
++
+ 
+   // A fresh install has no model: Download model opens the system folder
+   // picker (the runner chooses the test folder in it), installs the default
+--- a/apps/flutter/lib/main.dart
++++ b/apps/flutter/lib/main.dart
+@@ -83,6 +83,9 @@
+ import 'system_engine.dart';
+ import 'android_epub_inspection.dart'
+     show AndroidEpubInspection, EpubTokenCleanupException;
++
++int localeProbePrepares = 0;
++int localeProbeRenders = 0;
+ 
+ void main() => runApp(const ReadApp());
+ 
+@@ -2803,6 +2806,7 @@
+   /// does: while that one reads with ggtts in this process, the app does not
+   /// load a second model beside it.
+   Future<void> _prepare({bool offline = true}) async {
++    localeProbePrepares++;
+     if (!await _systemEngine.readStarted()) {
+       if (mounted) {
+         setState(
+@@ -3808,6 +3812,7 @@
+     bool silent = false,
+     String? benchmarkText,
+   }) async {
++    localeProbeRenders++;
+     final adaptive = !silent && _adaptiveTrial;
+     _epubGeneration++;
+     if (_steeringPreset != null && !_presetsAvailable) {

@@ -1,0 +1,221 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 8b800597..d4ed6cb0 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -1369,10 +1369,7 @@ jobs:
+           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+       - name: Live benchmark tests
+         working-directory: apps/flutter
+-        run: |
+-          flutter pub get
+-          flutter gen-l10n
+-          flutter test --no-pub test/live_benchmark_test.dart test/paired_native_hold_test.dart test/translated_views_test.dart
++        run: flutter test test/live_benchmark_test.dart test/paired_native_hold_test.dart
+ 
+   flutter-packaging:
+     name: Flutter packaging (${{ matrix.platform }}), the release's app recipe
+diff --git a/apps/flutter/lib/l10n/app_en.arb b/apps/flutter/lib/l10n/app_en.arb
+index 21ca1afe..cc0641d9 100644
+--- a/apps/flutter/lib/l10n/app_en.arb
++++ b/apps/flutter/lib/l10n/app_en.arb
+@@ -595,31 +595,6 @@
+   "viewFieldStopped": "stopped",
+   "viewFieldFailed": "failed",
+   "viewFieldLiveBenchmark": "Live benchmark",
+-  "viewNotApplicable": "Not applicable",
+-  "viewDurationLabel": "{value} duration",
+-  "@viewDurationLabel": {
+-    "placeholders": {
+-      "value": {
+-        "type": "String"
+-      }
+-    }
+-  },
+-  "viewEstimateLabel": "{value} (estimated)",
+-  "@viewEstimateLabel": {
+-    "placeholders": {
+-      "value": {
+-        "type": "String"
+-      }
+-    }
+-  },
+-  "viewFrameLabel": "{value} frames",
+-  "@viewFrameLabel": {
+-    "placeholders": {
+-      "value": {
+-        "type": "String"
+-      }
+-    }
+-  },
+   "readerSpeak": "Speak",
+   "readerRender": "Render",
+   "readerStop": "Stop",
+diff --git a/apps/flutter/lib/l10n/app_zh_Hant_HK.arb b/apps/flutter/lib/l10n/app_zh_Hant_HK.arb
+index e8ee8b82..10e06214 100644
+--- a/apps/flutter/lib/l10n/app_zh_Hant_HK.arb
++++ b/apps/flutter/lib/l10n/app_zh_Hant_HK.arb
+@@ -246,10 +246,6 @@
+   "viewFieldStopped": "已停止",
+   "viewFieldFailed": "失敗",
+   "viewFieldLiveBenchmark": "即時朗讀基準測試",
+-  "viewNotApplicable": "不適用",
+-  "viewDurationLabel": "長度 {value}",
+-  "viewEstimateLabel": "{value}（估計）",
+-  "viewFrameLabel": "{value} 個音訊幀",
+   "readerSpeak": "朗讀",
+   "readerRender": "靜默生成",
+   "readerStop": "停止",
+diff --git a/apps/flutter/lib/piece_explanation.dart b/apps/flutter/lib/piece_explanation.dart
+index ce03e294..6f8b82a9 100644
+--- a/apps/flutter/lib/piece_explanation.dart
++++ b/apps/flutter/lib/piece_explanation.dart
+@@ -19,10 +19,6 @@ Map<String, String> explainTimingPiece(
+   Map<String, Object?> snapshot,
+   int index, {
+   required bool verifiedSpan,
+-  String notApplicable = 'Not applicable',
+-  String Function(String)? durationLabel,
+-  String Function(String)? estimateLabel,
+-  String Function(String)? frameLabel,
+ }) {
+   const unknown = 'Unknown';
+   final piece = (snapshot['pieces'] as List)[index] as Map;
+@@ -31,18 +27,16 @@ Map<String, String> explainTimingPiece(
+   String interval(String name) {
+     final stage = stages[name] as Map?;
+     if (stage == null || stage['status'] == 'unsupported') return unknown;
+-    if (stage['status'] == 'not_applicable') return notApplicable;
++    if (stage['status'] == 'not_applicable') return 'Not applicable';
+     final start = stage['offset_ms'], length = stage['duration_ms'];
+     final value = start is int && length is int
+         ? '$start–${start + length} ms ($length ms)'
+         : start is int
+         ? ms(start)
+         : length is int
+-        ? durationLabel?.call(ms(length)) ?? '${ms(length)} duration'
++        ? '${ms(length)} duration'
+         : unknown;
+-    return stage['status'] == 'estimated'
+-        ? estimateLabel?.call(value) ?? '$value (estimated)'
+-        : value;
++    return stage['status'] == 'estimated' ? '$value (estimated)' : value;
+   }
+ 
+   final span = verifiedSpan ? piece['source_span'] as Map? : null;
+@@ -68,7 +62,7 @@ Map<String, String> explainTimingPiece(
+   final output = observations.length == 1 ? observations.single : null;
+   String frames(String key) {
+     final n = output?[key];
+-    return n is int ? frameLabel?.call(n.toString()) ?? '$n frames' : unknown;
++    return n is int ? '$n frames' : unknown;
+   }
+ 
+   final fifo = output?['fifo_pending_frames'];
+diff --git a/apps/flutter/lib/read_timing_view.dart b/apps/flutter/lib/read_timing_view.dart
+index d177fe4f..91447d41 100644
+--- a/apps/flutter/lib/read_timing_view.dart
++++ b/apps/flutter/lib/read_timing_view.dart
+@@ -145,10 +145,6 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
+             wire,
+             _selected.clamp(0, pieces.length - 1),
+             verifiedSpan: spansValid,
+-            notApplicable: appStrings(context).viewNotApplicable,
+-            durationLabel: appStrings(context).viewDurationLabel,
+-            estimateLabel: appStrings(context).viewEstimateLabel,
+-            frameLabel: appStrings(context).viewFrameLabel,
+           );
+     final selectedText = spansValid && selected != null
+         ? String.fromCharCodes(
+diff --git a/apps/flutter/test/translated_views_test.dart b/apps/flutter/test/translated_views_test.dart
+index d489a2e5..58673c2d 100644
+--- a/apps/flutter/test/translated_views_test.dart
++++ b/apps/flutter/test/translated_views_test.dart
+@@ -13,11 +13,6 @@ import 'package:ggtts_app/main.dart';
+ import 'package:ggtts_app/playback_timeline.dart';
+ 
+ import '../integration_test/flow_display_settings.dart';
+-
+-import 'package:ggtts_app/saved_reads_page.dart';
+-import 'package:ggtts_app/piece_explanation.dart';
+-
+-import 'recovery_page_test.dart' show FakeReads;
+ import 'read_timing_fixture.dart';
+ 
+ void main() {
+@@ -80,76 +75,6 @@ void main() {
+       expect((zh[key] as String).trim(), isNotEmpty, reason: key);
+     }
+   });
+-  testWidgets('HK missing metadata and empty library at enlarged size', (
+-    tester,
+-  ) async {
+-    tester.view.physicalSize = const Size(360, 780);
+-    tester.view.devicePixelRatio = 1;
+-    addTearDown(tester.view.resetPhysicalSize);
+-    addTearDown(tester.view.resetDevicePixelRatio);
+-    final reads = FakeReads()..pending.clear();
+-    Widget page() => host(
+-      MediaQuery(
+-        data: const MediaQueryData(
+-          size: Size(360, 780),
+-          textScaler: TextScaler.linear(1.5),
+-        ),
+-        child: SavedReadsPage(key: UniqueKey(), library: reads),
+-      ),
+-    );
+-    await tester.pumpWidget(page());
+-    await tester.pumpAndSettle();
+-    expect(find.textContaining('無法取得詳細資料'), findsOneWidget);
+-    expect(tester.takeException(), isNull);
+-    reads.reads.clear();
+-    await tester.pumpWidget(page());
+-    await tester.pumpAndSettle();
+-    expect(find.text('尚未儲存任何朗讀。'), findsOneWidget);
+-    expect(tester.takeException(), isNull);
+-  });
+-
+-  testWidgets('HK timing labels preserve observed and estimated values', (
+-    tester,
+-  ) async {
+-    await tester.pumpWidget(host(const SizedBox.shrink()));
+-    await tester.pumpAndSettle();
+-    final labels = AppLocalizations.of(tester.element(find.byType(Scaffold)));
+-    final snapshot = <String, Object?>{
+-      'pieces': [
+-        {
+-          'piece_id': 'a',
+-          'order': 0,
+-          'ranges': [],
+-          'stages': {
+-            'generate': {'status': 'observed', 'duration_ms': 5},
+-            'decode': {'status': 'estimated', 'offset_ms': 8},
+-            'judge': {'status': 'not_applicable'},
+-          },
+-        },
+-      ],
+-      'output_observations': [
+-        {'piece_id': 'a', 'order': 0, 'accepted_frames': 320},
+-      ],
+-    };
+-    final values = explainTimingPiece(
+-      snapshot,
+-      0,
+-      verifiedSpan: false,
+-      notApplicable: labels.viewNotApplicable,
+-      durationLabel: labels.viewDurationLabel,
+-      estimateLabel: labels.viewEstimateLabel,
+-      frameLabel: labels.viewFrameLabel,
+-    );
+-    expect(values['Generation'], '長度 5 ms');
+-    expect(values['Decode'], '8 ms（估計）');
+-    expect(values['Judge'], '不適用');
+-    expect(values['Accepted by FIFO'], '320 個音訊幀');
+-    expect(
+-      explainTimingPiece(snapshot, 0, verifiedSpan: false)['Decode'],
+-      '8 ms (estimated)',
+-    );
+-  });
+-
+   testWidgets('HK chapter picker preserves Cantonese source and Jyutping', (
+     tester,
+   ) async {

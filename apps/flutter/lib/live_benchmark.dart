@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'playback_timeline.dart';
-import 'read_chart.dart';
+import 'delivery_estimate.dart';
 import 'read_timing.dart';
 
 /// The live-read benchmark (#1017): one versioned profile, read through the
@@ -122,7 +122,7 @@ class LiveRead {
         timingUnavailableReason: timingUnavailableReason,
       );
     }
-    final model = ReadChartModel.of(deliveries);
+    final model = DeliveryEstimate.of(deliveries);
     final generation = deliveries.fold<int>(0, (a, d) => a + d.waitMs);
     final audio = model.audioMs;
     final rtf = _canonicalRtf(audio > 0 ? generation / audio : null);

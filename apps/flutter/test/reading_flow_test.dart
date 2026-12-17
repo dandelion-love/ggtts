@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' show Timeline;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -102,7 +103,19 @@ void Function(Map<String, Object?>) _fakeRender(SendPort events) =>
           case 'handoff':
             parent.send({'audioHandedOff': true});
           case 'plan':
-            parent.send({'readPlan': 7, 'generationEndMs': 12000});
+            parent.send({
+              'readPlan': 7,
+              'generationEndMs': 12000,
+              'streamStartUs': Timeline.now,
+            });
+          case 'missingClock':
+            parent.send({'readPlan': 8, 'generationEndMs': 12000});
+          case 'futureClock':
+            parent.send({
+              'readPlan': 9,
+              'generationEndMs': 12000,
+              'streamStartUs': Timeline.now + 60000000,
+            });
           case 'replan':
             parent.send({'readPlan': null});
           case 'piece':
@@ -412,6 +425,15 @@ void main() {
         }
 
         worker!.send('loaded');
+        for (final (event, count) in [('missingClock', 8), ('futureClock', 9)]) {
+          worker!.send(event);
+          final progress = find.textContaining('Piece 0 of $count');
+          for (var i = 0; i < 100 && progress.evaluate().isEmpty; i++) {
+            await tick();
+          }
+          expect(progress, findsOneWidget);
+          expect(find.textContaining('left to generate'), findsNothing);
+        }
         worker!.send('plan');
         worker!.send('audio');
         worker!.send('piece');

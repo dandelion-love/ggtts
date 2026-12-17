@@ -22,6 +22,7 @@ can exercise all three modes.
 From the harness source checkout:
 
 ```sh
+# Use a disposable v1.0.11 checkout. Later builds removed the measured chart.
 python apps/flutter/tool/render_cost.py patch /path/to/disposable-checkout
 ```
 

@@ -1,4 +1,4 @@
-import 'package:ggtts_app/read_chart.dart';
+import 'package:ggtts_app/delivery_estimate.dart';
 
 import 'dart:convert';
 import 'dart:io';
@@ -184,7 +184,7 @@ void main() {
     expect(read.audioMs, 4517);
     expect(read.silenceMs, 857);
     expect(read.longestGapMs, 857);
-    final chart = ReadChartModel.of(const [
+    final chart = DeliveryEstimate.of(const [
       DeliveryTiming(7464, 3660, embeddedHoldAfterMs: 500),
       DeliveryTiming(4517, 857),
     ]);

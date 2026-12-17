@@ -79,3 +79,20 @@ Extract timing-replay.zip and open timing-replay-replayed/index.html. From the e
     python apps/flutter/tool/verify_read_timing_replay.py --bundle timing-replay --out timing-replay-replayed --dart /path/to/dart
 
 The verifier regenerates and checks the offline reports without a phone or model. The promotion gate uses its own broader device and host evidence.
+
+## Release timings
+
+Published December 17, 2026 UTC. The table comes from the promotion gate receipt and the attested release timing asset. [Promotion gate receipt](https://github.com/dandelion-love/ggtts/issues/1057/artifacts/3) and [published timing JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.11/release-timings.json).
+
+The device gate passed all 12 functional flows. The maintainer waived two Fold5 speed comparisons for this release. [Promotion gate receipt](https://github.com/dandelion-love/ggtts/issues/1057/artifacts/3).
+
+| Stage | Started (UTC) | Finished (UTC) | Time (h:mm:ss) | Source |
+|---|---|---|---|---|
+| Device gate | 2026-12-17T02:52:41Z | 2026-12-17T03:59:04Z | 1:06:23 | device report |
+| CUDA gate | 2026-12-17T04:11:55Z | 2026-12-17T04:23:35Z | 0:11:40 | rc_gate |
+| Changelog | 2026-12-16T16:34:00Z | 2026-12-16T16:49:08Z | 0:15:08 | git |
+| Promotion | 2026-12-17T04:25:25Z | 2026-12-17T05:24:41Z | 0:59:16 | git |
+| Release build | 2026-12-17T05:25:05Z | 2026-12-17T06:06:09Z | 0:41:04 | release workflow |
+| Asset upload | 2026-12-17T06:06:34Z | 2026-12-17T06:06:53Z | 0:00:19 | release workflow |
+
+Total: 13:32:53 from the first recorded start to the last recorded end; the 6 recorded stages took 3:13:50 between them.

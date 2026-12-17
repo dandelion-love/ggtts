@@ -31,11 +31,16 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  var stopRequested = false;
   Future<List<Map>> run({TestAudio? audio}) async {
     final port = ReceivePort();
     final messages = <Map>[];
     final result = port.firstWhere((dynamic event) {
       final e = event as Map;
+      if (e['silentStopCheck'] case final SendPort reply) {
+        reply.send(stopRequested);
+        return false;
+      }
       messages.add(e);
       return e['done'] == true || e['stopped'] == true || e['error'] != null;
     });
@@ -171,7 +176,7 @@ void main() {
       await tester.tap(button);
       await tester.pump();
       await waitFor(find.text('Stop'));
-      await waitFor(find.text('Rendering audio… 1 pieces captured'));
+      await waitFor(find.text('Rendering audio… 1 piece captured'));
       expect(find.text('Pause'), findsNothing);
       expect(replayCalls, 0);
       File(release).writeAsStringSync('finish');
@@ -194,13 +199,27 @@ void main() {
   test('Native cancellation discards staged PCM and permits retry', () async {
     api.action = (write) {
       emitPcm(write);
+      stopRequested = true;
       throw GgttsException(-5, 'stopped');
     };
     expect((await run()).last['stopped'], true);
     expect(await SavedReads(root).completedPending(), isEmpty);
     expect(root.listSync(), isEmpty);
+    expect(api.frees, 0);
+    stopRequested = false;
     api.action = emitPcm;
     expect((await run()).last['done'], true);
+    expect(api.loads, 1);
+    expect(api.frees, 0);
+  });
+
+  test('Unconfirmed native stop evicts the resident model', () async {
+    api.action = (_) => throw GgttsException(-5, 'unconfirmed');
+    await run();
+    expect(api.frees, 1);
+    api.action = emitPcm;
+    expect((await run()).last['done'], true);
+    expect(api.loads, 2);
   });
 
   test('Capture failure discards staged PCM and permits retry', () async {

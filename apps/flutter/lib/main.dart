@@ -320,6 +320,20 @@ void renderWorker(Map<String, Object?> request) async {
   }
 }
 
+Future<bool> _silentStopRequested(SendPort port) async {
+  final answer = ReceivePort();
+  try {
+    port.send({'silentStopCheck': answer.sendPort});
+    return await answer.first.timeout(
+          const Duration(seconds: 4),
+          onTimeout: () => false,
+        ) ==
+        true;
+  } finally {
+    answer.close();
+  }
+}
+
 @visibleForTesting
 Future<void> renderWithSession(
   Map<String, Object?> request,
@@ -774,7 +788,9 @@ Future<void> renderWithSession(
               : null,
           requireBoundaries: !silent && request['requireBoundaries'] == true,
           stopped: () {
-            if (silent) return false;
+            // Silent reads have no output session. Ask the owner of this
+            // request before retaining a model after native cancellation.
+            if (silent) return _silentStopRequested(port);
             final state = audio.state();
             if (state < 0) throw StateError('Audio session is unavailable.');
             return state == 3;
@@ -4194,6 +4210,12 @@ class _ReadPageState extends State<ReadPage>
             }
             continue;
           }
+          if (message['silentStopCheck'] case final SendPort reply) {
+            reply.send(
+              silent && queueReadId == _queueReadId && _gate.stopRequested,
+            );
+            continue;
+          }
           if (message['monitorCloseRequested'] is SendPort) {
             monitorShutdownSafe = await stopQueueMonitor();
             (message['monitorCloseRequested'] as SendPort).send(
@@ -4475,7 +4497,7 @@ class _ReadPageState extends State<ReadPage>
                 final total = _plannedPieces;
                 _status = total != null
                     ? 'Rendering piece $pieces of $total…'
-                    : 'Rendering audio… $pieces pieces captured';
+                    : 'Rendering audio… $pieces ${pieces == 1 ? 'piece' : 'pieces'} captured';
               });
             }
             continue;

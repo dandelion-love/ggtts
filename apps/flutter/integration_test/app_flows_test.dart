@@ -22,6 +22,7 @@ import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
+import 'flow_display_settings.dart';
 import 'replay_check.dart';
 
 // Texts come from the runner, which reads them from the repository's public
@@ -178,8 +179,9 @@ class Driver {
       RepaintBoundary(
         key: boundary,
         child: offlineEpub.isEmpty
-            ? const ReadApp()
+            ? const ReadApp(openDisplaySettings: flowDisplaySettings)
             : MaterialApp(
+                locale: const Locale('en'),
                 home: ReadPage(
                   offlineBookPicker: () async => offlineEpub,
                   epubPicker: () async => offlineEpub,

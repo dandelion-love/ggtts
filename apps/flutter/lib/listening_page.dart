@@ -1,3 +1,6 @@
+import 'l10n/app_localizations.dart';
+import 'app_strings.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -46,6 +49,13 @@ class _ListeningPageState extends State<ListeningPage> {
   FeedbackBinding? _binding;
   String? _pagePath;
   String? _canonicalInput;
+  late AppLocalizations _strings;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _strings = appStrings(context);
+  }
+
   static const _mobileHost = MethodChannel('ggtts/shared_feedback');
   String? _username;
   String? _status;
@@ -76,7 +86,7 @@ class _ListeningPageState extends State<ListeningPage> {
         setState(
           () => _status = e is ListeningException
               ? e.message
-              : 'Could not complete the action. Please try again.',
+              : _strings.viewRetryAction,
         );
       }
     } finally {
@@ -88,7 +98,7 @@ class _ListeningPageState extends State<ListeningPage> {
     final uri = Uri.tryParse(_url.text.trim());
     final username = _user.text.trim();
     if (uri == null || username.isEmpty || _password.text.isEmpty) {
-      throw ListeningException('Enter source URL, username and password.');
+      throw ListeningException(_strings.viewCredentials);
     }
     final source = (widget.sourceFactory ?? HttpListeningSource.new)(uri);
     await source.signIn(username, _password.text);
@@ -111,8 +121,8 @@ class _ListeningPageState extends State<ListeningPage> {
       _session = null;
       _clip = null;
       _status = sent > 0
-          ? 'Uploaded $sent pending submissions.'
-          : queue.lastError ?? 'Signed in.';
+          ? _strings.viewPendingSent((sent).toString())
+          : queue.lastError ?? _strings.viewSignedIn;
     });
   });
 
@@ -127,8 +137,11 @@ class _ListeningPageState extends State<ListeningPage> {
     if (mounted) {
       setState(
         () => _status = pending == 0
-            ? 'Pending feedback uploaded ($sent sent).'
-            : '${_queue!.lastError ?? 'Upload failed.'} $pending still queued.',
+            ? _strings.viewPendingUploaded((sent).toString())
+            : _strings.viewQueued(
+                (_queue!.lastError ?? _strings.viewUploadError).toString(),
+                (pending).toString(),
+              ),
       );
     }
   });
@@ -143,8 +156,8 @@ class _ListeningPageState extends State<ListeningPage> {
     if (mounted) {
       setState(
         () => _status = audio.refreshed
-            ? 'Audio link expired; refreshed and playing.'
-            : 'Playing clip.',
+            ? _strings.viewNewLink
+            : _strings.viewPlaying,
       );
     }
   });
@@ -186,9 +199,7 @@ class _ListeningPageState extends State<ListeningPage> {
         pagePath = doc['page_path'];
         canonicalInput = doc['canonical'];
       } catch (_) {
-        throw ListeningException(
-          'Saved feedback binding is invalid; cannot reopen it.',
-        );
+        throw ListeningException(_strings.viewBadBinding);
       }
     }
     if (mounted) {
@@ -199,7 +210,7 @@ class _ListeningPageState extends State<ListeningPage> {
         _canonicalInput = canonicalInput;
         _imported = false;
         if (binding != null) {
-          _status = 'Reopened the saved feedback page binding.';
+          _status = _strings.viewReopen;
         }
       });
     }
@@ -207,9 +218,7 @@ class _ListeningPageState extends State<ListeningPage> {
 
   Future<void> _prepare() => _run(() async {
     if (Platform.isIOS) {
-      throw ListeningException(
-        'Opening shared feedback files is not supported on this device yet.',
-      );
+      throw ListeningException(_strings.viewUnsupported);
     }
     final clip = _clip!;
     final audio = await _source!.audio(_session!.id, clip);
@@ -236,14 +245,12 @@ class _ListeningPageState extends State<ListeningPage> {
         ),
       });
     } on FormatException {
-      throw ListeningException(
-        'This clip is not a supported FLAC feedback input.',
-      );
+      throw ListeningException(_strings.viewBadClip);
     }
     final template = await rootBundle.loadString('assets/feedback-page.html');
     const marker = '<!-- GGTTS_INPUT -->';
     if (marker.allMatches(template).length != 1) {
-      throw ListeningException('The shared feedback page is unavailable.');
+      throw ListeningException(_strings.viewMissingPage);
     }
     final embedded =
         '<meta name="feedback-input-sha256" content="${binding.inputSha256}">'
@@ -278,8 +285,7 @@ class _ListeningPageState extends State<ListeningPage> {
         _pagePath = file.path;
         _imported = false;
         _result.clear();
-        _status =
-            'Open the saved page, export feedback, then paste the JSON below.';
+        _status = _strings.viewExport;
       });
     }
   });
@@ -293,29 +299,25 @@ class _ListeningPageState extends State<ListeningPage> {
     try {
       mapSharedFeedback(_binding!, jsonDecode(result));
     } on FormatException {
-      throw ListeningException(
-        'Feedback does not match this page or is invalid.',
-      );
+      throw ListeningException(_strings.viewBadFeedback);
     }
     if (mounted) {
       setState(() {
         _result.text = result;
-        _status = 'Feedback ready. Submit to send it to the source.';
+        _status = _strings.viewReady;
       });
     }
   });
 
   Future<void> _submit() => _run(() async {
     if (_binding == null || _imported) {
-      throw ListeningException('Prepare a page before importing feedback.');
+      throw ListeningException(_strings.viewPrepareFirst);
     }
     List<Map<String, Object?>> bodies;
     try {
       bodies = mapSharedFeedback(_binding!, jsonDecode(_result.text));
     } on FormatException {
-      throw ListeningException(
-        'Feedback does not match this page or is invalid.',
-      );
+      throw ListeningException(_strings.viewBadFeedback);
     }
     final key = sha256
         .convert(
@@ -344,8 +346,10 @@ class _ListeningPageState extends State<ListeningPage> {
     if (mounted) {
       setState(
         () => _status = pending
-            ? '${_queue!.lastError ?? 'Upload failed.'} Feedback is queued; use Retry pending.'
-            : 'Feedback uploaded ($sent submissions sent).',
+            ? _strings.viewQueuedRetry(
+                (_queue!.lastError ?? _strings.viewUploadError).toString(),
+              )
+            : _strings.viewSent((sent).toString()),
       );
     }
   });
@@ -355,18 +359,16 @@ class _ListeningPageState extends State<ListeningPage> {
     return await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text('Leave feedback page?'),
-            content: const Text(
-              'Unsubmitted feedback remains in the browser and cannot be imported after leaving.',
-            ),
+            title: Text(_strings.viewLeavePage),
+            content: Text(_strings.viewLeaveWarning),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text('Stay'),
+                child: Text(_strings.viewStay),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('Leave'),
+                child: Text(_strings.viewLeave),
               ),
             ],
           ),
@@ -395,17 +397,17 @@ class _ListeningPageState extends State<ListeningPage> {
     },
     child: Scaffold(
       appBar: AppBar(
-        title: const Text('Listening sessions'),
+        title: Text(_strings.viewSessions),
         actions: [
           if (_source != null)
             IconButton(
-              tooltip: 'Retry pending',
+              tooltip: _strings.viewRetry,
               onPressed: _busy ? null : _retry,
               icon: const Icon(Icons.sync),
             ),
           if (_source != null)
             IconButton(
-              tooltip: 'Sign out',
+              tooltip: _strings.viewSignOut,
               icon: const Icon(Icons.logout),
               onPressed: _busy
                   ? null
@@ -433,26 +435,26 @@ class _ListeningPageState extends State<ListeningPage> {
                 TextField(
                   key: const Key('listening-source'),
                   controller: _url,
-                  decoration: const InputDecoration(labelText: 'Source URL'),
+                  decoration: InputDecoration(labelText: _strings.viewUrl),
                 ),
                 TextField(
                   key: const Key('listening-user'),
                   controller: _user,
-                  decoration: const InputDecoration(labelText: 'Username'),
+                  decoration: InputDecoration(labelText: _strings.viewUser),
                 ),
                 TextField(
                   key: const Key('listening-password'),
                   controller: _password,
                   obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Password'),
+                  decoration: InputDecoration(labelText: _strings.viewPassword),
                 ),
                 FilledButton(
                   onPressed: _busy ? null : _signIn,
-                  child: const Text('Sign in'),
+                  child: Text(_strings.viewSignIn),
                 ),
               ] else if (_session == null) ...[
-                const Text('Assigned sessions'),
-                if (_sessions!.isEmpty) const Text('No sessions assigned.'),
+                Text(_strings.viewAssigned),
+                if (_sessions!.isEmpty) Text(_strings.viewNoneAssigned),
                 for (final session in _sessions!)
                   ListTile(
                     title: Text(session.title),
@@ -465,7 +467,7 @@ class _ListeningPageState extends State<ListeningPage> {
                   onPressed: _busy
                       ? null
                       : () => setState(() => _session = null),
-                  child: const Text('All sessions'),
+                  child: Text(_strings.viewAllSessions),
                 ),
                 Text(_session!.title),
                 for (final clip in _session!.clips)
@@ -485,40 +487,36 @@ class _ListeningPageState extends State<ListeningPage> {
                             });
                           }
                         },
-                  child: const Text('All clips'),
+                  child: Text(_strings.viewAllClips),
                 ),
                 FilledButton.icon(
                   onPressed: _busy ? null : _play,
                   icon: const Icon(Icons.play_arrow),
-                  label: const Text('Play clip'),
+                  label: Text(_strings.viewPlayClip),
                 ),
                 FilledButton(
                   onPressed: _busy || _binding != null ? null : _prepare,
-                  child: const Text('Prepare shared feedback page'),
+                  child: Text(_strings.viewPrepare),
                 ),
                 if (_pagePath != null) ...[
                   if (widget.mobilePlatform ?? Platform.isAndroid)
                     FilledButton(
                       onPressed: _busy ? null : _openMobile,
-                      child: const Text('Open feedback page'),
+                      child: Text(_strings.viewOpen),
                     )
                   else ...[
-                    const Text(
-                      'Open this file in a browser. Export feedback and paste the JSON below.',
-                    ),
+                    Text(_strings.viewPaste),
                     SelectableText(_pagePath!),
                   ],
                   TextField(
                     key: const Key('shared-feedback-result'),
                     controller: _result,
                     maxLines: 8,
-                    decoration: const InputDecoration(
-                      labelText: 'Exported feedback JSON',
-                    ),
+                    decoration: InputDecoration(labelText: _strings.viewJson),
                   ),
                   FilledButton(
                     onPressed: _busy || _imported ? null : _submit,
-                    child: const Text('Submit feedback'),
+                    child: Text(_strings.viewSubmit),
                   ),
                 ],
               ],

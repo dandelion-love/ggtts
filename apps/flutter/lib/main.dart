@@ -28,6 +28,7 @@ import 'read_timing.dart';
 import 'read_timing_view.dart';
 import 'queue_controller.dart';
 import 'replay.dart';
+import 'completed_read_player.dart';
 import 'queue_monitor.dart';
 import 'queue_status.dart';
 import 'queue_shutdown.dart';
@@ -1631,6 +1632,16 @@ class _ReadPageState extends State<ReadPage>
   List<PublishedModel> _catalog = legacyModels;
   SavedReads? _library;
   String? _pendingToken;
+  ({String token, String path})? _completedRead;
+  var _completedPlayer = GlobalKey<CompletedReadPlayerState>();
+
+  void _selectCompletedRead(String token, String path) {
+    final next = (token: token, path: path);
+    if (_completedRead == next) return;
+    _completedPlayer = GlobalKey<CompletedReadPlayerState>();
+    _completedRead = next;
+  }
+
   int? _pendingCount;
   String? _pendingError;
   int _pendingScanGeneration = 0;
@@ -3627,6 +3638,8 @@ class _ReadPageState extends State<ReadPage>
     String? completedStatus;
     Map<String, Object?>? evidenceSummary;
     try {
+      await _completedPlayer.currentState?.interrupt();
+      if (!mounted) return;
       final cache = await _cacheDir();
       if (!mounted) return;
       final readRoot = widget.readDirectory == null
@@ -3777,6 +3790,12 @@ class _ReadPageState extends State<ReadPage>
           final replayed = await _playReplay(saved, queueReadId);
           if (replayed != null) {
             completedStatus = replayed;
+            if (mounted &&
+                _queueReadId == queueReadId &&
+                _readCompleted &&
+                benchmarkText == null) {
+              _selectCompletedRead(saved.token, saved.audioPath);
+            }
             return;
           }
           // The saved audio could not be opened: render the read instead.
@@ -4552,6 +4571,21 @@ class _ReadPageState extends State<ReadPage>
           _readCompleted = true;
           final kept = _pendingToken;
           if (kept != null && benchmarkText == null) {
+            bool isCurrent() =>
+                mounted &&
+                _queueReadId == queueReadId &&
+                _pendingToken == kept &&
+                !_gate.stopRequested;
+            try {
+              final path = await completedReadAudioPath(
+                token: kept,
+                completed: library.completedPending,
+                isCurrent: isCurrent,
+              );
+              if (path != null && isCurrent()) _selectCompletedRead(kept, path);
+            } catch (_) {
+              // An unreadable stage cannot replace the previous player source.
+            }
             try {
               await pruneCompleted(library, protect: kept);
             } catch (_) {
@@ -5511,10 +5545,17 @@ class _ReadPageState extends State<ReadPage>
       _error = null;
     });
     try {
-      final published = await _library!.publish(_pendingToken!);
+      final token = _pendingToken!;
+      if (_completedRead?.token == token) {
+        await _completedPlayer.currentState?.interrupt();
+      }
+      final published = await _library!.publish(token);
       if (_diagnostics != null) _diagnosticSaved = published;
       if (mounted) {
         setState(() {
+          if (_completedRead?.token == token) {
+            _selectCompletedRead(token, published.audioPath);
+          }
           _pendingToken = null;
           _status = 'Read saved.';
         });
@@ -5536,9 +5577,14 @@ class _ReadPageState extends State<ReadPage>
       _error = null;
     });
     try {
-      await _library!.discardPending(_pendingToken!);
+      final token = _pendingToken!;
+      if (_completedRead?.token == token) {
+        await _completedPlayer.currentState?.interrupt();
+      }
+      await _library!.discardPending(token);
       if (mounted) {
         setState(() {
+          if (_completedRead?.token == token) _completedRead = null;
           _pendingToken = null;
           _status = 'Read discarded.';
         });
@@ -5588,16 +5634,32 @@ class _ReadPageState extends State<ReadPage>
     _epubGeneration++;
     _pendingScanGeneration++;
     try {
+      await _completedPlayer.currentState?.interrupt();
       final library = SavedReads(await _readRoot());
       if (mounted) {
         await Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => SavedReadsPage(library: library)),
         );
         await _refreshPending(reconcileCurrent: true);
+        await _reconcileCompletedRead(library);
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
+  }
+
+  Future<void> _reconcileCompletedRead(SavedReads library) async {
+    final source = _completedRead;
+    if (!mounted || source == null || await File(source.path).exists()) return;
+    final saved = await library.list();
+    if (!mounted || _completedRead != source) return;
+    for (final read in saved) {
+      if (read.id == source.token && !read.invalid && !read.missing) {
+        setState(() => _selectCompletedRead(source.token, read.audioPath));
+        return;
+      }
+    }
+    setState(() => _completedRead = null);
   }
 
   // A change solely to this reader-owned output option does not affect the
@@ -6165,6 +6227,15 @@ class _ReadPageState extends State<ReadPage>
                               ],
                             ),
                           ),
+                          if (_completedRead case (token: _, path: final path))
+                            Offstage(
+                              offstage: _busy || _benchmarking,
+                              child: CompletedReadPlayer(
+                                key: _completedPlayer,
+                                path: path,
+                                enabled: !_busy && !_benchmarking,
+                              ),
+                            ),
                           if (_error == null &&
                               (_status != 'Model ready.' ||
                                   _queue.visible)) ...[

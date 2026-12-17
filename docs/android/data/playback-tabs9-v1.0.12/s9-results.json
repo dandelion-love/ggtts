@@ -1,0 +1,165 @@
+{
+  "schema": "ggtts-tab-s9-render-speak-probe/1",
+  "device_model": "SM-X710",
+  "android": "16",
+  "device_power": "usb",
+  "app_revision": "e31621c4359885a1580cbf0f9304713c65a5a2d0",
+  "build": "standalone debug APK",
+  "apk_sha256": "19875b0dc192eccb980690ce69f4625a5233c73b1c03b007856304eefb7d9a68",
+  "native_ffi_source_sha256": "05e00324235f51a6bf9db61699be1481334bbc99d88d1df8fd4c38fa3f6f19f7",
+  "signer_sha256": "6f657538c39268c70ccf651a900ce9d1b644dd2628c82c3dbbff359c3ddc5d4c",
+  "voice": "hk_voice_343",
+  "codec_runtime_observed": "litert-gpu-fp16",
+  "profile": "live-read-1 public fixtures, one matched pair per size after one warmup",
+  "clock": "Stream start to renderer exit, including PCM capture and any live callback backpressure, excluding model load, output drain and final file completion.",
+  "measurements": [
+    {
+      "fixture": "hk-060-b",
+      "scalars": 59,
+      "order": [
+        "speak",
+        "render"
+      ],
+      "completed": true,
+      "speak": {
+        "generation_ms": 11646,
+        "captured_audio_ms": 16880,
+        "generation_rtf": 0.6899289099526066
+      },
+      "render": {
+        "generation_ms": 10952,
+        "captured_audio_ms": 16880,
+        "generation_rtf": 0.6488151658767772
+      }
+    },
+    {
+      "fixture": "hk-025-c",
+      "scalars": 25,
+      "order": [
+        "render",
+        "speak"
+      ],
+      "completed": true,
+      "render": {
+        "generation_ms": 5639,
+        "captured_audio_ms": 7780,
+        "generation_rtf": 0.7248071979434447
+      },
+      "speak": {
+        "generation_ms": 5901,
+        "captured_audio_ms": 7780,
+        "generation_rtf": 0.7584832904884319
+      }
+    },
+    {
+      "fixture": "hk-100-c",
+      "scalars": 98,
+      "order": [
+        "speak",
+        "render"
+      ],
+      "completed": true,
+      "speak": {
+        "generation_ms": 14693,
+        "captured_audio_ms": 28652,
+        "generation_rtf": 0.5128088789613291
+      },
+      "render": {
+        "generation_ms": 12912,
+        "captured_audio_ms": 28588,
+        "generation_rtf": 0.4516580383377641
+      }
+    }
+  ],
+  "matched_thermal_checkpoints": [
+    {
+      "after_reads": 0,
+      "utc": "2026-12-17T06:49:39.195034+00:00",
+      "battery_c": 26.0,
+      "ap_c": 28.1,
+      "ap_source": "Current thermal HAL"
+    },
+    {
+      "after_reads": 1,
+      "utc": "2026-12-17T06:50:27.338233+00:00",
+      "battery_c": 26.0,
+      "ap_c": 34.6,
+      "ap_source": "Current thermal HAL"
+    },
+    {
+      "after_reads": 2,
+      "utc": "2026-12-17T06:51:01.805822+00:00",
+      "battery_c": 26.1,
+      "ap_c": 40.1,
+      "ap_source": "Current thermal HAL"
+    },
+    {
+      "after_reads": 3,
+      "utc": "2026-12-17T06:51:33.163536+00:00",
+      "battery_c": 26.1,
+      "ap_c": 32.2,
+      "ap_source": "Current thermal HAL"
+    },
+    {
+      "after_reads": 4,
+      "utc": "2026-12-17T06:51:48.722266+00:00",
+      "battery_c": 26.1,
+      "ap_c": 37.4,
+      "ap_source": "Current thermal HAL"
+    },
+    {
+      "after_reads": 5,
+      "utc": "2026-12-17T06:52:22.806207+00:00",
+      "battery_c": 26.1,
+      "ap_c": 35.5,
+      "ap_source": "Current thermal HAL"
+    },
+    {
+      "after_reads": 6,
+      "utc": "2026-12-17T06:52:38.362260+00:00",
+      "battery_c": 26.1,
+      "ap_c": 44.8,
+      "ap_source": "Current thermal HAL"
+    },
+    {
+      "terminal": true,
+      "utc": "2026-12-17T06:52:41.583420+00:00",
+      "battery_c": 26.1,
+      "ap_c": 44.8,
+      "ap_source": "Current thermal HAL"
+    }
+  ],
+  "transport": [
+    "player speak paused_ms=1166 paused_later_ms=1166 seek_ms=8440 restarted_ms=0 duration_ms=16880",
+    "player render paused_ms=1196 paused_later_ms=1196 seek_ms=8440 restarted_ms=0 duration_ms=16880",
+    "Render Stop yielded no playable stage"
+  ],
+  "screenshots_sha256": {
+    "completed-speak-idle.png": "51ebdd2cb690c41dc225d64888eaeb32adc05cfad1481c7be540a28d7a7b77e5",
+    "completed-speak-playing.png": "2ee1d1115a68813214a7c4b43447550f97640cf211248f4640ab1487a241ea52",
+    "completed-speak-paused-seek.png": "82ecaaefd2fb4c128160c4de52b2fd1e551fefa9a4fe854b138a162a8ca9008e",
+    "completed-speak-ended.png": "ae87c5cd84d0d159a05d29e627050b2de21fdb7f273c9643701341acdbd1b2dd",
+    "completed-render-idle.png": "c020c2cb8e5172c48125ffae575648f37417912df6ed65ef3db30495dafe33ba",
+    "completed-render-playing.png": "8822b439dcdb7ff8c23dfacca6d07b9353ba260b4a1d1f1d785e96e369b2ab0c",
+    "completed-render-paused-seek.png": "97a3e310ecdb2d9664cbea164c8393df089fbf8a1a7ecaf350c2905e758285c8",
+    "completed-render-ended.png": "192187efb62e614b0e667a9d1de1070c3b37ac19f3d5dfae7b2d75f0e9d33bd7"
+  },
+  "model_inventory_sha256": {
+    "model": "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f",
+    "codec": "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
+    "codec_litert": "93c15b08ce9d5e2ceb4e758bf99415c5e79a5742160cd95b3dcb873df5e82fd4"
+  },
+  "render_options": {
+    "render": {},
+    "output": {
+      "stream": "raw"
+    }
+  },
+  "apk_packaged_ffi_sha256": "c2adc7702ffc002fa7be62decd443769cd7df1334efe8c964873d493d1f572b2",
+  "overlay_sha256": {
+    "stock_flow_sha256": "55e2817cc5114531ada33625b82875c4c0abaf44686d8ab9c278c0f209ab77be",
+    "probe_flow_sha256": "43ecd024b8a59133e667247754d41f2b44d3e1c853bc9c95e3c9f59e44b9c6ff",
+    "stock_main_sha256": "bc65083eec763f6d8cf6ceda5167d484587abdb1ad197532be49222db6ec2048",
+    "probe_main_sha256": "46d0bfc079669a943588727d7f3f429ca4bc9e75ab8f8656be4930c16e37a75e"
+  }
+}

@@ -11,6 +11,7 @@ class TestAudio implements CompletedReadAudio {
   final completionEvents = StreamController<void>.broadcast(sync: true);
   final calls = <Object>[];
   Completer<void>? resumeGate;
+  bool refuseDispose = false;
 
   @override
   Stream<Duration> get positions => positionEvents.stream;
@@ -38,6 +39,7 @@ class TestAudio implements CompletedReadAudio {
   @override
   Future<void> dispose() async {
     calls.add('dispose');
+    if (refuseDispose) throw StateError('planted disposal failure');
     await positionEvents.close();
     await completionEvents.close();
   }
@@ -154,9 +156,10 @@ void main() {
       await tester.tap(find.byTooltip('Play completed read'));
       await pumpUntil(tester, () => first.calls.contains('resume'));
       var interrupted = false;
-      final stopped = key.currentState!.interrupt().then(
-        (_) => interrupted = true,
-      );
+      final firstInterrupt = key.currentState!.interrupt();
+      final secondInterrupt = key.currentState!.interrupt();
+      expect(identical(firstInterrupt, secondInterrupt), isTrue);
+      final stopped = firstInterrupt.then((_) => interrupted = true);
       await tester.pump();
       expect(interrupted, isFalse);
       first.completionEvents.add(null);
@@ -220,6 +223,52 @@ void main() {
       expect(find.text('Completed audio could not play.'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       await pumpUntil(tester, () => second.calls.last == 'dispose');
+    });
+  });
+
+  testWidgets('failed disposal fences transport retry and live handoff', (
+    tester,
+  ) async {
+    final key = GlobalKey<CompletedReadPlayerState>();
+    final audio = TestAudio()..refuseDispose = true;
+    var opens = 0;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CompletedReadPlayer(
+              key: key,
+              path: file.path,
+              enabled: true,
+              createAudio: () {
+                opens++;
+                return audio;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Play completed read'));
+      await pumpUntil(tester, () => audio.calls.contains('resume'));
+      audio.completionEvents.addError(
+        StateError('planted completion stream error'),
+      );
+      final error = find.text(
+        'Completed playback could not stop. Restart the app before playing again.',
+      );
+      await pumpUntil(tester, () => error.evaluate().isNotEmpty);
+      final play = tester.widget<IconButton>(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is IconButton && widget.tooltip == 'Play completed read',
+        ),
+      );
+      expect(play.onPressed, isNull);
+      expect(opens, 1);
+      await expectLater(key.currentState!.interrupt(), throwsStateError);
+      await tester.pumpWidget(const SizedBox());
+      await audio.positionEvents.close();
+      await audio.completionEvents.close();
     });
   });
 

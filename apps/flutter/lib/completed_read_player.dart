@@ -83,17 +83,21 @@ class CompletedReadPlayer extends StatefulWidget {
 
 class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   static const _playError = 'Completed audio could not play.';
+  static const _cleanupError =
+      'Completed playback could not stop. Restart the app before playing again.';
   CompletedReadAudio? _audio;
   CompletedReadAudio? _failedAudio;
   StreamSubscription<Duration>? _positions;
   StreamSubscription<void>? _completions;
   Future<void>? _operation;
+  Future<void>? _interruption;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   double? _dragMs;
   bool _playing = false;
   bool _ended = false;
   bool _closing = false;
+  bool _cleanupFailed = false;
   String? _error;
 
   Future<void> _open() async {
@@ -154,7 +158,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     try {
       await _releaseAudio();
     } catch (_) {
-      // Preserve the playback error if cleanup also fails.
+      // Retirement already recorded that it could not safely stop.
     }
   }
 
@@ -169,7 +173,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   }
 
   void _run(Future<void> Function() action) {
-    if (_closing || _operation != null) return;
+    if (_closing || _cleanupFailed || _operation != null) return;
     _track(
       Future<void>.microtask(() async {
         if (_closing) return;
@@ -214,19 +218,33 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     final audio = _audio;
     _audio = null;
     _failedAudio = null;
-    await _positions?.cancel();
-    await _completions?.cancel();
-    _positions = null;
-    _completions = null;
-    await audio?.dispose();
+    try {
+      try {
+        await Future.wait<void>([
+          if (_positions != null) _positions!.cancel(),
+          if (_completions != null) _completions!.cancel(),
+        ]);
+      } finally {
+        _positions = null;
+        _completions = null;
+        await audio?.dispose();
+      }
+    } catch (_) {
+      _cleanupFailed = true;
+      _error = _cleanupError;
+      throw StateError(_cleanupError);
+    }
   }
 
   /// Retire the file before live playback, or before moving/deleting its stage.
-  Future<void> interrupt() async {
-    if (_closing) return;
+  Future<void> interrupt() =>
+      _interruption ??= _interrupt().whenComplete(() => _interruption = null);
+
+  Future<void> _interrupt() async {
     _closing = true;
     try {
       await _operation;
+      if (_cleanupFailed) throw StateError(_cleanupError);
       await _releaseAudio();
       _playing = false;
       _ended = false;
@@ -263,7 +281,8 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = widget.enabled && !_closing && _operation == null;
+    final enabled =
+        widget.enabled && !_closing && !_cleanupFailed && _operation == null;
     final maxMs = _duration.inMilliseconds.toDouble();
     final shownMs = (_dragMs ?? _position.inMilliseconds.toDouble()).clamp(
       0.0,

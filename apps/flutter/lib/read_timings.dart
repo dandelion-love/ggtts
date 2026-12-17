@@ -115,6 +115,40 @@ class ReadTimings {
     }
   }
 
+  /// Record generation and file capture without software output stages.
+  void capture({
+    required int samples,
+    required int rate,
+    required void Function() save,
+  }) {
+    final entry = _now();
+    final wait = entry - (_lastCallbackEnd ?? entry);
+    var outcome = 'failed';
+    try {
+      save();
+      outcome = 'ok';
+    } finally {
+      _pieces++;
+      if (_pieces <= maxPieces) {
+        final audioMs = rate > 0 ? _ms(samples * 1000000 ~/ rate) : 0;
+        if (outcome == 'ok' && rate > 0 && samples > 0) {
+          try {
+            onPiece?.call(_ms(wait), audioMs);
+          } catch (_) {
+            // UI observation must never change a read's outcome.
+          }
+        }
+        _emit(
+          'ggtts-read event=capture index=$_pieces outcome=$outcome '
+          'wait_ms=${_ms(wait)} save_ms=${_ms(_now() - entry)} audio_ms=$audioMs',
+        );
+      } else if (_pieces == maxPieces + 1) {
+        _emit('ggtts-read event=piece_log_limit');
+      }
+      _lastCallbackEnd = _now();
+    }
+  }
+
   void streamEnded() => _emit(
     'ggtts-read event=stream_end pieces=${math.min(_pieces, 2147483647)}',
   );

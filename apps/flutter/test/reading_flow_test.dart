@@ -245,8 +245,7 @@ void main() {
     await tester.pumpWidget(_page());
     await _prepare(tester);
     await tester.enterText(find.byKey(const Key('text')), 'first draft');
-    await tester.tap(find.text('Paste'));
-    await tester.pump();
+    await _tap(tester, 'Paste');
     await tester.enterText(find.byKey(const Key('text')), 'newer draft');
     clipboard.complete({'text': 'late clipboard'});
     await tester.pump();
@@ -276,8 +275,7 @@ void main() {
     );
     await tester.pumpWidget(_page());
     await _prepare(tester);
-    await tester.tap(find.text('Paste'));
-    await tester.pump();
+    await _tap(tester, 'Paste');
     expect(find.text('Could not paste text. Try again.'), findsOneWidget);
     expect(find.textContaining('private system detail'), findsNothing);
   });

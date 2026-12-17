@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'l10n/app_localizations.dart';
+import 'l10n/app_localizations_en.dart';
 import 'playback_timeline.dart';
 import 'delivery_estimate.dart';
 import 'read_timing.dart';
@@ -335,10 +337,32 @@ class ThermalReading {
 
 String _sec(int? ms) => ms == null ? '-' : (ms / 1000).toStringAsFixed(1);
 
-/// The details view's text for a `ggtts-live-benchmark/1` report: the profile
-/// name first, so a screenshot says what was run, then the device and its
-/// temperatures, the per-size medians and every read.
-String liveBenchmarkDetails(Map<String, Object?> report) {
+/// Translate known capture reasons at presentation, preserving report data.
+String liveTraceReason(
+  AppLocalizations text,
+  String reason,
+) => switch (reason) {
+  "Boundary streaming owns this read; timing trace unavailable." =>
+    text.readerTraceBoundary,
+  "Evidence streaming owns this read; timing trace unavailable." =>
+    text.readerTraceEvidence,
+  "Timing capture requires a cancellable render. Plan progress remains available." =>
+    text.readerTraceNeedsCancelProgress,
+  "Frame streaming is unsupported by the timing observer; using the normal frame renderer." =>
+    text.readerTraceFrame,
+  "Timing capture requires a cancellable render; using the normal renderer." =>
+    text.readerTraceNeedsCancel,
+  "Timing observer unavailable; using the normal renderer." =>
+    text.readerTraceObserverUnavailable,
+  _ => reason,
+};
+
+/// The details view's text for a `ggtts-live-benchmark/1` report.
+String liveBenchmarkDetails(
+  Map<String, Object?> report, {
+  AppLocalizations? strings,
+}) {
+  final text = strings ?? AppLocalizationsEn();
   final device = report['device'];
   final thermal = report['thermal'];
   final reads = [
@@ -347,36 +371,83 @@ String liveBenchmarkDetails(Map<String, Object?> report) {
   ];
   String temp(Object? m) {
     final t = ThermalReading.fromMap(m is Map ? m : null);
-    return '${t.batteryC?.toStringAsFixed(1) ?? '-'} C'
-        '${t.status == null ? '' : ', thermal status ${t.status}'}';
+    final value = text.readerBenchmarkThermalValue(
+      t.batteryC?.toStringAsFixed(1) ?? '-',
+    );
+    final status = t.status;
+    return status == null
+        ? value
+        : text.readerBenchmarkThermalStatus(value, status);
+  }
+
+  String traceStatus(Object? status) => switch (status) {
+    null => text.readerTraceNotRecorded,
+    'captured' => text.readerTraceCaptured,
+    'unavailable' => text.readerBenchmarkUnavailable,
+    'invalid' => text.readerTraceInvalidShort,
+    'complete' => text.readerTraceComplete,
+    'incomplete' => text.readerTraceIncomplete,
+    'partial' => text.readerTracePartial,
+    _ => '$status',
+  };
+
+  String trace(LiveRead read) {
+    final status = traceStatus(read.timingTraceStatus);
+    final reason = read.timingUnavailableReason;
+    return reason == null
+        ? status
+        : '$status · ${liveTraceReason(text, reason)}';
   }
 
   final model = device is Map ? device['model'] : null;
+  final chip = device is Map ? device['soc_model'] : null;
   final lines = <String>[
-    'Profile ${report['profile_id']} (${report['profile_schema']})',
-    'Device ${model ?? 'unknown'}${device is Map && device['soc_model'] != null ? ' · ${device['soc_model']}' : ''}',
-    'App ${report['app_revision']}',
-    'Timing traces: ${report['timing_trace_status'] ?? 'not recorded'}',
+    text.readerBenchmarkReportProfile(
+      '${report['profile_id']}',
+      '${report['profile_schema']}',
+    ),
+    text.readerBenchmarkReportDevice(
+      '${model ?? text.readerBenchmarkUnknownDevice}${chip == null ? '' : ' · $chip'}',
+    ),
+    text.readerBenchmarkReportApp('${report['app_revision']}'),
+    text.readerBenchmarkReportTraces(
+      traceStatus(report['timing_trace_status']),
+    ),
     if (thermal is Map) ...[
-      'Battery at start ${temp(thermal['start'])}, at end ${temp(thermal['end'])}',
-      'Thermal warning during the run: ${thermal['warning'] == true ? 'yes' : 'no'}',
+      text.readerBenchmarkThermalRange(
+        temp(thermal['start']),
+        temp(thermal['end']),
+      ),
+      text.readerBenchmarkThermalWarning(
+        thermal['warning'] == true
+            ? text.readerBenchmarkYes
+            : text.readerBenchmarkNo,
+      ),
     ],
-    '${reads.where((r) => r.completed).length} of ${reads.length} reads complete',
+    text.readerBenchmarkCompleted(
+      reads.where((r) => r.completed).length,
+      reads.length,
+    ),
     '',
-    'Times in s. First piece: stream start to the first piece (model load excluded).',
-    'size: longest gap median [worst] · silence median [worst] · RTF · first piece',
+    text.readerBenchmarkTimingLimits,
+    text.readerBenchmarkSizeLegend,
     for (final s in liveSizeScores(reads))
       '${s.size}: ${_sec(s.longestGapMedianMs)} [${_sec(s.longestGapWorstMs)}] · '
           '${_sec(s.silenceMedianMs)} [${_sec(s.silenceWorstMs)}] · '
           '${s.rtfMedian?.toStringAsFixed(2) ?? '-'} · ${_sec(s.firstAudioMedianMs)}',
     '',
-    'read: longest gap · silence · RTF · first piece',
+    text.readerBenchmarkReadLegend,
     for (final r in reads)
       r.completed
-          ? '${r.id}: ${_sec(r.longestGapMs)} · ${_sec(r.silenceMs)} · '
-                '${r.rtf?.toStringAsFixed(2) ?? '-'} · ${_sec(r.firstAudioMs)} · '
-                'timing trace ${r.timingTraceStatus}${r.timingUnavailableReason == null ? '' : ' · ${r.timingUnavailableReason}'}'
-          : '${r.id}: did not complete · timing trace ${r.timingTraceStatus}${r.timingUnavailableReason == null ? '' : ' · ${r.timingUnavailableReason}'}',
+          ? text.readerBenchmarkReadCompleted(
+              r.id,
+              _sec(r.longestGapMs),
+              _sec(r.silenceMs),
+              r.rtf?.toStringAsFixed(2) ?? '-',
+              _sec(r.firstAudioMs),
+              trace(r),
+            )
+          : text.readerBenchmarkReadFailed(r.id, trace(r)),
   ];
   return lines.join('\n');
 }

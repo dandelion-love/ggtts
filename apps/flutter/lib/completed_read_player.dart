@@ -83,6 +83,8 @@ class CompletedReadPlayer extends StatefulWidget {
   State<CompletedReadPlayer> createState() => CompletedReadPlayerState();
 }
 
+enum _PlayerFailure { playback, cleanup }
+
 class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   static const _cleanupError =
       'Completed playback could not stop. Restart the app before playing again.';
@@ -99,7 +101,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   bool _ended = false;
   bool _closing = false;
   bool _cleanupFailed = false;
-  bool _playFailed = false;
+  _PlayerFailure? _error;
 
   Future<void> _open() async {
     if (!await _readableAudio(widget.path)) {
@@ -152,7 +154,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     _position = Duration.zero;
     _duration = Duration.zero;
     _dragMs = null;
-    _playFailed = true;
+    _error = _PlayerFailure.playback;
   }
 
   Future<void> _releaseAfterFailure() async {
@@ -179,7 +181,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       Future<void>.microtask(() async {
         if (_closing) return;
         try {
-          _playFailed = false;
+          _error = null;
           await action();
         } catch (_) {
           _resetAfterFailure();
@@ -232,7 +234,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       }
     } catch (_) {
       _cleanupFailed = true;
-      _error = _cleanupError;
+      _error = _PlayerFailure.cleanup;
       throw StateError(_cleanupError);
     }
   }
@@ -284,6 +286,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    final strings = appStrings(context);
     final enabled =
         widget.enabled && !_closing && !_cleanupFailed && _operation == null;
     final maxMs = _duration.inMilliseconds.toDouble();
@@ -349,8 +352,15 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
                     : null,
               ),
             ),
-            if (_playFailed)
-              Semantics(liveRegion: true, child: Text(strings.playerError)),
+            if (_error != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error == _PlayerFailure.cleanup
+                      ? strings.playerCleanupError
+                      : strings.playerError,
+                ),
+              ),
           ],
         ),
       ),

@@ -6,10 +6,36 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/live_benchmark.dart';
+import 'package:ggtts_app/l10n/app_localizations_zh.dart';
 import 'package:ggtts_app/playback_timeline.dart';
 
 void main() {
   final profileJson = File(liveBenchmarkProfileAsset).readAsStringSync();
+
+  test('localized benchmark view leaves stable machine report data', () {
+    final report = <String, Object?>{
+      'profile_id': 'live-read-1',
+      'profile_schema': 'ggtts-benchmark-profile/1',
+      'device': {'model': 'SM-X710', 'soc_model': 'SM8550'},
+      'app_revision': 'test-rev',
+      'timing_trace_status': 'incomplete',
+      'thermal': {
+        'start': {'battery_c': 29.2, 'status': 0},
+        'end': {'battery_c': 31.4, 'status': 1},
+        'warning': false,
+      },
+    };
+    final original = jsonEncode(report);
+    final localized = liveBenchmarkDetails(
+      report,
+      strings: AppLocalizationsZhHantHk(),
+    );
+    expect(localized, contains('裝置 SM-X710 · SM8550'));
+    expect(localized, contains('計時記錄：未完成'));
+    expect(localized, contains('開始時 29.2 °C，熱狀態 0'));
+    expect(jsonEncode(report), original);
+    expect(liveBenchmarkDetails(report), contains('Timing traces: incomplete'));
+  });
 
   test('the shipped profile reads every fixture text once, in its order', () {
     final profile = LiveBenchmarkProfile.parse(profileJson);

@@ -45,6 +45,40 @@ fn estimate_is_the_slowest_window_and_bounds_the_overall_rtf() {
     assert!(overall < 1.0 && shown_rtf > 2.0, "overall {overall}, shown {shown_rtf}");
     assert!(overall <= shown_rtf);
 }
+/// Replay the public Tab S9 piece waits as active time. The matching Flutter
+/// test uses the same waits and audio lengths for its delivered-read figure.
+#[test]
+fn recorded_tab_s9_story_uses_the_slowest_of_the_last_three_windows() {
+    let mut c = config();
+    c.rate_hz = 1_000;
+    c.rate_window_min = Duration::from_secs(5);
+    c.rate_no_progress_after = Duration::from_secs(20);
+    let mut buffer = AdaptiveBuffer::new(c).unwrap();
+    let mut wait_ms = 0;
+    let mut audio_ms = 0;
+    let receipt = include_str!("../../../../docs/android/data/adaptive-story-2026-12-16-tabs9/read-events.txt");
+    for line in receipt.lines().filter(|line| line.contains("event=piece ")) {
+        let field = |name: &str| -> usize {
+            line.split_whitespace()
+                .find_map(|part| part.strip_prefix(name))
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let wait = field("wait_ms=");
+        let audio = field("audio_ms=");
+        buffer.observe_generation(audio, Duration::from_millis(wait as u64));
+        wait_ms += wait;
+        audio_ms += audio;
+    }
+    assert_eq!((wait_ms, audio_ms), (41_444, 87_819));
+    let rate = buffer.estimated_rate().unwrap();
+    // The oldest member of the final three windows is 11,447 ms / 15,520 ms.
+    // Earlier, slower windows and the final unclosed 4 ms burst are outside it.
+    assert!((rate - 15_520.0 / 11_447.0).abs() < 1e-9);
+    assert_eq!((rate * 1_000_000.0) as i64, 1_355_813);
+}
+
 #[test]
 fn warmup_fast_slow_slowdown_speedup_and_hysteresis() {
     let mut b = AdaptiveBuffer::new(config()).unwrap();

@@ -80,6 +80,28 @@ fn a_batched_render_lists_its_batches_and_measures_every_component() {
             );
         }
         let components = t["components"].as_object().expect("components measured");
+        let schema = json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-timing-2.schema.json"));
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        assert!(validator.is_valid(&t), "{scheduler}: invalid timing report {t}");
+        if scheduler == "batched" {
+            let bins = components["batch_by_live_rows"].as_array().unwrap();
+            assert_eq!(bins.len(), 4);
+            for name in [
+                "talker_steps",
+                "talker_step_ns",
+                "code_predictor_calls",
+                "code_predictor_ns",
+            ] {
+                let sum: u64 = bins.iter().map(|bin| bin[name].as_u64().unwrap()).sum();
+                assert!(
+                    sum > 0 && sum <= components[name].as_u64().unwrap(),
+                    "{name}: batch bins {sum}, all passes {}",
+                    components[name]
+                );
+            }
+        } else {
+            assert!(components["batch_by_live_rows"].is_null());
+        }
         for name in [
             "talker_prefill_ns",
             "talker_step_ns",

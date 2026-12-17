@@ -702,6 +702,7 @@ impl ChunkGenerator for QwenGenerator {
                 code_predictor_ns: Some(t.code_predictor_ns),
                 code_predictor_calls: Some(t.code_predictor_calls),
                 code_predictor_prefill_ns: t.code_predictor_prefill_ns,
+                batch_by_live_rows: t.batch_by_live_rows,
             })
     }
 

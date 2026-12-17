@@ -10,6 +10,14 @@ Three Gradle modules:
 * **`system`**, the library behind Android's system text-to-speech engine (`ggtts.system`), which the Flutter app
   hosts ([below](#androids-text-to-speech-engine)). The demo uses only its binding and engine cache.
 
+The demo and Flutter reader share the 粵 launcher artwork in [launcher/res](launcher/res).
+To regenerate it from the repository root, set `ICON_FONT` to the Noto Sans HK font file
+and run `python scripts/android_icon.py android/launcher/res`. Both the generator and
+the APK check require Pillow. With the SDK's `aapt2` on PATH, check the packaged
+images and manifest with `python scripts/check_launcher.py path/to/app-release.apk`.
+Use `--demo` for the demo APK. The check follows the compiled resource table even
+when the release build shortens filenames.
+
 **No model ships with the app.** The APK holds code only; you bring the model files. The build refuses an APK that
 carries a weights file, by name (`.gguf`, `.safetensors`, `.bin`, `.pt`, `.onnx`) or by content (any entry starting
 with GGUF's magic bytes), and checks both refusals on planted APKs every time it runs.

@@ -96,6 +96,40 @@ class PcmQueueTest {
         session.stop(id)
     }
 
+    @Test fun passiveTimingDoesNotChangePartialWritesBackpressureOrStop() {
+        fun run(observe: Boolean): List<Float> {
+            val track = Track(2)
+            val session = ControlledPcmSession({ track }, pumpThread = false)
+            val id = session.open(10) // 200 frames in the software FIFO.
+            assertEquals(200, handOver(session, id, 205))
+            assertEquals(2, handOver(session, id, 5, from = 200))
+            if (observe) {
+                assertArrayEquals(longArrayOf(0, 202, 2, 200, 0, 0), session.outputTiming(id))
+            }
+            assertEquals(0, session.write(id, FloatArray(3)))
+            session.pause(id)
+            if (observe) {
+                assertArrayEquals(longArrayOf(0, 202, 2, 200, 0, 1), session.outputTiming(id))
+            }
+            assertEquals(0, session.write(id, FloatArray(3)))
+            session.resume(id)
+            track.play(1)
+            assertTrue(session.pump(id))
+            assertEquals(1, handOver(session, id, 3, from = 202))
+            if (observe) {
+                assertArrayEquals(longArrayOf(0, 203, 3, 200, 1, 0), session.outputTiming(id))
+            }
+            session.stop(id)
+            assertFalse(session.pump(id))
+            assertEquals(1, track.flushed)
+            assertEquals(1, track.released)
+            assertThrows(IllegalStateException::class.java) { session.outputTiming(id) }
+            return track.received
+        }
+        assertEquals(listOf(0f, 1f, 2f), run(false))
+        assertEquals(run(false), run(true))
+    }
+
     @Test fun aFullQueuePushesBackUntilPlaybackMakesRoom() {
         val track = Track(2048)
         val session = ControlledPcmSession({ track }, pumpThread = false)

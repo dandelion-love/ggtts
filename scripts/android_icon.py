@@ -1,10 +1,10 @@
-# Renders the demo app's icon: 粵 (Cantonese) in Noto Sans HK (SIL Open Font License) on the app's light-blue accent.
-#   python scripts/android_icon.py android/demo/src/main/res [preview.png]
+# Renders the Android apps' shared icon: 粵 (Cantonese) in Noto Sans HK (SIL Open Font License) on the app's light-blue accent.
+#   python scripts/android_icon.py android/launcher/res [preview.png]
 # ICON_FONT names the font file (Noto Sans HK, from Google Fonts or the system). Needs Pillow.
 import os, pathlib, sys
 from PIL import Image, ImageDraw, ImageFont
 
-OUT = pathlib.Path(sys.argv[1])  # android/demo/src/main/res
+OUT = pathlib.Path(sys.argv[1])  # android/launcher/res
 FONT = os.environ.get("ICON_FONT", r"C:\Windows\Fonts\NotoSansHK-VF.ttf")
 BG = (0xD3, 0xE3, 0xFD, 255)
 FG = (0x0B, 0x1A, 0x2E, 255)

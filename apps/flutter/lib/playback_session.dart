@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:jni/jni.dart';
 import 'package:mp_audio_stream/ggtts_audio_session.dart';
 
+import 'output_timing.dart';
+
 /// Android uses controlled AudioTrack playback to observe the presentation
 /// head. A build can opt out if the platform output is unavailable.
 const bool experimentalAndroidPlayback = bool.fromEnvironment(
@@ -67,6 +69,12 @@ abstract interface class BufferedReadPlayback {
   int endInput();
 }
 
+/// Optional, passive diagnostics from the controlled Android output.
+abstract interface class PlaybackOutputTimingSource {
+  bool get supportsOutputTiming;
+  PlaybackOutputSnapshot? outputTiming();
+}
+
 /// Whether the current output still supports trustworthy text following.
 abstract interface class PlaybackTrackingValidity {
   bool trackingValid();
@@ -100,6 +108,7 @@ class PlaybackSession
         PlaybackTrackingValidity,
         PlaybackRecoverySource,
         PlaybackHandoffSource,
+        PlaybackOutputTimingSource,
         BufferedReadPlayback {
   PlaybackSession._(this.id, this._native);
   final int id;
@@ -262,6 +271,32 @@ class PlaybackSession
     }
   }
 
+  @override
+  bool get supportsOutputTiming => _native == null;
+
+  @override
+  PlaybackOutputSnapshot? outputTiming() {
+    if (!supportsOutputTiming) return null;
+    final host = _host;
+    try {
+      final values = host.staticMethodId('outputTiming', '(J)[J').call(
+        host,
+        JLongArray.type,
+        [id],
+      );
+      try {
+        if (values.length != 6) return null;
+        return PlaybackOutputSnapshot.fromPacked(
+          List<int>.generate(6, (i) => values[i], growable: false),
+        );
+      } finally {
+        values.release();
+      }
+    } finally {
+      host.release();
+    }
+  }
+
   int softwareEmpty() => _native!.softwareEmpty();
   @override
   int queuedFrames() => _native!.queuedFrames();
@@ -274,6 +309,18 @@ class PlaybackSession
   @override
   int push(Float32List samples) {
     if (_native != null) return _native.push(samples);
+    final result = pushAdaptive(samples);
+    return result == -5 ? -3 : result;
+  }
+
+  /// Android returns -5 only when this output session was stopped cleanly.
+  /// Native backends retain their original return codes.
+  int pushAdaptive(Float32List samples) {
+    if (_native != null) {
+      final result = _native.push(samples);
+      // Only the Android coordinator proves the origin of -5.
+      return result == -5 ? -3 : result;
+    }
     final deadline = Stopwatch()..start();
     var offset = 0;
     while (offset < samples.length) {
@@ -281,7 +328,8 @@ class PlaybackSession
         throw StateError('Android audio output stalled.');
       }
       final status = state();
-      if (status == 3 || status < 0) return -3;
+      if (status == 3) return -5;
+      if (status < 0) return -3;
       if (status == 2) {
         sleep(const Duration(milliseconds: 10));
         continue;
@@ -293,6 +341,7 @@ class PlaybackSession
       } finally {
         buffer.release();
       }
+      if (written == -5) return -5;
       if (written == -3) throw StateError('Android audio was interrupted.');
       if (written < 0) throw StateError('Android audio write failed.');
       if (written == 0) {

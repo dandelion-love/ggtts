@@ -22,6 +22,8 @@ import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
+import 'replay_check.dart';
+
 // Texts come from the runner, which reads them from the repository's public
 // fixtures and pushes them as JSON to this app's external files folder
 // (FLOW_TEXTS_FILE names the file); this file holds no copy of them. A file, not
@@ -82,6 +84,8 @@ List<({int size, String label, String text})> get sizeLadder {
 }
 
 const runId = String.fromEnvironment('FLOW_RUN_ID', defaultValue: 'local');
+const calibrationSizes = String.fromEnvironment('FLOW_SIZES');
+const calibrationRender = String.fromEnvironment('FLOW_RENDER');
 const onlyFlows = String.fromEnvironment('FLOW_ONLY');
 // device_flows.py --cool-to: wait for the host's signal before each flow, so
 // every flow starts on a cool phone.
@@ -367,6 +371,8 @@ class Driver {
     Future<void> Function()? whilePlaying,
     String button = 'Speak',
     bool captureTimingTrace = false,
+    bool observeAdaptiveRtf = false,
+    bool observeReplayHandoff = false,
   }) async {
     final timingDirectory = Directory(
       '${(await readAppSupportDirectory()).path}/playback-diagnostics',
@@ -407,6 +413,10 @@ class Driver {
         await tap(diagnostics);
       }
     }
+    final observation = observeReplayHandoff
+        ? tester.state(find.byType(ReadPage)) as ReplayHandoffObservation
+        : null;
+    final previousReadId = observation?.readIdForTesting;
     final clock = Stopwatch()..start();
     // On the phone's clock, so tool/device_flows.py can match the engine's own
     // log (logcat) to this read: its gaps and per-frame step times.
@@ -416,7 +426,26 @@ class Driver {
     var empty = false;
     var heard = false;
     double? firstAudioWall;
+    Duration? replayHandoff;
+    String? adaptiveRtf;
+    final adaptiveStatus = find.descendant(
+      of: find.byKey(const Key('adaptive_buffer_status')),
+      matching: find.byType(Text),
+    );
+    final recentRtf = RegExp(
+      r'Generation: RTF [0-9]+\.[0-9]+ \(slowest of last 3 windows\)',
+    );
     void tick() {
+      if (observation != null && previousReadId != null) {
+        replayHandoff ??= currentReplayHandoff(
+          previousReadId,
+          observation.replayHandoffForTesting,
+        );
+      }
+      if (observeAdaptiveRtf) {
+        final line = text(adaptiveStatus);
+        if (line != null && recentRtf.hasMatch(line)) adaptiveRtf = line;
+      }
       final timing = text(find.byKey(const Key('read_timing'))) ?? '';
       if (!heard && timing.startsWith('First audio')) {
         heard = true;
@@ -487,14 +516,19 @@ class Driver {
       'status': statusLine(),
       'error': end == 2 ? errorLine() : null,
       'rtf_line': rtf,
+      if (observeAdaptiveRtf) 'adaptive_rtf_during_read': adaptiveRtf,
+      if (observeAdaptiveRtf) 'adaptive_status_at_end': text(adaptiveStatus),
       'software_output_counters': text(
         find.textContaining('Software callbacks:'),
       ),
       'timing_line': timing,
-      'first_audio_s': firstAudio == null
+      'first_audio_s': replayHandoff != null
+          ? replayHandoff!.inMicroseconds / 1000000
+          : firstAudio == null
           ? null
           : double.parse(firstAudio.group(1)!),
       'first_audio_wall_s': firstAudioWall,
+      'replay_handoff_ms': replayHandoff?.inMilliseconds,
       'ui_empty_transitions': uiEmptyTransitions,
       'decoder': text(find.byKey(const Key('active_codec_runtime'))),
       'wall_s': clock.elapsedMilliseconds / 1000,
@@ -864,6 +898,37 @@ void main() {
         : null,
   );
 
+  flow(
+    'story-adaptive',
+    (d) async {
+      await d.ready();
+      await d.enterText(storyText);
+      final read = await d.speak(
+        'whole adaptive story (10 s)',
+        limit: const Duration(minutes: 12),
+        observeAdaptiveRtf: true,
+      );
+      d.mustComplete(read);
+      if (read['adaptive_rtf_during_read'] == null) {
+        throw StateError(
+          'Adaptive story completed without a recent generation RTF',
+        );
+      }
+      d.record.screenshots.add(await d.screenshot('adaptive-story-completed'));
+    },
+    settings: (s) {
+      final render = Map<String, Object?>.from((s['render'] as Map?) ?? {})
+        ..['scheduler'] = 'auto'
+        ..['stream_unit'] = 'chunk'
+        ..['first_chunk_ceiling'] = 12
+        ..['split_at_sentence_end'] = true;
+      final output = Map<String, Object?>.from((s['output'] as Map?) ?? {})
+        ..remove('playback_prebuffer_ms')
+        ..['adaptive_buffer_ms'] = 10000;
+      return {...s, 'render': render, 'output': output};
+    },
+  );
+
   // Chunks of about 20 s each: a chunk ceiling well past the default 45
   // characters makes every chunk longer than the 192-frame (16 s) signature,
   // rather than leaving it to a slow draw.
@@ -896,27 +961,44 @@ void main() {
   // hk-060-b"); tool/device_flows.py holds each size's median under its RTF
   // bar and measures the silence after first audio, and the release gate
   // checks both again.
-  flow('size-ladder', (d) async {
-    await d.ready();
-    for (final rung in sizeLadder) {
-      await d.enterText(rung.text);
-      final read = await d.speak(
-        rung.label,
-        limit: const Duration(minutes: 12),
-      );
-      d.mustComplete(read);
-      if ('${read['timing_line']}'.contains('replayed')) {
-        throw StateError(
-          '${rung.label} replayed saved audio: ${read['timing_line']}',
+  flow(
+    'size-ladder',
+    (d) async {
+      await d.ready();
+      final sizes = calibrationSizes.split(',');
+      for (final rung in sizeLadder) {
+        if (calibrationSizes.isNotEmpty && !sizes.contains('${rung.size}')) {
+          continue;
+        }
+        await d.enterText(rung.text);
+        final read = await d.speak(
+          rung.label,
+          limit: const Duration(minutes: 12),
         );
+        d.mustComplete(read);
+        if ('${read['timing_line']}'.contains('replayed')) {
+          throw StateError(
+            '${rung.label} replayed saved audio: ${read['timing_line']}',
+          );
+        }
+        d.record.notes.add(
+          '${rung.label}: ${read['rtf_line']}, '
+          'first audio ${read['first_audio_s']} s',
+        );
+        await d.discard();
       }
-      d.record.notes.add(
-        '${rung.label}: ${read['rtf_line']}, '
-        'first audio ${read['first_audio_s']} s',
-      );
-      await d.discard();
-    }
-  }, timeout: const Duration(minutes: 75));
+    },
+    timeout: const Duration(minutes: 75),
+    settings: calibrationRender.isEmpty
+        ? null
+        : (s) {
+            final render = Map<String, Object?>.from(
+              (s['render'] as Map?) ?? {},
+            );
+            render['live_plan'] = calibrationRender == 'on';
+            return {...s, 'render': render};
+          },
+  );
 
   // A finished read spoken again plays its saved audio: no load, no render,
   // first audio under 1 s. Render again renders it anew.
@@ -925,38 +1007,34 @@ void main() {
     await d.enterText(storyStart);
     final rendered = await d.speak(
       'story start, rendered',
+      observeReplayHandoff: true,
       limit: const Duration(minutes: 8),
     );
     d.mustComplete(rendered);
-    if ('${rendered['timing_line']}'.contains('replayed')) {
+    if (rendered['replay_handoff_ms'] != null) {
       throw StateError('The first read replayed: ${rendered['timing_line']}');
     }
     final again = await d.speak(
       'story start, spoken again',
+      observeReplayHandoff: true,
       limit: const Duration(minutes: 3),
     );
     if (again['ended'] != 'completed') {
       throw StateError('The replay ${again['ended']}: ${again['status']}');
     }
-    final timing = '${again['timing_line']}';
-    if (!timing.contains('saved audio replayed')) {
-      throw StateError('Speaking the same text again rendered it: $timing');
-    }
-    final first = again['first_audio_s'] as double?;
-    if (first == null || first >= 1.0) {
-      throw StateError('The replay started after $first s, not under 1 s');
-    }
+    final first = requireReplayHandoff(again['replay_handoff_ms'] as int?);
     d.record.notes.add(
       'rendered first audio ${rendered['first_audio_s']} s, '
-      'replayed first audio $first s',
+      'replayed first audio ${first.inMilliseconds} ms',
     );
     final forced = await d.speak(
       'story start, render again',
+      observeReplayHandoff: true,
       button: 'Render again',
       limit: const Duration(minutes: 8),
     );
     d.mustComplete(forced);
-    if ('${forced['timing_line']}'.contains('replayed')) {
+    if (forced['replay_handoff_ms'] != null) {
       throw StateError('Render again replayed: ${forced['timing_line']}');
     }
   }, timeout: const Duration(minutes: 25));

@@ -10,6 +10,7 @@ val recoveryTestBuild = providers.gradleProperty("ggtts.recoveryTest").orNull ==
 
 android {
     namespace = "ggtts.demo"
+    sourceSets["main"].res.srcDir(rootProject.file("launcher/res"))
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 

@@ -62,6 +62,8 @@ internal class PlaybackCoordinator(
     }
 
     @Synchronized fun push(session: Long, samples: FloatArray): Int {
+        // A successful stop of this exact session is distinct from failure.
+        if (session != 0L && session == id && state == 3 && !failed) return -5
         if (!valid(session)) return -3
         if (state == 2) return -2
         return try { bridge!!.write(inner, samples) } catch (error: Throwable) { trace("write failed: ${error.javaClass.simpleName}"); failed = true; -3 }
@@ -91,6 +93,12 @@ internal class PlaybackCoordinator(
             // fence concurrent reads but do not assert physical route history.
             longArrayOf(1, observed.head, observed.submitted, 0, state.toLong())
         } catch (_: Throwable) { longArrayOf(-1, 0, 0, 0, 0) }
+    }
+
+    /** Separate from the playback and following cursor, whose reads can change session state. */
+    @Synchronized fun outputTiming(session: Long): LongArray? {
+        if (!valid(session)) return null
+        return runCatching { bridge!!.outputTiming(inner) }.getOrNull()
     }
 
     @Synchronized fun submitted(session: Long): Long = snapshot(session)?.submitted ?: -1
@@ -155,6 +163,7 @@ internal class PlaybackCoordinator(
         val result = try { if (bridge != null) bridge!!.stop(inner); 0 } catch (_: Throwable) { -1 }
         bridge = null
         state = 3
+        if (result != 0) failed = true
         focus.release()
         return if (failed) -1 else result
     }

@@ -7,6 +7,8 @@
 //! Every number here comes from the engine's [`Profile`]. Changing one in a published profile is a new protocol
 //! version, with a changed set of pipeline cases.
 
+use std::time::{Duration, Instant};
+
 use crate::audio::{judge_f32, trim_edges_f32, Judgement, Verdict};
 use crate::engine::{
     ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, Generated, Halves, Pcm, Stop,
@@ -240,6 +242,42 @@ pub struct PieceStageTimings {
     pub decode_ns: Option<u128>,
     pub judge_ns: Option<u128>,
     pub trim_ns: Option<u128>,
+    pub(crate) boundaries: PieceBoundaries,
+}
+
+/// Monotonic boundaries for the final draw. Legacy summary durations may include redraws.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PieceBoundaries {
+    pub(crate) row_completion: Option<Instant>,
+    pub(crate) decode: Option<StageSpan>,
+    pub(crate) ordered_wait: Option<StageSpan>,
+    pub(crate) judge: Option<StageSpan>,
+    pub(crate) ready: Option<Instant>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StageSpan {
+    pub(crate) start: Instant,
+    pub(crate) end: Instant,
+}
+
+#[derive(Clone, Copy)]
+struct DecodeTime {
+    span: StageSpan,
+    active: Duration,
+}
+
+impl DecodeTime {
+    fn finish(start: Instant, first_block: Option<Instant>, spent: Duration) -> Self {
+        let end = Instant::now();
+        Self {
+            span: StageSpan {
+                start: first_block.unwrap_or(start),
+                end,
+            },
+            active: (end - start) + spent,
+        }
+    }
 }
 
 impl Read {
@@ -375,6 +413,22 @@ impl Judge for DurationJudge {
 /// What [`Observers::codes`] is handed: the chunk's index, the kept draw and its codes.
 pub type CodesObserver<'a> = &'a mut dyn FnMut(usize, &DrawRecord, &Codes);
 
+/// Read-local progress for a known plan streamed as raw chunks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadProgress {
+    Plan {
+        chunks: usize,
+        predicted_generation_end_ms: Option<u64>,
+    },
+    Piece {
+        index: usize,
+        trailing_hold_samples: usize,
+        sample_rate: u32,
+    },
+}
+
+pub type ProgressObserver<'a> = &'a mut dyn FnMut(ReadProgress);
+
 pub struct Observers<'a> {
     pub events: &'a mut dyn Events,
     pub hooks: &'a mut Hooks,
@@ -386,6 +440,8 @@ pub struct Observers<'a> {
     /// Handed the scheduler that will run the read ([`Scheduler::resolve`]: what `auto` picked), once the read is
     /// checked and before any chunk is drawn (#899). A read refused before then never calls it.
     pub on_start: Option<&'a mut dyn FnMut(&'static str)>,
+    /// Plan before generation and hold metadata before each raw chunk callback.
+    pub on_progress: Option<ProgressObserver<'a>>,
 }
 
 impl<'a> Observers<'a> {
@@ -397,12 +453,18 @@ impl<'a> Observers<'a> {
             layer_stats: None,
             cancel: None,
             on_start: None,
+            on_progress: None,
         }
     }
 
     /// Hand the scheduler that will run the read to `f` before any chunk is drawn ([`Observers::on_start`]).
     pub fn with_on_start(mut self, f: &'a mut dyn FnMut(&'static str)) -> Self {
         self.on_start = Some(f);
+        self
+    }
+
+    pub fn with_progress(mut self, observer: ProgressObserver<'a>) -> Self {
+        self.on_progress = Some(observer);
         self
     }
 
@@ -889,7 +951,7 @@ fn draw_chunk(
             None => {
                 let start = std::time::Instant::now();
                 let pcm = halves.decoder().decode(&draw.generated.codes)?;
-                draw.decoded(start.elapsed(), obs, &mut acc)?;
+                draw.decoded(DecodeTime::finish(start, None, Duration::ZERO), obs, &mut acc)?;
                 pcm
             }
         };
@@ -907,6 +969,7 @@ struct ChunkDraws {
     timings: Option<StageTimings>,
     /// Batched generation time covers more than one row and must not be reported per piece.
     shared_generate_timing: bool,
+    boundaries: PieceBoundaries,
     /// The last judged draw's samples and codes: the kept one once the chunk is done.
     kept: Option<(Pcm, Codes)>,
 }
@@ -918,6 +981,7 @@ impl ChunkDraws {
             readings: Vec::new(),
             timings: opts.measure_timings.then(StageTimings::default),
             shared_generate_timing: false,
+            boundaries: PieceBoundaries::default(),
             kept: None,
         }
     }
@@ -931,23 +995,25 @@ struct GeneratedDraw {
     /// When the draw began, when tracing (its `chunk_end` reports the draw's wall time).
     t0: Option<std::time::Instant>,
     generated: crate::engine::Generated,
+    row_completion: Option<Instant>,
 }
 
 impl GeneratedDraw {
-    /// Record the draw's decode, which took `elapsed` wherever it ran: its `decode` timing event and stage total, after
-    /// the cancel check the decode is followed by.
-    fn decoded(
-        &self,
-        elapsed: std::time::Duration,
-        obs: &mut Observers<'_>,
-        acc: &mut ChunkDraws,
-    ) -> Result<(), RenderError> {
+    /// Record the decoder's clock and active duration after checking for cancellation.
+    fn decoded(&self, timing: DecodeTime, obs: &mut Observers<'_>, acc: &mut ChunkDraws) -> Result<(), RenderError> {
         if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Err(RenderError::Stopped);
         }
+        if acc.timings.is_some() {
+            acc.boundaries.decode = Some(timing.span);
+            acc.boundaries.ordered_wait = Some(StageSpan {
+                start: timing.span.end,
+                end: Instant::now(),
+            });
+        }
         if obs.events.level() > 0 || acc.timings.is_some() {
             stage_record(
-                elapsed,
+                timing.active,
                 "decode",
                 self.chunk,
                 self.draw,
@@ -1066,6 +1132,7 @@ fn generate_draw(
     } else {
         generator.generate_hooked(&req, events, obs.hooks)?
     };
+    let row_completion = (acc.timings.is_some() && framed_pcm.is_none()).then(Instant::now);
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);
     }
@@ -1101,6 +1168,7 @@ fn generate_draw(
             seed,
             t0,
             generated,
+            row_completion,
         },
         framed_pcm,
     ))
@@ -1129,9 +1197,17 @@ fn judge_draw(
         seed,
         t0,
         generated,
+        row_completion,
     } = draw;
+    acc.boundaries.row_completion = row_completion;
     let stage_start = (tracing || acc.timings.is_some()).then(std::time::Instant::now);
     let j = judge.judge(profile, &pcm.samples, pcm.sample_rate, text);
+    if acc.timings.is_some() {
+        acc.boundaries.judge = stage_start.map(|start| StageSpan {
+            start,
+            end: Instant::now(),
+        });
+    }
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);
     }
@@ -1208,6 +1284,7 @@ fn finish_chunk(
         readings,
         mut timings,
         shared_generate_timing,
+        mut boundaries,
         kept,
     } = acc;
     let (pcm, codes) = kept.expect("at least one draw");
@@ -1241,11 +1318,15 @@ fn finish_chunk(
             timings.trim_ns += started.elapsed().as_nanos();
         }
     }
-    let stage_timings = timings.map(|t| PieceStageTimings {
-        generate_ns: (!shared_generate_timing).then_some(t.generate_ns),
-        decode_ns: Some(t.decode_ns),
-        judge_ns: Some(t.judge_ns),
-        trim_ns: Some(t.trim_ns),
+    let stage_timings = timings.map(|t| {
+        boundaries.ready = Some(Instant::now());
+        PieceStageTimings {
+            generate_ns: (!shared_generate_timing).then_some(t.generate_ns),
+            decode_ns: Some(t.decode_ns),
+            judge_ns: Some(t.judge_ns),
+            trim_ns: Some(t.trim_ns),
+            boundaries,
+        }
     });
     Ok(KeptChunk {
         samples,
@@ -1471,6 +1552,21 @@ pub(crate) fn render_plan_with_offset(
             "frame_all requires a raw PCM stream",
         )));
     }
+    if obs.on_progress.is_some()
+        && (opts.frame_streams()
+            || !matches!(
+                output,
+                Output::Stream {
+                    level: StreamMode::Raw,
+                    ..
+                }
+            ))
+    {
+        return Err(RenderError::Refused(crate::options::Refusal::new(
+            "render.stream_unit",
+            "read progress requires a raw chunk stream",
+        )));
+    }
     let profile = *engine.profile();
     // Evidence names each piece's kept draw and why it stopped, which a piece streamed by frame precedes.
     if opts.frame_streams() && matches!(output, Output::StreamEvidence { .. }) {
@@ -1641,8 +1737,9 @@ pub(crate) fn render_plan_with_offset(
                 "frame and kept sample counts differ".into(),
             )));
         }
+        let trailing_hold_samples = if i + 1 < n { held(hold_s) } else { 0 };
         if i + 1 < n {
-            let gap = gap_samples(&profile, &c.punct, c.last_in_para, sample_rate) + held(hold_s);
+            let gap = gap_samples(&profile, &c.punct, c.last_in_para, sample_rate) + trailing_hold_samples;
             samples.resize(samples.len() + gap, 0.0);
         }
         if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
@@ -1655,6 +1752,16 @@ pub(crate) fn render_plan_with_offset(
             lead_from
         };
         if let Some(s) = stream.as_mut().filter(|_| from < samples.len() || from == start) {
+            if let Some(progress) = obs.on_progress.as_mut() {
+                progress(ReadProgress::Piece {
+                    index: i,
+                    trailing_hold_samples,
+                    sample_rate,
+                });
+                if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
+                    return Err(RenderError::Stopped);
+                }
+            }
             s.push(
                 PieceIdentity {
                     chunk: i,
@@ -1722,18 +1829,35 @@ pub(crate) fn render_plan_with_offset(
     if let Some(f) = work.obs.on_start.as_mut() {
         f(ran);
     }
+    let opening = work.opening;
+    let predict = || {
+        opening.map(|(rows, alone)| {
+            let pieces = crate::planning::Piece::of_plan(&profile, chunks);
+            crate::planning::predict_playback(&pieces, &profile.stream_rate, rows, alone)
+        })
+    };
+    let mut prediction = None;
+    if let Some(progress) = work.obs.on_progress.as_mut() {
+        if work.obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err(RenderError::Stopped);
+        }
+        prediction = predict();
+        progress(ReadProgress::Plan {
+            chunks: n,
+            predicted_generation_end_ms: prediction.as_ref().map(|p| (p.generated_s() * 1_000.0).round() as u64),
+        });
+        if work.obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
+            return Err(RenderError::Stopped);
+        }
+    }
     scheduler.run(&mut work, &mut keep)?;
     let batches = std::mem::take(&mut work.batches);
     let batch_decode = work.batch_decode;
-    let planned_ready_s = opts
-        .measure_timings
-        .then(|| {
-            work.opening.map(|(rows, alone)| {
-                let pieces = crate::planning::Piece::of_plan(&profile, chunks);
-                crate::planning::predict_playback(&pieces, &profile.stream_rate, rows, alone).ready_s
-            })
-        })
-        .flatten();
+    let planned_ready_s = if opts.measure_timings {
+        prediction.or_else(predict).map(|p| p.ready_s)
+    } else {
+        None
+    };
     if opts.all_frame_streams() && (frame_active.get() || frame_next.get() != n) {
         return Err(RenderError::Engine(EngineError(
             "frame_all scheduler did not complete every chunk".into(),

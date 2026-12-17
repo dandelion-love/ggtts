@@ -10,12 +10,17 @@ List<int>? validateSpectrum(Object? value) {
   return List<int>.unmodifiable(value.cast<int>());
 }
 
+/// Unknown or invalid metadata stays unknown; the duration cannot exceed PCM.
+int? embeddedHoldAfterMsFromMessage(Object? value, int audioMs) =>
+    value is int && value >= 0 && value <= audioMs ? value : null;
+
 class DeliveryTiming {
   const DeliveryTiming(
     this.waitMs,
     this.audioMs, {
     this.spectrum,
     this.holdMs = 0,
+    this.embeddedHoldAfterMs,
     this.receivedAtMs,
   });
   final int waitMs;
@@ -25,6 +30,10 @@ class DeliveryTiming {
   /// A planned pause before this piece (a hold at punctuation), which the read
   /// chart marks apart from waits. 0 until playback carries planned holds.
   final int holdMs;
+
+  /// Extra hold already included at the end of this piece's PCM. Null means
+  /// the source did not report it; it must never be inferred as zero.
+  final int? embeddedHoldAfterMs;
 
   /// App UI stopwatch offset when the timing message reached the reader isolate.
   /// This uses the read-tap clock and is distinct from native render offsets.
@@ -111,7 +120,7 @@ class PlaybackTimeline extends StatelessWidget {
                     title: const Text('About audio timings'),
                     content: const SingleChildScrollView(
                       child: Text(
-                        'The read chart runs from stream start (after the model load) across, with seconds of audio up. The light band is audio generated, handed to software output; the solid band is audio played, estimated by starting playback with the first piece and playing each later piece once it has arrived and the one before it has ended. The gap between them is audio ready ahead. Orange marks a wait: playback had run out of audio. A marked band is a planned pause. Each tick is a piece. Tap the chart to see it full screen with every piece listed. Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Device playback is not measured. The grid shows sparse fixed-frequency samples of the latest piece on a fixed -80 to 0 dB full-scale color range, not pitch or continuous sound. RTF is generation time over audio length, so below 1 the read generates faster than it plays. Generation time is the sum of the waits: model loading is over before the first wait starts, and callback processing is left out, so it is not stopwatch time. "After first audio" leaves out the first wait, the time to first audio.',
+                        'The read chart runs from stream start (after the model load) across, with seconds of audio up. The light band is audio generated, handed to software output; the solid band is audio played, estimated by starting playback with the first piece and playing each later piece once it has arrived and the one before it has ended. The gap between them is audio ready ahead. Orange marks a wait: playback had run out of audio. A marked band is a planned pause. Each tick is a piece. Tap the chart to see it full screen with every piece listed. Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Device playback is not measured. The grid shows sparse fixed-frequency samples of the latest piece on a fixed -80 to 0 dB full-scale color range, not pitch or continuous sound. RTF is generation time over audio length, so below 1 the read generates faster than it plays. This figure covers all measured deliveries; adaptive generation RTF shows the slowest of the last three completed windows. Generation time is the sum of the waits: model loading is over before the first wait starts, and callback processing is left out, so it is not stopwatch time. "After first audio" leaves out the first wait, the time to first audio.',
                       ),
                     ),
                     actions: [

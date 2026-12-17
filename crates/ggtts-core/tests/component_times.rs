@@ -24,6 +24,7 @@ const DRAW: ComponentTimings = ComponentTimings {
     code_predictor_ns: Some(8_000_000),
     code_predictor_calls: Some(4),
     code_predictor_prefill_ns: Some(2_000_000),
+    batch_by_live_rows: None,
 };
 
 /// A fake generator that reports [`DRAW`] for every generation, on top of a large stale total left from before the
@@ -152,6 +153,7 @@ fn a_generator_s_component_times_reach_the_timings_and_the_trace_per_draw() {
             code_predictor_ns: Some(u128::from(draws) * 8_000_000),
             code_predictor_calls: Some(draws * 4),
             code_predictor_prefill_ns: Some(u128::from(draws) * 2_000_000),
+            batch_by_live_rows: None,
         };
         assert_eq!(
             got,

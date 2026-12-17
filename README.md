@@ -34,6 +34,8 @@ How each figure was measured is in its CHANGELOG entry.
 </tr>
 </table>
 
+[Galaxy Tab S9 adaptive RTF screenshot](docs/android/data/adaptive-story-2026-12-16-tabs9/tabs9-release859.png) · [Build and read receipt](docs/android/data/adaptive-story-2026-12-16-tabs9/README.md#release-mode-reader-capture)
+
 ## 速度
 
 RTF 是生成時間除以音訊長度（不含模型載入時間）；低於 1 即快於即時。除另有註明外，均使用故事文字、預設設定及預設的 1.7B 模型（4 位元 talker）。

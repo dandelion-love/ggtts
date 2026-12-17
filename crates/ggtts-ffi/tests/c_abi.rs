@@ -117,6 +117,91 @@ fn the_stream_hands_over_every_piece_in_order_and_can_be_stopped() {
     assert_eq!(ggtts_free(h), GGTTS_OK);
 }
 
+#[derive(Default)]
+struct ProgressCapture {
+    events: Vec<(u32, u64, u64, u32)>,
+    pieces: Vec<(usize, u32)>,
+    samples: Vec<u32>,
+    stop_after_first: bool,
+}
+
+extern "C" fn capture_progress(user: *mut c_void, kind: u32, index: u64, value: u64, rate: u32) {
+    let capture = unsafe { &mut *user.cast::<ProgressCapture>() };
+    capture.events.push((kind, index, value, rate));
+}
+
+extern "C" fn capture_progress_pcm(user: *mut c_void, pcm: *const f32, len: usize, rate: u32) -> i32 {
+    let capture = unsafe { &mut *user.cast::<ProgressCapture>() };
+    capture.pieces.push((capture.events.len(), rate));
+    capture.samples.extend(
+        unsafe { std::slice::from_raw_parts(pcm, len) }
+            .iter()
+            .map(|s| s.to_bits()),
+    );
+    i32::from(capture.stop_after_first)
+}
+
+#[test]
+fn read_progress_precedes_matching_pcm_and_preserves_the_raw_read_and_stop() {
+    let text = c(TEXT);
+    let raw = c(r#"{"output":{"stream":"raw"}}"#);
+    let render = |capture: &mut ProgressCapture, progress| {
+        let (_, handle) = load("fake", None, None);
+        let user = (capture as *mut ProgressCapture).cast();
+        let status = unsafe {
+            if progress {
+                ggtts_render_opts_progress_cancellable(
+                    handle,
+                    text.as_ptr(),
+                    raw.as_ptr(),
+                    0,
+                    None,
+                    ptr::null_mut(),
+                    Some(capture_progress_pcm),
+                    user,
+                    Some(capture_progress),
+                    user,
+                )
+            } else {
+                ggtts_render_opts(
+                    handle,
+                    text.as_ptr(),
+                    raw.as_ptr(),
+                    Some(capture_progress_pcm),
+                    user,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                )
+            }
+        };
+        assert_eq!(ggtts_free(handle), GGTTS_OK);
+        status
+    };
+
+    let mut observed = ProgressCapture::default();
+    let mut plain = ProgressCapture::default();
+    assert_eq!(render(&mut observed, true), GGTTS_OK);
+    assert_eq!(render(&mut plain, false), GGTTS_OK);
+    assert_eq!(observed.samples, plain.samples);
+    assert!(observed.pieces.len() >= 2);
+    assert_eq!(observed.events.len(), observed.pieces.len() + 1);
+    assert_eq!(observed.events[0], (0, observed.pieces.len() as u64, 0, 0));
+    for (index, &(preceding_events, rate)) in observed.pieces.iter().enumerate() {
+        assert_eq!(preceding_events, index + 2);
+        assert_eq!(observed.events[index + 1], (1, index as u64, 0, rate));
+    }
+
+    let mut stopped = ProgressCapture {
+        stop_after_first: true,
+        ..Default::default()
+    };
+    assert_eq!(render(&mut stopped, true), GGTTS_ERR_STOPPED);
+    assert_eq!(stopped.pieces, observed.pieces[..1]);
+    assert_eq!(stopped.events, observed.events[..2]);
+    assert!(observed.samples.starts_with(&stopped.samples));
+}
+
 struct TimingLines(Vec<String>);
 struct AudioPieces {
     lens: Vec<usize>,
@@ -132,6 +217,18 @@ extern "C" fn collect_audio(user: *mut c_void, samples: *const f32, len: usize, 
     out.samples
         .extend_from_slice(unsafe { std::slice::from_raw_parts(samples, len) });
     0
+}
+
+extern "C" fn collect_audio_with_first_callback_delay(
+    user: *mut c_void,
+    samples: *const f32,
+    len: usize,
+    rate: u32,
+) -> i32 {
+    if unsafe { &*(user as *const AudioPieces) }.lens.is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(35));
+    }
+    collect_audio(user, samples, len, rate)
 }
 
 extern "C" fn collect_timing(user: *mut c_void, event_json: *const std::ffi::c_char) -> i32 {
@@ -231,7 +328,7 @@ fn timing_trace_is_versioned_and_sample_ranges_match_each_piece() {
             0,
             Some(collect_timing),
             &mut events as *mut TimingLines as *mut c_void,
-            Some(collect_audio),
+            Some(collect_audio_with_first_callback_delay),
             &mut pieces as *mut AudioPieces as *mut c_void,
         )
     };
@@ -251,6 +348,20 @@ fn timing_trace_is_versioned_and_sample_ranges_match_each_piece() {
     }
     assert_eq!(parsed.first().unwrap()["format"], "ggtts-read-timing/1");
     assert_eq!(parsed.first().unwrap()["ev"], "read_start");
+    let first_stage = |stage| {
+        parsed
+            .iter()
+            .find(|p| p["ev"] == "piece_stage" && p["order"] == 0 && p["stage"] == stage)
+            .expect("first piece stage")
+    };
+    let callback = first_stage("callback");
+    assert_eq!(callback["offset_ms"], first_stage("delivery")["offset_ms"]);
+    assert!(callback["duration_ms"].as_u64().unwrap() >= 34);
+    assert_eq!(first_stage("row_completion")["status"], "observed");
+    let recorded_ids = parsed.iter().filter_map(|p| p["piece_id"].as_str());
+    assert!(recorded_ids.clone().all(|id| id.parse::<usize>().is_ok()));
+    assert!(parsed.iter().all(|p| p["read_id"] == parsed[0]["read_id"]));
+    assert!(events.0.iter().all(|line| !line.contains(TEXT)));
     assert_ne!(parsed.first().unwrap()["read_id"], "0");
     let plans = parsed.iter().filter(|v| v["ev"] == "piece_plan").collect::<Vec<_>>();
     let deliveries = parsed
@@ -637,11 +748,11 @@ fn the_header_reads_the_same_with_lf_and_crlf_endings() {
 }
 
 #[test]
-fn the_abi_version_is_20_in_the_library_and_the_header() {
-    assert_eq!(ggtts_abi_version(), 20);
-    assert_eq!(GGTTS_ABI_VERSION, 20);
+fn the_abi_version_is_21_in_the_library_and_the_header() {
+    assert_eq!(ggtts_abi_version(), 21);
+    assert_eq!(GGTTS_ABI_VERSION, 21);
     let header = include_str!("../include/ggtts.h");
-    assert_eq!(header_version(header), Some(20), "the header's version");
+    assert_eq!(header_version(header), Some(21), "the header's version");
     // The introspection and cancellation functions are declared as exported.
     for decl in [
         "const char *ggtts_model_catalog(void);",
@@ -658,6 +769,7 @@ fn the_abi_version_is_20_in_the_library_and_the_header() {
     }
     // The header's struct is the library's: version 2's three fields, size first, then version 3's.
     let joined = header_lines(header).join("\n");
+    assert!(joined.contains("int32_t ggtts_render_opts_progress_cancellable(uint64_t handle, const char *text,\n    const char *options_json, uint64_t token, ggtts_timing_fn on_timing, void *timing_user,\n    ggtts_piece_fn on_piece, void *piece_user, ggtts_progress_fn on_progress, void *progress_user);"));
     assert!(joined.contains("int32_t ggtts_render_opts_timing_cancellable(uint64_t handle, const char *text,\n    const char *options_json, uint64_t token, ggtts_timing_fn on_timing, void *timing_user,\n    ggtts_piece_fn on_piece, void *piece_user);"));
     assert!(joined.contains("int32_t ggtts_render_document_evidence_cancellable(uint64_t handle, const char *text,\n    const char *options_json, uint64_t token, ggtts_evidence_fn callback, void *user);"));
     assert!(

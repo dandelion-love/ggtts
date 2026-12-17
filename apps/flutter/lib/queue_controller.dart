@@ -65,7 +65,9 @@ class QueueController extends ChangeNotifier {
   }
 
   void audioReady() {
-    if (_disposed) return;
+    // The adaptive direct notification may precede a later duplicate relay.
+    // Never clear a newer sample or revive a terminal queue on that relay.
+    if (_disposed || !visible || _phase != QueueReadPhase.starting) return;
     _phase = QueueReadPhase.generating;
     _clear();
     notifyListeners();

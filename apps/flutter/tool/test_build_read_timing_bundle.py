@@ -57,6 +57,27 @@ class BundleBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "gate status"):
             bundle._validate_host_report(host)
 
+    def test_optional_output_measurements_are_text_free_and_reconcile(self):
+        row = {
+            "output_session": "0", "clock_origin": "first_pcm_callback", "piece_id": None,
+            "order": None, "callback_start_ms": None, "elapsed_ms": 100, "sample_rate": 24000,
+            "piece_samples": None, "piece_accepted_start_frame": None,
+            "epoch": 0, "accepted_frames": 2400, "written_frames": 1800, "fifo_pending_frames": 600,
+            "cursor_frames": 1200, "cursor_source": "audio_track_head", "track_pending_frames": 600,
+            "paused": False,
+        }
+        def trace_with(output):
+            start, end = TRACE.splitlines()
+            event = dict(output, format="ggtts-read-timing/1", ev="output_observation", read_id="r0")
+            return ("\n".join((start, json.dumps(event), end)) + "\n").encode()
+        self.assertEqual(bundle.validate_trace(trace_with(row), "output")["completion"], "completed")
+        with self.assertRaisesRegex(SystemExit, "unsupported fields"):
+            bundle.validate_trace(trace_with(dict(row, device_serial="private")), "output")
+        with self.assertRaisesRegex(SystemExit, "inconsistent"):
+            bundle.validate_trace(trace_with(dict(row, fifo_pending_frames=500)), "output")
+        with self.assertRaisesRegex(SystemExit, "unverified"):
+            bundle.validate_trace(trace_with(dict(row, cursor_frames=None)), "output")
+
     def test_optional_aggregate_generation_time_is_validated(self):
         self.assertEqual(bundle.validate_trace(TRACE.encode(), "generation" )["completion"], "completed")
         invalid = TRACE.replace('"generation_ms":120', '"generation_ms":-1')

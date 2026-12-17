@@ -3,12 +3,25 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+
 import 'adaptive_trial.dart';
 import 'adaptive_trial_logic.dart';
 import 'ggtts.dart';
 import 'pcm_queue.dart';
 import 'playback_session.dart';
 import 'read_worker_outcome.dart';
+
+/// Only a stopped output result paired with this read's stop clock is a Stop.
+/// A generic interruption remains an error even if Stop happens afterwards.
+@visibleForTesting
+int adaptivePushResult(int result, bool Function() stopRequested) {
+  if (result == -5 && stopRequested()) throw ReadStopped();
+  if (result == -3 || result == -5) {
+    throw StateError('Adaptive audio output was interrupted (push $result).');
+  }
+  return result;
+}
 
 /// Runs independently of the blocking native producer. The monitor separately
 /// acknowledges downstream progress so a blocked take cannot deadlock it.
@@ -48,13 +61,11 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
     final queue = PcmQueue(
       (samples) {
         if (clock != null && api.clockStopped(clock)) throw ReadStopped();
-        final result = audio.push(samples);
-        // -3 may mean an invalid or interrupted audio session as well as a
-        // concurrent Stop. Do not infer its cause from a later clock snapshot.
-        if (result == -3) {
-          throw StateError('Adaptive audio output was interrupted (push -3).');
-        }
-        return result;
+        final result = audio.pushAdaptive(samples);
+        return adaptivePushResult(
+          result,
+          () => clock != null && api.clockStopped(clock),
+        );
       },
       onFirstHandoff: () {
         status.send({
@@ -116,6 +127,7 @@ void adaptiveTrialConsumer(Map<String, Object?> args) async {
     }
   } catch (error) {
     if (error is! ReadStopped) {
+      debugPrint(adaptiveFailureLog(AdaptiveFailureStage.consumer, error));
       status.send({
         'adaptiveReadId': args['readId'],
         'adaptiveFailure': error.toString(),
@@ -181,6 +193,7 @@ void adaptiveTrialMonitor(
     void fail(Object error) async {
       if (failing) return;
       failing = true;
+      debugPrint(adaptiveFailureLog(AdaptiveFailureStage.monitor, error));
       status.send({
         'adaptiveReadId': args['readId'],
         'adaptiveFailure': error.toString(),
@@ -329,6 +342,7 @@ void adaptiveTrialMonitor(
     });
     report.send({'adaptiveMonitorReady': commands.sendPort});
   } catch (error) {
+    debugPrint(adaptiveFailureLog(AdaptiveFailureStage.monitor, error));
     timer?.cancel();
     try {
       if (id != null) AdaptiveTrialApi(openGgtts()).stop(id!);
@@ -646,12 +660,17 @@ class AdaptiveTrialOutput {
       }
       api.end(_id!);
     }
-    await adaptiveDrainWithin(
-      _consumerDone.future,
-      framesLeft: framesLeft,
-      rate: _rate,
-      margin: margin,
-    );
+    try {
+      await adaptiveDrainWithin(
+        _consumerDone.future,
+        framesLeft: framesLeft,
+        rate: _rate,
+        margin: margin,
+      );
+    } on TimeoutException catch (error) {
+      debugPrint(adaptiveFailureLog(AdaptiveFailureStage.drain, error));
+      rethrow;
+    }
     if (_failure != null) throw _failure!;
   }
 

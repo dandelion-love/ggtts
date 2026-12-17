@@ -170,6 +170,11 @@ void main() {
       );
       await tester.pump();
     }
+    await tester.ensureVisible(find.byKey(const Key('model_source_manual')));
+    expect(
+      find.byKey(const Key('model_source_manual')).hitTestable(),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const Key('model_source_manual')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('model_path')), model);

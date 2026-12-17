@@ -200,11 +200,12 @@ impl ReadLog {
             return;
         };
         let c = t.components.unwrap_or_default();
-        let frames = c.code_predictor_calls.or(c.talker_steps);
+        let (talker_steps, predictor_calls) = c.live_row_calls();
+        let frames = predictor_calls.or(talker_steps);
         self.steps = serde_json::json!({
             "frames": frames,
-            "talker_step_ms": per_ms(c.talker_step_ns, c.talker_steps),
-            "code_predictor_ms": per_ms(c.code_predictor_ns, c.code_predictor_calls),
+            "talker_step_ms": per_ms(c.talker_step_ns, talker_steps),
+            "code_predictor_ms": per_ms(c.code_predictor_ns, predictor_calls),
             "decode_ms": per_ms(Some(t.decode_ns), frames),
             "generate_ms": per_ms(Some(t.generate_ns), frames),
             "talker_prefill_ms": per_ms(c.talker_prefill_ns, Some(1)),
@@ -339,6 +340,7 @@ mod tests {
             code_predictor_ns: Some(3_850_000_000),
             code_predictor_calls: Some(100),
             code_predictor_prefill_ns: None,
+            batch_by_live_rows: None,
         };
         let t = ggtts_core::pipeline::StageTimings {
             generate_ns: 10_500_000_000,

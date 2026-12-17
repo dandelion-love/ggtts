@@ -33,6 +33,7 @@ android {
     // their own sources: no copies, and no AAR whose jniLibs would add a second libggtts_ffi.so. The binding loads
     // the app's own libggtts_ffi.so, which tool/build_native.sh builds with the JNI entry points.
     val sharedAndroid = rootProject.projectDir.parentFile.parentFile.parentFile.resolve("android")
+    sourceSets["main"].res.srcDir(sharedAndroid.resolve("launcher/res"))
     sourceSets["main"].java.srcDirs(
         sharedAndroid.resolve("ggtts/src/main/kotlin"),
         sharedAndroid.resolve("system/src/main/kotlin"),

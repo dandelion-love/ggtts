@@ -35,7 +35,7 @@ pub struct BatchChunk<'a> {
 pub const BATCH_ROWS: usize = 4;
 
 /// The largest batch [`Talker::generate_batch`] takes.
-pub const MAX_BATCH_ROWS: usize = 16;
+pub const MAX_BATCH_ROWS: usize = ggtts_core::components::MAX_TIMED_BATCH_ROWS;
 
 /// The talker and code-predictor caches a batch runs over, kept across calls while they are large enough.
 pub(crate) struct BatchCaches {
@@ -662,6 +662,9 @@ impl Talker {
 
         let suppress_start = c.cp_vocab_size.min(c.codec_vocab_size);
         let bi = rows as i64;
+        if crate::timers::ENABLED {
+            self.times.batch_by_live_rows.get_or_insert_with(Default::default);
+        }
         // The frame a lane is on: its talker steps since its prefill.
         let frame_of = |l: &Lane| (l.n_past - l.prompt.prefill_len) as i32;
         let mut ended = vec![false; chunks.len()];
@@ -747,7 +750,7 @@ impl Talker {
                     hidden[lane.row * h..(lane.row + 1) * h].copy_from_slice(&lane.hidden);
                 }
             }
-            let live = lanes.iter().filter(|l| l.stop.is_none()).count() as u64;
+            let predictor_live = lanes.iter().filter(|l| l.stop.is_none()).count();
             self.model.cp_prefill_ns = None;
             let watch = crate::timers::Stopwatch::start();
             let rest = {
@@ -757,13 +760,18 @@ impl Talker {
                 }
                 self.model.batch_predict(&hidden, &cb0, sampling, &mut rngs)?
             };
-            self.times.code_predictor_ns += watch.ns();
-            self.times.code_predictor_calls += live;
-            // One prefill serves every live row, so it reports for each of them: the prefill total stays the pass's
-            // time and is reported only when every call has one (take_component_times).
+            if crate::timers::ENABLED {
+                let ns = watch.ns();
+                self.times.code_predictor_ns += ns;
+                self.times.code_predictor_calls += 1;
+                let bin = &mut self.times.batch_by_live_rows.as_mut().unwrap()[predictor_live - 1];
+                bin.code_predictor_ns += ns;
+                bin.code_predictor_calls += 1;
+            }
+            // The prefill is reported only when every predictor pass has one (take_component_times).
             if let Some(ns) = self.model.cp_prefill_ns.take() {
                 self.cp_prefill_ns += ns;
-                self.cp_prefill_reports += live;
+                self.cp_prefill_reports += 1;
             }
             if stopped() {
                 return Ok(CancelOutcome::Stopped);
@@ -812,9 +820,11 @@ impl Talker {
             let mut rope = vec![0i32; rows];
             let mut slot = vec![0i32; rows];
             let mut visible = vec![Vec::new(); rows];
+            let mut talker_live = 0;
             for b in 0..rows {
                 match lanes.iter().rev().find(|l| l.row == b) {
                     Some(l) if l.stop.is_none() => {
+                        talker_live += 1;
                         let frame = frame_of(l) as usize;
                         let row = if frame < l.prompt.trailing_len {
                             &l.prompt.trailing[frame * h..(frame + 1) * h]
@@ -841,8 +851,14 @@ impl Talker {
             }
             let watch = crate::timers::Stopwatch::start();
             let (l, hid) = self.model.batch_step(&codes, &overlay, &rope, &slot, &visible)?;
-            self.times.talker_step_ns += watch.ns();
-            self.times.talker_steps += live;
+            if crate::timers::ENABLED {
+                let ns = watch.ns();
+                self.times.talker_step_ns += ns;
+                self.times.talker_steps += 1;
+                let bin = &mut self.times.batch_by_live_rows.as_mut().unwrap()[talker_live - 1];
+                bin.talker_step_ns += ns;
+                bin.talker_steps += 1;
+            }
             for lane in lanes.iter_mut() {
                 let b = lane.row;
                 if lane.stop.is_none() {

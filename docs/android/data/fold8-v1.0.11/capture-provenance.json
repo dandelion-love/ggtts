@@ -1,0 +1,95 @@
+{
+  "device_model": "SM-F971W",
+  "android": "17",
+  "display": "2448x1848",
+  "posture": "unfolded",
+  "power": "usb",
+  "method": "debug standalone integration APK",
+  "package": "dev.ggtts.ggtts_app.fold8111",
+  "app_revision": "be025f87969bd612b3981ff017e6cd7eb6fd2dc1",
+  "native_revision": "be025f87969bd612b3981ff017e6cd7eb6fd2dc1",
+  "apk_sha256": "d1ea83adf1b82674a93be9b15fc7f2d2bb6f1466efeb311d6c67917a7e2cb417",
+  "installed_apk_sha256": "d1ea83adf1b82674a93be9b15fc7f2d2bb6f1466efeb311d6c67917a7e2cb417",
+  "signer_sha256": "6f657538c39268c70ccf651a900ce9d1b644dd2628c82c3dbbff359c3ddc5d4c",
+  "flow_overlay": {
+    "stock_flow_sha256": "55e2817cc5114531ada33625b82875c4c0abaf44686d8ab9c278c0f209ab77be",
+    "paged_flow_sha256": "9d4c9260128f5cf68ab7732960ef85e36f88617c105f47e1de02d369f7adfe3c"
+  },
+  "model_inventory_sha256": {
+    "model": "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f",
+    "codec": "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
+    "codec_litert": "93c15b08ce9d5e2ceb4e758bf99415c5e79a5742160cd95b3dcb873df5e82fd4"
+  },
+  "native_source_sha256": {
+    "libc++_shared.so": "f9992c4ba6b7c5a716e3a202fceb1ce029d6a2b0605838ac6b3219f489dd7970",
+    "libggml-base.so": "a705caa9edb74320c85fe8b4f4198464960c79769b51f56937557e9806060f87",
+    "libggml-cpu-android_armv8.0_1.so": "0c69b3ef32f5a6f22d77d1075a15cf42e9cecd292dae0e7988c1dda91c34a224",
+    "libggml-cpu-android_armv8.2_1.so": "6d2a65d6ec826f10a905251baf3e912edc310787faac2ac65dcc384095f6b7ee",
+    "libggml-cpu-android_armv8.2_2.so": "72d61e329a272fcf4bac852be1605802106cc24a343a6cd9d610ca9dbfa3e7f7",
+    "libggml-cpu-android_armv8.6_1.so": "9ca7641c4f767623041d03b4f25c9a51f74e471c2881feb1eae8c8462ca80435",
+    "libggml-cpu-android_armv9.0_1.so": "1195eb4a4390716a0708e65b9c8f096338c29123b2c9a235ce5fa734aa8a477f",
+    "libggml-cpu-android_armv9.2_1.so": "89488f4f4191b530e25e35622e2abd4fb007e4556ff0650749f418f6a160b70f",
+    "libggml-cpu-android_armv9.2_2.so": "a9c5d486b69f23f99e98c1e8ace7e20590cd561a8ac4e4884965f92bdfd45237",
+    "libggml.so": "6a4e8e61486fdf20eeaf4337774d4a540006f9cace731781b8d25ca2b4a2b112",
+    "libggtts_ffi.so": "05e00324235f51a6bf9db61699be1481334bbc99d88d1df8fd4c38fa3f6f19f7",
+    "libLiteRt.so": "5ec8af1570c2e9e150e0489f3bcdd15e1398ffa73999c3daa2eb5959dd5e5e88",
+    "libLiteRtClGlAccelerator.so": "89e582f47e3d36c5bf5a644c063897d877c0ac2cafab45b1092ff1c8041aa859"
+  },
+  "native_packaged_sha256": {
+    "libLiteRt.so": "5ec8af1570c2e9e150e0489f3bcdd15e1398ffa73999c3daa2eb5959dd5e5e88",
+    "libLiteRtClGlAccelerator.so": "4f0023cfd25bca3f0e710d464daba46dc9c955e8f134963aab83ab7dbb5c0ea9",
+    "libVkLayer_khronos_validation.so": "9d45b66347bfcfbabca11bb2f2c4e7b11251e95451800e01f482f739f67ad01b",
+    "libc++_shared.so": "4397241b4bd20a8e579bfb41d21107857e12985f6a01ca0c2a5f83380d1270b4",
+    "libdartjni.so": "bb1b49b4c9758a16109d98f05ea22237c145ce21eee0ba58a5e44f42bcfc233a",
+    "libflutter.so": "71291fe96520d64b98c2ae680ccd1ae11f3d8d3d4b2a16b3c2b5e7973d081b2f",
+    "libggml-base.so": "193a2f83661aa40587141dfa75fa196438e186e7f4b15bc0a9c05137775021df",
+    "libggml-cpu-android_armv8.0_1.so": "796885dd052d9a0daf0b7eefa2eca0e0b7365a3a1c69b452e0a228afe2a34248",
+    "libggml-cpu-android_armv8.2_1.so": "28742ba6a310d7c8b6297afd1f54cb170f16b4e7b0955a8e421da068c36b99f6",
+    "libggml-cpu-android_armv8.2_2.so": "5adbb692e7d51e05546ff8473d0b6074824ea5b0ad926897f0933fdb6a883b02",
+    "libggml-cpu-android_armv8.6_1.so": "39597c10a27f1179580dc6640b276b09f0beca85c13477de1e9d9680ecf19137",
+    "libggml-cpu-android_armv9.0_1.so": "132cb9d500e1f57ba0fa781a743179fc3d27cd3ef64a55192ca6ecc0528bf102",
+    "libggml-cpu-android_armv9.2_1.so": "f16079f8b5002c35555fca7bcde3d33c80688364b301519336f022f4c736312d",
+    "libggml-cpu-android_armv9.2_2.so": "2c813b2674c460c79dd63c2e79830b34c6e990c744c7011d0efef8a3f4f7c87b",
+    "libggml.so": "dde8fef83429b1c2ca7cf246eb2774d08af10ff35810571ffe92bb167a7d73ec",
+    "libggtts_ffi.so": "c2adc7702ffc002fa7be62decd443769cd7df1334efe8c964873d493d1f572b2",
+    "libmp_audio_stream.so": "1a3457465524d42a9dfac92b3bef0371774e49c5998871aeaaff4f91af2326d3"
+  },
+  "native_packaging": {
+    "strip": "llvm-strip --strip-unneeded",
+    "files": [
+      "libc++_shared.so",
+      "libggml-base.so",
+      "libggml-cpu-android_armv8.0_1.so",
+      "libggml-cpu-android_armv8.2_1.so",
+      "libggml-cpu-android_armv8.2_2.so",
+      "libggml-cpu-android_armv8.6_1.so",
+      "libggml-cpu-android_armv9.0_1.so",
+      "libggml-cpu-android_armv9.2_1.so",
+      "libggml-cpu-android_armv9.2_2.so",
+      "libggml.so",
+      "libggtts_ffi.so",
+      "libLiteRtClGlAccelerator.so"
+    ]
+  },
+  "cool_wait_s": 121,
+  "flow_seconds": 701,
+  "measured_thermal_checkpoints": {
+    "preflight": {
+      "battery_c": 29.9,
+      "ap_c": 32.3
+    },
+    "after_cooling": {
+      "battery_c": 29.2,
+      "ap_c": 31.5
+    },
+    "end": {
+      "battery_c": 34.3,
+      "ap_c": 42.8
+    }
+  },
+  "processor_temperature_source": "current thermal HAL",
+  "initial_attempt": {
+    "completed_reads": 0,
+    "disposition": "cooling preflight; no benchmark result"
+  }
+}

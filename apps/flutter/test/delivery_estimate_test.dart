@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/delivery_estimate.dart';
 import 'package:ggtts_app/playback_timeline.dart';
 import 'package:ggtts_app/read_progress.dart';
+import 'package:ggtts_app/l10n/app_localizations_zh.dart';
 
 void main() {
   test('playback starts with the first piece and every gap is a wait', () {
@@ -23,6 +24,15 @@ void main() {
     ]);
     expect(late.pieces.last.waitMs, 500);
     expect(late.pieces.last.holdMs, 500);
+  });
+
+  test('Hong Kong Chinese progress keeps both counts and the estimate', () {
+    final text = AppLocalizationsZhHantHk();
+    expect(
+      readProgress(2, 5, 4500, 1000, strings: text),
+      '第 2 / 5 個片段 · 約需 3.5 秒完成生成',
+    );
+    expect(readProgress(1, null, null, null, strings: text), '1 個片段');
   });
 
   test('plan progress hides stale totals and expired estimates', () {

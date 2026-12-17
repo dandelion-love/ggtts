@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_strings.dart';
+import 'l10n/app_localizations.dart';
 import 'saved_reads.dart';
 
 Future<bool> _readableAudio(String path) async =>
@@ -81,8 +83,9 @@ class CompletedReadPlayer extends StatefulWidget {
   State<CompletedReadPlayer> createState() => CompletedReadPlayerState();
 }
 
+enum _PlayerFailure { playback, cleanup }
+
 class CompletedReadPlayerState extends State<CompletedReadPlayer> {
-  static const _playError = 'Completed audio could not play.';
   static const _cleanupError =
       'Completed playback could not stop. Restart the app before playing again.';
   CompletedReadAudio? _audio;
@@ -98,7 +101,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   bool _ended = false;
   bool _closing = false;
   bool _cleanupFailed = false;
-  String? _error;
+  _PlayerFailure? _error;
 
   Future<void> _open() async {
     if (!await _readableAudio(widget.path)) {
@@ -151,7 +154,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     _position = Duration.zero;
     _duration = Duration.zero;
     _dragMs = null;
-    _error = _playError;
+    _error = _PlayerFailure.playback;
   }
 
   Future<void> _releaseAfterFailure() async {
@@ -231,7 +234,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       }
     } catch (_) {
       _cleanupFailed = true;
-      _error = _cleanupError;
+      _error = _PlayerFailure.cleanup;
       throw StateError(_cleanupError);
     }
   }
@@ -276,11 +279,14 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     super.dispose();
   }
 
-  String _time(Duration value) =>
-      '${value.inMinutes}:${(value.inSeconds % 60).toString().padLeft(2, '0')}';
+  String _time(AppLocalizations strings, Duration value) => strings.playerTime(
+    value.inMinutes,
+    (value.inSeconds % 60).toString().padLeft(2, '0'),
+  );
 
   @override
   Widget build(BuildContext context) {
+    final strings = appStrings(context);
     final enabled =
         widget.enabled && !_closing && !_cleanupFailed && _operation == null;
     final maxMs = _duration.inMilliseconds.toDouble();
@@ -288,13 +294,15 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       0.0,
       maxMs,
     );
-    final elapsed = _time(Duration(milliseconds: shownMs.round()));
-    final total = maxMs == 0 ? 'Unavailable' : _time(_duration);
+    final elapsed = _time(strings, Duration(milliseconds: shownMs.round()));
+    final total = maxMs == 0
+        ? strings.playerUnavailable
+        : _time(strings, _duration);
     final playLabel = _playing
-        ? 'Pause completed read'
+        ? strings.playerPause
         : _position > Duration.zero && !_ended
-        ? 'Resume completed read'
-        : 'Play completed read';
+        ? strings.playerResume
+        : strings.playerPlay;
 
     return Card(
       child: Padding(
@@ -310,7 +318,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
                   icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
                 ),
                 IconButton(
-                  tooltip: 'Restart completed read',
+                  tooltip: strings.playerRestart,
                   onPressed: enabled && maxMs > 0
                       ? () => _run(() => _seek(Duration.zero))
                       : null,
@@ -318,19 +326,19 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
                 ),
                 Expanded(
                   child: Text(
-                    '$elapsed / $total',
-                    semanticsLabel: 'Elapsed $elapsed, total $total',
+                    strings.playerTimeDisplay(elapsed, total),
+                    semanticsLabel: strings.playerTimeSemantics(elapsed, total),
                   ),
                 ),
               ],
             ),
             Semantics(
-              label: 'Seek completed read',
+              label: strings.playerSeek,
               child: Slider(
                 value: shownMs,
                 max: maxMs > 0 ? maxMs : 1,
                 semanticFormatterCallback: (value) =>
-                    _time(Duration(milliseconds: value.round())),
+                    _time(strings, Duration(milliseconds: value.round())),
                 onChanged: enabled && maxMs > 0
                     ? (value) => setState(() => _dragMs = value)
                     : null,
@@ -345,7 +353,14 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
               ),
             ),
             if (_error != null)
-              Semantics(liveRegion: true, child: Text(_error!)),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error == _PlayerFailure.cleanup
+                      ? strings.playerCleanupError
+                      : strings.playerError,
+                ),
+              ),
           ],
         ),
       ),

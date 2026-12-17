@@ -1,16 +1,27 @@
+import 'l10n/app_localizations.dart';
+import 'l10n/app_localizations_en.dart';
+
 /// Progress is based on delivered pieces, independent of audio playback.
-String readProgress(int count, int? total, int? endMs, int? elapsedMs) {
+String readProgress(
+  int count,
+  int? total,
+  int? endMs,
+  int? elapsedMs, {
+  AppLocalizations? strings,
+}) {
+  final text = strings ?? AppLocalizationsEn();
   if (total == null || total < count) {
-    return count == 0
-        ? 'Generating audio…'
-        : '$count ${count == 1 ? 'piece' : 'pieces'}';
+    return count == 0 ? text.progressGenerating : text.progressPieces(count);
   }
-  return [
-    'Piece $count of $total',
-    if (count < total &&
-        elapsedMs != null &&
-        endMs != null &&
-        endMs > elapsedMs)
-      'about ${((endMs - elapsedMs) / 1000).toStringAsFixed(1)} s left to generate',
-  ].join(' · ');
+  final progress = text.progressTotal(count, total);
+  if (count >= total ||
+      elapsedMs == null ||
+      endMs == null ||
+      endMs <= elapsedMs) {
+    return progress;
+  }
+  return text.progressEstimate(
+    progress,
+    ((endMs - elapsedMs) / 1000).toStringAsFixed(1),
+  );
 }

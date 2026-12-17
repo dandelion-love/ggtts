@@ -70,6 +70,8 @@ import 'pcm_queue.dart';
 import 'settings_page.dart';
 import 'shared_text.dart';
 import 'settings_store.dart';
+import 'display_language.dart';
+import 'l10n/app_localizations.dart';
 import 'saved_reads.dart';
 import 'saved_reads_page.dart';
 import 'listening_page.dart';
@@ -83,11 +85,63 @@ import 'android_epub_inspection.dart'
 
 void main() => runApp(const ReadApp());
 
-class ReadApp extends StatelessWidget {
-  const ReadApp({super.key});
+class ReadApp extends StatefulWidget {
+  const ReadApp({
+    super.key,
+    this.openDisplaySettings = displaySettingsStore,
+    this.home = const ReadPage(),
+  });
+
+  final Future<SettingsStore> Function() openDisplaySettings;
+  final Widget home;
+
+  @override
+  State<ReadApp> createState() => _ReadAppState();
+}
+
+class _ReadAppState extends State<ReadApp> {
+  DisplayLanguage _language = DisplayLanguage.english;
+  bool _languageReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadDisplayLanguage());
+  }
+
+  Future<void> _loadDisplayLanguage() async {
+    var language = DisplayLanguage.english;
+    try {
+      final settings = await (await widget.openDisplaySettings()).load();
+      language = DisplayLanguage.fromStored(settings['display_language']);
+    } catch (_) {
+      // The reader stays in English if its separate UI preference is unreadable.
+    }
+    if (mounted) {
+      setState(() {
+        _language = language;
+        _languageReady = true;
+      });
+    }
+  }
+
+  Future<void> _saveDisplayLanguage(DisplayLanguage language) async {
+    if (!_languageReady || language == _language) return;
+    await (await widget.openDisplaySettings()).save({
+      'display_language': language.tag,
+    });
+    if (mounted) setState(() => _language = language);
+  }
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'ggtts',
+    locale: _language.locale,
+    localizationsDelegates: [
+      AppLocalizations.delegate,
+      ...GlobalMaterialLocalizations.delegates,
+    ],
+    supportedLocales: DisplayLanguage.values.map((language) => language.locale),
     theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
     darkTheme: ThemeData(
       colorSchemeSeed: Colors.teal,
@@ -95,7 +149,13 @@ class ReadApp extends StatelessWidget {
       useMaterial3: true,
     ),
     themeMode: ThemeMode.system,
-    home: const ReadPage(),
+    builder: (_, child) => DisplayLanguageScope(
+      selected: _language,
+      ready: _languageReady,
+      save: _saveDisplayLanguage,
+      child: child!,
+    ),
+    home: widget.home,
   );
 }
 
@@ -112,6 +172,10 @@ Future<Directory> readAppSupportDirectory() async {
 
 Future<SettingsStore> settingsStore() async => SettingsStore(
   File('${(await readAppSupportDirectory()).path}/options.json'),
+);
+
+Future<SettingsStore> displaySettingsStore() async => SettingsStore(
+  File('${(await readAppSupportDirectory()).path}/reader-ui.json'),
 );
 
 Future<Map<String, Object?>> loadSavedSettings() async =>

@@ -1,3 +1,5 @@
+import 'app_strings.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'queue_observation.dart';
@@ -76,20 +78,22 @@ class SoftwareQueueStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = switch (value.state) {
-      QueueDisplayState.starting => 'Buffer starting',
+      QueueDisplayState.starting => appStrings(context).viewStarting,
       QueueDisplayState.buffered =>
         value.queuedSeconds! < 0.1
-            ? 'Buffer <0.1 s'
-            : 'Buffer ${value.queuedSeconds!.toStringAsFixed(1)} s',
-      QueueDisplayState.empty => 'Buffer empty',
-      QueueDisplayState.unknown => 'Output queue unavailable',
-      QueueDisplayState.paused => 'Buffer paused',
-      QueueDisplayState.stopped => 'Buffer stopped',
-      QueueDisplayState.draining => 'Buffer finishing',
-      QueueDisplayState.error => 'Buffer error',
+            ? appStrings(context).viewLess
+            : appStrings(context).viewBufferSecs(
+                (value.queuedSeconds!.toStringAsFixed(1)).toString(),
+              ),
+      QueueDisplayState.empty => appStrings(context).viewEmptyBuffer,
+      QueueDisplayState.unknown => appStrings(context).viewQueueMissing,
+      QueueDisplayState.paused => appStrings(context).viewBufferPaused,
+      QueueDisplayState.stopped => appStrings(context).viewBufferStopped,
+      QueueDisplayState.draining => appStrings(context).viewFinishing,
+      QueueDisplayState.error => appStrings(context).viewBufferError,
     };
     return Tooltip(
-      message: 'Estimated audio remaining in the output queue, not proof of what has been heard.',
+      message: appStrings(context).viewQueueHint,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
         child: Row(

@@ -1,0 +1,1430 @@
+{
+  "@@locale": "en",
+  "settingsTitle": "Settings",
+  "settingsDisplayLanguage": "Display language",
+  "settingsLanguageEnglish": "English",
+  "settingsLanguageHongKong": "繁體中文（香港）",
+  "settingsLanguageSaveFailed": "Display language could not be saved. Try again.",
+  "settingsLoadFailed": "Settings could not be opened. Check the settings file and try again.",
+  "settingsPickFailed": "Could not select or import the file. Please try again.",
+  "settingsChooseModel": "Choose model file",
+  "settingsChooseCodec": "Choose codec file",
+  "settingsChooseVoice": "Choose voice file",
+  "settingsDevice": "Device",
+  "settingsDefault": "Default",
+  "settingsDecoderRuntime": "Decoder runtime",
+  "settingsDecoderRuntimeHelp": "Prepare the model to list the runtimes it supports.",
+  "settingsFastestDefault": "Fastest available (default)",
+  "settingsSavedChoice": "{choice} (saved)",
+  "@settingsSavedChoice": {
+    "placeholders": {
+      "choice": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsScheduler": "Scheduler",
+  "settingsSchedulerHelp": "Prepare the model to list the schedulers it supports.",
+  "settingsSchedulerDescription": "How a read draws and decodes its chunks.",
+  "settingsThreads": "Threads (blank for default)",
+  "settingsNeedVoice": "Choose a prepared reference voice for this model.",
+  "settingsThreadsNumber": "Threads must be a whole number.",
+  "settingsAdaptiveNumber": "Adaptive buffer wait must be a whole number from 0 to 20000 ms.",
+  "settingsPrebufferNumber": "Playback prebuffer must be a whole number.",
+  "settingsSaveFailed": "Settings could not be saved. Check access to the settings folder and try again.",
+  "settingsSave": "Save settings",
+  "settingsLoading": "Loading…",
+  "settingsModels": "Models",
+  "settingsModelsHelp": "Choose a published voice model or use your own files.",
+  "settingsModelSearch": "Find a model",
+  "settingsModelSelected": "Selected: {model}",
+  "@settingsModelSelected": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsNoModels": "No matching published models.",
+  "settingsMoreModels": "Show more models",
+  "settingsManualModel": "Manual model files",
+  "settingsManualModelHelp": "Choose your own model, codec and prepared voice",
+  "settingsPreparedVoiceHelp": "Choose a prepared reference voice to use this model.",
+  "settingsKittenLicense": "Powered by KittenML. Model: Stellon Labs Community License; decoder: MIT.",
+  "settingsPreparedVoicePath": "Prepared voice file path",
+  "settingsEngine": "Engine",
+  "settingsAutomatic": "Automatic",
+  "settingsFakeSaved": "Fake test engine (saved)",
+  "settingsFilePickerHelp": "Choose a file or enter an app-readable path. Android keeps selected documents in their original location.",
+  "settingsModelPath": "Model file path (blank for default)",
+  "settingsCodecPath": "Codec file path (blank for default)",
+  "settingsVoicePath": "Prepared voice file path (optional)",
+  "settingsPicking": "Selecting or importing a file…",
+  "settingsRuntime": "Runtime",
+  "settingsRuntimeHelp": "Choose how the engine runs.",
+  "settingsLiteRtPath": "LiteRT decoder file path",
+  "settingsLiteRtOptional": "Optional. With the decoder exported to LiteRT (.tflite), the fastest LiteRT runtime that loads decodes, GPU fp16 first; without one, ggml.",
+  "settingsLiteRtRequired": "The codec decoder exported to LiteRT (.tflite), as an app-readable path.",
+  "settingsAdaptiveWait": "Adaptive buffer wait (ms; blank or 0 = off)",
+  "settingsAdaptiveWaitHelp": "Optional gate wait, up to 20000 ms.",
+  "settingsPrebuffer": "Playback prebuffer in ms (blank or 0: off)",
+  "settingsPrebufferHelp": "Optional, 0–20000. Requires a compatible output; may increase waiting.",
+  "settingsCache": "Engine cache",
+  "settingsCacheDefault": "Standard location",
+  "settingsCacheCustom": "Custom location",
+  "settingsCacheSharedHelp": "Published models use the shared folder selected when downloading.",
+  "settingsCachePath": "Cache folder (blank for default)",
+  "viewSaved": "Saved reads",
+  "viewEmpty": "No saved reads yet.",
+  "viewRecoverable": "Completed reads to recover",
+  "viewInvalidPending": "Unreadable pending read",
+  "viewRecover": "Recover",
+  "viewDiscard": "Discard pending read",
+  "viewInvalidRead": "Unreadable saved read",
+  "viewMissingAudio": "Audio missing",
+  "viewPlay": "Play",
+  "viewRemoveInvalid": "Remove invalid read",
+  "viewRemoveMissing": "Remove missing read",
+  "viewDelete": "Delete",
+  "viewLoadError": "Could not load reads: {reason}",
+  "@viewLoadError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "viewRecoverError": "Cannot recover: {reason}",
+  "@viewRecoverError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "viewMetaError": "Metadata unavailable: {reason}",
+  "@viewMetaError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "viewChapters": "Chapters",
+  "viewSearch": "Find a chapter",
+  "viewNoChapters": "No matching chapters",
+  "viewClose": "Close",
+  "viewRetryAction": "Could not complete the action. Please try again.",
+  "viewCredentials": "Enter source URL, username and password.",
+  "viewSignedIn": "Signed in.",
+  "viewNewLink": "Audio link expired; refreshed and playing.",
+  "viewPlaying": "Playing clip.",
+  "viewBadBinding": "Saved feedback binding is invalid; cannot reopen it.",
+  "viewReopen": "Reopened the saved feedback page binding.",
+  "viewUnsupported": "Opening shared feedback files is not supported on this device yet.",
+  "viewBadClip": "This clip is not a supported FLAC feedback input.",
+  "viewMissingPage": "The shared feedback page is unavailable.",
+  "viewExport": "Open the saved page, export feedback, then paste the JSON below.",
+  "viewBadFeedback": "Feedback does not match this page or is invalid.",
+  "viewReady": "Feedback ready. Submit to send it to the source.",
+  "viewPrepareFirst": "Prepare a page before importing feedback.",
+  "viewLeavePage": "Leave feedback page?",
+  "viewLeaveWarning": "Unsubmitted feedback remains in the browser and cannot be imported after leaving.",
+  "viewStay": "Stay",
+  "viewLeave": "Leave",
+  "viewSessions": "Listening sessions",
+  "viewRetry": "Retry pending",
+  "viewSignOut": "Sign out",
+  "viewUrl": "Source URL",
+  "viewUser": "Username",
+  "viewPassword": "Password",
+  "viewSignIn": "Sign in",
+  "viewAssigned": "Assigned sessions",
+  "viewNoneAssigned": "No sessions assigned.",
+  "viewAllSessions": "All sessions",
+  "viewAllClips": "All clips",
+  "viewPlayClip": "Play clip",
+  "viewPrepare": "Prepare shared feedback page",
+  "viewOpen": "Open feedback page",
+  "viewPaste": "Open this file in a browser. Export feedback and paste the JSON below.",
+  "viewJson": "Exported feedback JSON",
+  "viewSubmit": "Submit feedback",
+  "viewPendingSent": "Uploaded {count} pending submissions.",
+  "@viewPendingSent": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewPendingUploaded": "Pending feedback uploaded ({count} sent).",
+  "@viewPendingUploaded": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewSent": "Feedback uploaded ({count} submissions sent).",
+  "@viewSent": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewUploadError": "Upload failed.",
+  "viewQueued": "{reason} {count} still queued.",
+  "@viewQueued": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewQueuedRetry": "{reason} Feedback is queued; use Retry pending.",
+  "@viewQueuedRetry": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "viewStarting": "Buffer starting",
+  "viewLess": "Buffer <0.1 s",
+  "viewEmptyBuffer": "Buffer empty",
+  "viewQueueMissing": "Output queue unavailable",
+  "viewBufferPaused": "Buffer paused",
+  "viewBufferStopped": "Buffer stopped",
+  "viewFinishing": "Buffer finishing",
+  "viewBufferError": "Buffer error",
+  "viewQueueHint": "Estimated audio remaining in the output queue, not proof of what has been heard.",
+  "viewBufferSecs": "Buffer {seconds} s",
+  "@viewBufferSecs": {
+    "placeholders": {
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "viewUnavailable": "unavailable",
+  "viewEmptyAmount": "empty",
+  "viewStale": "stale",
+  "viewMeasuring": "measuring",
+  "viewLast": "last observed",
+  "viewPaused": "paused",
+  "viewBufferHint": "Pending software render buffer relative to the adaptive target, rounded down to a whole percent. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation RTF is active generation time divided by audio length, including generated gaps. Lower is faster. This shows the highest RTF of the last three completed generation windows. A window gathers PCM until an arrival reaches the minimum active time, which is half the configured adaptive wait, with a minimum of 250 ms. The read timing panel divides total generation wait by total delivered audio, so the figures can differ.",
+  "viewPercent": "{value}% of target",
+  "@viewPercent": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewRenderBuffer": "Render buffer{state}: {amount} · Generation: {speed}",
+  "@viewRenderBuffer": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      },
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "viewDelivery": "Audio delivery timing",
+  "viewAbout": "About audio timings",
+  "viewFrequencies": "Sparse frequency samples of delivered audio; four fixed frequencies, eight points",
+  "viewLimit": "Showing up to the first 128 deliveries.",
+  "viewDeliveryHelp": "Generation time sums the waits for audio callbacks. The model loading is over before the first wait starts. Callback processing and output backpressure are excluded. Planned pauses are distinct from unexpected waits. Device playback is not measured. RTF is generation time over audio length. Values below 1 mean generation is faster than playback. This covers all measured deliveries. After first audio excludes the first wait. Adaptive RTF uses the slowest of the last three completed windows. The grid samples the latest piece at four frequencies from −80 to 0 dBFS.",
+  "viewSamples": "Frequency samples: 4k · 2k · 500 · 125 Hz (piece {piece})",
+  "@viewSamples": {
+    "placeholders": {
+      "piece": {
+        "type": "String"
+      }
+    }
+  },
+  "viewRtf": "RTF {rate}: generation time {generation} for {duration} of audio",
+  "@viewRtf": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      },
+      "generation": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "viewAfterFirst": " · after first audio RTF {value}",
+  "@viewAfterFirst": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewFirstOnly": " · first {count} pieces only",
+  "@viewFirstOnly": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewSoFar": " · so far",
+  "viewProvisional": "Live provisional timing",
+  "viewDiagnostics": "Playback diagnostics",
+  "viewProvisionalClock": "Clock origin: app read-tap stopwatch. Arrival marks when the app received each piece-metrics message. The estimated output cursor assumes continuous playback from app receipt; native render timings, device presentation, and audible onset are separate or unknown.",
+  "viewFirstSample": "Estimated first retained sample",
+  "viewLargestShortage": "Largest estimated queue shortage",
+  "viewGeneration": "Generation",
+  "viewRetained": "Retained audio",
+  "viewRtfName": "Retained RTF",
+  "viewLegacy": "Legacy RTF",
+  "viewPieceTiming": "Piece timing and output",
+  "viewOverlap": "Intervals can overlap. Output uses a separate clock.",
+  "viewHeadCaveat": "The playback head cannot confirm what was audible.",
+  "viewContext": "Context: ",
+  "viewSpanMissing": "Verified source span unavailable for the selected plan.",
+  "viewAppChart": "App receive times and delivered durations share the same interval chart and table. Native stage durations are unknown and are not inferred.",
+  "viewTracks": "Aligned tracks: generation duration, decode duration, reserve or shortage, and estimated output. Duration bars start at zero. Open Piece timing and output for observed intervals.",
+  "viewPiece": "Piece",
+  "viewPlanned": "Planned arrival",
+  "viewDecode": "Decode",
+  "viewCursor": "Estimated output cursor",
+  "viewReserve": "Estimated reserve (ms)",
+  "viewShortage": "Estimated shortage (ms)",
+  "viewDuration": "Output duration (ms)",
+  "viewCaveat": "Values distinguish estimates from observations. Callback delivery does not establish that speech was audible.",
+  "viewTimeAxis": "Read timeline (ms)",
+  "viewTimeBars": "Duration bars (ms; zero-based)",
+  "viewGen": "Gen",
+  "viewQueue": "Queue",
+  "viewNoReserve": "reserve unknown",
+  "viewOutput": "Output",
+  "viewChars": "{kind} · Actual length {length} Unicode characters · Planned {plan} · {count} pieces",
+  "@viewChars": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      },
+      "length": {
+        "type": "String"
+      },
+      "plan": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewCharsPlanned": "{count} characters",
+  "@viewCharsPlanned": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewUnknownLower": "unknown",
+  "viewSource": "Source {source}",
+  "@viewSource": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "viewReadId": "Read ID {id} · Attempt {attempt} · Language {language} · Model {model}",
+  "@viewReadId": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "attempt": {
+        "type": "String"
+      },
+      "language": {
+        "type": "String"
+      },
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "viewHasAudio": "Saved audio available",
+  "viewNoAudio": "Saved audio unavailable",
+  "viewVoice": "Voice {voice} · Decoder {decoder} · {audio}",
+  "@viewVoice": {
+    "placeholders": {
+      "voice": {
+        "type": "String"
+      },
+      "decoder": {
+        "type": "String"
+      },
+      "audio": {
+        "type": "String"
+      }
+    }
+  },
+  "viewCompletion": "Read completion {state} · Benchmark verdict {verdict}",
+  "@viewCompletion": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      },
+      "verdict": {
+        "type": "String"
+      }
+    }
+  },
+  "viewOrigin": "Clock origin: {origin}. The estimated output cursor assumes immediate continuous playback from callback delivery; device presentation and audible speech onset are unknown.",
+  "@viewOrigin": {
+    "placeholders": {
+      "origin": {
+        "type": "String"
+      }
+    }
+  },
+  "viewUnaligned": " Pipeline clock is separate and unaligned.",
+  "viewAppClock": "App clock from read tap: model ready {ready} · first software callback {first}.{note}",
+  "@viewAppClock": {
+    "placeholders": {
+      "ready": {
+        "type": "String"
+      },
+      "first": {
+        "type": "String"
+      },
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "viewWorst": "{gap} · piece {piece}",
+  "@viewWorst": {
+    "placeholders": {
+      "gap": {
+        "type": "String"
+      },
+      "piece": {
+        "type": "String"
+      }
+    }
+  },
+  "viewSelection": "Piece {piece} · {count} characters",
+  "@viewSelection": {
+    "placeholders": {
+      "piece": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewAppReceived": "App received",
+  "viewCallback": "Actual software callback",
+  "viewSelectedTiming": "Planned arrival {plan} · {kind} {arrival} · Estimated output cursor {cursor} · Reserve {reserve} · Estimated queue shortage {gap}",
+  "@viewSelectedTiming": {
+    "placeholders": {
+      "plan": {
+        "type": "String"
+      },
+      "kind": {
+        "type": "String"
+      },
+      "arrival": {
+        "type": "String"
+      },
+      "cursor": {
+        "type": "String"
+      },
+      "reserve": {
+        "type": "String"
+      },
+      "gap": {
+        "type": "String"
+      }
+    }
+  },
+  "viewStages": "Generate {generation} · Decode {decode} · Output duration {duration}",
+  "@viewStages": {
+    "placeholders": {
+      "generation": {
+        "type": "String"
+      },
+      "decode": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "viewScale": "Timeline axis: 0–{end} ms · Duration bars use a separate zero-based scale.",
+  "@viewScale": {
+    "placeholders": {
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "viewPieceNumber": "Piece {value}",
+  "@viewPieceNumber": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewGapMs": "shortage {value} ms",
+  "@viewGapMs": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewReserveMs": "reserve {value} ms",
+  "@viewReserveMs": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewUnknown": "Unknown",
+  "viewActual": "Actual arrival",
+  "viewAttempt": "{id} · attempt {attempt}",
+  "@viewAttempt": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "attempt": {
+        "type": "String"
+      }
+    }
+  },
+  "viewMissingFixture": "Fixture unavailable",
+  "viewMissingLength": "actual length unknown",
+  "viewComplete": "read completed",
+  "viewIncomplete": "read incomplete",
+  "viewFixture": "Fixture {id}",
+  "@viewFixture": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "viewLength": "{count} Unicode characters",
+  "@viewLength": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewFixtureSummary": "{fixture} · {length} · {state} · gate verdict not recorded · trace {trace}{note}",
+  "@viewFixtureSummary": {
+    "placeholders": {
+      "fixture": {
+        "type": "String"
+      },
+      "length": {
+        "type": "String"
+      },
+      "state": {
+        "type": "String"
+      },
+      "trace": {
+        "type": "String"
+      },
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "viewFieldSourceRangeZeroBasedEndExcluded": "Source range (zero-based, end excluded)",
+  "viewFieldPlannedArrivalEstimated": "Planned arrival (estimated)",
+  "viewFieldEstimatedDeadline": "Estimated deadline",
+  "viewFieldEstimatedShortage": "Estimated shortage",
+  "viewFieldAudioDelivered": "Audio delivered",
+  "viewFieldGeneration": "Generation",
+  "viewFieldRowComplete": "Row complete",
+  "viewFieldDecode": "Decode",
+  "viewFieldOrderedWait": "Ordered wait",
+  "viewFieldJudge": "Judge",
+  "viewFieldPieceReady": "Piece ready",
+  "viewFieldCallback": "Callback",
+  "viewFieldPunctuation": "Punctuation",
+  "viewFieldExtraHold": "Extra hold",
+  "viewFieldSinceFirstPcmCallback": "Since first PCM callback",
+  "viewFieldAcceptedByFifo": "Accepted by FIFO",
+  "viewFieldWrittenToTrack": "Written to track",
+  "viewFieldPlaybackHead": "Playback head",
+  "viewFieldPendingInFifo": "Pending in FIFO",
+  "viewFieldPendingOnTrack": "Pending on track",
+  "viewFieldOutputQueue": "Output queue",
+  "viewFieldReaderInput": "Reader input",
+  "viewFieldReaderInputSourceMetadataUnavailable": "Reader input · source metadata unavailable",
+  "viewFieldNotRecorded": "Not recorded",
+  "viewFieldDefault": "Default",
+  "viewFieldAudioQueued": "Audio queued",
+  "viewFieldEmptyAtObservation": "Empty at observation",
+  "viewFieldPaused": "Paused",
+  "viewFieldUnknown": "Unknown",
+  "viewFieldComplete": "complete",
+  "viewFieldCompleted": "completed",
+  "viewFieldIncomplete": "incomplete",
+  "viewFieldStopped": "stopped",
+  "viewFieldFailed": "failed",
+  "viewFieldLiveBenchmark": "Live benchmark",
+  "viewNotApplicable": "Not applicable",
+  "viewDurationLabel": "{value} duration",
+  "@viewDurationLabel": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewEstimateLabel": "{value} (estimated)",
+  "@viewEstimateLabel": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewFrameLabel": "{value} frames",
+  "@viewFrameLabel": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "readerSpeak": "Speak",
+  "readerRender": "Render",
+  "readerStop": "Stop",
+  "readerPause": "Pause",
+  "readerResume": "Resume",
+  "readerStopExport": "Stop export",
+  "readerStopPreparation": "Stop preparation",
+  "readerStopUnavailable": "Stop unavailable",
+  "readerStopUnsupported": "Stop is unavailable for this engine.",
+  "readerRenderAgain": "Render again",
+  "readerSaveRead": "Save read",
+  "readerDiscardRead": "Discard read",
+  "readerVoice": "Voice",
+  "readerModelDefault": "Model default",
+  "readerCustomModel": "Custom model",
+  "readerPreparingModel": "Preparing model…",
+  "readerModelNotReady": "Model not ready",
+  "readerModelReadyCompact": "Model ready",
+  "readerChangeFolder": "Change model folder",
+  "readerModelSettings": "Model settings",
+  "readerBenchmarkTooltip": "Benchmark current model",
+  "readerListening": "Listening sessions",
+  "readerSavedReads": "Saved reads",
+  "readerLicences": "Licences",
+  "readerSettings": "Settings",
+  "readerDownload": "Download",
+  "readerOptimize": "Optimize for this device",
+  "readerDownloadAgain": "Download model again",
+  "readerDownloadModel": "Download model",
+  "readerDownloadMissing": "Download missing model files",
+  "readerRetryPreparation": "Retry preparation",
+  "readerUseFastestScheduler": "Use the fastest available scheduler",
+  "readerUseGgml": "Use the ggml decoder",
+  "readerChooseModel": "Choose model or files",
+  "readerUseSharedText": "Use shared text",
+  "readerDiscardSharedText": "Discard shared text",
+  "readerReadAloud": "Read aloud",
+  "readerYourBook": "Your book",
+  "readerOpenEpub": "Open EPUB",
+  "readerOpenBook": "Open book",
+  "readerChangeBook": "Change book",
+  "readerExportAudiobook": "Export audiobook",
+  "readerPreviousChapter": "Previous chapter",
+  "readerNextChapter": "Next chapter",
+  "readerFollowGenerated": "Following generated text · audio may be behind",
+  "readerFollowOutput": "Following audio sent to output · sound may lag",
+  "readerFollowReading": "Follow reading",
+  "readerFromChapter": "Read from this chapter",
+  "readerSpeakChapterHint": "Speak starts at the selected chapter and continues to the end.",
+  "readerText": "Text",
+  "readerPaste": "Paste",
+  "readerClear": "Clear",
+  "readerAdvanced": "Advanced sound controls",
+  "readerSteeringStreaming": "Steering and streaming",
+  "readerDiagnostics": "Playback diagnostics",
+  "readerDiagnosticsHint": "Collect a timing trace for the next read. It records timing and sample counts only; it does not copy your text or audio.",
+  "readerManualSteering": "Use saved or manual steering",
+  "readerAngry": "Angry",
+  "readerFearful": "Fearful",
+  "readerSad": "Sad",
+  "readerEmotion": "Emotion preset",
+  "readerEmotionHint": "For the published Cantonese model; downloaded on first use.",
+  "readerSteeringUrl": "Steering file or URL",
+  "readerSteeringUrlHint": "Optional; local file or cached URL",
+  "readerAdaptiveNoFollow": "Text following is unavailable while adaptive buffering is enabled.",
+  "readerStreamingMode": "Streaming mode",
+  "readerCompleteChunks": "Complete chunks",
+  "readerFirstFrame": "First chunk by frame",
+  "readerAllFrames": "All chunks by frame",
+  "readerStartSooner": "Start audio sooner",
+  "readerStartSoonerHint": "Streams the first part as it is generated. Text following is unavailable in this mode, and the sound may differ. Output settings may still delay playback.",
+  "readerEarlierPlaybackUnavailable": "Earlier playback is unavailable for this model.",
+  "readerStopEpubImport": "Stop EPUB import",
+  "readerDetails": "Details",
+  "readerHideDetails": "Hide details",
+  "readerBufferCountersUnavailable": "Final software callback counters unavailable.",
+  "readerFollowUnavailable": "Following unavailable",
+  "readerFollowUnavailableHint": "Audio continues, but the reading position could not be verified.",
+  "readerCurrentFileDownload": "Current file download",
+  "readerRenderingAudio": "Rendering audio",
+  "readerWorking": "Working",
+  "readerCallbackUnavailable": "App callback timing unavailable.",
+  "readerTraceUnavailable": "Timing trace unavailable.",
+  "readerTracePending": "Waiting for the native timing trace to finish.",
+  "readerTraceInvalid": "Timing trace unavailable or inconsistent.",
+  "readerActionFailed": "Could not complete action",
+  "readerTechnicalDetails": "Technical details",
+  "readerHideTechnical": "Hide technical details",
+  "readerProfilesNotSet": "Device profile: not set up",
+  "readerNoClipboard": "Clipboard has no text.",
+  "readerBookReplaced": "Book replaced with pasted text.",
+  "readerTextCleared": "Text cleared.",
+  "readerUndo": "Undo",
+  "readerPreviousBenchmarkReports": "Previous benchmark reports",
+  "readerNoBenchmarkReports": "No saved reports are available.",
+  "readerClose": "Close",
+  "readerStopBenchmark": "Stop benchmark",
+  "readerNoVerifiedTrace": "This saved read has no verified timing trace or fixture source.",
+  "readerBackToBenchmark": "Back to benchmark reads",
+  "readerCopyReport": "Copy report",
+  "readerBenchmarkModel": "Benchmark this model",
+  "readerPreviousReports": "Previous reports",
+  "readerCancel": "Cancel",
+  "readerLiveProfile": "Live-read profile",
+  "readerThreeRuns": "3 runs",
+  "readerTenRuns": "10 runs",
+  "readerBenchmarkRunning": "Benchmark running",
+  "readerBenchmarkReport": "Benchmark report",
+  "readerEpubFile": "EPUB",
+  "readerLosslessAudiobook": "Lossless audiobook",
+  "readerGetStarted": "Prepare the model to get started.",
+  "readerPreparingFiles": "Preparing model files…",
+  "readerSystemPrepareBusy": "Android's text-to-speech is reading with ggtts. Prepare the model when it ends.",
+  "readerSystemReadBusy": "Android's text-to-speech is reading with ggtts. Try again when it ends.",
+  "readerSessionUnavailable": "A session could not be safely closed. Restart the app before another read.",
+  "readerModelPreparationUnavailable": "Model preparation unavailable.",
+  "readerPrepareCached": "Preparing model from selected and cached files...",
+  "readerPrepareNetwork": "Preparing model. Download may take several minutes...",
+  "readerDownloadingModel": "Downloading model…",
+  "readerPrepareStopped": "Model preparation stopped.",
+  "readerSettingUpDevice": "Setting up for this device…",
+  "readerReady": "Model ready.",
+  "readerTemporaryModelCleanup": "The temporary model file could not be removed. Check the shared model folder before trying again.",
+  "readerModelFilesCleanup": "The app could not finish releasing model files. Restart the app before trying again.",
+  "readerPrepareCleanupFailure": "Model preparation cleanup failed.",
+  "readerSharedModelsUnavailable": "The shared model files are unavailable. Choose another folder or download them again.",
+  "readerPublishedModelsUnavailable": "This engine cannot download published models to a shared folder. Update the engine or choose your own model files in settings.",
+  "readerVoiceUnavailable": "The prepared voice could not be used. Choose another voice in model settings.",
+  "readerModelCannotOpen": "The model could not be opened. Check your model selection and files.",
+  "readerDecoderCannotOpen": "The model’s audio decoder could not be opened. Check your model files.",
+  "readerDeviceUnavailable": "The selected device is unavailable. Choose another device in settings.",
+  "readerPrepareFailedCheck": "The model could not be prepared. Check your settings and try again.",
+  "readerDownloadShared": "Download the model to a shared folder.",
+  "readerModelNotDownloaded": "Model not downloaded yet.",
+  "readerPrepareFailedStatus": "Model preparation failed. Check the error and retry.",
+  "readerChangeFolderFailed": "Could not change the shared model folder.",
+  "readerDownloadAgainFailed": "Could not restart the model download.",
+  "readerStoppingPreparation": "Stopping model preparation...",
+  "readerChooseEpubExport": "Choose an EPUB to export.",
+  "readerExporting": "Exporting audiobook. Progress is kept beside the output.",
+  "readerAudiobookExported": "Audiobook exported.",
+  "readerExportStopped": "Export stopped. Progress is kept for resuming.",
+  "readerStoppingExport": "Stopping export…",
+  "readerReadUnavailable": "Read unavailable.",
+  "readerPreparingRender": "Preparing render…",
+  "readerPreparingRead": "Preparing read…",
+  "readerPreparingPreset": "Preparing sound preset…",
+  "readerFirstAudio": "Generating first audio…",
+  "readerRenderingStatus": "Rendering audio…",
+  "readerReadingStatus": "Reading...",
+  "readerReadStopped": "Read stopped.",
+  "readerRenderComplete": "Render complete",
+  "readerReadyToSave": "Ready to save",
+  "readerFinishing": "Finishing read...",
+  "readerReadFailed": "Read failed.",
+  "readerPlayingSaved": "Playing the saved read…",
+  "readerSavedPlayFailed": "The saved audio did not play; rendering the read.",
+  "readerReplayStopped": "Replay stopped.",
+  "readerSwitchingChapter": "Switching chapter…",
+  "readerStopping": "Stopping...",
+  "readerPaused": "Paused.",
+  "readerReadSaved": "Read saved.",
+  "readerReadDiscarded": "Read discarded.",
+  "readerSettingsFailed": "Settings could not be saved. Check access to the settings folder and try again.",
+  "readerPrepareNewSettings": "Prepare the model with the new settings.",
+  "readerAudioSessionFailure": "The audio session could not be closed safely. Restart the app before another read.",
+  "readerInterruptedChapter": "Playback was interrupted. Start again from the selected chapter.",
+  "readerInterrupted": "Playback was interrupted. Start the read again.",
+  "readerReadCouldNotComplete": "The read could not be completed. Check your settings and try again.",
+  "readerPresetNeedsModel": "These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset.",
+  "readerStreamingUnavailable": "Selected streaming mode is unavailable for this model. Choose another mode to continue.",
+  "readerRawRequired": "All-chunk frame streaming requires raw output. Change output settings to continue.",
+  "playerPlay": "Play completed read",
+  "playerPause": "Pause completed read",
+  "playerResume": "Resume completed read",
+  "playerRestart": "Restart completed read",
+  "playerSeek": "Seek completed read",
+  "playerUnavailable": "Unavailable",
+  "playerError": "Completed audio could not play.",
+  "progressGenerating": "Generating audio…",
+  "readerWarmingUp": "Warming up",
+  "readerTimingReused": "model reused",
+  "readerTimingReady": "model ready",
+  "readerBenchmarkDescription": "The app will read a fixed Cantonese passage once to warm up, then run it 3 or 10 more times. Audio will play normally. Keep the app open and use the same settings on each device. Switch models in settings and run again to compare.\n\nLive-read profile: reads 24 texts of 15 to 240 characters once each after a warm-up, with the default model, voice and settings, and reports silence, RTF and first audio per read, to compare with the reference phones in the release notes.",
+  "readerCharacters": "{count, plural, one{{count} character} other{{count} characters}}",
+  "@readerCharacters": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerChapterCharacters": "{count, plural, one{{count} character from this chapter} other{{count} characters from this chapter}}",
+  "@readerChapterCharacters": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerPendingCount": "{count, plural, one{{count} unsaved read on this device — manage} other{{count} unsaved reads on this device — manage}}",
+  "@readerPendingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerModelSize": "Up to {gb} GB",
+  "@readerModelSize": {
+    "placeholders": {
+      "gb": {
+        "type": "String"
+      }
+    }
+  },
+  "readerDecoder": "Decoder: {runtime}",
+  "@readerDecoder": {
+    "placeholders": {
+      "runtime": {
+        "type": "String"
+      }
+    }
+  },
+  "readerSettingsLocation": "Model settings\n{location}",
+  "@readerSettingsLocation": {
+    "placeholders": {
+      "location": {
+        "type": "String"
+      }
+    }
+  },
+  "readerDownloadFile": "Current file · {completed} / {total} MB",
+  "@readerDownloadFile": {
+    "placeholders": {
+      "completed": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "readerDownloadRate": "{rate} MB/s",
+  "@readerDownloadRate": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      }
+    }
+  },
+  "readerSampleRate": " Sample rate: {rate} Hz.",
+  "@readerSampleRate": {
+    "placeholders": {
+      "rate": {
+        "type": "int"
+      }
+    }
+  },
+  "readerDeviceProfile": "Device profile: {profile}",
+  "@readerDeviceProfile": {
+    "placeholders": {
+      "profile": {
+        "type": "String"
+      }
+    }
+  },
+  "readerConfigureFailed": " (configure failed: {reason})",
+  "@readerConfigureFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerFasterDecoder": "A faster decoder is available ({size} MB).",
+  "@readerFasterDecoder": {
+    "placeholders": {
+      "size": {
+        "type": "int"
+      }
+    }
+  },
+  "readerSharedPreview": "Shared text: {text}",
+  "@readerSharedPreview": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "readerChapterNumber": "{chapter} / {total} · {title}",
+  "@readerChapterNumber": {
+    "placeholders": {
+      "chapter": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "readerRenderPiece": "Rendering piece {count} of {total}…",
+  "@readerRenderPiece": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "readerRenderedCount": "{count, plural, one{Rendering audio… {count} piece captured} other{Rendering audio… {count} pieces captured}}",
+  "@readerRenderedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerSeconds": "{value} s",
+  "@readerSeconds": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "readerFirstHandoff": "First audio handed to output after {first}",
+  "@readerFirstHandoff": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      }
+    }
+  },
+  "readerReplayHandoff": "First audio handed to output after {first} (saved audio replayed; no load, no render)",
+  "@readerReplayHandoff": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      }
+    }
+  },
+  "readerHandoffDetailed": "First audio handed to output after {first} ({origin}; ready after {ready}, handoff after ready {handoff})",
+  "@readerHandoffDetailed": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "origin": {
+        "type": "String"
+      },
+      "ready": {
+        "type": "String"
+      },
+      "handoff": {
+        "type": "String"
+      }
+    }
+  },
+  "readerTimingPrepare": "Preparing read… {elapsed}",
+  "@readerTimingPrepare": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      }
+    }
+  },
+  "readerTimingWaiting": "{origin} · ready after {ready} · waiting for first output handoff… {waiting}",
+  "@readerTimingWaiting": {
+    "placeholders": {
+      "origin": {
+        "type": "String"
+      },
+      "ready": {
+        "type": "String"
+      },
+      "waiting": {
+        "type": "String"
+      }
+    }
+  },
+  "readerNativeLoad": "native model load {elapsed}",
+  "@readerNativeLoad": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkTitle": "Benchmark {id}",
+  "@readerBenchmarkTitle": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkReadTitle": "Read {id} · attempt {attempt}",
+  "@readerBenchmarkReadTitle": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "attempt": {
+        "type": "int"
+      }
+    }
+  },
+  "readerDiagnosticsError": "Could not open diagnostics: {reason}",
+  "@readerDiagnosticsError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerPendingError": "Could not check unsaved reads: {reason}",
+  "@readerPendingError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerReleaseError": "Could not release model files: {reason}",
+  "@readerReleaseError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerAdaptiveStopError": "Adaptive Stop failed: {reason}. Restart the app.",
+  "@readerAdaptiveStopError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkProgress": "{status}. Keep the app open; audio plays normally. Stop keeps the reads so far.",
+  "@readerBenchmarkProgress": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkProgressRead": "Read {count} of {total} ({length} characters)",
+  "@readerBenchmarkProgressRead": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "length": {
+        "type": "int"
+      }
+    }
+  },
+  "playerTime": "{minutes}:{second}",
+  "@playerTime": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "playerTimeDisplay": "{elapsed} / {total}",
+  "@playerTimeDisplay": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "playerTimeSemantics": "Elapsed {elapsed}, total {total}",
+  "@playerTimeSemantics": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "progressPieces": "{count, plural, one{{count} piece} other{{count} pieces}}",
+  "@progressPieces": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "progressTotal": "Piece {count} of {total}",
+  "@progressTotal": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "progressEstimate": "{progress} · about {seconds} s left to generate",
+  "@progressEstimate": {
+    "placeholders": {
+      "progress": {
+        "type": "String"
+      },
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "playerCleanupError": "Completed playback could not stop. Restart the app before playing again.",
+  "readerLicenceDetails": "Model and voice licence details are not available from this engine. Consult the source of each model or voice.",
+  "readerBenchmarkPlayingHint": "Playing the fixed passage. Stop ends the current read when supported and preserves completed results.",
+  "readerBenchmarkUnavailable": "unavailable",
+  "readerReportMissing": "Report could not be saved.",
+  "readerOptimizeFailed": "Could not set up for this device; the install is unchanged.",
+  "readerTraceNotRecorded": "not recorded",
+  "readerTraceCaptured": "captured",
+  "readerTraceInvalidShort": "invalid",
+  "readerTraceComplete": "complete",
+  "readerTracePartial": "partial",
+  "readerBenchmarkYes": "yes",
+  "readerBenchmarkNo": "no",
+  "readerBenchmarkTimingLimits": "Times in s. First piece: stream start to the first piece (model load excluded).",
+  "readerBenchmarkSizeLegend": "size: longest gap median [worst] · silence median [worst] · RTF · first piece",
+  "readerBenchmarkReadLegend": "read: longest gap · silence · RTF · first piece",
+  "readerSharedTextFailed": "Could not receive shared text.",
+  "readerPasteFailed": "Could not paste text. Try again.",
+  "readerBookCleanupFailed": "Could not finish cleaning up the book import. Try again.",
+  "readerBookCancelFailed": "Could not cancel the book import. Wait for it to finish.",
+  "readerBookOpenFailed": "Could not open this book. Check the EPUB and try again.",
+  "readerStopRequestFailed": "Could not request stop: {reason}",
+  "@readerStopRequestFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerStopExportFailed": "Could not stop export: {reason}",
+  "@readerStopExportFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerSaveStreamFailed": "Could not save streaming choice: {reason}",
+  "@readerSaveStreamFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkProfileFailed": "Benchmark profile unavailable: {reason}",
+  "@readerBenchmarkProfileFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkSaveFailed": "Could not save report: {reason}",
+  "@readerBenchmarkSaveFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkUpdateFailed": "Could not update report: {reason}",
+  "@readerBenchmarkUpdateFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkCleanupFailed": "Could not remove benchmark temporary read: {reason}",
+  "@readerBenchmarkCleanupFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerDecoderRefused": "The decoder runtime was refused. {reason}",
+  "@readerDecoderRefused": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerSchedulerRefused": "render.scheduler: {reason} Choose \"Fastest available\" for the scheduler in settings, or use the button below.",
+  "@readerSchedulerRefused": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkSavedTo": "Saved to {path}",
+  "@readerBenchmarkSavedTo": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkSummary": "{complete} of {repetitions} measured runs complete.\nMedian render-wall RTF: {rtf}\nMedian first software output: {first}\n{save}\nCopy the JSON to compare models or devices.",
+  "@readerBenchmarkSummary": {
+    "placeholders": {
+      "complete": {
+        "type": "int"
+      },
+      "repetitions": {
+        "type": "int"
+      },
+      "rtf": {
+        "type": "String"
+      },
+      "first": {
+        "type": "String"
+      },
+      "save": {
+        "type": "String"
+      }
+    }
+  },
+  "readerOptimized": "Set up for {profile}; nothing to fetch.",
+  "@readerOptimized": {
+    "placeholders": {
+      "profile": {
+        "type": "String"
+      }
+    }
+  },
+  "readerOptimizedFiles": "Set up for {profile}; fetched {files}.",
+  "@readerOptimizedFiles": {
+    "placeholders": {
+      "profile": {
+        "type": "String"
+      },
+      "files": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkReportProfile": "Profile {id} ({schema})",
+  "@readerBenchmarkReportProfile": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "schema": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkReportDevice": "Device {model}",
+  "@readerBenchmarkReportDevice": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkReportApp": "App {revision}",
+  "@readerBenchmarkReportApp": {
+    "placeholders": {
+      "revision": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkReportTraces": "Timing traces: {status}",
+  "@readerBenchmarkReportTraces": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkThermalValue": "{battery} C",
+  "@readerBenchmarkThermalValue": {
+    "placeholders": {
+      "battery": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkThermalStatus": "{temperature}, thermal status {status}",
+  "@readerBenchmarkThermalStatus": {
+    "placeholders": {
+      "temperature": {
+        "type": "String"
+      },
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "readerBenchmarkThermalRange": "Battery at start {start}, at end {end}",
+  "@readerBenchmarkThermalRange": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkThermalWarning": "Thermal warning during the run: {warning}",
+  "@readerBenchmarkThermalWarning": {
+    "placeholders": {
+      "warning": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkCompleted": "{complete} of {total} reads complete",
+  "@readerBenchmarkCompleted": {
+    "placeholders": {
+      "complete": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "readerBenchmarkReadCompleted": "{id}: {gap} · {silence} · {rtf} · {first} · timing trace {trace}",
+  "@readerBenchmarkReadCompleted": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "gap": {
+        "type": "String"
+      },
+      "silence": {
+        "type": "String"
+      },
+      "rtf": {
+        "type": "String"
+      },
+      "first": {
+        "type": "String"
+      },
+      "trace": {
+        "type": "String"
+      }
+    }
+  },
+  "readerBenchmarkReadFailed": "{id}: did not complete · timing trace {trace}",
+  "@readerBenchmarkReadFailed": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "trace": {
+        "type": "String"
+      }
+    }
+  },
+  "readerTraceIncomplete": "incomplete",
+  "readerTraceBoundary": "Boundary streaming owns this read; timing trace unavailable.",
+  "readerTraceEvidence": "Evidence streaming owns this read; timing trace unavailable.",
+  "readerTraceNeedsCancelProgress": "Timing capture requires a cancellable render. Plan progress remains available.",
+  "readerTraceFrame": "Frame streaming is unsupported by the timing observer; using the normal frame renderer.",
+  "readerTraceNeedsCancel": "Timing capture requires a cancellable render; using the normal renderer.",
+  "readerTraceObserverUnavailable": "Timing observer unavailable; using the normal renderer.",
+  "readerBenchmarkUnknownDevice": "unknown",
+  "readerBenchmarkUnknownDate": "Unknown date",
+  "readerBenchmarkUnknownHistoryDevice": "unknown device",
+  "readerTechnicalFailure": "{reason}",
+  "@readerTechnicalFailure": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  }
+}

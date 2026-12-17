@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import 'settings_store.dart';
+import 'app_strings.dart';
+import 'display_language.dart';
 import 'read_options.dart';
 import 'model_picker.dart';
 import 'model_catalog.dart';
@@ -61,6 +63,64 @@ class _SettingsPageState extends State<SettingsPage> {
   String? _error;
   bool _picking = false;
   bool _saving = false;
+  bool _savingDisplayLanguage = false;
+  bool _displayLanguageError = false;
+
+  Future<void> _setDisplayLanguage(
+    DisplayLanguageScope scope,
+    DisplayLanguage language,
+  ) async {
+    if (_savingDisplayLanguage || _saving || _picking) return;
+    setState(() {
+      _savingDisplayLanguage = true;
+      _displayLanguageError = false;
+    });
+    try {
+      await scope.save(language);
+    } catch (_) {
+      if (mounted) setState(() => _displayLanguageError = true);
+    } finally {
+      if (mounted) setState(() => _savingDisplayLanguage = false);
+    }
+  }
+
+  Widget _displayLanguageField(DisplayLanguageScope scope) {
+    final strings = appStrings(context);
+    return InputDecorator(
+      decoration: InputDecoration(
+        labelText: strings.settingsDisplayLanguage,
+        errorText: _displayLanguageError
+            ? strings.settingsLanguageSaveFailed
+            : null,
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<DisplayLanguage>(
+          key: const Key('display_language'),
+          value: scope.selected,
+          isExpanded: true,
+          items: [
+            DropdownMenuItem(
+              value: DisplayLanguage.english,
+              child: Text(strings.settingsLanguageEnglish),
+            ),
+            DropdownMenuItem(
+              value: DisplayLanguage.hongKong,
+              child: Text(strings.settingsLanguageHongKong),
+            ),
+          ],
+          onChanged:
+              scope.ready && !_savingDisplayLanguage && !_saving && !_picking
+              ? (language) {
+                  if (language != null) {
+                    unawaited(_setDisplayLanguage(scope, language));
+                  }
+                }
+              : null,
+        ),
+      ),
+    );
+  }
+
   List<PublishedModel> _models = const [];
   String _modelQuery = '';
   int _modelLimit = 12;
@@ -198,9 +258,7 @@ class _SettingsPageState extends State<SettingsPage> {
       });
     } catch (_) {
       if (mounted) {
-        setState(
-          () => _error = 'Settings could not be opened. Check the settings file and try again.',
-        );
+        setState(() => _error = appStrings(context).settingsLoadFailed);
       }
     }
   }
@@ -234,10 +292,7 @@ class _SettingsPageState extends State<SettingsPage> {
       }
     } catch (_) {
       if (mounted) {
-        setState(
-          () =>
-              _error = 'Could not select or import the file. Please try again.',
-        );
+        setState(() => _error = appStrings(context).settingsPickFailed);
       }
     } finally {
       if (mounted) setState(() => _picking = false);
@@ -266,7 +321,11 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         IconButton(
-          tooltip: 'Choose $kind file',
+          tooltip: switch (kind) {
+            'model' => appStrings(context).settingsChooseModel,
+            'codec' => appStrings(context).settingsChooseCodec,
+            _ => appStrings(context).settingsChooseVoice,
+          },
           onPressed: _picking || _saving
               ? null
               : () => _pick(kind, controller, keepSource: keepSource),
@@ -279,9 +338,12 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _deviceField() => DropdownButtonFormField<String>(
     initialValue: _device,
     isExpanded: true,
-    decoration: const InputDecoration(labelText: 'Device'),
+    decoration: InputDecoration(labelText: appStrings(context).settingsDevice),
     items: [
-      const DropdownMenuItem(value: null, child: Text('Default')),
+      DropdownMenuItem(
+        value: null,
+        child: Text(appStrings(context).settingsDefault),
+      ),
       const DropdownMenuItem(value: 'cpu', child: Text('CPU')),
       DropdownMenuItem(
         value: 'cuda',
@@ -299,9 +361,9 @@ class _SettingsPageState extends State<SettingsPage> {
       initialValue: _codecRuntime,
       isExpanded: true,
       decoration: InputDecoration(
-        labelText: 'Decoder runtime',
+        labelText: appStrings(context).settingsDecoderRuntime,
         helperText: widget.codecRuntimes.isEmpty
-            ? 'Prepare the model to list the runtimes it supports.'
+            ? appStrings(context).settingsDecoderRuntimeHelp
             : null,
       ),
       items: [
@@ -310,10 +372,10 @@ class _SettingsPageState extends State<SettingsPage> {
             value: runtime == fastestCodecRuntime ? null : runtime,
             child: Text(
               runtime == fastestCodecRuntime
-                  ? 'Fastest available (default)'
+                  ? appStrings(context).settingsFastestDefault
                   : runtime == 'ggml' || widget.codecRuntimes.contains(runtime)
                   ? runtime
-                  : '$runtime (saved)',
+                  : appStrings(context).settingsSavedChoice(runtime),
             ),
           ),
       ],
@@ -328,10 +390,10 @@ class _SettingsPageState extends State<SettingsPage> {
       initialValue: _scheduler,
       isExpanded: true,
       decoration: InputDecoration(
-        labelText: 'Scheduler',
+        labelText: appStrings(context).settingsScheduler,
         helperText: widget.schedulers.isEmpty
-            ? 'Prepare the model to list the schedulers it supports.'
-            : 'How a read draws and decodes its chunks.',
+            ? appStrings(context).settingsSchedulerHelp
+            : appStrings(context).settingsSchedulerDescription,
       ),
       items: [
         for (final scheduler in choices)
@@ -339,10 +401,10 @@ class _SettingsPageState extends State<SettingsPage> {
             value: scheduler == fastestScheduler ? null : scheduler,
             child: Text(
               scheduler == fastestScheduler
-                  ? 'Fastest available (default)'
+                  ? appStrings(context).settingsFastestDefault
                   : widget.schedulers.contains(scheduler)
                   ? scheduler
-                  : '$scheduler (saved)',
+                  : appStrings(context).settingsSavedChoice(scheduler),
             ),
           ),
       ],
@@ -353,7 +415,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _threadsField() => TextField(
     controller: _threads,
     keyboardType: TextInputType.number,
-    decoration: const InputDecoration(labelText: 'Threads (blank for default)'),
+    decoration: InputDecoration(labelText: appStrings(context).settingsThreads),
   );
 
   Future<void> _save() async {
@@ -366,9 +428,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ? _models.firstWhere((m) => m.id == _modelSource)
           : null;
       if (selectedModel?.requiresVoice == true && _voice.text.trim().isEmpty) {
-        throw const FormatException(
-          'Choose a prepared reference voice for this model.',
-        );
+        throw FormatException(appStrings(context).settingsNeedVoice);
       }
       if (selectedModel?.engine == 'kitten-tts-2') load.remove('speaker');
       if ((_publishedSource && selectedModel!.engine == 'qwen3-tts') ||
@@ -433,7 +493,7 @@ class _SettingsPageState extends State<SettingsPage> {
       } else {
         final value = int.tryParse(_threads.text.trim());
         if (value == null) {
-          throw const FormatException('Threads must be a whole number.');
+          throw FormatException(appStrings(context).settingsThreadsNumber);
         }
         load['threads'] = value;
       }
@@ -468,9 +528,7 @@ class _SettingsPageState extends State<SettingsPage> {
       } else {
         final wait = int.tryParse(waitText);
         if (wait == null || wait < 0 || wait > 20000) {
-          throw const FormatException(
-            'Adaptive buffer wait must be a whole number from 0 to 20000 ms.',
-          );
+          throw FormatException(appStrings(context).settingsAdaptiveNumber);
         }
         output['adaptive_buffer_ms'] = wait;
       }
@@ -479,9 +537,7 @@ class _SettingsPageState extends State<SettingsPage> {
       } else {
         final value = int.tryParse(_prebuffer.text.trim());
         if (value == null)
-          throw const FormatException(
-            'Playback prebuffer must be a whole number.',
-          );
+          throw FormatException(appStrings(context).settingsPrebufferNumber);
         output['playback_prebuffer_ms'] = value;
       }
       if (output.isEmpty) {
@@ -520,7 +576,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ? error.message
               : error is UnsupportedError
               ? error.message
-              : 'Settings could not be saved. Check access to the settings folder and try again.',
+              : appStrings(context).settingsSaveFailed,
         );
       }
     } finally {
@@ -549,7 +605,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Settings')),
+    appBar: AppBar(title: Text(appStrings(context).settingsTitle)),
     bottomNavigationBar: _document == null
         ? null
         : SafeArea(
@@ -593,8 +649,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           alignment: Alignment.centerRight,
                           child: FilledButton(
                             onPressed: _picking || _saving ? null : _save,
-                            child: const Text(
-                              'Save settings',
+                            child: Text(
+                              appStrings(context).settingsSave,
                               textAlign: TextAlign.center,
                             ),
                           ),
@@ -607,7 +663,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
     body: _document == null
-        ? Center(child: Text(_error ?? 'Loading…'))
+        ? Center(child: Text(_error ?? appStrings(context).settingsLoading))
         : SingleChildScrollView(
             child: Center(
               child: ConstrainedBox(
@@ -617,20 +673,23 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (DisplayLanguageScope.maybeOf(context)
+                          case final displayLanguage?) ...[
+                        _displayLanguageField(displayLanguage),
+                        const SizedBox(height: 24),
+                      ],
                       Text(
-                        'Models',
+                        appStrings(context).settingsModels,
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
-                      const Text(
-                        'Choose a published voice model or use your own files.',
-                      ),
+                      Text(appStrings(context).settingsModelsHelp),
                       const SizedBox(height: 8),
                       if (_models.length > 6) ...[
                         TextField(
                           key: const Key('model_search'),
-                          decoration: const InputDecoration(
-                            prefixIcon: Icon(Icons.search),
-                            labelText: 'Find a model',
+                          decoration: InputDecoration(
+                            prefixIcon: const Icon(Icons.search),
+                            labelText: appStrings(context).settingsModelSearch,
                           ),
                           onChanged: (value) => setState(() {
                             _modelQuery = value.trim().toLowerCase();
@@ -641,13 +700,16 @@ class _SettingsPageState extends State<SettingsPage> {
                       ],
                       if (_selectedModel != null &&
                           !_shownModels.contains(_selectedModel))
-                        Text('Selected: ${_selectedModel!.title}'),
+                        Text(
+                          appStrings(context)
+                              .settingsModelSelected(_selectedModel!.title),
+                        ),
                       for (final model in _shownModels)
                         _modelChoice(model.id, model.title, model.details),
                       if (_modelQuery.isNotEmpty && _matchingModels.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Text('No matching published models.'),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(appStrings(context).settingsNoModels),
                         ),
                       if (_matchingModels.length > _modelLimit)
                         Align(
@@ -655,25 +717,21 @@ class _SettingsPageState extends State<SettingsPage> {
                           child: TextButton(
                             key: const Key('more_models'),
                             onPressed: () => setState(() => _modelLimit += 12),
-                            child: const Text('Show more models'),
+                            child: Text(appStrings(context).settingsMoreModels),
                           ),
                         ),
                       _modelChoice(
                         'manual',
-                        'Manual model files',
-                        'Choose your own model, codec and prepared voice',
+                        appStrings(context).settingsManualModel,
+                        appStrings(context).settingsManualModelHelp,
                       ),
                       if (_selectedModel?.requiresVoice == true) ...[
-                        const Text(
-                          'Choose a prepared reference voice to use this model.',
-                        ),
+                        Text(appStrings(context).settingsPreparedVoiceHelp),
                         if (_selectedModel?.engine == 'kitten-tts-2')
-                          const Text(
-                            'Powered by KittenML. Model: Stellon Labs Community License; decoder: MIT.',
-                          ),
+                          Text(appStrings(context).settingsKittenLicense),
                         _fileField(
                           'voice',
-                          'Prepared voice file path',
+                          appStrings(context).settingsPreparedVoicePath,
                           'published_voice_path',
                           _voice,
                           keepSource: true,
@@ -684,13 +742,15 @@ class _SettingsPageState extends State<SettingsPage> {
                           key: const Key('engine'),
                           initialValue: _engine,
                           isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Engine',
+                          decoration: InputDecoration(
+                            labelText: appStrings(context).settingsEngine,
                           ),
                           items: [
-                            const DropdownMenuItem(
+                            DropdownMenuItem(
                               value: null,
-                              child: Text('Automatic'),
+                              child: Text(
+                                appStrings(context).settingsAutomatic,
+                              ),
                             ),
                             const DropdownMenuItem(
                               value: 'qwen3-tts',
@@ -701,43 +761,42 @@ class _SettingsPageState extends State<SettingsPage> {
                               child: Text('Kitten-TTS 2'),
                             ),
                             if (_engine == 'fake')
-                              const DropdownMenuItem(
+                              DropdownMenuItem(
                                 value: 'fake',
-                                child: Text('Fake test engine (saved)'),
+                                child: Text(
+                                  appStrings(context).settingsFakeSaved,
+                                ),
                               ),
                           ],
                           onChanged: (value) => setState(() => _engine = value),
                         ),
-                        const Text(
-                          'Choose a file or enter an app-readable path. Android keeps selected documents in their original location.',
-                        ),
+                        Text(appStrings(context).settingsFilePickerHelp),
                         _fileField(
                           'model',
-                          'Model file path (blank for default)',
+                          appStrings(context).settingsModelPath,
                           'model_path',
                           _model,
                         ),
                         _fileField(
                           'codec',
-                          'Codec file path (blank for default)',
+                          appStrings(context).settingsCodecPath,
                           'codec_path',
                           _codec,
                         ),
                         _fileField(
                           'voice',
-                          'Prepared voice file path (optional)',
+                          appStrings(context).settingsVoicePath,
                           'voice_path',
                           _voice,
                         ),
                       ],
-                      if (_picking)
-                        const Text('Selecting or importing a file…'),
+                      if (_picking) Text(appStrings(context).settingsPicking),
                       const SizedBox(height: 24),
                       Text(
-                        'Runtime',
+                        appStrings(context).settingsRuntime,
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
-                      const Text('Choose how the engine runs.'),
+                      Text(appStrings(context).settingsRuntimeHelp),
                       LayoutBuilder(
                         builder: (context, constraints) =>
                             constraints.maxWidth >= 560
@@ -759,52 +818,49 @@ class _SettingsPageState extends State<SettingsPage> {
                           key: const Key('codec_litert_path'),
                           controller: _codecLitert,
                           decoration: InputDecoration(
-                            labelText: 'LiteRT decoder file path',
+                            labelText: appStrings(context).settingsLiteRtPath,
                             helperText: _codecRuntime == null
-                                ? 'Optional. With the decoder exported to LiteRT (.tflite), the fastest LiteRT runtime that loads decodes, GPU fp16 first; without one, ggml.'
-                                : 'The codec decoder exported to LiteRT (.tflite), as an app-readable path.',
+                                ? appStrings(context).settingsLiteRtOptional
+                                : appStrings(context).settingsLiteRtRequired,
                           ),
                         ),
                       TextField(
                         key: const Key('adaptive_buffer_ms'),
                         controller: _adaptiveWait,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText:
-                              'Adaptive buffer wait (ms; blank or 0 = off)',
-                          helperText: 'Optional gate wait, up to 20000 ms.',
+                        decoration: InputDecoration(
+                          labelText: appStrings(context).settingsAdaptiveWait,
+                          helperText: appStrings(context)
+                              .settingsAdaptiveWaitHelp,
                         ),
                       ),
                       TextField(
                         key: const Key('playback_prebuffer_ms'),
                         controller: _prebuffer,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText:
-                              'Playback prebuffer in ms (blank or 0: off)',
-                          helperText: 'Optional, 0–20000. Requires a compatible output; may increase waiting.',
+                        decoration: InputDecoration(
+                          labelText: appStrings(context).settingsPrebuffer,
+                          helperText: appStrings(context).settingsPrebufferHelp,
                         ),
                       ),
                       ExpansionTile(
                         key: const Key('cache_override'),
                         tilePadding: EdgeInsets.zero,
                         initiallyExpanded: _cache.text.trim().isNotEmpty,
-                        title: const Text('Engine cache'),
+                        title: Text(appStrings(context).settingsCache),
                         subtitle: Text(
                           _cache.text.trim().isEmpty
-                              ? 'Standard location'
-                              : 'Custom location',
+                              ? appStrings(context).settingsCacheDefault
+                              : appStrings(context).settingsCacheCustom,
                         ),
                         children: [
                           if (Platform.isAndroid)
-                            const Text(
-                              'Published models use the shared folder selected when downloading.',
-                            ),
+                            Text(appStrings(context).settingsCacheSharedHelp),
                           TextField(
                             controller: _cache,
                             onChanged: (_) => setState(() {}),
-                            decoration: const InputDecoration(
-                              labelText: 'Cache folder (blank for default)',
+                            decoration: InputDecoration(
+                              labelText: appStrings(context).settingsCachePath,
                             ),
                           ),
                         ],

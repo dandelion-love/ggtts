@@ -1,3 +1,5 @@
+import 'app_strings.dart';
+
 import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
@@ -62,12 +64,16 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Saved reads')),
+    appBar: AppBar(title: Text(appStrings(context).viewSaved)),
     body: FutureBuilder<(List<SavedRead>, List<PendingReadInfo>)>(
       future: _contents,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Center(child: Text('Could not load reads: ${snapshot.error}'));
+          return Center(
+            child: Text(
+              appStrings(context).viewLoadError((snapshot.error).toString()),
+            ),
+          );
         }
         if (!snapshot.hasData) {
           return const Center(child: CircularProgressIndicator());
@@ -81,28 +87,34 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             if (reads.isEmpty && pending.isEmpty)
-              const Text('No saved reads yet.')
+              Text(appStrings(context).viewEmpty)
             else
               Expanded(
                 child: ListView(
                   children: [
                     if (pending.isNotEmpty) ...[
-                      const ListTile(title: Text('Completed reads to recover')),
+                      ListTile(
+                        title: Text(appStrings(context).viewRecoverable),
+                      ),
                       for (final read in pending)
                         ListTile(
                           key: ValueKey('pending-${read.token}'),
                           title: Text(
                             read.invalid
-                                ? 'Unreadable pending read'
+                                ? appStrings(context).viewInvalidPending
                                 : read.text,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: read.invalid
-                              ? Text('Cannot recover: ${read.problem}')
+                              ? Text(
+                                  appStrings(
+                                    context,
+                                  ).viewRecoverError((read.problem).toString()),
+                                )
                               : null,
                           leading: IconButton(
-                            tooltip: 'Recover',
+                            tooltip: appStrings(context).viewRecover,
                             onPressed: _busy || read.invalid
                                 ? null
                                 : () => _action(() async {
@@ -111,7 +123,7 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                             icon: const Icon(Icons.save),
                           ),
                           trailing: IconButton(
-                            tooltip: 'Discard pending read',
+                            tooltip: appStrings(context).viewDiscard,
                             onPressed: _busy
                                 ? null
                                 : () => _action(
@@ -124,24 +136,27 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                         ),
                     ],
                     if (reads.isNotEmpty) ...[
-                      const ListTile(title: Text('Saved reads')),
+                      ListTile(title: Text(appStrings(context).viewSaved)),
                       for (final read in reads)
                         ListTile(
                           key: ValueKey('saved-${read.id}'),
                           title: Text(
-                            read.invalid ? 'Unreadable saved read' : read.text,
+                            read.invalid
+                                ? appStrings(context).viewInvalidRead
+                                : read.text,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
                             read.invalid
-                                ? 'Metadata unavailable: ${read.problem}'
+                                ? appStrings(context)
+                                      .viewMetaError((read.problem).toString())
                                 : read.missing
-                                ? 'Audio missing'
+                                ? appStrings(context).viewMissingAudio
                                 : read.savedAt.toLocal().toString(),
                           ),
                           leading: IconButton(
-                            tooltip: 'Play',
+                            tooltip: appStrings(context).viewPlay,
                             onPressed: _busy || read.missing || read.invalid
                                 ? null
                                 : () => _play(read),
@@ -149,10 +164,10 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                           ),
                           trailing: IconButton(
                             tooltip: read.invalid
-                                ? 'Remove invalid read'
+                                ? appStrings(context).viewRemoveInvalid
                                 : read.missing
-                                ? 'Remove missing read'
-                                : 'Delete',
+                                ? appStrings(context).viewRemoveMissing
+                                : appStrings(context).viewDelete,
                             onPressed: _busy
                                 ? null
                                 : () => _action(

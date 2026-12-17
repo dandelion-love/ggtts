@@ -1,0 +1,4 @@
+# Evidence checksums cover the exported bytes.
+* -text
+*.json whitespace=cr-at-eol
+*.jsonl whitespace=cr-at-eol

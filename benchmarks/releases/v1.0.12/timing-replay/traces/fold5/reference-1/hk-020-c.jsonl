@@ -1,0 +1,15 @@
+{"ev":"read_start","format":"ggtts-read-timing/1","offset_ms":0,"origin":"read_start","read_id":"r18"}
+{"chars":18,"ev":"piece_plan","format":"ggtts-read-timing/1","order":0,"piece_id":"0","planned_arrival":{"kind":"estimated","offset_ms":6715},"read_id":"r18","source_span":{"end_char":20,"start_char":0}}
+{"ev":"piece_stage","format":"ggtts-read-timing/1","offset_ms":6500,"order":0,"piece_id":"0","read_id":"r18","stage":"row_completion","status":"observed"}
+{"duration_ms":6499,"ev":"piece_stage","format":"ggtts-read-timing/1","order":0,"piece_id":"0","read_id":"r18","stage":"generate","status":"observed"}
+{"duration_ms":748,"ev":"piece_stage","format":"ggtts-read-timing/1","offset_ms":6500,"order":0,"piece_id":"0","read_id":"r18","stage":"decode","status":"observed"}
+{"duration_ms":1,"ev":"piece_stage","format":"ggtts-read-timing/1","offset_ms":7248,"order":0,"piece_id":"0","read_id":"r18","stage":"judge","status":"observed"}
+{"duration_ms":0,"ev":"piece_stage","format":"ggtts-read-timing/1","order":0,"piece_id":"0","read_id":"r18","stage":"trim","status":"observed"}
+{"duration_ms":0,"ev":"piece_stage","format":"ggtts-read-timing/1","offset_ms":7248,"order":0,"piece_id":"0","read_id":"r18","stage":"ordered_wait","status":"observed"}
+{"ev":"piece_stage","format":"ggtts-read-timing/1","offset_ms":7249,"order":0,"piece_id":"0","read_id":"r18","stage":"piece_ready","status":"observed"}
+{"duration_ms":109,"ev":"piece_stage","format":"ggtts-read-timing/1","offset_ms":7250,"order":0,"piece_id":"0","read_id":"r18","stage":"callback","status":"observed"}
+{"ev":"piece_stage","format":"ggtts-read-timing/1","offset_ms":7250,"order":0,"piece_id":"0","read_id":"r18","stage":"delivery","status":"observed"}
+{"decoded_sample_rate":24000,"decoded_samples":145920,"delivered_samples":134640,"ev":"piece_delivery","format":"ggtts-read-timing/1","frames":76,"offset_ms":7250,"order":0,"piece_id":"0","ranges":[{"end":134640,"kind":"retained","start":0}],"read_id":"r18","sample_rate":24000,"stop":"eos","trim_lead_samples":11280,"trim_tail_samples":0}
+{"format":"ggtts-read-timing/1","ev":"output_observation","read_id":"r18","output_session":"0","clock_origin":"first_pcm_callback","order":0,"piece_id":"0","callback_start_ms":0,"elapsed_ms":108,"sample_rate":24000,"piece_samples":134640,"piece_accepted_start_frame":0,"epoch":0,"accepted_frames":134640,"written_frames":2410,"fifo_pending_frames":132230,"cursor_frames":0,"cursor_source":"audio_track_head","track_pending_frames":2410,"paused":false}
+{"format":"ggtts-read-timing/1","ev":"output_observation","read_id":"r18","output_session":"0","clock_origin":"first_pcm_callback","order":null,"piece_id":null,"callback_start_ms":null,"elapsed_ms":5645,"sample_rate":24000,"piece_samples":null,"piece_accepted_start_frame":null,"epoch":0,"accepted_frames":134640,"written_frames":134640,"fifo_pending_frames":0,"cursor_frames":134640,"cursor_source":"audio_track_head","track_pending_frames":0,"paused":false}
+{"delivered_samples":134640,"ev":"read_end","format":"ggtts-read-timing/1","generation_ms":6499,"read_id":"r18","status":"completed"}

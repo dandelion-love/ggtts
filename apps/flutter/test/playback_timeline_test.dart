@@ -13,7 +13,7 @@ void main() {
         home: Scaffold(body: PlaybackTimeline(deliveries: data)),
       ),
     );
-    // The pieces are on the read chart now, not listed here.
+    // The timing panel owns the piece list.
     expect(find.textContaining('wait ·'), findsNothing);
     expect(find.byKey(const Key('real_time_summary')), findsOneWidget);
     expect(find.bySemanticsLabel('About audio timings'), findsOneWidget);
@@ -26,7 +26,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('A marked band is a planned pause.'),
+      find.textContaining('Planned pauses are distinct from unexpected waits.'),
       findsOneWidget,
     );
     expect(

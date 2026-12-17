@@ -67,7 +67,7 @@ Feature: Android system speech
     Then no Cantonese voice is listed for those locales
 
   @retry
-  Scenario: Reload after failure
-    Given a read failed
-    When the client tries again
-    Then the engine loads afresh
+  Scenario: Release the failed engine
+    Given a model is cached
+    When synthesis fails
+    Then the cache releases the model and clears its busy flag

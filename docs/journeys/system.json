@@ -88,7 +88,8 @@
         "kind": "kotlin",
         "path": "android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt",
         "anchor": "aSynthesisStreamsStartAudioDone"
-      }
+      },
+      "limit": "Fake engine and callback. No device audio measurement."
     },
     {
       "id": "stop",
@@ -98,7 +99,8 @@
         "kind": "kotlin",
         "path": "android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt",
         "anchor": "stopEndsTheSynthesisWithoutDone"
-      }
+      },
+      "limit": "Fake engine and callback. No device audio measurement."
     },
     {
       "id": "missing",
@@ -133,13 +135,14 @@
     },
     {
       "id": "retry",
-      "label": "Reload after failure",
+      "label": "Release the failed engine",
       "example": "retry",
       "evidence": {
         "kind": "kotlin",
         "path": "android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt",
         "anchor": "aFailedReadClosesTheCachedEngineSoTheNextLoadsAfresh"
-      }
+      },
+      "limit": "Checks eviction and an idle cache. A second request is unobserved."
     }
   ],
   "edges": [

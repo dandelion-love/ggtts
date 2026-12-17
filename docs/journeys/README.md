@@ -1,6 +1,6 @@
 # ggtts user journeys
 
-[Explore Speak and Render](reader.md) · [Run Widgetbook](../../apps/widgetbook/README.md)
+[Set up Android system speech](system.md) · [Explore Speak and Render](reader.md) · [Run Widgetbook](../../apps/widgetbook/README.md)
 
 <!-- catalog:start -->
 | Journey | Surface | Steps | Preview |
@@ -41,5 +41,5 @@ npm test
 - Set the start step, give each node a stable identifier and short label, and list transitions as source, action, destination. Cycles are allowed. Every step must be reachable.
 - Give each scenario one unique tag and reference it without the @ sign. For an outline append a colon and the first column of the example row, such as `review:Render`. Map every compiled example once.
 - For Widgetbook, a story title creates an enum entry in JSON order. Include the generated part in the preview, implement the matching switch and register the component. Set `external: true` for a guide with no preview, including system UI and command-line flows.
-- Supply one evidence object per step. Use repository-relative path and anchor. For dart use the exact single-quoted test title on one line. The original test pair remains valid. For kotlin, rust and python use the exact test function name. The checker recognizes simple declarations only. For source use a unique literal excerpt and explain its limits in `limit`. For gap omit path and anchor and explain what remains unverified in `limit`.
+- Supply one evidence object per step. Use repository-relative path and anchor. For dart use the exact single-quoted test title on one line. The original test pair remains valid. For kotlin, rust and python use the exact test function name. The checker matches simple declaration text. A commented-out declaration can still match. Inspect the linked code and run the test before claiming a pass. For source use a unique literal excerpt and explain its limits in `limit`. For gap omit path and anchor and explain what remains unverified in `limit`.
 - For an optional PNG, record its relative path, kind, SHA-256 and repository-relative provenance source in [captures.json](captures.json). Review the origin before assigning a device label. The hash pins the image to the reviewed entry. Simulations use the Simulation label.

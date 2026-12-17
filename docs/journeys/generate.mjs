@@ -163,6 +163,11 @@ async function generate(name, check) {
   assert.equal(guide.split(begin).length, 2, 'Expected one journey:start marker');
   assert.equal(guide.split(end).length, 2, 'Expected one journey:end marker');
   assert.ok(guide.indexOf(begin) < guide.indexOf(end));
+  // Check local references in hand-written instructions as well as generated rows.
+  const narrative = guide.slice(0, guide.indexOf(begin)) + guide.slice(guide.indexOf(end));
+  for (const [, link] of narrative.matchAll(/\]\(([^)#\s]+)/g)) {
+    if (!link.startsWith('https://')) checkedPath(here, link);
+  }
   const section = [begin, '## Journey through ' + (model.title ?? model.component),
     '```mermaid\n' + graph + '\n```',
     !dart ? 'Evidence links identify sources and checks. A dash means no standalone preview or capture. See the limits in each row.' :

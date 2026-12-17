@@ -4,6 +4,8 @@ A rendering tool dedicated to getting the data that improves text-to-speech trai
 
 > **Status: stable, v1.0.x.** Qwen3-TTS and Kitten-TTS 2 render with ggml on CPU and, in the Linux CUDA build, on supported NVIDIA GPUs. Each [release](https://github.com/dandelion-love/ggtts/releases/latest) carries `ggtts-render`, `ggtts-measure` and the C library with `ggtts.h` for Linux and Windows, Python wheels, an Android AAR, and the app for Android (APK) and Windows (zip). Model files are separate and download on first use.
 
+[Explore the user journeys](docs/journeys/README.md) · [Use ggtts as Android’s speech engine](docs/journeys/system.md) · [Compare Speak and Render](docs/journeys/reader.md)
+
 ## 簡介與狀態
 
 專為取得可改善文字轉語音（TTS）訓練的資料而設的渲染工具。它負責生成語音，讓人聆聽並標記哪裡有問題，再把這些標記存放在訓練可以使用的地方。

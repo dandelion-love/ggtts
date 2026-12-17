@@ -33,14 +33,14 @@
       "story": "Render silently",
       "example": "silent",
       "test": [
-        "apps/widgetbook/test/reader_catalog_test.dart",
-        "Render stays silent and exposes the localized completed player"
+        "apps/flutter/test/read_control_integration_test.dart",
+        "Speak reuses a pending match and Render starts a new worker"
       ],
       "capture": {
         "kind": "Simulation",
         "path": "reader-render-silently.png"
       },
-      "limit": "Simulated silent generation only. The saved-match precondition is untested here."
+      "limit": "The app test seeds an exact pending match. The preview simulates generation."
     },
     {
       "id": "completedSpeak",

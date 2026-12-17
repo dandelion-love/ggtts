@@ -2,7 +2,7 @@
 
 A Hong Kong Cantonese reader wants to check how a passage sounds. They can listen immediately, or prepare the recording quietly and listen later. Both routes end at the same player.
 
-**Speak** starts audio as the reader generates it. An exact saved match can replay instead. **Render** always starts a new generation, runs without waiting for playback and stays silent until the listener presses Play.
+**Speak** starts audio as the reader generates it. An exact [pending match](library.md) can replay instead. Saved library copies have their own Play action. **Render** always starts a new generation, runs without waiting for playback and stays silent until the listener presses Play.
 
 <!-- journey:start -->
 
@@ -43,7 +43,7 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 | --- | --- | --- | --- | --- |
 | Choose how to listen | [Enter text](../../apps/widgetbook/lib/reader.g.dart#L7) | [Choose how to hear a passage](reader.feature#L10) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L83) | — |
 | Hear speech as it arrives | [Speak live](../../apps/widgetbook/lib/reader.g.dart#L8) | [Listen to a new passage immediately](reader.feature#L15) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L136) | [Simulation](reader-speak-live.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
-| Generate without sound | [Render silently](../../apps/widgetbook/lib/reader.g.dart#L9) | [Prepare quietly even with a saved match](reader.feature#L21) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L168) — Simulated silent generation only. The saved-match precondition is untested here. | [Simulation](reader-render-silently.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
+| Generate without sound | [Render silently](../../apps/widgetbook/lib/reader.g.dart#L9) | [Prepare quietly even with a pending match](reader.feature#L21) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L919) — The app test seeds an exact pending match. The preview simulates generation. | [Simulation](reader-render-silently.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
 | Live read finished | [Completed Speak](../../apps/widgetbook/lib/reader.g.dart#L10) | [Review a phrase after Speak](reader.feature#L50) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L215) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-speak-idle.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
 | Recording ready | [Completed Render](../../apps/widgetbook/lib/reader.g.dart#L11) | [Review a phrase after Render](reader.feature#L51) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L215) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-render-idle.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
 | Discard partial audio | [Stop and recover](../../apps/widgetbook/lib/reader.g.dart#L12) | [Cancel an unfinished recording](reader.feature#L28) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L200) | — |

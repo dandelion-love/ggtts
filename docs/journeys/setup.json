@@ -1,0 +1,196 @@
+{
+  "version": 1,
+  "component": "Setup",
+  "title": "Install and prepare a voice",
+  "surface": "Android · Windows",
+  "external": true,
+  "start": "catalog",
+  "nodes": [
+    {
+      "id": "catalog",
+      "label": "Choose a published model",
+      "example": "catalog",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/settings_page_test.dart",
+        "anchor": "compact published model is selectable and survives reopening"
+      },
+      "limit": "Injected catalog and settings."
+    },
+    {
+      "id": "download",
+      "label": "Grant a folder and download",
+      "example": "download",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/integration_test/app_flows_test.dart",
+        "anchor": "flow('fresh-install',"
+      },
+      "limit": "Fresh-install integration fixture. A declaration does not establish a run on this revision."
+    },
+    {
+      "id": "verify",
+      "label": "Verify published files",
+      "example": "verify",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/android_shared_model_storage_test.dart",
+        "anchor": "streams a verified file through the provider transaction"
+      },
+      "limit": "Mock channel. Real-provider revocation and recovery were not observed here."
+    },
+    {
+      "id": "manual",
+      "label": "Supply matching local files",
+      "example": "manual",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/settings_page_test.dart",
+        "anchor": "Android manual picker saves the original document URI"
+      },
+      "limit": "Injected Android picker. Desktop path selection is documented separately."
+    },
+    {
+      "id": "voice",
+      "label": "Supply a prepared Kitten voice",
+      "example": "voice",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/settings_page_test.dart",
+        "anchor": "published Kitten selection requires and retains a prepared voice"
+      },
+      "limit": "Widget checks selection, not reference recording or inference."
+    },
+    {
+      "id": "cache",
+      "label": "Reuse verified files",
+      "example": "cache",
+      "evidence": {
+        "kind": "source",
+        "path": "docs/flutter-reader-design.md",
+        "anchor": "When available, verified files from the old private cache"
+      },
+      "limit": "Design documents Android cache migration and its provider limits."
+    },
+    {
+      "id": "ready",
+      "label": "Prepare the selected release",
+      "example": "ready",
+      "evidence": {
+        "kind": "source",
+        "path": "docs/flutter-reader-design.md",
+        "anchor": "An instrumented Windows run downloaded and prepared the 0.6B release"
+      },
+      "limit": "Recorded Windows inference for one model and short passage."
+    },
+    {
+      "id": "recover",
+      "label": "Recover the previous selection",
+      "example": "recover",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_model_recovery_ui_test.dart",
+        "anchor": "changing an unavailable model folder preserves settings and old inventory"
+      },
+      "limit": "Simulated folder access. Revoking a real grant and recovering an incomplete voice together remain unobserved."
+    },
+    {
+      "id": "retry",
+      "label": "Explicitly redownload",
+      "example": "retry",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_model_recovery_ui_test.dart",
+        "anchor": "explicit redownload forgets only the unavailable installation"
+      },
+      "limit": "UI recovery with injected storage."
+    }
+  ],
+  "edges": [
+    [
+      "catalog",
+      "Files missing on Android",
+      "download"
+    ],
+    [
+      "catalog",
+      "Desktop download",
+      "verify"
+    ],
+    [
+      "catalog",
+      "Choose manual files",
+      "manual"
+    ],
+    [
+      "catalog",
+      "Kitten selected",
+      "voice"
+    ],
+    [
+      "voice",
+      "Save selection",
+      "catalog"
+    ],
+    [
+      "voice",
+      "Use manual files",
+      "manual"
+    ],
+    [
+      "download",
+      "Folder granted",
+      "verify"
+    ],
+    [
+      "verify",
+      "Files verified",
+      "ready"
+    ],
+    [
+      "catalog",
+      "Files already available",
+      "cache"
+    ],
+    [
+      "cache",
+      "Reuse files",
+      "ready"
+    ],
+    [
+      "manual",
+      "Prepare",
+      "ready"
+    ],
+    [
+      "ready",
+      "Folder inaccessible",
+      "recover"
+    ],
+    [
+      "download",
+      "Folder unavailable",
+      "recover"
+    ],
+    [
+      "recover",
+      "Restore access",
+      "cache"
+    ],
+    [
+      "recover",
+      "Choose redownload",
+      "retry"
+    ],
+    [
+      "retry",
+      "Install again",
+      "download"
+    ],
+    [
+      "manual",
+      "Correct rejected input",
+      "catalog"
+    ]
+  ]
+}

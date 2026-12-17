@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "component": "Listening",
+  "title": "Listening assignments",
+  "surface": "Flutter · Android and desktop",
+  "external": true,
+  "start": "signin",
+  "nodes": [
+    {
+      "id": "signin",
+      "label": "Sign in and choose an assignment",
+      "example": "signin",
+      "evidence": {
+        "kind": "source",
+        "path": "docs/listening-source-api.md",
+        "anchor": "scoped to the authenticated listener"
+      },
+      "limit": "API contract. The joined test uses a loopback source."
+    },
+    {
+      "id": "play",
+      "label": "Play the supplied clip",
+      "example": "play",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/listening_client_independent_test.dart",
+        "anchor": "expired audio refreshes using API credentials only, then posts marks"
+      },
+      "limit": "Loopback HTTP fixture checks fetch and refresh. No speaker playback observation."
+    },
+    {
+      "id": "prepare",
+      "label": "Prepare the bound feedback page",
+      "example": "prepare",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/lib/listening_page.dart",
+        "anchor": "final pageId = 'page-"
+      },
+      "limit": "Source shows page generation and the binding to fetched audio."
+    },
+    {
+      "id": "android",
+      "label": "Return feedback from Android",
+      "example": "android",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_listening_page_test.dart",
+        "anchor": "mobile host cancel and invalid result fail closed; valid result queues"
+      },
+      "limit": "Mock method channel. Android WebView playback is not observed here."
+    },
+    {
+      "id": "desktop",
+      "label": "Import browser feedback on desktop",
+      "example": "desktop",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_feedback_joined_browser_test.dart",
+        "anchor": "generated page plays and exports into real source retry queue"
+      },
+      "limit": "Linux Chromium against a loopback fake. Requires Chromium for playback."
+    },
+    {
+      "id": "wrong",
+      "label": "Reject feedback for another clip",
+      "example": "wrong",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_feedback_mapping_test.dart",
+        "anchor": "rejects swapping same-text clips with different audio"
+      },
+      "limit": "Mapper fixture checks an audio swap even when the text is identical."
+    },
+    {
+      "id": "retry",
+      "label": "Submit or retry the durable result",
+      "example": "retry",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_listening_page_test.dart",
+        "anchor": "shared page result queues and retries with same key"
+      },
+      "limit": "Widget fixture exercises persisted retry with a fake source."
+    }
+  ],
+  "edges": [
+    [
+      "signin",
+      "Select clip",
+      "play"
+    ],
+    [
+      "signin",
+      "Prepare selected clip",
+      "prepare"
+    ],
+    [
+      "play",
+      "Prepare page",
+      "prepare"
+    ],
+    [
+      "prepare",
+      "Open Android host",
+      "android"
+    ],
+    [
+      "prepare",
+      "Open desktop browser",
+      "desktop"
+    ],
+    [
+      "android",
+      "Return mismatched result",
+      "wrong"
+    ],
+    [
+      "desktop",
+      "Paste mismatched result",
+      "wrong"
+    ],
+    [
+      "wrong",
+      "Reopen selected clip page",
+      "prepare"
+    ],
+    [
+      "android",
+      "Submit valid result",
+      "retry"
+    ],
+    [
+      "desktop",
+      "Submit valid result",
+      "retry"
+    ],
+    [
+      "retry",
+      "Transient failure or sign in again",
+      "retry"
+    ]
+  ]
+}

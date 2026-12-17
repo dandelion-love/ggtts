@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "component": "Terminal",
+  "title": "Terminal rendering",
+  "surface": "CLI",
+  "external": true,
+  "start": "catalog",
+  "nodes": [
+    {
+      "id": "catalog",
+      "label": "List published models",
+      "example": "catalog",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/default_models_cli.rs",
+        "anchor": "models_lists_every_release_with_its_size_licence_and_cache_state"
+      },
+      "limit": "Catalog listing with an empty cache."
+    },
+    {
+      "id": "select",
+      "label": "Choose model files",
+      "example": "select",
+      "evidence": {
+        "kind": "source",
+        "path": "docs/bindings/README.md",
+        "anchor": "A file named like a model is given as"
+      },
+      "limit": "Shared model selection documentation."
+    },
+    {
+      "id": "offline",
+      "label": "Recover from missing model files",
+      "example": "offline",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/default_models_cli.rs",
+        "anchor": "a_named_model_offline_with_an_empty_cache_names_its_files_and_an_unknown_name_lists_the_known"
+      },
+      "limit": "Checks refusal and diagnostics. An existing output sentinel is unverified for a model-load failure."
+    },
+    {
+      "id": "flac",
+      "label": "Save a FLAC",
+      "example": "flac",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/measure_cli.rs",
+        "anchor": "render_reports_raw_text_and_trimmed_story"
+      },
+      "limit": "Fake engine. Checks documented audio state for both inputs."
+    },
+    {
+      "id": "stream",
+      "label": "Stream audio as it renders",
+      "example": "stream",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/stream_cli.rs",
+        "anchor": "a_wav_stream_on_stdout_and_the_flac_beside_it"
+      },
+      "limit": "Fake engine. WAV stdout plus a separate FLAC."
+    },
+    {
+      "id": "flags",
+      "label": "Correct conflicting stream options",
+      "example": "flags",
+      "evidence": {
+        "kind": "gap"
+      },
+      "limit": "stream_flags_are_checked asserts refusal for invalid flags. Conflicting options with a pre-existing output sentinel are unverified."
+    },
+    {
+      "id": "input",
+      "label": "Correct empty or punctuation-only input",
+      "example": "input",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/stream_cli.rs",
+        "anchor": "invalid_input_does_not_truncate_stream_or_load_model"
+      },
+      "limit": "The fixture has a missing model, but input validation fails first."
+    },
+    {
+      "id": "provenance",
+      "label": "Record the model files",
+      "example": "provenance",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/default_models_cli.rs",
+        "anchor": "the_timing_report_records_every_model_file_and_the_schema_holds_it"
+      },
+      "limit": "Fake engine fixtures. Checks report structure and file identity, rather than repeatability across platforms."
+    },
+    {
+      "id": "judge",
+      "label": "Check and redraw story chunks",
+      "example": "judge",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/judge_cli.rs",
+        "anchor": "a_story_chunk_that_lost_text_is_redrawn_and_the_trace_records_and_replays_it"
+      },
+      "limit": "Planted result from a fake judge worker."
+    }
+  ],
+  "edges": [
+    [
+      "catalog",
+      "Pick name or path",
+      "select"
+    ],
+    [
+      "select",
+      "Missing offline",
+      "offline"
+    ],
+    [
+      "offline",
+      "Populate cache or correct paths",
+      "select"
+    ],
+    [
+      "select",
+      "Write recording",
+      "flac"
+    ],
+    [
+      "select",
+      "Stream",
+      "stream"
+    ],
+    [
+      "select",
+      "Input rejected",
+      "input"
+    ],
+    [
+      "input",
+      "Fix text and retry",
+      "select"
+    ],
+    [
+      "select",
+      "Output options rejected",
+      "flags"
+    ],
+    [
+      "flags",
+      "Choose one mode and retry",
+      "select"
+    ],
+    [
+      "flac",
+      "Keep timing report",
+      "provenance"
+    ],
+    [
+      "stream",
+      "Keep timing report",
+      "provenance"
+    ],
+    [
+      "select",
+      "Enable judge for a story",
+      "judge"
+    ],
+    [
+      "judge",
+      "Save the accepted read",
+      "flac"
+    ]
+  ]
+}

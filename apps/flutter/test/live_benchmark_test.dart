@@ -9,6 +9,10 @@ import 'package:ggtts_app/live_benchmark.dart';
 import 'package:ggtts_app/l10n/app_localizations_zh.dart';
 import 'package:ggtts_app/playback_timeline.dart';
 
+import 'package:ggtts_app/read_timing.dart';
+
+import 'read_timing_fixture.dart';
+
 void main() {
   final profileJson = File(liveBenchmarkProfileAsset).readAsStringSync();
 
@@ -150,6 +154,24 @@ void main() {
     expect(readTimingSnapshotFromSavedRead(oldPrecision).legacyRtf, 0.333);
   });
 
+  test('a mismatched saved snapshot is rejected before charting', () {
+    final read = LiveRead.of(
+      const LiveBenchmarkText('hk-015-a', 15, 'fixture'),
+      const [DeliveryTiming(1, 3)],
+      completed: true,
+      timingTraceJsonl: annotatedTwoPieceTrace,
+      attempt: 1,
+    );
+    expect(readTimingSnapshotFromSavedRead(read).toJson(), read.timingSnapshot);
+    final wrong = LiveRead.fromJson({
+      ...read.toJson(),
+      'timing_snapshot': {...read.timingSnapshot!, 'read_id': 'another-read'},
+    });
+    expect(
+      () => readTimingSnapshotFromSavedRead(wrong),
+      throwsA(isA<ReadTimingFormatException>()),
+    );
+  });
   test('unavailable timing reason survives a saved benchmark row', () {
     final row = LiveRead(
       id: 'hk-015-a',

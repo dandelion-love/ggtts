@@ -1887,6 +1887,21 @@ class _ReadPageState extends State<ReadPage>
   int _countedCharacters = 0;
   bool _countedReadable = false;
   String? _speaker;
+  PreparedVoice? _clone;
+  static const _cloneChoice = '\u0000icl';
+
+  void _applyClone(Map<String, Object?> document) {
+    final clone = _clone;
+    if (clone == null) return;
+    final load = document['load'] as Map;
+    if (!const {null, 'auto', 'qwen3-tts'}.contains(load['engine'])) {
+      throw StateError('Select a Qwen3-TTS model to use this voice.');
+    }
+    load.remove('speaker');
+    load['engine'] = 'qwen3-tts';
+    load['voice'] = clone.path;
+  }
+
   // Recreate the form field after choosing its action row. This restores the
   // displayed speaker without firing a second selection or dirtying settings.
   int _voiceMenuRevision = 0;
@@ -1896,12 +1911,26 @@ class _ReadPageState extends State<ReadPage>
     try {
       final store = await widget.openVoiceStore();
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
+      final selected = await Navigator.of(context).push<PreparedVoice>(
         MaterialPageRoute(
           builder: (_) =>
               VoiceReferencesPage(store: store, sound: ReferenceAudio.new),
         ),
       );
+      if (!mounted) return;
+      final previous = _clone;
+      if (selected == null &&
+          (previous == null || await File(previous.path).exists())) {
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _clone = selected;
+        _speaker = null;
+        _speakerPicked = true;
+        _voiceMenuRevision++;
+      });
+      await _resident.invalidate();
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -3260,6 +3289,7 @@ class _ReadPageState extends State<ReadPage>
       } else if (_speaker == null) {
         (load['load'] as Map).remove('speaker');
       }
+      _applyClone(load);
       final render = renderOptions(
         saved: _settings,
         steering: _steering.text,
@@ -3505,7 +3535,7 @@ class _ReadPageState extends State<ReadPage>
     snapshot: snapshot,
     inputText: _diagnosticInputText,
     language: _diagnosticFixtureId == null ? 'Unknown' : 'Hong Kong Cantonese',
-    voice: _speaker ?? 'Default',
+    voice: _clone?.name ?? _speaker ?? 'Default',
     decoder: _activeCodecRuntime ?? 'Unknown',
     audioAvailable: _pendingToken != null,
     sourceLabel: provisional
@@ -4017,6 +4047,7 @@ class _ReadPageState extends State<ReadPage>
       } else if (speaker == null) {
         (load['load'] as Map).remove('speaker');
       }
+      _applyClone(load);
       final render = renderOptions(
         saved: _settings,
         steering: steering,
@@ -5368,7 +5399,8 @@ class _ReadPageState extends State<ReadPage>
         options['selected_model'] as String? ??
         reportProfile?.modelId ??
         'Unknown';
-    final voice = loadOptions['speaker'] as String? ?? 'Default';
+    final voice =
+        _clone?.name ?? loadOptions['speaker'] as String? ?? 'Default';
     final decoder = options['codec_runtime_observed'] as String? ?? 'Unknown';
 
     Future<void> openRead(LiveRead read, int index) async {
@@ -6252,7 +6284,7 @@ class _ReadPageState extends State<ReadPage>
       key: ValueKey(_voiceMenuRevision),
       child: DropdownButtonFormField<String>(
         key: const Key('voice'),
-        initialValue: _speaker ?? '',
+        initialValue: _clone != null ? _cloneChoice : _speaker ?? '',
         isExpanded: true,
         itemHeight: null,
         decoration: InputDecoration(
@@ -6264,6 +6296,11 @@ class _ReadPageState extends State<ReadPage>
           isDense: true,
         ),
         selectedItemBuilder: (context) => [
+          if (_clone != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(_clone!.name, overflow: TextOverflow.ellipsis),
+            ),
           for (final name in voiceOptions)
             Align(
               alignment: Alignment.centerLeft,
@@ -6277,10 +6314,15 @@ class _ReadPageState extends State<ReadPage>
           const SizedBox.shrink(),
         ],
         items: [
+          if (_clone != null)
+            DropdownMenuItem<String>(
+              value: _cloneChoice,
+              child: Text(_clone!.name, overflow: TextOverflow.ellipsis),
+            ),
           for (final name in voiceOptions)
             DropdownMenuItem<String>(
               value: name,
-              enabled: speakerAvailable,
+              enabled: speakerAvailable || (name.isEmpty && _clone != null),
               child: Text(name.isEmpty ? strings.readerModelDefault : name),
             ),
           // null is an action, distinct from the empty model-default speaker.
@@ -6318,7 +6360,9 @@ class _ReadPageState extends State<ReadPage>
                   unawaited(_openVoiceReferences());
                   return;
                 }
+                if (value == _cloneChoice) return;
                 setState(() {
+                  _clone = null;
                   _speaker = value.isEmpty ? null : value;
                   _speakerPicked = true;
                 });

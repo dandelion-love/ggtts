@@ -204,9 +204,27 @@ impl Qwen3Tts {
         voice: Voice,
         instruction: Option<&str>,
     ) -> Result<Self, EngineError> {
+        Self::load_with_reference(talker, codec, threads, voice, instruction, None)
+    }
+
+    /// Load a prepared Qwen reference instead of selecting a named speaker.
+    pub fn load_with_reference(
+        talker: &Path,
+        codec: &Path,
+        threads: i32,
+        voice: Voice,
+        instruction: Option<&str>,
+        reference: Option<&Path>,
+    ) -> Result<Self, EngineError> {
         voice.sampling.check()?;
         let language_id = language_of(&voice)?;
-        let talker = Talker::load_on(talker, threads, voice.device)?;
+        let mut talker = Talker::load_on(talker, threads, voice.device)?;
+        if let Some(path) = reference {
+            if !voice.speaker.is_empty() {
+                return Err(EngineError("choose either a speaker or a voice reference".into()));
+            }
+            talker.set_reference(path)?;
+        }
         Self::with_talker(talker, language_id, codec, threads, voice, instruction)
     }
 
@@ -260,13 +278,15 @@ impl Qwen3Tts {
             .map_err(|r| EngineError(r.to_string()))?;
         // No speaker named: the model's default. Before 2026-11-13 this was always hk_cantonese_speaker, which the
         // released models do not have, so every model given by path failed without --speaker.
-        if voice.speaker.is_empty() && !talker.skips_default_speaker() {
+        if !talker.has_reference() && voice.speaker.is_empty() && !talker.skips_default_speaker() {
             voice.speaker = talker.default_speaker().ok_or_else(|| {
                 EngineError("the talker has no named speakers, so there is no default speaker to use".into())
             })?;
         }
         // An unknown speaker fails here, before any text is rendered, with the model's own speaker names.
-        talker.speaker(&voice.speaker)?;
+        if !talker.has_reference() {
+            talker.speaker(&voice.speaker)?;
+        }
         let trace = match &voice.trace {
             Some(p) => Some(StopTrace::new(BufWriter::new(
                 File::create(p).map_err(|e| EngineError(format!("{}: {e}", p.display())))?,

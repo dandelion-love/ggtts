@@ -1317,7 +1317,7 @@ pub struct Request<'a> {
     pub engine: &'a str,
     pub model: Option<PathBuf>,
     pub codec: Option<PathBuf>,
-    /// Kitten-TTS 2's reference voice.
+    /// Prepared reference for Kitten-TTS 2 or Qwen ICL.
     pub voice: Option<PathBuf>,
     pub speaker: Option<&'a str>,
     pub instruction: Option<&'a str>,
@@ -1477,7 +1477,7 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
                 wording,
                 notice,
             )?;
-            if speaker.is_none() {
+            if speaker.is_none() && req.voice.is_none() {
                 speaker = files.speaker.map(String::from);
             }
             check_gguf("model", &files.model)?;
@@ -1665,7 +1665,7 @@ fn load_real(
             tuning.apply(&mut v);
             // The library checks both settings while loading, before any text is rendered: an instruction the
             // checkpoint takes none of, then a speaker the model does not have (with the model's speakers).
-            ggtts_qwen3_tts::engine::Qwen3Tts::load_for(model, codec, threads, v, instruction)
+            ggtts_qwen3_tts::engine::Qwen3Tts::load_with_reference(model, codec, threads, v, instruction, voice)
                 // SAFETY: Qwen3-TTS is not `Send` to the compiler only for its raw ggml pointers (contexts, tensors,
                 // graphs, backend buffers), every one allocated by this engine and reachable only through it. It holds
                 // no `Rc` and no thread-local, and neither of ggml's backends it may run on keeps per-thread state

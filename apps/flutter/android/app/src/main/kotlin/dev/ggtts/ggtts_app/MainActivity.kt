@@ -66,6 +66,21 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val messengerForVoice = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messengerForVoice, "ggtts/voice", io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            messengerForVoice.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            if (call.method != "prepare") {
+                result.notImplemented()
+            } else try {
+                result.success(VoiceEncoder.prepare(applicationContext,
+                    requireNotNull(call.argument<String>("path")),
+                    requireNotNull(call.argument<String>("transcript"))))
+            } catch (_: Exception) {
+                result.error("prepare", "Could not prepare voice", null)
+            } catch (_: LinkageError) {
+                result.error("unavailable", "Encoder unavailable", null)
+            }
+        }
         // Only a debuggable, explicitly instrumented build reads this private
         // bootstrap file. The token is never passed in an intent or log.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/diagnostics")

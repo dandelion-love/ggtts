@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/main.dart' show ReadPage, renderWithSession;
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:material_ui/material_ui.dart';
@@ -187,6 +188,86 @@ void main() {
         () => SavedReads(root).completedPending(),
       );
       expect(completed, hasLength(1));
+    } finally {
+      if (!File(release).existsSync()) {
+        File(release).writeAsStringSync('finish');
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }
+  });
+
+  testWidgets('Hong Kong Chinese reader stops a long Render without clipping', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final messages = ReceivePort();
+    addTearDown(messages.close);
+    messages.listen((_) {});
+    final release = '${root.path}/release-localized-render';
+
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 250 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(finder, findsOneWidget);
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale.fromSubtags(
+          languageCode: 'zh',
+          scriptCode: 'Hant',
+          countryCode: 'HK',
+        ),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: ReadPage(
+          prepare: (_) async => {
+            'schema': <String, Object?>{},
+            'capabilities': {'cancellable': true},
+          },
+          loadSettings: () async => {},
+          readDirectory: () async => root,
+          controlEntry: fakeControl(messages.sendPort),
+          renderEntry: heldRender(release),
+        ),
+      ),
+    );
+    try {
+      await waitFor(find.text('模型已就緒。'));
+      final box = find.byKey(const Key('text'));
+      final passage = List.filled(30, '呢段係公共測試文字。').join();
+      await tester.enterText(box, passage);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('朗讀'), findsOneWidget);
+      expect(find.text('${passage.runes.length} 個字元'), findsOneWidget);
+      final render = find.text('靜默生成');
+      await tester.ensureVisible(render);
+      await tester.tap(render);
+      await tester.pump();
+      final stop = find.widgetWithText(FilledButton, '停止').last;
+      await waitFor(find.text('正在生成音訊… 已擷取 1 個片段'));
+      await tester.ensureVisible(stop);
+      await tester.tap(stop);
+      await tester.pump();
+      File(release).writeAsStringSync('finish');
+      await waitFor(find.text('已停止朗讀。'));
+      expect(tester.takeException(), isNull);
+      expect(
+        await tester.runAsync(() => SavedReads(root).completedPending()),
+        isEmpty,
+      );
     } finally {
       if (!File(release).existsSync()) {
         File(release).writeAsStringSync('finish');

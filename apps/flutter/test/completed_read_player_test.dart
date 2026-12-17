@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/completed_read_player.dart';
+import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -128,6 +129,80 @@ void main() {
       await pumpUntil(tester, () => audio.calls.last == 'dispose');
     });
   });
+
+  testWidgets(
+    'Hong Kong Chinese labels preserve completed playback transport',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final audio = TestAudio();
+      MaterialApp app(Locale locale) => MaterialApp(
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: CompletedReadPlayer(
+              path: file.path,
+              enabled: true,
+              createAudio: () => audio,
+            ),
+          ),
+        ),
+      );
+
+      await tester.runAsync(() async {
+        const hk = Locale.fromSubtags(
+          languageCode: 'zh',
+          scriptCode: 'Hant',
+          countryCode: 'HK',
+        );
+        final en = app(const Locale('en'));
+        await tester.pumpWidget(en);
+        await tester.tap(find.byTooltip('Play completed read'));
+        await pumpUntil(tester, () => audio.calls.contains('resume'));
+        await tester.pumpWidget(app(hk));
+        await tester.pumpAndSettle();
+        audio.positionEvents.add(const Duration(seconds: 2));
+        await tester.pump();
+
+        expect(audio.calls.where((call) => call == file.path), hasLength(1));
+        expect(
+          tester.widget<Text>(find.text('0:02 / 0:10')).semanticsLabel,
+          '已播放 0:02，總長度 0:10',
+        );
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.label == '調整已完成朗讀的播放位置',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byTooltip('暫停已完成的朗讀'));
+        await pumpUntil(tester, () => audio.calls.contains('pause'));
+        final slider = tester.widget<Slider>(find.byType(Slider));
+        slider.onChanged!(5000);
+        slider.onChangeEnd!(5000);
+        await pumpUntil(
+          tester,
+          () => audio.calls.last == const Duration(seconds: 5),
+        );
+        await tester.tap(find.byTooltip('由開頭播放已完成的朗讀'));
+        await pumpUntil(tester, () => audio.calls.last == Duration.zero);
+        await tester.tap(find.byTooltip('播放已完成的朗讀'));
+        await pumpUntil(
+          tester,
+          () => audio.calls.where((call) => call == 'resume').length == 2,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await pumpUntil(tester, () => audio.calls.last == 'dispose');
+      });
+    },
+  );
 
   testWidgets('interruption waits for transport and drops late old events', (
     tester,

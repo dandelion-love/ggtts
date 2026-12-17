@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_strings.dart';
+import 'l10n/app_localizations.dart';
 import 'saved_reads.dart';
 
 Future<bool> _readableAudio(String path) async =>
@@ -82,7 +84,6 @@ class CompletedReadPlayer extends StatefulWidget {
 }
 
 class CompletedReadPlayerState extends State<CompletedReadPlayer> {
-  static const _playError = 'Completed audio could not play.';
   static const _cleanupError =
       'Completed playback could not stop. Restart the app before playing again.';
   CompletedReadAudio? _audio;
@@ -98,7 +99,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   bool _ended = false;
   bool _closing = false;
   bool _cleanupFailed = false;
-  String? _error;
+  bool _playFailed = false;
 
   Future<void> _open() async {
     if (!await _readableAudio(widget.path)) {
@@ -151,7 +152,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     _position = Duration.zero;
     _duration = Duration.zero;
     _dragMs = null;
-    _error = _playError;
+    _playFailed = true;
   }
 
   Future<void> _releaseAfterFailure() async {
@@ -178,7 +179,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       Future<void>.microtask(() async {
         if (_closing) return;
         try {
-          _error = null;
+          _playFailed = false;
           await action();
         } catch (_) {
           _resetAfterFailure();
@@ -276,8 +277,10 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     super.dispose();
   }
 
-  String _time(Duration value) =>
-      '${value.inMinutes}:${(value.inSeconds % 60).toString().padLeft(2, '0')}';
+  String _time(AppLocalizations strings, Duration value) => strings.playerTime(
+    value.inMinutes,
+    (value.inSeconds % 60).toString().padLeft(2, '0'),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -288,13 +291,15 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       0.0,
       maxMs,
     );
-    final elapsed = _time(Duration(milliseconds: shownMs.round()));
-    final total = maxMs == 0 ? 'Unavailable' : _time(_duration);
+    final elapsed = _time(strings, Duration(milliseconds: shownMs.round()));
+    final total = maxMs == 0
+        ? strings.playerUnavailable
+        : _time(strings, _duration);
     final playLabel = _playing
-        ? 'Pause completed read'
+        ? strings.playerPause
         : _position > Duration.zero && !_ended
-        ? 'Resume completed read'
-        : 'Play completed read';
+        ? strings.playerResume
+        : strings.playerPlay;
 
     return Card(
       child: Padding(
@@ -310,7 +315,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
                   icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
                 ),
                 IconButton(
-                  tooltip: 'Restart completed read',
+                  tooltip: strings.playerRestart,
                   onPressed: enabled && maxMs > 0
                       ? () => _run(() => _seek(Duration.zero))
                       : null,
@@ -318,19 +323,19 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
                 ),
                 Expanded(
                   child: Text(
-                    '$elapsed / $total',
-                    semanticsLabel: 'Elapsed $elapsed, total $total',
+                    strings.playerTimeDisplay(elapsed, total),
+                    semanticsLabel: strings.playerTimeSemantics(elapsed, total),
                   ),
                 ),
               ],
             ),
             Semantics(
-              label: 'Seek completed read',
+              label: strings.playerSeek,
               child: Slider(
                 value: shownMs,
                 max: maxMs > 0 ? maxMs : 1,
                 semanticFormatterCallback: (value) =>
-                    _time(Duration(milliseconds: value.round())),
+                    _time(strings, Duration(milliseconds: value.round())),
                 onChanged: enabled && maxMs > 0
                     ? (value) => setState(() => _dragMs = value)
                     : null,
@@ -344,8 +349,8 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
                     : null,
               ),
             ),
-            if (_error != null)
-              Semantics(liveRegion: true, child: Text(_error!)),
+            if (_playFailed)
+              Semantics(liveRegion: true, child: Text(strings.playerError)),
           ],
         ),
       ),

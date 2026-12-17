@@ -177,6 +177,10 @@ Future<Map<String, Object?>> inspectModel(
 void controlWorker(SendPort parent) => _controlWorker(parent, true);
 void controlWorkerWithoutCancellation(SendPort parent) =>
     _controlWorker(parent, false);
+void controlWorkerSilent(SendPort parent) =>
+    _controlWorker(parent, true, silent: true);
+void controlWorkerSilentWithoutCancellation(SendPort parent) =>
+    _controlWorker(parent, false, silent: true);
 void controlWorkerAdaptive(SendPort parent) =>
     _controlWorker(parent, true, adaptive: true);
 
@@ -184,6 +188,7 @@ void _controlWorker(
   SendPort parent,
   bool cancellable, {
   bool adaptive = false,
+  bool silent = false,
 }) {
   final commands = ReceivePort();
   PlaybackSession? audio;
@@ -200,11 +205,13 @@ void _controlWorker(
       adaptiveApi = AdaptiveTrialApi(openGgtts());
       clock = adaptiveApi.clockNew();
     }
-    audio = PlaybackSession.reserve();
-    if (audio == null) throw StateError('Audio output is already in use.');
+    if (!silent) {
+      audio = PlaybackSession.reserve();
+      if (audio == null) throw StateError('Audio output is already in use.');
+    }
     parent.send({
       'port': commands.sendPort,
-      'audio': audio.id,
+      'audio': ?audio?.id,
       'token': token,
       if (clock != null) 'adaptiveClock': clock,
     });
@@ -228,12 +235,12 @@ void _controlWorker(
       switch (command['op']) {
         case 'pause':
           if (clockId != null) clockApi!.clockPause(clockId, true);
-          if (session.pause() != 0) {
+          if (session?.pause() != 0) {
             if (clockId != null) clockApi!.clockPause(clockId, false);
             throw StateError('Could not pause audio.');
           }
         case 'resume':
-          if (session.resume() != 0) {
+          if (session?.resume() != 0) {
             throw StateError('Could not resume audio.');
           }
           if (clockId != null) clockApi!.clockPause(clockId, false);
@@ -254,15 +261,17 @@ void _controlWorker(
           } catch (error) {
             cancelError ??= error;
           }
-          final stopResult = session.stop();
+          final stopResult = session?.stop() ?? 0;
           if (cancelError != null) throw cancelError;
-          if (stopResult != 0 && session.state() != -1) {
+          if (stopResult != 0 && session!.state() != -1) {
             throw StateError('Could not stop audio.');
           }
         case 'close':
           Object? cleanupError;
           try {
-            if (session.state() != -1 && session.release() != 0) {
+            if (session != null &&
+                session.state() != -1 &&
+                session.release() != 0) {
               throw StateError('Audio cleanup failed.');
             }
           } catch (error) {
@@ -311,6 +320,20 @@ void renderWorker(Map<String, Object?> request) async {
   }
 }
 
+Future<bool> _silentStopRequested(SendPort port) async {
+  final answer = ReceivePort();
+  try {
+    port.send({'silentStopCheck': answer.sendPort});
+    return await answer.first.timeout(
+          const Duration(seconds: 4),
+          onTimeout: () => false,
+        ) ==
+        true;
+  } finally {
+    answer.close();
+  }
+}
+
 @visibleForTesting
 Future<void> renderWithSession(
   Map<String, Object?> request,
@@ -319,6 +342,9 @@ Future<void> renderWithSession(
   ReadPlayback Function(int)? attachAudio,
 }) async {
   final port = request['port'] as SendPort;
+  final silent = request['silent'] == true;
+  final adaptive = !silent && request['adaptiveTrial'] == true;
+  final captureReadTiming = !silent && request['captureReadTiming'] == true;
   late ReadPlayback audio;
   var audioAttached = false;
   var audioReady = false;
@@ -342,6 +368,7 @@ Future<void> renderWithSession(
   int? streamStartUs;
   int? embeddedHoldAfterMs;
   var deliveredPieces = 0;
+  var capturedAudioUs = 0;
   var planReceived = false;
   final observeEvidence = request['observeEvidence'] == true;
   final followEvidence = request['followEvidence'] == true;
@@ -386,60 +413,64 @@ Future<void> renderWithSession(
 
   await runReadOutcome(
     generate: () async {
-      final fixedPrebuffer =
-          request['playbackPrebufferMs'] ?? request['trialPrebufferMs'] ?? 0;
-      if (request['adaptiveTrial'] == true && fixedPrebuffer != 0) {
-        throw UnsupportedError(
-          'Adaptive buffering cannot be combined with fixed playback prebuffer.',
+      if (!silent) {
+        final fixedPrebuffer =
+            request['playbackPrebufferMs'] ?? request['trialPrebufferMs'] ?? 0;
+        if (adaptive && fixedPrebuffer != 0) {
+          throw UnsupportedError(
+            'Adaptive buffering cannot be combined with fixed playback prebuffer.',
+          );
+        }
+        audio = (attachAudio ?? PlaybackSession.attach)(
+          request['audio'] as int,
         );
-      }
-      audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
-      audioAttached = true;
-      final output = audio;
-      if (request['captureReadTiming'] == true &&
-          request['adaptiveTrial'] != true &&
-          output is PlaybackOutputTimingSource) {
-        final source = output as PlaybackOutputTimingSource;
-        if (source.supportsOutputTiming) {
-          outputTiming = OutputTimingRecorder(source.outputTiming);
+        audioAttached = true;
+        final output = audio;
+        if (captureReadTiming &&
+            !adaptive &&
+            output is PlaybackOutputTimingSource) {
+          final source = output as PlaybackOutputTimingSource;
+          if (source.supportsOutputTiming) {
+            outputTiming = OutputTimingRecorder(source.outputTiming);
+          }
         }
-      }
-      if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
-        if (audio is! BufferedReadPlayback ||
-            !(audio as BufferedReadPlayback).supportsBufferedStart ||
-            (trialBufferDiagnostics &&
-                !(audio as BufferedReadPlayback).supportsBufferDiagnostics)) {
-          throw UnsupportedError(
-            'Buffered output is unavailable for this audio backend.',
-          );
+        if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
+          if (audio is! BufferedReadPlayback ||
+              !(audio as BufferedReadPlayback).supportsBufferedStart ||
+              (trialBufferDiagnostics &&
+                  !(audio as BufferedReadPlayback).supportsBufferDiagnostics)) {
+            throw UnsupportedError(
+              'Buffered output is unavailable for this audio backend.',
+            );
+          }
         }
-      }
-      if (request['adaptiveTrial'] == true) {
-        final adaptiveWait = request['adaptiveWaitMs'];
-        final clock = request['adaptiveClock'];
-        if (adaptiveWait is! int ||
-            adaptiveWait <= 0 ||
-            clock is! int ||
-            clock == 0) {
-          throw UnsupportedError(
-            'Adaptive software buffering requires an explicit valid wait and native clock.',
-          );
-        }
-        try {
-          adaptiveOutput = await AdaptiveTrialOutput.start(
-            audio: request['audio'] as int,
-            readId: request['adaptiveReadId'] as int,
-            clock: clock,
-            forward: port,
-            onCreated: (id) => port.send({'adaptiveId': id}),
-            beforeMonitorStop: (id) =>
-                adaptiveUiHandshake('adaptiveMonitorStopping', id),
-            beforeFree: (id) => adaptiveUiHandshake('adaptiveDetach', id),
-          );
-        } on AdaptiveTrialUnsafeCleanup {
-          unsafeAdaptiveCleanup = true;
-          port.send({'adaptiveUnsafe': true});
-          rethrow;
+        if (adaptive) {
+          final adaptiveWait = request['adaptiveWaitMs'];
+          final clock = request['adaptiveClock'];
+          if (adaptiveWait is! int ||
+              adaptiveWait <= 0 ||
+              clock is! int ||
+              clock == 0) {
+            throw UnsupportedError(
+              'Adaptive software buffering requires an explicit valid wait and native clock.',
+            );
+          }
+          try {
+            adaptiveOutput = await AdaptiveTrialOutput.start(
+              audio: request['audio'] as int,
+              readId: request['adaptiveReadId'] as int,
+              clock: clock,
+              forward: port,
+              onCreated: (id) => port.send({'adaptiveId': id}),
+              beforeMonitorStop: (id) =>
+                  adaptiveUiHandshake('adaptiveMonitorStopping', id),
+              beforeFree: (id) => adaptiveUiHandshake('adaptiveDetach', id),
+            );
+          } on AdaptiveTrialUnsafeCleanup {
+            unsafeAdaptiveCleanup = true;
+            port.send({'adaptiveUnsafe': true});
+            rethrow;
+          }
         }
       }
       pending = await SavedReads(Directory(request['library'] as String)).begin(
@@ -470,11 +501,21 @@ Future<void> renderWithSession(
                 },
               });
             }
+            if (silent) {
+              timings.capture(
+                samples: piece.samples.length,
+                rate: piece.rate,
+                save: () => pending!.append(piece),
+              );
+              embeddedHoldAfterMs = null;
+              deliveredPieces++;
+              capturedAudioUs += piece.samples.length * 1000000 ~/ piece.rate;
+              port.send({'renderPieces': deliveredPieces});
+              return true;
+            }
             adaptiveProducer?.beginPiece(piece);
             final deferEmpty =
-                request['adaptiveTrial'] == true &&
-                adaptiveProducer == null &&
-                piece.samples.isEmpty;
+                adaptive && adaptiveProducer == null && piece.samples.isEmpty;
             spectrumPiece = piece;
             try {
               void deliver() => timings.piece(
@@ -599,9 +640,10 @@ Future<void> renderWithSession(
                   : null;
             }
           },
-          onTiming: request['captureReadTiming'] == true
+          onTiming: captureReadTiming
               ? (line) {
-                  void emit(String event) => port.send({'readTimingEvent': event});
+                  void emit(String event) =>
+                      port.send({'readTimingEvent': event});
                   final recorder = outputTiming;
                   if (recorder == null) {
                     emit(line);
@@ -610,14 +652,17 @@ Future<void> renderWithSession(
                   }
                 }
               : null,
-          onTimingUnavailable: request['captureReadTiming'] == true
+          onTimingUnavailable: captureReadTiming
               ? (reason) => port.send({'timingUnavailable': reason})
               : null,
           cancellationToken: cancellable ? request['token'] as int : null,
-          adaptivePlanningClock: request['adaptivePlanningOpening'] is int
+          adaptivePlanningClock:
+              adaptive && request['adaptivePlanningOpening'] is int
               ? request['adaptiveClock'] as int
               : null,
-          adaptiveOpeningCeiling: request['adaptivePlanningOpening'] as int?,
+          adaptiveOpeningCeiling: adaptive
+              ? request['adaptivePlanningOpening'] as int?
+              : null,
           onEvidence: evidenceIndex == null && !followEvidence
               ? null
               : (piece) {
@@ -649,11 +694,10 @@ Future<void> renderWithSession(
                     if (followEvidence) port.send({'followInvalid': true});
                   }
                 },
-          onBoundary: request['boundaryEvents'] == true
+          onBoundary: !silent && request['boundaryEvents'] == true
               ? (boundary) {
                   adaptiveProducer?.boundary(boundary);
-                  if (request['adaptiveTrial'] == true &&
-                      (followEvidence || evidenceIndex != null)) {
+                  if (adaptive && (followEvidence || evidenceIndex != null)) {
                     final speechEnd = boundary.speechEnd;
                     if (speechEnd == null || sampleRate == null) {
                       evidenceIndex?.invalidate();
@@ -698,7 +742,7 @@ Future<void> renderWithSession(
                   return true;
                 }
               : null,
-          onBoundaryEventEntry: request['adaptiveTrial'] == true
+          onBoundaryEventEntry: adaptive
               ? (frames, rate) {
                   final clock = request['adaptiveClock'] as int;
                   final first =
@@ -727,7 +771,7 @@ Future<void> renderWithSession(
                   }
                 }
               : null,
-          onBoundaryEventExit: request['adaptiveTrial'] == true
+          onBoundaryEventExit: adaptive
               ? () {
                   adaptiveOutput!.api.clockStart(
                     request['adaptiveClock'] as int,
@@ -735,15 +779,18 @@ Future<void> renderWithSession(
                   adaptiveClockRunning = true;
                 }
               : null,
-          onBoundaryPcm: request['boundaryEvents'] == true
+          onBoundaryPcm: !silent && request['boundaryEvents'] == true
               ? (provisional) =>
                     port.send({'boundaryPcmProvisional': provisional})
               : null,
-          onBoundaryAvailability: request['boundaryEvents'] == true
+          onBoundaryAvailability: !silent && request['boundaryEvents'] == true
               ? (available) => port.send({'boundaryAvailable': available})
               : null,
-          requireBoundaries: request['requireBoundaries'] == true,
+          requireBoundaries: !silent && request['requireBoundaries'] == true,
           stopped: () {
+            // Silent reads have no output session. Ask the owner of this
+            // request before retaining a model after native cancellation.
+            if (silent) return _silentStopRequested(port);
             final state = audio.state();
             if (state < 0) throw StateError('Audio session is unavailable.');
             return state == 3;
@@ -773,7 +820,7 @@ Future<void> renderWithSession(
             });
             timings.beginStream();
             streamStartUs = Timeline.now;
-            if (request['adaptiveTrial'] == true) {
+            if (adaptive) {
               adaptiveOutput!.api.clockStart(request['adaptiveClock'] as int);
               adaptiveClockRunning = true;
             }
@@ -830,6 +877,9 @@ Future<void> renderWithSession(
       }
       port.send({
         'generationEnded': true,
+        if (silent && streamStartUs != null)
+          'silentGenerationMs': (Timeline.now - streamStartUs!) ~/ 1000,
+        if (silent) 'capturedAudioMs': capturedAudioUs ~/ 1000,
         if (request['benchmark'] == true) 'benchmarkEndUs': Timeline.now,
       });
       if (adaptiveOutput != null) await adaptiveOutput!.finish();
@@ -846,7 +896,7 @@ Future<void> renderWithSession(
           }
         });
       }
-      if (audio.state() == 3) throw ReadStopped();
+      if (audioAttached && audio.state() == 3) throw ReadStopped();
     },
     cleanup: () => closeReadResources(
       closeAudio: () async {
@@ -879,7 +929,7 @@ Future<void> renderWithSession(
             rethrow;
           }
         }
-        if (request['queueMonitorManaged'] == true) {
+        if (audioAttached && request['queueMonitorManaged'] == true) {
           final answer = ReceivePort();
           try {
             port.send({'monitorCloseRequested': answer.sendPort});
@@ -912,7 +962,7 @@ Future<void> renderWithSession(
             throw ReadOutcomeFailure(adaptiveClosedFailure, failure);
           throw failure;
         }
-        if (request['adaptiveTrial'] == true) port.send({'adaptiveSafe': true});
+        if (adaptive) port.send({'adaptiveSafe': true});
         if (adaptiveClosedFailure != null) throw adaptiveClosedFailure;
       },
       closeModel: () async {
@@ -1699,6 +1749,9 @@ class _ReadPageState extends State<ReadPage>
   bool? _modelReused;
   Duration? _firstAudioAfter;
   Timer? _readTicker;
+  bool _silentRead = false;
+  int? _silentGenerationMs, _silentAudioMs;
+  int _silentPieces = 0;
 
   void _updateTextCounts() {
     final text = _text.text;
@@ -1976,6 +2029,7 @@ class _ReadPageState extends State<ReadPage>
         setState(() => _showErrorDetails = true);
         return {'ok': true};
       case 'speak':
+      case 'render':
       case 'evidence_speak':
         if (_busy || _caps == null) {
           throw StateError('read unavailable');
@@ -1986,8 +2040,17 @@ class _ReadPageState extends State<ReadPage>
         if (operation == 'evidence_speak' && _frameSelected) {
           throw StateError('evidence requires chunk streaming');
         }
-        await _speak(observeEvidence: operation == 'evidence_speak');
-        return {'ok': _error == null && _pendingToken != null};
+        final silent = operation == 'render';
+        await _speak(
+          observeEvidence: operation == 'evidence_speak',
+          silent: silent,
+        );
+        return {
+          'ok': _error == null && _pendingToken != null,
+          if (silent && _silentGenerationMs != null)
+            'generation_ms': _silentGenerationMs,
+          'captured_audio_ms': ?(silent ? _silentAudioMs : null),
+        };
       case 'stop':
         if (!_busy) return {'ok': false};
         if (_preparing) {
@@ -3227,7 +3290,7 @@ class _ReadPageState extends State<ReadPage>
   /// it does not measure device presentation or audible playback.
   String? _readTimingText() {
     final clock = _readClock;
-    if (clock == null) return null;
+    if (clock == null || (_silentRead && !_replayed)) return null;
     final ready = _loadedAfter;
     final first = _firstAudioAfter;
     final origin = _modelReused == true
@@ -3473,6 +3536,7 @@ class _ReadPageState extends State<ReadPage>
   Future<void> _speak({
     bool observeEvidence = false,
     bool renderAgain = false,
+    bool silent = false,
     String? benchmarkText,
   }) async {
     if (!await _systemEngine.readStarted()) {
@@ -3487,6 +3551,7 @@ class _ReadPageState extends State<ReadPage>
       await _speakTurn(
         observeEvidence: observeEvidence,
         renderAgain: renderAgain,
+        silent: silent,
         benchmarkText: benchmarkText,
       );
     } finally {
@@ -3497,8 +3562,10 @@ class _ReadPageState extends State<ReadPage>
   Future<void> _speakTurn({
     bool observeEvidence = false,
     bool renderAgain = false,
+    bool silent = false,
     String? benchmarkText,
   }) async {
+    final adaptive = !silent && _adaptiveTrial;
     _epubGeneration++;
     if (_steeringPreset != null && !_presetsAvailable) {
       setState(
@@ -3554,6 +3621,9 @@ class _ReadPageState extends State<ReadPage>
     _queue.begin(queueReadId);
     setState(() {
       _busy = true;
+      _silentRead = silent;
+      _silentGenerationMs = _silentAudioMs = null;
+      _silentPieces = 0;
       _replayed = false;
       // Earlier completed reads remain in the library until explicitly managed.
       _pendingToken = null;
@@ -3561,7 +3631,7 @@ class _ReadPageState extends State<ReadPage>
       _errorDetails = null;
       _detailsErrorLabel = null;
       _showErrorDetails = false;
-      _status = 'Preparing read…';
+      _status = silent ? 'Preparing render…' : 'Preparing read…';
       _startReadClock();
     });
     final book = benchmarkText == null ? _importedBook : null;
@@ -3592,6 +3662,7 @@ class _ReadPageState extends State<ReadPage>
         : _activeBenchmarkModel ?? 'Unknown';
     _activeStartChapter = book == null ? null : _chapter;
     final followAudio =
+        !silent &&
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
         _supportsEvidence &&
@@ -3600,6 +3671,7 @@ class _ReadPageState extends State<ReadPage>
             (Platform.isAndroid &&
                 (_adaptiveTrial || experimentalAndroidPlayback)));
     final followHandoff =
+        !silent &&
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
         _supportsEvidence &&
@@ -3611,6 +3683,7 @@ class _ReadPageState extends State<ReadPage>
             (widget.controlEntry == null &&
                 PlaybackSession.nativeHandoffAvailable));
     final followGeneration =
+        !silent &&
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
         _supportsEvidence &&
@@ -3658,7 +3731,7 @@ class _ReadPageState extends State<ReadPage>
           (_adaptiveTrial
               ? (widget.adaptiveConfig?['waitMs'] ?? _sharedAdaptiveWait)
               : null);
-      if ((adaptiveWait ?? 0) > 0 && !_adaptiveTrial) {
+      if (!silent && (adaptiveWait ?? 0) > 0 && !adaptive) {
         throw UnsupportedError(
           'Adaptive software buffering is unavailable in this reader. Turn it off to continue.',
         );
@@ -3685,17 +3758,19 @@ class _ReadPageState extends State<ReadPage>
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
       matchPreparedOffline(load, render, _preparedOffline);
-      final prebufferMs = effectivePlaybackPrebufferMs(
-        _settings,
-        trialMs: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS'),
-      );
+      final prebufferMs = silent
+          ? 0
+          : effectivePlaybackPrebufferMs(
+              _settings,
+              trialMs: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS'),
+            );
       final options = <String, Object?>{
         'load_document': load,
         'render_document': render,
         'playback_prebuffer_ms': prebufferMs,
-        if (adaptiveWait != null)
+        if (!silent && adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
-        if (_adaptiveTrial && _adaptiveOpening != null)
+        if (adaptive && _adaptiveOpening != null)
           'planning_policy': {
             'kind': 'adaptive-v1',
             'opening_ceiling': _adaptiveOpening,
@@ -3778,7 +3853,8 @@ class _ReadPageState extends State<ReadPage>
         key = null;
       }
       if (key != null) options[replayKeyOption] = key;
-      if (key != null &&
+      if (!silent &&
+          key != null &&
           mayReplayRead(
             renderAgain: renderAgain,
             observeEvidence: observeEvidence,
@@ -3809,7 +3885,11 @@ class _ReadPageState extends State<ReadPage>
       final controlEvents = ReceivePort();
       await Isolate.spawn(
         widget.controlEntry ??
-            (_adaptiveTrial
+            (silent
+                ? (_cancellable
+                      ? controlWorkerSilent
+                      : controlWorkerSilentWithoutCancellation)
+                : adaptive
                 ? controlWorkerAdaptive
                 : (_cancellable
                       ? controlWorker
@@ -3824,7 +3904,7 @@ class _ReadPageState extends State<ReadPage>
       controlEvents.close();
       if (initial['error'] != null) throw StateError(initial['error']);
       final control = initial['port'] as SendPort;
-      if (_adaptiveTrial) {
+      if (adaptive) {
         final clock = initial['adaptiveClock'];
         if (clock is int && clock != 0) {
           _adaptiveClockId = clock;
@@ -3845,7 +3925,7 @@ class _ReadPageState extends State<ReadPage>
       Isolate? queueMonitor;
       ReceivePort? queueMonitorExit;
       var monitorShutdownSafe = true;
-      var adaptiveOwnershipSafe = !_adaptiveTrial;
+      var adaptiveOwnershipSafe = !adaptive;
       var workerStopped = false;
       Future<bool> stopQueueMonitor() async {
         final monitor = queueMonitor;
@@ -3902,27 +3982,28 @@ class _ReadPageState extends State<ReadPage>
           'options': options,
           'library': library.root.path,
           'text': text,
-          'audio': initial['audio'],
+          if (silent) 'silent': true else 'audio': initial['audio'],
           'token': initial['token'],
           'cancellable': _cancellable,
-          if (_adaptiveTrial) 'adaptiveClock': initial['adaptiveClock'],
-          'queueMonitorManaged': true,
+          if (adaptive) 'adaptiveClock': initial['adaptiveClock'],
+          'queueMonitorManaged': !silent,
           'playbackPrebufferMs': prebufferMs,
           if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS'))
             'trialBufferDiagnostics': true,
           if (observeEvidence) 'observeEvidence': true,
           if (followAudio || followHandoff || followGeneration)
             'followEvidence': true,
-          'boundaryEvents': _adaptiveTrial,
-          'captureReadTiming': _playbackDiagnostics || benchmarkText != null,
-          'adaptiveTrial': _adaptiveTrial,
-          if (_adaptiveTrial && _adaptiveOpening != null)
+          'boundaryEvents': adaptive,
+          'captureReadTiming':
+              !silent && (_playbackDiagnostics || benchmarkText != null),
+          'adaptiveTrial': adaptive,
+          if (adaptive && _adaptiveOpening != null)
             'adaptivePlanningOpening': _adaptiveOpening,
-          if (_adaptiveTrial)
+          if (adaptive)
             'adaptiveWaitMs': adaptiveWait ?? widget.adaptiveConfig?['waitMs'],
           'adaptiveReadId': queueReadId,
-          'adaptiveUiManaged': _adaptiveTrial,
-          'requireBoundaries': _adaptiveTrial,
+          'adaptiveUiManaged': adaptive,
+          'requireBoundaries': adaptive,
           if (_diagnostics != null) 'timingPort': port.sendPort,
         };
         if (widget.renderEntry == renderWorker &&
@@ -4129,6 +4210,12 @@ class _ReadPageState extends State<ReadPage>
             }
             continue;
           }
+          if (message['silentStopCheck'] case final SendPort reply) {
+            reply.send(
+              silent && queueReadId == _queueReadId && _gate.stopRequested,
+            );
+            continue;
+          }
           if (message['monitorCloseRequested'] is SendPort) {
             monitorShutdownSafe = await stopQueueMonitor();
             (message['monitorCloseRequested'] as SendPort).send(
@@ -4327,13 +4414,17 @@ class _ReadPageState extends State<ReadPage>
             continue;
           }
           if (message['generationEnded'] == true) {
+            if (silent && message['silentGenerationMs'] is int) {
+              _silentGenerationMs = message['silentGenerationMs'] as int;
+              _silentAudioMs = message['capturedAudioMs'] as int?;
+            }
             if (mounted && _generationEndMs != null) {
               setState(() => _generationEndMs = null);
             }
             if (message['benchmarkEndUs'] is int) {
               _benchmarkEndUs = message['benchmarkEndUs'] as int;
             }
-            if (!_gate.stopRequested) _queue.draining();
+            if (!silent && !_gate.stopRequested) _queue.draining();
             continue;
           }
           if (message['evidence'] is Map) {
@@ -4376,7 +4467,10 @@ class _ReadPageState extends State<ReadPage>
               final startUs = message['streamStartUs'];
               setState(() {
                 _plannedPieces =
-                    total is int && total > 0 && _deliveryTimings.isEmpty
+                    total is int &&
+                        total > 0 &&
+                        _deliveryTimings.isEmpty &&
+                        _silentPieces == 0
                     ? total
                     : null;
                 _planStreamStartUs =
@@ -4394,6 +4488,20 @@ class _ReadPageState extends State<ReadPage>
             }
             continue;
           }
+          final pieces = message['renderPieces'];
+          if (silent && pieces is int && pieces > _silentPieces) {
+            if (mounted && !_gate.stopRequested && !_gate.terminal) {
+              setState(() {
+                _silentPieces = pieces;
+                if (pieces > (_plannedPieces ?? pieces)) _plannedPieces = null;
+                final total = _plannedPieces;
+                _status = total != null
+                    ? 'Rendering piece $pieces of $total…'
+                    : 'Rendering audio… $pieces ${pieces == 1 ? 'piece' : 'pieces'} captured';
+              });
+            }
+            continue;
+          }
           final metrics = message['pieceMetrics'];
           if (metrics is List &&
               metrics.length == 2 &&
@@ -4405,8 +4513,8 @@ class _ReadPageState extends State<ReadPage>
               !_gate.terminal &&
               !_gate.stopRequested &&
               _deliveryTimings.length < maxDeliveries) {
-            setState(
-              () => _deliveryTimings.add(
+            setState(() {
+              _deliveryTimings.add(
                 DeliveryTiming(
                   metrics[0] as int,
                   metrics[1] as int,
@@ -4417,8 +4525,8 @@ class _ReadPageState extends State<ReadPage>
                   spectrum: validateSpectrum(message['spectrum']),
                   receivedAtMs: _readClock?.elapsedMilliseconds,
                 ),
-              ),
-            );
+              );
+            });
             continue;
           }
           if (message['timing'] is String) {
@@ -4440,7 +4548,9 @@ class _ReadPageState extends State<ReadPage>
                     ? Duration(microseconds: loadUs)
                     : null;
                 if (!_audioReady && !_gate.stopRequested) {
-                  _status = 'Generating first audio…';
+                  _status = silent
+                      ? 'Rendering audio…'
+                      : 'Generating first audio…';
                 }
               });
             }
@@ -4526,11 +4636,13 @@ class _ReadPageState extends State<ReadPage>
         }
         if (_gate.stopRequested || workerStopped) {
           _queue.stopped();
-        } else {
+        } else if (!silent) {
           _queue.draining();
         }
         completedStatus = _gate.stopRequested || workerStopped
             ? 'Read stopped.'
+            : silent
+            ? 'Render complete'
             : 'Ready to save';
         if (mounted) setState(() => _status = 'Finishing read...');
       } finally {
@@ -4564,6 +4676,11 @@ class _ReadPageState extends State<ReadPage>
           await library.discardPending(token);
         }
         if (closeError != null) {
+          if (silent && _pendingToken != null) {
+            final token = _pendingToken!;
+            _pendingToken = null;
+            await library.discardPending(token);
+          }
           throw StateError(closeError);
         }
         if (completedStatus != null && !_gate.stopRequested && !workerStopped) {
@@ -4599,7 +4716,7 @@ class _ReadPageState extends State<ReadPage>
       _queue.failed();
       completedStatus = null;
       final detail = error.toString();
-      if (_adaptiveTrial) {
+      if (adaptive) {
         debugPrint(adaptiveFailureLog(AdaptiveFailureStage.read, error));
       }
       if (mounted) {
@@ -4655,7 +4772,7 @@ class _ReadPageState extends State<ReadPage>
           _controlPending = false;
         });
       }
-      if (restart) unawaited(_speak());
+      if (restart) unawaited(_speak(silent: silent));
     }
   }
 
@@ -6053,6 +6170,20 @@ class _ReadPageState extends State<ReadPage>
                                     icon: const Icon(Icons.play_arrow),
                                     label: const Text('Speak'),
                                   ),
+                                if (!_preparing &&
+                                    !_replayActive &&
+                                    !(_busy && _control != null))
+                                  OutlinedButton.icon(
+                                    onPressed:
+                                        !_busy &&
+                                            !_savingStreamChoice &&
+                                            _caps != null &&
+                                            _countedReadable
+                                        ? () => _speak(silent: true)
+                                        : null,
+                                    icon: const Icon(Icons.multitrack_audio),
+                                    label: const Text('Render'),
+                                  ),
                                 if (_offlineExport != null)
                                   TextButton(
                                     onPressed: _offlineExportStopRequested
@@ -6077,16 +6208,17 @@ class _ReadPageState extends State<ReadPage>
                                           : () => _stopRead(),
                                       label: const Text('Stop'),
                                     ),
-                                  TextButton(
-                                    onPressed:
-                                        _audioReady &&
-                                            !_controlPending &&
-                                            !_gate.stopRequested &&
-                                            !_gate.terminal
-                                        ? _togglePause
-                                        : null,
-                                    child: Text(_paused ? 'Resume' : 'Pause'),
-                                  ),
+                                  if (!_silentRead)
+                                    TextButton(
+                                      onPressed:
+                                          _audioReady &&
+                                              !_controlPending &&
+                                              !_gate.stopRequested &&
+                                              !_gate.terminal
+                                          ? _togglePause
+                                          : null,
+                                      child: Text(_paused ? 'Resume' : 'Pause'),
+                                    ),
                                   if (!_cancellable)
                                     const Tooltip(
                                       message: 'Stop is unavailable for this engine.',
@@ -6163,7 +6295,9 @@ class _ReadPageState extends State<ReadPage>
                                             .bodySmall,
                                       ),
                                   ],
-                                  if (_queue.visible && !_replayed)
+                                  if (_queue.visible &&
+                                      !_replayed &&
+                                      !_silentRead)
                                     SoftwareQueueStatus(value: _queue.display),
                                   if (_bufferSnapshot != null)
                                     Text(
@@ -6205,6 +6339,7 @@ class _ReadPageState extends State<ReadPage>
                                     ),
                                 ],
                                 if (!_replayed &&
+                                    !_silentRead &&
                                     _adaptiveTrial &&
                                     (_queue.visible ||
                                         _adaptiveMetricsAtUs != null))
@@ -6239,7 +6374,9 @@ class _ReadPageState extends State<ReadPage>
                           if (_error == null &&
                               (_status != 'Model ready.' ||
                                   _queue.visible)) ...[
-                            if (_readLive && !_gate.stopRequested &&
+                            if (!_silentRead &&
+                                _readLive &&
+                                !_gate.stopRequested &&
                                 _deliveryTimings.length < maxDeliveries) ...[
                               const SizedBox(height: 10),
                               Text(
@@ -6259,14 +6396,23 @@ class _ReadPageState extends State<ReadPage>
                                 key: const Key('activity_progress'),
                                 value: _preparing && _downloadProgress != null
                                     ? _downloadProgress!.percent / 100
+                                    : _silentRead && (_plannedPieces ?? 0) > 0
+                                    ? (_silentPieces / _plannedPieces!).clamp(
+                                        0.0,
+                                        1.0,
+                                      )
                                     : null,
                                 semanticsLabel:
                                     _preparing && _downloadProgress != null
                                     ? 'Current file download'
+                                    : _silentRead
+                                    ? 'Rendering audio'
                                     : 'Working',
                               ),
                             ],
-                            if (_showEngineDetails && !_replayed) ...[
+                            if (_showEngineDetails &&
+                                !_replayed &&
+                                !_silentRead) ...[
                               if (_readTimingText() != null)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 12),
@@ -6281,7 +6427,9 @@ class _ReadPageState extends State<ReadPage>
                               ),
                             ],
                           ],
-                          if (_playbackDiagnostics && !_replayed) ...[
+                          if (_playbackDiagnostics &&
+                              !_replayed &&
+                              !_silentRead) ...[
                             const SizedBox(height: 10),
                             if (_completedReadTimingSnapshot()
                                 case final snapshot?)

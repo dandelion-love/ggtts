@@ -1,3 +1,6 @@
+import 'l10n/app_localizations.dart';
+import 'app_strings.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -68,7 +71,54 @@ class PlaybackTimingPanel extends StatefulWidget {
 class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
   int _selected = 0;
 
-  String _ms(int? value) => value == null ? 'Unknown' : '$value ms';
+  // Translate only known presentation labels. Keep the replay schema and
+  // source text unchanged across locales.
+  String _label(String value) {
+    final labels = appStrings(context);
+    return switch (value) {
+      'Source range (zero-based, end excluded)' =>
+        labels.viewFieldSourceRangeZeroBasedEndExcluded,
+      'Planned arrival (estimated)' => labels.viewFieldPlannedArrivalEstimated,
+      'Estimated deadline' => labels.viewFieldEstimatedDeadline,
+      'Estimated shortage' => labels.viewFieldEstimatedShortage,
+      'Audio delivered' => labels.viewFieldAudioDelivered,
+      'Generation' => labels.viewFieldGeneration,
+      'Row complete' => labels.viewFieldRowComplete,
+      'Decode' => labels.viewFieldDecode,
+      'Ordered wait' => labels.viewFieldOrderedWait,
+      'Judge' => labels.viewFieldJudge,
+      'Piece ready' => labels.viewFieldPieceReady,
+      'Callback' => labels.viewFieldCallback,
+      'Punctuation' => labels.viewFieldPunctuation,
+      'Extra hold' => labels.viewFieldExtraHold,
+      'Since first PCM callback' => labels.viewFieldSinceFirstPcmCallback,
+      'Accepted by FIFO' => labels.viewFieldAcceptedByFifo,
+      'Written to track' => labels.viewFieldWrittenToTrack,
+      'Playback head' => labels.viewFieldPlaybackHead,
+      'Pending in FIFO' => labels.viewFieldPendingInFifo,
+      'Pending on track' => labels.viewFieldPendingOnTrack,
+      'Output queue' => labels.viewFieldOutputQueue,
+      'Reader input' => labels.viewFieldReaderInput,
+      'Reader input · source metadata unavailable' =>
+        labels.viewFieldReaderInputSourceMetadataUnavailable,
+      'Not recorded' => labels.viewFieldNotRecorded,
+      'Default' => labels.viewFieldDefault,
+      'Audio queued' => labels.viewFieldAudioQueued,
+      'Empty at observation' => labels.viewFieldEmptyAtObservation,
+      'Paused' => labels.viewFieldPaused,
+      'Unknown' => labels.viewFieldUnknown,
+      'complete' => labels.viewFieldComplete,
+      'completed' => labels.viewFieldCompleted,
+      'incomplete' => labels.viewFieldIncomplete,
+      'stopped' => labels.viewFieldStopped,
+      'failed' => labels.viewFieldFailed,
+      'Live benchmark' => labels.viewFieldLiveBenchmark,
+      _ => value,
+    };
+  }
+
+  String _ms(int? value) =>
+      value == null ? appStrings(context).viewUnknown : '$value ms';
 
   @override
   Widget build(BuildContext context) {
@@ -140,8 +190,8 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
             children: [
               Text(
                 widget.provisional
-                    ? 'Live provisional timing'
-                    : 'Playback diagnostics',
+                    ? appStrings(context).viewProvisional
+                    : appStrings(context).viewDiagnostics,
                 key: widget.provisional
                     ? const Key('provisional_timing_caption')
                     : null,
@@ -149,26 +199,69 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
               ),
               const SizedBox(height: 4),
               Text(
-                '${widget.clipType}${widget.fixtureId == null ? '' : ' · ${widget.fixtureId}'} · Actual length ${inputRunes.length} Unicode characters · Planned ${plannedChars == 0 ? 'unknown' : '$plannedChars characters'} · ${pieces.length} pieces',
+                appStrings(context).viewChars(
+                  ('${_label(widget.clipType)}${widget.fixtureId == null ? '' : ' · ${widget.fixtureId}'}')
+                      .toString(),
+                  (inputRunes.length).toString(),
+                  (plannedChars == 0
+                          ? appStrings(context).viewUnknownLower
+                          : appStrings(context)
+                                .viewCharsPlanned(plannedChars.toString()))
+                      .toString(),
+                  (pieces.length).toString(),
+                ),
               ),
-              Text('Source ${widget.sourceLabel}'),
               Text(
-                'Read ID ${s.readId} · Attempt ${widget.attempt ?? 'unknown'} · Language ${widget.language} · Model ${widget.model}',
+                appStrings(context)
+                    .viewSource((_label(widget.sourceLabel)).toString()),
               ),
               Text(
-                'Voice ${widget.voice} · Decoder ${widget.decoder} · ${widget.audioAvailable ? 'Saved audio available' : 'Saved audio unavailable'}',
+                appStrings(context).viewReadId(
+                  (s.readId).toString(),
+                  (widget.attempt ?? appStrings(context).viewUnknownLower)
+                      .toString(),
+                  widget.language == 'Unknown' || widget.language == 'Default'
+                      ? _label(widget.language)
+                      : widget.language,
+                  widget.model == 'Unknown' || widget.model == 'Default'
+                      ? _label(widget.model)
+                      : widget.model,
+                ),
               ),
               Text(
-                'Read completion ${s.completion} · Benchmark verdict ${widget.benchmarkVerdict}',
+                appStrings(context).viewVoice(
+                  widget.voice == 'Unknown' || widget.voice == 'Default'
+                      ? _label(widget.voice)
+                      : widget.voice,
+                  widget.decoder == 'Unknown' || widget.decoder == 'Default'
+                      ? _label(widget.decoder)
+                      : widget.decoder,
+                  (widget.audioAvailable
+                          ? appStrings(context).viewHasAudio
+                          : appStrings(context).viewNoAudio)
+                      .toString(),
+                ),
+              ),
+              Text(
+                appStrings(context).viewCompletion(
+                  (_label(s.completion)).toString(),
+                  (_label(widget.benchmarkVerdict)).toString(),
+                ),
               ),
               Text(
                 appTiming
-                    ? 'Clock origin: app read-tap stopwatch. Arrival marks when the app received each piece-metrics message. The estimated output cursor assumes continuous playback from app receipt; native render timings, device presentation, and audible onset are separate or unknown.'
-                    : 'Clock origin: ${s.clockOrigin}. The estimated output cursor assumes immediate continuous playback from callback delivery; device presentation and audible speech onset are unknown.',
+                    ? appStrings(context).viewProvisionalClock
+                    : appStrings(context)
+                          .viewOrigin((s.clockOrigin).toString()),
               ),
               if (s.appClockMs.isNotEmpty)
                 Text(
-                  'App clock from read tap: model ready ${_ms(s.appClockMs['model_ready'])} · first software callback ${_ms(s.appClockMs['first_software_callback'])}.${appTiming ? '' : ' Pipeline clock is separate and unaligned.'}',
+                  appStrings(context).viewAppClock(
+                    (_ms(s.appClockMs['model_ready'])).toString(),
+                    (_ms(s.appClockMs['first_software_callback'])).toString(),
+                    (appTiming ? '' : appStrings(context).viewUnaligned)
+                        .toString(),
+                  ),
                 ),
               const SizedBox(height: 8),
               Wrap(
@@ -176,64 +269,87 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                 runSpacing: 6,
                 children: [
                   _metric(
-                    'Estimated first retained sample',
+                    appStrings(context).viewFirstSample,
                     _ms(s.estimatedRetainedSampleMs),
                   ),
                   _metric(
-                    'Largest estimated queue shortage',
+                    appStrings(context).viewLargestShortage,
                     worstPiece == null
-                        ? 'Unknown'
-                        : '${_ms(worstPiece.shortageMs)} · piece ${worstPiece.order + 1}',
-                  ),
-                  _metric('Generation', _ms(s.generationMs)),
-                  _metric('Retained audio', _ms(s.retainedAudioMs)),
-                  _metric(
-                    'Retained RTF',
-                    s.retainedRtf?.toStringAsFixed(3) ?? 'Unknown',
+                        ? appStrings(context).viewUnknown
+                        : appStrings(context).viewWorst(
+                            (_ms(worstPiece.shortageMs)).toString(),
+                            (worstPiece.order + 1).toString(),
+                          ),
                   ),
                   _metric(
-                    'Legacy RTF',
-                    s.legacyRtf?.toStringAsFixed(3) ?? 'Unknown',
+                    appStrings(context).viewGeneration,
+                    _ms(s.generationMs),
+                  ),
+                  _metric(
+                    appStrings(context).viewRetained,
+                    _ms(s.retainedAudioMs),
+                  ),
+                  _metric(
+                    appStrings(context).viewRtfName,
+                    s.retainedRtf?.toStringAsFixed(3) ??
+                        appStrings(context).viewUnknown,
+                  ),
+                  _metric(
+                    appStrings(context).viewLegacy,
+                    s.legacyRtf?.toStringAsFixed(3) ??
+                        appStrings(context).viewUnknown,
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               if (selected != null) ...[
                 Text(
-                  'Piece ${selected.order + 1} · ${selected.characters ?? 'Unknown'} characters',
+                  appStrings(context).viewSelection(
+                    (selected.order + 1).toString(),
+                    (selected.characters ?? appStrings(context).viewUnknown)
+                        .toString(),
+                  ),
                 ),
                 Text(
-                  'Planned arrival ${selected.plannedArrival.offsetMs == null ? 'Unknown' : _ms(selected.plannedArrival.offsetMs)} · ${appTiming ? 'App received' : 'Actual software callback'} ${_ms(selected.estimatedArrivalMs)} · Estimated output cursor ${_ms(selected.deadlineMs)} · Reserve ${_ms(selected.reserveMs)} · Estimated queue shortage ${_ms(selected.shortageMs)}',
+                  appStrings(context).viewSelectedTiming(
+                    (_ms(selected.plannedArrival.offsetMs)).toString(),
+                    (appTiming
+                            ? appStrings(context).viewAppReceived
+                            : appStrings(context).viewCallback)
+                        .toString(),
+                    (_ms(selected.estimatedArrivalMs)).toString(),
+                    (_ms(selected.deadlineMs)).toString(),
+                    (_ms(selected.reserveMs)).toString(),
+                    (_ms(selected.shortageMs)).toString(),
+                  ),
                 ),
                 Text(
-                  'Generate ${_ms(selected.stages['generate']?.durationMs)} · Decode ${_ms(selected.stages['decode']?.durationMs)} · Output duration ${_ms(selected.deliveredAudioMs)}',
+                  appStrings(context).viewStages(
+                    (_ms(selected.stages['generate']?.durationMs)).toString(),
+                    (_ms(selected.stages['decode']?.durationMs)).toString(),
+                    (_ms(selected.deliveredAudioMs)).toString(),
+                  ),
                   key: const Key('selected_stage_values'),
                 ),
                 ExpansionTile(
                   key: const Key('piece_explanation'),
-                  title: const Text('Piece timing and output'),
-                  subtitle: const Text(
-                    'Intervals can overlap. Output uses a separate clock.',
-                  ),
+                  title: Text(appStrings(context).viewPieceTiming),
+                  subtitle: Text(appStrings(context).viewOverlap),
                   children: [
                     for (final field in explanation.entries)
                       ListTile(
                         dense: true,
-                        title: Text(field.key),
-                        subtitle: Text(field.value),
+                        title: Text(_label(field.key)),
+                        subtitle: Text(_label(field.value)),
                       ),
-                    const ListTile(
-                      title: Text(
-                        'The playback head cannot confirm what was audible.',
-                      ),
-                    ),
+                    ListTile(title: Text(appStrings(context).viewHeadCaveat)),
                   ],
                 ),
                 if (selectedText != null)
                   Text.rich(
                     TextSpan(
                       children: [
-                        const TextSpan(text: 'Context: '),
+                        TextSpan(text: appStrings(context).viewContext),
                         TextSpan(
                           text: String.fromCharCodes(
                             contextText!.runes.take(contextPrefixLength),
@@ -256,18 +372,17 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                     key: const Key('selected_planned_text'),
                   )
                 else
-                  const Text(
-                    'Verified source span unavailable for the selected plan.',
-                  ),
+                  Text(appStrings(context).viewSpanMissing),
               ],
               const SizedBox(height: 8),
               Text(
                 appTiming
-                    ? 'App receive times and delivered durations share the same interval chart and table. Native stage durations are unknown and are not inferred.'
-                    : 'Aligned tracks: generation duration, decode duration, reserve or shortage, and estimated output. Duration bars start at zero. Open Piece timing and output for observed intervals.',
+                    ? appStrings(context).viewAppChart
+                    : appStrings(context).viewTracks,
               ),
               Text(
-                'Timeline axis: 0–${readTimingMaxTimelineMs(pieces)} ms · Duration bars use a separate zero-based scale.',
+                appStrings(context)
+                    .viewScale((readTimingMaxTimelineMs(pieces)).toString()),
                 key: const Key('read_timing_scales'),
               ),
               SingleChildScrollView(
@@ -300,6 +415,7 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                         _selected,
                         Theme.of(context).colorScheme,
                         chartScale,
+                        appStrings(context),
                       ),
                     ),
                   ),
@@ -309,19 +425,21 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
                   columns: [
-                    DataColumn(label: Text('Piece')),
-                    DataColumn(label: Text('Planned arrival')),
-                    DataColumn(label: Text('Generation')),
-                    DataColumn(label: Text('Decode')),
+                    DataColumn(label: Text(appStrings(context).viewPiece)),
+                    DataColumn(label: Text(appStrings(context).viewPlanned)),
+                    DataColumn(label: Text(appStrings(context).viewGeneration)),
+                    DataColumn(label: Text(appStrings(context).viewDecode)),
                     DataColumn(
                       label: Text(
-                        appTiming ? 'App received' : 'Actual arrival',
+                        appTiming
+                            ? appStrings(context).viewAppReceived
+                            : appStrings(context).viewActual,
                       ),
                     ),
-                    DataColumn(label: Text('Estimated output cursor')),
-                    DataColumn(label: Text('Estimated reserve (ms)')),
-                    DataColumn(label: Text('Estimated shortage (ms)')),
-                    DataColumn(label: Text('Output duration (ms)')),
+                    DataColumn(label: Text(appStrings(context).viewCursor)),
+                    DataColumn(label: Text(appStrings(context).viewReserve)),
+                    DataColumn(label: Text(appStrings(context).viewShortage)),
+                    DataColumn(label: Text(appStrings(context).viewDuration)),
                   ],
                   rows: [
                     for (var i = 0; i < pieces.length; i++)
@@ -354,9 +472,7 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
                   ],
                 ),
               ),
-              const Text(
-                'Values distinguish estimates from observations. Callback delivery does not establish that speech was audible.',
-              ),
+              Text(appStrings(context).viewCaveat),
             ],
           ),
         ),
@@ -382,7 +498,9 @@ class _TimingChartPainter extends CustomPainter {
     this.selectedIndex,
     this.colors,
     this.scale,
+    this.strings,
   );
+  final AppLocalizations strings;
   final ColorScheme colors;
   final double scale;
   final List<ReadTimingPiece> pieces;
@@ -419,8 +537,8 @@ class _TimingChartPainter extends CustomPainter {
     final stageScale = axisWidth / maxStageMs;
     final line = Paint()..strokeWidth = 2;
     final tickCount = 4;
-    _label(canvas, 'Read timeline (ms)', Offset(left, 2), 10);
-    _label(canvas, 'Duration bars (ms; zero-based)', Offset(left + 145, 2), 10);
+    _label(canvas, strings.viewTimeAxis, Offset(left, 2), 10);
+    _label(canvas, strings.viewTimeBars, Offset(left + 145, 2), 10);
     for (var tick = 0; tick <= tickCount; tick++) {
       final x = left + axisWidth * tick / tickCount;
       line
@@ -449,19 +567,19 @@ class _TimingChartPainter extends CustomPainter {
       }
       _label(
         canvas,
-        'Piece ${p.order + 1}',
+        strings.viewPieceNumber((p.order + 1).toString()),
         const Offset(6, 0).translate(0, top + 4),
         11,
       );
       final tracks = [
         (
-          'Gen',
+          strings.viewGen,
           p.stages['generate']?.durationMs,
           top + 22,
           dark ? const Color(0xff8fc8ff) : const Color(0xff276fbd),
         ),
         (
-          'Decode',
+          strings.viewDecode,
           p.stages['decode']?.durationMs,
           top + 36,
           dark ? const Color(0xffd9b8ff) : const Color(0xff795198),
@@ -486,7 +604,7 @@ class _TimingChartPainter extends CustomPainter {
           );
         }
       }
-      _label(canvas, 'Queue', Offset(6, top + 50), 9);
+      _label(canvas, strings.viewQueue, Offset(6, top + 50), 9);
       final arrival = p.estimatedArrivalMs;
       final deadline = p.deadlineMs;
       if (arrival != null && deadline != null) {
@@ -501,15 +619,15 @@ class _TimingChartPainter extends CustomPainter {
         _label(
           canvas,
           p.shortageMs != null && p.shortageMs! > 0
-              ? 'shortage ${p.shortageMs} ms'
+              ? strings.viewGapMs((p.shortageMs).toString())
               : p.reserveMs == null
-              ? 'reserve unknown'
-              : 'reserve ${p.reserveMs} ms',
+              ? strings.viewNoReserve
+              : strings.viewReserveMs((p.reserveMs).toString()),
           Offset(end + 5, top + 49),
           9,
         );
       }
-      _label(canvas, 'Output', Offset(6, top + 68), 9);
+      _label(canvas, strings.viewOutput, Offset(6, top + 68), 9);
       final outputStart = readTimingOutputStartMs(p, index: i);
       if (outputStart != null && p.deliveredAudioMs != null) {
         final start = left + outputStart * timeScale;
@@ -539,6 +657,7 @@ class _TimingChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TimingChartPainter old) =>
+      old.strings != strings ||
       old.pieces != pieces ||
       old.selectedIndex != selectedIndex ||
       old.colors != colors ||

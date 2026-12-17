@@ -55,7 +55,7 @@ export function build(model, feature, source) {
     "part of '" + model.component.toLowerCase() + "_preview.dart';", '',
     "const " + model.component.toLowerCase() + "Component = '" + model.component + "';", '',
     'enum ' + model.component + 'Scenario {'];
-  for (const {id, label, story, example, test, capture} of model.nodes) {
+  for (const {id, label, story, example, test, capture, limit} of model.nodes) {
     assert.match(id, /^[a-z][A-Za-z0-9]*$/);
     assert.match(label, /^[\p{L}\d ,?()-]+$/u);
     assert.ok(!nodes.has(id), 'Duplicate step: ' + id);
@@ -81,7 +81,8 @@ export function build(model, feature, source) {
     const offset = text.indexOf(marker);
     assert.ok(offset >= 0 && offset === text.lastIndexOf(marker) &&
       /\b(?:testWidgets|test)\(\s*$/.test(text.slice(0, offset)), 'Missing or ambiguous test: ' + title);
-    const testLink = '[Flutter](' + path + '#L' + text.slice(0, offset).split('\n').length + ')';
+    const testLink = '[Flutter](' + path + '#L' + text.slice(0, offset).split('\n').length +
+      ')' + (limit ? ' — ' + limit : '');
     let image = '—';
     if (capture) {
       const src = checkedPath(here, capture.path);

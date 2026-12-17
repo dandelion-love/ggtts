@@ -39,7 +39,8 @@
       "capture": {
         "kind": "Simulation",
         "path": "reader-render-silently.png"
-      }
+      },
+      "limit": "Simulated silent generation only. The saved-match precondition is untested here."
     },
     {
       "id": "completedSpeak",
@@ -76,7 +77,7 @@
       "example": "cancel",
       "test": [
         "apps/flutter/test/silent_render_test.dart",
-        "Render action runs with Stop and does not autoplay"
+        "Hong Kong Chinese reader stops a long Render without clipping"
       ]
     },
     {
@@ -116,8 +117,8 @@
       "label": "Switch language while paused",
       "example": "language",
       "test": [
-        "apps/flutter/test/completed_read_player_test.dart",
-        "Hong Kong Chinese labels preserve completed playback transport"
+        "apps/widgetbook/test/reader_catalog_test.dart",
+        "Paused language switch keeps the passage and position"
       ],
       "capture": {
         "kind": "Tab S9",

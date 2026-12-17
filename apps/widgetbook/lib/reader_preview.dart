@@ -76,11 +76,9 @@ class _ReaderPreviewState extends State<ReaderPreview> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final previousSample = _sample;
     final firstLocale = _locale == null;
     _locale = Localizations.localeOf(context);
-    if ((firstLocale && widget.scenario != ReaderScenario.input) ||
-        (_text.text == previousSample && previousSample != _sample)) {
+    if (firstLocale && widget.scenario != ReaderScenario.input) {
       _text.text = _sample;
     }
   }

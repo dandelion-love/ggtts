@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'package:flutter/services.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -47,6 +50,8 @@ class _Wave extends CustomPainter {
   bool shouldRepaint(_Wave old) => old.color != color;
 }
 
+typedef PreparedVoice = ({String name, String path});
+
 class VoiceReferencesPage extends StatefulWidget {
   const VoiceReferencesPage({
     super.key,
@@ -61,6 +66,30 @@ class VoiceReferencesPage extends StatefulWidget {
 
 class _LibraryState extends State<VoiceReferencesPage> {
   List<VoiceReference> items = [];
+  VoiceReference? preparing;
+
+  Future<void> use(VoiceReference item) async {
+    if (preparing != null) return;
+    setState(() => preparing = item);
+    try {
+      final path = await const MethodChannel('ggtts/voice')
+          .invokeMethod<String>('prepare', {
+            'path': item.sample.path,
+            'transcript': item.transcript,
+          });
+      if (path == null || path.isEmpty) {
+        throw StateError('Missing prepared voice');
+      }
+      if (mounted) Navigator.of(context).pop((name: item.name, path: path));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => preparing = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(appStrings(context).referencePrepareFailed)),
+      );
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -80,6 +109,7 @@ class _LibraryState extends State<VoiceReferencesPage> {
   }
 
   Future<void> open(bool guided, [VoiceReference? existing]) async {
+    if (preparing != null) return;
     final sound = widget.sound();
     final result = await Navigator.of(context).push<String>(
       MaterialPageRoute(
@@ -148,7 +178,17 @@ class _LibraryState extends State<VoiceReferencesPage> {
                       subtitle: Text(
                         '${_seconds(p.sample.length)} · ${appStrings(context).referenceOnly}',
                       ),
-                      trailing: const Icon(Icons.chevron_right),
+                      trailing: preparing == p
+                          ? const SizedBox.square(
+                              dimension: 24,
+                              child: CircularProgressIndicator(),
+                            )
+                          : TextButton(
+                              onPressed: preparing == null
+                                  ? () => use(p)
+                                  : null,
+                              child: Text(appStrings(context).referenceUse),
+                            ),
                       onTap: () => open(false, p),
                     ),
                 ] else

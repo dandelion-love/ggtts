@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
@@ -59,6 +61,56 @@ void main() {
     );
     await t.pumpAndSettle();
   }
+
+  testWidgets('Use selects the prepared voice and default clears it', (
+    t,
+  ) async {
+    final library = MemoryStore();
+    library.entries.add(
+      const VoiceReference(
+        'Local voice',
+        'Spoken text',
+        VoiceSample('private.wav', Duration(seconds: 5)),
+      ),
+    );
+    const channel = MethodChannel('ggtts/voice');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'prepare');
+      expect(call.arguments, {
+        'path': 'private.wav',
+        'transcript': 'Spoken text',
+      });
+      return 'private/icl-v1.json';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await t.pumpWidget(
+      MaterialApp(
+        home: ReadPage(
+          openVoiceStore: () async => library,
+          loadSettings: () async => {},
+          prepare: (_) async => {'schema': {}, 'capabilities': {}},
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final menu = find.byKey(const Key('voice'));
+    await t.ensureVisible(menu);
+    await t.tap(menu);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Add or manage voices…').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Use'));
+    await t.pumpAndSettle();
+    expect(find.text('Local voice'), findsOneWidget);
+    await t.tap(menu);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Model default').last);
+    await t.pumpAndSettle();
+    expect(find.text('Local voice'), findsNothing);
+    expect(find.text('Model default'), findsOneWidget);
+  });
 
   for (final hasSpeakers in [true, false]) {
     testWidgets(

@@ -72,5 +72,6 @@ android() {
 case "${1:-}" in
     linux) linux ;;
     android) android ;;
-    *) echo "usage: $0 linux | android" >&2; exit 2 ;;
+    android-icl) android; bash "$app/tool/icl/android.sh" ;;
+    *) echo "usage: $0 linux | android | android-icl" >&2; exit 2 ;;
 esac

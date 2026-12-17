@@ -1,0 +1,241 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/completed_read_player.dart';
+import 'package:ggtts_app/saved_reads.dart';
+import 'package:material_ui/material_ui.dart';
+
+class TestAudio implements CompletedReadAudio {
+  final positionEvents = StreamController<Duration>.broadcast(sync: true);
+  final completionEvents = StreamController<void>.broadcast(sync: true);
+  final calls = <Object>[];
+  Completer<void>? resumeGate;
+
+  @override
+  Stream<Duration> get positions => positionEvents.stream;
+  @override
+  Stream<void> get completions => completionEvents.stream;
+
+  @override
+  Future<Duration?> open(String path) async {
+    calls.add(path);
+    return const Duration(seconds: 10);
+  }
+
+  @override
+  Future<void> resume() async {
+    calls.add('resume');
+    await resumeGate?.future;
+  }
+
+  @override
+  Future<void> pause() async => calls.add('pause');
+
+  @override
+  Future<void> seek(Duration position) async => calls.add(position);
+
+  @override
+  Future<void> dispose() async {
+    calls.add('dispose');
+    await positionEvents.close();
+    await completionEvents.close();
+  }
+}
+
+Future<void> pumpUntil(WidgetTester tester, bool Function() ready) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 3));
+  do {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await tester.pump();
+    if (ready()) return;
+  } while (DateTime.now().isBefore(deadline));
+  fail('The expected playback state did not arrive');
+}
+
+void main() {
+  late Directory dir;
+  late File file;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('ggtts-file-player-');
+    file = await File('${dir.path}/audio.flac').writeAsBytes([1]);
+  });
+
+  tearDown(() => dir.delete(recursive: true));
+
+  testWidgets('plays the same file and exposes real position and transport', (
+    tester,
+  ) async {
+    final audio = TestAudio();
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CompletedReadPlayer(
+              path: file.path,
+              enabled: true,
+              createAudio: () => audio,
+            ),
+          ),
+        ),
+      );
+      expect(audio.calls, isEmpty);
+      await tester.tap(find.byTooltip('Play completed read'));
+      await pumpUntil(tester, () => audio.calls.contains('resume'));
+      audio.positionEvents.add(const Duration(seconds: 2));
+      await tester.pump();
+      expect(find.text('0:02 / 0:10'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.text('0:02 / 0:10')).semanticsLabel,
+        'Elapsed 0:02, total 0:10',
+      );
+
+      await tester.tap(find.byTooltip('Pause completed read'));
+      await pumpUntil(tester, () => audio.calls.contains('pause'));
+      audio.positionEvents.add(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.text('0:02 / 0:10'), findsOneWidget);
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      slider.onChanged!(5500);
+      slider.onChangeEnd!(5500);
+      await pumpUntil(
+        tester,
+        () => find.text('0:05 / 0:10').evaluate().isNotEmpty,
+      );
+      expect(audio.calls.last, const Duration(milliseconds: 5500));
+      await tester.tap(find.byTooltip('Resume completed read'));
+      await pumpUntil(
+        tester,
+        () => audio.calls.where((entry) => entry == 'resume').length == 2,
+      );
+      await tester.tap(find.byTooltip('Restart completed read'));
+      await pumpUntil(tester, () => audio.calls.last == Duration.zero);
+      audio.completionEvents.add(null);
+      await tester.pump();
+      expect(find.text('0:10 / 0:10'), findsOneWidget);
+      await tester.tap(find.byTooltip('Play completed read'));
+      await pumpUntil(
+        tester,
+        () => audio.calls.where((entry) => entry == 'resume').length == 3,
+      );
+      expect(audio.calls.where((entry) => entry == file.path), hasLength(1));
+      expect(audio.calls.where((entry) => entry == 'resume'), hasLength(3));
+      expect(audio.calls[audio.calls.length - 2], Duration.zero);
+      await tester.pumpWidget(const SizedBox());
+      await pumpUntil(tester, () => audio.calls.last == 'dispose');
+    });
+  });
+
+  testWidgets('interruption waits for transport and drops late old events', (
+    tester,
+  ) async {
+    final key = GlobalKey<CompletedReadPlayerState>();
+    final first = TestAudio();
+    final second = TestAudio();
+    final player = [first, second].iterator;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CompletedReadPlayer(
+              key: key,
+              path: file.path,
+              enabled: true,
+              createAudio: () {
+                player.moveNext();
+                return player.current;
+              },
+            ),
+          ),
+        ),
+      );
+      first.resumeGate = Completer<void>();
+      await tester.tap(find.byTooltip('Play completed read'));
+      await pumpUntil(tester, () => first.calls.contains('resume'));
+      var interrupted = false;
+      final stopped = key.currentState!.interrupt().then(
+        (_) => interrupted = true,
+      );
+      await tester.pump();
+      expect(interrupted, isFalse);
+      first.completionEvents.add(null);
+      first.resumeGate!.complete();
+      await stopped;
+      await tester.pumpAndSettle();
+      expect(first.calls.last, 'dispose');
+      expect(find.text('0:00 / 0:10'), findsOneWidget);
+      await tester.tap(find.byTooltip('Play completed read'));
+      await pumpUntil(tester, () => second.calls.contains('resume'));
+      expect(second.calls, [file.path, 'resume']);
+      await tester.pumpWidget(const SizedBox());
+      await pumpUntil(tester, () => second.calls.last == 'dispose');
+    });
+  });
+
+  testWidgets('missing file never creates a playback backend', (tester) async {
+    file.deleteSync();
+    var opened = false;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CompletedReadPlayer(
+              path: file.path,
+              enabled: true,
+              createAudio: () {
+                opened = true;
+                return TestAudio();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Play completed read'));
+      await pumpUntil(
+        tester,
+        () =>
+            find.text('Completed audio could not play.').evaluate().isNotEmpty,
+      );
+      expect(opened, isFalse);
+      expect(find.text('Completed audio could not play.'), findsOneWidget);
+    });
+  });
+
+  test(
+    'an incomplete or missing stage cannot replace the latest source',
+    () async {
+      final result = PendingReadInfo(
+        token: 'old',
+        text: '',
+        options: {},
+        audioPath: file.path,
+      );
+      final invalid = PendingReadInfo(
+        token: 'old',
+        text: '',
+        options: {},
+        audioPath: file.path,
+        problem: 'Incomplete',
+      );
+      var current = true;
+      Future<String?> lookup(Future<List<PendingReadInfo>> Function() stages) =>
+          completedReadAudioPath(
+            token: 'old',
+            completed: stages,
+            isCurrent: () => current,
+          );
+
+      expect(await lookup(() async => [invalid]), isNull);
+      expect(await lookup(() async => [result]), file.path);
+      final pending = Completer<List<PendingReadInfo>>();
+      final old = lookup(() => pending.future);
+      current = false;
+      pending.complete([result]);
+      expect(await old, isNull);
+      current = true;
+      await file.delete();
+      expect(await lookup(() async => [result]), isNull);
+    },
+  );
+}

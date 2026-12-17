@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "component": "Reader",
+  "start": "input",
+  "nodes": [
+    {
+      "id": "input",
+      "label": "Choose how to listen",
+      "story": "Enter text",
+      "example": "choose",
+      "test": [
+        "apps/widgetbook/test/reader_catalog_test.dart",
+        "Readable text enables both Speak and Render"
+      ]
+    },
+    {
+      "id": "speak",
+      "label": "Hear speech as it arrives",
+      "story": "Speak live",
+      "example": "live",
+      "test": [
+        "apps/widgetbook/test/reader_catalog_test.dart",
+        "Speak pauses and resumes live delivery before Play appears"
+      ],
+      "capture": {
+        "kind": "Simulation",
+        "path": "reader-speak-live.png"
+      }
+    },
+    {
+      "id": "render",
+      "label": "Generate without sound",
+      "story": "Render silently",
+      "example": "silent",
+      "test": [
+        "apps/widgetbook/test/reader_catalog_test.dart",
+        "Render stays silent and exposes the localized completed player"
+      ],
+      "capture": {
+        "kind": "Simulation",
+        "path": "reader-render-silently.png"
+      }
+    },
+    {
+      "id": "completedSpeak",
+      "label": "Live read finished",
+      "story": "Completed Speak",
+      "example": "review:Speak",
+      "test": [
+        "apps/widgetbook/test/reader_catalog_test.dart",
+        "${scenario.title} uses Play, pause, seek, restart and replay"
+      ],
+      "capture": {
+        "kind": "Tab S9",
+        "path": "../android/data/playback-tabs9-v1.0.12/completed-speak-idle.png"
+      }
+    },
+    {
+      "id": "completedRender",
+      "label": "Recording ready",
+      "story": "Completed Render",
+      "example": "review:Render",
+      "test": [
+        "apps/widgetbook/test/reader_catalog_test.dart",
+        "${scenario.title} uses Play, pause, seek, restart and replay"
+      ],
+      "capture": {
+        "kind": "Tab S9",
+        "path": "../android/data/playback-tabs9-v1.0.12/completed-render-idle.png"
+      }
+    },
+    {
+      "id": "stop",
+      "label": "Discard partial audio",
+      "story": "Stop and recover",
+      "example": "cancel",
+      "test": [
+        "apps/flutter/test/silent_render_test.dart",
+        "Render action runs with Stop and does not autoplay"
+      ]
+    },
+    {
+      "id": "playbackError",
+      "label": "Retry opening the file",
+      "story": "Playback error and retry",
+      "example": "retry",
+      "test": [
+        "apps/widgetbook/test/reader_catalog_test.dart",
+        "failed completed playback can retry in the same player"
+      ]
+    },
+    {
+      "id": "play",
+      "label": "Play, pause, seek or restart",
+      "example": "transport",
+      "test": [
+        "apps/widgetbook/test/reader_catalog_test.dart",
+        "${scenario.title} uses Play, pause, seek, restart and replay"
+      ],
+      "capture": {
+        "kind": "Tab S9",
+        "path": "../android/data/playback-tabs9-v1.0.12/completed-render-paused-seek.png"
+      }
+    },
+    {
+      "id": "failure",
+      "label": "Generation failed",
+      "example": "failure",
+      "test": [
+        "apps/flutter/test/silent_render_test.dart",
+        "Capture failure discards staged PCM and permits retry"
+      ]
+    },
+    {
+      "id": "language",
+      "label": "Switch language while paused",
+      "example": "language",
+      "test": [
+        "apps/flutter/test/completed_read_player_test.dart",
+        "Hong Kong Chinese labels preserve completed playback transport"
+      ],
+      "capture": {
+        "kind": "Tab S9",
+        "path": "../android/data/language-tabs9-v1.0.12/hong-kong-paused.png"
+      }
+    }
+  ],
+  "edges": [
+    ["input", "Speak", "speak"],
+    ["input", "Render", "render"],
+    ["speak", "Finish", "completedSpeak"],
+    ["render", "Finish", "completedRender"],
+    ["completedSpeak", "Play", "play"],
+    ["completedRender", "Play", "play"],
+    ["speak", "Stop", "stop"],
+    ["render", "Stop", "stop"],
+    ["stop", "Try again", "input"],
+    ["play", "Open fails", "playbackError"],
+    ["playbackError", "Retry", "play"],
+    ["render", "Capture fails", "failure"],
+    ["failure", "Try again", "input"],
+    ["play", "Pause and switch language", "language"],
+    ["language", "Resume", "play"]
+  ]
+}

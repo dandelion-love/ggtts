@@ -4,6 +4,58 @@ A Hong Kong Cantonese reader wants to check how a passage sounds. They can liste
 
 **Speak** starts audio as the reader generates it. An exact saved match can replay instead. **Render** always starts a new generation, runs without waiting for playback and stays silent until the listener presses Play.
 
+<!-- journey:start -->
+
+## Journey through Reader
+
+```mermaid
+flowchart TD
+  step_input["Choose how to listen"]
+  step_speak["Hear speech as it arrives"]
+  step_render["Generate without sound"]
+  step_completedSpeak["Live read finished"]
+  step_completedRender["Recording ready"]
+  step_stop["Discard partial audio"]
+  step_playbackError["Retry opening the file"]
+  step_play["Play, pause, seek or restart"]
+  step_failure["Generation failed"]
+  step_language["Switch language while paused"]
+  step_input -->|Speak| step_speak
+  step_input -->|Render| step_render
+  step_speak -->|Finish| step_completedSpeak
+  step_render -->|Finish| step_completedRender
+  step_completedSpeak -->|Play| step_play
+  step_completedRender -->|Play| step_play
+  step_speak -->|Stop| step_stop
+  step_render -->|Stop| step_stop
+  step_stop -->|Try again| step_input
+  step_play -->|Open fails| step_playbackError
+  step_playbackError -->|Retry| step_play
+  step_render -->|Capture fails| step_failure
+  step_failure -->|Try again| step_input
+  step_play -->|Pause and switch language| step_language
+  step_language -->|Resume| step_play
+```
+
+Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). Story links show the generated Dart entries. A dash means no standalone story or capture. Device captures come from instrumented builds. Test links identify checks, not run results.
+
+| Step | Widgetbook | Acceptance example | Test | Capture |
+| --- | --- | --- | --- | --- |
+| Choose how to listen | [Enter text](../../apps/widgetbook/lib/reader.g.dart#L7) | [Choose how to hear a passage](reader.feature#L10) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L54) | — |
+| Hear speech as it arrives | [Speak live](../../apps/widgetbook/lib/reader.g.dart#L8) | [Listen to a new passage immediately](reader.feature#L15) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L107) | [Simulation](reader-speak-live.png) |
+| Generate without sound | [Render silently](../../apps/widgetbook/lib/reader.g.dart#L9) | [Prepare quietly even with a saved match](reader.feature#L21) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L139) | [Simulation](reader-render-silently.png) |
+| Live read finished | [Completed Speak](../../apps/widgetbook/lib/reader.g.dart#L10) | [Review a phrase after Speak](reader.feature#L50) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L186) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-speak-idle.png) |
+| Recording ready | [Completed Render](../../apps/widgetbook/lib/reader.g.dart#L11) | [Review a phrase after Render](reader.feature#L51) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L186) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-render-idle.png) |
+| Discard partial audio | [Stop and recover](../../apps/widgetbook/lib/reader.g.dart#L12) | [Cancel an unfinished recording](reader.feature#L28) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L129) | — |
+| Retry opening the file | [Playback error and retry](../../apps/widgetbook/lib/reader.g.dart#L13) | [Retry playback when the file fails to open](reader.feature#L60) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L214) | — |
+| Play, pause, seek or restart | — | [Return to the start of a paused recording](reader.feature#L54) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L186) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-render-paused-seek.png) |
+| Generation failed | — | [Recover from a failed generation](reader.feature#L33) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L309) | — |
+| Switch language while paused | — | [Change the interface language while paused](reader.feature#L67) | [Flutter](../../apps/flutter/test/completed_read_player_test.dart#L134) | [Tab S9](../android/data/language-tabs9-v1.0.12/hong-kong-paused.png) |
+
+[Journey source](reader.json) · [How to update](README.md)
+
+<!-- journey:end -->
+
 ## What the listener sees
 
 In **Journeys → Reader**, open **Enter text** and choose an action. These two Widgetbook previews simulate generation. Neither plays sound.

@@ -51,6 +51,18 @@ Future<void> _seek(WidgetTester tester, double milliseconds) async {
 }
 
 void main() {
+  testWidgets('Readable text enables both Speak and Render', (tester) async {
+    await _open(tester, ReaderScenario.input);
+    final speak = find.byType(FilledButton);
+    final render = find.byType(OutlinedButton);
+    expect(tester.widget<FilledButton>(speak).onPressed, isNull);
+    expect(tester.widget<OutlinedButton>(render).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), '渡輪駛過維港。');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(speak).onPressed, isNotNull);
+    expect(tester.widget<OutlinedButton>(render).onPressed, isNotNull);
+  });
+
   testWidgets('opens the Reader component from the Widgetbook sidebar', (
     tester,
   ) async {

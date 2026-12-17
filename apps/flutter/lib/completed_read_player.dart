@@ -82,7 +82,9 @@ class CompletedReadPlayer extends StatefulWidget {
 }
 
 class CompletedReadPlayerState extends State<CompletedReadPlayer> {
+  static const _playError = 'Completed audio could not play.';
   CompletedReadAudio? _audio;
+  CompletedReadAudio? _failedAudio;
   StreamSubscription<Duration>? _positions;
   StreamSubscription<void>? _completions;
   Future<void>? _operation;
@@ -118,50 +120,82 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     if (duration == null || duration <= Duration.zero) {
       throw const FormatException('Completed audio has no duration');
     }
-    _duration = duration;
+    if (!identical(_failedAudio, audio)) _duration = duration;
   }
 
   void _outputFailed(CompletedReadAudio audio) {
-    if (!mounted || _closing || !identical(_audio, audio)) return;
-    setState(() {
-      _playing = false;
-      _error = 'Completed audio could not play.';
+    if (!mounted ||
+        _closing ||
+        !identical(_audio, audio) ||
+        identical(_failedAudio, audio)) {
+      return;
+    }
+    _failedAudio = audio;
+    final previous = _operation;
+    _track(
+      Future<void>.microtask(() async {
+        await previous;
+        if (identical(_audio, audio)) await _releaseAfterFailure();
+      }),
+    );
+    setState(_resetAfterFailure);
+  }
+
+  void _resetAfterFailure() {
+    _playing = false;
+    _ended = false;
+    _position = Duration.zero;
+    _duration = Duration.zero;
+    _dragMs = null;
+    _error = _playError;
+  }
+
+  Future<void> _releaseAfterFailure() async {
+    try {
+      await _releaseAudio();
+    } catch (_) {
+      // Preserve the playback error if cleanup also fails.
+    }
+  }
+
+  void _track(Future<void> operation) {
+    late final Future<void> tracked;
+    tracked = operation.whenComplete(() {
+      if (!identical(_operation, tracked)) return;
+      _operation = null;
+      if (mounted && !_closing) setState(() {});
     });
+    _operation = tracked;
   }
 
   void _run(Future<void> Function() action) {
     if (_closing || _operation != null) return;
-    _operation =
-        Future<void>.sync(() async {
-          try {
-            _error = null;
-            await action();
-          } catch (_) {
-            _playing = false;
-            _error = 'Completed audio could not play.';
-            try {
-              await _releaseAudio();
-            } catch (_) {
-              // Preserve the useful user-facing error if cleanup also fails.
-            }
-          }
-        }).whenComplete(() {
-          _operation = null;
-          if (mounted && !_closing) setState(() {});
-        });
+    _track(
+      Future<void>.microtask(() async {
+        if (_closing) return;
+        try {
+          _error = null;
+          await action();
+        } catch (_) {
+          _resetAfterFailure();
+          await _releaseAfterFailure();
+        }
+      }),
+    );
     if (mounted) setState(() {});
   }
 
   Future<void> _togglePlay() async {
     await _open();
     final audio = _audio;
-    if (audio == null || _closing) return;
+    if (audio == null || _closing || identical(_failedAudio, audio)) return;
     if (_playing) {
       _playing = false;
       await audio.pause();
       return;
     }
     if (_ended) await _seek(Duration.zero);
+    if (_closing || identical(_failedAudio, audio)) return;
     _playing = true;
     await audio.resume();
   }
@@ -169,8 +203,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   Future<void> _seek(Duration position) async {
     await _open();
     final audio = _audio;
-    if (audio == null || _closing) return;
+    if (audio == null || _closing || identical(_failedAudio, audio)) return;
     await audio.seek(position);
+    if (_closing || identical(_failedAudio, audio)) return;
     _position = position;
     _ended = false;
   }
@@ -178,6 +213,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   Future<void> _releaseAudio() async {
     final audio = _audio;
     _audio = null;
+    _failedAudio = null;
     await _positions?.cancel();
     await _completions?.cancel();
     _positions = null;

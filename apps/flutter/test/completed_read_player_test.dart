@@ -173,6 +173,56 @@ void main() {
     });
   });
 
+  testWidgets('stream failure retires pending playback before a fresh retry', (
+    tester,
+  ) async {
+    final first = TestAudio()..resumeGate = Completer<void>();
+    final second = TestAudio();
+    var opens = 0;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CompletedReadPlayer(
+              path: file.path,
+              enabled: true,
+              createAudio: () => opens++ == 0 ? first : second,
+            ),
+          ),
+        ),
+      );
+      final play = find.byWidgetPredicate(
+        (widget) =>
+            widget is IconButton && widget.tooltip == 'Play completed read',
+      );
+      await tester.tap(play);
+      await pumpUntil(tester, () => first.calls.contains('resume'));
+      first.positionEvents.add(const Duration(seconds: 3));
+      first.positionEvents.addError(StateError('planted stream error'));
+      first.completionEvents.addError(StateError('duplicate error'));
+      await tester.pump();
+      expect(find.text('Completed audio could not play.'), findsOneWidget);
+      expect(tester.widget<IconButton>(play).onPressed, isNull);
+      expect(first.calls, [file.path, 'resume']);
+
+      first.resumeGate!.complete();
+      await pumpUntil(
+        tester,
+        () =>
+            first.calls.last == 'dispose' &&
+            tester.widget<IconButton>(play).onPressed != null,
+      );
+      expect(first.calls.where((call) => call == 'dispose'), hasLength(1));
+      expect(find.text('0:00 / Unavailable'), findsOneWidget);
+      await tester.tap(play);
+      await pumpUntil(tester, () => second.calls.contains('resume'));
+      expect(second.calls, [file.path, 'resume']);
+      expect(find.text('Completed audio could not play.'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await pumpUntil(tester, () => second.calls.last == 'dispose');
+    });
+  });
+
   testWidgets('missing file never creates a playback backend', (tester) async {
     file.deleteSync();
     var opened = false;

@@ -25,6 +25,8 @@ import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'read_progress.dart';
 import 'app_strings.dart';
+import 'voice_references.dart';
+import 'voice_reference_store.dart';
 import 'read_timing.dart';
 import 'read_timing_view.dart';
 import 'queue_controller.dart';
@@ -1412,6 +1414,7 @@ class ReadPage extends StatefulWidget {
     this.createPrepareCancellation,
     this.loadSettings = loadSavedSettings,
     this.openSettingsStore = settingsStore,
+    this.openVoiceStore = VoiceStore.open,
     this.controlEntry,
     this.renderEntry = renderWorker,
     this.residentEntry,
@@ -1453,6 +1456,7 @@ class ReadPage extends StatefulWidget {
   final PrepareCancellation Function()? createPrepareCancellation;
   final Future<Map<String, Object?>> Function() loadSettings;
   final Future<SettingsStore> Function() openSettingsStore;
+  final Future<VoiceStore> Function() openVoiceStore;
   final void Function(SendPort)? controlEntry;
   final void Function(Map<String, Object?>) renderEntry;
   final void Function(SendPort)? residentEntry;
@@ -1883,6 +1887,28 @@ class _ReadPageState extends State<ReadPage>
   int _countedCharacters = 0;
   bool _countedReadable = false;
   String? _speaker;
+  // Recreate the form field after choosing its action row. This restores the
+  // displayed speaker without firing a second selection or dirtying settings.
+  int _voiceMenuRevision = 0;
+
+  Future<void> _openVoiceReferences() async {
+    setState(() => _voiceMenuRevision++);
+    try {
+      final store = await widget.openVoiceStore();
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) =>
+              VoiceReferencesPage(store: store, sound: ReferenceAudio.new),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(appStrings(context).referenceError)),
+      );
+    }
+  }
 
   /// Whether the reader chose the voice on this page (Model default counts).
   bool _speakerPicked = false;
@@ -6222,22 +6248,24 @@ class _ReadPageState extends State<ReadPage>
         _caps?['steering'] == true;
     final colors = Theme.of(context).colorScheme;
     final type = Theme.of(context).textTheme;
-    final voiceControl = DropdownButtonFormField<String>(
-      key: const Key('voice'),
-      initialValue: _speaker ?? '',
-      isExpanded: true,
-      itemHeight: null,
-      decoration: InputDecoration(
-        labelText: strings.readerVoice,
-        labelStyle: TextStyle(color: colors.onSurfaceVariant),
-        filled: true,
-        fillColor: colors.surface,
-        border: const OutlineInputBorder(),
-        isDense: true,
-      ),
-      selectedItemBuilder: (context) => voiceOptions
-          .map(
-            (name) => Align(
+    final voiceControl = KeyedSubtree(
+      key: ValueKey(_voiceMenuRevision),
+      child: DropdownButtonFormField<String>(
+        key: const Key('voice'),
+        initialValue: _speaker ?? '',
+        isExpanded: true,
+        itemHeight: null,
+        decoration: InputDecoration(
+          labelText: strings.readerVoice,
+          labelStyle: TextStyle(color: colors.onSurfaceVariant),
+          filled: true,
+          fillColor: colors.surface,
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+        selectedItemBuilder: (context) => [
+          for (final name in voiceOptions)
+            Align(
               alignment: Alignment.centerLeft,
               child: Text(
                 name.isEmpty ? strings.readerModelDefault : name,
@@ -6246,22 +6274,56 @@ class _ReadPageState extends State<ReadPage>
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-          )
-          .toList(),
-      items: voiceOptions
-          .map(
-            (name) => DropdownMenuItem(
+          const SizedBox.shrink(),
+        ],
+        items: [
+          for (final name in voiceOptions)
+            DropdownMenuItem<String>(
               value: name,
+              enabled: speakerAvailable,
               child: Text(name.isEmpty ? strings.readerModelDefault : name),
             ),
-          )
-          .toList(),
-      onChanged: !_busy && speakerAvailable
-          ? (value) => setState(() {
-              _speaker = value == null || value.isEmpty ? null : value;
-              _speakerPicked = true;
-            })
-          : null,
+          // null is an action, distinct from the empty model-default speaker.
+          DropdownMenuItem<String>(
+            key: const Key('manage_voices'),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Divider(height: 12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    children: [
+                      Icon(Icons.add_circle_outline, color: colors.primary),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          strings.referenceManage,
+                          style: type.titleSmall?.copyWith(
+                            color: colors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        onChanged: _busy
+            ? null
+            : (value) {
+                if (value == null) {
+                  unawaited(_openVoiceReferences());
+                  return;
+                }
+                setState(() {
+                  _speaker = value.isEmpty ? null : value;
+                  _speakerPicked = true;
+                });
+              },
+      ),
     );
     final modelSummary = Row(
       children: [
@@ -6904,7 +6966,6 @@ class _ReadPageState extends State<ReadPage>
                         children: [
                           LayoutBuilder(
                             builder: (context, constraints) {
-                              if (!speakerAvailable) return modelSummary;
                               if (constraints.maxWidth /
                                       MediaQuery.textScalerOf(context)
                                           .scale(1) >=

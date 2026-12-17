@@ -23,7 +23,7 @@ import 'playback_session.dart';
 import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
-import 'read_chart.dart';
+import 'read_progress.dart';
 import 'read_timing.dart';
 import 'read_timing_view.dart';
 import 'queue_controller.dart';
@@ -3161,30 +3161,6 @@ class _ReadPageState extends State<ReadPage>
   /// A read is running: its queue is shown and the page is busy with it.
   bool get _readLive => _busy && _queue.running && !_preparing && !_replayed;
 
-  ReadChartSnapshot _readChartSnapshot() => ReadChartSnapshot(
-    deliveries: _deliveryTimings,
-    live: mounted && _readLive && !_paused,
-    partial: !_readCompleted,
-    streamElapsedMs: _planStreamStartUs == null
-        ? null
-        : (Timeline.now - _planStreamStartUs!) ~/ 1000,
-    expectedPieces:
-        (!_readLive && !_readCompleted) ||
-            _gate.stopRequested ||
-            _deliveryTimings.length >= maxDeliveries
-        ? null
-        : _plannedPieces,
-    expectedEndMs:
-        _gate.stopRequested ||
-            _paused ||
-            !_readLive ||
-            _plannedPieces == null ||
-            _deliveryTimings.length >= _plannedPieces! ||
-            _deliveryTimings.length >= maxDeliveries
-        ? null
-        : _generationEndMs,
-  );
-
   ReadTimingSnapshot? _readTimingSnapshot() {
     if (_readTimingEvents.isEmpty) return null;
     try {
@@ -6305,15 +6281,22 @@ class _ReadPageState extends State<ReadPage>
                           if (_error == null &&
                               (_status != 'Model ready.' ||
                                   _queue.visible)) ...[
-                            // A read shows its chart (#1005), which replaces the
-                            // indeterminate bar; other work keeps the bar, and a
-                            // model download keeps its determinate one.
                             if (!_silentRead &&
-                                (_readLive ||
-                                    (_showEngineDetails &&
-                                        _deliveryTimings.isNotEmpty))) ...[
+                                _readLive &&
+                                !_gate.stopRequested &&
+                                _deliveryTimings.length < maxDeliveries) ...[
                               const SizedBox(height: 10),
-                              ReadChart(snapshot: _readChartSnapshot),
+                              Text(
+                                readProgress(
+                                  _deliveryTimings.length,
+                                  _plannedPieces,
+                                  _paused ? null : _generationEndMs,
+                                  _planStreamStartUs == null
+                                      ? null
+                                      : (Timeline.now - _planStreamStartUs!) ~/ 1000,
+                                ),
+                                key: const Key('read_progress'),
+                              ),
                             ] else if (_busy && !_paused && !_replayed) ...[
                               const SizedBox(height: 10),
                               LinearProgressIndicator(

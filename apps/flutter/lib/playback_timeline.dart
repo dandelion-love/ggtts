@@ -80,9 +80,7 @@ String? realTimeSummary(
 /// The pieces the page keeps for this panel.
 const maxDeliveries = 128;
 
-/// The read's timing details under the read chart: what the timings mean, the
-/// RTF summary, and the latest piece's sampled spectrum. The pieces themselves
-/// are on the chart ([ReadChart]).
+/// Callback summary and the latest sampled spectrum in engine details.
 class PlaybackTimeline extends StatelessWidget {
   const PlaybackTimeline({
     super.key,

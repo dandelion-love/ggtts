@@ -1,0 +1,210 @@
+--- a/apps/flutter/lib/main.dart
++++ b/apps/flutter/lib/main.dart
+@@ -80,6 +80,8 @@
+ import 'system_engine.dart';
+ import 'android_epub_inspection.dart'
+     show AndroidEpubInspection, EpubTokenCleanupException;
++
++final matchedReadProbe = <Map<String, Object?>>[];
+ 
+ void main() => runApp(const ReadApp());
+ 
+@@ -570,7 +572,10 @@
+                   }
+                 },
+                 save: () {
+-                  if (!deferEmpty) pending!.append(piece);
++                  if (!deferEmpty) {
++                    pending!.append(piece);
++                    capturedAudioUs += piece.samples.length * 1000000 ~/ piece.rate;
++                  }
+                 },
+                 handoff: () {
+                   if (deferEmpty) return;
+@@ -861,6 +866,9 @@
+       }
+       port.send({
+         'generationEnded': true,
++        'probeMode': silent ? 'render' : 'speak',
++        'probeGenerationMs': (Timeline.now - streamStartUs!) ~/ 1000,
++        'probeCapturedAudioMs': capturedAudioUs ~/ 1000,
+         if (silent && streamStartUs != null)
+           'silentGenerationMs': (Timeline.now - streamStartUs!) ~/ 1000,
+         if (silent) 'capturedAudioMs': capturedAudioUs ~/ 1000,
+@@ -4392,6 +4400,11 @@
+             continue;
+           }
+           if (message['generationEnded'] == true) {
++            matchedReadProbe.add({
++              'mode': message['probeMode'],
++              'generation_ms': message['probeGenerationMs'],
++              'captured_audio_ms': message['probeCapturedAudioMs'],
++            });
+             if (silent && message['silentGenerationMs'] is int) {
+               _silentGenerationMs = message['silentGenerationMs'] as int;
+               _silentAudioMs = message['capturedAudioMs'] as int?;
+--- a/apps/flutter/integration_test/app_flows_test.dart
++++ b/apps/flutter/integration_test/app_flows_test.dart
+@@ -1,3 +1,5 @@
++import 'package:flutter/services.dart' show rootBundle;
++import 'package:ggtts_app/live_benchmark.dart';
+ // The app's common reads, run on a connected phone with the real engine, the
+ // real models and the app's default settings. tool/device_flows.py drives it
+ // (`flutter test` on the device, plus the system pickers through adb) and
+@@ -695,6 +697,156 @@
+ void main() {
+   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+   setUpAll(_loadTexts);
++  flow('render-speak-probe', (d) async {
++    d.record.notes.add('standalone transport ready');
++    await writeRecord(d.record);
++    final profile = LiveBenchmarkProfile.parse(
++      await rootBundle.loadString(liveBenchmarkProfileAsset),
++    );
++    await d.ready();
++    final player = find.byTooltip('Restart completed read');
++    final initialPlay = find.byTooltip('Play completed read');
++    final slider = find.descendant(
++      of: find.ancestor(of: player, matching: find.byType(Card)).first,
++      matching: find.byType(Slider),
++    );
++    final pause = find.byTooltip('Pause completed read');
++    final resume = find.byTooltip('Resume completed read');
++    final model = find.byKey(const Key('active_codec_runtime'));
++    final runtime = d.text(model);
++    d.record.notes.add('codec runtime: $runtime');
++
++    Future<void> playbackChecks(String mode) async {
++      await d.waitAny([initialPlay], const Duration(seconds: 20), what: 'explicit Play');
++      final before = d.tester.widget<Slider>(slider).value;
++      if (before != 0 || pause.evaluate().isNotEmpty) {
++        throw StateError('Expected an idle completed player');
++      }
++      d.record.screenshots.add(await d.screenshot('completed-$mode-idle'));
++      await d.tap(initialPlay);
++      await d.waitAny([pause], const Duration(seconds: 15), what: 'playing');
++      if (d.tester.widget<Slider>(slider).max < 4000) {
++        throw StateError('Opened playback source did not report duration');
++      }
++      final clock = Stopwatch()..start();
++      while (d.tester.widget<Slider>(slider).value < 500) {
++        if (clock.elapsed > const Duration(seconds: 10)) {
++          throw StateError('Native playback position did not advance');
++        }
++        await d.pump();
++      }
++      d.record.screenshots.add(await d.screenshot('completed-$mode-playing'));
++      await d.tap(pause);
++      await d.waitAny([resume], const Duration(seconds: 8), what: 'paused');
++      final paused = d.tester.widget<Slider>(slider).value;
++      await d.pump(700);
++      final pausedLater = d.tester.widget<Slider>(slider).value;
++      if ((pausedLater - paused).abs() > 250) {
++        throw StateError('Paused player position advanced');
++      }
++      await d.tester.ensureVisible(slider);
++      await d.pump();
++      final bounds = d.tester.getRect(slider);
++      await d.tester.tapAt(bounds.center);
++      await d.pump(900);
++      final seek = d.tester.widget<Slider>(slider).value;
++      final duration = d.tester.widget<Slider>(slider).max;
++      if ((seek - duration / 2).abs() > duration * 0.2) {
++        throw StateError('Seek did not move near the selected midpoint');
++      }
++      d.record.screenshots.add(await d.screenshot('completed-$mode-paused-seek'));
++      await d.tap(player);
++      await d.pump(900);
++      final restarted = d.tester.widget<Slider>(slider).value;
++      if (restarted > 300) throw StateError('Restart did not reset position');
++      await d.waitAny([initialPlay], const Duration(seconds: 8), what: 'ready after restart');
++      await d.tap(initialPlay);
++      await d.waitAny([pause], const Duration(seconds: 12), what: 'play from restart');
++      await d.tap(pause);
++      await d.waitAny([resume, initialPlay], const Duration(seconds: 8), what: 'pause after restart');
++      final resumeButton = resume.evaluate().isNotEmpty ? resume : initialPlay;
++      await d.tap(resumeButton);
++      await d.waitAny([pause], const Duration(seconds: 8), what: 'resumed');
++      await d.waitAny([initialPlay], const Duration(seconds: 55), what: 'ended');
++      final ended = d.tester.widget<Slider>(slider);
++      if ((ended.value - ended.max).abs() > 250) {
++        throw StateError('Completed playback did not end at the file duration');
++      }
++      if (matchedReadProbe.length != 1) {
++        throw StateError('Playback started a fresh generation');
++      }
++      d.record.screenshots.add(await d.screenshot('completed-$mode-ended'));
++      d.record.notes.add('player $mode paused_ms=${paused.round()} paused_later_ms=${pausedLater.round()} seek_ms=${seek.round()} restarted_ms=${restarted.round()} duration_ms=${duration.round()}');
++      await writeRecord(d.record);
++    }
++
++    Future<void> read(LiveBenchmarkText fixture, String button,
++        {bool checkPlayer = false, bool record = true}) async {
++      matchedReadProbe.clear();
++      await d.enterText(fixture.text);
++      FocusManager.instance.primaryFocus?.unfocus();
++      await d.pump(150);
++      await d.waitAny([find.text(button)], const Duration(seconds: 15));
++      await d.tap(find.text(button));
++      await d.waitAny([initialPlay], const Duration(minutes: 4), what: '${fixture.id} $button completion');
++      if (matchedReadProbe.length != 1) {
++        throw StateError('Expected a fresh generation for ${fixture.id} $button');
++      }
++      if (record) {
++        final metric = matchedReadProbe.single;
++        if (metric['mode'] != button.toLowerCase()) {
++          throw StateError('The output mode telemetry is inconsistent');
++        }
++        final library = SavedReads(Directory('${(await readAppSupportDirectory()).path}/reads'));
++        final stages = await library.completedPending();
++        final completed = stages.where((stage) => !stage.invalid && stage.text == fixture.text).toList();
++        if (completed.isEmpty) throw StateError('Completed capture file is missing');
++        final options = completed.first.options;
++        final load = options['load_document'] as Map;
++        final engine = load['load'] as Map;
++        final render = options['render_document'] as Map;
++        d.record.reads.add({
++          'id': fixture.id,
++          'scalars': fixture.text.runes.length,
++          ...metric,
++          'voice': engine['speaker'],
++          'codec_runtime': engine['codec_runtime'],
++          'render_options': render,
++        });
++        await writeRecord(d.record);
++      }
++      if (checkPlayer) await playbackChecks(button.toLowerCase());
++      await d.discard();
++    }
++
++    await read(profile.warmup, 'Render', record: false);
++    for (final spec in [('hk-060-b', ['Speak', 'Render']),
++                        ('hk-025-c', ['Render', 'Speak']),
++                        ('hk-100-c', ['Speak', 'Render'])]) {
++      final fixture = profile.order.singleWhere((clip) => clip.id == spec.$1);
++      for (final button in spec.$2) {
++        await read(fixture, button,
++            checkPlayer: fixture.id == 'hk-060-b');
++      }
++    }
++    final stopFixture = profile.order.singleWhere((clip) => clip.id == 'hk-150-a');
++    await d.enterText(stopFixture.text);
++    FocusManager.instance.primaryFocus?.unfocus();
++    await d.tap(find.text('Render'));
++    await d.waitAny([find.text('Stop')], const Duration(seconds: 20), what: 'render Stop');
++    await d.tap(find.text('Stop'));
++    await d.waitAny([find.text('Read stopped.')], const Duration(seconds: 45), what: 'stopped capture');
++    if (initialPlay.evaluate().isNotEmpty) {
++      throw StateError('Stopped Render exposed a completed player');
++    }
++    final library = SavedReads(Directory('${(await readAppSupportDirectory()).path}/reads'));
++    final stopped = (await library.completedPending()).where((x) => x.text == stopFixture.text);
++    if (stopped.isNotEmpty) throw StateError('Stopped Render exposed a finalized file');
++    d.record.notes.add('Render Stop yielded no playable stage');
++    await writeRecord(d.record);
++  }, timeout: const Duration(minutes: 15));
++
++
+ 
+   // A fresh install has no model: Download model opens the system folder
+   // picker (the runner chooses the test folder in it), installs the default

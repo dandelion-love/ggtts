@@ -80,7 +80,7 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 18 adds opt-in reserve-checked boundary prefetch.
 /// Version 19 adds exact speech-end offsets and shared adaptive playback defaults.
 /// Version 20 adds the separate render timing event callback.
-pub const GGTTS_ABI_VERSION: u32 = 20;
+pub const GGTTS_ABI_VERSION: u32 = 21;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -1231,6 +1231,68 @@ pub unsafe extern "C" fn ggtts_render_opts_timing_cancellable(
     on_piece: Option<PieceFn>,
     piece_user: *mut c_void,
 ) -> i32 {
+    unsafe {
+        render_opts_observed(
+            handle,
+            text,
+            options_json,
+            cancel_id,
+            on_timing,
+            timing_user,
+            on_piece,
+            piece_user,
+            None,
+        )
+    }
+}
+
+/// A plan or piece progress observation. The interpretation of the numeric fields depends on kind.
+pub type ProgressFn = extern "C" fn(user: *mut c_void, kind: u32, index_or_count: u64, value: u64, rate: u32);
+
+/// Stream raw chunks with read progress and optional `ggtts-read-timing/1` events.
+///
+/// # Safety
+/// All strings and callbacks must be valid for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn ggtts_render_opts_progress_cancellable(
+    handle: u64,
+    text: *const c_char,
+    options_json: *const c_char,
+    cancel_id: u64,
+    on_timing: Option<TimingFn>,
+    timing_user: *mut c_void,
+    on_piece: Option<PieceFn>,
+    piece_user: *mut c_void,
+    on_progress: Option<ProgressFn>,
+    progress_user: *mut c_void,
+) -> i32 {
+    unsafe {
+        render_opts_observed(
+            handle,
+            text,
+            options_json,
+            cancel_id,
+            on_timing,
+            timing_user,
+            on_piece,
+            piece_user,
+            Some((on_progress, progress_user)),
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn render_opts_observed(
+    handle: u64,
+    text: *const c_char,
+    options_json: *const c_char,
+    cancel_id: u64,
+    on_timing: Option<TimingFn>,
+    timing_user: *mut c_void,
+    on_piece: Option<PieceFn>,
+    piece_user: *mut c_void,
+    progress: Option<(Option<ProgressFn>, *mut c_void)>,
+) -> i32 {
     guard(|| {
         let signal = if cancel_id == 0 {
             None
@@ -1247,7 +1309,16 @@ pub unsafe extern "C" fn ggtts_render_opts_timing_cancellable(
             Some(json) => Options::from_render_json(json).map_err(refused)?,
         };
         binding::check_document(&doc, false)?;
-        let timing = on_timing.ok_or((GGTTS_ERR_ARG, "timing callback is NULL".into()))?;
+        let progress = match progress {
+            Some((callback, user)) => Some((
+                callback.ok_or((GGTTS_ERR_ARG, "progress callback is NULL".into()))?,
+                user,
+            )),
+            None => {
+                on_timing.ok_or((GGTTS_ERR_ARG, "timing callback is NULL".into()))?;
+                None
+            }
+        };
         let piece = on_piece.ok_or((GGTTS_ERR_ARG, "stream callback is NULL".into()))?;
         let base = defaults().get_or_insert_with(HashMap::new).get(&handle).cloned();
         let mut o = match base {
@@ -1265,8 +1336,38 @@ pub unsafe extern "C" fn ggtts_render_opts_timing_cancellable(
                 |samples: &[f32], rate: u32| piece(piece_user, samples.as_ptr(), samples.len(), rate) == 0;
             let mut timing_sink = |event: &str| {
                 let Ok(event) = CString::new(event) else { return false };
-                timing(timing_user, event.as_ptr()) == 0
+                on_timing.is_some_and(|timing| timing(timing_user, event.as_ptr()) == 0)
             };
+            if let Some((callback, user)) = progress {
+                use ggtts_core::pipeline::ReadProgress;
+                let mut progress_sink = |event| match event {
+                    ReadProgress::Plan {
+                        chunks,
+                        predicted_generation_end_ms,
+                    } => {
+                        callback(user, 0, chunks as u64, predicted_generation_end_ms.unwrap_or(0), 0);
+                    }
+                    ReadProgress::Piece {
+                        index,
+                        trailing_hold_samples,
+                        sample_rate,
+                    } => {
+                        callback(user, 1, index as u64, trailing_hold_samples as u64, sample_rate);
+                    }
+                };
+                return binding::render_document_progress(
+                    engine,
+                    text,
+                    &o,
+                    &mut piece_sink,
+                    on_timing
+                        .is_some()
+                        .then_some(&mut timing_sink as &mut dyn FnMut(&str) -> bool),
+                    Some(&mut progress_sink),
+                    signal.as_ref(),
+                )
+                .map(|_| ());
+            }
             match signal.as_ref() {
                 Some(signal) => binding::render_document_timing_cancellable(
                     engine,
@@ -2548,6 +2649,50 @@ mod cancellation_ffi_tests {
         )
     }
 
+    extern "C" fn cancel_on_plan_progress(user: *mut c_void, kind: u32, count: u64, _: u64, rate: u32) {
+        assert_eq!(kind, 0);
+        assert!(count > 0);
+        assert_eq!(rate, 0);
+        assert_eq!(ggtts_cancel_signal(unsafe { *user.cast::<u64>() }), GGTTS_OK);
+    }
+
+    #[test]
+    fn progress_can_cancel_before_the_first_pcm_with_timing_enabled() {
+        let handle = cancellable_fake_handle();
+        let text = CString::new("First sentence. Second sentence.").unwrap();
+        let options = CString::new(r#"{"output":{"stream":"raw"}}"#).unwrap();
+        let mut token = 0;
+        assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+        let mut audio = CancelOnPiece {
+            token,
+            pieces: Vec::new(),
+            samples: Vec::new(),
+        };
+        let mut events: Vec<serde_json::Value> = Vec::new();
+        let status = unsafe {
+            ggtts_render_opts_progress_cancellable(
+                handle,
+                text.as_ptr(),
+                options.as_ptr(),
+                token,
+                Some(capture_timing_json),
+                (&mut events as *mut Vec<_>).cast(),
+                Some(cancel_on_first_piece),
+                (&mut audio as *mut CancelOnPiece).cast(),
+                Some(cancel_on_plan_progress),
+                (&mut token as *mut u64).cast(),
+            )
+        };
+        assert_eq!(status, GGTTS_ERR_STOPPED);
+        assert!(audio.pieces.is_empty());
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["ev"], "read_start");
+        assert_eq!(events[1]["status"], "cancelled");
+        assert_eq!(events[1]["delivered_samples"], 0);
+        assert_eq!(ggtts_cancel_free(token), GGTTS_OK);
+        assert_eq!(ggtts_free(handle), GGTTS_OK);
+    }
+
     #[test]
     fn timing_observation_preserves_pcm_and_cancellation_after_a_delivered_piece() {
         let text = CString::new("First sentence. Second sentence.").unwrap();
@@ -2606,7 +2751,15 @@ mod cancellation_ffi_tests {
         assert_eq!(events.last().unwrap()["ev"], "read_end");
         assert_eq!(events.last().unwrap()["status"], "cancelled");
         assert_eq!(events.last().unwrap()["delivered_samples"], traced.samples.len());
-        assert_eq!(events.iter().filter(|e| e["ev"] == "piece_stage").count(), 1);
+        let stages = events.iter().filter(|e| e["ev"] == "piece_stage").collect::<Vec<_>>();
+        assert_eq!(stages.len(), 2);
+        assert_eq!(stages[0]["stage"], "delivery");
+        assert_eq!(stages[1]["stage"], "callback");
+        assert!(stages
+            .iter()
+            .all(|stage| stage["order"] == 0 && stage["piece_id"] == "0"));
+        assert_eq!(stages[0]["offset_ms"], stages[1]["offset_ms"]);
+        assert!(stages[1]["duration_ms"].as_u64().is_some());
         assert!(!events
             .iter()
             .any(|e| e["ev"] == "piece_plan" || e["ev"] == "piece_delivery"));

@@ -9,11 +9,91 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import patch
 
 MODULE = pathlib.Path(__file__).with_name("device_flows.py")
 spec = importlib.util.spec_from_file_location("device_flows", MODULE)
 flows = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(flows)
+
+
+class BaselineTest(unittest.TestCase):
+    def test_short_calibration_replays_only_the_historical_filters(self):
+        with patch.dict(flows.os.environ, {}, clear=True), patch.object(flows, "git_head", return_value=""):
+            chosen = [flows.LADDER_FLOW]
+            self.assertNotIn("FLOW_RENDER", flows.flow_defines("clean", chosen))
+            for mode in ("off", "on"):
+                filters = {"FLOW_SIZES": "15,20,25,30", "FLOW_RENDER": mode}
+                flows.os.environ.update(filters)
+                defines = flows.flow_defines("short", chosen)
+                self.assertEqual({k: defines[k] for k in filters}, filters)
+                with self.assertRaises(SystemExit):
+                    flows.flow_defines("mixed", chosen + ["fresh-install"])
+            del flows.os.environ["FLOW_RENDER"]
+            with self.assertRaises(SystemExit):
+                flows.flow_defines("partial", chosen)
+
+    def test_cold_candidate_is_replayable_without_changing_the_reference(self):
+        data = flows.ROOT / "benchmarks/calibration/fold5-30.json"
+        runs = json.loads(data.read_text(encoding="utf-8"))
+        self.assertEqual(len({r["run_id"] for r in runs}), 4)
+        self.assertEqual(len({r["commit"] for r in runs[:3]}), 1)
+        self.assertEqual(len({r["native_sha256"] for r in runs}), 1)
+        labels = {r["label"] for r in flows.ladder()}
+        for run in runs:
+            self.assertFalse(run["dirty"])
+            self.assertEqual(run["model"], "SM-F946W")
+            self.assertLessEqual(max(run["temperature_c"].values()), 33)
+            self.assertCountEqual(run["order"], labels)
+            self.assertEqual(set(run["reads"]), labels)
+            self.assertTrue(all(r["ended"] == "completed" for r in run["reads"].values()))
+            raw = json.loads(data.with_name(f"ladder-{run['run_id']}.json").read_text(encoding="utf-8"))
+            self.assertEqual(raw["commit"], run["commit"])
+            self.assertEqual(raw["native"]["libggtts_ffi.so"], run["native_sha256"])
+            self.assertTrue(raw["ladder_passed"])
+            self.assertFalse(raw["cool_down"]["timed_out"])
+            self.assertEqual(raw["cool_down"]["end"], run["temperature_c"])
+            self.assertEqual([row["label"] for row in raw["reads"]], run["order"])
+            for row in raw["reads"]:
+                self.assertEqual(run["reads"][row["label"]], {
+                    "rtf": flows.parse_rtf(row["rtf_line"]), "first_audio_s": row["first_audio_s"],
+                    "ended": row["ended"],
+                })
+        candidate = json.loads(data.with_name("fold5-30-candidate.json").read_text(encoding="utf-8"))
+        short = sorted(label for label in labels if label.startswith("size 30 "))
+        self.assertEqual(sorted(candidate), short)
+        self.assertEqual(len(short), 3)
+        for metric, expected, later in (("rtf", 1.03, 1.12), ("first_audio_s", 8.9, 10.0)):
+            by_text = [flows._median([r["reads"][label][metric] for r in runs[:3]]) for label in short]
+            self.assertEqual([candidate[label][metric] for label in short], by_text)
+            self.assertEqual(flows._median(by_text), expected)
+            self.assertEqual(flows._median([runs[3]["reads"][label][metric] for label in short]), later)
+
+    def test_incomplete_ladder_never_replaces_a_whole_flow(self):
+        rungs = flows.ladder()
+        reads = [{"label": rung["label"], "ended": "completed", "rtf_line": "RTF 0.9",
+                  "first_audio_s": 1.2} for rung in rungs]
+
+        def report(declared, observed):
+            return {"phone": {"model": "test"}, "commit": "abc", "dirty": False, "ladder": declared,
+                    "flows": [{"name": flows.LADDER_FLOW, "passed": True, "reads": observed}]}
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "baseline.json"
+            source = pathlib.Path(folder) / "report.json"
+            source.write_text(json.dumps(report(rungs, reads)), encoding="utf-8")
+            self.assertEqual(flows.record_baseline(source, "v1", path), 0)
+            original = path.read_bytes()
+            for declared, observed in (
+                (rungs[:-1], reads[:-1]), (rungs, reads[:-1]), (rungs, reads + reads[:1]),
+                (rungs, reads[:-1] + [dict(reads[-1], ended="stopped")]),
+                (rungs, reads[:-1] + [dict(reads[-1], first_audio_s=None)]),
+                (rungs, reads[:-1] + [dict(reads[-1], rtf_line="unmeasured")]),
+                (rungs[:-1] + [dict(rungs[-1], source="wrong")], reads),
+            ):
+                source.write_text(json.dumps(report(declared, observed)), encoding="utf-8")
+                self.assertEqual(flows.record_baseline(source, "v2", path), 1)
+                self.assertEqual(path.read_bytes(), original)
 
 
 class DefinesTest(unittest.TestCase):

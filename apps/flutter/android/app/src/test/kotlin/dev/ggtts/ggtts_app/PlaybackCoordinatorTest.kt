@@ -19,10 +19,14 @@ class PlaybackCoordinatorTest {
         var adaptiveRoute: RouteBaseline? = null
         var headHook: (() -> Unit)? = null
         var writeLimit = Int.MAX_VALUE
+        var failWrite = false
         var probe: RecoveryProbe? = null
         override fun play() {}
         override fun pause() {}
-        override fun write(samples: FloatArray, offset: Int, count: Int) = minOf(count, writeLimit)
+        override fun write(samples: FloatArray, offset: Int, count: Int): Int {
+            check(!failWrite)
+            return minOf(count, writeLimit)
+        }
         override fun head(): Long { headHook?.invoke(); return position }
         override fun presentationValid() = presentationOk
         override fun routeRevision() = revision
@@ -34,6 +38,70 @@ class PlaybackCoordinatorTest {
         override fun flush() {}
         override fun release() { released++ }
     }
+    @Test fun cleanStopIsDistinctFromFailureAndStaleSessions() {
+        val focus = Focus()
+        val sink = Sink().also { it.writeLimit = 0 }
+        val c = PlaybackCoordinator(focus) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        // Fill a bounded queue while output cannot advance, then Stop wins
+        // before the next retry. Its return is linearized by the coordinator.
+        repeat(235) { c.push(id, FloatArray(2048)) }
+        assertEquals(0, c.push(id, FloatArray(1))) // full: the producer must retry
+        assertEquals(0, c.stop(id))
+        assertEquals(-5, c.push(id, FloatArray(1)))
+        assertEquals(0, c.release(id))
+        assertEquals(-3, c.push(id, FloatArray(1)))
+
+        val other = c.reserve()
+        assertEquals(0, c.init(other, 24000))
+        focus.callback!!()
+        assertEquals(-3, c.push(other, FloatArray(1)))
+        assertEquals(-1, c.stop(other))
+        assertEquals(-3, c.push(other, FloatArray(1)))
+        c.release(other)
+    }
+
+    @Test fun outputTimingFencesRouteResetLateSessionsAndFailedWrites() {
+        val tracks = mutableListOf<Sink>()
+        lateinit var route: () -> Unit
+        val c = PlaybackCoordinator(Focus()) { _, listener ->
+            route = listener
+            Sink().also { tracks.add(it) }
+        }
+        val first = c.reserve()
+        assertNull(c.outputTiming(first))
+        assertEquals(0, c.init(first, 24000))
+        val sink = tracks.single()
+        sink.adaptiveRoute = RouteBaseline().also { it.initialEvent(1) }
+        assertEquals(8, c.push(first, FloatArray(8)))
+        sink.position = 4
+        assertArrayEquals(longArrayOf(0, 8, 8, 0, 4, 0), c.outputTiming(first))
+        sink.position = 2
+        assertArrayEquals(longArrayOf(0, 8, 8, 0, -1, 0), c.outputTiming(first))
+        assertEquals(1, c.status(first)) // Reading a bad diagnostic cursor does not stop playback.
+        sink.position = 5
+        assertArrayEquals(longArrayOf(0, 8, 8, 0, -1, 0), c.outputTiming(first))
+        sink.revision = 1
+        sink.presentationOk = false
+        sink.adaptiveRoute!!.initialEvent(2)
+        route()
+        assertArrayEquals(longArrayOf(1, 8, 8, 0, -1, 0), c.outputTiming(first))
+        assertEquals(0, c.stop(first))
+        assertNull(c.outputTiming(first))
+        assertEquals(0, c.release(first))
+
+        val second = c.reserve()
+        assertNotEquals(first, second)
+        assertEquals(0, c.init(second, 24000))
+        assertNull(c.outputTiming(first))
+        assertArrayEquals(longArrayOf(0, 0, 0, 0, 0, 0), c.outputTiming(second))
+        tracks.last().failWrite = true
+        assertEquals(-3, c.push(second, FloatArray(1)))
+        assertNull(c.outputTiming(second))
+        c.release(second)
+    }
+
     @Test fun adaptiveSnapshotBoundsAndLifecycle() {
         val sink = Sink()
         val c = PlaybackCoordinator(Focus()) { _, _ -> sink }

@@ -332,6 +332,29 @@ fn refilled_chunks_give_what_each_gives_alone() {
             "chunk {i} streamed a frame after its end"
         );
     }
+    // Four physical rows stay allocated. Refill gives four passes at occupancy 4,
+    // three at occupancy 3, six at occupancy 2 and two at occupancy 1.
+    let times = t.take_component_times();
+    if ggtts_qwen3_tts::timers::ENABLED {
+        let times = times.unwrap();
+        let bins = times.batch_by_live_rows.unwrap();
+        let expected = [2, 6, 3, 4];
+        assert_eq!(std::array::from_fn(|i| bins[i].talker_steps), expected);
+        assert_eq!(std::array::from_fn(|i| bins[i].code_predictor_calls), expected);
+        assert_eq!(times.talker_steps, expected.iter().sum::<u64>());
+        assert_eq!(times.code_predictor_calls, times.talker_steps);
+        assert_eq!(
+            times.talker_step_ns,
+            bins.iter().map(|b| b.talker_step_ns).sum::<u128>()
+        );
+        assert_eq!(
+            times.code_predictor_ns,
+            bins.iter().map(|b| b.code_predictor_ns).sum::<u128>()
+        );
+        assert!(times.code_predictor_prefill_ns.is_some());
+    } else {
+        assert_eq!(times, None);
+    }
     // Chunk 4 starts in chunk 0's row while chunk 3 is still drawn.
     let events = events.into_inner();
     let first4 = events.iter().position(|&e| e == ("frame", 4)).unwrap();

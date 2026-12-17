@@ -254,6 +254,52 @@ void main() {
       await harness.close();
     }
   });
+  for (final size in [const Size(320, 640), const Size(640, 360)]) {
+    testWidgets(
+      'active Stop stays reachable while diagnostics scroll at $size',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final harness = await Harness.start(tester, enlargedText: true);
+        try {
+          await tester.ensureVisible(
+            find.byKey(const Key('advanced_controls')),
+          );
+          await tester.tap(find.byKey(const Key('advanced_controls')));
+          await tester.pumpAndSettle();
+          final diagnosticsSwitch = find.descendant(
+            of: find.byKey(const Key('playback_diagnostics')),
+            matching: find.byType(Switch),
+          );
+          await tester.ensureVisible(diagnosticsSwitch);
+          expect(diagnosticsSwitch.hitTestable(), findsOneWidget);
+          await tester.tap(diagnosticsSwitch);
+          await tester.pump();
+          await harness.speak();
+          await harness.waitFor('worker');
+          await tester.drag(
+            find.byKey(const Key('activity_scroll')),
+            const Offset(0, -300),
+          );
+          await tester.pump();
+          final pinned = find.byKey(const Key('pinned_stop'));
+          expect(pinned.hitTestable(), findsOneWidget);
+          expect(
+            tester.getBottomRight(pinned).dy,
+            lessThanOrEqualTo(size.height),
+          );
+          await tester.tap(pinned);
+          await harness.waitFor('stop');
+          harness.worker!.send('stopped');
+          await harness.waitText('Read stopped.');
+          expect(tester.takeException(), isNull);
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+  }
   testWidgets('book playback and chapter navigation fit enlarged text', (
     tester,
   ) async {
@@ -269,6 +315,8 @@ void main() {
     );
     try {
       expect(find.text('Open book'), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('Open EPUB'));
+      expect(find.byTooltip('Open EPUB').hitTestable(), findsOneWidget);
       await tester.tap(find.byTooltip('Open EPUB'));
       await tester.pumpAndSettle();
       expect(find.text('Change book'), findsOneWidget);
@@ -282,7 +330,9 @@ void main() {
       await harness.waitFor('worker');
       expect(
         tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Change book'))
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Change book'),
+            )
             .onPressed,
         isNull,
       );
@@ -358,6 +408,11 @@ void main() {
       }
       expect(find.text('1 / 2 · One'), findsOneWidget);
       expect(find.byKey(const Key('resume_following')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('resume_following')));
+      expect(
+        find.byKey(const Key('resume_following')).hitTestable(),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('resume_following')));
       await tester.pump();
       await harness.waitText('2 / 2 · Two');
@@ -405,6 +460,11 @@ void main() {
       harness.followMonitor!.send(7);
       await harness.tick();
       expect(find.text('1 / 2 · One'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('resume_following')));
+      expect(
+        find.byKey(const Key('resume_following')).hitTestable(),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('resume_following')));
       await tester.pump();
       expect(find.text('2 / 2 · Two'), findsOneWidget);
@@ -562,6 +622,11 @@ void main() {
       await tester.tap(find.byTooltip('Previous chapter'));
       await tester.pump();
       expect(find.byKey(const Key('resume_following')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('resume_following')));
+      expect(
+        find.byKey(const Key('resume_following')).hitTestable(),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('resume_following')));
       await tester.pump();
       expect(find.text('2 / 2 · Two'), findsOneWidget);
@@ -784,6 +849,118 @@ void main() {
     }
   });
 
+  testWidgets(
+    'replay handoff observation belongs to the current successful play',
+    (tester) async {
+      final play = Completer<void>();
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        replayTesting: true,
+        replayPlay: (_) => play.future,
+      );
+      ReplayHandoffObservation observation() =>
+          tester.state(find.byType(ReadPage)) as ReplayHandoffObservation;
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        final firstId = observation().readIdForTesting;
+        expect(observation().replayHandoffForTesting, isNull);
+        await harness.speak();
+        await harness.waitText('Playing the saved read…');
+        expect(observation().readIdForTesting, greaterThan(firstId));
+        expect(observation().replayHandoffForTesting, isNull);
+        play.complete();
+        await tester.pump();
+        expect(
+          observation().replayHandoffForTesting?.$1,
+          observation().readIdForTesting,
+        );
+        await harness.tap('Stop');
+        await harness.waitText('Replay stopped.');
+      } finally {
+        if (!play.isCompleted) play.complete();
+        await harness.close();
+      }
+    },
+  );
+
+  testWidgets(
+    'failed replay falls back to render without a handoff observation',
+    (tester) async {
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        replayTesting: true,
+        replayPlay: (_) async => throw StateError('play failed'),
+      );
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        await harness.speak();
+        await harness.waitFor('worker', count: 2);
+        final observation =
+            tester.state(find.byType(ReadPage)) as ReplayHandoffObservation;
+        expect(observation.replayHandoffForTesting, isNull);
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        expect(observation.replayHandoffForTesting, isNull);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  testWidgets('saved replay hides live diagnostics and stops cleanly', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      adaptive: true,
+      replayTesting: true,
+    );
+    try {
+      await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
+      await tester.tap(find.byKey(const Key('advanced_controls')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('playback_diagnostics')));
+      await tester.tap(find.byKey(const Key('playback_diagnostics')));
+      await tester.pumpAndSettle();
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.speak();
+      await harness.waitText('Playing the saved read…');
+      expect(find.widgetWithText(FilledButton, 'Stop'), findsOneWidget);
+      expect(find.text('Speak'), findsNothing);
+      expect(find.text('Save read'), findsNothing);
+      expect(find.text('Discard read'), findsNothing);
+      expect(find.text('Buffer starting'), findsNothing);
+      expect(find.text('Output queue unavailable'), findsNothing);
+      expect(find.textContaining('Render buffer:'), findsNothing);
+      expect(find.textContaining('Waiting for first audio'), findsNothing);
+      expect(find.text('Details'), findsNothing);
+      expect(
+        find.byKey(const Key('read_timing_provisional_unavailable')),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('read_timing_unavailable')), findsNothing);
+      await harness.tap('Stop');
+      await harness.waitText('Replay stopped.');
+      expect(find.text('Render again'), findsOneWidget);
+      expect(find.text('Save read'), findsOneWidget);
+      expect(find.text('Discard read'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await harness.close();
+    }
+  });
   testWidgets('multiple completed reads survive another failure and restart', (
     tester,
   ) async {
@@ -1210,6 +1387,8 @@ class Harness {
     bool holdStop = false,
     bool cancellable = true,
     bool realPending = false,
+    bool replayTesting = false,
+    Future<void> Function(String)? replayPlay,
     bool failRecovery = false,
     bool delayInitial = false,
     bool delayManagerScan = false,
@@ -1269,7 +1448,7 @@ class Harness {
       holdStop,
     );
     final fakeRender = realPending
-        ? makePendingRender(eventPort)
+        ? makePendingRender(eventPort, replayTesting: replayTesting)
         : makeFakeRender(eventPort);
     final choiceStore = MemoryReaderSettings(
       playbackPrebufferMs != null
@@ -1297,6 +1476,8 @@ class Harness {
               )
             : null,
         home: ReadPage(
+          replayPlayForTesting:
+              replayPlay ?? (replayTesting ? (_) async {} : null),
           offlineExportEnabledOverride: offlineExportEnabled,
           offlineBookPicker: offlineBookPicker,
           offlineSavePicker: offlineSavePicker,
@@ -1710,17 +1891,25 @@ void Function(Map<String, Object?>) makeFollowMonitor(
   };
 }
 
-void Function(Map<String, Object?>) makePendingRender(SendPort eventPort) {
+void Function(Map<String, Object?>) makePendingRender(
+  SendPort eventPort, {
+  bool replayTesting = false,
+}) {
   return (request) {
     final commands = ReceivePort();
     final parent = request['port'] as SendPort;
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) async {
       if (command == 'done') {
-        final pending = await SavedReads(
-          Directory(request['library'] as String),
-        ).begin(text: request['text'] as String, options: {});
+        final pending =
+            await SavedReads(Directory(request['library'] as String)).begin(
+              text: request['text'] as String,
+              options: replayTesting
+                  ? Map<String, Object?>.from(request['options'] as Map)
+                  : {},
+            );
         pending.append(Pcm(Float32List.fromList([0.1, -0.1]), 24000));
+        if (replayTesting) parent.send({'adaptiveSafe': true});
         parent.send({'done': true, 'token': pending.finish()});
       } else if (command == 'unsupported') {
         parent.send({'error': 'planted failure'});

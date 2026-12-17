@@ -113,7 +113,7 @@
       }
     },
     "components": {
-      "description": "Time each frame-level component took inside generation, summed over every draw of every chunk, with its call count, so a per-frame figure is the total divided by the count. Measured at each component's interface by the engine itself. A field is null when the engine has no such component (Kitten, fake) or the build compiled the timers out (feature untimed), never 0. See docs/timing-and-logging.md.",
+      "description": "Generation component wall times and pass counts. Each batched graph counts once across all rows. An unmeasured value is null. See docs/timing-and-logging.md.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -142,6 +142,49 @@
         },
         "code_predictor_prefill_ns": {
           "$ref": "#/$defs/optional_count"
+        },
+        "batch_by_live_rows": {
+          "description": "Padded batch graph time and pass counts grouped by the number of live rows. Scalar draws contribute only to the component totals. Null when no timed batch ran. Older reports omit this field.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 4,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "live_rows",
+              "talker_steps",
+              "talker_step_ns",
+              "code_predictor_calls",
+              "code_predictor_ns"
+            ],
+            "properties": {
+              "live_rows": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16
+              },
+              "talker_steps": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "talker_step_ns": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "code_predictor_calls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "code_predictor_ns": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
         }
       }
     },

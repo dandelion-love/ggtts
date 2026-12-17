@@ -50,6 +50,7 @@ struct Gen {
     rows: usize,
     /// Reports frame-level component times, each field 1 per call, as an engine with timers does.
     components: bool,
+    batch_occupancy: Option<usize>,
     /// What [`ChunkGenerator::auto_batches`] answers: the device profile asking `auto` to batch (#885).
     auto_batches: bool,
     /// Whether [`ChunkGenerator::generate_batch`] reports each row's end as it stops; `false` is an engine that
@@ -111,6 +112,7 @@ impl SplitFake {
                 rendezvous: false,
                 rows: 1,
                 components: false,
+                batch_occupancy: None,
                 auto_batches: false,
                 row_ends: true,
                 refills: false,
@@ -172,6 +174,17 @@ impl ChunkGenerator for Gen {
         self.refills
     }
     fn take_component_times(&mut self) -> Option<ggtts_core::components::ComponentTimings> {
+        use ggtts_core::components::{BatchComponentTimings, MAX_TIMED_BATCH_ROWS};
+        let batch_by_live_rows = self.batch_occupancy.take().map(|live| {
+            let mut bins = [BatchComponentTimings::default(); MAX_TIMED_BATCH_ROWS];
+            bins[live - 1] = BatchComponentTimings {
+                talker_steps: 1,
+                talker_step_ns: 1,
+                code_predictor_calls: 1,
+                code_predictor_ns: 1,
+            };
+            bins
+        });
         self.components.then_some(ggtts_core::components::ComponentTimings {
             talker_prefill_ns: Some(1),
             talker_step_ns: Some(1),
@@ -179,6 +192,7 @@ impl ChunkGenerator for Gen {
             code_predictor_ns: Some(1),
             code_predictor_calls: Some(1),
             code_predictor_prefill_ns: Some(1),
+            batch_by_live_rows,
         })
     }
     /// Exact, unlike the engine's: each row is the draw [`generate`](ChunkGenerator::generate) gives, so a batched
@@ -222,6 +236,7 @@ impl ChunkGenerator for Gen {
                 wait_for(&self.log, "carried block");
             }
         }
+        self.batch_occupancy = Some(reqs.len().min(self.rows));
         self.log.lock().unwrap().lines.push("end of batch".into());
         Ok(CancelOutcome::Completed(out))
     }
@@ -621,31 +636,34 @@ fn c2_each_piece_arrives_before_chunk_k_plus_2_begins() {
 #[test]
 fn c3_a_cancelled_render_stops_with_nothing_further_kept() {
     let paragraphs = &stories()[2];
-    let mut e = SplitFake::new(0);
-    let opts = opts_for("overlapped", 0);
-    let signal = CancelSignal::new();
-    let mut cancel_after_first = |_: usize| {
-        signal.cancel();
-        Ok(())
-    };
-    let r = run(
-        &mut e,
-        paragraphs,
-        &opts,
-        &mut DurationJudge,
-        Some(&signal),
-        Some(&mut cancel_after_first),
-    );
-    assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
-    assert_eq!(r.pieces, [0]);
-    assert!(!e.lines().iter().any(|l| l.starts_with("gen 2 ")));
+    for observe in [false, true] {
+        let mut e = SplitFake::new(0);
+        let mut opts = opts_for("overlapped", 0);
+        opts.measure_timings = observe;
+        let signal = CancelSignal::new();
+        let mut cancel_after_first = |_: usize| {
+            signal.cancel();
+            Ok(())
+        };
+        let r = run(
+            &mut e,
+            paragraphs,
+            &opts,
+            &mut DurationJudge,
+            Some(&signal),
+            Some(&mut cancel_after_first),
+        );
+        assert!(matches!(r.read, Err(RenderError::Stopped)), "{:?}", r.read.err());
+        assert_eq!(r.pieces, [0]);
+        assert!(!e.lines().iter().any(|l| l.starts_with("gen 2 ")));
 
-    let mut e = SplitFake::new(0);
-    let signal = CancelSignal::new();
-    signal.cancel();
-    let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, Some(&signal), None);
-    assert!(matches!(r.read, Err(RenderError::Stopped)));
-    assert!(e.lines().is_empty(), "{:?}", e.lines());
+        let mut e = SplitFake::new(0);
+        let signal = CancelSignal::new();
+        signal.cancel();
+        let r = run(&mut e, paragraphs, &opts, &mut DurationJudge, Some(&signal), None);
+        assert!(matches!(r.read, Err(RenderError::Stopped)));
+        assert!(e.lines().is_empty(), "{:?}", e.lines());
+    }
 }
 
 /// A judge that faults after its first draw.
@@ -1229,6 +1247,23 @@ fn batched_records_its_batches_and_every_component() {
     }
 }
 
+#[test]
+fn no_component_timers_stay_null_across_schedulers() {
+    for scheduler in ["sequential", "overlapped", "batched"] {
+        let mut e = batching(4);
+        let mut opts = opts_for(scheduler, 0);
+        opts.measure_timings = true;
+        let read = run_untraced(&mut e, &stories()[2], &opts).read.unwrap();
+        let timings = read.timings.unwrap();
+        assert!(timings.components.is_none(), "{scheduler}");
+        let report = ggtts_core::components::ComponentTimings::report(timings.components.as_ref());
+        assert!(
+            report.as_object().unwrap().values().all(serde_json::Value::is_null),
+            "{scheduler}: {report}"
+        );
+    }
+}
+
 /// #885: `auto` runs `batched` only for an engine whose device profile asks for it, on a read of at least two chunks (#971)
 /// that `batched` can run; anything else runs as before (overlapped), never refused. The record then names `batched`,
 /// picked by `auto`. On this exact fake the samples are `sequential`'s either way.
@@ -1524,6 +1559,97 @@ fn a_later_rows_decode_can_finish_before_an_earlier_row_without_reordering_outpu
     );
 }
 
+/// The same monotonic origin follows the true row-stop and decoder worker clocks.
+#[test]
+fn piece_stage_observations_follow_planted_delays_and_keep_delivery_order() {
+    use ggtts_core::read_timing::{events_for_observed_read, ObservedBoundaries};
+    use std::time::Instant;
+
+    struct DelayedJudge(u64);
+    impl Judge for DelayedJudge {
+        fn judge(&mut self, p: &Profile, samples: &[f32], rate: u32, text: &str) -> ggtts_core::audio::Judgement {
+            std::thread::sleep(Duration::from_millis(self.0));
+            DurationJudge.judge(p, samples, rate, text)
+        }
+    }
+
+    let paragraphs = &stories()[2];
+    let observe = |row_delay, decode_delay, judge_delay, row_ends, enabled| {
+        let mut engine = batching(4);
+        engine.gen.refills = true;
+        engine.gen.reverse_ends = true;
+        engine.gen.row_ends = row_ends;
+        engine.gen.delay = Duration::from_millis(row_delay);
+        engine.dec.delay = Duration::from_millis(decode_delay);
+        let profile = *engine.profile();
+        let plan = plan_story(&profile, paragraphs).unwrap();
+        let origin = Instant::now();
+        let mut callbacks = Vec::new();
+        let mut opts = opts_for("batched", 0);
+        opts.measure_timings = enabled;
+        let result = run(
+            &mut engine,
+            paragraphs,
+            &opts,
+            &mut DelayedJudge(judge_delay),
+            Some(&CancelSignal::new()),
+            Some(&mut |_| {
+                callbacks.push(origin.elapsed().as_millis() as u64);
+                Ok(())
+            }),
+        );
+        assert_eq!(result.pieces, [0, 1, 2, 3, 4, 5]);
+        let read = result.read.unwrap();
+        let values = events_for_observed_read(
+            "r0",
+            &read,
+            &plan,
+            &paragraphs.join("\n"),
+            &profile,
+            &callbacks,
+            Some(ObservedBoundaries {
+                origin,
+                callback_end_ms: &callbacks,
+            }),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|event| event.to_json())
+        .collect::<Vec<_>>();
+        (values, bits(&read.samples))
+    };
+    let (stages, traced_pcm) = observe(90, 20, 40, true, true);
+    let (old, untraced_pcm) = observe(0, 0, 0, false, false);
+    assert_eq!(traced_pcm, untraced_pcm, "timing must preserve all PCM bits");
+    let (no_row_callback, _) = observe(0, 0, 0, false, true);
+    fn stage(events: &[Value], order: u64, stage: &str) -> Value {
+        events
+            .iter()
+            .find(|v| v["ev"] == "piece_stage" && v["order"] == order && v["stage"] == stage)
+            .unwrap()
+            .clone()
+    }
+    let offset = |i, name| stage(&stages, i, name)["offset_ms"].as_u64().unwrap();
+    let duration = |i, name| stage(&stages, i, name)["duration_ms"].as_u64().unwrap();
+    assert!(offset(1, "row_completion") >= offset(2, "row_completion") + 89);
+    assert!(offset(2, "decode") + duration(2, "decode") < offset(1, "row_completion"));
+    assert!(duration(2, "decode") >= 19);
+    assert!(duration(2, "judge") >= 39);
+    assert_eq!(offset(2, "ordered_wait"), offset(2, "decode") + duration(2, "decode"));
+    assert!(duration(2, "ordered_wait") >= 80);
+    assert!(offset(2, "ordered_wait") + duration(2, "ordered_wait") <= offset(2, "judge"));
+    assert!(offset(2, "judge") + duration(2, "judge") <= offset(2, "piece_ready"));
+    assert!(offset(2, "piece_ready") <= offset(2, "delivery"));
+    assert!(offset(1, "delivery") <= offset(2, "delivery"));
+    assert_eq!(stage(&stages, 2, "generate")["status"], "unsupported");
+    assert_eq!(stage(&no_row_callback, 2, "row_completion")["status"], "unsupported");
+    for name in ["row_completion", "decode", "judge", "ordered_wait", "piece_ready"] {
+        let missing = stage(&old, 2, name);
+        assert_eq!(missing["status"], "unsupported");
+        assert!(missing.get("offset_ms").is_none() && missing.get("duration_ms").is_none());
+    }
+}
+
 #[test]
 fn cancelling_after_an_early_batch_piece_stops_later_delivery() {
     let paragraphs = &stories()[2];
@@ -1608,6 +1734,21 @@ fn early_row_redraw_preserves_order_and_component_accounting() {
     let components = timing.components.unwrap();
     assert_eq!(components.talker_steps, Some(3));
     assert_eq!(components.code_predictor_calls, Some(3));
+    assert_eq!(components.live_row_calls(), (Some(6), Some(6)));
+    let report = ggtts_core::components::ComponentTimings::report(Some(&components));
+    let bins = report["batch_by_live_rows"].as_array().unwrap();
+    assert_eq!(bins.len(), 4);
+    assert_eq!(bins[3]["live_rows"], 4);
+    for stage in [
+        "talker_steps",
+        "talker_step_ns",
+        "code_predictor_calls",
+        "code_predictor_ns",
+    ] {
+        assert_eq!(bins[3][stage], 1);
+        assert_eq!(report[stage], 3);
+        assert!(bins[..3].iter().all(|bin| bin[stage] == 0));
+    }
 }
 
 #[test]

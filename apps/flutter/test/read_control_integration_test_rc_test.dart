@@ -63,7 +63,9 @@ void main() {
         var i = 0;
         i < 100 &&
             find
-                .textContaining('Generation: RTF 2.38 (slowest recent)')
+                .textContaining(
+                  'Generation: RTF 2.38 (slowest of last 3 windows)',
+                )
                 .evaluate()
                 .isEmpty;
         i++
@@ -81,7 +83,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.textContaining('Generation: RTF 2.38 (slowest recent)'),
+        find.textContaining('Generation: RTF 2.38 (slowest of last 3 windows)'),
         findsOneWidget,
       );
     } finally {
@@ -101,7 +103,9 @@ void main() {
           var i = 0;
           i < 100 &&
               find
-                  .textContaining('Generation: RTF 2.38 (slowest recent)')
+                  .textContaining(
+                    'Generation: RTF 2.38 (slowest of last 3 windows)',
+                  )
                   .evaluate()
                   .isEmpty;
           i++
@@ -142,7 +146,9 @@ void main() {
         var i = 0;
         i < 100 &&
             find
-                .textContaining('Generation: RTF 2.38 (slowest recent)')
+                .textContaining(
+                  'Generation: RTF 2.38 (slowest of last 3 windows)',
+                )
                 .evaluate()
                 .isEmpty;
         i++
@@ -150,7 +156,7 @@ void main() {
         await harness.tick();
       }
       expect(
-        find.textContaining('Generation: RTF 2.38 (slowest recent)'),
+        find.textContaining('Generation: RTF 2.38 (slowest of last 3 windows)'),
         findsOneWidget,
       );
       harness.worker!.send('adaptive-safe-failure');
@@ -179,6 +185,7 @@ void main() {
         await harness.speak();
         await harness.waitFor('worker');
         await harness.tap('Details');
+        expect(find.text('Buffer starting'), findsOneWidget);
         harness.worker!.send('direct-future');
         harness.worker!.send('direct-old');
         await tester.pump(const Duration(milliseconds: 100));
@@ -186,6 +193,7 @@ void main() {
           find.textContaining('First audio handed to output'),
           findsNothing,
         );
+        expect(find.text('Buffer starting'), findsOneWidget);
         harness.worker!.send('direct-handoff');
         for (
           var i = 0;
@@ -201,6 +209,8 @@ void main() {
         }
         final found = find.textContaining('First audio handed to output');
         expect(found, findsOneWidget);
+        expect(find.text('Buffer starting'), findsNothing);
+        expect(find.text('Output queue unavailable'), findsOneWidget);
         final value = tester.widget<Text>(found).data;
         harness.worker!.send('delayed-relay');
         await tester.pump(const Duration(milliseconds: 50));

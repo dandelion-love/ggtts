@@ -86,7 +86,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(tester.widget<Icon>(find.byType(Icon)).color, Colors.red);
+    expect(
+      tester.widget<Icon>(find.byType(Icon)).color,
+      Theme.of(tester.element(find.text('Buffer empty'))).colorScheme.error,
+    );
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
@@ -97,6 +100,47 @@ void main() {
       ),
     );
     expect(find.text('Buffer 1.5 s'), findsOneWidget);
-    expect(find.byType(Icon), findsNothing);
+    expect(find.byIcon(Icons.layers_outlined), findsOneWidget);
+    expect(find.byType(FilledButton), findsNothing);
+    expect(find.text('Buffer 1.5 s'), findsOneWidget);
+  });
+  testWidgets('passive status stays legible at large text in both themes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 240);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: brightness),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: const Scaffold(
+            body: SoftwareQueueStatus(
+              value: QueueDisplay(QueueDisplayState.unknown),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Output queue unavailable'), findsOneWidget);
+      expect(find.bySemanticsLabel('Output queue unavailable'), findsOneWidget);
+      expect(find.byType(FilledButton), findsNothing);
+      final icon = tester.widget<Icon>(find.byIcon(Icons.layers_outlined));
+      final colors = Theme.of(
+        tester.element(find.text('Output queue unavailable')),
+      ).colorScheme;
+      final a = icon.color!.computeLuminance();
+      final b = colors.surface.computeLuminance();
+      final contrast =
+          (a > b ? a + .05 : b + .05) / (a > b ? b + .05 : a + .05);
+      expect(contrast, greaterThanOrEqualTo(3));
+      expect(tester.takeException(), isNull);
+    }
+    semantics.dispose();
   });
 }

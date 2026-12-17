@@ -1,7 +1,28 @@
 // These observations describe software output, not sound.
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'ggtts.dart';
+
+enum AdaptiveFailureStage { read, drain, consumer, monitor }
+
+/// Log a bounded failure record. Exception messages and option keys can
+/// include user text or paths and belong only in Technical details.
+String adaptiveFailureLog(AdaptiveFailureStage stage, Object error) {
+  final (cause, code) = switch (error) {
+    TimeoutException() => ('timeout', '${stage.name}_timeout'),
+    GgttsException(:final code) when code >= -20 && code < 0 => (
+      'native',
+      'ggtts_$code',
+    ),
+    GgttsException() => ('native', 'native_unknown'),
+    UnsupportedError() => ('unsupported', 'unsupported_operation'),
+    ArgumentError() => ('invalid_argument', 'invalid_argument'),
+    StateError() => ('invalid_state', 'invalid_state'),
+    _ => ('unexpected', 'unknown'),
+  };
+  return 'ggtts-read event=adaptive_failure stage=${stage.name} cause=$cause code=$code';
+}
 
 abstract interface class AdaptiveProducerPort {
   void generationStart();
@@ -121,7 +142,7 @@ String adaptiveRateLabel(int? millionths, bool stale) {
 /// conservative recent figure, not the read's overall RTF.
 String adaptiveRtfLabel(int millionths) {
   if (millionths <= 0) return 'no audio in the recent windows';
-  return 'RTF ${(1000000 / millionths).toStringAsFixed(2)} (slowest recent)';
+  return 'RTF ${(1000000 / millionths).toStringAsFixed(2)} (slowest of last 3 windows)';
 }
 
 /// What the producer allows past the audio still to play when it waits for the

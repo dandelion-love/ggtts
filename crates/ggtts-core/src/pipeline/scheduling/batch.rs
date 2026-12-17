@@ -1,9 +1,9 @@
 //! Batched generation and ordered delivery of decoded work.
 
 use super::super::{
-    draw_shift, finish_chunk, generate_draw, judge_draw, ChunkDraws, ChunkGenerator, ChunkRequest, Codes, EngineError,
-    Generated, GeneratedDraw, Halves, Judge, Keep, Observers, Pcm, PlannedChunk, Profile, RenderError, RenderOptions,
-    Scheduler, SeedSource, StageTimings, Stop, Work,
+    draw_shift, finish_chunk, generate_draw, judge_draw, ChunkDraws, ChunkGenerator, ChunkRequest, Codes, DecodeTime,
+    EngineError, Generated, GeneratedDraw, Halves, Judge, Keep, Observers, Pcm, PlannedChunk, Profile, RenderError,
+    RenderOptions, Scheduler, SeedSource, StageTimings, Stop, Work,
 };
 
 /// `render.scheduler` `batched` (#814): the plan's first chunk drawn alone, so first audio waits for one chunk, then
@@ -102,10 +102,10 @@ struct Waiting {
 }
 
 /// One draw's decode as the worker hands it back: its codes, its samples and the decode's wall time.
-type DecodeResult = (Codes, Result<Pcm, EngineError>, std::time::Duration);
+type DecodeResult = (Codes, Result<Pcm, EngineError>, DecodeTime);
 
 /// A decode tagged with the (chunk, draw) it belongs to.
-type TaggedDecode = ((u32, u32), Codes, Result<Pcm, EngineError>, std::time::Duration);
+type TaggedDecode = ((u32, u32), Codes, Result<Pcm, EngineError>, DecodeTime);
 
 /// Work for the decode worker: a whole draw's codes, or (`render.batch_decode` `carried`, #977) one block of a
 /// batched draw's frames as they are generated, at its frame position.
@@ -123,6 +123,7 @@ struct Carry {
     frames: usize,
     sent: Vec<u16>,
     spent: std::time::Duration,
+    first_block: Option<std::time::Instant>,
     failed: bool,
 }
 
@@ -355,6 +356,9 @@ pub(super) fn batched<'o>(
                             continue;
                         }
                         let start = std::time::Instant::now();
+                        if opts.measure_timings {
+                            c.first_block.get_or_insert(start);
+                        }
                         if c.blocks(&mut *decoder, &codes, block).is_err() {
                             c.failed = true;
                         }
@@ -362,19 +366,23 @@ pub(super) fn batched<'o>(
                     }
                     Job::Decode(key, codes) => {
                         let start = std::time::Instant::now();
-                        let (pcm, spent) = match (carried, open.remove(&key)) {
+                        let (pcm, first_block, spent) = match (carried, open.remove(&key)) {
                             // A draw that sent no blocks (a lone chunk, an opener or a redraw) is decoded whole.
-                            (Some(_), None) => (decoder.decode(&codes), std::time::Duration::ZERO),
+                            (Some(_), None) => (decoder.decode(&codes), None, std::time::Duration::ZERO),
                             (Some((_, rate)), Some(carry)) => {
                                 let spent = carry.spent;
+                                let first_block = carry.first_block;
                                 match carry.finish(&mut *decoder, &codes, block, rate) {
-                                    Some(pcm) => (Ok(pcm), spent),
-                                    None => (decoder.decode(&codes), spent),
+                                    Some(pcm) => (Ok(pcm), first_block, spent),
+                                    None => (decoder.decode(&codes), first_block, spent),
                                 }
                             }
-                            (None, _) => (decoder.decode(&codes), std::time::Duration::ZERO),
+                            (None, _) => (decoder.decode(&codes), None, std::time::Duration::ZERO),
                         };
-                        if done.send((key, codes, pcm, start.elapsed() + spent)).is_err() {
+                        if done
+                            .send((key, codes, pcm, DecodeTime::finish(start, first_block, spent)))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -459,6 +467,7 @@ pub(super) fn batched<'o>(
                     // The last row stays until return so batch timing can be attributed
                     // once even if every earlier row has already been delivered.
                     let mut sent_early = vec![false; take];
+                    let row_ends = opts.measure_timings.then(|| std::cell::RefCell::new(vec![None; take]));
                     let completed = std::cell::RefCell::new(
                         (0..take)
                             .map(|_| None)
@@ -467,6 +476,11 @@ pub(super) fn batched<'o>(
                     let mut enqueued = 0usize;
                     let drawn = {
                         let mut on_row_end = |r: usize, generated: &Generated| {
+                            if let Some(row_ends) = &row_ends {
+                                if let Some(end) = row_ends.borrow_mut().get_mut(r) {
+                                    end.get_or_insert_with(std::time::Instant::now);
+                                }
+                            }
                             if r < take
                                 && !sent_early[r]
                                 && jobs
@@ -516,6 +530,7 @@ pub(super) fn batched<'o>(
                                         seed: seeds.seed(index, &chunks[index].text, draw_shift(opts)),
                                         t0: None,
                                         generated,
+                                        row_completion: row_ends.as_ref().and_then(|ends| ends.borrow()[enqueued]),
                                     },
                                     acc: {
                                         let mut acc = ChunkDraws::new(opts);
@@ -586,6 +601,7 @@ pub(super) fn batched<'o>(
                                 t.components = batch_times.components;
                             }
                         }
+                        draw.row_completion = row_ends.as_ref().and_then(|ends| ends.borrow()[r]);
                         if sent_early[r] {
                             draw.generated.codes = Codes {
                                 codebooks: 0,
@@ -713,6 +729,7 @@ fn batch_draws(
                 seed: req.seed,
                 t0: None,
                 generated,
+                row_completion: None,
             },
             acc,
         ));

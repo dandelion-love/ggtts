@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../lib/output_timing.dart';
 import '../lib/read_timing.dart';
+import '../lib/piece_explanation.dart';
 import 'sha256.dart';
 
 /// Offline replay: the same pure Dart reducer used by the Flutter timeline.
@@ -116,7 +118,12 @@ Future<void> main(List<String> args) async {
       }
       final snapshot = actualWithAppClock.toJson();
       final context = _clipContext(fixtures[fixture], snapshot);
+      final explanations = [
+        for (var i = 0; i < actualWithAppClock.pieces.length; i++)
+          explainTimingPiece(snapshot, i, verifiedSpan: context['clip_context_status'] == 'verified'),
+      ];
       final displayRead = {
+        'piece_explanations': explanations,
         ...row,
         'device_model': runMetadata['$device/$attempt']?['device_model'],
         ...context,
@@ -132,7 +139,7 @@ Future<void> main(List<String> args) async {
         ..createSync(recursive: true);
       await File('${detailDir.path}/$fixture.json').writeAsString(
         const JsonEncoder.withIndent('  ')
-                .convert({...row, ...context, 'snapshot': snapshot}) +
+                .convert({...row, ...context, 'snapshot': snapshot, 'piece_explanations': explanations}) +
             '\n',
       );
       await File('${detailDir.path}/$fixture.svg').writeAsString(_svg(displayRead, snapshot));
@@ -281,6 +288,7 @@ void _validateTracePrivacy(ReadTimingTrace trace) {
       'delivered_samples',
       'ranges',
     },
+    'output_observation': {...common, ...outputTimingFields},
     'read_end': {
       ...common,
       'status',
@@ -326,7 +334,7 @@ void _validateTracePrivacy(ReadTimingTrace trace) {
     } else if (kind == 'piece_stage') {
       _requirePattern(event['piece_id'], RegExp(r'^(0|[1-9][0-9]{0,8})$'), 'native piece_id');
       _requireInt(event['order'], 'piece order');
-      if (!const {'generate', 'decode', 'judge', 'trim', 'ordered_wait', 'row_completion', 'delivery'}.contains(event['stage']) ||
+      if (!const {'generate', 'decode', 'judge', 'trim', 'ordered_wait', 'row_completion', 'piece_ready', 'callback', 'delivery'}.contains(event['stage']) ||
           !const {'observed', 'estimated', 'unsupported', 'not_applicable'}.contains(event['status'])) {
         throw const FormatException('invalid native stage or status');
       }
@@ -412,7 +420,7 @@ Map<String, int?> _validateSnapshotPrivacy(Map<String, Object?> snapshot, String
   const fields = {
     'format', 'read_id', 'clock_origin', 'completion', 'presentation',
     'generation_ms', 'retained_audio_ms', 'retained_rtf', 'legacy_rtf',
-    'estimated_retained_sample_ms', 'pieces', 'app_clock_origin', 'app_clock_ms',
+    'estimated_retained_sample_ms', 'pieces', 'app_clock_origin', 'app_clock_ms', 'output_observations',
   };
   _allowKeys(snapshot, fields, 'snapshot for $label');
   const required = {
@@ -454,6 +462,15 @@ Map<String, int?> _validateSnapshotPrivacy(Map<String, Object?> snapshot, String
     if (clock['tap'] != 0) throw FormatException('app clock tap must be zero for $label');
     appClockMs = Map<String, int?>.from(clock);
   }
+  if (snapshot.containsKey('output_observations')) {
+    final output = snapshot['output_observations'];
+    if (output is! List) throw FormatException('invalid output observations for $label');
+    for (final observation in output) {
+      if (observation is! Map) throw FormatException('invalid output observation for $label');
+      _allowKeys(observation, outputTimingFields, 'output observation for $label');
+      OutputTimingObservation.fromJson(Map<String, Object?>.from(observation));
+    }
+  }
   if (snapshot['pieces'] is! List) throw FormatException('snapshot pieces are invalid for $label');
   for (final value in snapshot['pieces'] as List) {
     if (value is! Map) throw FormatException('snapshot piece is invalid for $label');
@@ -492,7 +509,7 @@ Map<String, int?> _validateSnapshotPrivacy(Map<String, Object?> snapshot, String
     }
     if (value['stages'] is! Map) throw FormatException('snapshot stages are invalid for $label');
     for (final stage in (value['stages'] as Map).entries) {
-      if (!const {'generate', 'decode', 'judge', 'trim', 'ordered_wait', 'row_completion', 'delivery'}.contains(stage.key)) {
+      if (!const {'generate', 'decode', 'judge', 'trim', 'ordered_wait', 'row_completion', 'piece_ready', 'callback', 'delivery'}.contains(stage.key)) {
         throw FormatException('unknown snapshot stage for $label');
       }
       if (stage.value is! Map) throw FormatException('snapshot stage is invalid for $label');
@@ -597,32 +614,15 @@ Map<String, Object?> _clipContext(
   final pieces =
       (snapshot['pieces'] as List? ?? const []).whereType<Map>().toList()
         ..sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
-  final spans = <Map>[];
-  var cursor = 0;
-  var valid = text is String && pieces.isNotEmpty;
-  for (final piece in pieces) {
-    final span = piece['source_span'];
-    if (span is! Map ||
-        span['start_char'] is! int ||
-        span['end_char'] is! int ||
-        span['start_char'] != cursor ||
-        span['end_char'] <= cursor ||
-        span['end_char'] > (text is String ? text.runes.length : 0)) {
-      valid = false;
-      break;
-    }
-    spans.add({
-      'piece_id': piece['piece_id'],
-      'start_char': span['start_char'],
-      'end_char': span['end_char'],
-    });
-    cursor = span['end_char'] as int;
-  }
-  valid = valid && text is String && cursor == text.runes.length;
+  final valid = verifiedPieceCoverage(pieces, text is String ? text.runes.length : null);
+  final spans = valid ? [
+    for (final piece in pieces)
+      {'piece_id': piece['piece_id'], ...piece['source_span'] as Map},
+  ] : null;
   return {
     'clip_context_status': valid ? 'verified' : 'highlight_unavailable',
     'fixture_context': fixture,
-    'verified_planned_spans': valid ? spans : null,
+    'verified_planned_spans': spans,
   };
 }
 
@@ -1041,6 +1041,33 @@ String _detailHtml(Map<String, Object?> read, Map<String, Object?> snapshot) {
     }
   } else {
     out.write('<p>Public fixture passage unavailable.</p>');
+  }
+  final explanations = read['piece_explanations'] as List;
+  if (explanations.isNotEmpty) {
+    if (read['verified_planned_spans'] == null) {
+      out.write('<label for="piece-select">Inspect piece </label><select id="piece-select"><option value="all">All pieces</option>');
+      for (var i = 0; i < explanations.length; i++) {
+        out.write('<option value="$i">Piece ${i + 1}</option>');
+      }
+      out.write('</select>');
+    }
+    out.write('<h2>Piece timing and output</h2><p>Intervals can overlap. Output uses a separate clock. The playback head cannot confirm what was audible.</p>');
+    for (var i = 0; i < explanations.length; i++) {
+      out.write('<details data-explanation="$i"><summary>Piece ${i + 1}</summary><table><tbody>');
+      for (final field in (explanations[i] as Map).entries) {
+        out.write('<tr><th>${_xml(field.key)}</th><td>${_xml(field.value)}</td></tr>');
+      }
+      out.write('</tbody></table></details>');
+    }
+    out.write('''<script>
+      document.getElementById("piece-select").addEventListener("change", e => {
+        const value = e.target.value;
+        document.querySelectorAll("[data-explanation]").forEach(row => {
+          row.hidden = value !== "all" && value !== row.dataset.explanation;
+          row.open = value === row.dataset.explanation;
+        });
+      });
+    </script>''');
   }
   out.write(
     '<h2>Read measurements</h2><p class="muted">Read completion ${_xml(read['completion'])} · run gate ${_xml(read['run_gate_status'])} · clock origin ${_xml(snapshot['clock_origin'])} · presentation ${_xml(snapshot['presentation'])}</p>',

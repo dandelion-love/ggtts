@@ -5,6 +5,8 @@
 //! them. Building with the `untimed` feature compiles them out, so a render with and without them can be compared;
 //! [`ENABLED`] says which build this is, and an untimed build reports no times at all rather than zeros.
 
+use ggtts_core::components::{BatchComponentTimings, MAX_TIMED_BATCH_ROWS};
+
 /// Whether this build carries the component timers (`untimed` is off).
 pub const ENABLED: bool = !cfg!(feature = "untimed");
 
@@ -13,18 +15,18 @@ pub const ENABLED: bool = !cfg!(feature = "untimed");
 pub struct ComponentTimes {
     /// The talker's prompt prefill, once per chunk.
     pub talker_prefill_ns: u128,
-    /// [`TalkerStep::step`](crate::talker::TalkerStep::step) calls: one per spoken frame, after its code-predictor
-    /// call, feeding that frame in for the next frame's logits (where the stop is sampled). So it equals
-    /// `code_predictor_calls`, except at the frame cap, where the last frame is not stepped.
+    /// Time and count of talker passes. Each pass feeds codes in for the next frame's logits.
+    /// At the frame cap the final frame needs no forward pass. A batch pass counts once across all rows.
     pub talker_step_ns: u128,
     pub talker_steps: u64,
-    /// [`CodePredictor::predict`](crate::talker::CodePredictor::predict) calls, one per spoken frame, measured at the
-    /// interface: whatever the predictor in use does, prefill and steps alike.
+    /// Time and count of predictor passes, measured at its interface, prefill and steps alike.
+    /// A batch pass counts once across all rows.
     pub code_predictor_ns: u128,
     pub code_predictor_calls: u64,
     /// The default predictor's prefill graph, inside `code_predictor_ns`; `None` when a predictor in use did not
     /// report it (a replacement that never runs the default's prefill).
     pub code_predictor_prefill_ns: Option<u128>,
+    pub batch_by_live_rows: Option<[BatchComponentTimings; MAX_TIMED_BATCH_ROWS]>,
 }
 
 impl ComponentTimes {

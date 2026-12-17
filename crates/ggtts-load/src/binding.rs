@@ -684,6 +684,7 @@ struct RenderCallbacks<'a> {
     evidence: Option<EvidenceSink<'a>>,
     boundaries: Option<&'a mut dyn FnMut(ggtts_core::pipeline::BoundaryStreamEvent<'_>) -> bool>,
     timing: Option<&'a mut dyn FnMut(&str) -> bool>,
+    progress: Option<ggtts_core::pipeline::ProgressObserver<'a>>,
     cancel: Option<&'a ggtts_core::cancel::CancelSignal>,
 }
 
@@ -702,6 +703,7 @@ pub fn render_document(
             evidence: None,
             boundaries: None,
             timing: None,
+            progress: None,
             cancel: None,
         },
     )
@@ -724,6 +726,7 @@ pub fn render_document_cancellable(
             evidence: None,
             boundaries: None,
             timing: None,
+            progress: None,
             cancel: Some(signal),
         },
     )
@@ -756,6 +759,7 @@ pub fn render_document_timing_cancellable(
             evidence: None,
             boundaries: None,
             timing: Some(on_timing),
+            progress: None,
             cancel: Some(signal),
         },
     )
@@ -784,7 +788,39 @@ pub fn render_document_timing(
             evidence: None,
             boundaries: None,
             timing: Some(on_timing),
+            progress: None,
             cancel: None,
+        },
+    )
+}
+
+/// Stream raw chunks and optionally report early progress and the completed timing trace.
+pub fn render_document_progress<'a>(
+    engine: &mut dyn Engine,
+    text: &str,
+    options: &Options,
+    on_piece: PieceSink<'a>,
+    on_timing: Option<&'a mut dyn FnMut(&str) -> bool>,
+    on_progress: Option<ggtts_core::pipeline::ProgressObserver<'a>>,
+    signal: Option<&'a ggtts_core::cancel::CancelSignal>,
+) -> Result<(Vec<f32>, u32), Fail> {
+    if stream_mode(options) != StreamMode::Raw {
+        return Err(key_err(
+            "output.stream",
+            "output.stream: read progress requires raw streaming",
+        ));
+    }
+    render_document_inner(
+        engine,
+        text,
+        options,
+        RenderCallbacks {
+            on_piece: Some(on_piece),
+            evidence: None,
+            boundaries: None,
+            timing: on_timing,
+            progress: on_progress,
+            cancel: signal,
         },
     )
 }
@@ -805,6 +841,7 @@ pub fn render_document_evidence(
             evidence: Some(sink),
             boundaries: None,
             timing: None,
+            progress: None,
             cancel: None,
         },
     )
@@ -901,6 +938,7 @@ pub fn render_document_boundaries_cancellable(
             evidence: None,
             boundaries: Some(sink),
             timing: None,
+            progress: None,
             cancel: Some(signal),
         },
     )
@@ -923,6 +961,7 @@ pub fn render_document_evidence_cancellable(
             evidence: Some(sink),
             boundaries: None,
             timing: None,
+            progress: None,
             cancel: Some(signal),
         },
     )
@@ -939,6 +978,7 @@ fn render_document_inner(
         evidence,
         boundaries,
         timing: timing_sink,
+        progress,
         cancel,
     } = callbacks;
     let exact_seed = options.render.seed;
@@ -975,9 +1015,11 @@ fn render_document_inner(
     }
     let read_id = timing_enabled.then(|| format!("r{}", NEXT_TIMING_READ_ID.fetch_add(1, Ordering::Relaxed)));
     let timing_started = timing_enabled.then(std::time::Instant::now);
-    let mut delivery_offsets_ms = Vec::with_capacity(chunks.len());
-    let mut delivered_piece_samples = Vec::with_capacity(chunks.len());
-    let mut delivery_stage_events = Vec::with_capacity(chunks.len());
+    let timing_capacity = if timing_enabled { chunks.len() } else { 0 };
+    let mut delivery_offsets_ms = Vec::with_capacity(timing_capacity);
+    let mut callback_end_ms = Vec::with_capacity(timing_capacity);
+    let mut delivered_piece_samples = Vec::with_capacity(timing_capacity);
+    let mut delivery_stage_events = Vec::with_capacity(timing_capacity);
     let timing_sink = std::cell::RefCell::new(timing_sink);
     opts.measure_timings |= timing_enabled;
     if exact_seed.is_some() {
@@ -1015,6 +1057,9 @@ fn render_document_inner(
     let mut obs = Observers::new(events, &mut hooks).with_on_start(&mut on_start);
     if let Some(signal) = cancel {
         obs = obs.with_cancel(signal);
+    }
+    if let Some(progress) = progress {
+        obs = obs.with_progress(progress);
     }
     let story = StorySeeds {
         story_id: STORY,
@@ -1059,29 +1104,31 @@ fn render_document_inner(
                     return Err(STOPPED.to_string());
                 }
                 log.borrow_mut().piece(p.samples.len(), p.sample_rate);
-                if timing_enabled {
-                    let offset_ms = timing_started
-                        .as_ref()
-                        .expect("timing clock present")
-                        .elapsed()
-                        .as_millis()
-                        .min(u64::MAX as u128) as u64;
-                    delivery_offsets_ms.push(offset_ms);
+                let offset_ms =
+                    || timing_started.map(|origin| origin.elapsed().as_millis().min(u64::MAX as u128) as u64);
+                let mut callback_start = None;
+                let mut callback_end = None;
+                let accepted = log.borrow_mut().hand(|| {
+                    callback_start = offset_ms();
+                    let accepted = f(p.samples, p.sample_rate);
+                    callback_end = offset_ms();
+                    accepted
+                });
+                if let Some((start, end)) = callback_start.zip(callback_end) {
+                    delivery_offsets_ms.push(start);
+                    callback_end_ms.push(end);
                     delivered_piece_samples.push(p.samples.len());
-                }
-                let accepted = log.borrow_mut().hand(|| f(p.samples, p.sample_rate));
-                if timing_enabled {
-                    let offset_ms = *delivery_offsets_ms.last().expect("piece delivery offset");
-                    let event = ggtts_core::read_timing::Event::PieceStage {
-                        read_id: read_id.clone().expect("timing ID"),
-                        piece_id: p.chunk.to_string(),
-                        order: p.chunk as u32,
-                        stage: "delivery",
-                        status: "observed",
-                        offset_ms: Some(offset_ms),
-                        duration_ms: None,
-                    };
-                    delivery_stage_events.push(event);
+                    for (stage, duration_ms) in [("delivery", None), ("callback", Some(end - start))] {
+                        delivery_stage_events.push(ggtts_core::read_timing::Event::PieceStage {
+                            read_id: read_id.clone().expect("timing ID"),
+                            piece_id: p.chunk.to_string(),
+                            order: p.chunk as u32,
+                            stage,
+                            status: "observed",
+                            offset_ms: Some(start),
+                            duration_ms,
+                        });
+                    }
                 }
                 if accepted {
                     Ok(())
@@ -1185,13 +1232,17 @@ fn render_document_inner(
                 read.samples.len()
             )));
         }
-        let timing_events = ggtts_core::read_timing::events_for_read(
+        let timing_events = ggtts_core::read_timing::events_for_observed_read(
             read_id.expect("timing read ID present"),
             &read,
             &chunks,
             text,
             engine.profile(),
             &delivery_offsets_ms,
+            Some(ggtts_core::read_timing::ObservedBoundaries {
+                origin: timing_started.expect("timing clock present"),
+                callback_end_ms: &callback_end_ms,
+            }),
         )
         .map_err(|e| engine_err(format!("timing trace: {e}")))?;
         for event in timing_events {

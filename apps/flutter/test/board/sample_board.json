@@ -1,0 +1,32 @@
+{
+  "project": "sample-org/1",
+  "profile": "software",
+  "columns": {
+    "waiting": [
+      {"repo": "sample-org/app", "number": 12, "title": "Pick a name for the export button", "status": "Waiting",
+       "url": "https://github.com/sample-org/app/issues/12", "labels": ["needs:owner"], "waiting_for_you": true,
+       "worker": null, "lease_seconds_left": null}
+    ],
+    "ready": [
+      {"repo": "sample-org/app", "number": 14, "title": "Add a dark theme", "status": "Ready",
+       "url": "https://github.com/sample-org/app/issues/14", "labels": [], "waiting_for_you": false,
+       "worker": null, "lease_seconds_left": null}
+    ],
+    "in_progress": [
+      {"repo": "sample-org/app", "number": 9, "title": "Speed up the first load", "status": "In progress",
+       "url": "https://github.com/sample-org/app/issues/9", "labels": [], "waiting_for_you": false,
+       "worker": "agent:laptop-2", "lease_seconds_left": 3900}
+    ],
+    "needs_you": [],
+    "done": [],
+    "other": [
+      {"repo": "sample-org/app", "number": 3, "title": "Old idea", "status": "Someday",
+       "url": "https://github.com/sample-org/app/issues/3", "labels": [], "waiting_for_you": false,
+       "worker": null, "lease_seconds_left": null}
+    ]
+  },
+  "counts": {"waiting": 1, "ready": 1, "in_progress": 1, "needs_you": 0, "done": 0, "other": 1},
+  "needs_you_count": 1,
+  "truncated": false,
+  "warnings": []
+}

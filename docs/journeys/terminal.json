@@ -37,7 +37,7 @@
         "path": "crates/ggtts-cli/tests/default_models_cli.rs",
         "anchor": "a_named_model_offline_with_an_empty_cache_names_its_files_and_an_unknown_name_lists_the_known"
       },
-      "limit": "Checks refusal and diagnostics. An existing output sentinel is unverified for a model-load failure."
+      "limit": "An offline refusal preserves the destination FLAC. Missing file diagnostics require a ggml build. Later engine initialization failures are outside this check."
     },
     {
       "id": "flac",
@@ -66,9 +66,11 @@
       "label": "Correct conflicting stream options",
       "example": "flags",
       "evidence": {
-        "kind": "gap"
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/stream_cli.rs",
+        "anchor": "conflicting_level_options_preserve_the_existing_stream"
       },
-      "limit": "stream_flags_are_checked asserts refusal for invalid flags. Conflicting options with a pre-existing output sentinel are unverified."
+      "limit": "Story input reaches the conflicting flags check. Existing stream bytes are preserved."
     },
     {
       "id": "input",

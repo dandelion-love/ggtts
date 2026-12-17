@@ -49,13 +49,13 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | --- | --- | --- | --- | --- |
 | List published models | — | [List published models](terminal.feature#L4) | [Rust](../../crates/ggtts-cli/tests/default_models_cli.rs#L48) — Catalog listing with an empty cache. | — |
 | Choose model files | — | [Choose model files](terminal.feature#L10) | [Source](../bindings/README.md#L29) — Shared model selection documentation. | — |
-| Recover from missing model files | — | [Recover from missing model files](terminal.feature#L16) | [Rust](../../crates/ggtts-cli/tests/default_models_cli.rs#L79) — Checks refusal and diagnostics. An existing output sentinel is unverified for a model-load failure. | — |
-| Save a FLAC | — | [Save a FLAC](terminal.feature#L22) | [Rust](../../crates/ggtts-cli/tests/measure_cli.rs#L267) — Fake engine. Checks documented audio state for both inputs. | — |
-| Stream audio as it renders | — | [Stream audio as it renders](terminal.feature#L28) | [Rust](../../crates/ggtts-cli/tests/stream_cli.rs#L90) — Fake engine. WAV stdout plus a separate FLAC. | — |
-| Correct conflicting stream options | — | [Correct conflicting stream options](terminal.feature#L34) | Unverified — stream_flags_are_checked asserts refusal for invalid flags. Conflicting options with a pre-existing output sentinel are unverified. | — |
-| Correct empty or punctuation-only input | — | [Correct empty or punctuation-only input](terminal.feature#L40) | [Rust](../../crates/ggtts-cli/tests/stream_cli.rs#L346) — The fixture has a missing model, but input validation fails first. | — |
-| Record the model files | — | [Record the model files](terminal.feature#L46) | [Rust](../../crates/ggtts-cli/tests/default_models_cli.rs#L148) — Fake engine fixtures. Checks report structure and file identity, rather than repeatability across platforms. | — |
-| Check and redraw story chunks | — | [Check and redraw story chunks](terminal.feature#L52) | [Rust](../../crates/ggtts-cli/tests/judge_cli.rs#L57) — Planted result from a fake judge worker. | — |
+| Recover from missing model files | — | [Recover from missing model files](terminal.feature#L16) | [Rust](../../crates/ggtts-cli/tests/default_models_cli.rs#L79) — An offline refusal preserves the destination FLAC. Missing file diagnostics require a ggml build. Later engine initialization failures are outside this check. | — |
+| Save a FLAC | — | [Save a FLAC](terminal.feature#L23) | [Rust](../../crates/ggtts-cli/tests/measure_cli.rs#L267) — Fake engine. Checks documented audio state for both inputs. | — |
+| Stream audio as it renders | — | [Stream audio as it renders](terminal.feature#L29) | [Rust](../../crates/ggtts-cli/tests/stream_cli.rs#L90) — Fake engine. WAV stdout plus a separate FLAC. | — |
+| Correct conflicting stream options | — | [Correct conflicting stream options](terminal.feature#L35) | [Rust](../../crates/ggtts-cli/tests/stream_cli.rs#L449) — Story input reaches the conflicting flags check. Existing stream bytes are preserved. | — |
+| Correct empty or punctuation-only input | — | [Correct empty or punctuation-only input](terminal.feature#L41) | [Rust](../../crates/ggtts-cli/tests/stream_cli.rs#L346) — The fixture has a missing model, but input validation fails first. | — |
+| Record the model files | — | [Record the model files](terminal.feature#L47) | [Rust](../../crates/ggtts-cli/tests/default_models_cli.rs#L151) — Fake engine fixtures. Checks report structure and file identity, rather than repeatability across platforms. | — |
+| Check and redraw story chunks | — | [Check and redraw story chunks](terminal.feature#L53) | [Rust](../../crates/ggtts-cli/tests/judge_cli.rs#L57) — Planted result from a fake judge worker. | — |
 
 [Journey source](terminal.json) · [How to update](README.md)
 

@@ -444,3 +444,26 @@ fn invalid_input_does_not_truncate_stream_or_load_model() {
         assert_eq!(std::fs::read(&output).unwrap(), b"sentinel");
     }
 }
+
+#[test]
+fn conflicting_level_options_preserve_the_existing_stream() {
+    let dir = scratch("conflict");
+    let output = dir.join("existing.wav");
+    std::fs::write(&output, b"previous recording").unwrap();
+    let result = Command::new(BIN)
+        .args(["--engine", "fake", "--story"])
+        .arg(story(&dir))
+        .arg("--stream")
+        .arg(&output)
+        .args(["--stream-raw", "--stream-level-seconds", "5"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(
+        error.contains("--stream-level-seconds") && error.contains("--stream-raw"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(output).unwrap(), b"previous recording");
+    std::fs::remove_dir_all(dir).unwrap();
+}

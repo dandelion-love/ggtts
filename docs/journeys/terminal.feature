@@ -17,6 +17,7 @@ Feature: Terminal rendering
     Given the selected release is absent from the cache
     When I render offline in a build with engine support
     Then the command fails and identifies the missing files and URLs
+    And the existing destination FLAC is unchanged
 
   @flac
   Scenario: Save a FLAC
@@ -32,7 +33,7 @@ Feature: Terminal rendering
 
   @flags
   Scenario: Correct conflicting stream options
-    Given a stream file already exists
+    Given a story input and an existing stream file
     When I request raw mode and a level-setting window together
     Then the command fails and leaves that stream file intact
 

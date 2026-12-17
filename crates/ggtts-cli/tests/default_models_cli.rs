@@ -90,7 +90,10 @@ fn a_named_model_offline_with_an_empty_cache_names_its_files_and_an_unknown_name
         assert!(!r.status.success());
         String::from_utf8_lossy(&r.stderr).into_owned()
     };
+    let existing = dir.join("x.flac");
+    std::fs::write(&existing, b"previous recording").unwrap();
     let err = run(&["--model", "hk-cantonese-1.7b"]);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"previous recording");
     if cfg!(feature = "ggml") {
         for p in ggtts_models::QWEN3_TTS.files {
             assert!(err.contains(p.file_name) && err.contains(p.url), "{err}");

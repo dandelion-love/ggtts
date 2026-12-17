@@ -1,3 +1,5 @@
+import 'app_strings.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'adaptive_trial_logic.dart';
@@ -27,38 +29,38 @@ class AdaptiveBufferStatus extends StatelessWidget {
     final String amount;
     Color? color;
     if (!available) {
-      amount = 'unavailable';
+      amount = appStrings(context).viewUnavailable;
     } else {
       final percent = (pending! * 100) ~/ target!;
       if (pending == 0) {
-        amount = 'empty';
+        amount = appStrings(context).viewEmptyAmount;
         color = Colors.red;
       } else if (pending! < target!) {
-        amount = '$percent% of target';
+        amount = appStrings(context).viewPercent((percent).toString());
         color = Colors.amber;
       } else {
-        amount = '$percent% of target';
+        amount = appStrings(context).viewPercent((percent).toString());
         color = Colors.green;
       }
     }
     if (paused || lastObserved || rateStale) color = null;
     final String speed;
     if (!fresh && !lastObserved) {
-      speed = 'unavailable';
+      speed = appStrings(context).viewUnavailable;
     } else if (rateStale) {
-      speed = 'stale';
+      speed = appStrings(context).viewStale;
     } else if (rateMillionths == null || rateMillionths! < 0) {
-      speed = 'measuring';
+      speed = appStrings(context).viewMeasuring;
     } else {
       speed = adaptiveRtfLabel(rateMillionths!);
     }
     final qualifier = lastObserved
-        ? 'last observed'
+        ? appStrings(context).viewLast
         : paused
-        ? 'paused'
+        ? appStrings(context).viewPaused
         : '';
     return Tooltip(
-      message: 'Pending software render buffer relative to the adaptive target, rounded down to a whole percent. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation RTF is active generation time divided by audio length, including generated gaps. Lower is faster. This shows the highest RTF of the last three completed generation windows. A window gathers PCM until an arrival reaches the minimum active time, which is half the configured adaptive wait, with a minimum of 250 ms. The read timing panel divides total generation wait by total delivered audio, so the figures can differ.',
+      message: appStrings(context).viewBufferHint,
       child: Semantics(
         key: const Key('adaptive_buffer_status'),
         child: Row(
@@ -68,7 +70,11 @@ class AdaptiveBufferStatus extends StatelessWidget {
             if (color != null) const SizedBox(width: 6),
             Flexible(
               child: Text(
-                'Render buffer${qualifier.isEmpty ? '' : ' ($qualifier)'}: $amount · Generation: $speed',
+                appStrings(context).viewRenderBuffer(
+                  (qualifier.isEmpty ? '' : ' ($qualifier)').toString(),
+                  (amount).toString(),
+                  (speed).toString(),
+                ),
               ),
             ),
           ],

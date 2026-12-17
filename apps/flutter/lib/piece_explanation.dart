@@ -19,6 +19,10 @@ Map<String, String> explainTimingPiece(
   Map<String, Object?> snapshot,
   int index, {
   required bool verifiedSpan,
+  String notApplicable = 'Not applicable',
+  String Function(String)? durationLabel,
+  String Function(String)? estimateLabel,
+  String Function(String)? frameLabel,
 }) {
   const unknown = 'Unknown';
   final piece = (snapshot['pieces'] as List)[index] as Map;
@@ -27,16 +31,18 @@ Map<String, String> explainTimingPiece(
   String interval(String name) {
     final stage = stages[name] as Map?;
     if (stage == null || stage['status'] == 'unsupported') return unknown;
-    if (stage['status'] == 'not_applicable') return 'Not applicable';
+    if (stage['status'] == 'not_applicable') return notApplicable;
     final start = stage['offset_ms'], length = stage['duration_ms'];
     final value = start is int && length is int
         ? '$start–${start + length} ms ($length ms)'
         : start is int
         ? ms(start)
         : length is int
-        ? '${ms(length)} duration'
+        ? durationLabel?.call(ms(length)) ?? '${ms(length)} duration'
         : unknown;
-    return stage['status'] == 'estimated' ? '$value (estimated)' : value;
+    return stage['status'] == 'estimated'
+        ? estimateLabel?.call(value) ?? '$value (estimated)'
+        : value;
   }
 
   final span = verifiedSpan ? piece['source_span'] as Map? : null;
@@ -62,7 +68,7 @@ Map<String, String> explainTimingPiece(
   final output = observations.length == 1 ? observations.single : null;
   String frames(String key) {
     final n = output?[key];
-    return n is int ? '$n frames' : unknown;
+    return n is int ? frameLabel?.call(n.toString()) ?? '$n frames' : unknown;
   }
 
   final fifo = output?['fifo_pending_frames'];

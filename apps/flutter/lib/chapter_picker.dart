@@ -1,3 +1,5 @@
+import 'app_strings.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 /// A searchable table of contents whose rows are built only as they appear.
@@ -47,7 +49,7 @@ class _ChapterPickerState extends State<ChapterPicker> {
           i,
     ];
     return AlertDialog(
-      title: const Text('Chapters'),
+      title: Text(appStrings(context).viewChapters),
       content: SizedBox(
         width: 520,
         height: (MediaQuery.sizeOf(context).height * .6).clamp(200.0, 520.0),
@@ -55,9 +57,9 @@ class _ChapterPickerState extends State<ChapterPicker> {
           children: [
             TextField(
               key: const Key('chapter_search'),
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search),
-                hintText: 'Find a chapter',
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search),
+                hintText: appStrings(context).viewSearch,
               ),
               onChanged: (value) {
                 setState(() => _query = value);
@@ -80,7 +82,7 @@ class _ChapterPickerState extends State<ChapterPicker> {
             const SizedBox(height: 12),
             Expanded(
               child: matches.isEmpty
-                  ? const Center(child: Text('No matching chapters'))
+                  ? Center(child: Text(appStrings(context).viewNoChapters))
                   : ListView.builder(
                       key: const Key('chapter_list'),
                       controller: _scroll,
@@ -111,7 +113,7 @@ class _ChapterPickerState extends State<ChapterPicker> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+          child: Text(appStrings(context).viewClose),
         ),
       ],
     );

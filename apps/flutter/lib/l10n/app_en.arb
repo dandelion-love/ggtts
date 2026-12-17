@@ -73,5 +73,551 @@
   "settingsCacheDefault": "Standard location",
   "settingsCacheCustom": "Custom location",
   "settingsCacheSharedHelp": "Published models use the shared folder selected when downloading.",
-  "settingsCachePath": "Cache folder (blank for default)"
+  "settingsCachePath": "Cache folder (blank for default)",
+  "viewSaved": "Saved reads",
+  "viewEmpty": "No saved reads yet.",
+  "viewRecoverable": "Completed reads to recover",
+  "viewInvalidPending": "Unreadable pending read",
+  "viewRecover": "Recover",
+  "viewDiscard": "Discard pending read",
+  "viewInvalidRead": "Unreadable saved read",
+  "viewMissingAudio": "Audio missing",
+  "viewPlay": "Play",
+  "viewRemoveInvalid": "Remove invalid read",
+  "viewRemoveMissing": "Remove missing read",
+  "viewDelete": "Delete",
+  "viewLoadError": "Could not load reads: {reason}",
+  "@viewLoadError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "viewRecoverError": "Cannot recover: {reason}",
+  "@viewRecoverError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "viewMetaError": "Metadata unavailable: {reason}",
+  "@viewMetaError": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "viewChapters": "Chapters",
+  "viewSearch": "Find a chapter",
+  "viewNoChapters": "No matching chapters",
+  "viewClose": "Close",
+  "viewRetryAction": "Could not complete the action. Please try again.",
+  "viewCredentials": "Enter source URL, username and password.",
+  "viewSignedIn": "Signed in.",
+  "viewNewLink": "Audio link expired; refreshed and playing.",
+  "viewPlaying": "Playing clip.",
+  "viewBadBinding": "Saved feedback binding is invalid; cannot reopen it.",
+  "viewReopen": "Reopened the saved feedback page binding.",
+  "viewUnsupported": "Opening shared feedback files is not supported on this device yet.",
+  "viewBadClip": "This clip is not a supported FLAC feedback input.",
+  "viewMissingPage": "The shared feedback page is unavailable.",
+  "viewExport": "Open the saved page, export feedback, then paste the JSON below.",
+  "viewBadFeedback": "Feedback does not match this page or is invalid.",
+  "viewReady": "Feedback ready. Submit to send it to the source.",
+  "viewPrepareFirst": "Prepare a page before importing feedback.",
+  "viewLeavePage": "Leave feedback page?",
+  "viewLeaveWarning": "Unsubmitted feedback remains in the browser and cannot be imported after leaving.",
+  "viewStay": "Stay",
+  "viewLeave": "Leave",
+  "viewSessions": "Listening sessions",
+  "viewRetry": "Retry pending",
+  "viewSignOut": "Sign out",
+  "viewUrl": "Source URL",
+  "viewUser": "Username",
+  "viewPassword": "Password",
+  "viewSignIn": "Sign in",
+  "viewAssigned": "Assigned sessions",
+  "viewNoneAssigned": "No sessions assigned.",
+  "viewAllSessions": "All sessions",
+  "viewAllClips": "All clips",
+  "viewPlayClip": "Play clip",
+  "viewPrepare": "Prepare shared feedback page",
+  "viewOpen": "Open feedback page",
+  "viewPaste": "Open this file in a browser. Export feedback and paste the JSON below.",
+  "viewJson": "Exported feedback JSON",
+  "viewSubmit": "Submit feedback",
+  "viewPendingSent": "Uploaded {count} pending submissions.",
+  "@viewPendingSent": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewPendingUploaded": "Pending feedback uploaded ({count} sent).",
+  "@viewPendingUploaded": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewSent": "Feedback uploaded ({count} submissions sent).",
+  "@viewSent": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewUploadError": "Upload failed.",
+  "viewQueued": "{reason} {count} still queued.",
+  "@viewQueued": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewQueuedRetry": "{reason} Feedback is queued; use Retry pending.",
+  "@viewQueuedRetry": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "viewStarting": "Buffer starting",
+  "viewLess": "Buffer <0.1 s",
+  "viewEmptyBuffer": "Buffer empty",
+  "viewQueueMissing": "Output queue unavailable",
+  "viewBufferPaused": "Buffer paused",
+  "viewBufferStopped": "Buffer stopped",
+  "viewFinishing": "Buffer finishing",
+  "viewBufferError": "Buffer error",
+  "viewQueueHint": "Estimated audio remaining in the output queue, not proof of what has been heard.",
+  "viewBufferSecs": "Buffer {seconds} s",
+  "@viewBufferSecs": {
+    "placeholders": {
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "viewUnavailable": "unavailable",
+  "viewEmptyAmount": "empty",
+  "viewStale": "stale",
+  "viewMeasuring": "measuring",
+  "viewLast": "last observed",
+  "viewPaused": "paused",
+  "viewBufferHint": "Pending software render buffer relative to the adaptive target, rounded down to a whole percent. Audio already sent to output is not included; this does not guarantee continuous or audible playback. Generation RTF is active generation time divided by audio length, including generated gaps. Lower is faster. This shows the highest RTF of the last three completed generation windows. A window gathers PCM until an arrival reaches the minimum active time, which is half the configured adaptive wait, with a minimum of 250 ms. The read timing panel divides total generation wait by total delivered audio, so the figures can differ.",
+  "viewPercent": "{value}% of target",
+  "@viewPercent": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewRenderBuffer": "Render buffer{state}: {amount} · Generation: {speed}",
+  "@viewRenderBuffer": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      },
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "viewDelivery": "Audio delivery timing",
+  "viewAbout": "About audio timings",
+  "viewFrequencies": "Sparse frequency samples of delivered audio; four fixed frequencies, eight points",
+  "viewLimit": "Showing up to the first 128 deliveries.",
+  "viewDeliveryHelp": "Generation time sums the waits for audio callbacks. The model loading is over before the first wait starts. Callback processing and output backpressure are excluded. Planned pauses are distinct from unexpected waits. Device playback is not measured. RTF is generation time over audio length. Values below 1 mean generation is faster than playback. This covers all measured deliveries. After first audio excludes the first wait. Adaptive RTF uses the slowest of the last three completed windows. The grid samples the latest piece at four frequencies from −80 to 0 dBFS.",
+  "viewSamples": "Frequency samples: 4k · 2k · 500 · 125 Hz (piece {piece})",
+  "@viewSamples": {
+    "placeholders": {
+      "piece": {
+        "type": "String"
+      }
+    }
+  },
+  "viewRtf": "RTF {rate}: generation time {generation} for {duration} of audio",
+  "@viewRtf": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      },
+      "generation": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "viewAfterFirst": " · after first audio RTF {value}",
+  "@viewAfterFirst": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewFirstOnly": " · first {count} pieces only",
+  "@viewFirstOnly": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewSoFar": " · so far",
+  "viewProvisional": "Live provisional timing",
+  "viewDiagnostics": "Playback diagnostics",
+  "viewProvisionalClock": "Clock origin: app read-tap stopwatch. Arrival marks when the app received each piece-metrics message. The estimated output cursor assumes continuous playback from app receipt; native render timings, device presentation, and audible onset are separate or unknown.",
+  "viewFirstSample": "Estimated first retained sample",
+  "viewLargestShortage": "Largest estimated queue shortage",
+  "viewGeneration": "Generation",
+  "viewRetained": "Retained audio",
+  "viewRtfName": "Retained RTF",
+  "viewLegacy": "Legacy RTF",
+  "viewPieceTiming": "Piece timing and output",
+  "viewOverlap": "Intervals can overlap. Output uses a separate clock.",
+  "viewHeadCaveat": "The playback head cannot confirm what was audible.",
+  "viewContext": "Context: ",
+  "viewSpanMissing": "Verified source span unavailable for the selected plan.",
+  "viewAppChart": "App receive times and delivered durations share the same interval chart and table. Native stage durations are unknown and are not inferred.",
+  "viewTracks": "Aligned tracks: generation duration, decode duration, reserve or shortage, and estimated output. Duration bars start at zero. Open Piece timing and output for observed intervals.",
+  "viewPiece": "Piece",
+  "viewPlanned": "Planned arrival",
+  "viewDecode": "Decode",
+  "viewCursor": "Estimated output cursor",
+  "viewReserve": "Estimated reserve (ms)",
+  "viewShortage": "Estimated shortage (ms)",
+  "viewDuration": "Output duration (ms)",
+  "viewCaveat": "Values distinguish estimates from observations. Callback delivery does not establish that speech was audible.",
+  "viewTimeAxis": "Read timeline (ms)",
+  "viewTimeBars": "Duration bars (ms; zero-based)",
+  "viewGen": "Gen",
+  "viewQueue": "Queue",
+  "viewNoReserve": "reserve unknown",
+  "viewOutput": "Output",
+  "viewChars": "{kind} · Actual length {length} Unicode characters · Planned {plan} · {count} pieces",
+  "@viewChars": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      },
+      "length": {
+        "type": "String"
+      },
+      "plan": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewCharsPlanned": "{count} characters",
+  "@viewCharsPlanned": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewUnknownLower": "unknown",
+  "viewSource": "Source {source}",
+  "@viewSource": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "viewReadId": "Read ID {id} · Attempt {attempt} · Language {language} · Model {model}",
+  "@viewReadId": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "attempt": {
+        "type": "String"
+      },
+      "language": {
+        "type": "String"
+      },
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "viewHasAudio": "Saved audio available",
+  "viewNoAudio": "Saved audio unavailable",
+  "viewVoice": "Voice {voice} · Decoder {decoder} · {audio}",
+  "@viewVoice": {
+    "placeholders": {
+      "voice": {
+        "type": "String"
+      },
+      "decoder": {
+        "type": "String"
+      },
+      "audio": {
+        "type": "String"
+      }
+    }
+  },
+  "viewCompletion": "Read completion {state} · Benchmark verdict {verdict}",
+  "@viewCompletion": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      },
+      "verdict": {
+        "type": "String"
+      }
+    }
+  },
+  "viewOrigin": "Clock origin: {origin}. The estimated output cursor assumes immediate continuous playback from callback delivery; device presentation and audible speech onset are unknown.",
+  "@viewOrigin": {
+    "placeholders": {
+      "origin": {
+        "type": "String"
+      }
+    }
+  },
+  "viewUnaligned": " Pipeline clock is separate and unaligned.",
+  "viewAppClock": "App clock from read tap: model ready {ready} · first software callback {first}.{note}",
+  "@viewAppClock": {
+    "placeholders": {
+      "ready": {
+        "type": "String"
+      },
+      "first": {
+        "type": "String"
+      },
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "viewWorst": "{gap} · piece {piece}",
+  "@viewWorst": {
+    "placeholders": {
+      "gap": {
+        "type": "String"
+      },
+      "piece": {
+        "type": "String"
+      }
+    }
+  },
+  "viewSelection": "Piece {piece} · {count} characters",
+  "@viewSelection": {
+    "placeholders": {
+      "piece": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewAppReceived": "App received",
+  "viewCallback": "Actual software callback",
+  "viewSelectedTiming": "Planned arrival {plan} · {kind} {arrival} · Estimated output cursor {cursor} · Reserve {reserve} · Estimated queue shortage {gap}",
+  "@viewSelectedTiming": {
+    "placeholders": {
+      "plan": {
+        "type": "String"
+      },
+      "kind": {
+        "type": "String"
+      },
+      "arrival": {
+        "type": "String"
+      },
+      "cursor": {
+        "type": "String"
+      },
+      "reserve": {
+        "type": "String"
+      },
+      "gap": {
+        "type": "String"
+      }
+    }
+  },
+  "viewStages": "Generate {generation} · Decode {decode} · Output duration {duration}",
+  "@viewStages": {
+    "placeholders": {
+      "generation": {
+        "type": "String"
+      },
+      "decode": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "viewScale": "Timeline axis: 0–{end} ms · Duration bars use a separate zero-based scale.",
+  "@viewScale": {
+    "placeholders": {
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "viewPieceNumber": "Piece {value}",
+  "@viewPieceNumber": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewGapMs": "shortage {value} ms",
+  "@viewGapMs": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewReserveMs": "reserve {value} ms",
+  "@viewReserveMs": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewUnknown": "Unknown",
+  "viewActual": "Actual arrival",
+  "viewAttempt": "{id} · attempt {attempt}",
+  "@viewAttempt": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "attempt": {
+        "type": "String"
+      }
+    }
+  },
+  "viewMissingFixture": "Fixture unavailable",
+  "viewMissingLength": "actual length unknown",
+  "viewComplete": "read completed",
+  "viewIncomplete": "read incomplete",
+  "viewFixture": "Fixture {id}",
+  "@viewFixture": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "viewLength": "{count} Unicode characters",
+  "@viewLength": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "viewFixtureSummary": "{fixture} · {length} · {state} · gate verdict not recorded · trace {trace}{note}",
+  "@viewFixtureSummary": {
+    "placeholders": {
+      "fixture": {
+        "type": "String"
+      },
+      "length": {
+        "type": "String"
+      },
+      "state": {
+        "type": "String"
+      },
+      "trace": {
+        "type": "String"
+      },
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "viewFieldSourceRangeZeroBasedEndExcluded": "Source range (zero-based, end excluded)",
+  "viewFieldPlannedArrivalEstimated": "Planned arrival (estimated)",
+  "viewFieldEstimatedDeadline": "Estimated deadline",
+  "viewFieldEstimatedShortage": "Estimated shortage",
+  "viewFieldAudioDelivered": "Audio delivered",
+  "viewFieldGeneration": "Generation",
+  "viewFieldRowComplete": "Row complete",
+  "viewFieldDecode": "Decode",
+  "viewFieldOrderedWait": "Ordered wait",
+  "viewFieldJudge": "Judge",
+  "viewFieldPieceReady": "Piece ready",
+  "viewFieldCallback": "Callback",
+  "viewFieldPunctuation": "Punctuation",
+  "viewFieldExtraHold": "Extra hold",
+  "viewFieldSinceFirstPcmCallback": "Since first PCM callback",
+  "viewFieldAcceptedByFifo": "Accepted by FIFO",
+  "viewFieldWrittenToTrack": "Written to track",
+  "viewFieldPlaybackHead": "Playback head",
+  "viewFieldPendingInFifo": "Pending in FIFO",
+  "viewFieldPendingOnTrack": "Pending on track",
+  "viewFieldOutputQueue": "Output queue",
+  "viewFieldReaderInput": "Reader input",
+  "viewFieldReaderInputSourceMetadataUnavailable": "Reader input · source metadata unavailable",
+  "viewFieldNotRecorded": "Not recorded",
+  "viewFieldDefault": "Default",
+  "viewFieldAudioQueued": "Audio queued",
+  "viewFieldEmptyAtObservation": "Empty at observation",
+  "viewFieldPaused": "Paused",
+  "viewFieldUnknown": "Unknown",
+  "viewFieldComplete": "complete",
+  "viewFieldCompleted": "completed",
+  "viewFieldIncomplete": "incomplete",
+  "viewFieldStopped": "stopped",
+  "viewFieldFailed": "failed",
+  "viewFieldLiveBenchmark": "Live benchmark",
+  "viewNotApplicable": "Not applicable",
+  "viewDurationLabel": "{value} duration",
+  "@viewDurationLabel": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewEstimateLabel": "{value} (estimated)",
+  "@viewEstimateLabel": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewFrameLabel": "{value} frames",
+  "@viewFrameLabel": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  }
 }

@@ -4366,9 +4366,7 @@ class _ReadPageState extends State<ReadPage>
                         startUs >= 0 &&
                         startUs <= Timeline.now
                     ? startUs
-                    // Older workers omit the clock. Anchor the estimate at
-                    // plan receipt so model loading never consumes it.
-                    : Timeline.now;
+                    : null;
                 _generationEndMs =
                     _plannedPieces != null && end is int && end > 0
                     ? end

@@ -78,3 +78,10 @@ Feature: Keep or replay a recording
     Given a recording exists
     When I inspect its actions
     Then Delete is available
+
+  @stopOpening
+  Scenario: Stop while opening a saved file
+    Given Speak is still opening a saved recording
+    When I press Stop
+    Then the player closes without waiting for the file to open
+    And a late opening error does not start generation

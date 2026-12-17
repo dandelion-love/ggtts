@@ -11,7 +11,7 @@
 | [Inspect a benchmark read](diagnostics.md) | Flutter | 10 | Guide |
 | [Export an audiobook](export.md) | Windows | 5 | Guide |
 | [Offline desktop feedback](feedback.md) | Desktop · CLI and browser | 5 | Guide |
-| [Keep or replay a recording](library.md) | Flutter | 13 | Guide |
+| [Keep or replay a recording](library.md) | Flutter | 14 | Guide |
 | [Listening assignments](listening.md) | Flutter · Android and desktop | 7 | Guide |
 | [Measure an existing recording](measure.md) | CLI | 6 | Guide |
 | [Set the display language](preferences.md) | Android · Windows | 5 | Guide |

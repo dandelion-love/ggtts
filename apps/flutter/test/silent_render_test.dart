@@ -10,6 +10,7 @@ import 'package:ggtts_app/saved_reads.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
 
+import 'replay_player_fake.dart';
 import 'resident_cancel_retention_test.dart' show Api, TestAudio;
 import 'queue_ui_lifecycle_test.dart' show fakeControl;
 
@@ -158,9 +159,11 @@ void main() {
           readDirectory: () async => root,
           controlEntry: fakeControl(messages.sendPort),
           renderEntry: heldRender(release),
-          replayPlayForTesting: (_) async {
-            replayCalls++;
-          },
+          replayPlayerForTesting: () => ReplayPlayerFake(
+            playFile: (_) async {
+              replayCalls++;
+            },
+          ),
         ),
       ),
     );

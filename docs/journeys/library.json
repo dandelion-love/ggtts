@@ -137,6 +137,16 @@
         "path": "apps/flutter/test/replay_test.dart",
         "anchor": "completion order wins across pending and saved reads"
       }
+    },
+    {
+      "id": "stopOpening",
+      "label": "Stop while opening a saved file",
+      "example": "stopOpening",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "Stop interrupts a saved file still opening"
+      }
     }
   ],
   "edges": [
@@ -239,6 +249,16 @@
       "savedReplay",
       "Stop then Render",
       "render"
+    ],
+    [
+      "savedReplay",
+      "Stop during open",
+      "stopOpening"
+    ],
+    [
+      "stopOpening",
+      "Try Speak again",
+      "savedReplay"
     ]
   ]
 }

@@ -18,6 +18,8 @@ import 'package:ggtts_app/android_epub_import.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/queue_monitor.dart';
 
+import 'replay_player_fake.dart';
+
 class MemoryReaderSettings extends SettingsStore {
   MemoryReaderSettings(this.value) : super(File('unused'));
   Map<String, Object?> value;
@@ -896,6 +898,7 @@ void main() {
         realPending: true,
         replayTesting: true,
         replayPlay: (_) async => throw StateError('play failed'),
+        replayDispose: () async => throw StateError('release failed'),
       );
       try {
         await harness.speak();
@@ -1057,6 +1060,41 @@ void main() {
       }
     },
   );
+
+  testWidgets('Stop interrupts a saved file still opening', (tester) async {
+    final opening = Completer<void>();
+    var disposed = false;
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      replayTesting: true,
+      replayPlay: (_) => opening.future,
+      replayDispose: () async {
+        disposed = true;
+      },
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      await harness.tap('Save read');
+      await harness.waitText('Read saved.');
+      await harness.waitSpeakReady();
+      await harness.speak();
+      await harness.waitText('Playing the saved read…');
+      await harness.tap('Stop');
+      await harness.waitText('Replay stopped.');
+      expect(disposed, isTrue);
+      opening.completeError(StateError('cancelled open'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(harness.events.where((e) => e == 'worker'), hasLength(1));
+    } finally {
+      if (!opening.isCompleted) opening.complete();
+      await harness.close();
+    }
+  });
 
   testWidgets('saved replay hides live diagnostics and stops cleanly', (
     tester,
@@ -1583,6 +1621,7 @@ class Harness {
     bool replayTesting = false,
     Future<void> Function(String)? replayPlay,
     Stream<void>? replayEnds,
+    Future<void> Function()? replayDispose,
     bool failRecovery = false,
     bool delayInitial = false,
     bool delayManagerScan = false,
@@ -1670,9 +1709,13 @@ class Harness {
               )
             : null,
         home: ReadPage(
-          replayEndsForTesting: replayEnds,
-          replayPlayForTesting:
-              replayPlay ?? (replayTesting ? (_) async {} : null),
+          replayPlayerForTesting: replayTesting || replayPlay != null
+              ? () => ReplayPlayerFake(
+                  playFile: replayPlay,
+                  ends: replayEnds,
+                  releasePlayer: replayDispose,
+                )
+              : null,
           offlineExportEnabledOverride: offlineExportEnabled,
           offlineBookPicker: offlineBookPicker,
           offlineSavePicker: offlineSavePicker,

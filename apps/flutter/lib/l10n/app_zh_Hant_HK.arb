@@ -245,5 +245,9 @@
   "viewFieldIncomplete": "未完成",
   "viewFieldStopped": "已停止",
   "viewFieldFailed": "失敗",
-  "viewFieldLiveBenchmark": "即時朗讀基準測試"
+  "viewFieldLiveBenchmark": "即時朗讀基準測試",
+  "viewNotApplicable": "不適用",
+  "viewDurationLabel": "長度 {value}",
+  "viewEstimateLabel": "{value}（估計）",
+  "viewFrameLabel": "{value} 個音訊幀"
 }

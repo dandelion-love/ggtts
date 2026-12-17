@@ -13,6 +13,11 @@ import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/playback_timeline.dart';
 
 import '../integration_test/flow_display_settings.dart';
+
+import 'package:ggtts_app/saved_reads_page.dart';
+import 'package:ggtts_app/piece_explanation.dart';
+
+import 'recovery_page_test.dart' show FakeReads;
 import 'read_timing_fixture.dart';
 
 void main() {
@@ -75,6 +80,76 @@ void main() {
       expect((zh[key] as String).trim(), isNotEmpty, reason: key);
     }
   });
+  testWidgets('HK missing metadata and empty library at enlarged size', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final reads = FakeReads()..pending.clear();
+    Widget page() => host(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(360, 780),
+          textScaler: TextScaler.linear(1.5),
+        ),
+        child: SavedReadsPage(key: UniqueKey(), library: reads),
+      ),
+    );
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(find.textContaining('無法取得詳細資料'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    reads.reads.clear();
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(find.text('尚未儲存任何朗讀。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('HK timing labels preserve observed and estimated values', (
+    tester,
+  ) async {
+    await tester.pumpWidget(host(const SizedBox.shrink()));
+    await tester.pumpAndSettle();
+    final labels = AppLocalizations.of(tester.element(find.byType(Scaffold)));
+    final snapshot = <String, Object?>{
+      'pieces': [
+        {
+          'piece_id': 'a',
+          'order': 0,
+          'ranges': [],
+          'stages': {
+            'generate': {'status': 'observed', 'duration_ms': 5},
+            'decode': {'status': 'estimated', 'offset_ms': 8},
+            'judge': {'status': 'not_applicable'},
+          },
+        },
+      ],
+      'output_observations': [
+        {'piece_id': 'a', 'order': 0, 'accepted_frames': 320},
+      ],
+    };
+    final values = explainTimingPiece(
+      snapshot,
+      0,
+      verifiedSpan: false,
+      notApplicable: labels.viewNotApplicable,
+      durationLabel: labels.viewDurationLabel,
+      estimateLabel: labels.viewEstimateLabel,
+      frameLabel: labels.viewFrameLabel,
+    );
+    expect(values['Generation'], '長度 5 ms');
+    expect(values['Decode'], '8 ms（估計）');
+    expect(values['Judge'], '不適用');
+    expect(values['Accepted by FIFO'], '320 個音訊幀');
+    expect(
+      explainTimingPiece(snapshot, 0, verifiedSpan: false)['Decode'],
+      '8 ms (estimated)',
+    );
+  });
+
   testWidgets('HK chapter picker preserves Cantonese source and Jyutping', (
     tester,
   ) async {

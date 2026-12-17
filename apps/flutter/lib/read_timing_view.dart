@@ -145,6 +145,10 @@ class _PlaybackTimingPanelState extends State<PlaybackTimingPanel> {
             wire,
             _selected.clamp(0, pieces.length - 1),
             verifiedSpan: spansValid,
+            notApplicable: appStrings(context).viewNotApplicable,
+            durationLabel: appStrings(context).viewDurationLabel,
+            estimateLabel: appStrings(context).viewEstimateLabel,
+            frameLabel: appStrings(context).viewFrameLabel,
           );
     final selectedText = spansValid && selected != null
         ? String.fromCharCodes(

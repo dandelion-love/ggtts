@@ -594,5 +594,30 @@
   "viewFieldIncomplete": "incomplete",
   "viewFieldStopped": "stopped",
   "viewFieldFailed": "failed",
-  "viewFieldLiveBenchmark": "Live benchmark"
+  "viewFieldLiveBenchmark": "Live benchmark",
+  "viewNotApplicable": "Not applicable",
+  "viewDurationLabel": "{value} duration",
+  "@viewDurationLabel": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewEstimateLabel": "{value} (estimated)",
+  "@viewEstimateLabel": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "viewFrameLabel": "{value} frames",
+  "@viewFrameLabel": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  }
 }

@@ -1373,8 +1373,8 @@ class _NativePrepareCancellation implements PrepareCancellation {
   void close() => _api.free(token);
 }
 
-class _SharedModelMissing implements Exception {
-  const _SharedModelMissing({this.hasFolder = false});
+class SharedModelMissing implements Exception {
+  const SharedModelMissing({this.hasFolder = false});
   final bool hasFolder;
 }
 
@@ -1612,7 +1612,11 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
     text.readerDeviceUnavailable,
   "The model could not be prepared. Check your settings and try again." =>
     text.readerPrepareFailedCheck,
-  "Download the model to a shared folder." => text.readerDownloadShared,
+  "Checking existing model files…" => text.readerCheckingFiles,
+  "Choose a folder with model files or download a model." =>
+    text.readerDownloadShared,
+  "Some model files are missing or do not match this release." =>
+    text.readerFolderIncomplete,
   "Model not downloaded yet." => text.readerModelNotDownloaded,
   "Model preparation failed. Check the error and retry." =>
     text.readerPrepareFailedStatus,
@@ -2559,7 +2563,7 @@ class _ReadPageState extends State<ReadPage>
     var inventory = await store.load();
     var tree = inventory.preferredTree;
     if (tree == null) {
-      if (offline) throw const _SharedModelMissing();
+      if (offline) throw const SharedModelMissing();
       tree = await _pickSharedFolder();
       if (tree == null) throw const _SharedFolderCancelled();
       inventory = inventory.prefer(tree);
@@ -2574,11 +2578,31 @@ class _ReadPageState extends State<ReadPage>
     _cleanupDecoder = decoderFiles.length == 1
         ? (store, tree, model, decoderFiles.single)
         : null;
+    final plan = SharedInstallPlan(profile, load);
+    if (inventory.documentsFor(tree, model) == null || fetchOptional) {
+      setState(() => _status = 'Checking existing model files…');
+    }
+    try {
+      inventory = await recoverSharedModel(
+        store: store,
+        inventory: inventory,
+        tree: tree,
+        model: model,
+        plan: plan,
+        fetchOptional: fetchOptional && !reconfigure,
+        stopped: () => _prepareStopped || !mounted,
+      );
+    } on ModelTransferCancelled {
+      rethrow;
+    } catch (error) {
+      throw SharedModelUnavailable(tree, model.id, error);
+    }
+    if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final done = await installForProfile(
       inventory: inventory,
       tree: tree,
       model: model,
-      plan: SharedInstallPlan(profile, load),
+      plan: plan,
       fetchOptional: fetchOptional,
       reconfigure: reconfigure,
       offline: offline,
@@ -2620,11 +2644,11 @@ class _ReadPageState extends State<ReadPage>
         );
       },
     );
-    if (done.needsDownload) throw const _SharedModelMissing(hasFolder: true);
+    if (done.needsDownload) throw const SharedModelMissing(hasFolder: true);
     inventory = done.inventory;
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final files = inventory.documentsFor(tree, model, load: load);
-    if (files == null) throw const _SharedModelMissing(hasFolder: true);
+    if (files == null) throw const SharedModelMissing(hasFolder: true);
     if (mounted) {
       setState(() {
         _decoderOffer = done.offerBytes == 0 ? null : done.offerBytes;
@@ -3101,11 +3125,11 @@ class _ReadPageState extends State<ReadPage>
               _unavailableSharedModel = error;
             }
             _missingCachedModel =
-                error is _SharedModelMissing ||
+                error is SharedModelMissing ||
                 (offline && isMissingCachedModel(error));
-            _missingSharedModel = error is _SharedModelMissing;
+            _missingSharedModel = error is SharedModelMissing;
             _sharedFolderChosen =
-                error is _SharedModelMissing && error.hasFolder;
+                error is SharedModelMissing && error.hasFolder;
             _errorDetails = _missingCachedModel ? null : error.toString();
             _showErrorDetails = false;
             _codecRuntimeRefused = isCodecRuntimeRefusal(error);
@@ -3131,7 +3155,9 @@ class _ReadPageState extends State<ReadPage>
             _detailsErrorLabel = _error;
             _status = _missingCachedModel
                 ? (_missingSharedModel
-                      ? 'Download the model to a shared folder.'
+                      ? (_sharedFolderChosen
+                            ? 'Some model files are missing or do not match this release.'
+                            : 'Choose a folder with model files or download a model.')
                       : 'Model not downloaded yet.')
                 : 'Model preparation failed. Check the error and retry.';
           }
@@ -3176,7 +3202,12 @@ class _ReadPageState extends State<ReadPage>
         initialTree: current.preferredTree,
       );
       if (folder != null) {
-        final inventory = await store.load();
+        var inventory = await store.load();
+        final unavailable = _unavailableSharedModel;
+        if (unavailable != null && unavailable.tree == folder) {
+          // A provider may have replaced a document under the same name.
+          inventory = inventory.forget(folder, unavailable.model);
+        }
         await store.save(inventory.prefer(folder));
         changed = true;
       }
@@ -7034,13 +7065,16 @@ class _ReadPageState extends State<ReadPage>
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              if ((_missingSharedModel &&
-                                      _sharedFolderChosen) ||
+                              if (_missingSharedModel ||
                                   _unavailableSharedModel != null)
                                 OutlinedButton.icon(
                                   onPressed: _busy ? null : _changeSharedFolder,
                                   icon: const Icon(Icons.folder_open),
-                                  label: Text(strings.readerChangeFolder),
+                                  label: Text(
+                                    _missingSharedModel && !_sharedFolderChosen
+                                        ? strings.readerUseFolder
+                                        : strings.readerChangeFolder,
+                                  ),
                                 ),
                               if (_unavailableSharedModel != null)
                                 OutlinedButton(
@@ -7055,7 +7089,7 @@ class _ReadPageState extends State<ReadPage>
                                       ? null
                                       : () => _prepare(offline: false),
                                   child: Text(
-                                    _missingSharedModel
+                                    _missingSharedModel && !_sharedFolderChosen
                                         ? strings.readerDownloadModel
                                         : strings.readerDownloadMissing,
                                   ),

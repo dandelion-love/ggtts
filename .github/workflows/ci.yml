@@ -1378,6 +1378,7 @@ jobs:
           flutter pub get
           flutter gen-l10n
           flutter test --no-pub test/live_benchmark_test.dart test/paired_native_hold_test.dart test/translated_views_test.dart test/licence_page_test.dart
+          flutter test --no-pub test/shared_model_install_test.dart test/android_shared_model_storage_test.dart test/shared_model_recovery_ui_test.dart
 
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook

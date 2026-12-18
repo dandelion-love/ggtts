@@ -23,7 +23,7 @@ internal class SharedModelStorage(private val resolver: ContentResolver, private
     init { ProcessSharedModelLeases.configure(resolver); ProcessManualModelLeases.configure(resolver) }
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method !in setOf("begin", "write", "commit", "abort", "openLease", "claimLease", "releaseLease", "openManualLease", "claimManualLease", "releaseManualLease", "deleteDiagnosticDocument", "deleteRetiredDecoder")) {
+        if (call.method !in setOf("findVerified", "begin", "write", "commit", "abort", "openLease", "claimLease", "releaseLease", "openManualLease", "claimManualLease", "releaseManualLease", "deleteDiagnosticDocument", "deleteRetiredDecoder")) {
             result.notImplemented(); return
         }
         if (closed) { result.error("closed", "Shared storage is unavailable.", null); return }
@@ -31,6 +31,13 @@ internal class SharedModelStorage(private val resolver: ContentResolver, private
             worker.execute {
                 val outcome = runCatching {
                     when (call.method) {
+                        "findVerified" -> findSharedModel(
+                            resolver,
+                            requireNotNull(call.argument<String>("tree")),
+                            requireNotNull(call.argument<String>("filename")),
+                            requireNotNull(call.argument<Number>("size")).toLong(),
+                            requireNotNull(call.argument<String>("sha256")),
+                        )
                         "begin" -> transactions.begin(
                             requireNotNull(call.argument<String>("tree")),
                             requireNotNull(call.argument<String>("filename")),

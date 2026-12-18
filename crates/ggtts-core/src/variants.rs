@@ -38,14 +38,16 @@ pub struct Variant {
     /// The value, as the option takes it.
     pub name: &'static str,
     pub identity: Identity,
-    /// The engine families that run it; `None` for every engine.
-    pub engines: Option<&'static [&'static str]>,
+    /// Which engines run it: `None` for every engine; `Some(key)`, its option's key, for the engines whose registry
+    /// row lists it under that option ([`crate::engines::EngineRow::variants`]).
+    pub engines: Option<&'static str>,
 }
 
 impl Variant {
     /// Whether the engine family `family` runs it.
     pub fn runs_on(&self, family: &str) -> bool {
-        self.engines.is_none_or(|e| e.contains(&family))
+        self.engines
+            .is_none_or(|key| crate::engines::runs_variant(family, key, self.name))
     }
 }
 
@@ -75,12 +77,12 @@ pub const SCHEDULERS: &[Variant] = &[
     Variant {
         name: "overlapped",
         identity: Identity::Exact,
-        engines: Some(&["qwen3-tts"]),
+        engines: Some("render.scheduler"),
     },
     Variant {
         name: "batched",
         identity: Identity::Distribution,
-        engines: Some(&["qwen3-tts"]),
+        engines: Some("render.scheduler"),
     },
 ];
 
@@ -95,17 +97,17 @@ pub const SPECULATE: &[Variant] = &[
     Variant {
         name: "2",
         identity: Identity::Distribution,
-        engines: Some(&["qwen3-tts"]),
+        engines: Some("load.subtalker_speculate"),
     },
     Variant {
         name: "4",
         identity: Identity::Distribution,
-        engines: Some(&["qwen3-tts"]),
+        engines: Some("load.subtalker_speculate"),
     },
     Variant {
         name: "8",
         identity: Identity::Distribution,
-        engines: Some(&["qwen3-tts"]),
+        engines: Some("load.subtalker_speculate"),
     },
 ];
 
@@ -124,12 +126,12 @@ pub const STREAM_UNITS: &[Variant] = &[
     Variant {
         name: "frame",
         identity: Identity::Unmeasured,
-        engines: Some(&["qwen3-tts"]),
+        engines: Some("render.stream_unit"),
     },
     Variant {
         name: "frame_all",
         identity: Identity::Unmeasured,
-        engines: Some(&["qwen3-tts"]),
+        engines: Some("render.stream_unit"),
     },
 ];
 
@@ -167,7 +169,7 @@ pub const CPU_THREADPOOLS: &[Variant] = &[
     Variant {
         name: "persistent",
         identity: Identity::Exact,
-        engines: Some(&["qwen3-tts"]),
+        engines: Some("load.cpu_threadpool"),
     },
 ];
 
@@ -211,7 +213,7 @@ pub mod planted {
     pub const SHIFTED_DRAWS: Variant = Variant {
         name: "plant-shifted-draws",
         identity: Identity::Distribution,
-        engines: Some(&["qwen3-tts"]),
+        engines: Some("render.scheduler"),
     };
 
     /// `overlapped` with chunk k judged and kept on chunk k+1's first draw's samples, where there is a chunk k+1: the
@@ -219,7 +221,7 @@ pub mod planted {
     pub const OVERLAP_NEXT_PCM: Variant = Variant {
         name: "plant-overlap-next-pcm",
         identity: Identity::Exact,
-        engines: Some(&["qwen3-tts"]),
+        engines: Some("render.scheduler"),
     };
 
     pub const SCHEDULERS: &[Variant] = &[SHIFTED_DRAWS, OVERLAP_NEXT_PCM];
@@ -276,7 +278,7 @@ mod tests {
 
     #[test]
     fn every_engine_runs_the_default() {
-        for family in ["qwen3-tts", "kitten-tts-2", "fake"] {
+        for family in crate::engines::names() {
             assert!(schedulers_for(family).contains(&DEFAULT_SCHEDULER), "{family}");
         }
     }

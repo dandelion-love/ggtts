@@ -40,12 +40,9 @@ use ggtts_core::trace::{Event, Events, NullEvents};
 
 pub mod latent;
 
-/// The scripted engines, by the name `load.engine` takes: they need no model files.
-pub const SCRIPTED: &[&str] = &["fake", latent::FAMILY];
-
-/// Whether `name` is a scripted engine.
+/// Whether `name` is a scripted engine: one the registry ([`ggtts_core::engines`]) says needs no model files.
 pub fn is_scripted(name: &str) -> bool {
-    SCRIPTED.contains(&name)
+    ggtts_core::engines::is_scripted(name)
 }
 
 /// The scripted engine `name`, or `None` for any other name: the one place a front end opens one.

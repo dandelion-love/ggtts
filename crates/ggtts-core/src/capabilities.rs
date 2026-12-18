@@ -87,47 +87,14 @@ impl Capabilities {
             schedulers: crate::variants::schedulers_for(family),
             stream_units: crate::variants::stream_units_for(family),
             codec_runtimes: vec!["ggml"],
-            carried_blocks: family == "qwen3-tts",
+            carried_blocks: false,
         }
     }
 
     /// The capabilities of the engine named `name`, before it is loaded; `None` for a name that is no engine. A
     /// loaded engine may say less: a Qwen3-TTS checkpoint that takes no instruction says so when it is opened.
     pub fn of(name: &str) -> Option<Self> {
-        let both = Wants {
-            p_stop: true,
-            logits: true,
-        };
-        match name {
-            "qwen3-tts" => Some(Self {
-                instruction: true,
-                steering: true,
-                speakers: true,
-                devices: vec!["cpu", "cuda"],
-                hooks: both,
-                step_events: true,
-                sampler: true,
-                codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
-                ..Self::none(name)
-            }),
-            "kitten-tts-2" => Some(Self {
-                devices: vec!["cpu", "cuda"],
-                full_head: true,
-                ..Self::none(name)
-            }),
-            "fake" => Some(Self {
-                hooks: both,
-                step_events: true,
-                ..Self::none(name)
-            }),
-            // The latent fake (`ggtts_fake::latent`): split halves, so every scheduler and stream unit.
-            "fake-latent" => Some(Self {
-                schedulers: crate::variants::SCHEDULERS.iter().map(|v| v.name).collect(),
-                stream_units: crate::variants::STREAM_UNITS.iter().map(|v| v.name).collect(),
-                ..Self::none(name)
-            }),
-            _ => None,
-        }
+        crate::engines::row(name).map(|r| (r.capabilities)())
     }
 
     /// The refusal of the option `key` (its schema name) on this engine, given as `value` where the message names

@@ -4909,3 +4909,133 @@ fn every_front_end_renders_an_engine_of_latent_frames() {
     }
     eprintln!("conformance: the latent engine renders on {} front ends", rows.len());
 }
+
+/// The engine registry (`ggtts_core::engines`) is the one list every front end loads from: a registered scripted
+/// engine loads on each, a registered model engine is never refused as unknown, and a name that is not registered
+/// is refused on each with a message that lists every registered engine. An engine added to the registry alone is
+/// therefore known to the C ABI, Python, Kotlin and `ggtts-render` with no other list to edit.
+#[test]
+fn every_front_end_knows_every_registered_engine() {
+    use ggtts_core::engines::{names, REGISTRY};
+    // What a front end said when asked for `engine`: `Ok` when it loaded.
+    fn c_abi(doc: &str) -> Result<(), String> {
+        let doc = CString::new(doc).unwrap();
+        let mut h = 0u64;
+        match unsafe { ggtts_ffi::ggtts_load_opts(doc.as_ptr(), &mut h) } {
+            0 => {
+                let _freed = Freed(h);
+                Ok(())
+            }
+            _ => Err(last_error()),
+        }
+    }
+    fn python(doc: &str) -> Result<(), String> {
+        use ggtts_py::core::{load, LoadRequest};
+        let req = LoadRequest {
+            options: Some(doc.to_string()),
+            ..Default::default()
+        };
+        load(&req, &mut |_| {}).map(|_| ()).map_err(|e| e.1)
+    }
+    fn kotlin(doc: &str) -> Result<(), String> {
+        use ggtts_ffi::kotlin;
+        kotlin::load(doc, &kotlin::LoadArgs::default())
+            .map(|h| {
+                let _freed = Freed(h);
+            })
+            .map_err(|e| e.1)
+    }
+    fn render(engine: &str, model: Option<&str>) -> Result<(), String> {
+        let dir = scratch("registry");
+        let mut args = vec![
+            "--engine",
+            engine,
+            "--log-level",
+            "error",
+            "--text",
+            "你好。",
+            "--out",
+            "o.flac",
+        ];
+        if let Some(model) = model {
+            args.extend(["--model", model, "--offline"]);
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_ggtts-render"))
+            .args(args)
+            .current_dir(&dir)
+            .env_remove("GGTTS_LOG_LEVEL")
+            .env_remove("GGTTS_LOG_FORMAT")
+            .output()
+            .unwrap();
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).into_owned())
+        }
+    }
+    type Front = (&'static str, fn(&str) -> Result<(), String>);
+    let bindings: [Front; 3] = [("c-abi", c_abi), ("python", python), ("kotlin", kotlin)];
+
+    for row in REGISTRY {
+        let name = row.name;
+        if row.scripted {
+            let doc = format!(r#"{{"load": {{"engine": "{name}"}}}}"#);
+            for (front, load) in bindings {
+                load(&doc).unwrap_or_else(|e| panic!("{front}: {name} did not load: {e}"));
+            }
+            render(name, None).unwrap_or_else(|e| panic!("ggtts-render: {name} did not render: {e}"));
+        } else {
+            // A model file that is not there: the engine is known, and what is refused is the file or the build.
+            let doc = format!(r#"{{"load": {{"engine": "{name}", "model": "no-such-model.gguf", "offline": true}}}}"#);
+            for (front, load) in bindings {
+                let err = load(&doc).expect_err("a model engine with no model file");
+                assert!(!err.contains("unknown engine"), "{front}: {name}: {err}");
+                assert!(!err.contains("must be one of"), "{front}: {name}: {err}");
+            }
+            let err = render(name, Some("no-such-model.gguf")).expect_err("a model engine with no model file");
+            assert!(!err.contains("unknown engine"), "ggtts-render: {name}: {err}");
+            assert!(!err.contains("must be one of"), "ggtts-render: {name}: {err}");
+        }
+    }
+
+    // A name that is no engine: every front end refuses it, and the refusal lists the registry.
+    let doc = r#"{"load": {"engine": "no-such-engine"}}"#;
+    let mut refusals: Vec<(&str, String)> = bindings
+        .iter()
+        .map(|(front, load)| (*front, load(doc).expect_err("an unregistered engine")))
+        .collect();
+    refusals.push((
+        "ggtts-render",
+        render("no-such-engine", None).expect_err("an unregistered engine"),
+    ));
+    for (front, err) in &refusals {
+        for name in names() {
+            assert!(err.contains(name), "{front}: the refusal does not list {name}: {err}");
+        }
+    }
+    // The positional load, where the name is not checked against the options table first: the registry's own
+    // refusal, word for word.
+    let name = CString::new("no-such-engine").unwrap();
+    let mut h = 0u64;
+    let code = unsafe {
+        ggtts_ffi::ggtts_load(
+            name.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            &mut h,
+        )
+    };
+    assert_ne!(code, 0);
+    assert!(
+        last_error().contains(&ggtts_core::engines::unknown("no-such-engine")),
+        "{}",
+        last_error()
+    );
+    eprintln!(
+        "conformance: {} registered engines known to {} front ends",
+        REGISTRY.len(),
+        refusals.len()
+    );
+}

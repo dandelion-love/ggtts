@@ -624,7 +624,11 @@ void main() {
       };
       await tester.pumpWidget(
         MaterialApp(
-          home: SettingsPage(loadModels: testModels, store: store),
+          home: SettingsPage(
+            loadModels: testModels,
+            store: store,
+            engines: const ['qwen3-tts', 'kitten-tts-2'],
+          ),
         ),
       );
       await tester.pumpAndSettle();

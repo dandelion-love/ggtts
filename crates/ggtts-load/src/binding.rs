@@ -1340,7 +1340,7 @@ pub struct Opened {
 }
 
 /// The engines a build can load by name, besides the test engines.
-pub use crate::ENGINES;
+pub use crate::model_engines;
 
 /// The release `load.model` names, for `engine` (`auto` for any), refused under `load.model` as every binding shows it
 /// ([`ggtts_models::select`]).
@@ -1409,8 +1409,8 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
             files: Vec::new(),
         });
     }
-    if !ENGINES.contains(&name) {
-        return Err(engine_err(format!("no engine named {name:?}")));
+    if ggtts_core::engines::row(name).is_none() {
+        return Err(engine_err(ggtts_core::engines::unknown(name)));
     }
     // Refused before any file is read or downloaded.
     if req.device == Device::Cuda && !cfg!(feature = "cuda") {

@@ -419,10 +419,6 @@ fn refusal_settings(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Lo
 const TEXT_HOLD: &str = "--stream-level-seconds (output.stream_level_seconds): --text renders one chunk, and the \
 stream levels it by its own gain whatever the hold; give it with --story";
 
-/// The model engines this binary can carry, by architecture name: `load_engine` has an arm for each, and
-/// `engine_lines` lists them when the build has them. `every_engine_has_a_load_arm` holds the two together.
-const ENGINES: &[&str] = &["qwen3-tts", "kitten-tts-2"];
-
 #[cfg(feature = "ggml")]
 fn qwen_voice(a: &Options) -> Result<ggtts_qwen3_tts::engine::Voice, String> {
     let device = a.load.device.as_deref().unwrap_or("cpu");
@@ -444,10 +440,24 @@ fn qwen_voice(a: &Options) -> Result<ggtts_qwen3_tts::engine::Voice, String> {
 /// not hidden.
 fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>, String> {
     let threads = a.load.threads.unwrap_or(4);
+    // The files the engine's registry row requires, refused by role before anything is opened.
+    #[cfg(feature = "ggml")]
+    {
+        let missing = ggtts_core::engines::row(name).and_then(|row| {
+            row.first_missing(|role| match role {
+                "codec" => a.load.codec.is_some(),
+                "voice" => a.load.voice.is_some(),
+                _ => true,
+            })
+        });
+        if let Some(missing) = missing {
+            return Err(missing);
+        }
+    }
     match name {
         #[cfg(feature = "ggml")]
         "qwen3-tts" => {
-            let codec = a.load.codec.as_ref().ok_or("the qwen3-tts engine needs --codec")?;
+            let codec = a.load.codec.as_ref().ok_or("no codec file")?;
             let voice = qwen_voice(a)?;
             // A checkpoint that takes no instruction refuses one while loading, before anything is rendered.
             let e = ggtts_qwen3_tts::engine::Qwen3Tts::load_with_reference(
@@ -469,12 +479,8 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
         // Kitten-TTS 2: --model is the LM GGUF, --codec the S3Gen GGUF, --voice the reference (`ggtts-kitten prepare`).
         #[cfg(feature = "ggml")]
         "kitten-tts-2" => {
-            let codec = a.load.codec.as_ref().ok_or(
-                "the kitten-tts-2 engine needs --codec, the S3Gen GGUF that ggtts-kitten-convert --s3gen writes",
-            )?;
-            let voice = a.load.voice.as_ref().ok_or(
-                "the kitten-tts-2 engine needs --voice, a reference voice JSON that ggtts-kitten prepare writes",
-            )?;
+            let codec = a.load.codec.as_ref().ok_or("no codec file")?;
+            let voice = a.load.voice.as_ref().ok_or("no voice file")?;
             let device = match a.load.device.as_deref().unwrap_or("cpu") {
                 "cuda" => ggtts_kitten::backend::Device::Cuda,
                 _ => ggtts_kitten::backend::Device::Cpu,
@@ -485,13 +491,13 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
             })
         }
         #[cfg(not(feature = "ggml"))]
-        name if ENGINES.contains(&name) => {
+        name if ggtts_core::engines::row(name).is_some_and(|r| !r.scripted) => {
             let _ = (threads, model, &a.load.voice);
             Err("this build has no engines: rebuild with --features ggml".into())
         }
         other => match ggtts_fake::scripted(other) {
             Some(e) => Ok(e),
-            None => Err(format!("no engine for architecture {other:?}")),
+            None => Err(ggtts_core::engines::unknown(other)),
         },
     }
 }
@@ -973,14 +979,15 @@ fn render_with_models(
         // A Qwen3-TTS model given as a file plans with the chunking its header declares; one not yet downloaded
         // plans with the default and is planned again once loaded, below.
         let base = match name.as_str() {
-            scripted if ggtts_fake::is_scripted(scripted) => *ggtts_fake::FakeEngine::default().profile(),
             "qwen3-tts" => match a.load.model.as_deref().filter(|m| m.is_file()) {
                 Some(m) => ggtts_qwen3_tts::profile_of_file(m).map_err(|e| format!("{}: {e}", m.display()))?,
                 None => ggtts_qwen3_tts::PROFILE,
             },
-            #[cfg(feature = "ggml")]
-            "kitten-tts-2" => ggtts_kitten::engine::PROFILE,
-            _ => return Err(format!("no available profile for architecture {name:?}")),
+            // Every other engine plans with its registry row's profile.
+            other => match ggtts_core::engines::row(other) {
+                Some(row) => *row.profile,
+                None => return Err(ggtts_core::engines::unknown(other)),
+            },
         };
         // A read streamed to a listener (`--stream`) is planned so it plays without gaps; one written to a file only
         // keeps the full-speed plan (#672).
@@ -1630,7 +1637,11 @@ fn engine_lines() -> Vec<String> {
     if cfg!(feature = "cuda") {
         backends.push("cuda");
     }
-    let engines: &[&str] = if cfg!(feature = "ggml") { ENGINES } else { &[] };
+    let engines: Vec<&str> = if cfg!(feature = "ggml") {
+        ggtts_core::engines::model_engines()
+    } else {
+        Vec::new()
+    };
     if engines.is_empty() {
         return vec!["engines: none (built without the ggml feature)".into()];
     }
@@ -2832,12 +2843,12 @@ mod tests {
                 .err()
                 .unwrap_or_default()
         };
-        for name in ENGINES {
+        for name in ggtts_core::engines::model_engines() {
             let err = refused(name);
             assert!(!err.is_empty(), "{name}: loaded with no model");
-            assert!(!err.starts_with("no engine for architecture"), "{name}: {err}");
+            assert!(!err.starts_with("unknown engine"), "{name}: {err}");
         }
-        assert!(refused("not-an-engine").starts_with("no engine for architecture"));
+        assert_eq!(refused("not-an-engine"), ggtts_core::engines::unknown("not-an-engine"));
     }
 
     /// The fake engine, recording each request's steering record and rendering as if unsteered. A stand-in for the

@@ -26,40 +26,9 @@ use crate::prompt::TokenMap;
 use crate::sampler::{self, Ids, Rng, Settings};
 use crate::tokenizer::Tokenizer;
 
-/// A provisional profile. The story ceiling is 80 code points, cut at Chinese clause punctuation: rendering long
-/// Cantonese prose from the published TQ1_0 GGUF on the CUDA release, 80-character chunks kept the error rate of
-/// 45-character ones (0 runaway or silent first draws at 45, 80 and 130), and 130 did not (chars-weighted CER
-/// 0.09 at 45 and 80, 0.18 at 130). The passage ceiling keeps Kitten's own `generation.chunk_chars` (380),
-/// which no measurement here has tested. No story protocol has been recorded for this family yet.
-pub const PROFILE: Profile = Profile {
-    name: "draft/kitten-tts-2",
-    protocol: "draft",
-    story_ceiling: 80,
-    passage_ceiling: 380,
-    min_chunk_chars: 1,
-    split_marks: &['，', '。', '、', '；', '：', '！', '？', '.', '!', '?', ';', ':'],
-    unmarked_joiner: ',',
-    split_at_sentence_end: false,
-    sentence_end_marks: &['。', '！', '？', '.', '!', '?'],
-    first_chunk_ceiling: 0,
-    balance_rows: 0,
-    balance_opening: 0,
-    stream_rate: ggtts_core::planning::StreamRate::UNKNOWN,
-    redraw: 0,
-    edge_s: 0.12,
-    top_db: 40.0,
-    runaway_spc: 0.60,
-    silent_spc: 0.01,
-    pauses: &[(".", 0.30), ("!", 0.30), ("?", 0.30)],
-    default_pause_s: 0.2,
-    para_extra_s: 0.4,
-    hold_clause_s: 0.0,
-    hold_sentence_s: 0.0,
-    objectives: ggtts_core::planning::Objectives::DEFAULT,
-    target_rms_db: -20.0,
-    level_floor: 1e-3,
-    clip: 0.999,
-};
+/// The provisional profile this engine renders with: the engine registry's
+/// ([`ggtts_core::engines::KITTEN_TTS_2_PROFILE`]), where its measurements are recorded.
+pub const PROFILE: Profile = ggtts_core::engines::KITTEN_TTS_2_PROFILE;
 
 /// A reference voice, as `tools/kitten_ref.py reference` writes it.
 pub struct Reference {

@@ -183,7 +183,7 @@ def test_text_with_nothing_to_say_is_refused_before_rendering(text):
         (dict(engine="kitten-tts-2", instruction=INSTRUCTION), ggtts.ERR_ARG, "takes no style instruction"),
         (dict(engine="fake", device="tpu"), ggtts.ERR_ARG, "device must be"),
         (dict(engine="fake", device="cuda"), ggtts.ERR_ARG, "CPU only"),
-        (dict(engine="nonesuch"), ggtts.ERR_ENGINE, "no engine named"),
+        (dict(engine="nonesuch"), ggtts.ERR_ENGINE, "unknown engine"),
         (dict(engine="kitten-tts-2"), ggtts.ERR_ARG, "needs a model"),
     ],
 )

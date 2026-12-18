@@ -250,6 +250,32 @@ bool hasSchemaOption(Map<String, Object?> schema, String section, String name) {
   return properties is Map && properties.containsKey(name);
 }
 
+/// The model engines the library registers, from its options schema: the
+/// `model` list of `load.engine`'s `x-ggtts-engines`, in its order. The app
+/// keeps no engine list of its own, so an engine added to the library shows
+/// here without a change to the app.
+List<String> modelEnginesOf(Map<String, Object?>? schema) {
+  Object? at = schema;
+  for (final key in const [
+    'properties',
+    'load',
+    'properties',
+    'engine',
+    'x-ggtts-engines',
+    'model',
+  ]) {
+    if (at is! Map) return const [];
+    at = at[key];
+  }
+  return at is List ? at.whereType<String>().toList() : const [];
+}
+
+/// What an engine is called on screen: its product name where the app has one,
+/// else the name the library gives it.
+String engineLabel(String engine) =>
+    const {'qwen3-tts': 'Qwen3-TTS', 'kitten-tts-2': 'Kitten-TTS 2'}[engine] ??
+    engine;
+
 /// The schedulers an engine's options schema lists for `render.scheduler`, in
 /// its order, without `auto`. Unset is `auto`: the engine picks the fastest
 /// scheduler it supports for the read (#828).

@@ -354,10 +354,10 @@ fn auto_is_a_documents_engine_and_the_struct_loads_still_refuse_it() {
     let null = ptr::null();
     let code = unsafe { ggtts_load(auto.as_ptr(), null, null, null, 0, &mut h) };
     assert_eq!((code, h), (GGTTS_ERR_ENGINE, 0), "{}", last_error());
-    assert!(last_error().contains(r#"no engine named "auto""#), "{}", last_error());
+    assert!(last_error().contains(r#"unknown engine "auto""#), "{}", last_error());
     let (code, h) = load_struct("auto", None, None, None, None, None, None, 0);
     assert_eq!((code, h), (GGTTS_ERR_ENGINE, 0), "{}", last_error());
-    assert!(last_error().contains(r#"no engine named "auto""#), "{}", last_error());
+    assert!(last_error().contains(r#"unknown engine "auto""#), "{}", last_error());
 }
 
 /// A stream's outputs are all three or none: one alone has nowhere to write, and is refused.

@@ -25,6 +25,9 @@ const TYPE_ARRAY: u32 = 9;
 /// The ggml tensor types a file may store a tensor in: the float types and the block-quantized types ggml reads.
 const TENSOR_TYPES: &[u32] = &[0, 1, 2, 3, 6, 7, 8, 10, 11, 12, 13, 14, 15, 30];
 
+/// The float types: 32-bit and 16-bit.
+const FLOAT_TYPES: &[u32] = &[0, 1];
+
 /// A VoxCPM architecture version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Version {
@@ -199,12 +202,23 @@ pub struct Config {
     pub out_sample_rate: u64,
     /// The VAE decoder's upsampling rates; their product is the samples in one latent frame.
     pub decoder_rates: Vec<u64>,
+    /// The channels of a latent frame as the VAE reads it.
+    pub vae_latent_dim: u64,
+    /// The VAE decoder's width before its first upsampling; each upsampling halves it.
+    pub decoder_dim: u64,
+    /// The sample-rate boundaries the VAE decoder is conditioned on; empty for a decoder with one output rate.
+    pub sr_boundaries: Vec<u64>,
 }
 
 impl Config {
     /// Audio samples in one latent frame, at the output rate.
     pub fn samples_per_frame(&self) -> u64 {
         self.decoder_rates.iter().product()
+    }
+
+    /// Which of the decoder's sample-rate buckets the output rate falls in: the boundaries below it.
+    pub fn sr_bucket(&self) -> usize {
+        self.sr_boundaries.iter().filter(|b| **b < self.out_sample_rate).count()
     }
 
     /// Seconds of audio in one patch, which is one language-model step.
@@ -494,6 +508,12 @@ fn config(keys: &Keys, version: Version) -> Result<Config, Refusal> {
         sample_rate,
         out_sample_rate: keys.size_or("voxcpm_audio_vae_config_out_sample_rate", sample_rate)?,
         decoder_rates: keys.sizes("voxcpm_audio_vae_config_decoder_rates")?,
+        vae_latent_dim: keys.size("voxcpm_audio_vae_config_latent_dim")?,
+        decoder_dim: keys.size("voxcpm_audio_vae_config_decoder_dim")?,
+        sr_boundaries: match keys.kv("voxcpm_audio_vae_config_sr_bin_boundaries") {
+            Some(_) => keys.sizes("voxcpm_audio_vae_config_sr_bin_boundaries")?,
+            None => Vec::new(),
+        },
     })
 }
 
@@ -589,6 +609,128 @@ pub fn generator_tensors(config: &Config) -> Vec<(String, Vec<u64>)> {
     linear("stop.stop_proj", lm.hidden, lm.hidden, &mut out);
     out.push(("stop.stop_head.weight".to_string(), vec![lm.hidden, 2]));
     out
+}
+
+/// The prefix of the VAE decoder's tensors.
+pub const DECODER_PREFIX: &str = "audio_vae.decoder.";
+
+/// The dilations of the three residual units after each upsampling.
+pub const DILATIONS: [u64; 3] = [1, 3, 9];
+
+/// The taps of the decoder's wide convolutions.
+pub const KERNEL: u64 = 7;
+
+/// How the decoder reads one of its tensors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecoderUse {
+    /// Read into 32-bit floats when loaded: 32-bit or 16-bit floats in the file.
+    Floats,
+    /// A matrix the decoder multiplies by, kept at the type the file stores it in.
+    Matrix,
+}
+
+/// Every tensor the decoder half reads, with the shape `config` gives it and how it is read, in a fixed order.
+///
+/// The decoder is a stack of causal convolutions: a depthwise convolution and a widening over the latent frame,
+/// then for each rate an upsampling (a transposed convolution of twice the rate) followed by three residual units,
+/// then a convolution down to one channel.
+pub fn decoder_tensors(config: &Config) -> Vec<(String, Vec<u64>, DecoderUse)> {
+    use DecoderUse::{Floats, Matrix};
+    let p = DECODER_PREFIX;
+    let (latent, dim) = (config.vae_latent_dim, config.decoder_dim);
+    let buckets = config.sr_boundaries.len() as u64 + 1;
+    let mut out = vec![
+        (format!("{p}model.0.weight"), vec![KERNEL, 1, latent], Floats),
+        (format!("{p}model.0.bias"), vec![latent], Floats),
+        (format!("{p}model.1.weight"), vec![1, latent, dim], Matrix),
+        (format!("{p}model.1.bias"), vec![dim], Floats),
+    ];
+    let mut width = dim;
+    for (i, rate) in config.decoder_rates.iter().enumerate() {
+        let (wide, narrow) = (width, width / 2);
+        let m = format!("{p}model.{}.block", i + 2);
+        if !config.sr_boundaries.is_empty() {
+            let c = format!("{p}sr_cond_model.{}", i + 2);
+            out.push((format!("{c}.scale_embed.weight"), vec![wide, buckets], Floats));
+            out.push((format!("{c}.bias_embed.weight"), vec![wide, buckets], Floats));
+        }
+        out.push((format!("{m}.0.alpha"), vec![1, wide], Floats));
+        out.push((format!("{m}.1.weight"), vec![2 * rate, narrow, wide], Floats));
+        out.push((format!("{m}.1.bias"), vec![narrow], Floats));
+        for unit in 0..DILATIONS.len() {
+            let u = format!("{m}.{}.block", unit + 2);
+            out.push((format!("{u}.0.alpha"), vec![1, narrow], Floats));
+            out.push((format!("{u}.1.weight"), vec![KERNEL, 1, narrow], Floats));
+            out.push((format!("{u}.1.bias"), vec![narrow], Floats));
+            out.push((format!("{u}.2.alpha"), vec![1, narrow], Floats));
+            out.push((format!("{u}.3.weight"), vec![narrow, narrow], Matrix));
+            out.push((format!("{u}.3.bias"), vec![narrow], Floats));
+        }
+        width = narrow;
+    }
+    let n = config.decoder_rates.len();
+    out.push((format!("{p}model.{}.alpha", n + 2), vec![1, width], Floats));
+    out.push((format!("{p}model.{}.weight", n + 3), vec![KERNEL, width, 1], Floats));
+    out.push((format!("{p}model.{}.bias", n + 3), vec![1], Floats));
+    out
+}
+
+/// Check the decoder half of a file whose generator half passed [`check`]: every decoder tensor is there, at the
+/// shape the configuration gives and a type the decoder reads.
+pub fn check_decoder(layout: &Layout, file_len: Option<u64>) -> Result<(), Refusal> {
+    let config = &layout.config;
+    let bad = |key: &str, why: String| Refusal::BadKey {
+        key: key.to_string(),
+        why,
+    };
+    let halvings = config.decoder_rates.len() as u32;
+    if config.decoder_dim >> halvings == 0 || config.decoder_dim % (1 << halvings) != 0 {
+        return Err(bad(
+            "voxcpm_audio_vae_config_decoder_dim",
+            format!(
+                "{} cannot be halved once for each of the decoder's {halvings} rates",
+                config.decoder_dim
+            ),
+        ));
+    }
+    // A shape is the same with or without its dimensions of 1: exports differ in which they keep.
+    let squeezed = |dims: &[u64]| -> Vec<u64> {
+        let kept: Vec<u64> = dims.iter().copied().filter(|d| *d != 1).collect();
+        match kept.is_empty() {
+            true => vec![1],
+            false => kept,
+        }
+    };
+    for (name, expected, reads) in decoder_tensors(config) {
+        let found = layout
+            .tensors
+            .get(&name)
+            .ok_or_else(|| Refusal::MissingTensor { name: name.clone() })?;
+        if squeezed(&found.dims) != squeezed(&expected) {
+            return Err(Refusal::WrongShape {
+                name,
+                expected,
+                found: found.dims.clone(),
+            });
+        }
+        let readable = match reads {
+            DecoderUse::Floats => FLOAT_TYPES.contains(&found.ggml_type),
+            DecoderUse::Matrix => TENSOR_TYPES.contains(&found.ggml_type),
+        };
+        if !readable {
+            return Err(Refusal::UnknownTensorType {
+                name,
+                ggml_type: found.ggml_type,
+            });
+        }
+        if let Some(file_len) = file_len {
+            let needs = layout.data_start.saturating_add(found.offset);
+            if needs >= file_len {
+                return Err(Refusal::Truncated { name, needs, file_len });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Check a header that has been read: `file_len` is the file's length when it is known.

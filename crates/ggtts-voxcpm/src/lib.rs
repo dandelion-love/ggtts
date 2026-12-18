@@ -21,3 +21,5 @@ pub mod layout;
 pub mod noise;
 pub mod solver;
 pub mod tokenizer;
+#[cfg(feature = "ggml")]
+pub mod vae;

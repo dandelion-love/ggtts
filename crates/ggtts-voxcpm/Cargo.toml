@@ -20,6 +20,10 @@ required-features = ["ggml"]
 name = "generate"
 required-features = ["ggml"]
 
+[[test]]
+name = "decode"
+required-features = ["ggml"]
+
 [features]
 default = []
 # The generator's ggml graphs. Off by default, like ggtts-ggml-sys's own feature, so the default workspace build

@@ -5013,6 +5013,53 @@ fn every_front_end_knows_every_registered_engine() {
             assert!(err.contains(name), "{front}: the refusal does not list {name}: {err}");
         }
     }
+    // What each front end offers is the registry, no more and no less. The bindings offer `load.engine`'s values
+    // in the schema the library states (the Kotlin demo and the Flutter app read their lists from it).
+    let schema: serde_json::Value = serde_json::from_str(
+        unsafe { CStr::from_ptr(ggtts_ffi::ggtts_options_schema()) }
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let engine = &schema["properties"]["load"]["properties"]["engine"];
+    let listed = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap().to_string())
+            .collect()
+    };
+    let mut offered = vec!["auto".to_string()];
+    offered.extend(names().iter().map(|n| n.to_string()));
+    assert_eq!(listed(&engine["enum"]), offered, "the schema's load.engine values");
+    assert_eq!(
+        listed(&engine["x-ggtts-engines"]["model"]),
+        ggtts_core::engines::model_engines(),
+        "the schema's model engines"
+    );
+    let scripted: Vec<&str> = REGISTRY.iter().filter(|r| r.scripted).map(|r| r.name).collect();
+    assert_eq!(
+        listed(&engine["x-ggtts-engines"]["scripted"]),
+        scripted,
+        "the schema's scripted engines"
+    );
+    // ggtts-render --version lists the model engines a build with engines carries, and no others.
+    let version = Command::new(env!("CARGO_BIN_EXE_ggtts-render"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    let version = String::from_utf8_lossy(&version.stdout).into_owned();
+    let versioned: Vec<&str> = version
+        .lines()
+        .filter_map(|l| l.strip_prefix("engine "))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    if cfg!(feature = "ggml") {
+        assert_eq!(versioned, ggtts_core::engines::model_engines(), "{version}");
+    } else {
+        assert!(versioned.is_empty(), "{version}");
+    }
+
     // The positional load, where the name is not checked against the options table first: the registry's own
     // refusal, word for word.
     let name = CString::new("no-such-engine").unwrap();

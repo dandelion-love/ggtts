@@ -7,6 +7,7 @@
 | --- | --- | ---: | --- |
 | [Integrate ggtts in your code](bindings.md) | C · Python · Kotlin | 14 | Guide |
 | [Open and follow an EPUB](books.md) | Android · Windows | 8 | Guide |
+| [Cloning](cloning.md) | Flutter | 9 | Widgetbook |
 | [Native Android demo](demo.md) | Android · Kotlin demo APK | 7 | Guide |
 | [Inspect a benchmark read](diagnostics.md) | Flutter | 10 | Guide |
 | [Export an audiobook](export.md) | Windows | 5 | Guide |

@@ -18,7 +18,7 @@ flutter pub get
 flutter run -d windows
 ```
 
-Open **Journeys → Reader**. In the Widgetbook **Addons** panel, select English
+Open **Journeys → Reader** or [**Journeys → Cloning**](../../docs/journeys/cloning.md). In the Widgetbook **Addons** panel, select English
 or Hong Kong Traditional Chinese under **Locale** (`en` or `zh-Hant-HK`), and Light or Dark
 under **Theme**. On a narrow window, use Widgetbook's bottom navigation to open
 the catalog and addons.

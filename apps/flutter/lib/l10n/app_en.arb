@@ -816,6 +816,9 @@
       }
     }
   },
+  "readerReadToEnd": "Read to end of book",
+  "readerCurrentChapterCharacters": "{count, plural, one{{count} character in this chapter} other{{count} characters in this chapter}}",
+  "@readerCurrentChapterCharacters": {"placeholders": {"count": {"type": "int"}}},
   "readerChapterCharacters": "{count, plural, one{{count} character from this chapter} other{{count} characters from this chapter}}",
   "@readerChapterCharacters": {
     "placeholders": {

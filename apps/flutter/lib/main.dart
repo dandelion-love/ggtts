@@ -2026,6 +2026,8 @@ class _ReadPageState extends State<ReadPage>
   String? _activeBenchmarkModel;
   ImportedBook? _importedBook;
   int _chapter = 0;
+  bool _readToEnd = false;
+  bool _countedToEnd = false;
   ImportedBook? _restartBook;
   int? _restartChapter;
   int? _activeStartChapter;
@@ -2043,14 +2045,7 @@ class _ReadPageState extends State<ReadPage>
   void _updateTextCounts() {
     final text = _text.text;
     final book = _importedBook;
-    if (!identical(book, _countedBook)) {
-      _chapterMetrics =
-          book != null &&
-              book.chapterOffsets.isNotEmpty &&
-              book.chapterOffsets.length == book.chapterTitles.length
-          ? ChapterTextMetrics(book)
-          : null;
-    }
+    if (!identical(book, _countedBook)) _chapterMetrics = null;
     if (book == null) {
       _visibleChapterBook = null;
       _visibleChapterIndex = null;
@@ -2058,19 +2053,30 @@ class _ReadPageState extends State<ReadPage>
     }
     if (identical(text, _countedText) &&
         identical(book, _countedBook) &&
-        (book == null || _countedChapter == _chapter))
+        (book == null ||
+            (_countedChapter == _chapter && _countedToEnd == _readToEnd)))
       return;
     _countedText = text;
     _countedBook = book;
     _countedChapter = book == null ? null : _chapter;
-    final metrics = _chapterMetrics;
-    if (metrics != null) {
-      _countedCharacters = metrics.characters[_chapter];
-      _countedReadable = metrics.readable[_chapter];
-    } else {
-      _countedCharacters = text.runes.length;
-      _countedReadable = text.trim().isNotEmpty;
+    _countedToEnd = _readToEnd;
+    if (book != null &&
+        book.chapterOffsets.isNotEmpty &&
+        book.chapterOffsets.length == book.chapterTitles.length) {
+      if (_readToEnd) {
+        // Only continuous reading needs an index over the rest of the book.
+        final metrics = _chapterMetrics ??= ChapterTextMetrics(book);
+        _countedCharacters = metrics.characters[_chapter];
+        _countedReadable = metrics.readable[_chapter];
+        return;
+      }
+      final chapter = _currentChapterText(book);
+      _countedCharacters = chapter.runes.length;
+      _countedReadable = chapter.trim().isNotEmpty;
+      return;
     }
+    _countedCharacters = text.runes.length;
+    _countedReadable = text.trim().isNotEmpty;
   }
 
   String _currentChapterText(ImportedBook book) {
@@ -2213,6 +2219,7 @@ class _ReadPageState extends State<ReadPage>
           _text.text = book.text;
           _importedBook = book;
           _chapter = 0;
+          _readToEnd = false;
           _followingRange = null;
         });
         return {'ok': true, 'chapters': book.chapterChunks};
@@ -3427,6 +3434,7 @@ class _ReadPageState extends State<ReadPage>
           _text.text = book!.text;
           _importedBook = book;
           _chapter = 0;
+          _readToEnd = false;
           _followingRange = null;
         });
       }
@@ -3975,13 +3983,15 @@ class _ReadPageState extends State<ReadPage>
     final text =
         benchmarkText ??
         (book != null && book.chapterOffsets.length == book.chapterTitles.length
-            ? book.fromChapter(_chapter)
+            ? (_readToEnd
+                  ? book.fromChapter(_chapter)
+                  : _currentChapterText(book))
             : _text.text);
     _diagnosticInputText = text;
     _diagnosticClipType = benchmarkText != null
         ? 'Public benchmark fixture'
         : book != null
-        ? 'EPUB chapter'
+        ? (_readToEnd ? 'EPUB from chapter to end' : 'EPUB chapter')
         : 'Reader input';
     _diagnosticAttempt = queueReadId;
     _diagnosticFixtureId = benchmarkText == null
@@ -3989,7 +3999,9 @@ class _ReadPageState extends State<ReadPage>
         : _activeBenchmarkFixtureId;
     _diagnosticSource = benchmarkText == null
         ? book != null
-              ? 'Local EPUB chapter'
+              ? (_readToEnd
+                    ? 'Local EPUB from chapter to end'
+                    : 'Local EPUB chapter')
               : 'Reader input · source metadata unavailable'
         : _activeBenchmarkSource ??
               'Public benchmark fixture source unavailable';
@@ -7255,6 +7267,16 @@ class _ReadPageState extends State<ReadPage>
                         ),
                       ],
                     ),
+                    if (_importedBook!.chapterTitles.length > 1)
+                      SwitchListTile(
+                        key: const Key('read_to_end'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(strings.readerReadToEnd),
+                        value: _readToEnd,
+                        onChanged: _busy
+                            ? null
+                            : (value) => setState(() => _readToEnd = value),
+                      ),
                     Wrap(
                       key: const Key('chapter_follow_controls'),
                       spacing: 12,
@@ -7358,7 +7380,11 @@ class _ReadPageState extends State<ReadPage>
                       final count = Text(
                         _importedBook == null
                             ? strings.readerCharacters(_countedCharacters)
-                            : strings.readerChapterCharacters(
+                            : _readToEnd
+                            ? strings.readerChapterCharacters(
+                                _countedCharacters,
+                              )
+                            : strings.readerCurrentChapterCharacters(
                                 _countedCharacters,
                               ),
                         key: const Key('char_count'),

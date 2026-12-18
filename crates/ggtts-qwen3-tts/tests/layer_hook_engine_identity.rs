@@ -76,12 +76,12 @@ fn layer_capture_preserves_codes_and_decoded_samples() {
         steer: None,
     };
     let a = plain.generate(&request).unwrap();
-    let audio_a = plain.decode(&a.codes).unwrap();
+    let audio_a = plain.decode(&a.units).unwrap();
     let mut hooks = Hooks::default();
     hooks.add(Box::new(LayerCollector));
     let b = hooked.generate_hooked(&request, &mut NullEvents, &mut hooks).unwrap();
-    let audio_b = hooked.decode(&b.codes).unwrap();
-    assert_eq!(a.codes, b.codes);
+    let audio_b = hooked.decode(&b.units).unwrap();
+    assert_eq!(a.expect_codes(), b.expect_codes());
     assert_eq!(audio_a.samples, audio_b.samples);
     assert_eq!(audio_a.sample_rate, audio_b.sample_rate);
     assert!(hooks.failures().is_empty());

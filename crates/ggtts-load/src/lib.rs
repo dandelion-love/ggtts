@@ -64,7 +64,7 @@ pub fn resolve(
     fetch: &dyn Fetch,
     say: &mut dyn FnMut(&str),
 ) -> Result<Vec<ModelFile>, String> {
-    if req.engine != "fake" && !ENGINES.contains(&req.engine.as_str()) {
+    if !ggtts_fake::is_scripted(&req.engine) && !ENGINES.contains(&req.engine.as_str()) {
         return Err(unknown(&req.engine));
     }
     let engine = req.engine.clone();
@@ -80,7 +80,7 @@ pub fn resolve(
     }
     let given = [req.model.clone(), req.codec.clone(), req.voice.clone()];
     let Some(defaults) = named.or_else(|| ggtts_models::defaults_for(&req.engine)) else {
-        if req.model.is_none() && req.engine != "fake" {
+        if req.model.is_none() && !ggtts_fake::is_scripted(&req.engine) {
             return Err(format!(
                 "--model is required: the {} engine has no default model files",
                 req.engine
@@ -273,8 +273,8 @@ pub fn default_codec_litert(
 
 /// Open the engine `req` names from its (resolved) paths.
 pub fn load(req: &Request) -> Result<Box<dyn Engine>, String> {
-    if req.engine == "fake" {
-        return Ok(Box::new(ggtts_fake::FakeEngine::default()));
+    if let Some(engine) = ggtts_fake::scripted(&req.engine) {
+        return Ok(engine);
     }
     if !ENGINES.contains(&req.engine.as_str()) {
         return Err(unknown(&req.engine));

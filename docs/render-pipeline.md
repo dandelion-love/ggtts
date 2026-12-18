@@ -33,7 +33,7 @@ flowchart TB
   subgraph chunk["Chunk level: ggtts-core pipeline.rs (every engine)"]
     plan["plan: PlannedChunk list"] --> seed["seed: SeedSource.seed(chunk, text, draw)"]
     seed --> gen["generate: Engine::generate*(ChunkRequest)"]
-    gen -- "Generated { Codes, Stop }" --> dec["decode: Engine::decode(Codes)"]
+    gen -- "Generated { Units, Stop }" --> dec["decode: Engine::decode(Units)"]
     dec -- "Pcm { samples, sample_rate }" --> judge["judge: Judge::judge -> Judgement"]
     judge -- "rejected, draws left" --> seed
     judge -- "kept: last draw" --> trim["trim: trim_edges_f32 -> KeptChunk"]
@@ -64,7 +64,7 @@ All in `crates/ggtts-core/src/pipeline.rs` unless named otherwise. "Engines" say
 | plan | `plan_story` (`crates/ggtts-core/src/text.rs` `plan`) | paragraphs, the profile's ceiling | `PlannedChunk` list (text, mark, paragraph end) | all | not timed |
 | seed | `SeedSource` (`StorySeeds`, `Given`, or a caller's closure) | chunk index, text, draw | `u64` seed in `ChunkRequest::seed` | all | not timed |
 | generate | the generator half, `ChunkGenerator::generate`, `generate_traced`, `generate_hooked`, `generate_cancellable` (`crates/ggtts-core/src/engine.rs`), called in `draw_chunk` through `Halves` | `ChunkRequest` (`text`, `seed`, `chunk`, `draw`, `instruction`, `steer`) | `Generated { codes: Codes, stop: Stop }` | all; cancellable only where `supports_cancellation` | `StageTimings::generate_ns`, trace `timing` stage `generate` |
-| decode | the decoder half, `ChunkDecoder::decode` | `Codes` (frame-major, `codebooks` per frame: 16 on Qwen3-TTS, 1 on Kitten) | `Pcm { samples, sample_rate }` | all | `StageTimings::decode_ns`, stage `decode` |
+| decode | the decoder half, `ChunkDecoder::decode` | `Units`: `Codes` (frame-major, `codebooks` per frame: 16 on Qwen3-TTS, 1 on Kitten) or `Latents` (frame-major `f32`, `dim` per frame) | `Pcm { samples, sample_rate }` | all | `StageTimings::decode_ns`, stage `decode` |
 | judge and redraw | `Judge` (`DurationJudge`; a text judge in `crates/ggtts-core/src/textjudge.rs`), the `for k in 0..=opts.redraw` loop | the draw's `Pcm` and text | `Judgement` (verdict, seconds per character); a reading for the trace; a fault stops the render | all | `StageTimings::judge_ns`, stage `judge` |
 | trim | `trim_edges_f32` (`crates/ggtts-core/src/audio.rs`), when `RenderOptions::trim` | the kept draw's samples | `KeptChunk` (trimmed samples, every `DrawRecord`) | all | not timed separately |
 | join | `render_plan` / `render_plan_with`, `gap_samples`, after the `Scheduler` (`Sequential` by default) hands each kept chunk on | each `KeptChunk` in order | the read's samples, with each chunk's `span` | all | inside `render_ms` |
@@ -74,6 +74,28 @@ All in `crates/ggtts-core/src/pipeline.rs` unless named otherwise. "Engines" say
 Observers ride beside the stages and change no sample: trace `Events`, tensor `Hooks`, the codes observer
 (`Observers::codes`), layer statistics and the cancellation signal (`Observers::cancel`). The timing fields and what
 each one includes are in [timing and logging](timing-and-logging.md).
+
+### Units: what the generator hands the decoder
+
+A draw's units are `engine::Units`, one of two kinds:
+
+| Kind | Type | A frame is | Engines |
+|---|---|---|---|
+| codec tokens | `Codes { codebooks, frames: Vec<u16> }` | `codebooks` tokens | Qwen3-TTS (16), Kitten-TTS 2 (1), the fake engine (16) |
+| latent frames | `Latents { dim, frames: Vec<f32> }` | `dim` values | the latent fake engine (`ggtts_fake::latent`, 8) |
+
+An engine declares its kind, width, frames per generation step, audio per step and sample rate in
+`Engine::unit_format`. The pipeline and its schedulers carry `Units` without reading them: they count frames, cut
+blocks (`Units::slice`) and buffer frames a generator reports as it goes (`UnitsRef`, which may carry several frames
+of one step). A decoder asks for its own kind (`Units::codes_for`, `Units::latents_for`) and a decoder handed the
+other kind, or latent frames of another dimension, refuses by name: "the fake latent decoder takes latent frames and
+was handed codec tokens". Nothing in the pipeline assumes a sample rate; a read's rate is its first chunk's.
+
+The codes observer and the `--codes` file hold codec tokens, so they refuse a draw of latent frames.
+
+The latent fake engine (`load.engine` `fake-latent`) is the test engine for this path. It makes two 8-value frames a
+step at 25 frames a second, decodes at 48 kHz, and runs every scheduler and stream unit with no model file. Every
+front end renders it in `crates/ggtts-cli/tests/conformance.rs` and `crates/ggtts-book/tests/shared_options.rs`.
 
 ### Frame-level components (Qwen3-TTS)
 
@@ -115,7 +137,7 @@ interfaces, all internal to `ggtts-qwen3-tts`, because the Kitten and fake engin
 | From | To | What crosses | Where it is defined |
 |---|---|---|---|
 | seed source | generate | `ChunkRequest` (the seed, chunk index and draw; the last two are for events only) | `crates/ggtts-core/src/engine.rs` |
-| generate | decode | `Codes` (frame-major `u16`) and `Stop` | `crates/ggtts-core/src/engine.rs` |
+| generate | decode | `Units` (`Codes`, frame-major `u16`, or `Latents`, frame-major `f32`) and `Stop` | `crates/ggtts-core/src/engine.rs` |
 | decode | judge | `Pcm` | `crates/ggtts-core/src/engine.rs` |
 | judge | redraw or keep | `Judgement`; `DrawRecord` per draw | `crates/ggtts-core/src/audio.rs`, `pipeline.rs` |
 | `render_chunk` | `render_plan` / a book | `KeptChunk` | `crates/ggtts-core/src/pipeline.rs` |

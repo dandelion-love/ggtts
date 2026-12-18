@@ -172,7 +172,7 @@ fn an_unfinished_render_is_refused() {
         }
         fn decode(
             &mut self,
-            codes: &ggtts_core::engine::Codes,
+            codes: &ggtts_core::engine::Units,
         ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
             self.0.decode(codes)
         }

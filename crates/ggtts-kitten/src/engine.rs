@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ggtts_core::engine::{
-    refuse_instruction, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop,
+    refuse_instruction, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop, UnitFormat,
+    UnitKind, Units,
 };
 use ggtts_core::profile::Profile;
 
@@ -558,12 +559,24 @@ impl Engine for KittenEngine {
             .collect();
         self.seed_for_decode = req.seed;
         Ok(Generated {
-            codes: Codes { codebooks: 1, frames },
+            units: Units::Codes(Codes { codebooks: 1, frames }),
             stop,
         })
     }
 
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    /// One codebook of S3 speech tokens, 25 a second (the S3 tokenizer's rate), decoded at 24 kHz.
+    fn unit_format(&self) -> Option<UnitFormat> {
+        Some(UnitFormat {
+            kind: UnitKind::Codes,
+            width: 1,
+            frames_per_step: 1,
+            step_audio_s: 0.04,
+            sample_rate: 24_000,
+        })
+    }
+
+    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
+        let codes = codes.codes_for("the kitten-tts-2 decoder")?;
         self.tag += 1;
         let tag = format!("chunk{}-{}", self.tag, std::process::id());
         let samples = match &self.decoder {

@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use ggtts_core::capabilities::Capabilities;
-use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm};
+use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Units};
 use ggtts_core::hooks::{Hooks, Step, TensorHook, Wants};
 use ggtts_core::options::{self, Options, Source};
 use ggtts_core::pipeline::{
@@ -67,7 +67,7 @@ impl Engine for Counting {
         };
         self.inner.generate_hooked(&plain, events, hooks)
     }
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
         self.inner.decode(codes)
     }
 }

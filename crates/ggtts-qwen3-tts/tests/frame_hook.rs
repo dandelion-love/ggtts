@@ -76,12 +76,15 @@ fn event_trace_emits_steps_without_changing_tokens_or_audio() {
     let plain = engine.generate(&req).unwrap();
     let mut events = ggtts_core::trace::Recorder::new(1);
     let traced = engine.generate_traced(&req, &mut events).unwrap();
-    assert!(plain.codes.frames == traced.codes.frames, "trace changed tokens");
-    let a = engine.decode(&plain.codes).unwrap();
-    let b = engine.decode(&traced.codes).unwrap();
+    assert!(
+        plain.expect_codes().frames == traced.expect_codes().frames,
+        "trace changed tokens"
+    );
+    let a = engine.decode(&plain.units).unwrap();
+    let b = engine.decode(&traced.units).unwrap();
     assert!(a.samples == b.samples, "trace changed audio");
     // The talker also reports the EOS step and any non-audio thinking steps.
-    assert!(events.lines.len() >= traced.codes.n_frames());
+    assert!(events.lines.len() >= traced.expect_codes().n_frames());
     assert!(events
         .lines
         .iter()
@@ -112,7 +115,7 @@ fn stop_trace_tensor_hook_preserves_real_tokens_and_samples() {
     };
     let mut engine = Qwen3Tts::load(&talker, &codec, 4, voice).unwrap();
     let plain = engine.generate(&req).unwrap();
-    let plain_audio = engine.decode(&plain.codes).unwrap();
+    let plain_audio = engine.decode(&plain.units).unwrap();
 
     let path = std::env::temp_dir().join(format!("ggtts-real-stop-hook-{}-{backend}.jsonl", std::process::id()));
     let file = std::fs::File::create(&path).unwrap();
@@ -122,10 +125,14 @@ fn stop_trace_tensor_hook_preserves_real_tokens_and_samples() {
     let observed = engine.generate_hooked(&req, &mut events, &mut hooks).unwrap();
     hooks.finish();
     assert!(hooks.failures().is_empty(), "{:?}", hooks.failures());
-    let observed_audio = engine.decode(&observed.codes).unwrap();
-    assert!(!plain.codes.frames.is_empty(), "an empty generation proves nothing");
+    let observed_audio = engine.decode(&observed.units).unwrap();
+    assert!(
+        !plain.expect_codes().frames.is_empty(),
+        "an empty generation proves nothing"
+    );
     assert_eq!(
-        plain.codes, observed.codes,
+        plain.expect_codes(),
+        observed.expect_codes(),
         "event tracing or stop-trace hook changed codec tokens"
     );
     assert_eq!(
@@ -139,7 +146,12 @@ fn stop_trace_tensor_hook_preserves_real_tokens_and_samples() {
             .map(|b| format!("{b:02x}"))
             .collect::<String>()
     };
-    let token_bytes: Vec<u8> = plain.codes.frames.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let token_bytes: Vec<u8> = plain
+        .expect_codes()
+        .frames
+        .iter()
+        .flat_map(|x| x.to_le_bytes())
+        .collect();
     let sample_bytes: Vec<u8> = plain_audio
         .samples
         .iter()
@@ -154,7 +166,7 @@ fn stop_trace_tensor_hook_preserves_real_tokens_and_samples() {
               full tokens and samples identical; \
               limits: one fixture, no timing or external-artifact identity",
         gold.seed,
-        plain.codes.n_frames(),
+        plain.expect_codes().n_frames(),
         plain_audio.samples.len(),
         hex(&token_bytes),
         hex(&sample_bytes)
@@ -304,7 +316,7 @@ fn frame_level_streaming_end_to_end_is_the_batch_decode() {
                 stream.extend_from_slice(s);
             })
             .unwrap();
-        let codes: Vec<i32> = g.codes.frames.iter().map(|&c| i32::from(c)).collect();
+        let codes: Vec<i32> = g.expect_codes().frames.iter().map(|&c| i32::from(c)).collect();
         // The trace: render_streamed writes the same lines generate does.
         drop(engine);
         let mut batch_engine = Qwen3Tts::load(&talker, &codec, 4, voice(&batch_trace)).unwrap();
@@ -317,7 +329,7 @@ fn frame_level_streaming_end_to_end_is_the_batch_decode() {
         let traced = !st.is_empty() && st == bt;
         let want = batch.decode(&codes).unwrap().samples;
         let diff = first_sample_diff(&stream, &want);
-        let n = g.codes.n_frames();
+        let n = g.expect_codes().n_frames();
         let early = first_at.is_some_and(|f| f < n);
         println!(
             "{:<14} {n} frames: stream {} the batch decode; first audio after {} of {n} frames; trace {}",

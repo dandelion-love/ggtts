@@ -5,7 +5,7 @@ use ggtts_book::manifest::{chunk_file, Manifest};
 use ggtts_book::plan::{plan_book, DEFAULT_SEED_ROOT};
 use ggtts_book::render::{render_book, ChapterOutcome};
 use ggtts_book::Book;
-use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm};
+use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Units};
 use ggtts_core::flac::to_i16;
 use ggtts_core::pipeline::{gap_samples, level};
 use ggtts_core::profile::Profile;
@@ -100,7 +100,7 @@ impl Engine for Longer {
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.fake.generate(req)
     }
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
         let mut pcm = self.fake.decode(codes)?;
         let extra = pcm.samples.len() / 4;
         pcm.samples.extend(std::iter::repeat_n(0.3, extra));
@@ -255,7 +255,7 @@ impl Engine for RedrawEngine {
         self.seen.lock().unwrap().push((req.chunk, req.draw, req.seed));
         self.fake.generate(req)
     }
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
         let mut pcm = self.fake.decode(codes)?;
         let duration = if self.draw == 0 { 1.2 } else { 0.3 };
         let n = (duration * self.chars as f64 * f64::from(pcm.sample_rate)) as usize;

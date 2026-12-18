@@ -2567,7 +2567,7 @@ impl ggtts_core::engine::Engine for Recorder {
     }
     fn decode(
         &mut self,
-        codes: &ggtts_core::engine::Codes,
+        codes: &ggtts_core::engine::Units,
     ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
         self.fake.decode(codes)
     }
@@ -4801,4 +4801,111 @@ fn without_opencl_an_unnamed_runtime_decodes_with_ggml_and_says_why() {
     assert!(!python().iter().any(|s| s == SKIPPED_NOTICE));
     ggtts_load::plant::force_android_litert(false);
     let _ = std::fs::remove_dir_all(&cache);
+}
+
+// ── an engine whose units are not codec tokens ───────────────────────────
+
+/// Every front end loads the latent fake engine by name and renders it: an engine whose generator hands its decoder
+/// latent frames, at a sample rate that is not the codec engines'. The samples are the pipeline's own, so a front end
+/// that assumed codec tokens, or 24 kHz, fails here by name.
+#[test]
+fn every_front_end_renders_an_engine_of_latent_frames() {
+    use ggtts_core::engine::{Engine, UnitKind};
+    use ggtts_fake::latent::{LatentFake, FAMILY, SAMPLE_RATE};
+    assert_ne!(SAMPLE_RATE, ggtts_fake::SAMPLE_RATE);
+    assert_eq!(LatentFake::default().unit_format().unwrap().kind, UnitKind::Latents);
+    let doc = format!(r#"{{"load": {{"engine": "{FAMILY}"}}}}"#);
+    let text = "你好。";
+    let mut rows: Vec<(&str, usize, u32)> = Vec::new();
+
+    // The C ABI.
+    {
+        let (doc_c, text_c) = (CString::new(doc.as_str()).unwrap(), CString::new(text).unwrap());
+        let mut h = 0u64;
+        assert_eq!(
+            unsafe { ggtts_ffi::ggtts_load_opts(doc_c.as_ptr(), &mut h) },
+            0,
+            "c-abi load"
+        );
+        let _freed = Freed(h);
+        let (mut p, mut n, mut r) = (std::ptr::null_mut(), 0usize, 0u32);
+        let code = unsafe {
+            ggtts_ffi::ggtts_render_opts(
+                h,
+                text_c.as_ptr(),
+                std::ptr::null(),
+                None,
+                std::ptr::null_mut(),
+                &mut p,
+                &mut n,
+                &mut r,
+            )
+        };
+        assert_eq!(code, 0, "c-abi render");
+        unsafe { ggtts_ffi::ggtts_pcm_free(p, n) };
+        rows.push(("c-abi", n, r));
+    }
+    // Python, through its core.
+    {
+        use ggtts_py::core::{load, LoadRequest};
+        let req = LoadRequest {
+            options: Some(doc.clone()),
+            ..Default::default()
+        };
+        let (handle, loaded) = load(&req, &mut |_| {}).map_err(|e| e.1).unwrap();
+        assert_eq!(loaded.family, FAMILY, "python loads the engine the document names");
+        let (samples, rate) = handle.render_with(text, None, None).map_err(|e| e.1).unwrap();
+        rows.push(("python", samples.len(), rate));
+    }
+    // Kotlin, through the core under its JNI layer.
+    {
+        use ggtts_ffi::kotlin;
+        let h = kotlin::load(&doc, &kotlin::LoadArgs::default())
+            .map_err(|e| e.1)
+            .unwrap();
+        let _freed = Freed(h);
+        let (samples, rate) = kotlin::render_opts(h, text, None, None).map_err(|e| e.1).unwrap();
+        rows.push(("kotlin", samples.len(), rate));
+    }
+    // ggtts-render, by its flag, to a file.
+    {
+        let dir = scratch("latent-engine");
+        let out = Command::new(env!("CARGO_BIN_EXE_ggtts-render"))
+            .args([
+                "--engine",
+                FAMILY,
+                "--log-level",
+                "error",
+                "--text",
+                text,
+                "--out",
+                "o.flac",
+            ])
+            .current_dir(&dir)
+            .env_remove("GGTTS_LOG_LEVEL")
+            .env_remove("GGTTS_LOG_FORMAT")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "ggtts-render: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // The FLAC stream's own header: the sample rate is 20 bits and the sample count 36, from byte 18.
+        let f = std::fs::read(dir.join("o.flac")).unwrap();
+        assert_eq!(&f[..4], b"fLaC");
+        let rate = (u32::from(f[18]) << 12) | (u32::from(f[19]) << 4) | (u32::from(f[20]) >> 4);
+        let samples = f[21..26].iter().fold(0u64, |n, b| (n << 8) | u64::from(*b)) & 0xf_ffff_ffff;
+        rows.push(("render", samples as usize, rate));
+    }
+    for (front, samples, rate) in &rows {
+        assert_eq!(*rate, SAMPLE_RATE, "{front}: the engine's own sample rate");
+        assert!(*samples > 0, "{front}: no samples");
+    }
+    // The bindings return the pipeline's read: the same samples on each.
+    let (_, n, _) = rows[0];
+    for (front, samples, _) in &rows[..3] {
+        assert_eq!(*samples, n, "{front} and c-abi rendered different lengths");
+    }
+    eprintln!("conformance: the latent engine renders on {} front ends", rows.len());
 }

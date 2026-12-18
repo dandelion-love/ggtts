@@ -1,8 +1,8 @@
 //! Overlap generation with decoding while preserving plan order.
 
 use super::super::{
-    finish_chunk, generate_draw, judge_draw, ChunkDraws, Codes, DecodeTime, EngineError, GeneratedDraw, Halves, Keep,
-    Observers, Pcm, RenderError, Scheduler, Work,
+    finish_chunk, generate_draw, judge_draw, ChunkDraws, DecodeTime, EngineError, GeneratedDraw, Halves, Keep,
+    Observers, Pcm, RenderError, Scheduler, Units, Work,
 };
 
 /// `overlapped` (#595): chunk k's draw is decoded on a worker thread while the calling thread generates chunk k+1's
@@ -103,8 +103,8 @@ pub(super) fn overlapped<'o>(
     let redraws = opts.redraw;
     std::thread::scope(|scope| -> Result<(), RenderError> {
         // One draw's codes in flight at a time; each comes back with its samples and the decode's wall time.
-        let (jobs, inbox) = std::sync::mpsc::channel::<Codes>();
-        let (done, results) = std::sync::mpsc::channel::<(Codes, Result<Pcm, EngineError>, DecodeTime)>();
+        let (jobs, inbox) = std::sync::mpsc::channel::<Units>();
+        let (done, results) = std::sync::mpsc::channel::<(Units, Result<Pcm, EngineError>, DecodeTime)>();
         scope.spawn(move || {
             for codes in inbox {
                 let start = std::time::Instant::now();
@@ -120,18 +120,12 @@ pub(super) fn overlapped<'o>(
         let lost = || RenderError::Engine(EngineError("the overlapped decoder thread stopped".into()));
         // Send a draw's codes to the worker, and take them back with its samples.
         let send = |draw: &mut GeneratedDraw| -> Result<(), RenderError> {
-            let codes = std::mem::replace(
-                &mut draw.generated.codes,
-                Codes {
-                    codebooks: 0,
-                    frames: Vec::new(),
-                },
-            );
+            let codes = std::mem::take(&mut draw.generated.units);
             jobs.send(codes).map_err(|_| lost())
         };
         let receive = |draw: &mut GeneratedDraw| -> Result<(Pcm, DecodeTime), RenderError> {
             let (codes, pcm, elapsed) = results.recv().map_err(|_| lost())?;
-            draw.generated.codes = codes;
+            draw.generated.units = codes;
             Ok((pcm?, elapsed))
         };
         let mut gen = |i: usize, k: u32, acc: &mut ChunkDraws, obs: &mut Observers<'o>| {

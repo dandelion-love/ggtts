@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::engine::{
     ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Split, Stop,
+    Units, UnitsRef,
 };
 use ggtts_core::hooks::Hooks;
 use ggtts_core::options::Options;
@@ -531,10 +532,10 @@ fn frames_of(rate: &StreamRate, text: &str) -> usize {
 
 fn draw(rate: &StreamRate, req: &ChunkRequest<'_>) -> Generated {
     Generated {
-        codes: Codes {
+        units: Units::Codes(Codes {
             codebooks: 1,
             frames: vec![7; frames_of(rate, req.text)],
-        },
+        }),
         stop: Stop::Eos,
     }
 }
@@ -545,7 +546,7 @@ impl ChunkGenerator for RateGen {
     }
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         let g = draw(&self.rate, req);
-        let frames = g.codes.frames.len() as f64;
+        let frames = g.expect_codes().frames.len() as f64;
         *self.clock.lock().unwrap() += self.rate.chunk_s + frames * self.rate.solo_step_s;
         Ok(g)
     }
@@ -562,7 +563,7 @@ impl ChunkGenerator for RateGen {
         &mut self,
         reqs: &[ChunkRequest<'_>],
         cancel: Option<&CancelSignal>,
-        on_frame: &mut dyn FnMut(usize, &[u16]),
+        on_frame: &mut dyn FnMut(usize, UnitsRef<'_>),
         on_row_end: &mut dyn FnMut(usize, &Generated),
     ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
         let out: Vec<Generated> = reqs.iter().map(|r| draw(&self.rate, r)).collect();
@@ -587,9 +588,12 @@ impl ChunkGenerator for RateGen {
             };
             for row in rows.iter_mut() {
                 let Some((i, done)) = row.as_mut() else { continue };
-                on_frame(*i, &out[*i].codes.frames[*done..*done + 1]);
+                on_frame(
+                    *i,
+                    UnitsRef::code_frame(&out[*i].expect_codes().frames[*done..*done + 1]),
+                );
                 *done += 1;
-                if *done == out[*i].codes.frames.len() {
+                if *done == out[*i].expect_codes().frames.len() {
                     on_row_end(*i, &out[*i]);
                     *row = (next < out.len()).then_some((next, 0));
                     if next < out.len() {
@@ -609,7 +613,8 @@ struct ToneDec {
 }
 
 impl ChunkDecoder for ToneDec {
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
+        let codes = codes.codes_for("this decoder")?;
         let n = (codes.frames.len() as f64 * self.rate.frame_s * f64::from(RATE)).round() as usize;
         Ok(Pcm {
             samples: (0..n).map(|i| 0.3 * (i as f32 * 0.3).sin()).collect(),
@@ -641,7 +646,7 @@ impl Engine for RateFake {
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.gen.generate(req)
     }
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
         self.dec.decode(codes)
     }
     fn split(&mut self) -> Option<Split<'_>> {

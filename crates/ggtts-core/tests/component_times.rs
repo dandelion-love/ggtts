@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use ggtts_core::components::ComponentTimings;
 use ggtts_core::engine::{
-    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Split,
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Split, Units,
 };
 use ggtts_core::hooks::Hooks;
 use ggtts_core::pipeline::{render_plan, DurationJudge, Observers, Output, Read, StorySeeds};
@@ -59,7 +59,7 @@ impl ChunkGenerator for Timed {
 struct Decoder(Rc<RefCell<FakeEngine>>);
 
 impl ChunkDecoder for Decoder {
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
         self.0.borrow_mut().decode(codes)
     }
 }
@@ -83,7 +83,7 @@ impl Engine for Halved {
     fn generate(&mut self, _req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         Err(EngineError("generate on the whole engine".into()))
     }
-    fn decode(&mut self, _codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, _codes: &Units) -> Result<Pcm, EngineError> {
         Err(EngineError("decode on the whole engine".into()))
     }
     fn split(&mut self) -> Option<Split<'_>> {

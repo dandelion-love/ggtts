@@ -14,9 +14,9 @@ Read a Cantonese prompt or choose an existing WAV, M4A, FLAC or MP3 recording
 transcript and name the voice. Only use recordings you have permission to use.
 
 The app stores the pair locally. Select a saved reference to replay or delete
-the app's copy. The original imported file stays in place. This prepares inputs
-for in-context voice cloning. The current Qwen engine cannot synthesize from
-them yet, so saving a reference leaves the selected reader speaker unchanged.
+the app's copy. The original imported file stays in place. Saving leaves the reader voice unchanged.
+In an [Android build with the Qwen encoder](tool/icl/README.md), tap **Use** to
+prepare and select the voice. Standard builds omit the encoder.
 
 ## Build
 

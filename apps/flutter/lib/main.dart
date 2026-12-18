@@ -1888,7 +1888,6 @@ class _ReadPageState extends State<ReadPage>
   bool _countedReadable = false;
   String? _speaker;
   PreparedVoice? _clone;
-  static const _cloneChoice = '\u0000icl';
 
   void _applyClone(Map<String, Object?> document) {
     final clone = _clone;
@@ -6299,94 +6298,19 @@ class _ReadPageState extends State<ReadPage>
         _caps?['steering'] == true;
     final colors = Theme.of(context).colorScheme;
     final type = Theme.of(context).textTheme;
-    final voiceControl = KeyedSubtree(
+    final voiceControl = ReaderVoicePicker(
       key: ValueKey(_voiceMenuRevision),
-      child: DropdownButtonFormField<String>(
-        key: const Key('voice'),
-        initialValue: _clone != null ? _cloneChoice : _speaker ?? '',
-        isExpanded: true,
-        itemHeight: null,
-        decoration: InputDecoration(
-          labelText: strings.readerVoice,
-          labelStyle: TextStyle(color: colors.onSurfaceVariant),
-          filled: true,
-          fillColor: colors.surface,
-          border: const OutlineInputBorder(),
-          isDense: true,
-        ),
-        selectedItemBuilder: (context) => [
-          if (_clone != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(_clone!.name, overflow: TextOverflow.ellipsis),
-            ),
-          for (final name in voiceOptions)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                name.isEmpty ? strings.readerModelDefault : name,
-                style: TextStyle(color: colors.onSurface),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          const SizedBox.shrink(),
-        ],
-        items: [
-          if (_clone != null)
-            DropdownMenuItem<String>(
-              value: _cloneChoice,
-              child: Text(_clone!.name, overflow: TextOverflow.ellipsis),
-            ),
-          for (final name in voiceOptions)
-            DropdownMenuItem<String>(
-              value: name,
-              enabled: speakerAvailable || (name.isEmpty && _clone != null),
-              child: Text(name.isEmpty ? strings.readerModelDefault : name),
-            ),
-          // null is an action, distinct from the empty model-default speaker.
-          DropdownMenuItem<String>(
-            key: const Key('manage_voices'),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Divider(height: 12),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Row(
-                    children: [
-                      Icon(Icons.add_circle_outline, color: colors.primary),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          strings.referenceManage,
-                          style: type.titleSmall?.copyWith(
-                            color: colors.primary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        onChanged: _busy
-            ? null
-            : (value) {
-                if (value == null) {
-                  unawaited(_openVoiceReferences());
-                  return;
-                }
-                if (value == _cloneChoice) return;
-                setState(() {
-                  _clone = null;
-                  _speaker = value.isEmpty ? null : value;
-                  _speakerPicked = true;
-                });
-              },
-      ),
+      speaker: _speaker,
+      cloneName: _clone?.name,
+      voiceOptions: voiceOptions,
+      speakerAvailable: speakerAvailable,
+      busy: _busy,
+      onManage: () => unawaited(_openVoiceReferences()),
+      onSpeaker: (value) => setState(() {
+        _clone = null;
+        _speaker = value.isEmpty ? null : value;
+        _speakerPicked = true;
+      }),
     );
     final modelSummary = Row(
       children: [

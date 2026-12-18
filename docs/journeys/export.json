@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "component": "Export",
+  "title": "Export an audiobook",
+  "surface": "Windows",
+  "external": true,
+  "start": "choose",
+  "nodes": [
+    {
+      "id": "choose",
+      "label": "Choose the book and destination",
+      "example": "choose",
+      "evidence": {
+        "kind": "source",
+        "path": "docs/book.md",
+        "anchor": "Choose an EPUB in the app, then choose"
+      },
+      "limit": "Documented chooser. Integration flows supply paths."
+    },
+    {
+      "id": "publish",
+      "label": "Publish FLAC or chaptered M4B",
+      "example": "publish",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/integration_test/app_flows_test.dart",
+        "anchor": "flow('offline-export',"
+      },
+      "limit": "Opt-in fixture checks a nonempty file. It does not verify M4B chapter metadata."
+    },
+    {
+      "id": "stop",
+      "label": "Stop and resume",
+      "example": "stop",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/integration_test/app_flows_test.dart",
+        "anchor": "flow('offline-cancel-resume',"
+      },
+      "limit": "Opt-in integration uses injected input and output paths. The fixture detects a completed FLAC chunk before stopping."
+    },
+    {
+      "id": "changed",
+      "label": "Reject incompatible resume data",
+      "example": "changed",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-book/tests/engine.rs",
+        "anchor": "a_resume_with_another_model_file_renders_everything_again"
+      },
+      "limit": "Native fixture checks model identity with a fake engine."
+    },
+    {
+      "id": "protected",
+      "label": "Protect the destination",
+      "example": "protected",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-book/tests/export.rs",
+        "anchor": "safe_export_does_not_replace_an_existing_file"
+      },
+      "limit": "Native no-clobber check. OS-protected or read-only folder handling was not directly observed."
+    }
+  ],
+  "edges": [
+    [
+      "choose",
+      "Export",
+      "publish"
+    ],
+    [
+      "choose",
+      "Stop in progress",
+      "stop"
+    ],
+    [
+      "stop",
+      "Resume with matching input",
+      "publish"
+    ],
+    [
+      "stop",
+      "Changed model",
+      "changed"
+    ],
+    [
+      "changed",
+      "Render again",
+      "publish"
+    ],
+    [
+      "choose",
+      "Destination already exists",
+      "protected"
+    ],
+    [
+      "protected",
+      "Choose a new file",
+      "choose"
+    ]
+  ]
+}

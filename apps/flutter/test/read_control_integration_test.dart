@@ -916,6 +916,76 @@ void main() {
     },
   );
 
+  testWidgets('Speak reuses a pending match and Render starts a new worker', (
+    tester,
+  ) async {
+    final plays = <String>[];
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      replayTesting: true,
+      replayPlay: (path) async {
+        plays.add(path);
+      },
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      final library = SavedReads(harness.root);
+      final saved = (await tester.runAsync(library.completedPending))!.single;
+      await harness.speak();
+      await harness.waitText('Playing the saved read…');
+      await tester.pump();
+      expect(plays, [saved.audioPath]);
+      expect(harness.events.where((e) => e == 'worker'), hasLength(1));
+      await harness.tap('Stop');
+      await harness.waitText('Replay stopped.');
+      await harness.waitSpeakReady();
+      await harness.tap('Render');
+      await harness.waitFor('worker', count: 2);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      expect(plays, [saved.audioPath]);
+      expect((await tester.runAsync(library.completedPending))!, hasLength(2));
+    } finally {
+      await harness.close();
+    }
+  });
+  testWidgets(
+    'Speak generates again after the only match moves to Saved reads',
+    (tester) async {
+      final plays = <String>[];
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        replayTesting: true,
+        replayPlay: (path) async {
+          plays.add(path);
+        },
+      );
+      try {
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        await harness.tap('Save read');
+        await harness.waitText('Read saved.');
+        await harness.waitSpeakReady();
+        final library = SavedReads(harness.root);
+        expect((await tester.runAsync(library.list))!, hasLength(1));
+        expect((await tester.runAsync(library.completedPending))!, isEmpty);
+        await harness.speak();
+        await harness.waitFor('worker', count: 2);
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        expect(plays, isEmpty);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
   testWidgets('saved replay hides live diagnostics and stops cleanly', (
     tester,
   ) async {

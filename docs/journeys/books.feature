@@ -1,0 +1,49 @@
+Feature: Open and follow an EPUB
+
+  @open
+  Scenario: Select an EPUB
+    Given Reader is open on Windows or Android
+    When I choose an EPUB
+    Then Reader shows the book and chapter controls
+
+  @search
+  Scenario: Search or choose a chapter
+    Given a book is open
+    When I search for a chapter and clear the query
+    Then the list brings the current chapter back into view
+
+  @follow
+  Scenario: Follow the playback position
+    Given supported playback has validated timing evidence
+    When the playhead advances
+    Then Reader highlights the associated text span
+
+  @browse
+  Scenario: Browse and return to following
+    Given the active read is following text
+    When I browse elsewhere and then return to following
+    Then Reader returns to the current followed position
+
+  @invalid
+  Scenario: Stop highlighting on invalid timing
+    Given the desktop reader is following output handoff
+    When the timing evidence becomes invalid
+    Then the reader stops highlighting
+
+  @restart
+  Scenario: Read from the selected chapter
+    Given an active read is running and I browse to another chapter
+    When I choose Read from this chapter
+    Then the app stops and closes the current read before restarting
+
+  @cleanup
+  Scenario: Keep a failed restart stopped
+    Given audio cleanup fails
+    When I attempt to restart at the selected chapter
+    Then a new read does not begin
+
+  @linux
+  Scenario: Check Linux control availability
+    Given I use Linux
+    When I look for EPUB reader controls
+    Then control availability still needs verification

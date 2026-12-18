@@ -1,0 +1,42 @@
+{
+  "reader-speak-live.png": {
+    "kind": "Simulation",
+    "source": "apps/widgetbook/lib/reader_preview.dart",
+    "sha256": "9192c7b2f7720c1bd0265aa979d987501c1e1d6e3822c8b620006a64c3348a09"
+  },
+  "reader-render-silently.png": {
+    "kind": "Simulation",
+    "source": "apps/widgetbook/lib/reader_preview.dart",
+    "sha256": "f565875d3b57e391cf1ef6fa5bed71e6c0c414e719c97f77fa3c7b9f891027ed"
+  },
+  "../android/data/playback-tabs9-v1.0.12/completed-speak-idle.png": {
+    "kind": "Tab S9",
+    "source": "docs/android/data/playback-tabs9-v1.0.12/README.md",
+    "sha256": "51ebdd2cb690c41dc225d64888eaeb32adc05cfad1481c7be540a28d7a7b77e5"
+  },
+  "../android/data/playback-tabs9-v1.0.12/completed-render-idle.png": {
+    "kind": "Tab S9",
+    "source": "docs/android/data/playback-tabs9-v1.0.12/README.md",
+    "sha256": "c020c2cb8e5172c48125ffae575648f37417912df6ed65ef3db30495dafe33ba"
+  },
+  "../android/data/playback-tabs9-v1.0.12/completed-render-paused-seek.png": {
+    "kind": "Tab S9",
+    "source": "docs/android/data/playback-tabs9-v1.0.12/README.md",
+    "sha256": "97a3e310ecdb2d9664cbea164c8393df089fbf8a1a7ecaf350c2905e758285c8"
+  },
+  "../android/data/language-tabs9-v1.0.12/hong-kong-paused.png": {
+    "kind": "Tab S9",
+    "source": "docs/android/data/language-tabs9-v1.0.12/README.md",
+    "sha256": "8241a12c0b4dd1e63ab20ec4c225267c2f7cefd1f92934a73d18e51cd5a2039e"
+  },
+  "../images/systts-engine.png": {
+    "kind": "Fold5",
+    "source": "README.md",
+    "sha256": "c56d7379cad11aada9890b8ce7be59bc33ffff63ad553aa238b3dd21e7367e43"
+  },
+  "../images/systts-settings.png": {
+    "kind": "Fold5",
+    "source": "README.md",
+    "sha256": "b95376a3591552ae3cf3b7bb7dfffd4d14b475179ba288fb86e6b38b825522ab"
+  }
+}

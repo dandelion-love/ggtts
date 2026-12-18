@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "component": "Queue",
+  "title": "Saved reads and queue",
+  "surface": "Android · Kotlin demo APK",
+  "external": true,
+  "start": "queue",
+  "nodes": [
+    {
+      "id": "queue",
+      "label": "Queue a silent FLAC render",
+      "example": "queue",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/RenderQueueTest.kt",
+        "anchor": "aQueuedReadRendersToOneFlacWithItsTitleAndIsDone"
+      },
+      "limit": "Worker fixture checks the saved output. No device audio observation."
+    },
+    {
+      "id": "resume",
+      "label": "Resume a cut-off item",
+      "example": "resume",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/RenderQueueTest.kt",
+        "anchor": "anEntryCutOffByAKilledProcessRendersAgainAndNoneIsLostOrDoneTwice"
+      },
+      "limit": "Queue reload fixture. No Android process was killed by the test."
+    },
+    {
+      "id": "failed",
+      "label": "Continue after an item fails",
+      "example": "failed",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/RenderQueueTest.kt",
+        "anchor": "anEntryThatCannotRenderFailsWithItsReasonSavesNothingAndTheQueueMovesOn"
+      },
+      "limit": "Fake engine checks the failing entry and the next entry."
+    },
+    {
+      "id": "saved",
+      "label": "Play, share or delete saved audio",
+      "example": "saved",
+      "evidence": {
+        "kind": "source",
+        "path": "android/README.md",
+        "anchor": "and Play, Share and Delete"
+      },
+      "limit": "Documented controls. SavedReadsTest exercises metadata and listing only."
+    },
+    {
+      "id": "private",
+      "label": "Open feedback for a verified private read",
+      "example": "private",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/FeedbackHostBrowserTest.kt",
+        "anchor": "hostPageSavesRestoresAndPlaysOffline"
+      },
+      "limit": "Chromium fixture exercises the hosted page. Android WebView is not driven."
+    },
+    {
+      "id": "export",
+      "label": "Export audio and matching feedback",
+      "example": "export",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/FeedbackSidecarExportTest.kt",
+        "anchor": "roundTripAndTamper"
+      },
+      "limit": "Fake document provider checks export and validation."
+    },
+    {
+      "id": "legacy",
+      "label": "Keep legacy or mismatched audio feedback-ineligible",
+      "example": "legacy",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/FeedbackSidecarExportTest.kt",
+        "anchor": "missingCompletionOrFeedbackRefusesExport"
+      },
+      "limit": "Export fixture checks missing evidence. Legacy playback is documented on the Saved reads route."
+    }
+  ],
+  "edges": [
+    [
+      "queue",
+      "Process interrupted",
+      "resume"
+    ],
+    [
+      "resume",
+      "Continue render",
+      "queue"
+    ],
+    [
+      "queue",
+      "Item fails",
+      "failed"
+    ],
+    [
+      "failed",
+      "Process next item",
+      "queue"
+    ],
+    [
+      "queue",
+      "Open Music recording",
+      "saved"
+    ],
+    [
+      "saved",
+      "Missing feedback evidence",
+      "legacy"
+    ],
+    [
+      "private",
+      "Save valid feedback",
+      "export"
+    ],
+    [
+      "private",
+      "Evidence missing or wrong",
+      "legacy"
+    ],
+    [
+      "legacy",
+      "Return to saved audio",
+      "saved"
+    ],
+    [
+      "saved",
+      "Open private reads in the list",
+      "private"
+    ]
+  ]
+}

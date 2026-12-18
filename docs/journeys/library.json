@@ -1,0 +1,199 @@
+{
+  "version": 1,
+  "component": "Library",
+  "title": "Keep or replay a recording",
+  "surface": "Flutter",
+  "external": true,
+  "start": "pending",
+  "nodes": [
+    {
+      "id": "pending",
+      "label": "Finish a recording",
+      "example": "pending",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/saved_reads_test.dart",
+        "anchor": "stages chunks, publishes a snapshot and detects missing audio"
+      }
+    },
+    {
+      "id": "match",
+      "label": "Speak the same text",
+      "example": "match",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "Speak reuses a pending match and Render starts a new worker"
+      }
+    },
+    {
+      "id": "render",
+      "label": "Render a fresh copy",
+      "example": "render",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "Speak reuses a pending match and Render starts a new worker"
+      }
+    },
+    {
+      "id": "fallback",
+      "label": "Recover from player failure",
+      "example": "fallback",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "failed replay falls back to render without a handoff observation"
+      }
+    },
+    {
+      "id": "recover",
+      "label": "Reopen pending reads",
+      "example": "recover",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/saved_reads_test.dart",
+        "anchor": "recover completed stage across instances without touching live stages"
+      }
+    },
+    {
+      "id": "discard",
+      "label": "Discard pending audio",
+      "example": "discard",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/saved_reads_test.dart",
+        "anchor": "finished token can be discarded on the UI side"
+      }
+    },
+    {
+      "id": "save",
+      "label": "Save to the library",
+      "example": "save",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "recovering the current read moves its transport to the saved file"
+      }
+    },
+    {
+      "id": "fresh",
+      "label": "Speak after saving",
+      "example": "fresh",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "Speak generates again after the only match moves to Saved reads"
+      }
+    },
+    {
+      "id": "play",
+      "label": "Play from Saved reads",
+      "example": "play",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/lib/saved_reads_page.dart",
+        "anchor": "play(DeviceFileSource(read.audioPath))"
+      },
+      "limit": "Playback call only. Audible output unverified."
+    },
+    {
+      "id": "missing",
+      "label": "Remove a missing entry",
+      "example": "missing",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/saved_reads_page_test.dart",
+        "anchor": "missing audio is marked and can be removed"
+      }
+    },
+    {
+      "id": "remove",
+      "label": "Delete a saved recording",
+      "example": "remove",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/lib/saved_reads_page.dart",
+        "anchor": "appStrings(context).viewDelete"
+      },
+      "limit": "Control visibility only. No deletion observation here."
+    }
+  ],
+  "edges": [
+    [
+      "pending",
+      "Speak again",
+      "match"
+    ],
+    [
+      "pending",
+      "Render",
+      "render"
+    ],
+    [
+      "match",
+      "Stop then Render",
+      "render"
+    ],
+    [
+      "render",
+      "Complete",
+      "pending"
+    ],
+    [
+      "match",
+      "Cannot play",
+      "fallback"
+    ],
+    [
+      "fallback",
+      "Complete",
+      "pending"
+    ],
+    [
+      "pending",
+      "Reopen",
+      "recover"
+    ],
+    [
+      "recover",
+      "Recover",
+      "save"
+    ],
+    [
+      "pending",
+      "Save",
+      "save"
+    ],
+    [
+      "pending",
+      "Discard",
+      "discard"
+    ],
+    [
+      "save",
+      "Use Speak",
+      "fresh"
+    ],
+    [
+      "fresh",
+      "Complete",
+      "pending"
+    ],
+    [
+      "save",
+      "Open library",
+      "play"
+    ],
+    [
+      "play",
+      "File missing",
+      "missing"
+    ],
+    [
+      "play",
+      "Delete",
+      "remove"
+    ]
+  ]
+}

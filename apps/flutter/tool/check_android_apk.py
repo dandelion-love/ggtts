@@ -13,6 +13,11 @@ ABIS = {"arm64-v8a": 183, "x86_64": 62}
 LITERT_LIBS = ("libLiteRt.so", "libLiteRtClGlAccelerator.so")
 # Its licence and the notices of what it bundles, packed as Java resources at the APK's root (see build_native.sh).
 LITERT_NOTICES = ("META-INF/ggtts/licenses/LiteRT-LICENSE.txt", "META-INF/ggtts/licenses/LiteRT-THIRD_PARTY_NOTICE.txt")
+# Staged by tool/icl/android.sh alongside jniLibs.
+ICL_ASSETS = ("1024.gguf", "2048.gguf", "codec.gguf")
+ICL_NOTICES = ("qwentts.cpp.txt", "ggml-reference.txt", "Qwen3-TTS-Apache-2.0.txt", "Qwen3-TTS.txt")
+ICL_LIB = "libggtts_reference.so"
+ICL_JNI = "Java_dev_ggtts_ggtts_1app_VoiceEncoder_encode"
 REQUIRED = frozenset({
     "ggtts_abi_version", "ggtts_load_opts", "ggtts_load_opts_with_progress", "ggtts_load_opts_cancellable", "ggtts_render_opts", "ggtts_pcm_free",
     "ggtts_free", "ggtts_last_error", "ggtts_options_schema", "ggtts_capabilities",
@@ -51,7 +56,62 @@ def check_elf(data, machine):
         raise ValueError("ELF has no LOAD segments")
 
 
-def verify(apk, native_dir, nm, strip):
+def require_unique(archive, path):
+    entries = [entry for entry in archive.infolist() if entry.filename == path]
+    if len(entries) != 1 or not entries[0].file_size:
+        raise ValueError(f"APK must contain exactly one nonempty {path}")
+    return entries[0]
+
+
+def verify_staged_resource(archive, path, fresh):
+    entry = require_unique(archive, path)
+    if entry.file_size != fresh.stat().st_size:
+        raise ValueError(f"{path} does not match staged bytes")
+    with archive.open(entry) as packaged, fresh.open("rb") as staged:
+        for block in iter(lambda: staged.read(1024 * 1024), b""):
+            if packaged.read(len(block)) != block:
+                raise ValueError(f"{path} does not match staged bytes")
+        if packaged.read(1):
+            raise ValueError(f"{path} does not match staged bytes")
+
+
+def verify_icl(archive, native_dir, nm, strip, temp):
+    main = native_dir.parent
+    for name in ICL_ASSETS:
+        path = f"assets/icl/{name}"
+        verify_staged_resource(archive, path, main / path)
+    for name in ICL_NOTICES:
+        path = f"META-INF/ggtts/licenses/{name}"
+        verify_staged_resource(archive, path, main / "resources" / path)
+
+    entries = [entry for entry in archive.infolist()
+               if entry.filename.startswith("lib/") and entry.filename.endswith(f"/{ICL_LIB}")]
+    expected = {f"lib/{abi}/{ICL_LIB}" for abi in ABIS}
+    if len(entries) != len(expected) or {entry.filename for entry in entries} != expected:
+        raise ValueError(f"APK must contain exactly one {ICL_LIB} for each supported ABI")
+    for entry in entries:
+        abi = entry.filename.split("/")[1]
+        data = archive.read(entry)
+        check_elf(data, ABIS[abi])
+        packaged = temp / f"{abi}-icl.so"
+        packaged.write_bytes(data)
+        symbols = subprocess.run([str(nm), "-D", "--defined-only", str(packaged)],
+                                 check=True, capture_output=True, text=True).stdout
+        exported = {fields[-1] for line in symbols.splitlines() if (fields := line.split())}
+        if ICL_JNI not in exported:
+            raise ValueError(f"{abi} {ICL_LIB} missing defined JNI export: {ICL_JNI}")
+        fresh = native_dir / abi / ICL_LIB
+        check_elf(fresh.read_bytes(), ABIS[abi])
+        stripped = temp / f"{abi}-icl-fresh.so"
+        subprocess.run([str(strip), "--strip-unneeded", "-o", str(stripped), str(fresh)],
+                       check=True, capture_output=True)
+        if stripped.read_bytes() != data:
+            raise ValueError(f"{abi} {ICL_LIB} does not match fresh stripped native build")
+        print(f"{abi}: {ICL_LIB} ELF64, 16 KB LOAD alignment, JNI export and fresh stripped bytes verified")
+    print("Voice encoder assets and notices match staged bytes")
+
+
+def verify(apk, native_dir, nm, strip, require_icl=False):
     with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory(prefix="ggtts-apk-check-") as temp:
         entries = [i for i in archive.infolist() if i.filename.startswith("lib/") and
                    i.filename.endswith("/libggtts_ffi.so")]
@@ -105,6 +165,9 @@ def verify(apk, native_dir, nm, strip):
         if missing:
             raise ValueError(f"APK lacks LiteRT's licence notices: {', '.join(missing)}")
 
+        if require_icl:
+            verify_icl(archive, pathlib.Path(native_dir), nm, strip, pathlib.Path(temp))
+
 
 def main():
     p = argparse.ArgumentParser()
@@ -112,9 +175,10 @@ def main():
     p.add_argument("native_dir", type=pathlib.Path)
     p.add_argument("nm", type=pathlib.Path)
     p.add_argument("strip", type=pathlib.Path)
+    p.add_argument("--require-icl", action="store_true", help="require the staged Android voice encoder")
     args = p.parse_args()
     try:
-        verify(args.apk, args.native_dir, args.nm, args.strip)
+        verify(args.apk, args.native_dir, args.nm, args.strip, require_icl=args.require_icl)
     except (OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
         p.exit(1, f"Flutter APK native gate failed: {exc}\n")
 

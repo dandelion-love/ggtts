@@ -1,0 +1,22 @@
+name: ggtts_widgetbook
+description: Interactive previews of the ggtts reader.
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  ggtts_app:
+    path: ../flutter
+  material_ui: ^1.1.0
+  widgetbook: 3.25.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

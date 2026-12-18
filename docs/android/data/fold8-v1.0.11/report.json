@@ -1,0 +1,55 @@
+{
+  "schema": "ggtts-device-flows/1",
+  "run_id": "v1011-fold8",
+  "started": "2026-12-17T05:54:58.835935+00:00",
+  "finished": "2026-12-17T06:08:49.552955+00:00",
+  "commit": "be025f87969bd612b3981ff017e6cd7eb6fd2dc1",
+  "dirty": false,
+  "native": {
+    "libLiteRt.so": "5ec8af1570c2e9e150e0489f3bcdd15e1398ffa73999c3daa2eb5959dd5e5e88",
+    "libLiteRtClGlAccelerator.so": "4f0023cfd25bca3f0e710d464daba46dc9c955e8f134963aab83ab7dbb5c0ea9",
+    "libVkLayer_khronos_validation.so": "9d45b66347bfcfbabca11bb2f2c4e7b11251e95451800e01f482f739f67ad01b",
+    "libc++_shared.so": "4397241b4bd20a8e579bfb41d21107857e12985f6a01ca0c2a5f83380d1270b4",
+    "libdartjni.so": "bb1b49b4c9758a16109d98f05ea22237c145ce21eee0ba58a5e44f42bcfc233a",
+    "libflutter.so": "71291fe96520d64b98c2ae680ccd1ae11f3d8d3d4b2a16b3c2b5e7973d081b2f",
+    "libggml-base.so": "193a2f83661aa40587141dfa75fa196438e186e7f4b15bc0a9c05137775021df",
+    "libggml-cpu-android_armv8.0_1.so": "796885dd052d9a0daf0b7eefa2eca0e0b7365a3a1c69b452e0a228afe2a34248",
+    "libggml-cpu-android_armv8.2_1.so": "28742ba6a310d7c8b6297afd1f54cb170f16b4e7b0955a8e421da068c36b99f6",
+    "libggml-cpu-android_armv8.2_2.so": "5adbb692e7d51e05546ff8473d0b6074824ea5b0ad926897f0933fdb6a883b02",
+    "libggml-cpu-android_armv8.6_1.so": "39597c10a27f1179580dc6640b276b09f0beca85c13477de1e9d9680ecf19137",
+    "libggml-cpu-android_armv9.0_1.so": "132cb9d500e1f57ba0fa781a743179fc3d27cd3ef64a55192ca6ecc0528bf102",
+    "libggml-cpu-android_armv9.2_1.so": "f16079f8b5002c35555fca7bcde3d33c80688364b301519336f022f4c736312d",
+    "libggml-cpu-android_armv9.2_2.so": "2c813b2674c460c79dd63c2e79830b34c6e990c744c7011d0efef8a3f4f7c87b",
+    "libggml.so": "dde8fef83429b1c2ca7cf246eb2774d08af10ff35810571ffe92bb167a7d73ec",
+    "libggtts_ffi.so": "c2adc7702ffc002fa7be62decd443769cd7df1334efe8c964873d493d1f572b2",
+    "libmp_audio_stream.so": "1a3457465524d42a9dfac92b3bef0371774e49c5998871aeaaff4f91af2326d3"
+  },
+  "passed": false,
+  "timeouts": {
+    "whole_run_base_limit_seconds": 5000,
+    "whole_run_limit_seconds": 7490,
+    "cool_down_per_flow_limit_seconds": 2400
+  },
+  "capture_method": "standalone",
+  "launch_exit": 0,
+  "phone": {
+    "model": "SM-F971W",
+    "android": "17"
+  },
+  "speed_check": {
+    "status": "incomplete"
+  },
+  "missing": [],
+  "flows": [
+    {
+      "name": "live-benchmark",
+      "passed": true,
+      "screenshots": [
+        "live-details-1.png",
+        "live-details-2.png",
+        "live-details-3.png",
+        "live-details-4.png"
+      ]
+    }
+  ]
+}

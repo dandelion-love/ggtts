@@ -450,12 +450,13 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
             let codec = a.load.codec.as_ref().ok_or("the qwen3-tts engine needs --codec")?;
             let voice = qwen_voice(a)?;
             // A checkpoint that takes no instruction refuses one while loading, before anything is rendered.
-            let e = ggtts_qwen3_tts::engine::Qwen3Tts::load_for(
+            let e = ggtts_qwen3_tts::engine::Qwen3Tts::load_with_reference(
                 model,
                 codec,
                 threads,
                 voice,
                 a.render.instruction.as_deref(),
+                a.load.voice.as_deref(),
             )
             .map_err(|e| e.to_string())?;
             // Steering the talker cannot take (a layer out of range, a vector of the wrong length) is refused here,
@@ -596,7 +597,7 @@ fn resolve_models_with(
     let mut files = ggtts_models::resolve(defaults, &given[..n], &cache()?, a.offline, fetch, &mut |m| {
         model_notice(log, notice, m)
     })?;
-    if a.model.is_none() && a.speaker.is_none() {
+    if a.model.is_none() && a.speaker.is_none() && a.voice.is_none() {
         a.speaker = defaults.default_speaker.map(str::to_string);
     }
     let mut paths = files.iter().map(|f| Some(f.path.clone()));

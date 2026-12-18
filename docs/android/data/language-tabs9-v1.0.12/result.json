@@ -1,0 +1,36 @@
+{
+  "passed": true,
+  "english_restored": true,
+  "app_revision": "e42d402944002448948634b6375c732985cfd434",
+  "native_revision": "34b04cb3cdff795e142e1c5d10bb56b8fcb77cf3",
+  "results": [
+    {
+      "id": "hk-060-b",
+      "locales": [
+        "en",
+        "zh_Hant_HK",
+        "en"
+      ],
+      "restored_display_preference": "en",
+      "prepared_model_calls_unchanged": 1,
+      "render_calls_unchanged": 1,
+      "engine_options_unchanged": true,
+      "input_unchanged": true,
+      "replay_options_unchanged": true,
+      "completed_audio_sha256_unchanged": "6f6d44ce0f1c15d53e40b69e1326dad59c9696f3d6e8d22a289164f2008592cc",
+      "paused_ms": 1065,
+      "hk_paused_ms": 1065,
+      "en_paused_ms": 1065,
+      "resumed_ms": 1636,
+      "duration_ms": 16880
+    }
+  ],
+  "screenshots": [
+    "english-paused.png",
+    "settings-english.png",
+    "settings-hong-kong.png",
+    "hong-kong-paused.png",
+    "settings-english-restored.png",
+    "english-resumed.png"
+  ]
+}

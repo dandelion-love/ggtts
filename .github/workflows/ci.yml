@@ -28,6 +28,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check reader journey links and generated Widgetbook stories
+        working-directory: docs/journeys
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
       - name: Verify the live benchmark profile against the size fixture
         run: python3 apps/flutter/tool/test_device_flows.py
       - name: Test release publication decisions
@@ -1369,7 +1374,17 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Live benchmark tests
         working-directory: apps/flutter
-        run: flutter test test/live_benchmark_test.dart test/paired_native_hold_test.dart
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter test --no-pub test/live_benchmark_test.dart test/paired_native_hold_test.dart test/translated_views_test.dart
+
+      - name: Exercise the reader catalog
+        working-directory: apps/widgetbook
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
 
   flutter-packaging:
     name: Flutter packaging (${{ matrix.platform }}), the release's app recipe

@@ -114,6 +114,8 @@ def patch_sources(checkout, check=False):
     chart_file = root / "lib/read_chart.dart"
     flows_file = root / "integration_test/app_flows_test.dart"
     main = main_file.read_text(encoding="utf-8")
+    if not chart_file.is_file():
+        raise ValueError("The legacy chart probe needs a pre-removal checkout such as v1.0.11")
     chart = chart_file.read_text(encoding="utf-8")
     flows = flows_file.read_text(encoding="utf-8")
 

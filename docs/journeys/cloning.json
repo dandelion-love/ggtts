@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "component": "Cloning",
+  "surface": "Flutter",
+  "start": "picker",
+  "nodes": [
+    {
+      "id": "picker",
+      "label": "Choose a voice",
+      "story": "Open the Voice menu",
+      "example": "picker",
+      "test": [
+        "apps/widgetbook/test/cloning_test.dart",
+        "Open the Voice menu"
+      ]
+    },
+    {
+      "id": "library",
+      "label": "Add a voice",
+      "story": "Choose a recording method",
+      "example": "library",
+      "test": [
+        "apps/widgetbook/test/cloning_test.dart",
+        "Choose a recording method"
+      ]
+    },
+    {
+      "id": "guided",
+      "label": "Record a voice",
+      "story": "Read a guided prompt",
+      "example": "guided",
+      "test": [
+        "apps/widgetbook/test/cloning_test.dart",
+        "Read a guided prompt"
+      ]
+    },
+    {
+      "id": "importClip",
+      "label": "Import a recording",
+      "story": "Pair audio with text",
+      "example": "importClip",
+      "test": [
+        "apps/widgetbook/test/cloning_test.dart",
+        "Pair audio with text"
+      ]
+    },
+    {
+      "id": "denied",
+      "label": "Microphone denied",
+      "story": "Recover from denied access",
+      "example": "denied",
+      "test": [
+        "apps/widgetbook/test/cloning_test.dart",
+        "Recover from denied access"
+      ]
+    },
+    {
+      "id": "review",
+      "label": "Check and save",
+      "story": "Review the words and consent",
+      "example": "review",
+      "test": [
+        "apps/widgetbook/test/cloning_test.dart",
+        "Review the words and consent"
+      ]
+    },
+    {
+      "id": "saved",
+      "label": "Use a saved voice",
+      "story": "Select a saved reference",
+      "example": "saved",
+      "test": [
+        "apps/widgetbook/test/cloning_test.dart",
+        "Select a saved reference"
+      ]
+    },
+    {
+      "id": "missing",
+      "label": "Encoder unavailable",
+      "story": "Keep a reference after failure",
+      "example": "missing",
+      "test": [
+        "apps/widgetbook/test/cloning_test.dart",
+        "Keep a reference after failure"
+      ]
+    },
+    {
+      "id": "reset",
+      "label": "Restore model default",
+      "story": "Return to a model voice",
+      "example": "reset",
+      "test": [
+        "apps/widgetbook/test/cloning_test.dart",
+        "Return to a model voice"
+      ]
+    }
+  ],
+  "edges": [
+    [
+      "picker",
+      "Manage",
+      "library"
+    ],
+    [
+      "library",
+      "Record",
+      "guided"
+    ],
+    [
+      "library",
+      "Import",
+      "importClip"
+    ],
+    [
+      "guided",
+      "Permission refused",
+      "denied"
+    ],
+    [
+      "denied",
+      "Go back",
+      "library"
+    ],
+    [
+      "guided",
+      "Continue",
+      "review"
+    ],
+    [
+      "importClip",
+      "Continue",
+      "review"
+    ],
+    [
+      "review",
+      "Save",
+      "saved"
+    ],
+    [
+      "saved",
+      "Preparation failed",
+      "missing"
+    ],
+    [
+      "missing",
+      "Back",
+      "library"
+    ],
+    [
+      "saved",
+      "Use",
+      "reset"
+    ],
+    [
+      "reset",
+      "Model default",
+      "picker"
+    ]
+  ]
+}

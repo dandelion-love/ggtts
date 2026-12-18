@@ -11,6 +11,41 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.0.12 (2026-12-18)
+
+### Use a local voice in the Android reader
+
+The Flutter Android release includes the Qwen reference encoder. Open **Voice → Add or manage voices…** and record the guided sentence or import a clip. Use a single speaker who has given permission, ideally in a quiet room for 5–10 seconds. Check the transcript against the recording, name the voice and save it. Tap **Use** to prepare and select it for the current session. Saving alone leaves the active voice unchanged. Return to the model voice from the picker.
+
+Preparation runs on the device. The APK includes about 166 MiB of encoder weights before compression. The reading model is still required. Reference voices can take longer to start because the reader waits for sentence boundaries. See the [voice guide](https://github.com/dandelion-love/ggtts/blob/v1.0.12/apps/flutter/tool/icl/README.md) and the [journey catalog](https://github.com/dandelion-love/ggtts/blob/v1.0.12/docs/journeys/README.md).
+
+### Choose how to read
+
+- **Speak** starts playback while the reader generates speech. **Render** generates a new recording silently, without waiting for the playback device. Press Play when you are ready.
+- **Speak** can reuse the newest matching recording, including one you have saved. The text, voice, model and generation settings must match. Choose **Render** for a fresh take.
+- After either mode completes, use Play, Pause, the seek bar and Restart on the completed file. Replaying it does not run the model again. Stopping a new render discards unfinished audio.
+- The reader shows progress without the old animated chunk graph. Advanced retains the selectable timing chart. The player shows time in the saved file. It does not claim exact character alignment.
+- The [Tab S9 playback check and screenshots](https://github.com/dandelion-love/ggtts/tree/v1.0.12/docs/android/data/playback-tabs9-v1.0.12) cover an instrumented development build. Silent generation took less time in three matched examples. The sample is too small for a general speed claim.
+
+### Display language
+
+English is the default. Choose **繁體中文（香港）** in Settings to use Traditional Chinese. This changes the interface independently of the text, speech language and voice. [See the Tab S9 language switch and playback test](https://github.com/dandelion-love/ggtts/tree/v1.0.12/docs/android/data/language-tabs9-v1.0.12). The [English](https://github.com/dandelion-love/ggtts/blob/v1.0.12/apps/flutter/lib/l10n/app_en.arb) and [Hong Kong](https://github.com/dandelion-love/ggtts/blob/v1.0.12/apps/flutter/lib/l10n/app_zh_Hant_HK.arb) messages are standard Flutter ARB resources.
+
+### Android installation
+
+The Flutter APK still uses a debug signing certificate. Preserve your saved reads and settings before replacing an older installation. Android may refuse an in-place update when certificates differ. See [signing compatibility](https://github.com/dandelion-love/ggtts/issues/1064).
+
+### Measured speed
+
+These measurements come from earlier candidate builds, before the voice cloning and saved replay changes. All 24 scored passages completed on each reference device after cooldown and warm-up. The earlier Fold5 gate missed five speed comparisons against v1.0.9. Device checks were waived for the final release. These figures do not measure cloned voices. [Gate details](https://github.com/dandelion-love/ggtts/issues/1110).
+
+- **unfolded Galaxy Z Fold5.** Estimated retained start median 7.83 s, worst 16.19 s across 24/24. Largest modeled delivery shortage 928 ms across 24/24. Aggregate retained RTF 0.819 (v1.0.11 reference 0.838).
+- **Galaxy Tab S9.** Estimated retained start median 6.49 s, worst 9.94 s across 24/24. Largest modeled delivery shortage 140 ms across 24/24. Aggregate retained RTF 0.682 (v1.0.11 reference 0.682).
+
+The reported retained onset and shortages are timeline estimates. No acoustic measurements were taken.
+
+[Fold5 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/benchmark-fold5.json) · [Tab S9 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/benchmark-tabs9.json) · [Screenshots](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/benchmark-screens.zip) · [Offline timing replay](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/timing-replay.zip) · [Reference guide and verification](https://github.com/dandelion-love/ggtts/blob/v1.0.12/benchmarks/releases/v1.0.12/README.md)
+
 ## v1.0.11 (2026-12-17)
 
 ### Added

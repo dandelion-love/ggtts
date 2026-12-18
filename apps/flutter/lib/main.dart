@@ -23,11 +23,15 @@ import 'playback_session.dart';
 import 'buffer_diagnostics.dart';
 import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
-import 'read_chart.dart';
+import 'read_progress.dart';
+import 'app_strings.dart';
+import 'voice_references.dart';
+import 'voice_reference_store.dart';
 import 'read_timing.dart';
 import 'read_timing_view.dart';
 import 'queue_controller.dart';
 import 'replay.dart';
+import 'completed_read_player.dart';
 import 'queue_monitor.dart';
 import 'queue_status.dart';
 import 'queue_shutdown.dart';
@@ -69,6 +73,8 @@ import 'pcm_queue.dart';
 import 'settings_page.dart';
 import 'shared_text.dart';
 import 'settings_store.dart';
+import 'display_language.dart';
+import 'l10n/app_localizations.dart';
 import 'saved_reads.dart';
 import 'saved_reads_page.dart';
 import 'listening_page.dart';
@@ -82,11 +88,63 @@ import 'android_epub_inspection.dart'
 
 void main() => runApp(const ReadApp());
 
-class ReadApp extends StatelessWidget {
-  const ReadApp({super.key});
+class ReadApp extends StatefulWidget {
+  const ReadApp({
+    super.key,
+    this.openDisplaySettings = displaySettingsStore,
+    this.home = const ReadPage(),
+  });
+
+  final Future<SettingsStore> Function() openDisplaySettings;
+  final Widget home;
+
+  @override
+  State<ReadApp> createState() => _ReadAppState();
+}
+
+class _ReadAppState extends State<ReadApp> {
+  DisplayLanguage _language = DisplayLanguage.english;
+  bool _languageReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadDisplayLanguage());
+  }
+
+  Future<void> _loadDisplayLanguage() async {
+    var language = DisplayLanguage.english;
+    try {
+      final settings = await (await widget.openDisplaySettings()).load();
+      language = DisplayLanguage.fromStored(settings['display_language']);
+    } catch (_) {
+      // The reader stays in English if its separate UI preference is unreadable.
+    }
+    if (mounted) {
+      setState(() {
+        _language = language;
+        _languageReady = true;
+      });
+    }
+  }
+
+  Future<void> _saveDisplayLanguage(DisplayLanguage language) async {
+    if (!_languageReady || language == _language) return;
+    await (await widget.openDisplaySettings()).save({
+      'display_language': language.tag,
+    });
+    if (mounted) setState(() => _language = language);
+  }
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'ggtts',
+    locale: _language.locale,
+    localizationsDelegates: [
+      AppLocalizations.delegate,
+      ...GlobalMaterialLocalizations.delegates,
+    ],
+    supportedLocales: DisplayLanguage.values.map((language) => language.locale),
     theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
     darkTheme: ThemeData(
       colorSchemeSeed: Colors.teal,
@@ -94,7 +152,13 @@ class ReadApp extends StatelessWidget {
       useMaterial3: true,
     ),
     themeMode: ThemeMode.system,
-    home: const ReadPage(),
+    builder: (_, child) => DisplayLanguageScope(
+      selected: _language,
+      ready: _languageReady,
+      save: _saveDisplayLanguage,
+      child: child!,
+    ),
+    home: widget.home,
   );
 }
 
@@ -111,6 +175,10 @@ Future<Directory> readAppSupportDirectory() async {
 
 Future<SettingsStore> settingsStore() async => SettingsStore(
   File('${(await readAppSupportDirectory()).path}/options.json'),
+);
+
+Future<SettingsStore> displaySettingsStore() async => SettingsStore(
+  File('${(await readAppSupportDirectory()).path}/reader-ui.json'),
 );
 
 Future<Map<String, Object?>> loadSavedSettings() async =>
@@ -176,6 +244,10 @@ Future<Map<String, Object?>> inspectModel(
 void controlWorker(SendPort parent) => _controlWorker(parent, true);
 void controlWorkerWithoutCancellation(SendPort parent) =>
     _controlWorker(parent, false);
+void controlWorkerSilent(SendPort parent) =>
+    _controlWorker(parent, true, silent: true);
+void controlWorkerSilentWithoutCancellation(SendPort parent) =>
+    _controlWorker(parent, false, silent: true);
 void controlWorkerAdaptive(SendPort parent) =>
     _controlWorker(parent, true, adaptive: true);
 
@@ -183,6 +255,7 @@ void _controlWorker(
   SendPort parent,
   bool cancellable, {
   bool adaptive = false,
+  bool silent = false,
 }) {
   final commands = ReceivePort();
   PlaybackSession? audio;
@@ -199,11 +272,13 @@ void _controlWorker(
       adaptiveApi = AdaptiveTrialApi(openGgtts());
       clock = adaptiveApi.clockNew();
     }
-    audio = PlaybackSession.reserve();
-    if (audio == null) throw StateError('Audio output is already in use.');
+    if (!silent) {
+      audio = PlaybackSession.reserve();
+      if (audio == null) throw StateError('Audio output is already in use.');
+    }
     parent.send({
       'port': commands.sendPort,
-      'audio': audio.id,
+      'audio': ?audio?.id,
       'token': token,
       if (clock != null) 'adaptiveClock': clock,
     });
@@ -227,12 +302,12 @@ void _controlWorker(
       switch (command['op']) {
         case 'pause':
           if (clockId != null) clockApi!.clockPause(clockId, true);
-          if (session.pause() != 0) {
+          if (session?.pause() != 0) {
             if (clockId != null) clockApi!.clockPause(clockId, false);
             throw StateError('Could not pause audio.');
           }
         case 'resume':
-          if (session.resume() != 0) {
+          if (session?.resume() != 0) {
             throw StateError('Could not resume audio.');
           }
           if (clockId != null) clockApi!.clockPause(clockId, false);
@@ -253,15 +328,17 @@ void _controlWorker(
           } catch (error) {
             cancelError ??= error;
           }
-          final stopResult = session.stop();
+          final stopResult = session?.stop() ?? 0;
           if (cancelError != null) throw cancelError;
-          if (stopResult != 0 && session.state() != -1) {
+          if (stopResult != 0 && session!.state() != -1) {
             throw StateError('Could not stop audio.');
           }
         case 'close':
           Object? cleanupError;
           try {
-            if (session.state() != -1 && session.release() != 0) {
+            if (session != null &&
+                session.state() != -1 &&
+                session.release() != 0) {
               throw StateError('Audio cleanup failed.');
             }
           } catch (error) {
@@ -310,6 +387,20 @@ void renderWorker(Map<String, Object?> request) async {
   }
 }
 
+Future<bool> _silentStopRequested(SendPort port) async {
+  final answer = ReceivePort();
+  try {
+    port.send({'silentStopCheck': answer.sendPort});
+    return await answer.first.timeout(
+          const Duration(seconds: 4),
+          onTimeout: () => false,
+        ) ==
+        true;
+  } finally {
+    answer.close();
+  }
+}
+
 @visibleForTesting
 Future<void> renderWithSession(
   Map<String, Object?> request,
@@ -318,6 +409,9 @@ Future<void> renderWithSession(
   ReadPlayback Function(int)? attachAudio,
 }) async {
   final port = request['port'] as SendPort;
+  final silent = request['silent'] == true;
+  final adaptive = !silent && request['adaptiveTrial'] == true;
+  final captureReadTiming = !silent && request['captureReadTiming'] == true;
   late ReadPlayback audio;
   var audioAttached = false;
   var audioReady = false;
@@ -341,6 +435,7 @@ Future<void> renderWithSession(
   int? streamStartUs;
   int? embeddedHoldAfterMs;
   var deliveredPieces = 0;
+  var capturedAudioUs = 0;
   var planReceived = false;
   final observeEvidence = request['observeEvidence'] == true;
   final followEvidence = request['followEvidence'] == true;
@@ -385,60 +480,64 @@ Future<void> renderWithSession(
 
   await runReadOutcome(
     generate: () async {
-      final fixedPrebuffer =
-          request['playbackPrebufferMs'] ?? request['trialPrebufferMs'] ?? 0;
-      if (request['adaptiveTrial'] == true && fixedPrebuffer != 0) {
-        throw UnsupportedError(
-          'Adaptive buffering cannot be combined with fixed playback prebuffer.',
+      if (!silent) {
+        final fixedPrebuffer =
+            request['playbackPrebufferMs'] ?? request['trialPrebufferMs'] ?? 0;
+        if (adaptive && fixedPrebuffer != 0) {
+          throw UnsupportedError(
+            'Adaptive buffering cannot be combined with fixed playback prebuffer.',
+          );
+        }
+        audio = (attachAudio ?? PlaybackSession.attach)(
+          request['audio'] as int,
         );
-      }
-      audio = (attachAudio ?? PlaybackSession.attach)(request['audio'] as int);
-      audioAttached = true;
-      final output = audio;
-      if (request['captureReadTiming'] == true &&
-          request['adaptiveTrial'] != true &&
-          output is PlaybackOutputTimingSource) {
-        final source = output as PlaybackOutputTimingSource;
-        if (source.supportsOutputTiming) {
-          outputTiming = OutputTimingRecorder(source.outputTiming);
+        audioAttached = true;
+        final output = audio;
+        if (captureReadTiming &&
+            !adaptive &&
+            output is PlaybackOutputTimingSource) {
+          final source = output as PlaybackOutputTimingSource;
+          if (source.supportsOutputTiming) {
+            outputTiming = OutputTimingRecorder(source.outputTiming);
+          }
         }
-      }
-      if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
-        if (audio is! BufferedReadPlayback ||
-            !(audio as BufferedReadPlayback).supportsBufferedStart ||
-            (trialBufferDiagnostics &&
-                !(audio as BufferedReadPlayback).supportsBufferDiagnostics)) {
-          throw UnsupportedError(
-            'Buffered output is unavailable for this audio backend.',
-          );
+        if (trialPrebufferMs > 0 || trialBufferDiagnostics) {
+          if (audio is! BufferedReadPlayback ||
+              !(audio as BufferedReadPlayback).supportsBufferedStart ||
+              (trialBufferDiagnostics &&
+                  !(audio as BufferedReadPlayback).supportsBufferDiagnostics)) {
+            throw UnsupportedError(
+              'Buffered output is unavailable for this audio backend.',
+            );
+          }
         }
-      }
-      if (request['adaptiveTrial'] == true) {
-        final adaptiveWait = request['adaptiveWaitMs'];
-        final clock = request['adaptiveClock'];
-        if (adaptiveWait is! int ||
-            adaptiveWait <= 0 ||
-            clock is! int ||
-            clock == 0) {
-          throw UnsupportedError(
-            'Adaptive software buffering requires an explicit valid wait and native clock.',
-          );
-        }
-        try {
-          adaptiveOutput = await AdaptiveTrialOutput.start(
-            audio: request['audio'] as int,
-            readId: request['adaptiveReadId'] as int,
-            clock: clock,
-            forward: port,
-            onCreated: (id) => port.send({'adaptiveId': id}),
-            beforeMonitorStop: (id) =>
-                adaptiveUiHandshake('adaptiveMonitorStopping', id),
-            beforeFree: (id) => adaptiveUiHandshake('adaptiveDetach', id),
-          );
-        } on AdaptiveTrialUnsafeCleanup {
-          unsafeAdaptiveCleanup = true;
-          port.send({'adaptiveUnsafe': true});
-          rethrow;
+        if (adaptive) {
+          final adaptiveWait = request['adaptiveWaitMs'];
+          final clock = request['adaptiveClock'];
+          if (adaptiveWait is! int ||
+              adaptiveWait <= 0 ||
+              clock is! int ||
+              clock == 0) {
+            throw UnsupportedError(
+              'Adaptive software buffering requires an explicit valid wait and native clock.',
+            );
+          }
+          try {
+            adaptiveOutput = await AdaptiveTrialOutput.start(
+              audio: request['audio'] as int,
+              readId: request['adaptiveReadId'] as int,
+              clock: clock,
+              forward: port,
+              onCreated: (id) => port.send({'adaptiveId': id}),
+              beforeMonitorStop: (id) =>
+                  adaptiveUiHandshake('adaptiveMonitorStopping', id),
+              beforeFree: (id) => adaptiveUiHandshake('adaptiveDetach', id),
+            );
+          } on AdaptiveTrialUnsafeCleanup {
+            unsafeAdaptiveCleanup = true;
+            port.send({'adaptiveUnsafe': true});
+            rethrow;
+          }
         }
       }
       pending = await SavedReads(Directory(request['library'] as String)).begin(
@@ -469,11 +568,21 @@ Future<void> renderWithSession(
                 },
               });
             }
+            if (silent) {
+              timings.capture(
+                samples: piece.samples.length,
+                rate: piece.rate,
+                save: () => pending!.append(piece),
+              );
+              embeddedHoldAfterMs = null;
+              deliveredPieces++;
+              capturedAudioUs += piece.samples.length * 1000000 ~/ piece.rate;
+              port.send({'renderPieces': deliveredPieces});
+              return true;
+            }
             adaptiveProducer?.beginPiece(piece);
             final deferEmpty =
-                request['adaptiveTrial'] == true &&
-                adaptiveProducer == null &&
-                piece.samples.isEmpty;
+                adaptive && adaptiveProducer == null && piece.samples.isEmpty;
             spectrumPiece = piece;
             try {
               void deliver() => timings.piece(
@@ -598,9 +707,10 @@ Future<void> renderWithSession(
                   : null;
             }
           },
-          onTiming: request['captureReadTiming'] == true
+          onTiming: captureReadTiming
               ? (line) {
-                  void emit(String event) => port.send({'readTimingEvent': event});
+                  void emit(String event) =>
+                      port.send({'readTimingEvent': event});
                   final recorder = outputTiming;
                   if (recorder == null) {
                     emit(line);
@@ -609,14 +719,17 @@ Future<void> renderWithSession(
                   }
                 }
               : null,
-          onTimingUnavailable: request['captureReadTiming'] == true
+          onTimingUnavailable: captureReadTiming
               ? (reason) => port.send({'timingUnavailable': reason})
               : null,
           cancellationToken: cancellable ? request['token'] as int : null,
-          adaptivePlanningClock: request['adaptivePlanningOpening'] is int
+          adaptivePlanningClock:
+              adaptive && request['adaptivePlanningOpening'] is int
               ? request['adaptiveClock'] as int
               : null,
-          adaptiveOpeningCeiling: request['adaptivePlanningOpening'] as int?,
+          adaptiveOpeningCeiling: adaptive
+              ? request['adaptivePlanningOpening'] as int?
+              : null,
           onEvidence: evidenceIndex == null && !followEvidence
               ? null
               : (piece) {
@@ -648,11 +761,10 @@ Future<void> renderWithSession(
                     if (followEvidence) port.send({'followInvalid': true});
                   }
                 },
-          onBoundary: request['boundaryEvents'] == true
+          onBoundary: !silent && request['boundaryEvents'] == true
               ? (boundary) {
                   adaptiveProducer?.boundary(boundary);
-                  if (request['adaptiveTrial'] == true &&
-                      (followEvidence || evidenceIndex != null)) {
+                  if (adaptive && (followEvidence || evidenceIndex != null)) {
                     final speechEnd = boundary.speechEnd;
                     if (speechEnd == null || sampleRate == null) {
                       evidenceIndex?.invalidate();
@@ -697,7 +809,7 @@ Future<void> renderWithSession(
                   return true;
                 }
               : null,
-          onBoundaryEventEntry: request['adaptiveTrial'] == true
+          onBoundaryEventEntry: adaptive
               ? (frames, rate) {
                   final clock = request['adaptiveClock'] as int;
                   final first =
@@ -726,7 +838,7 @@ Future<void> renderWithSession(
                   }
                 }
               : null,
-          onBoundaryEventExit: request['adaptiveTrial'] == true
+          onBoundaryEventExit: adaptive
               ? () {
                   adaptiveOutput!.api.clockStart(
                     request['adaptiveClock'] as int,
@@ -734,15 +846,18 @@ Future<void> renderWithSession(
                   adaptiveClockRunning = true;
                 }
               : null,
-          onBoundaryPcm: request['boundaryEvents'] == true
+          onBoundaryPcm: !silent && request['boundaryEvents'] == true
               ? (provisional) =>
                     port.send({'boundaryPcmProvisional': provisional})
               : null,
-          onBoundaryAvailability: request['boundaryEvents'] == true
+          onBoundaryAvailability: !silent && request['boundaryEvents'] == true
               ? (available) => port.send({'boundaryAvailable': available})
               : null,
-          requireBoundaries: request['requireBoundaries'] == true,
+          requireBoundaries: !silent && request['requireBoundaries'] == true,
           stopped: () {
+            // Silent reads have no output session. Ask the owner of this
+            // request before retaining a model after native cancellation.
+            if (silent) return _silentStopRequested(port);
             final state = audio.state();
             if (state < 0) throw StateError('Audio session is unavailable.');
             return state == 3;
@@ -772,7 +887,7 @@ Future<void> renderWithSession(
             });
             timings.beginStream();
             streamStartUs = Timeline.now;
-            if (request['adaptiveTrial'] == true) {
+            if (adaptive) {
               adaptiveOutput!.api.clockStart(request['adaptiveClock'] as int);
               adaptiveClockRunning = true;
             }
@@ -829,6 +944,9 @@ Future<void> renderWithSession(
       }
       port.send({
         'generationEnded': true,
+        if (silent && streamStartUs != null)
+          'silentGenerationMs': (Timeline.now - streamStartUs!) ~/ 1000,
+        if (silent) 'capturedAudioMs': capturedAudioUs ~/ 1000,
         if (request['benchmark'] == true) 'benchmarkEndUs': Timeline.now,
       });
       if (adaptiveOutput != null) await adaptiveOutput!.finish();
@@ -845,7 +963,7 @@ Future<void> renderWithSession(
           }
         });
       }
-      if (audio.state() == 3) throw ReadStopped();
+      if (audioAttached && audio.state() == 3) throw ReadStopped();
     },
     cleanup: () => closeReadResources(
       closeAudio: () async {
@@ -878,7 +996,7 @@ Future<void> renderWithSession(
             rethrow;
           }
         }
-        if (request['queueMonitorManaged'] == true) {
+        if (audioAttached && request['queueMonitorManaged'] == true) {
           final answer = ReceivePort();
           try {
             port.send({'monitorCloseRequested': answer.sendPort});
@@ -911,7 +1029,7 @@ Future<void> renderWithSession(
             throw ReadOutcomeFailure(adaptiveClosedFailure, failure);
           throw failure;
         }
-        if (request['adaptiveTrial'] == true) port.send({'adaptiveSafe': true});
+        if (adaptive) port.send({'adaptiveSafe': true});
         if (adaptiveClosedFailure != null) throw adaptiveClosedFailure;
       },
       closeModel: () async {
@@ -1296,6 +1414,7 @@ class ReadPage extends StatefulWidget {
     this.createPrepareCancellation,
     this.loadSettings = loadSavedSettings,
     this.openSettingsStore = settingsStore,
+    this.openVoiceStore = VoiceStore.open,
     this.controlEntry,
     this.renderEntry = renderWorker,
     this.residentEntry,
@@ -1326,7 +1445,7 @@ class ReadPage extends StatefulWidget {
     this.offlineSavePicker,
     this.offlineExportFactory,
     this.systemEngine,
-    this.replayPlayForTesting,
+    this.replayPlayerForTesting,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -1337,6 +1456,7 @@ class ReadPage extends StatefulWidget {
   final PrepareCancellation Function()? createPrepareCancellation;
   final Future<Map<String, Object?>> Function() loadSettings;
   final Future<SettingsStore> Function() openSettingsStore;
+  final Future<VoiceStore> Function() openVoiceStore;
   final void Function(SendPort)? controlEntry;
   final void Function(Map<String, Object?>) renderEntry;
   final void Function(SendPort)? residentEntry;
@@ -1404,7 +1524,7 @@ class ReadPage extends StatefulWidget {
   @visibleForTesting
   final SystemEngine? systemEngine;
   @visibleForTesting
-  final Future<void> Function(String)? replayPlayForTesting;
+  final AudioPlayer Function()? replayPlayerForTesting;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -1439,6 +1559,165 @@ String readFailureMessage(
   }
   return 'The read could not be completed. Check your settings and try again.';
 }
+
+String _displayOptimizeNote(AppLocalizations text, String value) {
+  if (value == 'Could not set up for this device; the install is unchanged.') {
+    return text.readerOptimizeFailed;
+  }
+  final configured = RegExp(r'^Set up for (.+); nothing to fetch\.$')
+      .firstMatch(value);
+  if (configured != null) return text.readerOptimized(configured[1]!);
+  final fetched = RegExp(r'^Set up for (.+); fetched (.+)\.$')
+      .firstMatch(value);
+  return fetched == null
+      ? value
+      : text.readerOptimizedFiles(fetched[1]!, fetched[2]!);
+}
+
+String _readerMessage(AppLocalizations text, String value) => switch (value) {
+  "Prepare the model to get started." => text.readerGetStarted,
+  "Preparing model files…" => text.readerPreparingFiles,
+  "Android's text-to-speech is reading with ggtts. Prepare the model when it ends." =>
+    text.readerSystemPrepareBusy,
+  "Android's text-to-speech is reading with ggtts. Try again when it ends." =>
+    text.readerSystemReadBusy,
+  "A session could not be safely closed. Restart the app before another read." =>
+    text.readerSessionUnavailable,
+  "Model preparation unavailable." => text.readerModelPreparationUnavailable,
+  "Preparing model from selected and cached files..." =>
+    text.readerPrepareCached,
+  "Preparing model. Download may take several minutes..." =>
+    text.readerPrepareNetwork,
+  "Downloading model…" => text.readerDownloadingModel,
+  "Model preparation stopped." => text.readerPrepareStopped,
+  "Setting up for this device…" => text.readerSettingUpDevice,
+  "Model ready." => text.readerReady,
+  "The temporary model file could not be removed. Check the shared model folder before trying again." =>
+    text.readerTemporaryModelCleanup,
+  "The app could not finish releasing model files. Restart the app before trying again." =>
+    text.readerModelFilesCleanup,
+  "Model preparation cleanup failed." => text.readerPrepareCleanupFailure,
+  "The shared model files are unavailable. Choose another folder or download them again." =>
+    text.readerSharedModelsUnavailable,
+  "This engine cannot download published models to a shared folder. Update the engine or choose your own model files in settings." =>
+    text.readerPublishedModelsUnavailable,
+  "The prepared voice could not be used. Choose another voice in model settings." =>
+    text.readerVoiceUnavailable,
+  "The model could not be opened. Check your model selection and files." =>
+    text.readerModelCannotOpen,
+  "The model’s audio decoder could not be opened. Check your model files." =>
+    text.readerDecoderCannotOpen,
+  "The selected device is unavailable. Choose another device in settings." =>
+    text.readerDeviceUnavailable,
+  "The model could not be prepared. Check your settings and try again." =>
+    text.readerPrepareFailedCheck,
+  "Download the model to a shared folder." => text.readerDownloadShared,
+  "Model not downloaded yet." => text.readerModelNotDownloaded,
+  "Model preparation failed. Check the error and retry." =>
+    text.readerPrepareFailedStatus,
+  "Could not change the shared model folder." => text.readerChangeFolderFailed,
+  "Could not restart the model download." => text.readerDownloadAgainFailed,
+  "Stopping model preparation..." => text.readerStoppingPreparation,
+  "Choose an EPUB to export." => text.readerChooseEpubExport,
+  "Exporting audiobook. Progress is kept beside the output." =>
+    text.readerExporting,
+  "Audiobook exported." => text.readerAudiobookExported,
+  "Export stopped. Progress is kept for resuming." => text.readerExportStopped,
+  "Stopping export…" => text.readerStoppingExport,
+  "Read unavailable." => text.readerReadUnavailable,
+  "Preparing render…" => text.readerPreparingRender,
+  "Preparing read…" => text.readerPreparingRead,
+  "Preparing sound preset…" => text.readerPreparingPreset,
+  "Generating first audio…" => text.readerFirstAudio,
+  "Rendering audio…" => text.readerRenderingStatus,
+  "Reading..." => text.readerReadingStatus,
+  "Read stopped." => text.readerReadStopped,
+  "Render complete" => text.readerRenderComplete,
+  "Ready to save" => text.readerReadyToSave,
+  "Finishing read..." => text.readerFinishing,
+  "Read failed." => text.readerReadFailed,
+  "Playing the saved read…" => text.readerPlayingSaved,
+  "The saved audio did not play; rendering the read." =>
+    text.readerSavedPlayFailed,
+  "Replay stopped." => text.readerReplayStopped,
+  "Replay complete." => text.readerReplayComplete,
+  "Switching chapter…" => text.readerSwitchingChapter,
+  "Stopping..." => text.readerStopping,
+  "Paused." => text.readerPaused,
+  "Read saved." => text.readerReadSaved,
+  "Read discarded." => text.readerReadDiscarded,
+  "Settings could not be saved. Check access to the settings folder and try again." =>
+    text.readerSettingsFailed,
+  "Prepare the model with the new settings." => text.readerPrepareNewSettings,
+  "The audio session could not be closed safely. Restart the app before another read." =>
+    text.readerAudioSessionFailure,
+  "Playback was interrupted. Start again from the selected chapter." =>
+    text.readerInterruptedChapter,
+  "Playback was interrupted. Start the read again." => text.readerInterrupted,
+  "The read could not be completed. Check your settings and try again." =>
+    text.readerReadCouldNotComplete,
+  "These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset." =>
+    text.readerPresetNeedsModel,
+  "Selected streaming mode is unavailable for this model. Choose another mode to continue." =>
+    text.readerStreamingUnavailable,
+  "All-chunk frame streaming requires raw output. Change output settings to continue." =>
+    text.readerRawRequired,
+  "Could not receive shared text." => text.readerSharedTextFailed,
+  "Could not paste text. Try again." => text.readerPasteFailed,
+  "Could not finish cleaning up the book import. Try again." =>
+    text.readerBookCleanupFailed,
+  "Could not cancel the book import. Wait for it to finish." =>
+    text.readerBookCancelFailed,
+  "Could not open this book. Check the EPUB and try again." =>
+    text.readerBookOpenFailed,
+  _ when value.startsWith('Could not request stop: ') =>
+    text.readerStopRequestFailed(value.substring(24)),
+  _ when value.startsWith('Could not stop export: ') =>
+    text.readerStopExportFailed(value.substring(23)),
+  _ when value.startsWith('Could not save streaming choice: ') =>
+    text.readerSaveStreamFailed(value.substring(33)),
+  _ when value.startsWith('Benchmark profile unavailable: ') =>
+    text.readerBenchmarkProfileFailed(value.substring(31)),
+  _ when value.startsWith('Could not save report: ') =>
+    text.readerBenchmarkSaveFailed(value.substring(23)),
+  _ when value.startsWith('Could not update report: ') =>
+    text.readerBenchmarkUpdateFailed(value.substring(25)),
+  _ when value.startsWith('Could not remove benchmark temporary read: ') =>
+    text.readerBenchmarkCleanupFailed(value.substring(43)),
+  _ when value.startsWith('The decoder runtime was refused. ') =>
+    text.readerDecoderRefused(value.substring(33)),
+  _ when value.startsWith('Could not check unsaved reads: ') =>
+    text.readerPendingError(
+      value.substring('Could not check unsaved reads: '.length),
+    ),
+  _ when value.startsWith('Could not release model files: ') =>
+    text.readerReleaseError(
+      value.substring('Could not release model files: '.length),
+    ),
+  _
+      when value.startsWith('Adaptive Stop failed: ') &&
+          value.endsWith('. Restart the app.') =>
+    text.readerAdaptiveStopError(
+      value.substring(
+        'Adaptive Stop failed: '.length,
+        value.length - '. Restart the app.'.length,
+      ),
+    ),
+  _
+      when value.startsWith('render.scheduler: ') &&
+          value.endsWith(
+            ' Choose "Fastest available" for the scheduler in settings, or use the button below.',
+          ) =>
+    text.readerSchedulerRefused(
+      value.substring(
+        'render.scheduler: '.length,
+        value.length -
+            ' Choose "Fastest available" for the scheduler in settings, or use the button below.'
+                .length,
+      ),
+    ),
+  _ => text.readerTechnicalFailure(value),
+};
 
 /// Read-only test observation of the saved player's completed handoff.
 @visibleForTesting
@@ -1587,7 +1866,6 @@ class _ReadPageState extends State<ReadPage>
   bool _replacementDecoderEffective = false;
 
   /// Playing a finished read's saved audio instead of rendering it (#862).
-  AudioPlayer? _replayPlayer;
   bool _replayActive = false;
   Completer<bool>? _replayDone;
 
@@ -1609,6 +1887,56 @@ class _ReadPageState extends State<ReadPage>
   int _countedCharacters = 0;
   bool _countedReadable = false;
   String? _speaker;
+  PreparedVoice? _clone;
+
+  void _applyClone(Map<String, Object?> document) {
+    final clone = _clone;
+    if (clone == null) return;
+    final load = document['load'] as Map;
+    if (!const {null, 'auto', 'qwen3-tts'}.contains(load['engine'])) {
+      throw StateError('Select a Qwen3-TTS model to use this voice.');
+    }
+    load.remove('speaker');
+    load['engine'] = 'qwen3-tts';
+    load['voice'] = clone.path;
+  }
+
+  // Recreate the form field after choosing its action row. This restores the
+  // displayed speaker without firing a second selection or dirtying settings.
+  int _voiceMenuRevision = 0;
+
+  Future<void> _openVoiceReferences() async {
+    setState(() => _voiceMenuRevision++);
+    try {
+      final store = await widget.openVoiceStore();
+      if (!mounted) return;
+      final selected = await Navigator.of(context).push<PreparedVoice>(
+        MaterialPageRoute(
+          builder: (_) =>
+              VoiceReferencesPage(store: store, sound: ReferenceAudio.new),
+        ),
+      );
+      if (!mounted) return;
+      final previous = _clone;
+      if (selected == null &&
+          (previous == null || await File(previous.path).exists())) {
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _clone = selected;
+        _speaker = null;
+        _speakerPicked = true;
+        _voiceMenuRevision++;
+      });
+      await _resident.invalidate();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(appStrings(context).referenceError)),
+      );
+    }
+  }
 
   /// Whether the reader chose the voice on this page (Model default counts).
   bool _speakerPicked = false;
@@ -1631,6 +1959,16 @@ class _ReadPageState extends State<ReadPage>
   List<PublishedModel> _catalog = legacyModels;
   SavedReads? _library;
   String? _pendingToken;
+  ({String token, String path})? _completedRead;
+  var _completedPlayer = GlobalKey<CompletedReadPlayerState>();
+
+  void _selectCompletedRead(String token, String path) {
+    final next = (token: token, path: path);
+    if (_completedRead == next) return;
+    _completedPlayer = GlobalKey<CompletedReadPlayerState>();
+    _completedRead = next;
+  }
+
   int? _pendingCount;
   String? _pendingError;
   int _pendingScanGeneration = 0;
@@ -1688,6 +2026,9 @@ class _ReadPageState extends State<ReadPage>
   bool? _modelReused;
   Duration? _firstAudioAfter;
   Timer? _readTicker;
+  bool _silentRead = false;
+  int? _silentGenerationMs, _silentAudioMs;
+  int _silentPieces = 0;
 
   void _updateTextCounts() {
     final text = _text.text;
@@ -1965,6 +2306,7 @@ class _ReadPageState extends State<ReadPage>
         setState(() => _showErrorDetails = true);
         return {'ok': true};
       case 'speak':
+      case 'render':
       case 'evidence_speak':
         if (_busy || _caps == null) {
           throw StateError('read unavailable');
@@ -1975,8 +2317,17 @@ class _ReadPageState extends State<ReadPage>
         if (operation == 'evidence_speak' && _frameSelected) {
           throw StateError('evidence requires chunk streaming');
         }
-        await _speak(observeEvidence: operation == 'evidence_speak');
-        return {'ok': _error == null && _pendingToken != null};
+        final silent = operation == 'render';
+        await _speak(
+          observeEvidence: operation == 'evidence_speak',
+          silent: silent,
+        );
+        return {
+          'ok': _error == null && _pendingToken != null,
+          if (silent && _silentGenerationMs != null)
+            'generation_ms': _silentGenerationMs,
+          'captured_audio_ms': ?(silent ? _silentAudioMs : null),
+        };
       case 'stop':
         if (!_busy) return {'ok': false};
         if (_preparing) {
@@ -2893,7 +3244,10 @@ class _ReadPageState extends State<ReadPage>
       final bookPath = widget.offlineBookPicker == null
           ? (await openFile(
               acceptedTypeGroups: [
-                const XTypeGroup(label: 'EPUB', extensions: ['epub']),
+                XTypeGroup(
+                  label: appStrings(context).readerEpubFile,
+                  extensions: ['epub'],
+                ),
               ],
             ))?.path
           : await widget.offlineBookPicker!();
@@ -2902,8 +3256,8 @@ class _ReadPageState extends State<ReadPage>
           ? (await getSaveLocation(
               suggestedName: 'audiobook.flac',
               acceptedTypeGroups: [
-                const XTypeGroup(
-                  label: 'Lossless audiobook',
+                XTypeGroup(
+                  label: appStrings(context).readerLosslessAudiobook,
                   extensions: ['flac', 'm4b'],
                 ),
               ],
@@ -2934,6 +3288,7 @@ class _ReadPageState extends State<ReadPage>
       } else if (_speaker == null) {
         (load['load'] as Map).remove('speaker');
       }
+      _applyClone(load);
       final render = renderOptions(
         saved: _settings,
         steering: _steering.text,
@@ -3019,7 +3374,10 @@ class _ReadPageState extends State<ReadPage>
         final path = widget.epubPicker == null
             ? (await openFile(
                 acceptedTypeGroups: [
-                  const XTypeGroup(label: 'EPUB', extensions: ['epub']),
+                  XTypeGroup(
+                    label: appStrings(context).readerEpubFile,
+                    extensions: ['epub'],
+                  ),
                 ],
               ))?.path
             : await widget.epubPicker!();
@@ -3114,30 +3472,6 @@ class _ReadPageState extends State<ReadPage>
   /// A read is running: its queue is shown and the page is busy with it.
   bool get _readLive => _busy && _queue.running && !_preparing && !_replayed;
 
-  ReadChartSnapshot _readChartSnapshot() => ReadChartSnapshot(
-    deliveries: _deliveryTimings,
-    live: mounted && _readLive && !_paused,
-    partial: !_readCompleted,
-    streamElapsedMs: _planStreamStartUs == null
-        ? null
-        : (Timeline.now - _planStreamStartUs!) ~/ 1000,
-    expectedPieces:
-        (!_readLive && !_readCompleted) ||
-            _gate.stopRequested ||
-            _deliveryTimings.length >= maxDeliveries
-        ? null
-        : _plannedPieces,
-    expectedEndMs:
-        _gate.stopRequested ||
-            _paused ||
-            !_readLive ||
-            _plannedPieces == null ||
-            _deliveryTimings.length >= _plannedPieces! ||
-            _deliveryTimings.length >= maxDeliveries
-        ? null
-        : _generationEndMs,
-  );
-
   ReadTimingSnapshot? _readTimingSnapshot() {
     if (_readTimingEvents.isEmpty) return null;
     try {
@@ -3200,7 +3534,7 @@ class _ReadPageState extends State<ReadPage>
     snapshot: snapshot,
     inputText: _diagnosticInputText,
     language: _diagnosticFixtureId == null ? 'Unknown' : 'Hong Kong Cantonese',
-    voice: _speaker ?? 'Default',
+    voice: _clone?.name ?? _speaker ?? 'Default',
     decoder: _activeCodecRuntime ?? 'Unknown',
     audioAvailable: _pendingToken != null,
     sourceLabel: provisional
@@ -3233,37 +3567,51 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
-  static String _seconds(Duration d) =>
-      '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
+  String _displayReaderStatus() {
+    final strings = appStrings(context);
+    if (_status.startsWith('Rendering piece ') && _plannedPieces != null) {
+      return strings.readerRenderPiece(_silentPieces, _plannedPieces!);
+    }
+    if (_status.startsWith('Rendering audio… ') && _silentPieces > 0) {
+      return strings.readerRenderedCount(_silentPieces);
+    }
+    return _readerMessage(strings, _status);
+  }
 
-  /// UI timing ends when the first PCM is accepted by the software output;
-  /// it does not measure device presentation or audible playback.
+  /// The software handoff clock ends when output accepts the first PCM.
   String? _readTimingText() {
+    final text = appStrings(context);
     final clock = _readClock;
-    if (clock == null) return null;
+    if (clock == null || (_silentRead && !_replayed)) return null;
+    String seconds(Duration d) =>
+        text.readerSeconds((d.inMilliseconds / 1000).toStringAsFixed(1));
     final ready = _loadedAfter;
     final first = _firstAudioAfter;
     final origin = _modelReused == true
-        ? 'model reused'
+        ? text.readerTimingReused
         : _nativeLoadDuration != null
-        ? 'native model load ${_seconds(_nativeLoadDuration!)}'
-        : 'model ready';
-    if (first != null && _replayed) {
-      return 'First audio handed to output after ${_seconds(first)} '
-          '(saved audio replayed; no load, no render)';
-    }
+        ? text.readerNativeLoad(seconds(_nativeLoadDuration!))
+        : text.readerTimingReady;
+    if (first != null && _replayed)
+      return text.readerReplayHandoff(seconds(first));
     if (first != null) {
       return ready == null
-          ? 'First audio handed to output after ${_seconds(first)}'
-          : 'First audio handed to output after ${_seconds(first)} '
-                '($origin; ready after ${_seconds(ready)}, '
-                'handoff after ready ${_seconds(first - ready)})';
+          ? text.readerFirstHandoff(seconds(first))
+          : text.readerHandoffDetailed(
+              seconds(first),
+              origin,
+              seconds(ready),
+              seconds(first - ready),
+            );
     }
     if (!_busy) return null;
     final now = clock.elapsed;
-    if (ready == null) return 'Preparing read… ${_seconds(now)}';
-    return '$origin · ready after ${_seconds(ready)} · '
-        'waiting for first output handoff… ${_seconds(now - ready)}';
+    if (ready == null) return text.readerTimingPrepare(seconds(now));
+    return text.readerTimingWaiting(
+      origin,
+      seconds(ready),
+      seconds(now - ready),
+    );
   }
 
   Future<void> _pasteText() async {
@@ -3283,9 +3631,9 @@ class _ReadPageState extends State<ReadPage>
       final text = data?.text;
       if (!stillCurrent()) return;
       if (text == null || text.isEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Clipboard has no text.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(appStrings(context).readerNoClipboard)),
+        );
         return;
       }
       setState(() {
@@ -3300,9 +3648,9 @@ class _ReadPageState extends State<ReadPage>
           ..hideCurrentSnackBar()
           ..showSnackBar(
             SnackBar(
-              content: const Text('Book replaced with pasted text.'),
+              content: Text(appStrings(context).readerBookReplaced),
               action: SnackBarAction(
-                label: 'Undo',
+                label: appStrings(context).readerUndo,
                 onPressed: () {
                   if (!mounted ||
                       _busy ||
@@ -3341,9 +3689,9 @@ class _ReadPageState extends State<ReadPage>
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: const Text('Text cleared.'),
+          content: Text(appStrings(context).readerTextCleared),
           action: SnackBarAction(
-            label: 'Undo',
+            label: appStrings(context).readerUndo,
             onPressed: () {
               if (!mounted ||
                   _busy ||
@@ -3486,6 +3834,7 @@ class _ReadPageState extends State<ReadPage>
   Future<void> _speak({
     bool observeEvidence = false,
     bool renderAgain = false,
+    bool silent = false,
     String? benchmarkText,
   }) async {
     if (!await _systemEngine.readStarted()) {
@@ -3500,6 +3849,7 @@ class _ReadPageState extends State<ReadPage>
       await _speakTurn(
         observeEvidence: observeEvidence,
         renderAgain: renderAgain,
+        silent: silent,
         benchmarkText: benchmarkText,
       );
     } finally {
@@ -3510,8 +3860,10 @@ class _ReadPageState extends State<ReadPage>
   Future<void> _speakTurn({
     bool observeEvidence = false,
     bool renderAgain = false,
+    bool silent = false,
     String? benchmarkText,
   }) async {
+    final adaptive = !silent && _adaptiveTrial;
     _epubGeneration++;
     if (_steeringPreset != null && !_presetsAvailable) {
       setState(
@@ -3567,6 +3919,9 @@ class _ReadPageState extends State<ReadPage>
     _queue.begin(queueReadId);
     setState(() {
       _busy = true;
+      _silentRead = silent;
+      _silentGenerationMs = _silentAudioMs = null;
+      _silentPieces = 0;
       _replayed = false;
       // Earlier completed reads remain in the library until explicitly managed.
       _pendingToken = null;
@@ -3574,7 +3929,7 @@ class _ReadPageState extends State<ReadPage>
       _errorDetails = null;
       _detailsErrorLabel = null;
       _showErrorDetails = false;
-      _status = 'Preparing read…';
+      _status = silent ? 'Preparing render…' : 'Preparing read…';
       _startReadClock();
     });
     final book = benchmarkText == null ? _importedBook : null;
@@ -3605,6 +3960,7 @@ class _ReadPageState extends State<ReadPage>
         : _activeBenchmarkModel ?? 'Unknown';
     _activeStartChapter = book == null ? null : _chapter;
     final followAudio =
+        !silent &&
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
         _supportsEvidence &&
@@ -3613,6 +3969,7 @@ class _ReadPageState extends State<ReadPage>
             (Platform.isAndroid &&
                 (_adaptiveTrial || experimentalAndroidPlayback)));
     final followHandoff =
+        !silent &&
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
         _supportsEvidence &&
@@ -3624,6 +3981,7 @@ class _ReadPageState extends State<ReadPage>
             (widget.controlEntry == null &&
                 PlaybackSession.nativeHandoffAvailable));
     final followGeneration =
+        !silent &&
         book != null &&
         book.chapterOffsets.length == book.chapterTitles.length &&
         _supportsEvidence &&
@@ -3651,6 +4009,8 @@ class _ReadPageState extends State<ReadPage>
     String? completedStatus;
     Map<String, Object?>? evidenceSummary;
     try {
+      await _completedPlayer.currentState?.interrupt();
+      if (!mounted) return;
       final cache = await _cacheDir();
       if (!mounted) return;
       final readRoot = widget.readDirectory == null
@@ -3669,7 +4029,7 @@ class _ReadPageState extends State<ReadPage>
           (_adaptiveTrial
               ? (widget.adaptiveConfig?['waitMs'] ?? _sharedAdaptiveWait)
               : null);
-      if ((adaptiveWait ?? 0) > 0 && !_adaptiveTrial) {
+      if (!silent && (adaptiveWait ?? 0) > 0 && !adaptive) {
         throw UnsupportedError(
           'Adaptive software buffering is unavailable in this reader. Turn it off to continue.',
         );
@@ -3686,6 +4046,7 @@ class _ReadPageState extends State<ReadPage>
       } else if (speaker == null) {
         (load['load'] as Map).remove('speaker');
       }
+      _applyClone(load);
       final render = renderOptions(
         saved: _settings,
         steering: steering,
@@ -3696,17 +4057,19 @@ class _ReadPageState extends State<ReadPage>
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
       );
       matchPreparedOffline(load, render, _preparedOffline);
-      final prebufferMs = effectivePlaybackPrebufferMs(
-        _settings,
-        trialMs: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS'),
-      );
+      final prebufferMs = silent
+          ? 0
+          : effectivePlaybackPrebufferMs(
+              _settings,
+              trialMs: const int.fromEnvironment('GGTTS_TRIAL_PREBUFFER_MS'),
+            );
       final options = <String, Object?>{
         'load_document': load,
         'render_document': render,
         'playback_prebuffer_ms': prebufferMs,
-        if (adaptiveWait != null)
+        if (!silent && adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
-        if (_adaptiveTrial && _adaptiveOpening != null)
+        if (adaptive && _adaptiveOpening != null)
           'planning_policy': {
             'kind': 'adaptive-v1',
             'opening_ceiling': _adaptiveOpening,
@@ -3789,7 +4152,8 @@ class _ReadPageState extends State<ReadPage>
         key = null;
       }
       if (key != null) options[replayKeyOption] = key;
-      if (key != null &&
+      if (!silent &&
+          key != null &&
           mayReplayRead(
             renderAgain: renderAgain,
             observeEvidence: observeEvidence,
@@ -3801,6 +4165,12 @@ class _ReadPageState extends State<ReadPage>
           final replayed = await _playReplay(saved, queueReadId);
           if (replayed != null) {
             completedStatus = replayed;
+            if (mounted &&
+                _queueReadId == queueReadId &&
+                _readCompleted &&
+                benchmarkText == null) {
+              _selectCompletedRead(saved.token, saved.audioPath);
+            }
             return;
           }
           // The saved audio could not be opened: render the read instead.
@@ -3814,7 +4184,11 @@ class _ReadPageState extends State<ReadPage>
       final controlEvents = ReceivePort();
       await Isolate.spawn(
         widget.controlEntry ??
-            (_adaptiveTrial
+            (silent
+                ? (_cancellable
+                      ? controlWorkerSilent
+                      : controlWorkerSilentWithoutCancellation)
+                : adaptive
                 ? controlWorkerAdaptive
                 : (_cancellable
                       ? controlWorker
@@ -3829,7 +4203,7 @@ class _ReadPageState extends State<ReadPage>
       controlEvents.close();
       if (initial['error'] != null) throw StateError(initial['error']);
       final control = initial['port'] as SendPort;
-      if (_adaptiveTrial) {
+      if (adaptive) {
         final clock = initial['adaptiveClock'];
         if (clock is int && clock != 0) {
           _adaptiveClockId = clock;
@@ -3850,7 +4224,7 @@ class _ReadPageState extends State<ReadPage>
       Isolate? queueMonitor;
       ReceivePort? queueMonitorExit;
       var monitorShutdownSafe = true;
-      var adaptiveOwnershipSafe = !_adaptiveTrial;
+      var adaptiveOwnershipSafe = !adaptive;
       var workerStopped = false;
       Future<bool> stopQueueMonitor() async {
         final monitor = queueMonitor;
@@ -3907,27 +4281,28 @@ class _ReadPageState extends State<ReadPage>
           'options': options,
           'library': library.root.path,
           'text': text,
-          'audio': initial['audio'],
+          if (silent) 'silent': true else 'audio': initial['audio'],
           'token': initial['token'],
           'cancellable': _cancellable,
-          if (_adaptiveTrial) 'adaptiveClock': initial['adaptiveClock'],
-          'queueMonitorManaged': true,
+          if (adaptive) 'adaptiveClock': initial['adaptiveClock'],
+          'queueMonitorManaged': !silent,
           'playbackPrebufferMs': prebufferMs,
           if (const bool.fromEnvironment('GGTTS_TRIAL_BUFFER_DIAGNOSTICS'))
             'trialBufferDiagnostics': true,
           if (observeEvidence) 'observeEvidence': true,
           if (followAudio || followHandoff || followGeneration)
             'followEvidence': true,
-          'boundaryEvents': _adaptiveTrial,
-          'captureReadTiming': _playbackDiagnostics || benchmarkText != null,
-          'adaptiveTrial': _adaptiveTrial,
-          if (_adaptiveTrial && _adaptiveOpening != null)
+          'boundaryEvents': adaptive,
+          'captureReadTiming':
+              !silent && (_playbackDiagnostics || benchmarkText != null),
+          'adaptiveTrial': adaptive,
+          if (adaptive && _adaptiveOpening != null)
             'adaptivePlanningOpening': _adaptiveOpening,
-          if (_adaptiveTrial)
+          if (adaptive)
             'adaptiveWaitMs': adaptiveWait ?? widget.adaptiveConfig?['waitMs'],
           'adaptiveReadId': queueReadId,
-          'adaptiveUiManaged': _adaptiveTrial,
-          'requireBoundaries': _adaptiveTrial,
+          'adaptiveUiManaged': adaptive,
+          'requireBoundaries': adaptive,
           if (_diagnostics != null) 'timingPort': port.sendPort,
         };
         if (widget.renderEntry == renderWorker &&
@@ -4134,6 +4509,12 @@ class _ReadPageState extends State<ReadPage>
             }
             continue;
           }
+          if (message['silentStopCheck'] case final SendPort reply) {
+            reply.send(
+              silent && queueReadId == _queueReadId && _gate.stopRequested,
+            );
+            continue;
+          }
           if (message['monitorCloseRequested'] is SendPort) {
             monitorShutdownSafe = await stopQueueMonitor();
             (message['monitorCloseRequested'] as SendPort).send(
@@ -4332,13 +4713,17 @@ class _ReadPageState extends State<ReadPage>
             continue;
           }
           if (message['generationEnded'] == true) {
+            if (silent && message['silentGenerationMs'] is int) {
+              _silentGenerationMs = message['silentGenerationMs'] as int;
+              _silentAudioMs = message['capturedAudioMs'] as int?;
+            }
             if (mounted && _generationEndMs != null) {
               setState(() => _generationEndMs = null);
             }
             if (message['benchmarkEndUs'] is int) {
               _benchmarkEndUs = message['benchmarkEndUs'] as int;
             }
-            if (!_gate.stopRequested) _queue.draining();
+            if (!silent && !_gate.stopRequested) _queue.draining();
             continue;
           }
           if (message['evidence'] is Map) {
@@ -4381,7 +4766,10 @@ class _ReadPageState extends State<ReadPage>
               final startUs = message['streamStartUs'];
               setState(() {
                 _plannedPieces =
-                    total is int && total > 0 && _deliveryTimings.isEmpty
+                    total is int &&
+                        total > 0 &&
+                        _deliveryTimings.isEmpty &&
+                        _silentPieces == 0
                     ? total
                     : null;
                 _planStreamStartUs =
@@ -4399,6 +4787,20 @@ class _ReadPageState extends State<ReadPage>
             }
             continue;
           }
+          final pieces = message['renderPieces'];
+          if (silent && pieces is int && pieces > _silentPieces) {
+            if (mounted && !_gate.stopRequested && !_gate.terminal) {
+              setState(() {
+                _silentPieces = pieces;
+                if (pieces > (_plannedPieces ?? pieces)) _plannedPieces = null;
+                final total = _plannedPieces;
+                _status = total != null
+                    ? 'Rendering piece $pieces of $total…'
+                    : 'Rendering audio… $pieces ${pieces == 1 ? 'piece' : 'pieces'} captured';
+              });
+            }
+            continue;
+          }
           final metrics = message['pieceMetrics'];
           if (metrics is List &&
               metrics.length == 2 &&
@@ -4410,8 +4812,8 @@ class _ReadPageState extends State<ReadPage>
               !_gate.terminal &&
               !_gate.stopRequested &&
               _deliveryTimings.length < maxDeliveries) {
-            setState(
-              () => _deliveryTimings.add(
+            setState(() {
+              _deliveryTimings.add(
                 DeliveryTiming(
                   metrics[0] as int,
                   metrics[1] as int,
@@ -4422,8 +4824,8 @@ class _ReadPageState extends State<ReadPage>
                   spectrum: validateSpectrum(message['spectrum']),
                   receivedAtMs: _readClock?.elapsedMilliseconds,
                 ),
-              ),
-            );
+              );
+            });
             continue;
           }
           if (message['timing'] is String) {
@@ -4445,7 +4847,9 @@ class _ReadPageState extends State<ReadPage>
                     ? Duration(microseconds: loadUs)
                     : null;
                 if (!_audioReady && !_gate.stopRequested) {
-                  _status = 'Generating first audio…';
+                  _status = silent
+                      ? 'Rendering audio…'
+                      : 'Generating first audio…';
                 }
               });
             }
@@ -4531,11 +4935,13 @@ class _ReadPageState extends State<ReadPage>
         }
         if (_gate.stopRequested || workerStopped) {
           _queue.stopped();
-        } else {
+        } else if (!silent) {
           _queue.draining();
         }
         completedStatus = _gate.stopRequested || workerStopped
             ? 'Read stopped.'
+            : silent
+            ? 'Render complete'
             : 'Ready to save';
         if (mounted) setState(() => _status = 'Finishing read...');
       } finally {
@@ -4569,6 +4975,11 @@ class _ReadPageState extends State<ReadPage>
           await library.discardPending(token);
         }
         if (closeError != null) {
+          if (silent && _pendingToken != null) {
+            final token = _pendingToken!;
+            _pendingToken = null;
+            await library.discardPending(token);
+          }
           throw StateError(closeError);
         }
         if (completedStatus != null && !_gate.stopRequested && !workerStopped) {
@@ -4576,6 +4987,21 @@ class _ReadPageState extends State<ReadPage>
           _readCompleted = true;
           final kept = _pendingToken;
           if (kept != null && benchmarkText == null) {
+            bool isCurrent() =>
+                mounted &&
+                _queueReadId == queueReadId &&
+                _pendingToken == kept &&
+                !_gate.stopRequested;
+            try {
+              final path = await completedReadAudioPath(
+                token: kept,
+                completed: library.completedPending,
+                isCurrent: isCurrent,
+              );
+              if (path != null && isCurrent()) _selectCompletedRead(kept, path);
+            } catch (_) {
+              // An unreadable stage cannot replace the previous player source.
+            }
             try {
               await pruneCompleted(library, protect: kept);
             } catch (_) {
@@ -4589,7 +5015,7 @@ class _ReadPageState extends State<ReadPage>
       _queue.failed();
       completedStatus = null;
       final detail = error.toString();
-      if (_adaptiveTrial) {
+      if (adaptive) {
         debugPrint(adaptiveFailureLog(AdaptiveFailureStage.read, error));
       }
       if (mounted) {
@@ -4645,7 +5071,7 @@ class _ReadPageState extends State<ReadPage>
           _controlPending = false;
         });
       }
-      if (restart) unawaited(_speak());
+      if (restart) unawaited(_speak(silent: silent));
     }
   }
 
@@ -4657,6 +5083,7 @@ class _ReadPageState extends State<ReadPage>
   }
 
   Future<void> _openBenchmarkHistory() async {
+    final strings = appStrings(context);
     final entries = <({String title, String json})>[];
     try {
       final dir = await _benchmarkDirectory();
@@ -4676,7 +5103,7 @@ class _ReadPageState extends State<ReadPage>
               final device = report['device'];
               entries.add((
                 title:
-                    '${report['created_utc'] ?? 'Unknown date'} · ${report['profile_id']} · ${device is Map ? device['model'] : 'unknown device'}',
+                    '${report['created_utc'] ?? strings.readerBenchmarkUnknownDate} · ${report['profile_id']} · ${(device is Map ? device['model'] : null) ?? strings.readerBenchmarkUnknownHistoryDevice}',
                 json: json,
               ));
               continue;
@@ -4687,7 +5114,7 @@ class _ReadPageState extends State<ReadPage>
             final model = options is Map ? options['selected_model'] : null;
             entries.add((
               title:
-                  '${report['created_utc'] ?? 'Unknown date'} · ${model ?? 'Custom model'}',
+                  '${report['created_utc'] ?? strings.readerBenchmarkUnknownDate} · ${model ?? strings.readerCustomModel}',
               json: json,
             ));
           } catch (_) {
@@ -4702,11 +5129,11 @@ class _ReadPageState extends State<ReadPage>
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Previous benchmark reports'),
+        title: Text(appStrings(context).readerPreviousBenchmarkReports),
         content: SizedBox(
           width: 500,
           child: entries.isEmpty
-              ? const Text('No saved reports are available.')
+              ? Text(appStrings(context).readerNoBenchmarkReports)
               : SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -4739,7 +5166,7 @@ class _ReadPageState extends State<ReadPage>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
+            child: Text(appStrings(context).readerClose),
           ),
         ],
       ),
@@ -4780,7 +5207,8 @@ class _ReadPageState extends State<ReadPage>
       _benchmarkCancel = false;
     });
     var progressOpen = true;
-    final progress = ValueNotifier<String>('Warming up');
+    final benchmarkStrings = appStrings(context);
+    final progress = ValueNotifier<String>(benchmarkStrings.readerWarmingUp);
     unawaited(
       showDialog<void>(
         context: context,
@@ -4788,12 +5216,11 @@ class _ReadPageState extends State<ReadPage>
         builder: (dialogContext) => PopScope(
           canPop: false,
           child: AlertDialog(
-            title: Text('Benchmark ${profile.id}'),
+            title: Text(appStrings(context).readerBenchmarkTitle(profile.id)),
             content: ValueListenableBuilder<String>(
               valueListenable: progress,
-              builder: (_, value, _) => Text(
-                '$value. Keep the app open; audio plays normally. Stop keeps the reads so far.',
-              ),
+              builder: (_, value, _) =>
+                  Text(appStrings(context).readerBenchmarkProgress(value)),
             ),
             actions: [
               TextButton(
@@ -4801,7 +5228,7 @@ class _ReadPageState extends State<ReadPage>
                   _benchmarkCancel = true;
                   if (_busy) _stopRead();
                 },
-                child: const Text('Stop benchmark'),
+                child: Text(appStrings(context).readerStopBenchmark),
               ),
             ],
           ),
@@ -4847,8 +5274,12 @@ class _ReadPageState extends State<ReadPage>
             '${profile.textsSource} · SHA-256 ${profile.textsSha256}';
         _activeBenchmarkModel = profile.modelId;
         progress.value = i == 0
-            ? 'Warming up'
-            : 'Read $i of ${profile.order.length} (${texts[i].size} characters)';
+            ? benchmarkStrings.readerWarmingUp
+            : benchmarkStrings.readerBenchmarkProgressRead(
+                i,
+                profile.order.length,
+                texts[i].size,
+              );
         _benchmarkOptions = null;
         _readClock = null;
         _loadedAfter = null;
@@ -4967,7 +5398,8 @@ class _ReadPageState extends State<ReadPage>
         options['selected_model'] as String? ??
         reportProfile?.modelId ??
         'Unknown';
-    final voice = loadOptions['speaker'] as String? ?? 'Default';
+    final voice =
+        _clone?.name ?? loadOptions['speaker'] as String? ?? 'Default';
     final decoder = options['codec_runtime_observed'] as String? ?? 'Unknown';
 
     Future<void> openRead(LiveRead read, int index) async {
@@ -4980,11 +5412,7 @@ class _ReadPageState extends State<ReadPage>
           fixture == null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'This saved read has no verified timing trace or fixture source.',
-              ),
-            ),
+            SnackBar(content: Text(appStrings(context).readerNoVerifiedTrace)),
           );
         }
         return;
@@ -4997,10 +5425,13 @@ class _ReadPageState extends State<ReadPage>
             child: Scaffold(
               appBar: AppBar(
                 title: Text(
-                  'Read ${read.id} · attempt ${read.attempt ?? index + 1}',
+                  appStrings(context).readerBenchmarkReadTitle(
+                    read.id,
+                    read.attempt ?? index + 1,
+                  ),
                 ),
                 leading: IconButton(
-                  tooltip: 'Back to benchmark reads',
+                  tooltip: appStrings(context).readerBackToBenchmark,
                   icon: const Icon(Icons.arrow_back),
                   onPressed: () => Navigator.pop(dialogContext),
                 ),
@@ -5031,7 +5462,9 @@ class _ReadPageState extends State<ReadPage>
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Could not open diagnostics: ${error.message}'),
+              content: Text(
+                appStrings(context).readerDiagnosticsError(error.message),
+              ),
             ),
           );
         }
@@ -5043,15 +5476,18 @@ class _ReadPageState extends State<ReadPage>
       builder: (context) => Dialog.fullscreen(
         child: Scaffold(
           appBar: AppBar(
-            title: Text('Benchmark ${report['profile_id']}'),
+            title: Text(
+              appStrings(context)
+                  .readerBenchmarkTitle('${report['profile_id']}'),
+            ),
             leading: IconButton(
-              tooltip: 'Close',
+              tooltip: appStrings(context).readerClose,
               icon: const Icon(Icons.close),
               onPressed: () => Navigator.pop(context),
             ),
             actions: [
               IconButton(
-                tooltip: 'Copy report',
+                tooltip: appStrings(context).readerCopyReport,
                 icon: const Icon(Icons.copy),
                 onPressed: () => Clipboard.setData(ClipboardData(text: json)),
               ),
@@ -5064,7 +5500,7 @@ class _ReadPageState extends State<ReadPage>
                   key: const ValueKey('live-benchmark-details'),
                   padding: const EdgeInsets.all(16),
                   child: SelectableText(
-                    liveBenchmarkDetails(report),
+                    liveBenchmarkDetails(report, strings: appStrings(context)),
                     style: const TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 12,
@@ -5092,30 +5528,28 @@ class _ReadPageState extends State<ReadPage>
     final repetitions = await showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Benchmark this model'),
-        content: const Text(
-          'The app will read a fixed Cantonese passage once to warm up, then run it 3 or 10 more times. Audio will play normally. Keep the app open and use the same settings on each device. Switch models in settings and run again to compare.\n\nLive-read profile: reads 24 texts of 15 to 240 characters once each after a warm-up, with the default model, voice and settings, and reports silence, RTF and first audio per read, to compare with the reference phones in the release notes.',
-        ),
+        title: Text(appStrings(context).readerBenchmarkModel),
+        content: Text(appStrings(context).readerBenchmarkDescription),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, -1),
-            child: const Text('Previous reports'),
+            child: Text(appStrings(context).readerPreviousReports),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Text(appStrings(context).readerCancel),
           ),
           FilledButton(
             onPressed: _caps == null ? null : () => Navigator.pop(context, -2),
-            child: const Text('Live-read profile'),
+            child: Text(appStrings(context).readerLiveProfile),
           ),
           FilledButton(
             onPressed: _caps == null ? null : () => Navigator.pop(context, 3),
-            child: const Text('3 runs'),
+            child: Text(appStrings(context).readerThreeRuns),
           ),
           FilledButton(
             onPressed: _caps == null ? null : () => Navigator.pop(context, 10),
-            child: const Text('10 runs'),
+            child: Text(appStrings(context).readerTenRuns),
           ),
         ],
       ),
@@ -5141,17 +5575,15 @@ class _ReadPageState extends State<ReadPage>
         builder: (dialogContext) => PopScope(
           canPop: false,
           child: AlertDialog(
-            title: const Text('Benchmark running'),
-            content: const Text(
-              'Playing the fixed passage. Stop ends the current read when supported and preserves completed results.',
-            ),
+            title: Text(appStrings(context).readerBenchmarkRunning),
+            content: Text(appStrings(dialogContext).readerBenchmarkPlayingHint),
             actions: [
               TextButton(
                 onPressed: () {
                   _benchmarkCancel = true;
                   if (_busy) _stopRead();
                 },
-                child: const Text('Stop benchmark'),
+                child: Text(appStrings(context).readerStopBenchmark),
               ),
             ],
           ),
@@ -5314,23 +5746,41 @@ class _ReadPageState extends State<ReadPage>
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Benchmark report'),
+          title: Text(appStrings(context).readerBenchmarkReport),
           content: SingleChildScrollView(
             child: SelectableText(
-              '${runs.where((r) => r['status'] == 'complete' && r['warmup'] == false).length} of $repetitions measured runs complete.\nMedian render-wall RTF: ${rtf?.toStringAsFixed(3) ?? 'unavailable'}\nMedian first software output: ${first == null ? 'unavailable' : '${(first / 1000).toStringAsFixed(2)} s'}\n${path == null ? saveError : 'Saved to $path'}\nCopy the JSON to compare models or devices.',
+              appStrings(context).readerBenchmarkSummary(
+                runs
+                    .where(
+                      (r) => r['status'] == 'complete' && r['warmup'] == false,
+                    )
+                    .length,
+                repetitions,
+                rtf?.toStringAsFixed(3) ??
+                    appStrings(context).readerBenchmarkUnavailable,
+                first == null
+                    ? appStrings(context).readerBenchmarkUnavailable
+                    : appStrings(context)
+                          .readerSeconds((first / 1000).toStringAsFixed(2)),
+                path == null
+                    ? (saveError == null
+                          ? appStrings(context).readerReportMissing
+                          : _readerMessage(appStrings(context), saveError))
+                    : appStrings(context).readerBenchmarkSavedTo(path),
+              ),
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
+              child: Text(appStrings(context).readerClose),
             ),
             FilledButton(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: json));
                 if (context.mounted) Navigator.pop(context);
               },
-              child: const Text('Copy report'),
+              child: Text(appStrings(context).readerCopyReport),
             ),
           ],
         ),
@@ -5348,63 +5798,82 @@ class _ReadPageState extends State<ReadPage>
 
   /// Play a finished read's saved audio. Returns the status to show after,
   /// or null when the player cannot open the file, so the read renders.
-  Future<String?> _playReplay(PendingReadInfo saved, int queueReadId) async {
-    final player = widget.replayPlayForTesting == null ? AudioPlayer() : null;
+  Future<String?> _playReplay(ReplayMatch saved, int queueReadId) async {
+    final player = widget.replayPlayerForTesting?.call() ?? AudioPlayer();
     final done = Completer<bool>();
     Object? playError;
-    final ended = player?.onPlayerComplete.listen(
+    final ended = player.onPlayerComplete.listen(
       (_) {
         if (!done.isCompleted) done.complete(false);
       },
-      // The player reports a source it cannot open on its event stream too;
-      // play() below throws the same error.
-      onError: (Object error) => playError ??= error,
+      // Decoding can fail after play() returns. Wake the same waiter as Stop.
+      onError: (Object error) {
+        if (done.isCompleted) return;
+        playError = error;
+        done.complete(false);
+      },
     );
-    _replayPlayer = player;
     _replayActive = true;
     _replayDone = done;
     try {
       setState(() {
-        _pendingToken = saved.token;
+        _pendingToken = saved.pending ? saved.token : null;
         _replayed = true;
         _modelReused = null;
         _loadedAfter = null;
         _status = 'Playing the saved read…';
       });
       try {
-        if (player != null) {
-          await player.play(DeviceFileSource(saved.audioPath));
-        } else {
-          await widget.replayPlayForTesting!(saved.audioPath);
-        }
+        // Stop must interrupt a slow source open. The losing future remains
+        // observed if native preparation reports an error after disposal.
+        await Future.any<void>([
+          player.play(DeviceFileSource(saved.audioPath)),
+          done.future.then<void>((_) {}),
+        ]);
       } catch (error) {
         playError ??= error;
       }
-      if (playError != null) {
+      if (playError == null && !done.isCompleted) {
+        _firstAudioAfter = _readClock?.elapsed;
+        _stopReadTicker();
+        if (mounted) setState(() {});
+      } else if (!done.isCompleted) {
+        done.complete(false);
+      }
+      final stopped = await done.future;
+      if (playError != null && !stopped) {
         debugPrint('ggtts-read: saved audio did not play: $playError');
         if (mounted) {
           setState(() {
             _replayed = false;
+            _pendingToken = null;
+            _startReadClock();
             _status = 'The saved audio did not play; rendering the read.';
           });
         }
         return null;
       }
-      _firstAudioAfter = _readClock?.elapsed;
-      _stopReadTicker();
-      if (mounted) setState(() {});
-      final stopped = await done.future;
       if (_queueReadId == queueReadId) {
         stopped ? _queue.stopped() : _queue.completed();
       }
       _readCompleted = !stopped;
-      return stopped ? 'Replay stopped.' : 'Ready to save';
+      if (stopped) return 'Replay stopped.';
+      return saved.pending ? 'Ready to save' : 'Replay complete.';
     } finally {
-      await ended?.cancel();
-      _replayPlayer = null;
       _replayActive = false;
       _replayDone = null;
-      await player?.dispose();
+      // A failed native creation can throw again on release. Cleanup must
+      // not replace the decision to regenerate an unreadable recording.
+      try {
+        await ended.cancel();
+      } catch (error) {
+        debugPrint('ggtts-read: replay subscription cleanup failed: $error');
+      }
+      try {
+        await player.dispose();
+      } catch (error) {
+        debugPrint('ggtts-read: replay player cleanup failed: $error');
+      }
     }
   }
 
@@ -5412,7 +5881,7 @@ class _ReadPageState extends State<ReadPage>
     final done = _replayDone;
     if (done == null || done.isCompleted) return;
     done.complete(true);
-    unawaited(_replayPlayer?.stop());
+    // The replay finally block disposes the player, which stops it.
   }
 
   void _restartAtChapter() {
@@ -5535,10 +6004,17 @@ class _ReadPageState extends State<ReadPage>
       _error = null;
     });
     try {
-      final published = await _library!.publish(_pendingToken!);
+      final token = _pendingToken!;
+      if (_completedRead?.token == token) {
+        await _completedPlayer.currentState?.interrupt();
+      }
+      final published = await _library!.publish(token);
       if (_diagnostics != null) _diagnosticSaved = published;
       if (mounted) {
         setState(() {
+          if (_completedRead?.token == token) {
+            _selectCompletedRead(token, published.audioPath);
+          }
           _pendingToken = null;
           _status = 'Read saved.';
         });
@@ -5560,9 +6036,14 @@ class _ReadPageState extends State<ReadPage>
       _error = null;
     });
     try {
-      await _library!.discardPending(_pendingToken!);
+      final token = _pendingToken!;
+      if (_completedRead?.token == token) {
+        await _completedPlayer.currentState?.interrupt();
+      }
+      await _library!.discardPending(token);
       if (mounted) {
         setState(() {
+          if (_completedRead?.token == token) _completedRead = null;
           _pendingToken = null;
           _status = 'Read discarded.';
         });
@@ -5612,16 +6093,32 @@ class _ReadPageState extends State<ReadPage>
     _epubGeneration++;
     _pendingScanGeneration++;
     try {
+      await _completedPlayer.currentState?.interrupt();
       final library = SavedReads(await _readRoot());
       if (mounted) {
         await Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => SavedReadsPage(library: library)),
         );
         await _refreshPending(reconcileCurrent: true);
+        await _reconcileCompletedRead(library);
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
+  }
+
+  Future<void> _reconcileCompletedRead(SavedReads library) async {
+    final source = _completedRead;
+    if (!mounted || source == null || await File(source.path).exists()) return;
+    final saved = await library.list();
+    if (!mounted || _completedRead != source) return;
+    for (final read in saved) {
+      if (read.id == source.token && !read.invalid && !read.missing) {
+        setState(() => _selectCompletedRead(source.token, read.audioPath));
+        return;
+      }
+    }
+    setState(() => _completedRead = null);
   }
 
   // A change solely to this reader-owned output option does not affect the
@@ -5781,6 +6278,7 @@ class _ReadPageState extends State<ReadPage>
 
   @override
   Widget build(BuildContext context) {
+    final strings = appStrings(context);
     _updateTextCounts();
     final names =
         (_caps?['speaker_names'] as List?)?.whereType<String>().toList() ??
@@ -5800,46 +6298,19 @@ class _ReadPageState extends State<ReadPage>
         _caps?['steering'] == true;
     final colors = Theme.of(context).colorScheme;
     final type = Theme.of(context).textTheme;
-    final voiceControl = DropdownButtonFormField<String>(
-      key: const Key('voice'),
-      initialValue: _speaker ?? '',
-      isExpanded: true,
-      itemHeight: null,
-      decoration: InputDecoration(
-        labelText: 'Voice',
-        labelStyle: TextStyle(color: colors.onSurfaceVariant),
-        filled: true,
-        fillColor: colors.surface,
-        border: const OutlineInputBorder(),
-        isDense: true,
-      ),
-      selectedItemBuilder: (context) => voiceOptions
-          .map(
-            (name) => Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                name.isEmpty ? 'Model default' : name,
-                style: TextStyle(color: colors.onSurface),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          )
-          .toList(),
-      items: voiceOptions
-          .map(
-            (name) => DropdownMenuItem(
-              value: name,
-              child: Text(name.isEmpty ? 'Model default' : name),
-            ),
-          )
-          .toList(),
-      onChanged: !_busy && speakerAvailable
-          ? (value) => setState(() {
-              _speaker = value == null || value.isEmpty ? null : value;
-              _speakerPicked = true;
-            })
-          : null,
+    final voiceControl = ReaderVoicePicker(
+      key: ValueKey(_voiceMenuRevision),
+      speaker: _speaker,
+      cloneName: _clone?.name,
+      voiceOptions: voiceOptions,
+      speakerAvailable: speakerAvailable,
+      busy: _busy,
+      onManage: () => unawaited(_openVoiceReferences()),
+      onSpeaker: (value) => setState(() {
+        _clone = null;
+        _speaker = value.isEmpty ? null : value;
+        _speakerPicked = true;
+      }),
     );
     final modelSummary = Row(
       children: [
@@ -5859,21 +6330,30 @@ class _ReadPageState extends State<ReadPage>
               if (_caps != null ||
                   (_settingsKnown && _selectedPublishedModel != null))
                 Text(
-                  _selectedPublishedModel?.title ?? 'Custom model',
+                  _selectedPublishedModel?.title ?? strings.readerCustomModel,
                   style: type.titleMedium,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                 ),
               Text(
                 _preparing
-                    ? 'Preparing model…'
+                    ? strings.readerPreparingModel
                     : _missingCachedModel && _selectedPublishedModel != null
-                    ? 'Up to ${((_deviceProfile?.installBytes(_selectedPublishedModel!) ?? _publishedInstallBytes(_selectedPublishedModel!)) / 1000000000).toStringAsFixed(2)} GB'
+                    ? strings.readerModelSize(
+                        ((_deviceProfile?.installBytes(
+                                      _selectedPublishedModel!,
+                                    ) ??
+                                    _publishedInstallBytes(
+                                      _selectedPublishedModel!,
+                                    )) /
+                                1000000000)
+                            .toStringAsFixed(2),
+                      )
                     : _caps == null
-                    ? 'Model not ready'
+                    ? strings.readerModelNotReady
                     : _status == 'Model ready.'
-                    ? 'Model ready.'
-                    : 'Model ready',
+                    ? strings.readerReady
+                    : strings.readerModelReadyCompact,
                 key: const Key('model_state'),
                 style: type.bodyMedium?.copyWith(
                   color: colors.onSurfaceVariant,
@@ -5881,7 +6361,7 @@ class _ReadPageState extends State<ReadPage>
               ),
               if (_caps != null && _activeCodecRuntime != null)
                 Text(
-                  'Decoder: $_activeCodecRuntime',
+                  strings.readerDecoder(_activeCodecRuntime!),
                   key: const Key('active_codec_runtime'),
                   style: type.bodySmall,
                 ),
@@ -5892,14 +6372,14 @@ class _ReadPageState extends State<ReadPage>
             _sharedModelLoad != null &&
             _selectedPublishedModel != null)
           IconButton(
-            tooltip: 'Change model folder',
+            tooltip: strings.readerChangeFolder,
             onPressed: _busy ? null : _changeSharedFolder,
             icon: const Icon(Icons.folder_open),
           ),
         IconButton(
           tooltip: _modelLocation == null
-              ? 'Model settings'
-              : 'Model settings\n$_modelLocation',
+              ? strings.readerModelSettings
+              : strings.readerSettingsLocation(_modelLocation!),
           onPressed: _busy ? null : _openSettings,
           icon: const Icon(Icons.tune),
         ),
@@ -5912,12 +6392,12 @@ class _ReadPageState extends State<ReadPage>
         title: const Text('ggtts'),
         actions: [
           IconButton(
-            tooltip: 'Benchmark current model',
+            tooltip: strings.readerBenchmarkTooltip,
             onPressed: _busy || _benchmarking ? null : _launchBenchmark,
             icon: const Icon(Icons.speed),
           ),
           IconButton(
-            tooltip: 'Listening sessions',
+            tooltip: strings.readerListening,
             onPressed: _busy
                 ? null
                 : () => Navigator.of(context).push(
@@ -5926,18 +6406,18 @@ class _ReadPageState extends State<ReadPage>
             icon: const Icon(Icons.headphones),
           ),
           IconButton(
-            tooltip: 'Saved reads',
+            tooltip: strings.readerSavedReads,
             onPressed: _busy ? null : _openReads,
             icon: const Icon(Icons.library_music),
           ),
           IconButton(
-            tooltip: 'Licences',
+            tooltip: strings.readerLicences,
             onPressed: () => Navigator.of(context)
                 .push(MaterialPageRoute(builder: (_) => const LicencePage())),
             icon: const Icon(Icons.info_outline),
           ),
           IconButton(
-            tooltip: 'Settings',
+            tooltip: strings.readerSettings,
             onPressed: _busy || _savingStreamChoice ? null : _openSettings,
             icon: const Icon(Icons.settings),
           ),
@@ -6013,21 +6493,35 @@ class _ReadPageState extends State<ReadPage>
                                         ? _speak
                                         : null,
                                     icon: const Icon(Icons.play_arrow),
-                                    label: const Text('Speak'),
+                                    label: Text(strings.readerSpeak),
+                                  ),
+                                if (!_preparing &&
+                                    !_replayActive &&
+                                    !(_busy && _control != null))
+                                  OutlinedButton.icon(
+                                    onPressed:
+                                        !_busy &&
+                                            !_savingStreamChoice &&
+                                            _caps != null &&
+                                            _countedReadable
+                                        ? () => _speak(silent: true)
+                                        : null,
+                                    icon: const Icon(Icons.multitrack_audio),
+                                    label: Text(strings.readerRender),
                                   ),
                                 if (_offlineExport != null)
                                   TextButton(
                                     onPressed: _offlineExportStopRequested
                                         ? null
                                         : _stopOfflineExport,
-                                    child: const Text('Stop export'),
+                                    child: Text(strings.readerStopExport),
                                   ),
                                 if (_preparing)
                                   TextButton(
                                     onPressed: _prepareStopped
                                         ? null
                                         : _stopPreparation,
-                                    child: const Text('Stop preparation'),
+                                    child: Text(strings.readerStopPreparation),
                                   ),
                                 if (_busy && _control != null) ...[
                                   if (_cancellable)
@@ -6037,46 +6531,53 @@ class _ReadPageState extends State<ReadPage>
                                           _gate.stopRequested || _gate.terminal
                                           ? null
                                           : () => _stopRead(),
-                                      label: const Text('Stop'),
+                                      label: Text(strings.readerStop),
                                     ),
-                                  TextButton(
-                                    onPressed:
-                                        _audioReady &&
-                                            !_controlPending &&
-                                            !_gate.stopRequested &&
-                                            !_gate.terminal
-                                        ? _togglePause
-                                        : null,
-                                    child: Text(_paused ? 'Resume' : 'Pause'),
-                                  ),
+                                  if (!_silentRead)
+                                    TextButton(
+                                      onPressed:
+                                          _audioReady &&
+                                              !_controlPending &&
+                                              !_gate.stopRequested &&
+                                              !_gate.terminal
+                                          ? _togglePause
+                                          : null,
+                                      child: Text(
+                                        _paused
+                                            ? strings.readerResume
+                                            : strings.readerPause,
+                                      ),
+                                    ),
                                   if (!_cancellable)
-                                    const Tooltip(
-                                      message: 'Stop is unavailable for this engine.',
-                                      child: Text('Stop unavailable'),
+                                    Tooltip(
+                                      message: strings.readerStopUnsupported,
+                                      child: Text(
+                                        strings.readerStopUnavailable,
+                                      ),
                                     ),
                                 ],
                                 if (_replayActive)
                                   FilledButton.tonalIcon(
                                     onPressed: _stopReplay,
                                     icon: const Icon(Icons.stop),
-                                    label: const Text('Stop'),
+                                    label: Text(strings.readerStop),
                                   ),
                                 if (_replayed && !_replayActive)
                                   TextButton(
                                     onPressed: !_busy && _caps != null
                                         ? () => _speak(renderAgain: true)
                                         : null,
-                                    child: const Text('Render again'),
+                                    child: Text(strings.readerRenderAgain),
                                   ),
                                 if (_pendingToken != null &&
                                     !_replayActive) ...[
                                   FilledButton(
                                     onPressed: _busy ? null : _saveRead,
-                                    child: const Text('Save read'),
+                                    child: Text(strings.readerSaveRead),
                                   ),
                                   TextButton(
                                     onPressed: _busy ? null : _discardRead,
-                                    child: const Text('Discard read'),
+                                    child: Text(strings.readerDiscardRead),
                                   ),
                                 ],
                                 if (_error == null &&
@@ -6096,7 +6597,7 @@ class _ReadPageState extends State<ReadPage>
                                     container: true,
                                     liveRegion: true,
                                     child: Text(
-                                      _status,
+                                      _displayReaderStatus(),
                                       style: Theme.of(context)
                                           .textTheme
                                           .titleSmall,
@@ -6112,38 +6613,49 @@ class _ReadPageState extends State<ReadPage>
                                           .titleSmall,
                                     ),
                                     Text(
-                                      'Current file · ${_downloadProgress!.completedMb.toStringAsFixed(0)} / ${_downloadProgress!.totalMb.toStringAsFixed(0)} MB',
+                                      strings.readerDownloadFile(
+                                        _downloadProgress!.completedMb
+                                            .toStringAsFixed(0),
+                                        _downloadProgress!.totalMb
+                                            .toStringAsFixed(0),
+                                      ),
                                       style: Theme.of(context)
                                           .textTheme
                                           .bodySmall,
                                     ),
                                     if (_downloadProgress!.speedMb > 0)
                                       Text(
-                                        '${_downloadProgress!.speedMb.toStringAsFixed(1)} MB/s',
+                                        strings.readerDownloadRate(
+                                          _downloadProgress!.speedMb
+                                              .toStringAsFixed(1),
+                                        ),
                                         style: Theme.of(context)
                                             .textTheme
                                             .bodySmall,
                                       ),
                                   ],
-                                  if (_queue.visible && !_replayed)
+                                  if (_queue.visible &&
+                                      !_replayed &&
+                                      !_silentRead)
                                     SoftwareQueueStatus(value: _queue.display),
                                   if (_bufferSnapshot != null)
                                     Text(
-                                      '${_bufferSnapshot!.label}${_bufferRate == null ? '' : ' Sample rate: $_bufferRate Hz.'}',
+                                      '${_bufferSnapshot!.label}${_bufferRate == null ? '' : strings.readerSampleRate(_bufferRate!)}',
                                     ),
                                   if (_bufferSnapshotUnavailable)
-                                    const Text(
-                                      'Final software callback counters unavailable.',
+                                    Text(
+                                      strings.readerBufferCountersUnavailable,
                                     ),
                                   if (_busy &&
                                       _follower != null &&
                                       (!_follower!.valid ||
                                           _follower!.suspended))
-                                    const Tooltip(
-                                      message: 'Audio continues, but the reading position could not be verified.',
+                                    Tooltip(
+                                      message:
+                                          strings.readerFollowUnavailableHint,
                                       child: Text(
-                                        'Following unavailable',
-                                        key: Key('following_unavailable'),
+                                        strings.readerFollowUnavailable,
+                                        key: const Key('following_unavailable'),
                                       ),
                                     ),
                                   if (!_replayed &&
@@ -6161,12 +6673,13 @@ class _ReadPageState extends State<ReadPage>
                                       ),
                                       label: Text(
                                         _showEngineDetails
-                                            ? 'Hide details'
-                                            : 'Details',
+                                            ? strings.readerHideDetails
+                                            : strings.readerDetails,
                                       ),
                                     ),
                                 ],
                                 if (!_replayed &&
+                                    !_silentRead &&
                                     _adaptiveTrial &&
                                     (_queue.visible ||
                                         _adaptiveMetricsAtUs != null))
@@ -6189,31 +6702,59 @@ class _ReadPageState extends State<ReadPage>
                               ],
                             ),
                           ),
+                          if (_completedRead case (token: _, path: final path))
+                            Offstage(
+                              offstage: _busy || _benchmarking,
+                              child: CompletedReadPlayer(
+                                key: _completedPlayer,
+                                path: path,
+                                enabled: !_busy && !_benchmarking,
+                              ),
+                            ),
                           if (_error == null &&
                               (_status != 'Model ready.' ||
                                   _queue.visible)) ...[
-                            // A read shows its chart (#1005), which replaces the
-                            // indeterminate bar; other work keeps the bar, and a
-                            // model download keeps its determinate one.
-                            if (_readLive ||
-                                (_showEngineDetails &&
-                                    _deliveryTimings.isNotEmpty)) ...[
+                            if (!_silentRead &&
+                                _readLive &&
+                                !_gate.stopRequested &&
+                                _deliveryTimings.length < maxDeliveries) ...[
                               const SizedBox(height: 10),
-                              ReadChart(snapshot: _readChartSnapshot),
+                              Text(
+                                readProgress(
+                                  _deliveryTimings.length,
+                                  _plannedPieces,
+                                  _paused ? null : _generationEndMs,
+                                  _planStreamStartUs == null
+                                      ? null
+                                      : (Timeline.now - _planStreamStartUs!) ~/
+                                            1000,
+                                  strings: strings,
+                                ),
+                                key: const Key('read_progress'),
+                              ),
                             ] else if (_busy && !_paused && !_replayed) ...[
                               const SizedBox(height: 10),
                               LinearProgressIndicator(
                                 key: const Key('activity_progress'),
                                 value: _preparing && _downloadProgress != null
                                     ? _downloadProgress!.percent / 100
+                                    : _silentRead && (_plannedPieces ?? 0) > 0
+                                    ? (_silentPieces / _plannedPieces!).clamp(
+                                        0.0,
+                                        1.0,
+                                      )
                                     : null,
                                 semanticsLabel:
                                     _preparing && _downloadProgress != null
-                                    ? 'Current file download'
-                                    : 'Working',
+                                    ? strings.readerCurrentFileDownload
+                                    : _silentRead
+                                    ? strings.readerRenderingAudio
+                                    : strings.readerWorking,
                               ),
                             ],
-                            if (_showEngineDetails && !_replayed) ...[
+                            if (_showEngineDetails &&
+                                !_replayed &&
+                                !_silentRead) ...[
                               if (_readTimingText() != null)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 12),
@@ -6228,7 +6769,9 @@ class _ReadPageState extends State<ReadPage>
                               ),
                             ],
                           ],
-                          if (_playbackDiagnostics && !_replayed) ...[
+                          if (_playbackDiagnostics &&
+                              !_replayed &&
+                              !_silentRead) ...[
                             const SizedBox(height: 10),
                             if (_completedReadTimingSnapshot()
                                 case final snapshot?)
@@ -6241,27 +6784,31 @@ class _ReadPageState extends State<ReadPage>
                                   provisional: true,
                                 )
                               else
-                                const Text(
-                                  'App callback timing unavailable.',
-                                  key: Key(
+                                Text(
+                                  strings.readerCallbackUnavailable,
+                                  key: const Key(
                                     'read_timing_provisional_unavailable',
                                   ),
                                 ),
                             ] else if (_readTimingEvents.isEmpty)
                               Text(
-                                _readTimingUnavailableReason ??
-                                    'Timing trace unavailable.',
+                                _readTimingUnavailableReason == null
+                                    ? strings.readerTraceUnavailable
+                                    : liveTraceReason(
+                                        strings,
+                                        _readTimingUnavailableReason!,
+                                      ),
                                 key: const Key('read_timing_unavailable'),
                               )
                             else if (_readTimingSnapshot() != null)
-                              const Text(
-                                'Waiting for the native timing trace to finish.',
-                                key: Key('read_timing_pending'),
+                              Text(
+                                strings.readerTracePending,
+                                key: const Key('read_timing_pending'),
                               )
                             else
-                              const Text(
-                                'Timing trace unavailable or inconsistent.',
-                                key: Key('read_timing_invalid'),
+                              Text(
+                                strings.readerTraceInvalid,
+                                key: const Key('read_timing_invalid'),
                               ),
                           ],
                           if (_error != null)
@@ -6291,8 +6838,8 @@ class _ReadPageState extends State<ReadPage>
                                         children: [
                                           Text(
                                             _status == 'Model ready.'
-                                                ? 'Could not complete action'
-                                                : _status,
+                                                ? strings.readerActionFailed
+                                                : _displayReaderStatus(),
                                             key: const Key('status'),
                                             style: Theme.of(context)
                                                 .textTheme
@@ -6305,7 +6852,7 @@ class _ReadPageState extends State<ReadPage>
                                             container: true,
                                             liveRegion: true,
                                             child: Text(
-                                              _error!,
+                                              _readerMessage(strings, _error!),
                                               key: const Key('error'),
                                             ),
                                           ),
@@ -6323,8 +6870,11 @@ class _ReadPageState extends State<ReadPage>
                                               ),
                                               label: Text(
                                                 _showErrorDetails
-                                                    ? 'Hide technical details'
-                                                    : 'Technical details',
+                                                    ? strings
+                                                          .readerHideTechnical
+                                                    : appStrings(
+                                                        context,
+                                                      ).readerTechnicalDetails,
                                               ),
                                             ),
                                             if (_showErrorDetails)
@@ -6368,7 +6918,7 @@ class _ReadPageState extends State<ReadPage>
                             onPressed: _gate.stopRequested || _gate.terminal
                                 ? null
                                 : () => _stopRead(),
-                            label: const Text('Stop'),
+                            label: Text(strings.readerStop),
                           ),
                         );
                       },
@@ -6403,7 +6953,6 @@ class _ReadPageState extends State<ReadPage>
                         children: [
                           LayoutBuilder(
                             builder: (context, constraints) {
-                              if (!speakerAvailable) return modelSummary;
                               if (constraints.maxWidth /
                                       MediaQuery.textScalerOf(context)
                                           .scale(1) >=
@@ -6434,27 +6983,31 @@ class _ReadPageState extends State<ReadPage>
                               children: [
                                 Text(
                                   _deviceProfile == null
-                                      ? 'Device profile: not set up'
-                                      : 'Device profile: ${_deviceProfile!.summary}',
+                                      ? strings.readerProfilesNotSet
+                                      : strings.readerDeviceProfile(
+                                          _deviceProfile!.summary,
+                                        ),
                                   style: type.bodyMedium?.copyWith(
                                     color: colors.onSurfaceVariant,
                                   ),
                                 ),
                                 if (_configureError != null)
                                   Text(
-                                    ' (configure failed: $_configureError)',
+                                    appStrings(
+                                      context,
+                                    ).readerConfigureFailed(_configureError!),
                                     key: const Key('configure_error'),
                                   ),
                                 TextButton(
                                   key: const Key('optimize_for_device'),
                                   onPressed: _busy ? null : _optimizeForDevice,
-                                  child: const Text('Optimize for this device'),
+                                  child: Text(strings.readerOptimize),
                                 ),
                               ],
                             ),
                           if (_optimizeNote != null)
                             Text(
-                              _optimizeNote!,
+                              _displayOptimizeNote(strings, _optimizeNote!),
                               key: const Key('optimize_note'),
                             ),
                           if (_decoderOffer != null && !_preparing)
@@ -6463,14 +7016,15 @@ class _ReadPageState extends State<ReadPage>
                               children: [
                                 Expanded(
                                   child: Text(
-                                    'A faster decoder is available '
-                                    '(${(_decoderOffer! / 1000000).round()} MB).',
+                                    strings.readerFasterDecoder(
+                                      (_decoderOffer! / 1000000).round(),
+                                    ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
                                 TextButton(
                                   onPressed: _busy ? null : _downloadDecoder,
-                                  child: const Text('Download'),
+                                  child: Text(strings.readerDownload),
                                 ),
                               ],
                             ),
@@ -6484,14 +7038,14 @@ class _ReadPageState extends State<ReadPage>
                                 OutlinedButton.icon(
                                   onPressed: _busy ? null : _changeSharedFolder,
                                   icon: const Icon(Icons.folder_open),
-                                  label: const Text('Change model folder'),
+                                  label: Text(strings.readerChangeFolder),
                                 ),
                               if (_unavailableSharedModel != null)
                                 OutlinedButton(
                                   onPressed: _busy
                                       ? null
                                       : _redownloadSharedModel,
-                                  child: const Text('Download model again'),
+                                  child: Text(strings.readerDownloadAgain),
                                 ),
                               if (_missingCachedModel)
                                 FilledButton(
@@ -6500,8 +7054,8 @@ class _ReadPageState extends State<ReadPage>
                                       : () => _prepare(offline: false),
                                   child: Text(
                                     _missingSharedModel
-                                        ? 'Download model'
-                                        : 'Download missing model files',
+                                        ? strings.readerDownloadModel
+                                        : strings.readerDownloadMissing,
                                   ),
                                 )
                               else if (_caps == null && !_preparing)
@@ -6509,7 +7063,7 @@ class _ReadPageState extends State<ReadPage>
                                   onPressed: _busy
                                       ? null
                                       : () => _prepare(offline: true),
-                                  child: const Text('Retry preparation'),
+                                  child: Text(strings.readerRetryPreparation),
                                 ),
                               if (_schedulerRefused && !_preparing)
                                 OutlinedButton(
@@ -6517,8 +7071,8 @@ class _ReadPageState extends State<ReadPage>
                                   onPressed: _busy
                                       ? null
                                       : _useDefaultScheduler,
-                                  child: const Text(
-                                    'Use the fastest available scheduler',
+                                  child: Text(
+                                    strings.readerUseFastestScheduler,
                                   ),
                                 ),
                               if (_codecRuntimeRefused &&
@@ -6527,12 +7081,12 @@ class _ReadPageState extends State<ReadPage>
                                 OutlinedButton(
                                   key: const Key('use_ggml_decoder'),
                                   onPressed: _busy ? null : _useGgmlDecoder,
-                                  child: const Text('Use the ggml decoder'),
+                                  child: Text(strings.readerUseGgml),
                                 ),
                               if (_missingCachedModel)
                                 OutlinedButton(
                                   onPressed: _busy ? null : _openSettings,
-                                  child: const Text('Choose model or files'),
+                                  child: Text(strings.readerChooseModel),
                                 ),
                             ],
                           ),
@@ -6543,7 +7097,9 @@ class _ReadPageState extends State<ReadPage>
                   const SizedBox(height: 16),
                   if (_sharedPending != null) ...[
                     Text(
-                      'Shared text: ${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
+                      strings.readerSharedPreview(
+                        '${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
+                      ),
                       key: const Key('shared_text_preview'),
                     ),
                     Wrap(
@@ -6552,13 +7108,13 @@ class _ReadPageState extends State<ReadPage>
                           onPressed: _busy
                               ? null
                               : () => _finishSharedText(use: true),
-                          child: const Text('Use shared text'),
+                          child: Text(strings.readerUseSharedText),
                         ),
                         TextButton(
                           onPressed: _busy
                               ? null
                               : () => _finishSharedText(use: false),
-                          child: const Text('Discard shared text'),
+                          child: Text(strings.readerDiscardSharedText),
                         ),
                       ],
                     ),
@@ -6567,9 +7123,9 @@ class _ReadPageState extends State<ReadPage>
                     builder: (context, constraints) {
                       final title = Text(
                         _importedBook == null
-                            ? 'Read aloud'
+                            ? strings.readerReadAloud
                             : _importedBook!.title.isEmpty
-                            ? 'Your book'
+                            ? strings.readerYourBook
                             : _importedBook!.title,
                         style: type.titleLarge,
                         maxLines: 2,
@@ -6581,12 +7137,14 @@ class _ReadPageState extends State<ReadPage>
                         return title;
                       }
                       final openBook = Tooltip(
-                        message: 'Open EPUB',
+                        message: strings.readerOpenEpub,
                         child: FilledButton.tonalIcon(
                           onPressed: _busy ? null : _openEpub,
                           icon: const Icon(Icons.book_outlined),
                           label: Text(
-                            _importedBook == null ? 'Open book' : 'Change book',
+                            _importedBook == null
+                                ? strings.readerOpenBook
+                                : strings.readerChangeBook,
                           ),
                         ),
                       );
@@ -6613,7 +7171,7 @@ class _ReadPageState extends State<ReadPage>
                           ? _exportOfflineBook
                           : null,
                       icon: const Icon(Icons.download_outlined),
-                      label: const Text('Export audiobook'),
+                      label: Text(strings.readerExportAudiobook),
                     ),
                   const SizedBox(height: 12),
                   if (_importedBook != null &&
@@ -6622,7 +7180,7 @@ class _ReadPageState extends State<ReadPage>
                     Row(
                       children: [
                         IconButton(
-                          tooltip: 'Previous chapter',
+                          tooltip: strings.readerPreviousChapter,
                           onPressed: _chapter > 0
                               ? () => _viewChapter(_chapter - 1)
                               : null,
@@ -6634,14 +7192,18 @@ class _ReadPageState extends State<ReadPage>
                             onPressed: _showChapterPicker,
                             icon: const Icon(Icons.menu_book_outlined),
                             label: Text(
-                              '${_chapter + 1} / ${_importedBook!.chapterTitles.length} · ${_importedBook!.chapterTitles[_chapter]}',
+                              strings.readerChapterNumber(
+                                _chapter + 1,
+                                _importedBook!.chapterTitles.length,
+                                _importedBook!.chapterTitles[_chapter],
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Next chapter',
+                          tooltip: strings.readerNextChapter,
                           onPressed:
                               _chapter + 1 < _importedBook!.chapterTitles.length
                               ? () => _viewChapter(_chapter + 1)
@@ -6660,7 +7222,7 @@ class _ReadPageState extends State<ReadPage>
                             _follower!.valid &&
                             _followReading)
                           Text(
-                            'Following generated text · audio may be behind',
+                            strings.readerFollowGenerated,
                             key: const Key('generation_follow_label'),
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
@@ -6669,7 +7231,7 @@ class _ReadPageState extends State<ReadPage>
                             _follower!.valid &&
                             _followReading)
                           Text(
-                            'Following audio sent to output · sound may lag',
+                            strings.readerFollowOutput,
                             key: const Key('handoff_follow_label'),
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
@@ -6681,7 +7243,7 @@ class _ReadPageState extends State<ReadPage>
                             key: const Key('resume_following'),
                             onPressed: _resumeFollowing,
                             icon: const Icon(Icons.my_location),
-                            label: const Text('Follow reading'),
+                            label: Text(strings.readerFollowReading),
                           ),
                         if (_busy && _control != null && _cancellable)
                           TextButton.icon(
@@ -6690,7 +7252,7 @@ class _ReadPageState extends State<ReadPage>
                                 ? null
                                 : _restartAtChapter,
                             icon: const Icon(Icons.play_arrow),
-                            label: const Text('Read from this chapter'),
+                            label: Text(strings.readerFromChapter),
                           ),
                       ],
                     ),
@@ -6725,9 +7287,7 @@ class _ReadPageState extends State<ReadPage>
                       ),
                     ),
                     if (!(_busy && _control != null && _cancellable))
-                      const Text(
-                        'Speak starts at the selected chapter and continues to the end.',
-                      ),
+                      Text(strings.readerSpeakChapterHint),
                   ] else
                     TextField(
                       key: const Key('text'),
@@ -6742,7 +7302,7 @@ class _ReadPageState extends State<ReadPage>
                         _importedBook = null;
                       }),
                       decoration: InputDecoration(
-                        labelText: 'Text',
+                        labelText: strings.readerText,
                         labelStyle: TextStyle(color: colors.onSurfaceVariant),
                         filled: true,
                         fillColor: colors.surfaceContainerHighest,
@@ -6753,22 +7313,24 @@ class _ReadPageState extends State<ReadPage>
                   LayoutBuilder(
                     builder: (context, constraints) {
                       final count = Text(
-                        '$_countedCharacters '
-                        '${_countedCharacters == 1 ? 'character' : 'characters'}'
-                        '${_importedBook == null ? '' : ' from this chapter'}',
+                        _importedBook == null
+                            ? strings.readerCharacters(_countedCharacters)
+                            : strings.readerChapterCharacters(
+                                _countedCharacters,
+                              ),
                         key: const Key('char_count'),
                         style: Theme.of(context).textTheme.bodySmall,
                       );
                       final actions = [
                         TextButton(
                           onPressed: _busy ? null : _pasteText,
-                          child: const Text('Paste'),
+                          child: Text(strings.readerPaste),
                         ),
                         TextButton(
                           onPressed: _busy || _text.text.isEmpty
                               ? null
                               : _clearText,
-                          child: const Text('Clear'),
+                          child: Text(strings.readerClear),
                         ),
                       ];
                       if (constraints.maxWidth /
@@ -6803,15 +7365,13 @@ class _ReadPageState extends State<ReadPage>
                       collapsedShape: const Border(),
                       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       initiallyExpanded: _frameSelected,
-                      title: const Text('Advanced sound controls'),
-                      subtitle: const Text('Steering and streaming'),
+                      title: Text(strings.readerAdvanced),
+                      subtitle: Text(strings.readerSteeringStreaming),
                       children: [
                         SwitchListTile(
                           key: const Key('playback_diagnostics'),
-                          title: const Text('Playback diagnostics'),
-                          subtitle: const Text(
-                            'Collect a timing trace for the next read. It records timing and sample counts only; it does not copy your text or audio.',
-                          ),
+                          title: Text(strings.readerDiagnostics),
+                          subtitle: Text(strings.readerDiagnosticsHint),
                           value: _playbackDiagnostics,
                           onChanged: _busy
                               ? null
@@ -6825,48 +7385,49 @@ class _ReadPageState extends State<ReadPage>
                             initialValue: _steeringPreset ?? '',
                             isExpanded: true,
                             itemHeight: null,
-                            selectedItemBuilder: (context) => const [
+                            selectedItemBuilder: (context) => [
                               Align(
                                 alignment: Alignment.centerLeft,
                                 child: Text(
-                                  'Use saved or manual steering',
+                                  strings.readerManualSteering,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                               Align(
                                 alignment: Alignment.centerLeft,
-                                child: Text('Angry'),
+                                child: Text(strings.readerAngry),
                               ),
                               Align(
                                 alignment: Alignment.centerLeft,
-                                child: Text('Fearful'),
+                                child: Text(strings.readerFearful),
                               ),
                               Align(
                                 alignment: Alignment.centerLeft,
-                                child: Text('Sad'),
+                                child: Text(strings.readerSad),
                               ),
                             ],
-                            decoration: const InputDecoration(
-                              labelText: 'Emotion preset',
-                              helperText: 'For the published Cantonese model; downloaded on first use.',
+                            decoration: InputDecoration(
+                              labelText: strings.readerEmotion,
+                              helperText: strings.readerEmotionHint,
+                              helperMaxLines: 3,
                             ),
-                            items: const [
+                            items: [
                               DropdownMenuItem(
                                 value: '',
-                                child: Text('Use saved or manual steering'),
+                                child: Text(strings.readerManualSteering),
                               ),
                               DropdownMenuItem(
                                 value: 'angry',
-                                child: Text('Angry'),
+                                child: Text(strings.readerAngry),
                               ),
                               DropdownMenuItem(
                                 value: 'fear',
-                                child: Text('Fearful'),
+                                child: Text(strings.readerFearful),
                               ),
                               DropdownMenuItem(
                                 value: 'sad',
-                                child: Text('Sad'),
+                                child: Text(strings.readerSad),
                               ),
                             ],
                             onChanged: _busy
@@ -6885,34 +7446,35 @@ class _ReadPageState extends State<ReadPage>
                               !_busy &&
                               steeringAvailable &&
                               _steeringPreset == null,
-                          decoration: const InputDecoration(
-                            labelText: 'Steering file or URL',
-                            helperText: 'Optional; local file or cached URL',
+                          decoration: InputDecoration(
+                            labelText: strings.readerSteeringUrl,
+                            helperText: strings.readerSteeringUrlHint,
+                            helperMaxLines: 2,
                           ),
                         ),
                         if (_adaptiveTrial)
-                          const Text(
-                            'Text following is unavailable while adaptive buffering is enabled.',
-                          ),
+                          Text(strings.readerAdaptiveNoFollow),
                         if (supportsAllFrameStreaming(_schema, _caps))
                           DropdownButtonFormField<String>(
                             key: const Key('stream_unit'),
+                            isExpanded: true,
+                            itemHeight: null,
                             initialValue: _streamSelected,
-                            decoration: const InputDecoration(
-                              labelText: 'Streaming mode',
+                            decoration: InputDecoration(
+                              labelText: strings.readerStreamingMode,
                             ),
-                            items: const [
+                            items: [
                               DropdownMenuItem(
                                 value: 'chunk',
-                                child: Text('Complete chunks'),
+                                child: Text(strings.readerCompleteChunks),
                               ),
                               DropdownMenuItem(
                                 value: 'frame',
-                                child: Text('First chunk by frame'),
+                                child: Text(strings.readerFirstFrame),
                               ),
                               DropdownMenuItem(
                                 value: 'frame_all',
-                                child: Text('All chunks by frame'),
+                                child: Text(strings.readerAllFrames),
                               ),
                             ],
                             onChanged: _busy || _savingStreamChoice
@@ -6924,10 +7486,8 @@ class _ReadPageState extends State<ReadPage>
                         if (!supportsAllFrameStreaming(_schema, _caps))
                           SwitchListTile(
                             key: const Key('frame_streaming'),
-                            title: const Text('Start audio sooner'),
-                            subtitle: const Text(
-                              'Streams the first part as it is generated. Text following is unavailable in this mode, and the sound may differ. Output settings may still delay playback.',
-                            ),
+                            title: Text(strings.readerStartSooner),
+                            subtitle: Text(strings.readerStartSoonerHint),
                             value: _frameSelected,
                             onChanged:
                                 !_busy &&
@@ -6942,28 +7502,24 @@ class _ReadPageState extends State<ReadPage>
                           ),
                         if (_caps != null &&
                             !supportsFrameStreaming(_schema, _caps))
-                          const Text(
-                            'Earlier playback is unavailable for this model.',
-                          ),
+                          Text(strings.readerEarlierPlaybackUnavailable),
                       ],
                     ),
                   ),
                   if (_pendingCount != null && _pendingCount! > 0)
                     TextButton(
                       onPressed: _busy ? null : _openReads,
-                      child: Text(
-                        '$_pendingCount unsaved read${_pendingCount == 1 ? '' : 's'} on this device — manage',
-                      ),
+                      child: Text(strings.readerPendingCount(_pendingCount!)),
                     ),
                   if (_epubImporting &&
                       (Platform.isAndroid || widget.androidEpubImport != null))
                     TextButton(
                       onPressed: () => _cancelEpubImport(),
-                      child: const Text('Stop EPUB import'),
+                      child: Text(strings.readerStopEpubImport),
                     ),
                   if (_pendingError != null)
                     Text(
-                      _pendingError!,
+                      _readerMessage(strings, _pendingError!),
                       key: const Key('pending_error'),
                       style: TextStyle(
                         color: Theme.of(context).colorScheme.error,
@@ -6989,12 +7545,10 @@ class LicencePage extends StatelessWidget {
   const LicencePage({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Licences')),
-    body: const Padding(
-      padding: EdgeInsets.all(16),
-      child: Text(
-        'Model and voice licence details are not available from this engine. Consult the source of each model or voice.',
-      ),
+    appBar: AppBar(title: Text(appStrings(context).readerLicences)),
+    body: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Text(appStrings(context).readerLicenceDetails),
     ),
   );
 }

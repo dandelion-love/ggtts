@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "component": "Preferences",
+  "title": "Set the display language",
+  "surface": "Android · Windows",
+  "external": true,
+  "start": "default",
+  "nodes": [
+    {
+      "id": "default",
+      "label": "Open Settings in English",
+      "example": "default",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/display_language_test.dart",
+        "anchor": "English defaults on a Chinese system and Hong Kong persists independently"
+      },
+      "limit": "Widget test with a Chinese platform locale."
+    },
+    {
+      "id": "select",
+      "label": "Choose Hong Kong Traditional Chinese",
+      "example": "select",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/display_language_test.dart",
+        "anchor": "English defaults on a Chinese system and Hong Kong persists independently"
+      },
+      "limit": "Widget remount with the same preference store."
+    },
+    {
+      "id": "fallback",
+      "label": "Fall back to English",
+      "example": "fallback",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/display_language_test.dart",
+        "anchor": "only known display language tags are restored"
+      },
+      "limit": "Tag parser check. Corrupt preference file handling has a separate widget case."
+    },
+    {
+      "id": "paused",
+      "label": "Switch while paused and resume",
+      "example": "paused",
+      "evidence": {
+        "kind": "source",
+        "path": "docs/android/data/language-tabs9-v1.0.12/README.md",
+        "anchor": "The completed audio SHA-256 stayed unchanged"
+      },
+      "limit": "One isolated Tab S9 probe. It checks the recorded voice selection and playback position."
+    },
+    {
+      "id": "licences",
+      "label": "View app licences",
+      "example": "licences",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/lib/l10n/app_en.arb",
+        "anchor": "\"readerLicences\": \"Licences\""
+      },
+      "limit": "English action label in source. Licence screen navigation was not independently observed."
+    }
+  ],
+  "edges": [
+    [
+      "default",
+      "Change display language",
+      "select"
+    ],
+    [
+      "default",
+      "Unknown saved tag",
+      "fallback"
+    ],
+    [
+      "fallback",
+      "Choose a known language",
+      "select"
+    ],
+    [
+      "select",
+      "Switch during paused playback",
+      "paused"
+    ],
+    [
+      "paused",
+      "Switch back in Settings",
+      "select"
+    ],
+    [
+      "default",
+      "Open Reader menu",
+      "licences"
+    ],
+    [
+      "select",
+      "Open Reader menu",
+      "licences"
+    ]
+  ]
+}

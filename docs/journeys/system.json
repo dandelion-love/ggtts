@@ -1,0 +1,245 @@
+{
+  "version": 1,
+  "component": "System",
+  "title": "Android system speech",
+  "surface": "Android · Flutter APK",
+  "external": true,
+  "start": "prepare",
+  "nodes": [
+    {
+      "id": "prepare",
+      "label": "Prepare the voice",
+      "example": "prepare",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/test/system_engine_test.dart",
+        "anchor": "a staged voice is handed over only when the load commits it"
+      },
+      "limit": "The staged-load test uses a fake handoff."
+    },
+    {
+      "id": "settings",
+      "label": "Select ggtts in Settings",
+      "example": "settings",
+      "evidence": {
+        "kind": "source",
+        "path": "android/README.md",
+        "anchor": "The app does not change that setting"
+      },
+      "limit": "Manual OS choice.",
+      "capture": {
+        "kind": "Fold5",
+        "path": "../images/systts-engine.png"
+      }
+    },
+    {
+      "id": "language",
+      "label": "Choose Cantonese",
+      "example": "language",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt",
+        "anchor": "aReaderThatKeysVoicesByLanguageFindsTheCantoneseVoiceUnderChinese"
+      },
+      "limit": "Locale lookup only.",
+      "capture": {
+        "kind": "Fold5",
+        "path": "../images/systts-settings.png"
+      }
+    },
+    {
+      "id": "sample",
+      "label": "Listen to an example",
+      "example": "sample",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt",
+        "anchor": "settingsGetsASampleSentenceForEachSpokenLanguage"
+      },
+      "limit": "No acoustic observation."
+    },
+    {
+      "id": "explicit",
+      "label": "Request the engine by package",
+      "example": "explicit",
+      "evidence": {
+        "kind": "source",
+        "path": "android/README.md",
+        "anchor": "either by naming the engine"
+      },
+      "limit": "Client integration documented only."
+    },
+    {
+      "id": "book",
+      "label": "Assign Chinese in ReadEra",
+      "example": "book",
+      "evidence": {
+        "kind": "source",
+        "path": "android/README.md",
+        "anchor": "So choose ggtts under Chinese"
+      },
+      "limit": "Documented behavior only. No ReadEra capture."
+    },
+    {
+      "id": "read",
+      "label": "Stream to Android",
+      "example": "read",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt",
+        "anchor": "aSynthesisStreamsStartAudioDone"
+      },
+      "limit": "Fake engine and callback. No device audio measurement."
+    },
+    {
+      "id": "stop",
+      "label": "Stop the request",
+      "example": "stop",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt",
+        "anchor": "stopEndsTheSynthesisWithoutDone"
+      },
+      "limit": "Fake engine and callback. No device audio measurement."
+    },
+    {
+      "id": "missing",
+      "label": "Restore folder access",
+      "example": "missing",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/system/src/test/kotlin/ggtts/system/HostAppTest.kt",
+        "anchor": "aModelFileThatCannotBeOpenedIsNotInstalledAndTheGateIsFreed"
+      },
+      "limit": "Regrant is a manual recovery step."
+    },
+    {
+      "id": "busy",
+      "label": "Wait for the app",
+      "example": "busy",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/system/src/test/kotlin/ggtts/system/HostAppTest.kt",
+        "anchor": "aSystemReadIsRefusedWhileTheAppReads"
+      }
+    },
+    {
+      "id": "unsupported",
+      "label": "Change unsupported locale",
+      "example": "unsupported",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt",
+        "anchor": "noVoiceIsListedForMandarin"
+      }
+    },
+    {
+      "id": "retry",
+      "label": "Release the failed engine",
+      "example": "retry",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt",
+        "anchor": "aFailedReadClosesTheCachedEngineSoTheNextLoadsAfresh"
+      },
+      "limit": "Checks eviction and an idle cache. A second request is unobserved."
+    }
+  ],
+  "edges": [
+    [
+      "prepare",
+      "Use system default",
+      "settings"
+    ],
+    [
+      "settings",
+      "Set language",
+      "language"
+    ],
+    [
+      "language",
+      "Request sample",
+      "sample"
+    ],
+    [
+      "sample",
+      "Submit",
+      "read"
+    ],
+    [
+      "prepare",
+      "Name package",
+      "explicit"
+    ],
+    [
+      "explicit",
+      "Submit",
+      "read"
+    ],
+    [
+      "settings",
+      "Multilingual book",
+      "book"
+    ],
+    [
+      "book",
+      "Choose Hong Kong",
+      "language"
+    ],
+    [
+      "book",
+      "Read selection",
+      "read"
+    ],
+    [
+      "language",
+      "Mandarin",
+      "unsupported"
+    ],
+    [
+      "unsupported",
+      "Choose supported voice",
+      "language"
+    ],
+    [
+      "read",
+      "Cancel",
+      "stop"
+    ],
+    [
+      "stop",
+      "New request",
+      "read"
+    ],
+    [
+      "read",
+      "Model unavailable",
+      "missing"
+    ],
+    [
+      "missing",
+      "Regrant and reload",
+      "prepare"
+    ],
+    [
+      "read",
+      "App in use",
+      "busy"
+    ],
+    [
+      "busy",
+      "Wait then resubmit",
+      "read"
+    ],
+    [
+      "read",
+      "Synthesis failed",
+      "retry"
+    ],
+    [
+      "retry",
+      "Resubmit",
+      "read"
+    ]
+  ]
+}

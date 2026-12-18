@@ -1,0 +1,1288 @@
+{
+  "device": "fold5",
+  "attempt": "reference-1",
+  "fixture_id": "hk-100-b",
+  "completion": "completed",
+  "legacy_rtf": 0.719,
+  "run_gate_status": "incomplete",
+  "trace_status": "captured",
+  "model_identity": "hk-cantonese-1.7b",
+  "voice_identity": "hk_voice_343",
+  "decoder": "litert-gpu-fp16",
+  "app_revision": "28c1e3432238f240c7ae7451f4a2d8c1ed38ad14",
+  "native_revision": "28c1e3432238f240c7ae7451f4a2d8c1ed38ad14",
+  "host_commit": "28c1e3432238f240c7ae7451f4a2d8c1ed38ad14",
+  "native_build_sha256": "a735c6903b1c6b0b99f3f76cca2fe2393232d706efd6243d0407932c85a3d641",
+  "native_artifact_sha256": {
+    "libLiteRt.so": "5ec8af1570c2e9e150e0489f3bcdd15e1398ffa73999c3daa2eb5959dd5e5e88",
+    "libLiteRtClGlAccelerator.so": "4f0023cfd25bca3f0e710d464daba46dc9c955e8f134963aab83ab7dbb5c0ea9",
+    "libVkLayer_khronos_validation.so": "9d45b66347bfcfbabca11bb2f2c4e7b11251e95451800e01f482f739f67ad01b",
+    "libc++_shared.so": "4397241b4bd20a8e579bfb41d21107857e12985f6a01ca0c2a5f83380d1270b4",
+    "libdartjni.so": "e636d1fe25ac1bc96c598334efa7b28fbbbe0790e4c74941e6c6d4a7b0741a92",
+    "libflutter.so": "71291fe96520d64b98c2ae680ccd1ae11f3d8d3d4b2a16b3c2b5e7973d081b2f",
+    "libggml-base.so": "1a569097587d63498ba15bc2cc9867826ad9ad00b40f0837e792ac49dabca6db",
+    "libggml-cpu-android_armv8.0_1.so": "6ed76fdb962b6f8f7e9ca9451f7f394e75cc643388239c271e9e78743d42ee7d",
+    "libggml-cpu-android_armv8.2_1.so": "c7e15de44bf220944eec6af2d559156f4f471186e1dc5dbe45bc6c6741618da8",
+    "libggml-cpu-android_armv8.2_2.so": "6b80d2535d9ce06f8534a3eb7d0f7914d4be7433529607a891728d598dc518f2",
+    "libggml-cpu-android_armv8.6_1.so": "c084c6d84f72ca76ce6ec7eb549d381fbdcb036ee2a55d494f66f5c2d4d8e2c8",
+    "libggml-cpu-android_armv9.0_1.so": "e95b199eb1d9c66ce80b9fea00fa73c7c1576e787cc35581d7dbd292ceaa494a",
+    "libggml-cpu-android_armv9.2_1.so": "63766a4a8387cf8363549c83acacfd47d7aa20f8231114a0f4e97a724d410517",
+    "libggml-cpu-android_armv9.2_2.so": "048373cd28104023da439cbb91c75ea216a3d078607facdd516c19c7e6666f13",
+    "libggml.so": "c771f79c225b8291952e361b284df2383c845d3c3744c9a0174afec6d4dab2ee",
+    "libggtts_ffi.so": "a735c6903b1c6b0b99f3f76cca2fe2393232d706efd6243d0407932c85a3d641",
+    "libmp_audio_stream.so": "729c2ba3515cf0f960a147f6a98fc14b86d43bd7aaf355ed321c523e76e2bd60"
+  },
+  "timing_snapshot": {
+    "format": "ggtts-read-timeline/1",
+    "read_id": "r21",
+    "clock_origin": "read_start",
+    "completion": "completed",
+    "presentation": "unknown",
+    "generation_ms": 20185,
+    "retained_audio_ms": 26320,
+    "retained_rtf": 0.7669072948328267,
+    "legacy_rtf": 0.719,
+    "estimated_retained_sample_ms": 7771,
+    "app_clock_origin": "read_tap",
+    "app_clock_ms": {
+      "tap": 0,
+      "model_ready": 91,
+      "first_software_callback": 7928
+    },
+    "pieces": [
+      {
+        "piece_id": "0",
+        "order": 0,
+        "characters": 13,
+        "source_span": {
+          "start_char": 0,
+          "end_char": 14
+        },
+        "planned_arrival": {
+          "status": "estimated",
+          "offset_ms": 8657
+        },
+        "stages": {
+          "row_completion": {
+            "status": "observed",
+            "offset_ms": 7377
+          },
+          "generate": {
+            "status": "unsupported"
+          },
+          "decode": {
+            "status": "observed",
+            "offset_ms": 2593,
+            "duration_ms": 5078
+          },
+          "judge": {
+            "status": "observed",
+            "offset_ms": 7771,
+            "duration_ms": 0
+          },
+          "trim": {
+            "status": "observed",
+            "duration_ms": 0
+          },
+          "ordered_wait": {
+            "status": "observed",
+            "offset_ms": 7671,
+            "duration_ms": 100
+          },
+          "piece_ready": {
+            "status": "observed",
+            "offset_ms": 7771
+          },
+          "callback": {
+            "status": "observed",
+            "offset_ms": 7771,
+            "duration_ms": 101
+          },
+          "delivery": {
+            "status": "observed",
+            "offset_ms": 7771
+          }
+        },
+        "frames": 51,
+        "stop": "eos",
+        "sample_rate": 24000,
+        "delivered_samples": 87840,
+        "ranges": [
+          {
+            "end": 83040,
+            "kind": "retained",
+            "start": 0
+          },
+          {
+            "end": 87840,
+            "kind": "normal_punctuation",
+            "start": 83040
+          }
+        ],
+        "estimated_arrival_ms": 7771,
+        "retained_ms": 3460,
+        "delivered_audio_ms": 3660,
+        "decoded_samples": 97920,
+        "decoded_sample_rate": 24000,
+        "trim_lead_samples": 7680,
+        "trim_tail_samples": 7200
+      },
+      {
+        "piece_id": "1",
+        "order": 1,
+        "characters": 15,
+        "source_span": {
+          "start_char": 14,
+          "end_char": 31
+        },
+        "planned_arrival": {
+          "status": "estimated",
+          "offset_ms": 9705
+        },
+        "stages": {
+          "row_completion": {
+            "status": "observed",
+            "offset_ms": 11815
+          },
+          "generate": {
+            "status": "unsupported"
+          },
+          "decode": {
+            "status": "observed",
+            "offset_ms": 2761,
+            "duration_ms": 9512
+          },
+          "judge": {
+            "status": "observed",
+            "offset_ms": 12358,
+            "duration_ms": 0
+          },
+          "trim": {
+            "status": "observed",
+            "duration_ms": 0
+          },
+          "ordered_wait": {
+            "status": "observed",
+            "offset_ms": 12273,
+            "duration_ms": 85
+          },
+          "piece_ready": {
+            "status": "observed",
+            "offset_ms": 12358
+          },
+          "callback": {
+            "status": "observed",
+            "offset_ms": 12359,
+            "duration_ms": 61
+          },
+          "delivery": {
+            "status": "observed",
+            "offset_ms": 12359
+          }
+        },
+        "frames": 81,
+        "stop": "eos",
+        "sample_rate": 24000,
+        "delivered_samples": 139280,
+        "ranges": [
+          {
+            "end": 115440,
+            "kind": "retained",
+            "start": 0
+          },
+          {
+            "end": 126960,
+            "kind": "normal_punctuation",
+            "start": 115440
+          },
+          {
+            "end": 139280,
+            "kind": "extra_hold",
+            "start": 126960
+          }
+        ],
+        "deadline_ms": 11431,
+        "estimated_arrival_ms": 12359,
+        "reserve_ms": 0,
+        "shortage_ms": 928,
+        "retained_ms": 4810,
+        "delivered_audio_ms": 5803,
+        "decoded_samples": 155520,
+        "decoded_sample_rate": 24000,
+        "trim_lead_samples": 14400,
+        "trim_tail_samples": 25680
+      },
+      {
+        "piece_id": "2",
+        "order": 2,
+        "characters": 20,
+        "source_span": {
+          "start_char": 31,
+          "end_char": 53
+        },
+        "planned_arrival": {
+          "status": "estimated",
+          "offset_ms": 12282
+        },
+        "stages": {
+          "row_completion": {
+            "status": "observed",
+            "offset_ms": 13145
+          },
+          "generate": {
+            "status": "unsupported"
+          },
+          "decode": {
+            "status": "observed",
+            "offset_ms": 2937,
+            "duration_ms": 10366
+          },
+          "judge": {
+            "status": "observed",
+            "offset_ms": 13374,
+            "duration_ms": 1
+          },
+          "trim": {
+            "status": "observed",
+            "duration_ms": 0
+          },
+          "ordered_wait": {
+            "status": "observed",
+            "offset_ms": 13303,
+            "duration_ms": 71
+          },
+          "piece_ready": {
+            "status": "observed",
+            "offset_ms": 13375
+          },
+          "callback": {
+            "status": "observed",
+            "offset_ms": 13376,
+            "duration_ms": 47
+          },
+          "delivery": {
+            "status": "observed",
+            "offset_ms": 13376
+          }
+        },
+        "frames": 90,
+        "stop": "eos",
+        "sample_rate": 24000,
+        "delivered_samples": 155040,
+        "ranges": [
+          {
+            "end": 150240,
+            "kind": "retained",
+            "start": 0
+          },
+          {
+            "end": 155040,
+            "kind": "normal_punctuation",
+            "start": 150240
+          }
+        ],
+        "deadline_ms": 18162,
+        "estimated_arrival_ms": 13376,
+        "reserve_ms": 4786,
+        "shortage_ms": 0,
+        "retained_ms": 6260,
+        "delivered_audio_ms": 6460,
+        "decoded_samples": 172800,
+        "decoded_sample_rate": 24000,
+        "trim_lead_samples": 14160,
+        "trim_tail_samples": 8400
+      },
+      {
+        "piece_id": "3",
+        "order": 3,
+        "characters": 24,
+        "source_span": {
+          "start_char": 53,
+          "end_char": 80
+        },
+        "planned_arrival": {
+          "status": "estimated",
+          "offset_ms": 14297
+        },
+        "stages": {
+          "row_completion": {
+            "status": "observed",
+            "offset_ms": 13872
+          },
+          "generate": {
+            "status": "unsupported"
+          },
+          "decode": {
+            "status": "observed",
+            "offset_ms": 3108,
+            "duration_ms": 10921
+          },
+          "judge": {
+            "status": "observed",
+            "offset_ms": 14100,
+            "duration_ms": 0
+          },
+          "trim": {
+            "status": "observed",
+            "duration_ms": 0
+          },
+          "ordered_wait": {
+            "status": "observed",
+            "offset_ms": 14029,
+            "duration_ms": 71
+          },
+          "piece_ready": {
+            "status": "observed",
+            "offset_ms": 14101
+          },
+          "callback": {
+            "status": "observed",
+            "offset_ms": 14101,
+            "duration_ms": 51
+          },
+          "delivery": {
+            "status": "observed",
+            "offset_ms": 14101
+          }
+        },
+        "frames": 95,
+        "stop": "eos",
+        "sample_rate": 24000,
+        "delivered_samples": 174000,
+        "ranges": [
+          {
+            "end": 169200,
+            "kind": "retained",
+            "start": 0
+          },
+          {
+            "end": 174000,
+            "kind": "normal_punctuation",
+            "start": 169200
+          }
+        ],
+        "deadline_ms": 24622,
+        "estimated_arrival_ms": 14101,
+        "reserve_ms": 10521,
+        "shortage_ms": 0,
+        "retained_ms": 7050,
+        "delivered_audio_ms": 7250,
+        "decoded_samples": 182400,
+        "decoded_sample_rate": 24000,
+        "trim_lead_samples": 4320,
+        "trim_tail_samples": 8880
+      },
+      {
+        "piece_id": "4",
+        "order": 4,
+        "characters": 17,
+        "source_span": {
+          "start_char": 80,
+          "end_char": 98
+        },
+        "planned_arrival": {
+          "status": "estimated",
+          "offset_ms": 19305
+        },
+        "stages": {
+          "row_completion": {
+            "status": "observed",
+            "offset_ms": 20185
+          },
+          "generate": {
+            "status": "unsupported"
+          },
+          "decode": {
+            "status": "observed",
+            "offset_ms": 9958,
+            "duration_ms": 10373
+          },
+          "judge": {
+            "status": "observed",
+            "offset_ms": 20331,
+            "duration_ms": 1
+          },
+          "trim": {
+            "status": "observed",
+            "duration_ms": 0
+          },
+          "ordered_wait": {
+            "status": "observed",
+            "offset_ms": 20331,
+            "duration_ms": 0
+          },
+          "piece_ready": {
+            "status": "observed",
+            "offset_ms": 20332
+          },
+          "callback": {
+            "status": "observed",
+            "offset_ms": 20335,
+            "duration_ms": 41
+          },
+          "delivery": {
+            "status": "observed",
+            "offset_ms": 20335
+          }
+        },
+        "frames": 83,
+        "stop": "eos",
+        "sample_rate": 24000,
+        "delivered_samples": 113760,
+        "ranges": [
+          {
+            "end": 113760,
+            "kind": "retained",
+            "start": 0
+          }
+        ],
+        "deadline_ms": 31872,
+        "estimated_arrival_ms": 20335,
+        "reserve_ms": 11537,
+        "shortage_ms": 0,
+        "retained_ms": 4740,
+        "delivered_audio_ms": 4740,
+        "decoded_samples": 159360,
+        "decoded_sample_rate": 24000,
+        "trim_lead_samples": 18480,
+        "trim_tail_samples": 27120
+      }
+    ],
+    "output_observations": [
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": 0,
+        "piece_id": "0",
+        "callback_start_ms": 0,
+        "elapsed_ms": 99,
+        "sample_rate": 24000,
+        "piece_samples": 87840,
+        "piece_accepted_start_frame": 0,
+        "epoch": 0,
+        "accepted_frames": 87840,
+        "written_frames": 2410,
+        "fifo_pending_frames": 85430,
+        "cursor_frames": 0,
+        "cursor_source": "audio_track_head",
+        "track_pending_frames": 2410,
+        "paused": false
+      },
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": 1,
+        "piece_id": "1",
+        "callback_start_ms": 4587,
+        "elapsed_ms": 4648,
+        "sample_rate": 24000,
+        "piece_samples": 139280,
+        "piece_accepted_start_frame": 87840,
+        "epoch": 1,
+        "accepted_frames": 227120,
+        "written_frames": 90250,
+        "fifo_pending_frames": 136870,
+        "cursor_frames": null,
+        "cursor_source": null,
+        "track_pending_frames": null,
+        "paused": false
+      },
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": 2,
+        "piece_id": "2",
+        "callback_start_ms": 5604,
+        "elapsed_ms": 5651,
+        "sample_rate": 24000,
+        "piece_samples": 155040,
+        "piece_accepted_start_frame": 227120,
+        "epoch": 1,
+        "accepted_frames": 382160,
+        "written_frames": 114730,
+        "fifo_pending_frames": 267430,
+        "cursor_frames": null,
+        "cursor_source": null,
+        "track_pending_frames": null,
+        "paused": false
+      },
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": 3,
+        "piece_id": "3",
+        "callback_start_ms": 6329,
+        "elapsed_ms": 6380,
+        "sample_rate": 24000,
+        "piece_samples": 174000,
+        "piece_accepted_start_frame": 382160,
+        "epoch": 1,
+        "accepted_frames": 556160,
+        "written_frames": 132010,
+        "fifo_pending_frames": 424150,
+        "cursor_frames": null,
+        "cursor_source": null,
+        "track_pending_frames": null,
+        "paused": false
+      },
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": 4,
+        "piece_id": "4",
+        "callback_start_ms": 12563,
+        "elapsed_ms": 12604,
+        "sample_rate": 24000,
+        "piece_samples": 113760,
+        "piece_accepted_start_frame": 556160,
+        "epoch": 1,
+        "accepted_frames": 669920,
+        "written_frames": 281290,
+        "fifo_pending_frames": 388630,
+        "cursor_frames": null,
+        "cursor_source": null,
+        "track_pending_frames": null,
+        "paused": false
+      },
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": null,
+        "piece_id": null,
+        "callback_start_ms": null,
+        "elapsed_ms": 28928,
+        "sample_rate": 24000,
+        "piece_samples": null,
+        "piece_accepted_start_frame": null,
+        "epoch": 1,
+        "accepted_frames": 669920,
+        "written_frames": 669920,
+        "fifo_pending_frames": 0,
+        "cursor_frames": null,
+        "cursor_source": null,
+        "track_pending_frames": null,
+        "paused": false
+      }
+    ]
+  },
+  "read_id": "r21",
+  "trace_file": "traces/fold5/reference-1/hk-100-b.jsonl",
+  "planned_spans": [
+    {
+      "piece_id": "0",
+      "end_char": 14,
+      "start_char": 0
+    },
+    {
+      "piece_id": "1",
+      "end_char": 31,
+      "start_char": 14
+    },
+    {
+      "piece_id": "2",
+      "end_char": 53,
+      "start_char": 31
+    },
+    {
+      "piece_id": "3",
+      "end_char": 80,
+      "start_char": 53
+    },
+    {
+      "piece_id": "4",
+      "end_char": 98,
+      "start_char": 80
+    }
+  ],
+  "span_coverage": "present",
+  "replay_status": "pending",
+  "clip_context_status": "verified",
+  "fixture_context": {
+    "language": "zh-HK",
+    "kind": "public_cantonese_read",
+    "source": "crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json#hk-100-b",
+    "nominal_size": 100,
+    "actual_length": 98,
+    "text": "屋企部冷氣機用咗差唔多十年，最近開極都唔夠凍，夜晚仲成日滴水。我打電話叫師傅上嚟睇，佢檢查完話係雪種漏晒，維修費仲貴過買部新機。冇計啦，唯有周末去電器舖格下價，希望趕得切喺下星期熱浪嚟之前裝好啦。",
+    "text_sha256": "caed47f27c8733919745f6cec60d44d60ac929c095b67ff64944caa5d85682eb",
+    "span_index": "unicode_scalar_end_exclusive_identity",
+    "planned_spans": "from_native_trace_per_read"
+  },
+  "verified_planned_spans": [
+    {
+      "piece_id": "0",
+      "start_char": 0,
+      "end_char": 14
+    },
+    {
+      "piece_id": "1",
+      "start_char": 14,
+      "end_char": 31
+    },
+    {
+      "piece_id": "2",
+      "start_char": 31,
+      "end_char": 53
+    },
+    {
+      "piece_id": "3",
+      "start_char": 53,
+      "end_char": 80
+    },
+    {
+      "piece_id": "4",
+      "start_char": 80,
+      "end_char": 98
+    }
+  ],
+  "snapshot": {
+    "format": "ggtts-read-timeline/1",
+    "read_id": "r21",
+    "clock_origin": "read_start",
+    "completion": "completed",
+    "presentation": "unknown",
+    "generation_ms": 20185,
+    "retained_audio_ms": 26320,
+    "retained_rtf": 0.7669072948328267,
+    "legacy_rtf": 0.719,
+    "estimated_retained_sample_ms": 7771,
+    "app_clock_origin": "read_tap",
+    "app_clock_ms": {
+      "tap": 0,
+      "model_ready": 91,
+      "first_software_callback": 7928
+    },
+    "pieces": [
+      {
+        "piece_id": "0",
+        "order": 0,
+        "characters": 13,
+        "source_span": {
+          "start_char": 0,
+          "end_char": 14
+        },
+        "planned_arrival": {
+          "status": "estimated",
+          "offset_ms": 8657
+        },
+        "stages": {
+          "row_completion": {
+            "status": "observed",
+            "offset_ms": 7377
+          },
+          "generate": {
+            "status": "unsupported"
+          },
+          "decode": {
+            "status": "observed",
+            "offset_ms": 2593,
+            "duration_ms": 5078
+          },
+          "judge": {
+            "status": "observed",
+            "offset_ms": 7771,
+            "duration_ms": 0
+          },
+          "trim": {
+            "status": "observed",
+            "duration_ms": 0
+          },
+          "ordered_wait": {
+            "status": "observed",
+            "offset_ms": 7671,
+            "duration_ms": 100
+          },
+          "piece_ready": {
+            "status": "observed",
+            "offset_ms": 7771
+          },
+          "callback": {
+            "status": "observed",
+            "offset_ms": 7771,
+            "duration_ms": 101
+          },
+          "delivery": {
+            "status": "observed",
+            "offset_ms": 7771
+          }
+        },
+        "frames": 51,
+        "stop": "eos",
+        "sample_rate": 24000,
+        "delivered_samples": 87840,
+        "ranges": [
+          {
+            "end": 83040,
+            "kind": "retained",
+            "start": 0
+          },
+          {
+            "end": 87840,
+            "kind": "normal_punctuation",
+            "start": 83040
+          }
+        ],
+        "estimated_arrival_ms": 7771,
+        "retained_ms": 3460,
+        "delivered_audio_ms": 3660,
+        "decoded_samples": 97920,
+        "decoded_sample_rate": 24000,
+        "trim_lead_samples": 7680,
+        "trim_tail_samples": 7200
+      },
+      {
+        "piece_id": "1",
+        "order": 1,
+        "characters": 15,
+        "source_span": {
+          "start_char": 14,
+          "end_char": 31
+        },
+        "planned_arrival": {
+          "status": "estimated",
+          "offset_ms": 9705
+        },
+        "stages": {
+          "row_completion": {
+            "status": "observed",
+            "offset_ms": 11815
+          },
+          "generate": {
+            "status": "unsupported"
+          },
+          "decode": {
+            "status": "observed",
+            "offset_ms": 2761,
+            "duration_ms": 9512
+          },
+          "judge": {
+            "status": "observed",
+            "offset_ms": 12358,
+            "duration_ms": 0
+          },
+          "trim": {
+            "status": "observed",
+            "duration_ms": 0
+          },
+          "ordered_wait": {
+            "status": "observed",
+            "offset_ms": 12273,
+            "duration_ms": 85
+          },
+          "piece_ready": {
+            "status": "observed",
+            "offset_ms": 12358
+          },
+          "callback": {
+            "status": "observed",
+            "offset_ms": 12359,
+            "duration_ms": 61
+          },
+          "delivery": {
+            "status": "observed",
+            "offset_ms": 12359
+          }
+        },
+        "frames": 81,
+        "stop": "eos",
+        "sample_rate": 24000,
+        "delivered_samples": 139280,
+        "ranges": [
+          {
+            "end": 115440,
+            "kind": "retained",
+            "start": 0
+          },
+          {
+            "end": 126960,
+            "kind": "normal_punctuation",
+            "start": 115440
+          },
+          {
+            "end": 139280,
+            "kind": "extra_hold",
+            "start": 126960
+          }
+        ],
+        "deadline_ms": 11431,
+        "estimated_arrival_ms": 12359,
+        "reserve_ms": 0,
+        "shortage_ms": 928,
+        "retained_ms": 4810,
+        "delivered_audio_ms": 5803,
+        "decoded_samples": 155520,
+        "decoded_sample_rate": 24000,
+        "trim_lead_samples": 14400,
+        "trim_tail_samples": 25680
+      },
+      {
+        "piece_id": "2",
+        "order": 2,
+        "characters": 20,
+        "source_span": {
+          "start_char": 31,
+          "end_char": 53
+        },
+        "planned_arrival": {
+          "status": "estimated",
+          "offset_ms": 12282
+        },
+        "stages": {
+          "row_completion": {
+            "status": "observed",
+            "offset_ms": 13145
+          },
+          "generate": {
+            "status": "unsupported"
+          },
+          "decode": {
+            "status": "observed",
+            "offset_ms": 2937,
+            "duration_ms": 10366
+          },
+          "judge": {
+            "status": "observed",
+            "offset_ms": 13374,
+            "duration_ms": 1
+          },
+          "trim": {
+            "status": "observed",
+            "duration_ms": 0
+          },
+          "ordered_wait": {
+            "status": "observed",
+            "offset_ms": 13303,
+            "duration_ms": 71
+          },
+          "piece_ready": {
+            "status": "observed",
+            "offset_ms": 13375
+          },
+          "callback": {
+            "status": "observed",
+            "offset_ms": 13376,
+            "duration_ms": 47
+          },
+          "delivery": {
+            "status": "observed",
+            "offset_ms": 13376
+          }
+        },
+        "frames": 90,
+        "stop": "eos",
+        "sample_rate": 24000,
+        "delivered_samples": 155040,
+        "ranges": [
+          {
+            "end": 150240,
+            "kind": "retained",
+            "start": 0
+          },
+          {
+            "end": 155040,
+            "kind": "normal_punctuation",
+            "start": 150240
+          }
+        ],
+        "deadline_ms": 18162,
+        "estimated_arrival_ms": 13376,
+        "reserve_ms": 4786,
+        "shortage_ms": 0,
+        "retained_ms": 6260,
+        "delivered_audio_ms": 6460,
+        "decoded_samples": 172800,
+        "decoded_sample_rate": 24000,
+        "trim_lead_samples": 14160,
+        "trim_tail_samples": 8400
+      },
+      {
+        "piece_id": "3",
+        "order": 3,
+        "characters": 24,
+        "source_span": {
+          "start_char": 53,
+          "end_char": 80
+        },
+        "planned_arrival": {
+          "status": "estimated",
+          "offset_ms": 14297
+        },
+        "stages": {
+          "row_completion": {
+            "status": "observed",
+            "offset_ms": 13872
+          },
+          "generate": {
+            "status": "unsupported"
+          },
+          "decode": {
+            "status": "observed",
+            "offset_ms": 3108,
+            "duration_ms": 10921
+          },
+          "judge": {
+            "status": "observed",
+            "offset_ms": 14100,
+            "duration_ms": 0
+          },
+          "trim": {
+            "status": "observed",
+            "duration_ms": 0
+          },
+          "ordered_wait": {
+            "status": "observed",
+            "offset_ms": 14029,
+            "duration_ms": 71
+          },
+          "piece_ready": {
+            "status": "observed",
+            "offset_ms": 14101
+          },
+          "callback": {
+            "status": "observed",
+            "offset_ms": 14101,
+            "duration_ms": 51
+          },
+          "delivery": {
+            "status": "observed",
+            "offset_ms": 14101
+          }
+        },
+        "frames": 95,
+        "stop": "eos",
+        "sample_rate": 24000,
+        "delivered_samples": 174000,
+        "ranges": [
+          {
+            "end": 169200,
+            "kind": "retained",
+            "start": 0
+          },
+          {
+            "end": 174000,
+            "kind": "normal_punctuation",
+            "start": 169200
+          }
+        ],
+        "deadline_ms": 24622,
+        "estimated_arrival_ms": 14101,
+        "reserve_ms": 10521,
+        "shortage_ms": 0,
+        "retained_ms": 7050,
+        "delivered_audio_ms": 7250,
+        "decoded_samples": 182400,
+        "decoded_sample_rate": 24000,
+        "trim_lead_samples": 4320,
+        "trim_tail_samples": 8880
+      },
+      {
+        "piece_id": "4",
+        "order": 4,
+        "characters": 17,
+        "source_span": {
+          "start_char": 80,
+          "end_char": 98
+        },
+        "planned_arrival": {
+          "status": "estimated",
+          "offset_ms": 19305
+        },
+        "stages": {
+          "row_completion": {
+            "status": "observed",
+            "offset_ms": 20185
+          },
+          "generate": {
+            "status": "unsupported"
+          },
+          "decode": {
+            "status": "observed",
+            "offset_ms": 9958,
+            "duration_ms": 10373
+          },
+          "judge": {
+            "status": "observed",
+            "offset_ms": 20331,
+            "duration_ms": 1
+          },
+          "trim": {
+            "status": "observed",
+            "duration_ms": 0
+          },
+          "ordered_wait": {
+            "status": "observed",
+            "offset_ms": 20331,
+            "duration_ms": 0
+          },
+          "piece_ready": {
+            "status": "observed",
+            "offset_ms": 20332
+          },
+          "callback": {
+            "status": "observed",
+            "offset_ms": 20335,
+            "duration_ms": 41
+          },
+          "delivery": {
+            "status": "observed",
+            "offset_ms": 20335
+          }
+        },
+        "frames": 83,
+        "stop": "eos",
+        "sample_rate": 24000,
+        "delivered_samples": 113760,
+        "ranges": [
+          {
+            "end": 113760,
+            "kind": "retained",
+            "start": 0
+          }
+        ],
+        "deadline_ms": 31872,
+        "estimated_arrival_ms": 20335,
+        "reserve_ms": 11537,
+        "shortage_ms": 0,
+        "retained_ms": 4740,
+        "delivered_audio_ms": 4740,
+        "decoded_samples": 159360,
+        "decoded_sample_rate": 24000,
+        "trim_lead_samples": 18480,
+        "trim_tail_samples": 27120
+      }
+    ],
+    "output_observations": [
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": 0,
+        "piece_id": "0",
+        "callback_start_ms": 0,
+        "elapsed_ms": 99,
+        "sample_rate": 24000,
+        "piece_samples": 87840,
+        "piece_accepted_start_frame": 0,
+        "epoch": 0,
+        "accepted_frames": 87840,
+        "written_frames": 2410,
+        "fifo_pending_frames": 85430,
+        "cursor_frames": 0,
+        "cursor_source": "audio_track_head",
+        "track_pending_frames": 2410,
+        "paused": false
+      },
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": 1,
+        "piece_id": "1",
+        "callback_start_ms": 4587,
+        "elapsed_ms": 4648,
+        "sample_rate": 24000,
+        "piece_samples": 139280,
+        "piece_accepted_start_frame": 87840,
+        "epoch": 1,
+        "accepted_frames": 227120,
+        "written_frames": 90250,
+        "fifo_pending_frames": 136870,
+        "cursor_frames": null,
+        "cursor_source": null,
+        "track_pending_frames": null,
+        "paused": false
+      },
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": 2,
+        "piece_id": "2",
+        "callback_start_ms": 5604,
+        "elapsed_ms": 5651,
+        "sample_rate": 24000,
+        "piece_samples": 155040,
+        "piece_accepted_start_frame": 227120,
+        "epoch": 1,
+        "accepted_frames": 382160,
+        "written_frames": 114730,
+        "fifo_pending_frames": 267430,
+        "cursor_frames": null,
+        "cursor_source": null,
+        "track_pending_frames": null,
+        "paused": false
+      },
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": 3,
+        "piece_id": "3",
+        "callback_start_ms": 6329,
+        "elapsed_ms": 6380,
+        "sample_rate": 24000,
+        "piece_samples": 174000,
+        "piece_accepted_start_frame": 382160,
+        "epoch": 1,
+        "accepted_frames": 556160,
+        "written_frames": 132010,
+        "fifo_pending_frames": 424150,
+        "cursor_frames": null,
+        "cursor_source": null,
+        "track_pending_frames": null,
+        "paused": false
+      },
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": 4,
+        "piece_id": "4",
+        "callback_start_ms": 12563,
+        "elapsed_ms": 12604,
+        "sample_rate": 24000,
+        "piece_samples": 113760,
+        "piece_accepted_start_frame": 556160,
+        "epoch": 1,
+        "accepted_frames": 669920,
+        "written_frames": 281290,
+        "fifo_pending_frames": 388630,
+        "cursor_frames": null,
+        "cursor_source": null,
+        "track_pending_frames": null,
+        "paused": false
+      },
+      {
+        "output_session": "0",
+        "clock_origin": "first_pcm_callback",
+        "order": null,
+        "piece_id": null,
+        "callback_start_ms": null,
+        "elapsed_ms": 28928,
+        "sample_rate": 24000,
+        "piece_samples": null,
+        "piece_accepted_start_frame": null,
+        "epoch": 1,
+        "accepted_frames": 669920,
+        "written_frames": 669920,
+        "fifo_pending_frames": 0,
+        "cursor_frames": null,
+        "cursor_source": null,
+        "track_pending_frames": null,
+        "paused": false
+      }
+    ]
+  },
+  "piece_explanations": [
+    {
+      "Source range (zero-based, end excluded)": "[0, 14)",
+      "Planned arrival (estimated)": "8657 ms",
+      "Estimated deadline": "Unknown",
+      "Estimated shortage": "Unknown",
+      "Audio delivered": "3660 ms",
+      "Generation": "Unknown",
+      "Row complete": "7377 ms",
+      "Decode": "2593–7671 ms (5078 ms)",
+      "Ordered wait": "7671–7771 ms (100 ms)",
+      "Judge": "7771–7771 ms (0 ms)",
+      "Piece ready": "7771 ms",
+      "Callback": "7771–7872 ms (101 ms)",
+      "Punctuation": "200 ms",
+      "Extra hold": "0 ms",
+      "Since first PCM callback": "99 ms",
+      "Accepted by FIFO": "87840 frames",
+      "Written to track": "2410 frames",
+      "Playback head": "0 frames",
+      "Pending in FIFO": "85430 frames",
+      "Pending on track": "2410 frames",
+      "Output queue": "Audio queued"
+    },
+    {
+      "Source range (zero-based, end excluded)": "[14, 31)",
+      "Planned arrival (estimated)": "9705 ms",
+      "Estimated deadline": "11431 ms",
+      "Estimated shortage": "928 ms",
+      "Audio delivered": "5803 ms",
+      "Generation": "Unknown",
+      "Row complete": "11815 ms",
+      "Decode": "2761–12273 ms (9512 ms)",
+      "Ordered wait": "12273–12358 ms (85 ms)",
+      "Judge": "12358–12358 ms (0 ms)",
+      "Piece ready": "12358 ms",
+      "Callback": "12359–12420 ms (61 ms)",
+      "Punctuation": "480 ms",
+      "Extra hold": "513 ms",
+      "Since first PCM callback": "4648 ms",
+      "Accepted by FIFO": "227120 frames",
+      "Written to track": "90250 frames",
+      "Playback head": "Unknown",
+      "Pending in FIFO": "136870 frames",
+      "Pending on track": "Unknown",
+      "Output queue": "Unknown"
+    },
+    {
+      "Source range (zero-based, end excluded)": "[31, 53)",
+      "Planned arrival (estimated)": "12282 ms",
+      "Estimated deadline": "18162 ms",
+      "Estimated shortage": "0 ms",
+      "Audio delivered": "6460 ms",
+      "Generation": "Unknown",
+      "Row complete": "13145 ms",
+      "Decode": "2937–13303 ms (10366 ms)",
+      "Ordered wait": "13303–13374 ms (71 ms)",
+      "Judge": "13374–13375 ms (1 ms)",
+      "Piece ready": "13375 ms",
+      "Callback": "13376–13423 ms (47 ms)",
+      "Punctuation": "200 ms",
+      "Extra hold": "0 ms",
+      "Since first PCM callback": "5651 ms",
+      "Accepted by FIFO": "382160 frames",
+      "Written to track": "114730 frames",
+      "Playback head": "Unknown",
+      "Pending in FIFO": "267430 frames",
+      "Pending on track": "Unknown",
+      "Output queue": "Unknown"
+    },
+    {
+      "Source range (zero-based, end excluded)": "[53, 80)",
+      "Planned arrival (estimated)": "14297 ms",
+      "Estimated deadline": "24622 ms",
+      "Estimated shortage": "0 ms",
+      "Audio delivered": "7250 ms",
+      "Generation": "Unknown",
+      "Row complete": "13872 ms",
+      "Decode": "3108–14029 ms (10921 ms)",
+      "Ordered wait": "14029–14100 ms (71 ms)",
+      "Judge": "14100–14100 ms (0 ms)",
+      "Piece ready": "14101 ms",
+      "Callback": "14101–14152 ms (51 ms)",
+      "Punctuation": "200 ms",
+      "Extra hold": "0 ms",
+      "Since first PCM callback": "6380 ms",
+      "Accepted by FIFO": "556160 frames",
+      "Written to track": "132010 frames",
+      "Playback head": "Unknown",
+      "Pending in FIFO": "424150 frames",
+      "Pending on track": "Unknown",
+      "Output queue": "Unknown"
+    },
+    {
+      "Source range (zero-based, end excluded)": "[80, 98)",
+      "Planned arrival (estimated)": "19305 ms",
+      "Estimated deadline": "31872 ms",
+      "Estimated shortage": "0 ms",
+      "Audio delivered": "4740 ms",
+      "Generation": "Unknown",
+      "Row complete": "20185 ms",
+      "Decode": "9958–20331 ms (10373 ms)",
+      "Ordered wait": "20331–20331 ms (0 ms)",
+      "Judge": "20331–20332 ms (1 ms)",
+      "Piece ready": "20332 ms",
+      "Callback": "20335–20376 ms (41 ms)",
+      "Punctuation": "0 ms",
+      "Extra hold": "0 ms",
+      "Since first PCM callback": "12604 ms",
+      "Accepted by FIFO": "669920 frames",
+      "Written to track": "281290 frames",
+      "Playback head": "Unknown",
+      "Pending in FIFO": "388630 frames",
+      "Pending on track": "Unknown",
+      "Output queue": "Unknown"
+    }
+  ]
+}

@@ -1,0 +1,178 @@
+{
+  "fold5": {
+    "method": "debug standalone integration APK",
+    "package": "dev.ggtts.ggtts_app.fold1010",
+    "device_model": "SM-F946W",
+    "android": "17",
+    "run_id": "live112d",
+    "display": "1812x2176",
+    "power": "usb",
+    "measured_thermal_checkpoints": {
+      "preflight": {
+        "battery_c": 32.4,
+        "ap_c": 35.4
+      },
+      "after_cooling": {
+        "battery_c": 31.7,
+        "ap_c": 32.9
+      },
+      "end": {
+        "battery_c": 37.4,
+        "ap_c": 42.9
+      }
+    },
+    "model_inventory_sha256": {
+      "model": "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f",
+      "codec": "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
+      "codec_litert": "93c15b08ce9d5e2ceb4e758bf99415c5e79a5742160cd95b3dcb873df5e82fd4"
+    },
+    "native_source_sha256": {
+      "libc++_shared.so": "f9992c4ba6b7c5a716e3a202fceb1ce029d6a2b0605838ac6b3219f489dd7970",
+      "libggml-base.so": "1510de00f817c28070c43471046e6ec8b619a8cbbcf4d2277ceb5295e3d59e58",
+      "libggml-cpu-android_armv8.0_1.so": "28d89b90d6b2fbf9c2a81a5c3d78493292a9f5da1212b5687eb2b0fff46eb7f3",
+      "libggml-cpu-android_armv8.2_1.so": "d10a3bc70879aca5e4d5e0c0234962b81b34c938d30f7f27b2a54edcae80581d",
+      "libggml-cpu-android_armv8.2_2.so": "308177651ec0b54f08221a0386ff1ccc69c7c64a98054b94fbfd5fee4ff0c3c7",
+      "libggml-cpu-android_armv8.6_1.so": "78b94e2ba5e541b05120b3966af28965a7fb5584fe7a79ba4da4a93cab6d1cb3",
+      "libggml-cpu-android_armv9.0_1.so": "ef1654dc2ca0672fe22aea1c0a71d274162e412e65630b77942cc7424ee119bf",
+      "libggml-cpu-android_armv9.2_1.so": "f4fe7869f66c57e8449cbae6637a328bd7b3a627653b16121c05ae46d386d8f0",
+      "libggml-cpu-android_armv9.2_2.so": "3d018290acef439de4c26406e8e2ffdd804971e89e5b2654a6da5b924ce56d6b",
+      "libggml.so": "f62ecc94fe6f88dd134a9b555c32456070653161cb85f1c3c4a45dde5971e668",
+      "libggtts_ffi.so": "91d2a5a38cd4f43728cb4bcb863c0a070bd68ba4d56c0bd1f6d29970faf68184",
+      "libLiteRt.so": "5ec8af1570c2e9e150e0489f3bcdd15e1398ffa73999c3daa2eb5959dd5e5e88",
+      "libLiteRtClGlAccelerator.so": "89e582f47e3d36c5bf5a644c063897d877c0ac2cafab45b1092ff1c8041aa859"
+    },
+    "native_packaged_sha256": {
+      "libLiteRt.so": "5ec8af1570c2e9e150e0489f3bcdd15e1398ffa73999c3daa2eb5959dd5e5e88",
+      "libLiteRtClGlAccelerator.so": "4f0023cfd25bca3f0e710d464daba46dc9c955e8f134963aab83ab7dbb5c0ea9",
+      "libVkLayer_khronos_validation.so": "9d45b66347bfcfbabca11bb2f2c4e7b11251e95451800e01f482f739f67ad01b",
+      "libc++_shared.so": "4397241b4bd20a8e579bfb41d21107857e12985f6a01ca0c2a5f83380d1270b4",
+      "libdartjni.so": "e636d1fe25ac1bc96c598334efa7b28fbbbe0790e4c74941e6c6d4a7b0741a92",
+      "libflutter.so": "71291fe96520d64b98c2ae680ccd1ae11f3d8d3d4b2a16b3c2b5e7973d081b2f",
+      "libggml-base.so": "1a569097587d63498ba15bc2cc9867826ad9ad00b40f0837e792ac49dabca6db",
+      "libggml-cpu-android_armv8.0_1.so": "6ed76fdb962b6f8f7e9ca9451f7f394e75cc643388239c271e9e78743d42ee7d",
+      "libggml-cpu-android_armv8.2_1.so": "c7e15de44bf220944eec6af2d559156f4f471186e1dc5dbe45bc6c6741618da8",
+      "libggml-cpu-android_armv8.2_2.so": "6b80d2535d9ce06f8534a3eb7d0f7914d4be7433529607a891728d598dc518f2",
+      "libggml-cpu-android_armv8.6_1.so": "c084c6d84f72ca76ce6ec7eb549d381fbdcb036ee2a55d494f66f5c2d4d8e2c8",
+      "libggml-cpu-android_armv9.0_1.so": "e95b199eb1d9c66ce80b9fea00fa73c7c1576e787cc35581d7dbd292ceaa494a",
+      "libggml-cpu-android_armv9.2_1.so": "63766a4a8387cf8363549c83acacfd47d7aa20f8231114a0f4e97a724d410517",
+      "libggml-cpu-android_armv9.2_2.so": "048373cd28104023da439cbb91c75ea216a3d078607facdd516c19c7e6666f13",
+      "libggml.so": "c771f79c225b8291952e361b284df2383c845d3c3744c9a0174afec6d4dab2ee",
+      "libggtts_ffi.so": "a735c6903b1c6b0b99f3f76cca2fe2393232d706efd6243d0407932c85a3d641",
+      "libmp_audio_stream.so": "729c2ba3515cf0f960a147f6a98fc14b86d43bd7aaf355ed321c523e76e2bd60"
+    },
+    "native_packaging": {
+      "strip": "llvm-strip --strip-unneeded",
+      "files": [
+        "libc++_shared.so",
+        "libggml-base.so",
+        "libggml-cpu-android_armv8.0_1.so",
+        "libggml-cpu-android_armv8.2_1.so",
+        "libggml-cpu-android_armv8.2_2.so",
+        "libggml-cpu-android_armv8.6_1.so",
+        "libggml-cpu-android_armv9.0_1.so",
+        "libggml-cpu-android_armv9.2_1.so",
+        "libggml-cpu-android_armv9.2_2.so",
+        "libggml.so",
+        "libggtts_ffi.so",
+        "libLiteRtClGlAccelerator.so"
+      ]
+    },
+    "app_revision": "28c1e3432238f240c7ae7451f4a2d8c1ed38ad14",
+    "native_revision": "28c1e3432238f240c7ae7451f4a2d8c1ed38ad14",
+    "apk_sha256": "5f022c874217c8c47429e410c7c4e0f7509efc90b6188361dd159771cbb53d12",
+    "installed_apk_sha256": "5f022c874217c8c47429e410c7c4e0f7509efc90b6188361dd159771cbb53d12",
+    "signer_sha256": "6f657538c39268c70ccf651a900ce9d1b644dd2628c82c3dbbff359c3ddc5d4c",
+    "flow_overlay": {
+      "stock_flow_sha256": "2e2d3f7064868a9b29e7262a98183191d239500fdff53949cbae33e647a3b943",
+      "paged_flow_sha256": "21da421f55ceffd8692340af6fc8b5de5df6cd27160e64cdd5d4b607275aebb3"
+    }
+  },
+  "tabs9": {
+    "method": "debug standalone integration APK",
+    "package": "dev.ggtts.ggtts_app.fold1010",
+    "device_model": "SM-X710",
+    "android": "16",
+    "run_id": "live112d",
+    "display": "1600x2560",
+    "power": "usb",
+    "measured_thermal_checkpoints": {
+      "preflight": {
+        "battery_c": 26.4,
+        "ap_c": 30.5
+      },
+      "after_cooling": {
+        "battery_c": 26.4,
+        "ap_c": 28.5
+      },
+      "end": {
+        "battery_c": 27.0,
+        "ap_c": 38.4
+      }
+    },
+    "model_inventory_sha256": {
+      "model": "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f",
+      "codec": "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
+      "codec_litert": "93c15b08ce9d5e2ceb4e758bf99415c5e79a5742160cd95b3dcb873df5e82fd4"
+    },
+    "native_source_sha256": {
+      "libc++_shared.so": "f9992c4ba6b7c5a716e3a202fceb1ce029d6a2b0605838ac6b3219f489dd7970",
+      "libggml-base.so": "1510de00f817c28070c43471046e6ec8b619a8cbbcf4d2277ceb5295e3d59e58",
+      "libggml-cpu-android_armv8.0_1.so": "28d89b90d6b2fbf9c2a81a5c3d78493292a9f5da1212b5687eb2b0fff46eb7f3",
+      "libggml-cpu-android_armv8.2_1.so": "d10a3bc70879aca5e4d5e0c0234962b81b34c938d30f7f27b2a54edcae80581d",
+      "libggml-cpu-android_armv8.2_2.so": "308177651ec0b54f08221a0386ff1ccc69c7c64a98054b94fbfd5fee4ff0c3c7",
+      "libggml-cpu-android_armv8.6_1.so": "78b94e2ba5e541b05120b3966af28965a7fb5584fe7a79ba4da4a93cab6d1cb3",
+      "libggml-cpu-android_armv9.0_1.so": "ef1654dc2ca0672fe22aea1c0a71d274162e412e65630b77942cc7424ee119bf",
+      "libggml-cpu-android_armv9.2_1.so": "f4fe7869f66c57e8449cbae6637a328bd7b3a627653b16121c05ae46d386d8f0",
+      "libggml-cpu-android_armv9.2_2.so": "3d018290acef439de4c26406e8e2ffdd804971e89e5b2654a6da5b924ce56d6b",
+      "libggml.so": "f62ecc94fe6f88dd134a9b555c32456070653161cb85f1c3c4a45dde5971e668",
+      "libggtts_ffi.so": "91d2a5a38cd4f43728cb4bcb863c0a070bd68ba4d56c0bd1f6d29970faf68184",
+      "libLiteRt.so": "5ec8af1570c2e9e150e0489f3bcdd15e1398ffa73999c3daa2eb5959dd5e5e88",
+      "libLiteRtClGlAccelerator.so": "89e582f47e3d36c5bf5a644c063897d877c0ac2cafab45b1092ff1c8041aa859"
+    },
+    "native_packaged_sha256": {
+      "libLiteRt.so": "5ec8af1570c2e9e150e0489f3bcdd15e1398ffa73999c3daa2eb5959dd5e5e88",
+      "libLiteRtClGlAccelerator.so": "4f0023cfd25bca3f0e710d464daba46dc9c955e8f134963aab83ab7dbb5c0ea9",
+      "libVkLayer_khronos_validation.so": "9d45b66347bfcfbabca11bb2f2c4e7b11251e95451800e01f482f739f67ad01b",
+      "libc++_shared.so": "4397241b4bd20a8e579bfb41d21107857e12985f6a01ca0c2a5f83380d1270b4",
+      "libdartjni.so": "e636d1fe25ac1bc96c598334efa7b28fbbbe0790e4c74941e6c6d4a7b0741a92",
+      "libflutter.so": "71291fe96520d64b98c2ae680ccd1ae11f3d8d3d4b2a16b3c2b5e7973d081b2f",
+      "libggml-base.so": "1a569097587d63498ba15bc2cc9867826ad9ad00b40f0837e792ac49dabca6db",
+      "libggml-cpu-android_armv8.0_1.so": "6ed76fdb962b6f8f7e9ca9451f7f394e75cc643388239c271e9e78743d42ee7d",
+      "libggml-cpu-android_armv8.2_1.so": "c7e15de44bf220944eec6af2d559156f4f471186e1dc5dbe45bc6c6741618da8",
+      "libggml-cpu-android_armv8.2_2.so": "6b80d2535d9ce06f8534a3eb7d0f7914d4be7433529607a891728d598dc518f2",
+      "libggml-cpu-android_armv8.6_1.so": "c084c6d84f72ca76ce6ec7eb549d381fbdcb036ee2a55d494f66f5c2d4d8e2c8",
+      "libggml-cpu-android_armv9.0_1.so": "e95b199eb1d9c66ce80b9fea00fa73c7c1576e787cc35581d7dbd292ceaa494a",
+      "libggml-cpu-android_armv9.2_1.so": "63766a4a8387cf8363549c83acacfd47d7aa20f8231114a0f4e97a724d410517",
+      "libggml-cpu-android_armv9.2_2.so": "048373cd28104023da439cbb91c75ea216a3d078607facdd516c19c7e6666f13",
+      "libggml.so": "c771f79c225b8291952e361b284df2383c845d3c3744c9a0174afec6d4dab2ee",
+      "libggtts_ffi.so": "a735c6903b1c6b0b99f3f76cca2fe2393232d706efd6243d0407932c85a3d641",
+      "libmp_audio_stream.so": "729c2ba3515cf0f960a147f6a98fc14b86d43bd7aaf355ed321c523e76e2bd60"
+    },
+    "native_packaging": {
+      "strip": "llvm-strip --strip-unneeded",
+      "files": [
+        "libc++_shared.so",
+        "libggml-base.so",
+        "libggml-cpu-android_armv8.0_1.so",
+        "libggml-cpu-android_armv8.2_1.so",
+        "libggml-cpu-android_armv8.2_2.so",
+        "libggml-cpu-android_armv8.6_1.so",
+        "libggml-cpu-android_armv9.0_1.so",
+        "libggml-cpu-android_armv9.2_1.so",
+        "libggml-cpu-android_armv9.2_2.so",
+        "libggml.so",
+        "libggtts_ffi.so",
+        "libLiteRtClGlAccelerator.so"
+      ]
+    },
+    "app_revision": "28c1e3432238f240c7ae7451f4a2d8c1ed38ad14",
+    "native_revision": "28c1e3432238f240c7ae7451f4a2d8c1ed38ad14",
+    "apk_sha256": "5f022c874217c8c47429e410c7c4e0f7509efc90b6188361dd159771cbb53d12",
+    "installed_apk_sha256": "5f022c874217c8c47429e410c7c4e0f7509efc90b6188361dd159771cbb53d12",
+    "signer_sha256": "6f657538c39268c70ccf651a900ce9d1b644dd2628c82c3dbbff359c3ddc5d4c",
+    "flow_overlay": {
+      "stock_flow_sha256": "2e2d3f7064868a9b29e7262a98183191d239500fdff53949cbae33e647a3b943",
+      "paged_flow_sha256": "21da421f55ceffd8692340af6fc8b5de5df6cd27160e64cdd5d4b607275aebb3"
+    }
+  }
+}

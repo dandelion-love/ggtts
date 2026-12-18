@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/live_benchmark.dart';
 import 'package:ggtts_app/playback_timeline.dart';
-import 'package:ggtts_app/read_chart.dart';
+import 'package:ggtts_app/delivery_estimate.dart';
 import 'package:ggtts_app/read_timing.dart';
 
 void main() {
@@ -118,7 +118,7 @@ void main() {
         ReadTimingTrace.parseJsonLines(trace.map(jsonEncode).join('\n')),
       );
       final expected = run['pause_holds'] == true ? 780 : 1280;
-      final chart = ReadChartModel.of(deliveries);
+      final chart = DeliveryEstimate.of(deliveries);
       final live = LiveRead.of(
         const LiveBenchmarkText('paired', 1, 'x'),
         deliveries,

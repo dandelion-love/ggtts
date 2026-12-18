@@ -1,0 +1,17 @@
+{
+  "format": "ggtts-read-timing-device-summary/1",
+  "devices": {
+    "fold5": {
+      "indexed_reads": 24,
+      "completed": 24,
+      "unavailable": 0,
+      "max_shortage_ms": 928
+    },
+    "tabs9": {
+      "indexed_reads": 24,
+      "completed": 24,
+      "unavailable": 0,
+      "max_shortage_ms": 140
+    }
+  }
+}

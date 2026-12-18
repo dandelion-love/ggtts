@@ -1419,6 +1419,7 @@ class ReadPage extends StatefulWidget {
     this.controlEntry,
     this.renderEntry = renderWorker,
     this.residentEntry,
+    this.residentForTesting,
     this.queueMonitorEntry = queueMonitorWorker,
     this.readDirectory,
     this.pendingScan,
@@ -1461,6 +1462,8 @@ class ReadPage extends StatefulWidget {
   final void Function(SendPort)? controlEntry;
   final void Function(Map<String, Object?>) renderEntry;
   final void Function(SendPort)? residentEntry;
+  @visibleForTesting
+  final ResidentWorkerClient? residentForTesting;
   final void Function(Map<String, Object?>) queueMonitorEntry;
   final Future<Directory> Function()? readDirectory;
   @visibleForTesting
@@ -1928,13 +1931,15 @@ class _ReadPageState extends State<ReadPage>
         return;
       }
       if (!mounted) return;
+      // Each saved reference has its own immutable prepared path. The next
+      // read changes load.voice and ResidentModel replaces the native handle.
+      // Full invalidation would also close the files in _sharedModelLoad.
       setState(() {
         _clone = selected;
         _speaker = null;
         _speakerPicked = true;
         _voiceMenuRevision++;
       });
-      await _resident.invalidate();
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -2081,9 +2086,11 @@ class _ReadPageState extends State<ReadPage>
   @override
   void initState() {
     super.initState();
-    _resident = ResidentWorkerClient(
-      entry: widget.residentEntry ?? residentEngineWorker,
-    );
+    _resident =
+        widget.residentForTesting ??
+        ResidentWorkerClient(
+          entry: widget.residentEntry ?? residentEngineWorker,
+        );
     _sharedInbox = widget.sharedTextInbox ?? platformSharedTextInbox();
     _sharedInbox?.onAvailable(_pollSharedText);
     _pollSharedText();

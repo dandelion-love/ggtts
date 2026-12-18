@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/voice_reference_store.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
 import 'package:ggtts_app/ggtts.dart';
@@ -1612,6 +1613,9 @@ class Harness {
 
   static Future<Harness> start(
     WidgetTester tester, {
+    ResidentWorkerClient? resident,
+    Future<VoiceStore> Function() openVoiceStore = VoiceStore.open,
+    Future<Map<String, Object?>> Function(Map<String, Object?>, bool)? sharedDocument,
     bool holdClose = false,
     bool failClose = false,
     bool holdPause = false,
@@ -1709,6 +1713,9 @@ class Harness {
               )
             : null,
         home: ReadPage(
+          residentForTesting: resident,
+          openVoiceStore: openVoiceStore,
+          sharedDocumentOverride: sharedDocument,
           replayPlayerForTesting: replayTesting || replayPlay != null
               ? () => ReplayPlayerFake(
                   playFile: replayPlay,

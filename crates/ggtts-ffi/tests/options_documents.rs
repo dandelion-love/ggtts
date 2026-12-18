@@ -684,6 +684,61 @@ fn a_whole_read_refuses_the_stream_level_options() {
     ggtts_free(h);
 }
 
+/// The load call's positional files take an engine's roles in order, with no change to the call, and a role with
+/// no positional place is given by key in the options document. The latent test engine names three roles and reads
+/// none of the files.
+#[test]
+fn positional_files_and_a_role_by_key_load_an_engine_of_other_roles() {
+    let (code, h) = load_struct(
+        "fake-latent",
+        Some("lm.gguf"),
+        Some("vae.gguf"),
+        None,
+        None,
+        None,
+        None,
+        0,
+    );
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+    let (code, h) = load_doc(
+        r#"{"load": {"engine": "fake-latent", "model": "lm.gguf", "codec": "vae.gguf",
+                     "file": ["vae_encoder=enc.gguf"]}}"#,
+    );
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    let (code, out) = render_doc(h, None);
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    assert!(!out.is_empty());
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+    // A role the engine does not have is refused under load.file, naming the role and the engine's roles.
+    for (doc, want) in [
+        (
+            r#"{"load": {"engine": "fake-latent", "file": ["talker=t.gguf"]}}"#,
+            "the fake-latent engine has no file role \"talker\"; its files are: model (optional), vae (optional), \
+             vae_encoder (optional)",
+        ),
+        (
+            r#"{"load": {"engine": "fake", "file": ["model=m.gguf"]}}"#,
+            "the fake engine has no file role \"model\"; its files are: none",
+        ),
+        (
+            r#"{"load": {"engine": "fake-latent", "codec": "vae.gguf", "file": ["vae=other.gguf"]}}"#,
+            "the vae file is given by load.codec, not by load.file",
+        ),
+    ] {
+        let (code, h) = load_doc(doc);
+        assert_eq!((code, h), (GGTTS_ERR_ARG, 0), "{doc}");
+        assert!(last_error().contains(want), "{doc}: {}", last_error());
+        let key = ggtts_last_error_key();
+        assert!(!key.is_null(), "{doc}");
+        assert_eq!(
+            unsafe { std::ffi::CStr::from_ptr(key) }.to_str().unwrap(),
+            "load.file",
+            "{doc}"
+        );
+    }
+}
+
 #[test]
 fn model_render_refuses_adaptive_playback_policy_by_name() {
     let h = fresh();

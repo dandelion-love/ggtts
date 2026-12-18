@@ -143,6 +143,71 @@
             "engine"
           ],
           "x-ggtts-engines": {
+            "device_profiles": {
+              "fake": "qwen3-tts",
+              "fake-latent": null,
+              "kitten-tts-2": null,
+              "qwen3-tts": "qwen3-tts"
+            },
+            "files": {
+              "fake": [],
+              "fake-latent": [
+                {
+                  "name": "model",
+                  "option": "model",
+                  "required": false
+                },
+                {
+                  "name": "vae",
+                  "option": "codec",
+                  "required": false
+                },
+                {
+                  "name": "vae_encoder",
+                  "option": "file",
+                  "required": false
+                }
+              ],
+              "kitten-tts-2": [
+                {
+                  "name": "model",
+                  "option": "model",
+                  "required": true
+                },
+                {
+                  "name": "codec",
+                  "option": "codec",
+                  "required": true
+                },
+                {
+                  "name": "voice",
+                  "option": "voice",
+                  "required": true
+                }
+              ],
+              "qwen3-tts": [
+                {
+                  "name": "talker",
+                  "option": "model",
+                  "required": true
+                },
+                {
+                  "name": "codec",
+                  "option": "codec",
+                  "required": true
+                },
+                {
+                  "name": "voice",
+                  "option": "voice",
+                  "required": false
+                },
+                {
+                  "name": "codec_litert",
+                  "option": "codec_litert",
+                  "required": false
+                }
+              ]
+            },
             "model": [
               "qwen3-tts",
               "kitten-tts-2"
@@ -162,6 +227,18 @@
           "x-ggtts-python": [
             "engine"
           ]
+        },
+        "file": {
+          "default": [],
+          "description": "A model file by its role, ROLE=PATH; repeatable. For a file role of the engine that no option of its own names: load.model, load.codec and load.voice give an engine's first three roles in order, and a further one is given here. A role the engine does not have is refused, naming the engine's roles, and so is a role given twice.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-ggtts-flags": [
+            "--file"
+          ],
+          "x-ggtts-phase": "load"
         },
         "flow_guidance": {
           "description": "On an engine that makes audio by a flow-matching solve: the guidance scale of the solve, within the range the engine declares; 0 turns guidance off, which halves the solver's work. Unset is the model's own scale.",

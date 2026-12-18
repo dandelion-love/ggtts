@@ -11,6 +11,22 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Model files by role, and device profiles per engine
+
+- Each engine's registry row names the files it is loaded from by role, and which are optional. The loader,
+  `ggtts-render` and the bindings resolve paths and released files against those roles, and the options schema
+  states them (`x-ggtts-engines.files`). `docs/model-downloads.md` lists the roles per engine.
+- `--file ROLE=PATH` (`load.file`, repeatable) gives a file whose role has no option of its own. `--model`,
+  `--codec` and `--voice`, and the C library's positional files, give an engine's first three roles in order, as
+  before.
+- A required file that is missing is refused naming its role and the engine's roles: `the kitten-tts-2 engine
+  needs its voice file (--voice), ...; its files are: model, codec, voice`. This replaces `the kitten-tts-2 engine
+  needs --voice, ...`.
+- Device profiles (`load.profile`) are held per engine. A profile named for an engine that has none is refused
+  with `the <engine> engine has no device profiles (they are measured for qwen3-tts)`. The latent test engine no
+  longer takes Qwen3-TTS's profiles.
+- Loading Qwen3-TTS or Kitten-TTS 2, by path or by released name, resolves the same files and settings as before.
+
 ### Timing reports and traces for any engine
 
 - `--timing-version 3` (`observe.timing_version`) writes the timing report as `ggtts-timing/3`: `components` is a

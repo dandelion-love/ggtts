@@ -69,6 +69,9 @@ const LOAD: &[&str] = &[
 const KITTEN_HEAD: &[&str] = &["load.kitten_full_head"];
 /// The device profile (#830): resolved in `ggtts_load::profile`, the one step every front end runs before loading.
 const PROFILE: &[&str] = &["load.profile"];
+/// A model file by its role in the engine's registry row: checked against the roles in `options::check`, and
+/// resolved in the loader's one step.
+const FILE_BY_ROLE: &[&str] = &["load.file"];
 const SAMPLER: &[&str] = &ggtts_core::options::SAMPLER;
 const STEER: &[&str] = &[
     "render.steer",
@@ -161,6 +164,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -211,6 +215,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -269,6 +274,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.instruction", "render.redraw", "render.judge"], Carried),
             (STEER, Carried),
@@ -313,6 +319,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -372,6 +379,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.cache_dir"], Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -431,6 +439,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.device"], Refused(CPU_ONLY)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -499,6 +508,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.offline"], Refused(NEVER_DOWNLOADS)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             // The app hands its options document to the Kotlin binding, which carries them.
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
@@ -550,6 +560,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Refused(PARITY_TOOL)),
             (KITTEN_HEAD, Refused(PARITY_TOOL)),
             (PROFILE, Refused(PARITY_TOOL)),
+            (FILE_BY_ROLE, Refused(PARITY_TOOL)),
             (SAMPLER, Refused(PARITY_TOOL)),
             (
                 &[

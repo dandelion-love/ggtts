@@ -47,6 +47,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.language",
     "load.codec_runtime",
     "load.codec_litert",
+    "load.file",
     "render.instruction",
     "render.steer",
     "render.steer_scale",

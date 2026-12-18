@@ -203,7 +203,7 @@ impl StreamTiming {
 const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac \
 [--engine auto|qwen3-tts|kitten-tts-2|fake] [--threads N (capped at the CPUs allowed)] [--profile auto|android-gpu|android-cpu|desktop-cuda|desktop-cpu] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
-[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N | --max-audio-s S] [--flow-steps N] [--flow-guidance X] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] \
+[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N | --max-audio-s S] [--flow-steps N] [--flow-guidance X] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] [--file ROLE=PATH]... \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
 [--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--first-chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--live-plan | --no-live-plan] [--pause-holds | --no-pause-holds] [--max-gap-s S] [--max-first-audio-s S] [--rtf-tie F] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--batch-decode auto|whole|carried] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
@@ -444,10 +444,10 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
     #[cfg(feature = "ggml")]
     {
         let missing = ggtts_core::engines::row(name).and_then(|row| {
-            row.first_missing(|role| match role {
-                "codec" => a.load.codec.is_some(),
-                "voice" => a.load.voice.is_some(),
-                _ => true,
+            let given = a.load.files_given(row).unwrap_or_default();
+            // The model's own path is this function's argument: a release resolved it.
+            row.first_missing(|role| {
+                given.iter().any(|(r, _)| r == role) || row.role(role).is_some_and(|r| r.option == "model")
             })
         });
         if let Some(missing) = missing {
@@ -558,20 +558,21 @@ fn resolve_models_with(
     if named.is_some() {
         a.model = None;
     }
-    let given = [a.model.clone(), a.codec.clone(), a.voice.clone()];
+    // The paths given, each under its role in the engine's registry row.
+    let row = ggtts_core::engines::row(name).ok_or_else(|| ggtts_core::engines::unknown(name))?;
+    let by_role = a.files_given(row).map_err(|r| format!("--file: {}", r.message))?;
     let Some(defaults) = named.or_else(|| ggtts_models::defaults_for(name)) else {
-        if a.model.is_none() && !ggtts_fake::is_scripted(name) {
+        if a.model.is_none() && !row.scripted {
             return Err(format!(
                 "--model is required: the {name} engine has no default model files"
             ));
         }
-        let roles = ["model", "codec", "voice"];
-        return Ok(roles
-            .iter()
-            .zip(given)
-            .filter_map(|(role, path)| path.map(|p| ggtts_models::ModelFile::given(role, p)))
+        return Ok(by_role
+            .into_iter()
+            .map(|(role, path)| ggtts_models::ModelFile::given(&role, path))
             .collect());
     };
+    let given = ggtts_load::given_for(defaults, &by_role);
     // The default codec's LiteRT export, on Android builds with LiteRT (#818), before the default files, so a
     // codec given as a path that is the release's takes it too.
     let litert = ggtts_load::default_codec_litert(
@@ -588,8 +589,7 @@ fn resolve_models_with(
     if let Some(f) = &litert {
         a.codec_litert = Some(f.path.clone());
     }
-    let n = defaults.files.len();
-    if given[..n].iter().all(Option::is_some) {
+    if given.iter().all(Option::is_some) {
         return Ok(defaults
             .files
             .iter()
@@ -602,16 +602,13 @@ fn resolve_models_with(
     if !engines_built {
         return Err("this build has no engines: rebuild with --features ggml".into());
     }
-    let mut files = ggtts_models::resolve(defaults, &given[..n], &cache()?, a.offline, fetch, &mut |m| {
+    let mut files = ggtts_models::resolve(defaults, &given, &cache()?, a.offline, fetch, &mut |m| {
         model_notice(log, notice, m)
     })?;
     if a.model.is_none() && a.speaker.is_none() && a.voice.is_none() {
         a.speaker = defaults.default_speaker.map(str::to_string);
     }
-    let mut paths = files.iter().map(|f| Some(f.path.clone()));
-    a.model = paths.next().flatten();
-    a.codec = paths.next().flatten().or(a.codec.take());
-    a.voice = paths.next().flatten().or(a.voice.take());
+    ggtts_load::take_paths(row, a, &files);
     files.extend(litert);
     Ok(files)
 }

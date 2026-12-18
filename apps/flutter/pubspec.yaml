@@ -73,6 +73,7 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
+    - assets/licences/
     - assets/feedback-page.html
     - assets/benchmark/live-read-1.json
 

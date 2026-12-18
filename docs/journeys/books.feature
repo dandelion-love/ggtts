@@ -12,6 +12,13 @@ Feature: Open and follow an EPUB
     When I search for a chapter and clear the query
     Then the list brings the current chapter back into view
 
+  @scope
+  Scenario: Read one chapter or continue to the end
+    Given a newly opened EPUB with several chapters
+    When I choose Speak or Render
+    Then only the selected chapter is sent by default
+    And I can turn on Read to end of book before starting a longer read
+
   @follow
   Scenario: Follow the playback position
     Given supported playback has validated timing evidence

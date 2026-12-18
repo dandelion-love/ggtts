@@ -1,0 +1,126 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/l10n/app_localizations.dart';
+import 'package:ggtts_app/licence_page.dart';
+import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/model_catalog.dart';
+import 'package:ggtts_app/settings_page.dart';
+import 'package:ggtts_app/settings_store.dart';
+
+void main() {
+  test('bundled notices match the repository texts', () {
+    for (final path in [
+      'LICENSE',
+      'licenses/Apache-2.0.txt',
+      'THIRD_PARTY.md',
+    ]) {
+      expect(
+        File('assets/licences/${path.split('/').last}').readAsLinesSync(),
+        File('../../$path').readAsLinesSync(),
+      );
+    }
+  });
+
+  testWidgets('Reader opens offline licences and model sources', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('licences-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final model = PublishedModel(
+      id: 'test',
+      title: 'Test model',
+      description: '',
+      engine: 'test',
+      sizeBytes: 1,
+      voices: 1,
+      isDefault: true,
+      files: [
+        PublishedModelFile(
+          role: 'model',
+          filename: 'test.gguf',
+          url: Uri.parse('https://example.org/test.gguf'),
+          sizeBytes: 1,
+          sha256: '0' * 64,
+          licence: 'Test terms',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadPage(
+          loadCatalogOverride: () async => [model],
+          prepare: (_) async => {
+            'schema': <String, Object?>{},
+            'capabilities': <String, Object?>{},
+          },
+          loadSettings: () async => {},
+          readDirectory: () async => root,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Licences'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ggtts · MIT'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Copyright (c) 2026 dandelion-love'),
+      findsOneWidget,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Test terms'), findsOneWidget);
+    await tester.tap(find.text('Test model'));
+    await tester.pumpAndSettle();
+    expect(find.text('test.gguf'), findsOneWidget);
+    expect(
+      find.textContaining('https://example.org/test.gguf'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Flutter and package licences'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LicensePage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Hong Kong Settings opens licences without model metadata', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('licences-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale.fromSubtags(
+          languageCode: 'zh',
+          scriptCode: 'Hant',
+          countryCode: 'HK',
+        ),
+        localizationsDelegates: [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: SettingsPage(
+          store: SettingsStore(File('${root.path}/settings.json')),
+          loadModels: () async => legacyModels,
+        ),
+      ),
+    );
+    for (var i = 0; i < 100 && find.text('授權條款').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.ensureVisible(find.text('授權條款'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('授權條款'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LicencePage), findsOneWidget);
+    expect(find.text('此模型沒有提供檔案授權資料。'), findsOneWidget);
+    expect(find.text('第三方聲明'), findsOneWidget);
+    expect(find.text('ggtts · MIT'), findsOneWidget);
+  });
+}

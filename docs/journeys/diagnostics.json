@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "component": "Diagnostics",
+  "title": "Inspect a benchmark read",
+  "surface": "Flutter",
+  "external": true,
+  "start": "optimize",
+  "nodes": [
+    {
+      "id": "optimize",
+      "label": "Optimize for the device",
+      "example": "optimize",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/device_profile_ui_test.dart",
+        "anchor": "optimize configures with the load, keeps the report and says what it fetched"
+      }
+    },
+    {
+      "id": "failure",
+      "label": "Handle configuration errors",
+      "example": "failure",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/device_profile_ui_test.dart",
+        "anchor": "a configure failure is said, never silent"
+      }
+    },
+    {
+      "id": "choose",
+      "label": "Open Benchmark current model",
+      "example": "choose",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/benchmark_test.dart",
+        "anchor": "benchmark is launched from the normal reader UI"
+      }
+    },
+    {
+      "id": "fixed",
+      "label": "Compare fixed runs",
+      "example": "fixed",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/benchmark_test.dart",
+        "anchor": "median excludes warm-up, failures and missing metrics"
+      }
+    },
+    {
+      "id": "live",
+      "label": "Run the live profile",
+      "example": "live",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/live_benchmark_test.dart",
+        "anchor": "the shipped profile reads every fixture text once, in its order"
+      },
+      "limit": "Fixture order only. See the linked device reports for measurements."
+    },
+    {
+      "id": "open",
+      "label": "Check report identity",
+      "example": "open",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/live_benchmark_test.dart",
+        "anchor": "saved reports reopen only against the matching pinned text source"
+      }
+    },
+    {
+      "id": "select",
+      "label": "Select passage and attempt",
+      "example": "select",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/live_benchmark_view_test.dart",
+        "anchor": "opens the exact selected saved benchmark row"
+      }
+    },
+    {
+      "id": "inspect",
+      "label": "Inspect piece timing",
+      "example": "inspect",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_timing_view_test.dart",
+        "anchor": "selection highlights the corresponding source text"
+      }
+    },
+    {
+      "id": "mismatch",
+      "label": "Reject stale timing",
+      "example": "mismatch",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/live_benchmark_test.dart",
+        "anchor": "a mismatched saved snapshot is rejected before charting"
+      }
+    },
+    {
+      "id": "unknown",
+      "label": "Explain missing trace",
+      "example": "unknown",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/live_benchmark_test.dart",
+        "anchor": "unavailable timing reason survives a saved benchmark row"
+      }
+    }
+  ],
+  "edges": [
+    [
+      "optimize",
+      "Setup failed",
+      "failure"
+    ],
+    [
+      "failure",
+      "Retry",
+      "optimize"
+    ],
+    [
+      "optimize",
+      "Ready",
+      "choose"
+    ],
+    [
+      "choose",
+      "Fixed passage",
+      "fixed"
+    ],
+    [
+      "choose",
+      "Live profile",
+      "live"
+    ],
+    [
+      "live",
+      "Previous reports",
+      "open"
+    ],
+    [
+      "open",
+      "Matching source",
+      "select"
+    ],
+    [
+      "open",
+      "Wrong source",
+      "choose"
+    ],
+    [
+      "select",
+      "Valid trace",
+      "inspect"
+    ],
+    [
+      "select",
+      "Conflict",
+      "mismatch"
+    ],
+    [
+      "mismatch",
+      "Choose another report",
+      "open"
+    ],
+    [
+      "select",
+      "No trace",
+      "unknown"
+    ],
+    [
+      "unknown",
+      "Choose another row",
+      "select"
+    ]
+  ]
+}

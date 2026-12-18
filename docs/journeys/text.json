@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "component": "Text",
+  "title": "Paste or share text",
+  "surface": "Android · Windows",
+  "external": true,
+  "start": "paste",
+  "nodes": [
+    {
+      "id": "paste",
+      "label": "Paste into Reader",
+      "example": "paste",
+      "evidence": {
+        "kind": "source",
+        "path": "docs/flutter-reader-design.md",
+        "anchor": "Pasting over an open book offers Undo"
+      },
+      "limit": "Design and linked widget coverage describe the book replacement."
+    },
+    {
+      "id": "undo",
+      "label": "Undo a pasted replacement",
+      "example": "undo",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_book_label_test.dart",
+        "anchor": "decline keeps book; accepting share clears label and keeps pending read"
+      },
+      "limit": "Composite widget check covering share decisions and paste Undo."
+    },
+    {
+      "id": "preview",
+      "label": "Review cold and warm shares",
+      "example": "preview",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_text_test.dart",
+        "anchor": "cold and warm shares preserve draft until chosen"
+      },
+      "limit": "Injected Android share path, without the OS share sheet."
+    },
+    {
+      "id": "busy",
+      "label": "Wait without overwriting",
+      "example": "busy",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_text_test.dart",
+        "anchor": "shared text cannot replace a draft while preparation is busy"
+      },
+      "limit": "Widget checks preparation and the draft. Combined busy-book preservation on a real device remains unobserved."
+    },
+    {
+      "id": "discard",
+      "label": "Discard a share",
+      "example": "discard",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_book_label_test.dart",
+        "anchor": "decline keeps book; accepting share clears label and keeps pending read"
+      },
+      "limit": "Injected book and share."
+    },
+    {
+      "id": "use",
+      "label": "Use the passage in Reader",
+      "example": "use",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_text_test.dart",
+        "anchor": "cold and warm shares preserve draft until chosen"
+      },
+      "limit": "Injected share and Flutter reader, without acoustic observation."
+    }
+  ],
+  "edges": [
+    [
+      "paste",
+      "Restore book",
+      "undo"
+    ],
+    [
+      "paste",
+      "Receive Android share",
+      "preview"
+    ],
+    [
+      "undo",
+      "Receive Android share",
+      "preview"
+    ],
+    [
+      "preview",
+      "Reader busy",
+      "busy"
+    ],
+    [
+      "busy",
+      "Reader ready",
+      "preview"
+    ],
+    [
+      "preview",
+      "Discard",
+      "discard"
+    ],
+    [
+      "preview",
+      "Use",
+      "use"
+    ],
+    [
+      "discard",
+      "Next share",
+      "preview"
+    ],
+    [
+      "use",
+      "Next share",
+      "preview"
+    ]
+  ]
+}

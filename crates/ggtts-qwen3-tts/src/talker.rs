@@ -426,6 +426,70 @@ fn stop_probability(logits: &[f32], eos: i32, s: Sampling) -> f64 {
     }
 }
 
+struct Reference {
+    speaker: Vec<f32>,
+    text: Vec<i32>,
+    audio: Vec<f32>,
+}
+
+impl Talker {
+    pub(crate) fn has_reference(&self) -> bool {
+        self.reference.is_some()
+    }
+
+    pub(crate) fn set_reference(&mut self, path: &Path) -> Result<(), EngineError> {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(1_048_577).read_to_end(&mut bytes))
+            .map_err(|_| err("cannot read voice reference"))?;
+        let invalid = || err("invalid Qwen voice reference");
+        if bytes.len() > 1_048_576 {
+            return Err(invalid());
+        }
+        let doc: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        let h = self.config.hidden_size as usize;
+        let speaker: Vec<f32> =
+            serde_json::from_value(doc["speakers"][h.to_string()].clone()).map_err(|_| invalid())?;
+        let transcript = doc["transcript"].as_str().ok_or_else(invalid)?.trim();
+        let frames: Vec<[i32; 16]> = serde_json::from_value(doc["codes"].clone()).map_err(|_| invalid())?;
+        if doc["format"] != "ggtts-qwen-icl-v1"
+            || transcript.is_empty()
+            || transcript.len() > 4096
+            || speaker.len() != h
+            || !speaker.iter().all(|v| v.is_finite() && v.abs() < 1000.)
+            || speaker.iter().all(|&v| v == 0.)
+            || !(1..=375).contains(&frames.len())
+            || frames.iter().flatten().any(|id| !(0..2048).contains(id))
+            || self.model.cp_embd.len() != 15
+        {
+            return Err(invalid());
+        }
+        let text = self.tokenizer.encode_bytes(transcript.as_bytes())?;
+        if text.is_empty() || text.len() > 512 {
+            return Err(invalid());
+        }
+        let mut audio = vec![0.; frames.len() * h];
+        for book in 0..16 {
+            let ids: Vec<_> = frames.iter().map(|frame| frame[book]).collect();
+            let table = if book == 0 {
+                self.model.codec_embd
+            } else {
+                self.model.cp_embd[book - 1]
+            };
+            let rows = self.model.embedding_rows(table, &ids)?;
+            if rows.len() != audio.len() {
+                return Err(invalid());
+            }
+            for (sum, value) in audio.iter_mut().zip(rows) {
+                *sum += value;
+            }
+        }
+        self.reference = Some(Reference { speaker, text, audio });
+        Ok(())
+    }
+}
+
 /// The frame-level components behind their interfaces: the talker step ([`TalkerStep`]) and the code predictor
 /// ([`CodePredictor`]), over one [`TalkerModel`]. The generation loop (prompt, prefill, codebook 0, hooks) is
 /// [`Talker`]'s own and calls the components only through these interfaces, so a variant replaces one of them with
@@ -436,6 +500,7 @@ fn stop_probability(logits: &[f32], eos: i32, s: Sampling) -> f64 {
 /// `Talker` dereferences to its [`TalkerModel`], so the model's fields and methods (`config`, `tokenizer`,
 /// `speaker_names`, `prefill_hidden`) read as they did.
 pub struct Talker {
+    reference: Option<Reference>,
     model: TalkerModel,
     step: Box<dyn TalkerStep>,
     predictor: Box<dyn CodePredictor>,
@@ -1037,6 +1102,7 @@ impl Talker {
     fn from_model(model: TalkerModel) -> Self {
         Self {
             model,
+            reference: None,
             step: Box::new(GraphTalkerStep),
             predictor: Box::new(GraphCodePredictor),
             times: Default::default(),
@@ -1503,9 +1569,12 @@ pub(crate) struct Prompt {
 impl Talker {
     /// The speaker id and the text's tokens, refusing an unknown speaker or a text under 4 tokens.
     pub(crate) fn prompt_tokens(&mut self, text: &str, speaker: &str) -> Result<(i32, Vec<i32>), EngineError> {
-        let spk = self
-            .speaker_id(speaker)
-            .ok_or_else(|| err(format!("unknown speaker: {speaker}")))?;
+        let spk = if self.has_reference() {
+            0
+        } else {
+            self.speaker_id(speaker)
+                .ok_or_else(|| err(format!("unknown speaker: {speaker}")))?
+        };
         let text_tokens = self.tokenizer.encode_for_tts(text.as_bytes())?;
         if text_tokens.len() < 4 {
             return Err(err("need at least 4 text tokens"));
@@ -1523,7 +1592,10 @@ impl Talker {
     ) -> Result<Prompt, EngineError> {
         let c = self.config.clone();
         let h = c.hidden_size as usize;
-        let speaker_embd = self.model.embedding_rows(self.model.codec_embd, &[spk])?;
+        let speaker_embd = match &self.reference {
+            Some(r) => r.speaker.clone(),
+            None => self.model.embedding_rows(self.model.codec_embd, &[spk])?,
+        };
 
         // The prompt (`build_prefill_graph`, non-ICL branch).
         let special = self.project_text(&[c.tts_bos_id, c.tts_eos_id, c.tts_pad_id])?;
@@ -1572,7 +1644,10 @@ impl Talker {
         if body_count <= 0 {
             return Err(err("the text has no body tokens"));
         }
-        let body = self.project_text(&text_tokens[3..3 + body_count as usize])?;
+        let mut ids = self.reference.as_ref().map(|r| r.text.clone()).unwrap_or_default();
+        ids.extend_from_slice(&text_tokens[3..3 + body_count as usize]);
+        let mut body = self.project_text(&ids)?;
+        body.extend_from_slice(&tts_eos);
         let codec_bos = &codec_tail_embed[h..2 * h];
         // The instruction rows first, then the role rows (`transformer_embeddings.cpp:656-668`).
         let (first, second) = if self.plant == Plant::InstructionAfterRole {
@@ -1584,9 +1659,22 @@ impl Talker {
         prefill.extend_from_slice(&second);
         prefill.extend_from_slice(&codec_plus_overlay);
         prefill.extend((0..h).map(|j| body[j] + codec_bos[j]));
+        // Streaming ICL aligns transcript + target + EOS with BOS + reference frames.
+        // Each frame is the sum of the sixteen codebook embeddings.
+        let mut consumed = h;
+        if let Some(r) = &self.reference {
+            for frame in r.audio.chunks_exact(h) {
+                let row = body.get(consumed..consumed + h).unwrap_or(&tts_pad);
+                prefill.extend(row.iter().zip(frame).map(|(t, a)| t + a));
+                consumed += h;
+            }
+        }
         let prefill_len = (prefill.len() / h) as i64;
-        let mut trailing: Vec<f32> = body[h..].to_vec();
-        trailing.extend_from_slice(&tts_eos);
+        let trailing = if consumed < body.len() {
+            body[consumed..].to_vec()
+        } else {
+            tts_pad.clone()
+        };
         let trailing_len = trailing.len() / h;
         Ok(Prompt {
             prefill,

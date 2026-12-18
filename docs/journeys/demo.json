@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "component": "Demo",
+  "title": "Native Android demo",
+  "surface": "Android · Kotlin demo APK",
+  "external": true,
+  "start": "import",
+  "nodes": [
+    {
+      "id": "import",
+      "label": "Import model files",
+      "example": "import",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/ModelImportTest.kt",
+        "anchor": "aGgufAndAVoiceJsonAreImported"
+      },
+      "limit": "File fixture. No system picker observation."
+    },
+    {
+      "id": "receive",
+      "label": "Receive text into the card",
+      "example": "receive",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/IncomingTest.kt",
+        "anchor": "sharedPlainTextFillsTheCard"
+      },
+      "limit": "Parser fixture. Explicit Read is the documented app action."
+    },
+    {
+      "id": "invalid",
+      "label": "Refuse unusable input",
+      "example": "invalid",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/IncomingTest.kt",
+        "anchor": "whatIsNotPlainTextOrHasNoTextIsRefused"
+      },
+      "limit": "Parser check. No Android intent playback observation."
+    },
+    {
+      "id": "read",
+      "label": "Press Read aloud",
+      "example": "read",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/DemoControllerTest.kt",
+        "anchor": "theFirstChunkPlaysBeforeTheReadIsRendered"
+      },
+      "limit": "Fake binding and audio sink."
+    },
+    {
+      "id": "missing",
+      "label": "Restore missing model access",
+      "example": "missing",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/DemoControllerTest.kt",
+        "anchor": "aMissingModelShowsTheBindingsMessageAndTheScreenKeepsWorking"
+      },
+      "limit": "Fake loader. Restoring access is a manual recovery."
+    },
+    {
+      "id": "background",
+      "label": "Use background media controls",
+      "example": "background",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/MediaControlsTest.kt",
+        "anchor": "pausePlayAndStopReachTheRead"
+      },
+      "limit": "Controller fixture. Foreground service and OS notification delivery are documented behavior."
+    },
+    {
+      "id": "stop",
+      "label": "Stop the active read",
+      "example": "stop",
+      "evidence": {
+        "kind": "kotlin",
+        "path": "android/demo/src/test/kotlin/ggtts/demo/DemoControllerTest.kt",
+        "anchor": "stopEndsPlaybackAtOnceAndRenderingAtTheNextChunk"
+      },
+      "limit": "Fake renderer and player."
+    }
+  ],
+  "edges": [
+    [
+      "import",
+      "Select voice",
+      "receive"
+    ],
+    [
+      "receive",
+      "Refused input",
+      "invalid"
+    ],
+    [
+      "invalid",
+      "Supply valid text",
+      "receive"
+    ],
+    [
+      "receive",
+      "Press Read aloud",
+      "read"
+    ],
+    [
+      "read",
+      "Model unavailable",
+      "missing"
+    ],
+    [
+      "missing",
+      "Restore or import files",
+      "import"
+    ],
+    [
+      "read",
+      "Leave screen",
+      "background"
+    ],
+    [
+      "read",
+      "Stop",
+      "stop"
+    ],
+    [
+      "background",
+      "Stop",
+      "stop"
+    ],
+    [
+      "stop",
+      "Return to text",
+      "receive"
+    ]
+  ]
+}

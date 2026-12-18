@@ -1,0 +1,78 @@
+Feature: Review Cantonese speech at a convenient time
+  As a listener reviewing a passage
+  I want to choose when audio starts and revisit a difficult phrase
+
+  Background:
+    Given a ready voice and readable text
+
+  Rule: The listener controls when sound begins
+    @choose
+    Scenario: Choose how to hear a passage
+      When I enter readable text
+      Then Speak and Render are available
+
+    @live
+    Scenario: Listen to a new passage immediately
+      Given no eligible saved or pending read matches the passage
+      When I choose Speak
+      Then playback starts as speech is generated
+
+    @reuse
+    Scenario: Speak again after saving
+      Given I saved the only matching recording
+      When I choose Speak with the same text, model, voice and render settings
+      Then the saved audio plays without another generation
+      And the reader offers no Save or Discard action for that copy
+
+    @silent
+    Scenario: Prepare quietly even with a pending match
+      Given an exact completed unsaved read exists
+      When I choose Render
+      Then a fresh recording is generated without live playback
+      And the finished recording waits for Play
+
+    @cancel
+    Scenario: Cancel an unfinished recording
+      When I stop Render before completion
+      Then the unfinished recording is unavailable for playback or saving
+
+    @failure
+    Scenario: Recover from a failed generation
+      When generation fails before completion
+      Then no partial file is offered as the completed read
+      And I can start another read
+
+  Rule: Playback uses the completed file
+    @review
+    Scenario Outline: Review a phrase after <mode>
+      Given a read completed via <mode>
+      When I press Play and pause
+      And I seek to halfway and resume
+      Then the recording continues from halfway without another generation
+      When I restart playback
+      Then the playhead returns to the beginning
+
+      Examples:
+        | mode   |
+        | Speak  |
+        | Render |
+
+    @transport
+    Scenario: Return to the start of a paused recording
+      Given a completed recording is playing
+      When I pause, seek and restart
+      Then the playhead returns to the beginning without generating speech
+
+    @retry
+    Scenario: Retry playback when the file fails to open
+      Given a completed recording
+      When the player fails to open the recording
+      Then the player shows an error
+      And another Play attempt can start the recording
+
+    @language
+    Scenario: Change the interface language while paused
+      Given playback is paused in the English interface
+      When I switch to Traditional Chinese for Hong Kong
+      Then the controls use the selected language
+      And the recording, text, voice and paused position are unchanged

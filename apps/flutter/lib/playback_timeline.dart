@@ -1,3 +1,6 @@
+import 'l10n/app_localizations.dart';
+import 'app_strings.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'pcm_spectrum.dart';
@@ -51,6 +54,7 @@ class DeliveryTiming {
 String? realTimeSummary(
   List<DeliveryTiming> deliveries, {
   bool partial = false,
+  AppLocalizations? labels,
 }) {
   String rtf(int wait, int audio) => (wait / audio).toStringAsFixed(2);
   String secs(int ms) => '${(ms / 1000).toStringAsFixed(1)} s';
@@ -61,18 +65,22 @@ String? realTimeSummary(
   }
   if (audio <= 0) return null;
   var line =
+      labels?.viewRtf(rtf(wait, audio), secs(wait), secs(audio)) ??
       'RTF ${rtf(wait, audio)}: generation time ${secs(wait)} '
-      'for ${secs(audio)} of audio';
+          'for ${secs(audio)} of audio';
   final rest = audio - deliveries.first.audioMs;
   if (deliveries.length >= 2 && rest > 0) {
     line +=
+        labels?.viewAfterFirst(rtf(wait - deliveries.first.waitMs, rest)) ??
         ' · after first audio RTF '
-        '${rtf(wait - deliveries.first.waitMs, rest)}';
+            '${rtf(wait - deliveries.first.waitMs, rest)}';
   }
   if (deliveries.length >= maxDeliveries) {
-    line += ' · first $maxDeliveries pieces only';
+    line +=
+        labels?.viewFirstOnly(maxDeliveries.toString()) ??
+        ' · first $maxDeliveries pieces only';
   } else if (partial) {
-    line += ' · so far';
+    line += labels?.viewSoFar ?? ' · so far';
   }
   return line;
 }
@@ -80,9 +88,7 @@ String? realTimeSummary(
 /// The pieces the page keeps for this panel.
 const maxDeliveries = 128;
 
-/// The read's timing details under the read chart: what the timings mean, the
-/// RTF summary, and the latest piece's sampled spectrum. The pieces themselves
-/// are on the chart ([ReadChart]).
+/// Callback summary and the latest sampled spectrum in engine details.
 class PlaybackTimeline extends StatelessWidget {
   const PlaybackTimeline({
     super.key,
@@ -97,7 +103,11 @@ class PlaybackTimeline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (deliveries.isEmpty) return const SizedBox.shrink();
-    final summary = realTimeSummary(deliveries, partial: partial);
+    final summary = realTimeSummary(
+      deliveries,
+      partial: partial,
+      labels: appStrings(context),
+    );
     final last = deliveries.length;
     final spectrum = deliveries.last.spectrum;
     return Column(
@@ -106,27 +116,25 @@ class PlaybackTimeline extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Expanded(child: Text('Audio delivery timing')),
+            Expanded(child: Text(appStrings(context).viewDelivery)),
             Semantics(
-              label: 'About audio timings',
+              label: appStrings(context).viewAbout,
               button: true,
               child: IconButton(
-                tooltip: 'About audio timings',
+                tooltip: appStrings(context).viewAbout,
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.info_outline),
                 onPressed: () => showDialog<void>(
                   context: context,
                   builder: (context) => AlertDialog(
-                    title: const Text('About audio timings'),
-                    content: const SingleChildScrollView(
-                      child: Text(
-                        'The read chart runs from stream start (after the model load) across, with seconds of audio up. The light band is audio generated, handed to software output; the solid band is audio played, estimated by starting playback with the first piece and playing each later piece once it has arrived and the one before it has ended. The gap between them is audio ready ahead. Orange marks a wait: playback had run out of audio. A marked band is a planned pause. Each tick is a piece. Tap the chart to see it full screen with every piece listed. Wait is from stream start to the first callback, then from the previous callback finishing to the next callback starting. Callback processing and output backpressure are excluded. Device playback is not measured. The grid shows sparse fixed-frequency samples of the latest piece on a fixed -80 to 0 dB full-scale color range, not pitch or continuous sound. RTF is generation time over audio length, so below 1 the read generates faster than it plays. This figure covers all measured deliveries; adaptive generation RTF shows the slowest of the last three completed windows. Generation time is the sum of the waits: model loading is over before the first wait starts, and callback processing is left out, so it is not stopwatch time. "After first audio" leaves out the first wait, the time to first audio.',
-                      ),
+                    title: Text(appStrings(context).viewAbout),
+                    content: SingleChildScrollView(
+                      child: Text(appStrings(context).viewDeliveryHelp),
                     ),
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.pop(context),
-                        child: const Text('Close'),
+                        child: Text(appStrings(context).viewClose),
                       ),
                     ],
                   ),
@@ -143,11 +151,11 @@ class PlaybackTimeline extends StatelessWidget {
           ),
         if (spectrum != null) ...[
           Text(
-            'Frequency samples: 4k · 2k · 500 · 125 Hz (piece $last)',
+            appStrings(context).viewSamples((last).toString()),
             style: const TextStyle(fontSize: 11),
           ),
           Semantics(
-            label: 'Sparse frequency samples of delivered audio; four fixed frequencies, eight points',
+            label: appStrings(context).viewFrequencies,
             child: ExcludeSemantics(
               child: CustomPaint(
                 key: Key('spectrum_$last'),
@@ -158,7 +166,7 @@ class PlaybackTimeline extends StatelessWidget {
           ),
         ],
         if (deliveries.length >= maxDeliveries)
-          const Text('Showing up to the first 128 deliveries.'),
+          Text(appStrings(context).viewLimit),
       ],
     );
   }

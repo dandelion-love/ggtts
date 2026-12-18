@@ -124,7 +124,7 @@ pub fn resolve(
         return Err(NO_ENGINES.into());
     }
     let mut files = ggtts_models::resolve(defaults, &given[..n], &cache()?, req.offline, fetch, say)?;
-    if req.model.is_none() && req.speaker.is_none() {
+    if req.model.is_none() && req.speaker.is_none() && req.voice.is_none() {
         req.speaker = defaults.default_speaker.map(str::to_string);
     }
     let mut paths = files.iter().map(|f| Some(f.path.clone()));
@@ -299,9 +299,16 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 voice.speaker.clone_from(speaker);
             }
             Tuning::of(req).apply(&mut voice);
-            ggtts_qwen3_tts::engine::Qwen3Tts::load(model, codec, threads, voice)
-                .map(|e| Box::new(e) as Box<dyn Engine>)
-                .map_err(|e| e.to_string())
+            ggtts_qwen3_tts::engine::Qwen3Tts::load_with_reference(
+                model,
+                codec,
+                threads,
+                voice,
+                None,
+                req.voice.as_deref(),
+            )
+            .map(|e| Box::new(e) as Box<dyn Engine>)
+            .map_err(|e| e.to_string())
         }
         "kitten-tts-2" => {
             let codec = req.codec.as_ref().ok_or(

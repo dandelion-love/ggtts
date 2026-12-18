@@ -46,7 +46,25 @@ class GateTest(unittest.TestCase):
             self.contents[name] = b"notice"
         self.exports = set(gate.REQUIRED) | set(gate.REQUIRED_JNI)
 
-    def run_gate(self, entries=None):
+    def stage_icl(self):
+        for abi, machine in gate.ABIS.items():
+            data = elf(machine, b"reference")
+            (self.native / abi / gate.ICL_LIB).write_bytes(data)
+            self.contents[f"lib/{abi}/{gate.ICL_LIB}"] = data
+        for prefix, names, source in (
+            ("assets/icl", gate.ICL_ASSETS, self.root),
+            ("META-INF/ggtts/licenses", gate.ICL_NOTICES, self.root / "resources"),
+        ):
+            for name in names:
+                path = f"{prefix}/{name}"
+                data = name.encode()
+                staged = source / path
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(data)
+                self.contents[path] = data
+        self.exports.add(gate.ICL_JNI)
+
+    def run_gate(self, entries=None, require_icl=False):
         apk = self.root / "test.apk"
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
@@ -60,7 +78,7 @@ class GateTest(unittest.TestCase):
             pathlib.Path(cmd[3]).write_bytes(pathlib.Path(cmd[4]).read_bytes())
             return subprocess.CompletedProcess(cmd, 0)
         with patch.object(gate.subprocess, "run", side_effect=run):
-            gate.verify(apk, self.native, "nm", "strip")
+            gate.verify(apk, self.native, "nm", "strip", require_icl=require_icl)
 
     def test_positive(self):
         self.run_gate()
@@ -133,6 +151,48 @@ class GateTest(unittest.TestCase):
         notice = gate.LITERT_NOTICES[0]
         with self.assertRaisesRegex(ValueError, "licence notices"):
             self.run_gate([(k, v) for k, v in self.contents.items() if k != notice])
+
+    def test_complete_icl_package_passes(self):
+        self.stage_icl()
+        self.run_gate(require_icl=True)
+
+    def test_icl_resources_must_be_unique_and_match_staged_bytes(self):
+        self.stage_icl()
+        entries = list(self.contents.items())
+        for path, data in entries:
+            if path.startswith("assets/icl/") or path.rsplit("/", 1)[-1] in gate.ICL_NOTICES:
+                without = [(name, content) for name, content in entries if name != path]
+                for bad in (without, entries + [(path, data)], without + [(path, b"x" * len(data))]):
+                    with self.subTest(path=path), self.assertRaisesRegex(ValueError, path):
+                        self.run_gate(bad, require_icl=True)
+
+    def test_icl_library_is_required_for_exactly_both_abis(self):
+        self.stage_icl()
+        entries = list(self.contents.items())
+        for abi in gate.ABIS:
+            path = f"lib/{abi}/{gate.ICL_LIB}"
+            without = [(name, data) for name, data in entries if name != path]
+            for bad in (without, entries + [(path, self.contents[path])]):
+                with self.subTest(abi=abi), self.assertRaisesRegex(ValueError, gate.ICL_LIB):
+                    self.run_gate(bad, require_icl=True)
+        extra = (f"lib/armeabi-v7a/{gate.ICL_LIB}", elf(40))
+        with self.assertRaisesRegex(ValueError, gate.ICL_LIB):
+            self.run_gate(entries + [extra], require_icl=True)
+
+    def test_icl_library_must_match_architecture_and_stripped_bytes(self):
+        self.stage_icl()
+        path = f"lib/arm64-v8a/{gate.ICL_LIB}"
+        for data, message in ((elf(62), "architecture"), (elf(183), "stripped native build")):
+            bad = dict(self.contents)
+            bad[path] = data
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                self.run_gate(list(bad.items()), require_icl=True)
+
+    def test_icl_library_requires_encoder_jni(self):
+        self.stage_icl()
+        self.exports.remove(gate.ICL_JNI)
+        with self.assertRaisesRegex(ValueError, gate.ICL_JNI):
+            self.run_gate(require_icl=True)
 
     def test_fresh_input_missing_refused(self):
         (self.native / "x86_64" / "libggtts_ffi.so").unlink()

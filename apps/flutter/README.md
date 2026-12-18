@@ -6,6 +6,18 @@ never fills `ggtts_settings`: every setting travels in the options document, so 
 options table carries. This is the spike that decides the stack for the cross-platform demo app; see
 [the finding](../../docs/app/flutter-spike.md).
 
+## Voice references
+
+Open **Voice → Add or manage voices…** on the reader, even without a model.
+Read a Cantonese prompt or choose an existing WAV, M4A, FLAC or MP3 recording
+(up to 32 MB, subject to device playback support). Listen back, correct the
+transcript and name the voice. Only use recordings you have permission to use.
+
+The app stores the pair locally. Select a saved reference to replay or delete
+the app's copy. The original imported file stays in place. Saving leaves the reader voice unchanged.
+In an [Android build with the Qwen encoder](tool/icl/README.md), tap **Use** to
+prepare and select the voice. Standard builds omit the encoder.
+
 ## Build
 
 Flutter stable (tested with 3.50.0; the Windows build with 3.50.1) and the toolchains below. The native library is built first and is never

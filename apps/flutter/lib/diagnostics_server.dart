@@ -83,6 +83,7 @@ class DiagnosticsServer {
             '/download',
             '/speak',
             '/evidence_speak',
+            '/render',
             '/stop',
             '/pause',
             '/resume',

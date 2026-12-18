@@ -200,6 +200,65 @@ void main() {
       expect(found!.audioPath, endsWith('audio.flac'));
     });
 
+    test('a saved match survives reopening the library', () async {
+      final id = await stage(root, token(1), {replayKeyOption: 'k'});
+      final saved = await library.publish(id);
+      final reopened = SavedReads(root);
+      expect((await findReplay(reopened, 'k'))?.audioPath, saved.audioPath);
+      expect(await findReplay(reopened, 'different'), isNull);
+      expect(await reopened.completedPending(), isEmpty);
+    });
+
+    test('completion order wins across pending and saved reads', () async {
+      for (var i = 1; i <= 3; i++) {
+        await stage(root, token(i), {
+          replayKeyOption: 'k',
+        }, at: DateTime.utc(2026, 1, i));
+      }
+      await library.publish(token(1));
+      expect((await findReplay(library, 'k'))?.token, token(3));
+      final newest = await library.publish(token(3));
+      expect((await findReplay(library, 'k'))?.audioPath, newest.audioPath);
+      await library.publish(token(2));
+      expect((await findReplay(library, 'k'))?.audioPath, newest.audioPath);
+    });
+
+    test(
+      'missing audio and invalid saved metadata cannot mask a valid match',
+      () async {
+        for (var i = 1; i <= 3; i++) {
+          await stage(root, token(i), {
+            replayKeyOption: 'k',
+          }, at: DateTime.utc(2026, 1, i));
+          await library.publish(token(i));
+        }
+        File('${root.path}/${token(3)}/audio.flac').deleteSync();
+        File('${root.path}/${token(2)}/read.json').writeAsStringSync('broken');
+        expect((await findReplay(library, 'k'))?.token, token(1));
+        await library.delete(
+          (await library.list()).firstWhere((r) => r.id == token(1)),
+        );
+        expect(await findReplay(library, 'k'), isNull);
+      },
+    );
+
+    test('a tie keeps the pending take available to save', () async {
+      final at = DateTime.utc(2026, 1, 2);
+      await stage(root, token(1), {replayKeyOption: 'k'}, at: at);
+      await library.publish(token(1));
+      await stage(root, token(2), {replayKeyOption: 'k'}, at: at);
+      final match = await findReplay(library, 'k');
+      expect(match?.token, token(2));
+      expect(match?.pending, isTrue);
+    });
+
+    test('a saved read without a valid ready marker is skipped', () async {
+      await stage(root, token(1), {replayKeyOption: 'k'});
+      await library.publish(token(1));
+      File('${root.path}/${token(1)}/ready').writeAsStringSync('incomplete');
+      expect(await findReplay(library, 'k'), isNull);
+    });
+
     test('never a stage that did not finish', () async {
       await stage(root, token(1), {replayKeyOption: 'k'}, ready: false);
       expect(await findReplay(library, 'k'), isNull);

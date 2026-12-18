@@ -1,0 +1,277 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/voice_reference_store.dart';
+import 'package:ggtts_app/voice_references.dart';
+
+class MemoryStore extends VoiceStore {
+  MemoryStore() : super(Directory('.'));
+  final entries = <VoiceReference>[];
+  @override
+  Future<List<VoiceReference>> list() async => List.of(entries);
+  @override
+  Future<void> save(VoiceReference p) async {
+    entries.add(p);
+  }
+
+  @override
+  Future<void> remove(VoiceReference p) async {
+    entries.remove(p);
+  }
+}
+
+class FakeSound extends ReferenceAudio {
+  int picks = 0, plays = 0;
+  bool allow = true;
+  @override
+  Future<bool> start() async => allow;
+  @override
+  Future<VoiceSample> stop() async =>
+      const VoiceSample('take.wav', Duration(milliseconds: 6200));
+  @override
+  Future<VoiceSample?> pick() async =>
+      VoiceSample('file${++picks}.flac', const Duration(milliseconds: 5400));
+  @override
+  Future<void> play(VoiceSample s, void Function() done) async {
+    plays++;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late MemoryStore store;
+  late FakeSound sound;
+
+  Future<void> show(WidgetTester t, {double width = 390}) async {
+    store = MemoryStore();
+    sound = FakeSound();
+    t.view.physicalSize = Size(width, 820);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(
+      MaterialApp(
+        home: VoiceReferencesPage(store: store, sound: () => sound),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('Use selects the prepared voice and default clears it', (
+    t,
+  ) async {
+    final library = MemoryStore();
+    library.entries.add(
+      const VoiceReference(
+        'Local voice',
+        'Spoken text',
+        VoiceSample('private.wav', Duration(seconds: 5)),
+      ),
+    );
+    const channel = MethodChannel('ggtts/voice');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'prepare');
+      expect(call.arguments, {
+        'path': 'private.wav',
+        'transcript': 'Spoken text',
+      });
+      return 'private/icl-v1.json';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await t.pumpWidget(
+      MaterialApp(
+        home: ReadPage(
+          openVoiceStore: () async => library,
+          loadSettings: () async => {},
+          prepare: (_) async => {'schema': {}, 'capabilities': {}},
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final menu = find.byKey(const Key('voice'));
+    await t.ensureVisible(menu);
+    await t.tap(menu);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Add or manage voices…').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Use'));
+    await t.pumpAndSettle();
+    expect(find.text('Local voice'), findsOneWidget);
+    await t.tap(menu);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Model default').last);
+    await t.pumpAndSettle();
+    expect(find.text('Local voice'), findsNothing);
+    expect(find.text('Model default'), findsOneWidget);
+  });
+
+  for (final hasSpeakers in [true, false]) {
+    testWidgets(
+      'Manage voices preserves reader selection, speakers: $hasSpeakers',
+      (t) async {
+        final library = MemoryStore();
+        await t.pumpWidget(
+          MaterialApp(
+            home: ReadPage(
+              openVoiceStore: () async => library,
+              loadSettings: () async => {},
+              prepare: (_) async => {
+                'schema': {
+                  'properties': {
+                    'load': {
+                      'properties': {'speaker': {}},
+                    },
+                  },
+                },
+                'capabilities': {
+                  'speaker_names': hasSpeakers
+                      ? ['speaker A', 'speaker B']
+                      : <String>[],
+                },
+              },
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        final menu = find.byKey(const Key('voice'));
+        await t.ensureVisible(menu);
+        if (hasSpeakers) {
+          await t.tap(menu);
+          await t.pumpAndSettle();
+          await t.tap(find.text('speaker B').last);
+          await t.pumpAndSettle();
+        }
+        await t.tap(menu);
+        await t.pumpAndSettle();
+        await t.tap(find.text('Add or manage voices…').last);
+        await t.pumpAndSettle();
+        expect(find.byType(VoiceReferencesPage), findsOneWidget);
+        await t.pageBack();
+        await t.pumpAndSettle();
+        expect(
+          find.text(hasSpeakers ? 'speaker B' : 'Model default'),
+          findsOneWidget,
+        );
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+
+  Future<void> tap(WidgetTester t, String s) async {
+    final f = find.text(s);
+    await t.ensureVisible(f);
+    await t.pumpAndSettle();
+    await t.tap(f);
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('Guided recording, review, playback, save and delete', (t) async {
+    await show(t);
+    await tap(t, 'Record a voice');
+    await tap(t, 'Another sentence');
+    expect(find.text(referencePrompts[1]), findsOneWidget);
+    await t.tap(find.byTooltip('Start recording'));
+    await t.pump(const Duration(milliseconds: 500));
+    await t.tap(find.byTooltip('Stop recording'));
+    await t.pumpAndSettle();
+    await tap(t, 'Continue');
+    await t.tap(find.byTooltip('Play recording'));
+    await t.pumpAndSettle();
+    expect(sound.plays, 1);
+    await t.tap(find.byTooltip('Stop playback'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).first, 'Evening voice');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.tap(find.byType(Checkbox));
+    await t.pumpAndSettle();
+    await tap(t, 'Save reference');
+    expect(store.entries.single.transcript, referencePrompts[1]);
+    await t.pump(const Duration(seconds: 5));
+    await t.pumpAndSettle();
+    await tap(t, 'Evening voice');
+    await t.tap(find.byTooltip('Play recording'));
+    await t.pumpAndSettle();
+    expect(sound.plays, 2);
+    await t.tap(find.byTooltip('Stop playback'));
+    await t.pumpAndSettle();
+    await tap(t, 'Delete reference');
+    await tap(t, 'Delete');
+    expect(store.entries, isEmpty);
+  });
+  testWidgets('Import, replace audio and correct transcript', (t) async {
+    await show(t);
+    await tap(t, 'Import a recording');
+    await t.enterText(find.byType(TextField), referencePrompts[2]);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.pumpAndSettle();
+    await tap(t, 'Choose audio file');
+    await tap(t, 'Replace recording');
+    await tap(t, 'Continue');
+    await t.enterText(find.byType(TextField).first, 'Morning');
+    await t.tap(find.byType(Checkbox));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, 'Corrected');
+    await t.pumpAndSettle();
+    expect(t.widget<Checkbox>(find.byType(Checkbox)).value, false);
+    await t.tap(find.byType(Checkbox));
+    await t.pumpAndSettle();
+    await tap(t, 'Save reference');
+    expect(store.entries.single.sample.path, 'file2.flac');
+    expect(store.entries.single.transcript, 'Corrected');
+  });
+  testWidgets('An empty transcript cannot advance after importing a clip', (
+    t,
+  ) async {
+    await show(t);
+    await tap(t, 'Import a recording');
+    await tap(t, 'Choose audio file');
+    await t.scrollUntilVisible(
+      find.text('Continue'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tap(t, 'Continue');
+    expect(find.text('Review voice'), findsNothing);
+    expect(store.entries, isEmpty);
+  });
+  testWidgets('Small phone and denied microphone', (t) async {
+    await show(t, width: 320);
+    sound.allow = false;
+    await tap(t, 'Record a voice');
+    await t.tap(find.byTooltip('Start recording'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Allow microphone'), findsOneWidget);
+    expect(store.entries, isEmpty);
+  });
+  test(
+    'Private library persists a copy and preserves the imported original',
+    () async {
+      final d = await Directory.systemTemp.createTemp();
+      try {
+        final db = VoiceStore(await Directory('${d.path}/voices').create());
+        final input = await File('${d.path}/test.wav').writeAsBytes([1, 2, 3]);
+        await db.save(
+          VoiceReference(
+            'a',
+            'b',
+            VoiceSample(input.path, const Duration(seconds: 5)),
+          ),
+        );
+        final saved = (await db.list()).single;
+        expect(await File(saved.sample.path).readAsBytes(), [1, 2, 3]);
+        await db.remove(saved);
+        expect(await db.list(), isEmpty);
+        expect(await input.exists(), true);
+      } finally {
+        await d.delete(recursive: true);
+      }
+    },
+  );
+}

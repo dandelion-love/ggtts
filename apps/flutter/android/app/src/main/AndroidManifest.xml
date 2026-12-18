@@ -1,6 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application
+        android:fullBackupContent="@xml/voice_backup"
+        android:dataExtractionRules="@xml/voice_extraction"
         android:label="ggtts"
         android:roundIcon="@mipmap/ic_launcher"
         android:name="${applicationName}"

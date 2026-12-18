@@ -1,3 +1,5 @@
+import 'app_strings.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'live_benchmark.dart';
@@ -28,9 +30,32 @@ class LiveBenchmarkReadList extends StatelessWidget {
       final actualLength = fixture?.text.runes.length;
       return ListTile(
         key: Key('benchmark-read-${read.id}'),
-        title: Text('${read.id} · attempt ${read.attempt ?? index + 1}'),
+        title: Text(
+          appStrings(context).viewAttempt(
+            (read.id).toString(),
+            (read.attempt ?? index + 1).toString(),
+          ),
+        ),
         subtitle: Text(
-          '${fixture == null ? 'Fixture unavailable' : 'Fixture ${fixture.id}'} · ${actualLength == null ? 'actual length unknown' : '$actualLength Unicode characters'} · ${read.completed ? 'read completed' : 'read incomplete'} · gate verdict not recorded · trace ${read.timingTraceStatus}${read.timingUnavailableReason == null ? '' : ' · ${read.timingUnavailableReason}'}',
+          appStrings(context).viewFixtureSummary(
+            (fixture == null
+                    ? appStrings(context).viewMissingFixture
+                    : appStrings(context).viewFixture(fixture.id))
+                .toString(),
+            (actualLength == null
+                    ? appStrings(context).viewMissingLength
+                    : appStrings(context).viewLength(actualLength.toString()))
+                .toString(),
+            (read.completed
+                    ? appStrings(context).viewComplete
+                    : appStrings(context).viewIncomplete)
+                .toString(),
+            (read.timingTraceStatus).toString(),
+            (read.timingUnavailableReason == null
+                    ? ''
+                    : ' · ${read.timingUnavailableReason}')
+                .toString(),
+          ),
         ),
         trailing: const Icon(Icons.chevron_right),
         onTap: fixture == null || read.timingTraceStatus != 'captured'

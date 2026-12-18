@@ -196,6 +196,11 @@ void main() {
     await t.pump(const Duration(seconds: 5));
     await t.pumpAndSettle();
     await tap(t, 'Evening voice');
+    await t.tap(find.byTooltip('Play recording'));
+    await t.pumpAndSettle();
+    expect(sound.plays, 2);
+    await t.tap(find.byTooltip('Stop playback'));
+    await t.pumpAndSettle();
     await tap(t, 'Delete reference');
     await tap(t, 'Delete');
     expect(store.entries, isEmpty);

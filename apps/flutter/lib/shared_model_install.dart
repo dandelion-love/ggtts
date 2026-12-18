@@ -18,6 +18,34 @@ typedef ModelDestination = Future<ModelWriteTransaction> Function(
   PublishedModelFile file,
 );
 
+/// Recover provider documents after an app reinstall or a folder change.
+/// The platform returns a URI only after checking the published length and
+/// digest. Persist each hit independently so a retry can resume offline.
+Future<SharedModelInventory> recoverSharedModel({
+  required SharedModelInventoryStore store,
+  required SharedModelInventory inventory,
+  required Uri tree,
+  required PublishedModel model,
+  required SharedInstallPlan plan,
+  required bool fetchOptional,
+  required bool Function() stopped,
+  Future<Uri?> Function(Uri, PublishedModelFile) find = findVerifiedSharedModel,
+}) async {
+  if (!fetchOptional && inventory.documentsFor(tree, model) != null) {
+    return inventory;
+  }
+  for (final file in inventory.missingFilesFor(tree, model)) {
+    if (!plan.fetches(file, asked: fetchOptional)) continue;
+    if (stopped()) throw const ModelTransferCancelled();
+    final uri = await find(tree, file);
+    if (stopped()) throw const ModelTransferCancelled();
+    if (uri == null) continue;
+    inventory = inventory.record(tree, model, file, uri);
+    await store.save(inventory);
+  }
+  return inventory;
+}
+
 /// Download each missing, pinned file into the user's shared folder. Each
 /// published document is recorded before moving on to the next file. With
 /// `wants`, a file it refuses is not fetched: the device profile's choice of

@@ -752,7 +752,10 @@
   "readerDecoderCannotOpen": "The model’s audio decoder could not be opened. Check your model files.",
   "readerDeviceUnavailable": "The selected device is unavailable. Choose another device in settings.",
   "readerPrepareFailedCheck": "The model could not be prepared. Check your settings and try again.",
-  "readerDownloadShared": "Download the model to a shared folder.",
+  "readerCheckingFiles": "Checking existing model files…",
+  "readerFolderIncomplete": "Some model files are missing or do not match this release.",
+  "readerUseFolder": "Use existing folder",
+  "readerDownloadShared": "Choose a folder with model files or download a model.",
   "readerModelNotDownloaded": "Model not downloaded yet.",
   "readerPrepareFailedStatus": "Model preparation failed. Check the error and retry.",
   "readerChangeFolderFailed": "Could not change the shared model folder.",
@@ -813,6 +816,9 @@
       }
     }
   },
+  "readerReadToEnd": "Read to end of book",
+  "readerCurrentChapterCharacters": "{count, plural, one{{count} character in this chapter} other{{count} characters in this chapter}}",
+  "@readerCurrentChapterCharacters": {"placeholders": {"count": {"type": "int"}}},
   "readerChapterCharacters": "{count, plural, one{{count} character from this chapter} other{{count} characters from this chapter}}",
   "@readerChapterCharacters": {
     "placeholders": {
@@ -1153,7 +1159,12 @@
     }
   },
   "playerCleanupError": "Completed playback could not stop. Restart the app before playing again.",
-  "readerLicenceDetails": "Model and voice licence details are not available from this engine. Consult the source of each model or voice.",
+  "licenceThirdParty": "Third-party notices",
+  "licencePackages": "Flutter and package licences",
+  "licenceModels": "Published models and voices",
+  "licenceVoices": "Expand a model to see each file and its source. The catalogue does not list separate voice terms. For custom models and recordings, check the source and the speaker’s permission.",
+  "licenceMissing": "No file licences reported for this model.",
+  "licenceReadError": "Could not open this notice.",
   "readerBenchmarkPlayingHint": "Playing the fixed passage. Stop ends the current read when supported and preserves completed results.",
   "readerBenchmarkUnavailable": "unavailable",
   "readerReportMissing": "Report could not be saved.",

@@ -66,11 +66,11 @@
       "label": "Reuse verified files",
       "example": "cache",
       "evidence": {
-        "kind": "source",
-        "path": "docs/flutter-reader-design.md",
-        "anchor": "When available, verified files from the old private cache"
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_model_install_test.dart",
+        "anchor": "existing folder restores a complete model without downloading"
       },
-      "limit": "Design documents Android cache migration and its provider limits."
+      "limit": "Injected document lookup and persisted inventory. No physical provider run."
     },
     {
       "id": "ready",
@@ -149,8 +149,13 @@
     ],
     [
       "catalog",
-      "Files already available",
+      "Use existing folder",
       "cache"
+    ],
+    [
+      "cache",
+      "Download missing files",
+      "download"
     ],
     [
       "cache",

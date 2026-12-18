@@ -8,6 +8,8 @@ import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
 import 'package:ggtts_app/voice_references.dart';
 
+import 'read_control_integration_test.dart' show Harness;
+
 class MemoryStore extends VoiceStore {
   MemoryStore() : super(Directory('.'));
   final entries = <VoiceReference>[];
@@ -65,6 +67,8 @@ void main() {
   testWidgets('Use selects the prepared voice and default clears it', (
     t,
   ) async {
+    final worker = ResidentWorkerClient();
+    var releases = 0;
     final library = MemoryStore();
     library.entries.add(
       const VoiceReference(
@@ -85,14 +89,23 @@ void main() {
       return 'private/icl-v1.json';
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    await t.pumpWidget(
-      MaterialApp(
-        home: ReadPage(
-          openVoiceStore: () async => library,
-          loadSettings: () async => {},
-          prepare: (_) async => {'schema': {}, 'capabilities': {}},
-        ),
-      ),
+    final harness = await Harness.start(
+      t,
+      resident: worker,
+      sharedDocument: (document, offline) async {
+        worker.adoptModelLease(() async {
+          releases++;
+        });
+        return {
+          'load': {
+            'model': '/proc/self/fd/17',
+            'codec': '/proc/self/fd/18',
+            'codec_litert': '/proc/self/fd/19',
+            'engine': 'qwen3-tts',
+          },
+        };
+      },
+      openVoiceStore: () async => library,
     );
     await t.pumpAndSettle();
     final menu = find.byKey(const Key('voice'));
@@ -104,12 +117,31 @@ void main() {
     await t.tap(find.text('Use'));
     await t.pumpAndSettle();
     expect(find.text('Local voice'), findsOneWidget);
+    expect(releases, 0, reason: 'Use must keep the prepared model files open');
+    await harness.speak();
+    await harness.waitFor('worker');
+    final request = harness.events.whereType<Map>().firstWhere(
+      (event) => event['kind'] == 'render_request',
+    );
+    final load = (request['load'] as Map)['load'] as Map;
+    expect(load['voice'], 'private/icl-v1.json');
+    expect(load['model'], '/proc/self/fd/17');
+    expect(load['codec'], '/proc/self/fd/18');
+    expect(load['codec_litert'], '/proc/self/fd/19');
+    expect(releases, 0);
+    harness.worker!.send('stopped');
+    await harness.waitText('Read stopped.');
+    await harness.waitSpeakReady();
+    await t.ensureVisible(menu);
     await t.tap(menu);
     await t.pumpAndSettle();
     await t.tap(find.text('Model default').last);
     await t.pumpAndSettle();
     expect(find.text('Local voice'), findsNothing);
     expect(find.text('Model default'), findsOneWidget);
+    expect(releases, 0);
+    await harness.close();
+    expect(releases, 1);
   });
 
   for (final hasSpeakers in [true, false]) {

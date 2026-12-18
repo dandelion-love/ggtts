@@ -44,6 +44,7 @@ import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
 import 'android_model_binding.dart';
 import 'model_catalog.dart';
+import 'licence_page.dart';
 import 'shared_model_binding.dart';
 import 'shared_model_install.dart';
 import 'shared_model_inventory.dart';
@@ -1372,8 +1373,8 @@ class _NativePrepareCancellation implements PrepareCancellation {
   void close() => _api.free(token);
 }
 
-class _SharedModelMissing implements Exception {
-  const _SharedModelMissing({this.hasFolder = false});
+class SharedModelMissing implements Exception {
+  const SharedModelMissing({this.hasFolder = false});
   final bool hasFolder;
 }
 
@@ -1418,6 +1419,7 @@ class ReadPage extends StatefulWidget {
     this.controlEntry,
     this.renderEntry = renderWorker,
     this.residentEntry,
+    this.residentForTesting,
     this.queueMonitorEntry = queueMonitorWorker,
     this.readDirectory,
     this.pendingScan,
@@ -1460,6 +1462,8 @@ class ReadPage extends StatefulWidget {
   final void Function(SendPort)? controlEntry;
   final void Function(Map<String, Object?>) renderEntry;
   final void Function(SendPort)? residentEntry;
+  @visibleForTesting
+  final ResidentWorkerClient? residentForTesting;
   final void Function(Map<String, Object?>) queueMonitorEntry;
   final Future<Directory> Function()? readDirectory;
   @visibleForTesting
@@ -1611,7 +1615,11 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
     text.readerDeviceUnavailable,
   "The model could not be prepared. Check your settings and try again." =>
     text.readerPrepareFailedCheck,
-  "Download the model to a shared folder." => text.readerDownloadShared,
+  "Checking existing model files…" => text.readerCheckingFiles,
+  "Choose a folder with model files or download a model." =>
+    text.readerDownloadShared,
+  "Some model files are missing or do not match this release." =>
+    text.readerFolderIncomplete,
   "Model not downloaded yet." => text.readerModelNotDownloaded,
   "Model preparation failed. Check the error and retry." =>
     text.readerPrepareFailedStatus,
@@ -1923,13 +1931,15 @@ class _ReadPageState extends State<ReadPage>
         return;
       }
       if (!mounted) return;
+      // Each saved reference has its own immutable prepared path. The next
+      // read changes load.voice and ResidentModel replaces the native handle.
+      // Full invalidation would also close the files in _sharedModelLoad.
       setState(() {
         _clone = selected;
         _speaker = null;
         _speakerPicked = true;
         _voiceMenuRevision++;
       });
-      await _resident.invalidate();
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -2016,6 +2026,8 @@ class _ReadPageState extends State<ReadPage>
   String? _activeBenchmarkModel;
   ImportedBook? _importedBook;
   int _chapter = 0;
+  bool _readToEnd = false;
+  bool _countedToEnd = false;
   ImportedBook? _restartBook;
   int? _restartChapter;
   int? _activeStartChapter;
@@ -2033,14 +2045,7 @@ class _ReadPageState extends State<ReadPage>
   void _updateTextCounts() {
     final text = _text.text;
     final book = _importedBook;
-    if (!identical(book, _countedBook)) {
-      _chapterMetrics =
-          book != null &&
-              book.chapterOffsets.isNotEmpty &&
-              book.chapterOffsets.length == book.chapterTitles.length
-          ? ChapterTextMetrics(book)
-          : null;
-    }
+    if (!identical(book, _countedBook)) _chapterMetrics = null;
     if (book == null) {
       _visibleChapterBook = null;
       _visibleChapterIndex = null;
@@ -2048,19 +2053,30 @@ class _ReadPageState extends State<ReadPage>
     }
     if (identical(text, _countedText) &&
         identical(book, _countedBook) &&
-        (book == null || _countedChapter == _chapter))
+        (book == null ||
+            (_countedChapter == _chapter && _countedToEnd == _readToEnd)))
       return;
     _countedText = text;
     _countedBook = book;
     _countedChapter = book == null ? null : _chapter;
-    final metrics = _chapterMetrics;
-    if (metrics != null) {
-      _countedCharacters = metrics.characters[_chapter];
-      _countedReadable = metrics.readable[_chapter];
-    } else {
-      _countedCharacters = text.runes.length;
-      _countedReadable = text.trim().isNotEmpty;
+    _countedToEnd = _readToEnd;
+    if (book != null &&
+        book.chapterOffsets.isNotEmpty &&
+        book.chapterOffsets.length == book.chapterTitles.length) {
+      if (_readToEnd) {
+        // Only continuous reading needs an index over the rest of the book.
+        final metrics = _chapterMetrics ??= ChapterTextMetrics(book);
+        _countedCharacters = metrics.characters[_chapter];
+        _countedReadable = metrics.readable[_chapter];
+        return;
+      }
+      final chapter = _currentChapterText(book);
+      _countedCharacters = chapter.runes.length;
+      _countedReadable = chapter.trim().isNotEmpty;
+      return;
     }
+    _countedCharacters = text.runes.length;
+    _countedReadable = text.trim().isNotEmpty;
   }
 
   String _currentChapterText(ImportedBook book) {
@@ -2076,9 +2092,11 @@ class _ReadPageState extends State<ReadPage>
   @override
   void initState() {
     super.initState();
-    _resident = ResidentWorkerClient(
-      entry: widget.residentEntry ?? residentEngineWorker,
-    );
+    _resident =
+        widget.residentForTesting ??
+        ResidentWorkerClient(
+          entry: widget.residentEntry ?? residentEngineWorker,
+        );
     _sharedInbox = widget.sharedTextInbox ?? platformSharedTextInbox();
     _sharedInbox?.onAvailable(_pollSharedText);
     _pollSharedText();
@@ -2201,6 +2219,7 @@ class _ReadPageState extends State<ReadPage>
           _text.text = book.text;
           _importedBook = book;
           _chapter = 0;
+          _readToEnd = false;
           _followingRange = null;
         });
         return {'ok': true, 'chapters': book.chapterChunks};
@@ -2558,7 +2577,7 @@ class _ReadPageState extends State<ReadPage>
     var inventory = await store.load();
     var tree = inventory.preferredTree;
     if (tree == null) {
-      if (offline) throw const _SharedModelMissing();
+      if (offline) throw const SharedModelMissing();
       tree = await _pickSharedFolder();
       if (tree == null) throw const _SharedFolderCancelled();
       inventory = inventory.prefer(tree);
@@ -2573,11 +2592,31 @@ class _ReadPageState extends State<ReadPage>
     _cleanupDecoder = decoderFiles.length == 1
         ? (store, tree, model, decoderFiles.single)
         : null;
+    final plan = SharedInstallPlan(profile, load);
+    if (inventory.documentsFor(tree, model) == null || fetchOptional) {
+      setState(() => _status = 'Checking existing model files…');
+    }
+    try {
+      inventory = await recoverSharedModel(
+        store: store,
+        inventory: inventory,
+        tree: tree,
+        model: model,
+        plan: plan,
+        fetchOptional: fetchOptional && !reconfigure,
+        stopped: () => _prepareStopped || !mounted,
+      );
+    } on ModelTransferCancelled {
+      rethrow;
+    } catch (error) {
+      throw SharedModelUnavailable(tree, model.id, error);
+    }
+    if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final done = await installForProfile(
       inventory: inventory,
       tree: tree,
       model: model,
-      plan: SharedInstallPlan(profile, load),
+      plan: plan,
       fetchOptional: fetchOptional,
       reconfigure: reconfigure,
       offline: offline,
@@ -2619,11 +2658,11 @@ class _ReadPageState extends State<ReadPage>
         );
       },
     );
-    if (done.needsDownload) throw const _SharedModelMissing(hasFolder: true);
+    if (done.needsDownload) throw const SharedModelMissing(hasFolder: true);
     inventory = done.inventory;
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final files = inventory.documentsFor(tree, model, load: load);
-    if (files == null) throw const _SharedModelMissing(hasFolder: true);
+    if (files == null) throw const SharedModelMissing(hasFolder: true);
     if (mounted) {
       setState(() {
         _decoderOffer = done.offerBytes == 0 ? null : done.offerBytes;
@@ -3100,11 +3139,11 @@ class _ReadPageState extends State<ReadPage>
               _unavailableSharedModel = error;
             }
             _missingCachedModel =
-                error is _SharedModelMissing ||
+                error is SharedModelMissing ||
                 (offline && isMissingCachedModel(error));
-            _missingSharedModel = error is _SharedModelMissing;
+            _missingSharedModel = error is SharedModelMissing;
             _sharedFolderChosen =
-                error is _SharedModelMissing && error.hasFolder;
+                error is SharedModelMissing && error.hasFolder;
             _errorDetails = _missingCachedModel ? null : error.toString();
             _showErrorDetails = false;
             _codecRuntimeRefused = isCodecRuntimeRefusal(error);
@@ -3130,7 +3169,9 @@ class _ReadPageState extends State<ReadPage>
             _detailsErrorLabel = _error;
             _status = _missingCachedModel
                 ? (_missingSharedModel
-                      ? 'Download the model to a shared folder.'
+                      ? (_sharedFolderChosen
+                            ? 'Some model files are missing or do not match this release.'
+                            : 'Choose a folder with model files or download a model.')
                       : 'Model not downloaded yet.')
                 : 'Model preparation failed. Check the error and retry.';
           }
@@ -3175,7 +3216,12 @@ class _ReadPageState extends State<ReadPage>
         initialTree: current.preferredTree,
       );
       if (folder != null) {
-        final inventory = await store.load();
+        var inventory = await store.load();
+        final unavailable = _unavailableSharedModel;
+        if (unavailable != null && unavailable.tree == folder) {
+          // A provider may have replaced a document under the same name.
+          inventory = inventory.forget(folder, unavailable.model);
+        }
         await store.save(inventory.prefer(folder));
         changed = true;
       }
@@ -3388,6 +3434,7 @@ class _ReadPageState extends State<ReadPage>
           _text.text = book!.text;
           _importedBook = book;
           _chapter = 0;
+          _readToEnd = false;
           _followingRange = null;
         });
       }
@@ -3936,13 +3983,15 @@ class _ReadPageState extends State<ReadPage>
     final text =
         benchmarkText ??
         (book != null && book.chapterOffsets.length == book.chapterTitles.length
-            ? book.fromChapter(_chapter)
+            ? (_readToEnd
+                  ? book.fromChapter(_chapter)
+                  : _currentChapterText(book))
             : _text.text);
     _diagnosticInputText = text;
     _diagnosticClipType = benchmarkText != null
         ? 'Public benchmark fixture'
         : book != null
-        ? 'EPUB chapter'
+        ? (_readToEnd ? 'EPUB from chapter to end' : 'EPUB chapter')
         : 'Reader input';
     _diagnosticAttempt = queueReadId;
     _diagnosticFixtureId = benchmarkText == null
@@ -3950,7 +3999,9 @@ class _ReadPageState extends State<ReadPage>
         : _activeBenchmarkFixtureId;
     _diagnosticSource = benchmarkText == null
         ? book != null
-              ? 'Local EPUB chapter'
+              ? (_readToEnd
+                    ? 'Local EPUB from chapter to end'
+                    : 'Local EPUB chapter')
               : 'Reader input · source metadata unavailable'
         : _activeBenchmarkSource ??
               'Public benchmark fixture source unavailable';
@@ -6412,8 +6463,9 @@ class _ReadPageState extends State<ReadPage>
           ),
           IconButton(
             tooltip: strings.readerLicences,
-            onPressed: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const LicencePage())),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => LicencePage(models: _catalog)),
+            ),
             icon: const Icon(Icons.info_outline),
           ),
           IconButton(
@@ -7032,13 +7084,16 @@ class _ReadPageState extends State<ReadPage>
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              if ((_missingSharedModel &&
-                                      _sharedFolderChosen) ||
+                              if (_missingSharedModel ||
                                   _unavailableSharedModel != null)
                                 OutlinedButton.icon(
                                   onPressed: _busy ? null : _changeSharedFolder,
                                   icon: const Icon(Icons.folder_open),
-                                  label: Text(strings.readerChangeFolder),
+                                  label: Text(
+                                    _missingSharedModel && !_sharedFolderChosen
+                                        ? strings.readerUseFolder
+                                        : strings.readerChangeFolder,
+                                  ),
                                 ),
                               if (_unavailableSharedModel != null)
                                 OutlinedButton(
@@ -7053,7 +7108,7 @@ class _ReadPageState extends State<ReadPage>
                                       ? null
                                       : () => _prepare(offline: false),
                                   child: Text(
-                                    _missingSharedModel
+                                    _missingSharedModel && !_sharedFolderChosen
                                         ? strings.readerDownloadModel
                                         : strings.readerDownloadMissing,
                                   ),
@@ -7212,6 +7267,16 @@ class _ReadPageState extends State<ReadPage>
                         ),
                       ],
                     ),
+                    if (_importedBook!.chapterTitles.length > 1)
+                      SwitchListTile(
+                        key: const Key('read_to_end'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(strings.readerReadToEnd),
+                        value: _readToEnd,
+                        onChanged: _busy
+                            ? null
+                            : (value) => setState(() => _readToEnd = value),
+                      ),
                     Wrap(
                       key: const Key('chapter_follow_controls'),
                       spacing: 12,
@@ -7315,7 +7380,11 @@ class _ReadPageState extends State<ReadPage>
                       final count = Text(
                         _importedBook == null
                             ? strings.readerCharacters(_countedCharacters)
-                            : strings.readerChapterCharacters(
+                            : _readToEnd
+                            ? strings.readerChapterCharacters(
+                                _countedCharacters,
+                              )
+                            : strings.readerCurrentChapterCharacters(
                                 _countedCharacters,
                               ),
                         key: const Key('char_count'),
@@ -7539,18 +7608,6 @@ class _ReadPageState extends State<ReadPage>
         ? RepaintBoundary(key: _diagnosticBoundary, child: page)
         : page;
   }
-}
-
-class LicencePage extends StatelessWidget {
-  const LicencePage({super.key});
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(appStrings(context).readerLicences)),
-    body: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Text(appStrings(context).readerLicenceDetails),
-    ),
-  );
 }
 
 /// What installing `model` downloads: its required files and, on a build

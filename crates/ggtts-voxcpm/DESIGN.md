@@ -34,10 +34,22 @@ It needs no compute backend, so it runs in the default workspace build and in CI
 (`tests/layout.rs`). The four released files below pass it, which is the check that the derived shapes are the real
 ones.
 
+**The tokenizer (`src/tokenizer.rs`).** The vocabulary and merges are read from the model file. The text is encoded
+by byte pairs over the whole string, with a word-start mark for each space and one at the front, and a character
+outside the vocabulary as its UTF-8 bytes. VoxCPM's own step follows: a token that is two or more CJK ideographs is
+replaced by its characters, so Chinese is read one character a step. The request's tokens are these and then the
+audio-start token (101).
+
+It gives the reference implementation's ids on the 37 fixture texts (2,391 ids) for both models
+(`tests/tokens.rs`, which needs a model file; `fixtures/tokens/README.md` says how the reference ids were made).
+One difference is deliberate: the reference reads the spelling of a control token in the text (`<s>`,
+`<|im_end|>`) as that control token; this engine reads it as ordinary characters, so a story's text cannot inject
+the tokens that start and end audio.
+
 ## What is not built yet
 
 The generator (the language models, local encoder and flow head on ggml, seeded noise, the parity check against the
-reference implementation), the decoder (the VAE), voice cloning and the engine's registry row. The engine is not
+reference implementation's latents), the decoder (the VAE), voice cloning and the engine's registry row. The engine is not
 listed in the registry until it can render: a row there offers the engine on every front end.
 
 ## The model file layout

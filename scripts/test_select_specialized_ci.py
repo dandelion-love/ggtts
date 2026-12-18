@@ -394,6 +394,8 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(select([".github/workflows/release.yml"]), {"package", "release", "python", "android"})
         self.assertEqual(select(["apps/flutter/lib/main.dart"]), {"android"})
         self.assertEqual(select(["scripts/release_android.sh"]), {"android"})
+        self.assertEqual(select(["scripts/android_signing.sh"]), {"android"})
+        self.assertEqual(select(["scripts/test_android_signing.sh"]), {"android"})
         self.assertEqual(select(["scripts/package_cuda_release.sh"]), {"package", "release"})
         self.assertEqual(select(["scripts/release_smoke.sh"]), {"package", "release"})
         self.assertEqual(select(["scripts/buildinfo_engines.sh"]), {"ggml", "release"})

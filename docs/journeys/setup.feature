@@ -32,9 +32,10 @@ Feature: Install and prepare a voice
 
   @cache
   Scenario: Reuse verified files
-    Given verified files are already present
-    When I prepare the same release again
-    Then the resolver can reuse the verified assets
+    Given Android has lost its inventory but the published files remain
+    When I choose Use existing folder and select their folder
+    Then matching files are verified and reused offline
+    And I can choose to download only missing files if the set is incomplete
 
   @ready
   Scenario: Prepare the selected release

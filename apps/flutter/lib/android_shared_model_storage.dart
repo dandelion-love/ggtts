@@ -26,6 +26,27 @@ Future<Uri?> chooseSharedModelFolder({
   return uri;
 }
 
+/// Look only inside the selected tree. The Android reader verifies the pin
+/// on a seekable descriptor before returning the document.
+Future<Uri?> findVerifiedSharedModel(
+  Uri tree,
+  PublishedModelFile file, {
+  MethodChannel channel = const MethodChannel('ggtts/shared_model_storage'),
+}) async {
+  final result = await channel.invokeMethod<String>('findVerified', {
+    'tree': tree.toString(),
+    'filename': file.filename,
+    'size': file.sizeBytes,
+    'sha256': file.sha256,
+  });
+  if (result == null) return null;
+  final uri = Uri.parse(result);
+  if (uri.scheme != 'content' || uri.authority != tree.authority) {
+    throw StateError('The folder returned an invalid document.');
+  }
+  return uri;
+}
+
 class SharedModelDocument {
   const SharedModelDocument({
     required this.role,

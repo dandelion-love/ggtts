@@ -59,19 +59,19 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Finish a recording | — | [Finish a recording](library.feature#L4) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L19) | — |
-| Speak the same text | — | [Speak the same text](library.feature#L10) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L922) | — |
-| Render a fresh copy | — | [Render a fresh copy](library.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L922) | — |
-| Recover from player failure | — | [Recover from player failure](library.feature#L22) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L894) | — |
+| Speak the same text | — | [Speak the same text](library.feature#L10) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L970) | — |
+| Render a fresh copy | — | [Render a fresh copy](library.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L970) | — |
+| Recover from player failure | — | [Recover from player failure](library.feature#L22) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L942) | — |
 | Reopen pending reads | — | [Reopen pending reads](library.feature#L28) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L117) | — |
 | Discard pending audio | — | [Discard pending audio](library.feature#L34) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L70) | — |
-| Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1146) | — |
-| Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L959) | — |
+| Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1194) | — |
+| Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1007) | — |
 | Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L55) — Playback call only. Audible output unverified. | — |
 | Remove a missing entry | — | [Remove a missing entry](library.feature#L71) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L9) | — |
 | Delete a saved recording | — | [Delete a saved recording](library.feature#L77) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L170) — Control visibility only. No deletion observation here. | — |
-| Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1008) | — |
+| Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1056) | — |
 | Compare saved and pending takes | — | [Compare saved and pending takes](library.feature#L59) | [Flutter](../../apps/flutter/test/replay_test.dart#L212) | — |
-| Stop while opening a saved file | — | [Stop while opening a saved file](library.feature#L83) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1064) | — |
+| Stop while opening a saved file | — | [Stop while opening a saved file](library.feature#L83) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1112) | — |
 
 [Journey source](library.json) · [How to update](README.md)
 

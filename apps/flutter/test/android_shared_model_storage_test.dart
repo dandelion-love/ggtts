@@ -25,6 +25,31 @@ void main() {
   final tree = Uri.parse('content://provider/tree/models');
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+  test('discovery sends the complete pin and refuses foreign URIs', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'findVerified');
+      expect(call.arguments, {
+        'tree': tree.toString(),
+        'filename': file.filename,
+        'size': file.sizeBytes,
+        'sha256': file.sha256,
+      });
+      return 'content://provider/document/verified';
+    });
+    expect(
+      await findVerifiedSharedModel(tree, file, channel: channel),
+      Uri.parse('content://provider/document/verified'),
+    );
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => 'content://foreign/document/verified',
+    );
+    await expectLater(
+      findVerifiedSharedModel(tree, file, channel: channel),
+      throwsStateError,
+    );
+  });
+
   test(
     'folder selection handles cancel, a granted URI, and an invalid result',
     () async {

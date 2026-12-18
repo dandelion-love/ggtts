@@ -1,6 +1,8 @@
 # Clone a voice
 
-Choose **Voice → Add or manage voices…**. Record a prompt or import a clip with the exact words spoken. Listen back before confirming permission and saving. **Save reference** keeps the pair on the device. **Use** prepares it and changes the reader voice. Choosing **Model default** keeps the reference available. Continue to [Reader](reader.md) to explore Speak and Render.
+Choose **Voice → Add or manage voices…**. Record a prompt or import a clip with the exact words spoken. Listen back before confirming permission and saving. **Save reference** keeps the pair on the device. **Use** prepares it and changes the reader voice. Tap **Speak** or **Render** with new text. On Android the Reader keeps the model files open when changing voices. Choosing **Model default** keeps the reference available. Continue to [Reader](reader.md) to explore Speak and Render.
+
+The [Reader regression test](../../apps/flutter/test/voice_references_test.dart) follows **Use → Speak → Model default** with simulated Android files and a test worker. It checks the voice path, model files and their lifetime.
 
 Widgetbook simulates the picker, files, microphone, playback clock and encoder. The library and editor are Flutter app widgets. No audio is captured or played here. For real synthesis see the [Android encoder guide](../../apps/flutter/tool/icl/README.md).
 
@@ -44,8 +46,8 @@ Open **Journeys → Cloning** in [Widgetbook](../../apps/widgetbook/README.md). 
 | Microphone denied | [Recover from denied access](../../apps/widgetbook/lib/cloning.g.dart#L11) | [Recover from denied access](cloning.feature#L28) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L90) | — |
 | Check and save | [Review the words and consent](../../apps/widgetbook/lib/cloning.g.dart#L12) | [Review the words and consent](cloning.feature#L34) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L99) | — |
 | Use a saved voice | [Select a saved reference](../../apps/widgetbook/lib/cloning.g.dart#L13) | [Select a saved reference](cloning.feature#L40) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L113) | — |
-| Encoder unavailable | [Keep a reference after failure](../../apps/widgetbook/lib/cloning.g.dart#L14) | [Keep a reference after failure](cloning.feature#L46) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L119) | — |
-| Restore model default | [Return to a model voice](../../apps/widgetbook/lib/cloning.g.dart#L15) | [Return to a model voice](cloning.feature#L52) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L128) | — |
+| Encoder unavailable | [Keep a reference after failure](../../apps/widgetbook/lib/cloning.g.dart#L14) | [Keep a reference after failure](cloning.feature#L47) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L119) | — |
+| Restore model default | [Return to a model voice](../../apps/widgetbook/lib/cloning.g.dart#L15) | [Return to a model voice](cloning.feature#L53) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L128) | — |
 
 [Journey source](cloning.json) · [How to update](README.md)
 

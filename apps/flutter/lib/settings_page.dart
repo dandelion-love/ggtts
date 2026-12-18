@@ -11,6 +11,7 @@ import 'display_language.dart';
 import 'read_options.dart';
 import 'model_picker.dart';
 import 'model_catalog.dart';
+import 'licence_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -848,6 +849,15 @@ class _SettingsPageState extends State<SettingsPage> {
                         decoration: InputDecoration(
                           labelText: appStrings(context).settingsPrebuffer,
                           helperText: appStrings(context).settingsPrebufferHelp,
+                        ),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.info_outline),
+                        title: Text(appStrings(context).readerLicences),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => LicencePage(models: _models),
+                          ),
                         ),
                       ),
                       ExpansionTile(

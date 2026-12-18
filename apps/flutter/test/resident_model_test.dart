@@ -5,6 +5,36 @@ import 'package:ggtts_app/resident_model.dart';
 
 void main() {
   test(
+    'reference voice changes reload the handle with the same model files',
+    () async {
+      final loads = <Map<String, Object?>>[];
+      final frees = <int>[];
+      final resident = ResidentModel<int>(
+        load: (doc) {
+          loads.add(doc);
+          return loads.length;
+        },
+        release: frees.add,
+      );
+      Future<int> use(String? voice) => resident.use({
+        'load': {
+          'model': '/proc/self/fd/17',
+          'codec': '/proc/self/fd/18',
+          if (voice != null) 'voice': voice,
+        },
+      }, (id) => id);
+      expect(await use(null), 1);
+      expect(await use('first/icl-v1.json'), 2);
+      expect(await use('first/icl-v1.json'), 2);
+      expect(await use('second/icl-v1.json'), 3);
+      expect(await use(null), 4);
+      expect(frees, [1, 2, 3]);
+      await resident.close();
+      expect(frees, [1, 2, 3, 4]);
+    },
+  );
+
+  test(
     'reuses the complete load document and invalidates every changed key',
     () async {
       final loaded = <Map<String, Object?>>[];

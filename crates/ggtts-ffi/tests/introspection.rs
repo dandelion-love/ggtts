@@ -91,6 +91,7 @@ fn expected(caps: &Capabilities, speakers: &[String], backend: &str) -> Value {
         "full_head": caps.full_head,
         "sampler": caps.has("sampler.tokens"),
         "keys": caps.keys,
+        "flow": serde_json::Value::Null,
         "schedulers": caps.schedulers,
         "stream_units": caps.stream_units,
         "codec_runtimes": caps.codec_runtimes,

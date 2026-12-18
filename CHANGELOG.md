@@ -21,6 +21,13 @@ that a merge places under a released heading is caught.
   engine)`.
 - The engine's capability statement gains `keys`, the groups of settings it takes. `sampler` stays.
 
+### Flow solver settings
+
+- `load.flow_steps` (`--flow-steps`) and `load.flow_guidance` (`--flow-guidance`) set the solver steps and the
+  guidance scale of an engine that makes audio by a flow-matching solve. No model engine in this release has one,
+  so both are refused on Qwen3-TTS and Kitten-TTS 2; the options are in place for an engine that does.
+- The capability statement gains `flow`: the range of each on such an engine, `null` otherwise.
+
 ## v1.0.12 (2026-12-18)
 
 ### Use a local voice in the Android reader

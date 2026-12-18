@@ -1,6 +1,6 @@
 //! Each option names the capability key it needs, each engine declares its keys, and refusals come from that data.
 
-use ggtts_core::capabilities::{Capabilities, KEYS, TOKEN_SAMPLER_KEYS};
+use ggtts_core::capabilities::{Capabilities, KEYS, SETTINGS_KEYS};
 use ggtts_core::engines::{declaring, REGISTRY};
 use ggtts_core::options::{check, frame_cap, needs, Options, SAMPLER, TABLE};
 
@@ -10,7 +10,7 @@ fn flags(list: &[&str]) -> Options {
 }
 
 /// The keys of the engine-settings group: what [`SAMPLER`] lists.
-const SETTINGS: &[&str] = TOKEN_SAMPLER_KEYS;
+const SETTINGS: &[&str] = SETTINGS_KEYS;
 
 #[test]
 fn every_row_that_needs_a_key_names_a_known_one() {

@@ -277,7 +277,7 @@ pub fn default_codec_litert(
 
 /// Open the engine `req` names from its (resolved) paths.
 pub fn load(req: &Request) -> Result<Box<dyn Engine>, String> {
-    if let Some(engine) = ggtts_fake::scripted_capped(&req.engine, req.max_frames, req.max_audio_s) {
+    if let Some(engine) = ggtts_fake::scripted_with(&req.engine, &ggtts_fake::Settings::of(req)) {
         return Ok(engine);
     }
     if ggtts_core::engines::row(&req.engine).is_none() {
@@ -496,6 +496,10 @@ pub struct Tuning {
     pub max_frames: Option<i32>,
     /// The cap on one draw in seconds of audio (`load.max_audio_s`); unset is the engine's own cap.
     pub max_audio_s: Option<f64>,
+    /// A flow engine's solver steps (`load.flow_steps`); unset is the model's own.
+    pub flow_steps: Option<i32>,
+    /// A flow engine's guidance scale (`load.flow_guidance`); unset is the model's own.
+    pub flow_guidance: Option<f64>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
     /// The codec decoder's runtime ([`ggtts_core::options::CODEC_RUNTIMES`]); unset is ggml.
@@ -544,6 +548,8 @@ impl Tuning {
             persistent_pool: load.cpu_threadpool.as_deref().map(|p| p == "persistent"),
             max_frames: load.max_frames,
             max_audio_s: load.max_audio_s,
+            flow_steps: load.flow_steps,
+            flow_guidance: load.flow_guidance,
             language: load
                 .language
                 .as_deref()

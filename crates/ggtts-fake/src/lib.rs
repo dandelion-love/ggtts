@@ -58,14 +58,55 @@ pub fn scripted_capped(
     max_frames: Option<i32>,
     max_audio_s: Option<f64>,
 ) -> Option<Box<dyn ggtts_core::engine::Engine + Send>> {
+    scripted_with(
+        name,
+        &Settings {
+            max_frames,
+            max_audio_s,
+            ..Settings::default()
+        },
+    )
+}
+
+/// The engine settings of a load that a scripted engine honours, each unset when not given: the cap on a draw's
+/// length and the flow's solver steps and guidance scale.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Settings {
+    pub max_frames: Option<i32>,
+    pub max_audio_s: Option<f64>,
+    pub flow_steps: Option<i32>,
+    pub flow_guidance: Option<f64>,
+}
+
+impl Settings {
+    /// The settings `load` gives.
+    pub fn of(load: &ggtts_core::options::Load) -> Self {
+        Self {
+            max_frames: load.max_frames,
+            max_audio_s: load.max_audio_s,
+            flow_steps: load.flow_steps,
+            flow_guidance: load.flow_guidance,
+        }
+    }
+}
+
+/// The scripted engine `name` with the engine settings a load gives. An engine is handed only the settings whose
+/// capability it declares: the options check refuses the rest before this.
+pub fn scripted_with(name: &str, s: &Settings) -> Option<Box<dyn ggtts_core::engine::Engine + Send>> {
     match name {
         "fake" => Some(Box::new(FakeEngine {
-            max_frames: ggtts_core::options::frame_cap(max_frames, max_audio_s, FRAME_RATE),
+            max_frames: ggtts_core::options::frame_cap(s.max_frames, s.max_audio_s, FRAME_RATE),
             ..FakeEngine::default()
         })),
-        latent::FAMILY => Some(Box::new(latent::LatentFake::new(2).capped(
-            ggtts_core::options::frame_cap(max_frames, max_audio_s, latent::FRAME_RATE),
-        ))),
+        latent::FAMILY => Some(Box::new(
+            latent::LatentFake::new(2)
+                .capped(ggtts_core::options::frame_cap(
+                    s.max_frames,
+                    s.max_audio_s,
+                    latent::FRAME_RATE,
+                ))
+                .flow(s.flow_steps, s.flow_guidance),
+        )),
         _ => None,
     }
 }

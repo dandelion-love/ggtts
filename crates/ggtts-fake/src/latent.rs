@@ -30,6 +30,9 @@ use ggtts_core::trace::Events;
 
 use crate::{fake_token, FakeEngine};
 
+/// The flow this engine stands in with ([`ggtts_core::engines::FAKE_LATENT_FLOW`]).
+pub const FLOW: ggtts_core::capabilities::FlowRange = ggtts_core::engines::FAKE_LATENT_FLOW;
+
 /// The engine's family name.
 pub const FAMILY: &str = "fake-latent";
 /// Values per latent frame.
@@ -117,6 +120,10 @@ pub struct LatentGenerator {
     rows: usize,
     /// The most frames one draw makes (`load.max_frames`, `load.max_audio_s`); none is no cap.
     pub cap: Option<usize>,
+    /// The flow's solver steps per generation step (`load.flow_steps`); none is the model's own.
+    pub flow_steps: Option<u32>,
+    /// The flow's guidance scale (`load.flow_guidance`); none is the model's own.
+    pub flow_guidance: Option<f64>,
     /// Every draw, in order: its text and seed.
     pub calls: Vec<(String, u64)>,
     /// Every batched pass, in order: how many chunks it drew together.
@@ -124,11 +131,41 @@ pub struct LatentGenerator {
 }
 
 impl LatentGenerator {
+    /// The solver steps and guidance scale in force: the load's, else the model's own.
+    pub fn flow(&self) -> (u32, f64) {
+        (
+            self.flow_steps.unwrap_or(FLOW.default_steps),
+            self.flow_guidance.unwrap_or(FLOW.default_guidance),
+        )
+    }
+
+    /// The solver's network evaluations in one generation step: one a solver step, doubled by guidance, which
+    /// solves once with the condition and once without. What the flow settings cost.
+    pub fn step_evals(&self) -> u32 {
+        let (steps, guidance) = self.flow();
+        steps * if guidance == 0.0 { 1 } else { 2 }
+    }
+
+    /// What the solve does to a latent frame's level, against the model's own steps and guidance: 1 exactly there.
+    fn flow_shaping(&self) -> f32 {
+        let (steps, guidance) = self.flow();
+        let by_steps = 1.0 + 0.002 * (f64::from(steps) - f64::from(FLOW.default_steps));
+        let by_guidance = 0.5 + 0.5 * guidance / FLOW.default_guidance;
+        (by_steps * by_guidance) as f32
+    }
+
     fn draw(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         refuse_instruction(req, FAMILY)?;
         ggtts_core::steer::refuse_steer(req, FAMILY)?;
         self.calls.push((req.text.to_string(), req.seed));
         let mut latents = latents_of(req.text, req.seed);
+        // The solve shapes the latents: at the model's own steps and guidance they are `latents_of` exactly.
+        let shaping = self.flow_shaping();
+        if shaping != 1.0 {
+            for frame in latents.frames.chunks_exact_mut(usize::from(DIM)) {
+                frame[0] *= shaping;
+            }
+        }
         // A capped draw stops at the cap's last whole step and says so.
         let step = usize::from(FRAMES_PER_STEP);
         let capped = self
@@ -357,6 +394,13 @@ impl LatentFake {
             },
             decoder: LatentDecoder::default(),
         }
+    }
+
+    /// The same engine, its flow solved in `steps` steps at guidance scale `guidance` (`None`: the model's own).
+    pub fn flow(mut self, steps: Option<i32>, guidance: Option<f64>) -> Self {
+        self.generator.flow_steps = steps.and_then(|n| u32::try_from(n).ok());
+        self.generator.flow_guidance = guidance;
+        self
     }
 
     /// The same engine, each draw stopped at `frames` frames (`None`: no cap).

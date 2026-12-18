@@ -14,7 +14,9 @@ use ggtts_fake::FakeEngine;
 fn main() {
     let rounds: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(200);
     let paragraphs: Vec<String> = (0..40)
-        .map(|i| format!("今日天氣好好，我哋一齊去公園散步啦，第{i}段。公園入面有好多人，有啲喺度跑步，有啲喺度打太極。"))
+        .map(|i| {
+            format!("今日天氣好好，我哋一齊去公園散步啦，第{i}段。公園入面有好多人，有啲喺度跑步，有啲喺度打太極。")
+        })
         .collect();
     let mut engine = FakeEngine::default();
     let chunks = plan_story(engine.profile(), &paragraphs).expect("the story plans");

@@ -785,6 +785,24 @@ class DocsOnlySelectionTest(unittest.TestCase):
             with self.subTest(event=event, base=base, paths=paths, deleted=deleted):
                 self.assertFalse(docs_only_pr(event, base, paths, deleted))
 
+    def test_release_notes_receipt_requires_exact_pair_on_rc_pr(self):
+        from select_specialized_ci import docs_only_pr
+        receipt = "scripts/changelog-released.sha256"
+        pair = ["CHANGELOG.md", receipt]
+        self.assertTrue(docs_only_pr("pull_request", "rc", pair, False))
+        for event, base, paths, deleted in [
+            ("pull_request", "main", pair, False),
+            ("push", "rc", pair, False),
+            ("pull_request", "rc", pair, True),
+            ("pull_request", "rc", [receipt], False),
+            ("pull_request", "rc", pair + ["docs/book.md"], False),
+            ("pull_request", "rc", pair + ["benchmarks/releases/v1.0.14/SHA256SUMS.txt"], False),
+            ("pull_request", "rc", pair + [".github/workflows/ci.yml"], False),
+            ("pull_request", "rc", pair + ["scripts/check_changelog.sh"], False),
+        ]:
+            with self.subTest(event=event, base=base, paths=paths, deleted=deleted):
+                self.assertFalse(docs_only_pr(event, base, paths, deleted))
+
     def test_named_checks_keep_non_rust_validations_and_fail_closed(self):
         workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml").read_text()
         _, jobs = workflow_sections(workflow)

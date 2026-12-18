@@ -39,7 +39,7 @@ EOF
 cat > "$mock/apps/flutter/tool/build_app.sh" <<'EOF'
 #!/usr/bin/env bash
 set -e
-[ "$#" -eq 1 ] && [ "$1" = android ] || { echo 'unexpected Flutter arguments' >&2; exit 3; }
+[ "$#" -eq 1 ] && [ "$1" = android-icl ] || { echo 'unexpected Flutter arguments' >&2; exit 3; }
 [ "${MOCK_FLUTTER_FAIL:-0}" != 1 ] || exit 4
 echo x > "$(dirname "$0")/../build/app/outputs/flutter-apk/app-release.apk"
 EOF

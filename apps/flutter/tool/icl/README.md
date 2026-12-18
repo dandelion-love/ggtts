@@ -1,6 +1,6 @@
 # On-device Qwen voice cloning
 
-In an Android build with the reference encoder, choose **Voice → Add or manage voices…**.
+The v1.0.12 Flutter Android release includes the reference encoder. Choose **Voice → Add or manage voices…**.
 Record the guided sentence or import a clip and type the exact words. Use a single consenting
 speaker, ideally 5–10 seconds in a quiet room. Save, then tap **Use**. The selected voice
 applies to reading and offline export until you change voices or restart the app.
@@ -17,7 +17,9 @@ the rest of its sentence. Explicit chunking options still apply.
 
 ## Build
 
-Use Linux, the normal Flutter Android prerequisites, CMake, Ninja, the NDK and a Python
+The Android release recipe calls `apps/flutter/tool/build_app.sh android-icl`. It fetches the pinned speaker tensor ranges and tokenizer, verifies their hashes and checks the three converted files against [the encoder manifest](encoders.sha256). The APK check verifies both native libraries, assets and notices. A plain local `build_app.sh android` on a fresh checkout omits this step.
+
+For a manual build from complete checkpoints, use Linux, the normal Flutter Android prerequisites, CMake, Ninja, the NDK and a Python
 environment with torch, safetensors and gguf 0.19.0. Supply local model files from
 Qwen/Qwen3-TTS-12Hz-0.6B-Base (5d83992436eae1d760afd27aff78a71d676296fc)
 and Qwen/Qwen3-TTS-12Hz-1.7B-Base (fd4b254389122332181a7c3db7f27e918eec64e3),
@@ -38,7 +40,7 @@ flutter pub get
 flutter build apk --debug --target-platform android-arm64,android-x64
 ```
 
-The opt-in build stages about 166 MiB of encoder weights, two native libraries and notices.
+The encoder build stages about 166 MiB of encoder weights, two native libraries and notices.
 Use a clean checkout for a build without those generated assets. The reader still requires
 its usual talker and decoder. Android copies encoder assets into private cache on first use.
 To test on a dedicated device use a separate application ID and run

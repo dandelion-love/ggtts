@@ -8,7 +8,7 @@
 #   ggtts-TAG-flutter-android.apk                    the Flutter app, arm64-v8a and x86_64, on the C ABI
 #
 #   scripts/release_android.sh build TAG OUT   # build all four (scripts/android_build.sh build, then the Flutter
-#                                              # app with apps/flutter/tool/build_app.sh android), then `check`
+#                                              # app with apps/flutter/tool/build_app.sh android-icl), then `check`
 #   scripts/release_android.sh check TAG OUT   # refuse unless OUT holds exactly those four, each non-empty: a
 #                                              # release never ships without one of its Android files
 #
@@ -74,7 +74,7 @@ TXT
     # The Flutter app, on its own JDK when one is given (#538).
     (
         if [ -n "${FLUTTER_JAVA_HOME:-}" ]; then export JAVA_HOME=$FLUTTER_JAVA_HOME PATH="$FLUTTER_JAVA_HOME/bin:$PATH"; fi
-        bash "$root/apps/flutter/tool/build_app.sh" android
+        bash "$root/apps/flutter/tool/build_app.sh" android-icl
     )
     cp "$root/apps/flutter/build/app/outputs/flutter-apk/app-release.apk" "$out/ggtts-$tag-flutter-android.apk"
     check "$tag" "$out"

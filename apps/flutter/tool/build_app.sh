@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and bundle the engine and Flutter app for the selected platform.
 #
-#   apps/flutter/tool/build_app.sh linux|android [--no-tests]
+#   apps/flutter/tool/build_app.sh linux|android|android-icl [--no-tests]
 #
 # --no-tests skips the app's own test suites (the audio control and null-backend tests, and through them the read
 # fixture tests) and says so loudly. The Android release and flutter-packaging run them by default.
@@ -12,7 +12,7 @@ tests=1
 case "${2:-}" in
   "") ;;
   --no-tests) tests=0 ;;
-  *) echo "usage: $0 linux | android [--no-tests]" >&2; exit 2 ;;
+  *) echo "usage: $0 linux | android | android-icl [--no-tests]" >&2; exit 2 ;;
 esac
 # The tests below run flutter test --no-pub, so the package config must exist first.
 (cd "$app" && flutter pub get)
@@ -33,16 +33,21 @@ case "$platform" in
     cd "$app"
     flutter build linux --release
     ;;
-  android)
+  android|android-icl)
     app_tests
     python3 "$app/tool/test_check_android_apk.py"
     "$app/tool/build_native.sh" android
+    checks=()
+    if [[ "$platform" == android-icl ]]; then
+      bash "$app/tool/icl/release.sh"
+      checks+=(--require-icl)
+    fi
     cd "$app"
     flutter build apk --release --target-platform android-arm64,android-x64
     : "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to the NDK used to build the native library}"
     llvm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
     python3 "$app/tool/check_android_apk.py" "$app/build/app/outputs/flutter-apk/app-release.apk" \
-      "$app/android/app/src/main/jniLibs" "$llvm/llvm-nm" "$llvm/llvm-strip"
+      "$app/android/app/src/main/jniLibs" "$llvm/llvm-nm" "$llvm/llvm-strip" "${checks[@]}"
     ;;
-  *) echo "usage: $0 linux | android [--no-tests]" >&2; exit 2 ;;
+  *) echo "usage: $0 linux | android | android-icl [--no-tests]" >&2; exit 2 ;;
 esac

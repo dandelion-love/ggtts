@@ -2,15 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import 'app_strings.dart';
 import 'voice_reference_store.dart';
 
 const _gap = SizedBox(height: 16);
-const _space = SizedBox(height: 28);
+const _space = SizedBox(height: 20);
 const referencePrompts = [
   '今日天氣咁好，不如我哋一齊去海邊行吓啦。',
   '我啱啱沖咗杯咖啡，你想唔想試吓？',
@@ -19,35 +17,111 @@ const referencePrompts = [
 String _seconds(Duration d) =>
     '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
 
-class _Wave extends CustomPainter {
-  final Color color;
-  _Wave(this.color);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..strokeWidth = 3.7
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 47; i++) {
-      final x = i / 46, dx = 4 + x * (size.width - 8);
-      final envelope = math.pow(math.sin(x * math.pi), 1.4);
-      final h =
-          1 +
-          size.height *
-              .44 *
-              envelope *
-              (.22 + .78 * math.pow(math.sin(i * .42 + .5), 2)) *
-              (.75 + .25 * math.cos(i * 2.49));
-      paint.color = color.withValues(alpha: .38 + .62 * math.sin(x * math.pi));
-      canvas.drawLine(
-        Offset(dx, size.height / 2 - h),
-        Offset(dx, size.height / 2 + h),
-        paint,
-      );
-    }
-  }
+/// The reader and its interactive catalog share the same menu and selection rules.
+class ReaderVoicePicker extends StatelessWidget {
+  const ReaderVoicePicker({
+    super.key,
+    this.speaker,
+    this.cloneName,
+    required this.voiceOptions,
+    required this.speakerAvailable,
+    required this.busy,
+    required this.onManage,
+    required this.onSpeaker,
+  });
+
+  static const _cloneChoice = '\u0000icl';
+  final String? speaker, cloneName;
+  final List<String> voiceOptions;
+  final bool speakerAvailable, busy;
+  final VoidCallback onManage;
+  final ValueChanged<String> onSpeaker;
 
   @override
-  bool shouldRepaint(_Wave old) => old.color != color;
+  Widget build(BuildContext context) {
+    final strings = appStrings(context);
+    final colors = Theme.of(context).colorScheme;
+    final type = Theme.of(context).textTheme;
+    return DropdownButtonFormField<String>(
+      key: const Key('voice'),
+      initialValue: cloneName != null ? _cloneChoice : speaker ?? '',
+      isExpanded: true,
+      itemHeight: null,
+      decoration: InputDecoration(
+        labelText: strings.readerVoice,
+        labelStyle: TextStyle(color: colors.onSurfaceVariant),
+        filled: true,
+        fillColor: colors.surface,
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+      selectedItemBuilder: (context) => [
+        if (cloneName != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(cloneName!, overflow: TextOverflow.ellipsis),
+          ),
+        for (final name in voiceOptions)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              name.isEmpty ? strings.readerModelDefault : name,
+              style: TextStyle(color: colors.onSurface),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        const SizedBox.shrink(),
+      ],
+      items: [
+        if (cloneName != null)
+          DropdownMenuItem<String>(
+            value: _cloneChoice,
+            child: Text(cloneName!, overflow: TextOverflow.ellipsis),
+          ),
+        for (final name in voiceOptions)
+          DropdownMenuItem<String>(
+            value: name,
+            enabled: speakerAvailable || (name.isEmpty && cloneName != null),
+            child: Text(name.isEmpty ? strings.readerModelDefault : name),
+          ),
+        // null is an action, distinct from the empty model-default speaker.
+        DropdownMenuItem<String>(
+          key: const Key('manage_voices'),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Divider(height: 12),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.add_circle_outline, color: colors.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        strings.referenceManage,
+                        style: type.titleSmall?.copyWith(color: colors.primary),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+      onChanged: busy
+          ? null
+          : (value) {
+              if (value == null) {
+                onManage();
+              } else if (value != _cloneChoice) {
+                onSpeaker(value);
+              }
+            },
+    );
+  }
 }
 
 typedef PreparedVoice = ({String name, String path});
@@ -57,7 +131,13 @@ class VoiceReferencesPage extends StatefulWidget {
     super.key,
     required this.store,
     required this.sound,
+    this.prepareVoice,
+    this.startGuided,
+    this.initialDraft,
   });
+  final Future<String?> Function(VoiceReference)? prepareVoice;
+  final bool? startGuided;
+  final VoiceReference? initialDraft;
   final VoiceStore store;
   final ReferenceAudio Function() sound;
   @override
@@ -72,11 +152,13 @@ class _LibraryState extends State<VoiceReferencesPage> {
     if (preparing != null) return;
     setState(() => preparing = item);
     try {
-      final path = await const MethodChannel('ggtts/voice')
-          .invokeMethod<String>('prepare', {
-            'path': item.sample.path,
-            'transcript': item.transcript,
-          });
+      final prepare = widget.prepareVoice;
+      final path = prepare != null
+          ? await prepare(item)
+          : await const MethodChannel('ggtts/voice').invokeMethod<String>(
+              'prepare',
+              {'path': item.sample.path, 'transcript': item.transcript},
+            );
       if (path == null || path.isEmpty) {
         throw StateError('Missing prepared voice');
       }
@@ -94,6 +176,12 @@ class _LibraryState extends State<VoiceReferencesPage> {
   void initState() {
     super.initState();
     refresh();
+    final guided = widget.startGuided;
+    if (guided != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) open(guided, null, widget.initialDraft);
+      });
+    }
   }
 
   Future<void> refresh() async {
@@ -108,7 +196,11 @@ class _LibraryState extends State<VoiceReferencesPage> {
     }
   }
 
-  Future<void> open(bool guided, [VoiceReference? existing]) async {
+  Future<void> open(
+    bool guided, [
+    VoiceReference? existing,
+    VoiceReference? draft,
+  ]) async {
     if (preparing != null) return;
     final sound = widget.sound();
     final result = await Navigator.of(context).push<String>(
@@ -116,6 +208,7 @@ class _LibraryState extends State<VoiceReferencesPage> {
         builder: (_) => ReferenceEditor(
           guided: guided,
           existing: existing,
+          draft: draft,
           store: widget.store,
           sound: sound,
         ),
@@ -134,17 +227,14 @@ class _LibraryState extends State<VoiceReferencesPage> {
           margin: EdgeInsets.zero,
           color: c.surfaceContainer,
           clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-          ),
           child: ListTile(
             contentPadding: const EdgeInsets.symmetric(
               vertical: 11,
               horizontal: 16,
             ),
             leading: CircleAvatar(
-              backgroundColor: guided ? c.primary : c.secondaryContainer,
-              foregroundColor: guided ? c.onPrimary : c.onSecondaryContainer,
+              backgroundColor: c.secondaryContainer,
+              foregroundColor: c.onSecondaryContainer,
               child: Icon(icon),
             ),
             title: Text(title, style: t.titleMedium),
@@ -155,6 +245,7 @@ class _LibraryState extends State<VoiceReferencesPage> {
         );
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: c.surfaceContainer,
         title: Text(appStrings(context).referenceLibrary),
         centerTitle: false,
       ),
@@ -163,7 +254,7 @@ class _LibraryState extends State<VoiceReferencesPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               children: [
                 if (items.isNotEmpty) ...[
                   Text(
@@ -191,40 +282,12 @@ class _LibraryState extends State<VoiceReferencesPage> {
                             ),
                       onTap: () => open(false, p),
                     ),
-                ] else
-                  Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: c.primaryContainer,
-                      borderRadius: BorderRadius.circular(32),
-                    ),
-                    child: Column(
-                      children: [
-                        SizedBox(
-                          height: 88,
-                          width: 280,
-                          child: CustomPaint(painter: _Wave(c.primary)),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          appStrings(context).referenceAdd,
-                          style: t.headlineMedium?.copyWith(
-                            color: c.onPrimaryContainer,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          appStrings(context).referenceIntro,
-                          textAlign: TextAlign.center,
-                          style: t.bodyLarge?.copyWith(
-                            color: c.onPrimaryContainer,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                _space,
+                ] else ...[
+                  Text(appStrings(context).referenceAdd, style: t.titleLarge),
+                  const SizedBox(height: 8),
+                  Text(appStrings(context).referenceIntro, style: t.bodyLarge),
+                ],
+                _gap,
                 option(
                   Icons.mic_rounded,
                   appStrings(context).referenceRecord,
@@ -269,7 +332,7 @@ class _LibraryState extends State<VoiceReferencesPage> {
 
 class ReferenceEditor extends StatefulWidget {
   final bool guided;
-  final VoiceReference? existing;
+  final VoiceReference? existing, draft;
   final VoiceStore store;
   final ReferenceAudio sound;
   const ReferenceEditor({
@@ -278,6 +341,7 @@ class ReferenceEditor extends StatefulWidget {
     required this.store,
     required this.sound,
     this.existing,
+    this.draft,
   });
   @override
   State<ReferenceEditor> createState() => _SetupState();
@@ -286,11 +350,12 @@ class ReferenceEditor extends StatefulWidget {
 class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
   late final words = TextEditingController(
     text:
+        widget.draft?.transcript ??
         widget.existing?.transcript ??
         (widget.guided ? referencePrompts.first : ''),
   );
   final name = TextEditingController();
-  late VoiceSample? sample = widget.existing?.sample;
+  late VoiceSample? sample = widget.draft?.sample ?? widget.existing?.sample;
   bool busy = false,
       playing = false,
       recording = false,
@@ -303,6 +368,7 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    review = widget.draft != null;
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -468,6 +534,7 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
       maxLines: 6,
       onChanged: (_) => setState(() => confirmed = false),
       decoration: InputDecoration(
+        border: const OutlineInputBorder(),
         labelText: appStrings(context).referenceTranscript,
         alignLabelWithHint: true,
         hintText: appStrings(context).referenceType,
@@ -477,7 +544,7 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
     );
     final player = Card.filled(
       margin: EdgeInsets.zero,
-      color: c.secondaryContainer,
+      color: c.surfaceContainer,
       child: ListTile(
         contentPadding: const EdgeInsets.fromLTRB(10, 6, 18, 6),
         leading: IconButton.filled(
@@ -505,6 +572,7 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
       },
       child: Scaffold(
         appBar: AppBar(
+          backgroundColor: c.surfaceContainer,
           title: Text(title),
           leading: BackButton(onPressed: busy || recording ? null : back),
           automaticallyImplyLeading: false,
@@ -514,7 +582,7 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 560),
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(22, 8, 22, 32),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                 children: [
                   if (existing == null) ...[
                     LinearProgressIndicator(
@@ -556,6 +624,7 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
                       textCapitalization: TextCapitalization.words,
                       onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
                         labelText: appStrings(context).referenceName,
                         hintText: appStrings(context).referenceNameHint,
                       ),
@@ -578,57 +647,59 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
                   ] else if (widget.guided) ...[
                     Text(
                       appStrings(context).referenceRead,
-                      style: t.headlineMedium,
+                      style: t.titleLarge,
                     ),
                     const SizedBox(height: 8),
                     Text(appStrings(context).referenceQuiet),
                     _space,
-                    Container(
-                      decoration: BoxDecoration(
-                        color: c.primaryContainer,
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      padding: const EdgeInsets.fromLTRB(20, 22, 20, 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            words.text,
-                            locale: const Locale.fromSubtags(
-                              languageCode: 'zh',
-                              scriptCode: 'Hant',
-                              countryCode: 'HK',
+                    Card.filled(
+                      margin: EdgeInsets.zero,
+                      color: c.surfaceContainer,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              words.text,
+                              locale: const Locale.fromSubtags(
+                                languageCode: 'zh',
+                                scriptCode: 'Hant',
+                                countryCode: 'HK',
+                              ),
+                              style: t.headlineSmall?.copyWith(
+                                height: 1.55,
+                                color: c.onSurface,
+                              ),
                             ),
-                            style: t.headlineSmall?.copyWith(
-                              height: 1.55,
-                              color: c.onPrimaryContainer,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          if (sample == null && !recording)
-                            TextButton.icon(
-                              onPressed: busy
-                                  ? null
-                                  : () => setState(() {
-                                      promptIndex =
-                                          (promptIndex + 1) %
-                                          referencePrompts.length;
-                                      words.text =
-                                          referencePrompts[promptIndex];
-                                    }),
-                              icon: const Icon(Icons.refresh),
-                              label: Text(appStrings(context).referenceAnother),
-                            ),
-                        ],
+                            const SizedBox(height: 8),
+                            if (sample == null && !recording)
+                              TextButton.icon(
+                                onPressed: busy
+                                    ? null
+                                    : () => setState(() {
+                                        promptIndex =
+                                            (promptIndex + 1) %
+                                            referencePrompts.length;
+                                        words.text =
+                                            referencePrompts[promptIndex];
+                                      }),
+                                icon: const Icon(Icons.refresh),
+                                label: Text(
+                                  appStrings(context).referenceAnother,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                    _space,
+                    _gap,
                     if (sample != null && !recording) ...[player, _gap],
                     if (recording) ...[
                       Center(
                         child: Text(
                           _seconds(watch.elapsed),
-                          style: t.headlineMedium,
+                          style: t.titleLarge,
                         ),
                       ),
                       _gap,
@@ -671,7 +742,7 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
                   ] else ...[
                     Text(
                       appStrings(context).referenceSaid,
-                      style: t.headlineMedium,
+                      style: t.titleLarge,
                     ),
                     const SizedBox(height: 8),
                     Text(appStrings(context).referenceLanguage),
@@ -680,9 +751,6 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
                     _space,
                     if (sample != null) ...[player, _gap],
                     OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 60),
-                      ),
                       onPressed: busy ? null : pick,
                       icon: const Icon(Icons.folder_open_rounded),
                       label: Text(

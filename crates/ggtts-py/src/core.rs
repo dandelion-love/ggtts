@@ -594,9 +594,9 @@ mod tests {
         }
         fn decode(
             &mut self,
-            codes: &ggtts_core::engine::Units,
+            req: &ggtts_core::engine::DecodeRequest<'_>,
         ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
-            self.inner.decode(codes)
+            self.inner.decode(req)
         }
     }
 
@@ -774,9 +774,9 @@ mod tests {
         }
         fn decode(
             &mut self,
-            codes: &ggtts_core::engine::Units,
+            req: &ggtts_core::engine::DecodeRequest<'_>,
         ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
-            self.0.decode(codes)
+            self.0.decode(req)
         }
     }
 
@@ -836,9 +836,9 @@ mod tests {
             }
             fn decode(
                 &mut self,
-                codes: &ggtts_core::engine::Units,
+                req: &ggtts_core::engine::DecodeRequest<'_>,
             ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
-                self.0.decode(codes)
+                self.0.decode(req)
             }
         }
         for instruction in [Some("Speak slowly."), None] {

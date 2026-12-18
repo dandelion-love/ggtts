@@ -185,7 +185,7 @@ fn an_unsteered_render_is_the_render_before_steering() {
     let mut failures = Vec::new();
     for (name, text) in texts() {
         let g = e.generate(&request(&text, None)).unwrap();
-        let pcm = e.decode(&g.units).unwrap();
+        let pcm = e.decode(&ggtts_core::engine::DecodeRequest::new(&g.units, 0)).unwrap();
         let t: Vec<u8> = g.expect_codes().frames.iter().flat_map(|c| c.to_le_bytes()).collect();
         let s: Vec<u8> = pcm.samples.iter().flat_map(|x| x.to_le_bytes()).collect();
         let (t, s) = (hex(&t), hex(&s));

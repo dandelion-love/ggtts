@@ -31,7 +31,9 @@ fn book_chunk_samples(engine: &mut dyn Engine, plan: &ChapterPlan, index: usize)
         steer: None,
     };
     let generated = engine.generate(&req).unwrap();
-    let pcm = engine.decode(&generated.units).unwrap();
+    let pcm = engine
+        .decode(&ggtts_core::engine::DecodeRequest::new(&generated.units, 0))
+        .unwrap();
     let t = trim_edges_f32(&profile, &pcm.samples, pcm.sample_rate, profile.edge_s);
     (pcm.samples[t.start_sample..t.end_sample].to_vec(), pcm.sample_rate)
 }
@@ -116,9 +118,9 @@ impl Engine for SeedScaled {
     }
     fn decode(
         &mut self,
-        codes: &ggtts_core::engine::Units,
+        req: &ggtts_core::engine::DecodeRequest<'_>,
     ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
-        let mut pcm = self.inner.decode(codes)?;
+        let mut pcm = self.inner.decode(req)?;
         pcm.samples.iter_mut().for_each(|x| *x *= self.scale);
         Ok(pcm)
     }

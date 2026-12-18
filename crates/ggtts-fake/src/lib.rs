@@ -32,7 +32,7 @@ use std::collections::HashMap;
 
 use ggtts_core::engine::{
     refuse_instruction, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop, UnitFormat,
-    UnitKind, Units,
+    UnitKind,
 };
 use ggtts_core::profile::Profile;
 use ggtts_core::text::cjk_len;
@@ -346,7 +346,14 @@ impl Engine for FakeEngine {
         ))
     }
 
-    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
+    /// A whole chunk at once, on the generating thread: it decodes only right after its own generate. Its rate is
+    /// the draw's shape's, so only a decode tells it.
+    fn decode_contract(&mut self) -> ggtts_core::engine::DecodeContract {
+        ggtts_core::engine::DecodeContract::whole_chunk(0)
+    }
+
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let units = req.units;
         units.codes_for("the fake engine's decoder")?;
         let p = self
             .pending

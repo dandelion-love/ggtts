@@ -21,8 +21,8 @@
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::capabilities::Capabilities;
 use ggtts_core::engine::{
-    refuse_instruction, CarriedState, ChunkDecoder, ChunkGenerator, ChunkRequest, Engine, EngineError, EngineInfo,
-    FrameStream, Generated, Latents, Pcm, Split, Stop, UnitFormat, UnitKind, Units, UnitsRef,
+    refuse_instruction, CarriedState, ChunkDecoder, ChunkGenerator, ChunkRequest, DecodeContract, Engine, EngineError,
+    EngineInfo, Generated, Latents, Pcm, Split, Stop, UnitFormat, UnitKind, Units, UnitsRef,
 };
 use ggtts_core::hooks::Hooks;
 use ggtts_core::profile::Profile;
@@ -80,6 +80,33 @@ pub fn samples_of(frames: &[f32]) -> Vec<f32> {
     for frame in frames.chunks_exact(usize::from(DIM)) {
         let gain = 0.3 * f64::from(frame[0]) * (1.0 + 0.05 * f64::from(frame[1]));
         out.extend((0..SAMPLES_PER_FRAME).map(|i| (gain * libm::sin(w * i as f64)) as f32));
+    }
+    out
+}
+
+/// The samples of latent `frames` where a frame's samples also depend on the `left` frames before it and the
+/// `lookahead` frames after it, as far as `frames` has them: each frame's tone is scaled by the sum of its
+/// neighbours' first values. With neither, this is [`samples_of`] exactly.
+pub fn samples_in_context(frames: &[f32], left: usize, lookahead: usize) -> Vec<f32> {
+    if left == 0 && lookahead == 0 {
+        return samples_of(frames);
+    }
+    let dim = usize::from(DIM);
+    let n = frames.len() / dim;
+    let mut out = Vec::with_capacity(n * SAMPLES_PER_FRAME);
+    for i in 0..n {
+        let (first, end) = (i.saturating_sub(left), (i + lookahead + 1).min(n));
+        // Summed in frame order, so a window that holds the same neighbours gives the same bits.
+        let around: f64 = (first..end)
+            .filter(|&j| j != i)
+            .map(|j| f64::from(frames[j * dim]))
+            .sum();
+        let scale = (1.0 + 0.01 * around) as f32;
+        out.extend(
+            samples_of(&frames[i * dim..(i + 1) * dim])
+                .into_iter()
+                .map(|s| s * scale),
+        );
     }
     out
 }
@@ -210,21 +237,34 @@ impl ChunkGenerator for LatentGenerator {
 }
 
 /// The decoder half: latent frames to audio. It holds nothing between calls.
+///
+/// Its contract ([`ChunkDecoder::contract`]) is one of four, chosen when the engine is built: each frame on its own
+/// (the default), carried-state blocks ([`LatentFake::carried`]), a lookahead ([`LatentFake::lookahead`]), or a left
+/// context with no carried state ([`LatentFake::left_context`]). With a lookahead or a left context a frame's
+/// samples depend on its neighbours ([`samples_in_context`]), so a stream that hands the decoder the wrong window
+/// is heard.
 #[derive(Debug, Default)]
 pub struct LatentDecoder {
-    /// Whether it decodes block by block with carried state ([`ChunkDecoder::carried_block_frames`]).
+    /// Whether it decodes block by block with carried state.
     pub carried: bool,
+    /// Frames after a frame that its samples depend on.
+    pub lookahead: usize,
+    /// Frames before a frame that its samples depend on.
+    pub left_context: usize,
+    /// Whether it takes a whole chunk at once and so does not stream by frame.
+    pub whole: bool,
     /// How many whole-draw decodes and carried blocks it ran.
     pub decodes: usize,
     pub blocks: usize,
 }
 
 impl ChunkDecoder for LatentDecoder {
-    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let units = req.units;
         let latents = units.latents_for(DECODER, DIM)?;
         self.decodes += 1;
         Ok(Pcm {
-            samples: samples_of(&latents.frames),
+            samples: samples_in_context(&latents.frames, self.left_context, self.lookahead),
             sample_rate: SAMPLE_RATE,
         })
     }
@@ -233,8 +273,19 @@ impl ChunkDecoder for LatentDecoder {
         Some(self)
     }
 
-    fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
-        self.carried.then_some((BLOCK_FRAMES, SAMPLE_RATE))
+    fn contract(&mut self) -> DecodeContract {
+        DecodeContract {
+            carried_state: self.carried,
+            block_frames: if self.carried { BLOCK_FRAMES } else { 0 },
+            lookahead_frames: if self.whole {
+                DecodeContract::ALL
+            } else {
+                self.lookahead
+            },
+            left_context_frames: self.left_context,
+            sendable: true,
+            sample_rate: SAMPLE_RATE,
+        }
     }
 
     /// The carried state is the number of frames decoded so far: a block out of place is refused, so a scheduler
@@ -259,27 +310,6 @@ impl ChunkDecoder for LatentDecoder {
         state[0][0] += latents.n_frames() as f32;
         self.blocks += 1;
         Ok(samples_of(&latents.frames))
-    }
-
-    fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
-        Ok(Box::new(LatentStream))
-    }
-}
-
-/// [`LatentDecoder::frame_stream`]: each step's frames decode as they arrive.
-struct LatentStream;
-
-impl FrameStream for LatentStream {
-    fn sample_rate(&self) -> u32 {
-        SAMPLE_RATE
-    }
-
-    fn push(&mut self, frame: UnitsRef<'_>) -> Result<Vec<f32>, EngineError> {
-        Ok(samples_of(frame.latents_for(DECODER, DIM)?))
-    }
-
-    fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
-        Ok(Vec::new())
     }
 }
 
@@ -320,6 +350,29 @@ impl LatentFake {
     /// The same engine, decoding batched draws block by block with carried state.
     pub fn carried(mut self) -> Self {
         self.decoder.carried = true;
+        self
+    }
+
+    /// The same engine with a decoder that needs `frames` frames after a frame before its samples are final, and
+    /// carries no state.
+    pub fn lookahead(mut self, frames: usize) -> Self {
+        self.decoder.carried = false;
+        self.decoder.lookahead = frames;
+        self
+    }
+
+    /// The same engine with a decoder that re-reads `frames` frames before a block, and carries no state.
+    pub fn left_context(mut self, frames: usize) -> Self {
+        self.decoder.carried = false;
+        self.decoder.left_context = frames;
+        self
+    }
+
+    /// The same engine with a decoder that takes a whole chunk at once: its contract does not stream by frame and
+    /// has no carried state.
+    pub fn whole_chunk(mut self) -> Self {
+        self.decoder.carried = false;
+        self.decoder.whole = true;
         self
     }
 }
@@ -367,8 +420,12 @@ impl Engine for LatentFake {
         self.generator.generate_cancellable(req, signal)
     }
 
-    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
-        self.decoder.decode(units)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.decoder.decode(req)
+    }
+
+    fn decode_contract(&mut self) -> DecodeContract {
+        self.decoder.contract()
     }
 
     fn split(&mut self) -> Option<Split<'_>> {

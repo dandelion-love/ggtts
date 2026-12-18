@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::capabilities::Capabilities;
 use ggtts_core::engine::{
-    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, FrameStream, Generated, Pcm,
-    Split, UnitFormat, UnitKind, Units, UnitsRef,
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, DecodeContract, DecodeRequest, Engine, EngineError, EngineInfo,
+    FrameStream, Generated, Pcm, Split, UnitFormat, UnitKind, Units, UnitsRef,
 };
 use ggtts_core::hooks::{Hooks, LayerStep, Step, StopTrace, TensorHook, Wants};
 use ggtts_core::profile::Profile;
@@ -723,8 +723,12 @@ impl Engine for Qwen3Tts {
         self.generator.generate_cancellable(req, signal)
     }
 
-    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
-        self.codec.decode(units)
+    fn decode(&mut self, req: &DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.codec.decode(req)
+    }
+
+    fn decode_contract(&mut self) -> DecodeContract {
+        self.codec.contract()
     }
 
     fn split(&mut self) -> Option<Split<'_>> {
@@ -1009,8 +1013,8 @@ impl ChunkDecoder for QwenDecoder {
         Some(self)
     }
 
-    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
-        let codes = units.codes_for(CODEC_DECODER)?;
+    fn decode(&mut self, req: &DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let codes = req.units.codes_for(CODEC_DECODER)?;
         if codes.codebooks != 16 {
             return Err(EngineError(format!(
                 "{} codebooks; the codec needs 16",
@@ -1027,11 +1031,26 @@ impl ChunkDecoder for QwenDecoder {
         self.decoder.decode(&c)
     }
 
-    /// The LiteRT decoder's carried-state signature, for `render.batch_decode` `carried` (#977); the ggml decoder
-    /// has none.
-    fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
-        let rate = self.decoder.config().sample_rate as u32;
-        self.decoder.carried_block_frames().map(|n| (n, rate))
+    /// The codec decoder's contract. It draws no noise, so it ignores a request's seed, and it may run on another
+    /// thread. Carried-state blocks ([`ChunkDecoder::carried_block`], for `render.batch_decode` `carried`, #977) are
+    /// the LiteRT file's carried-state signature, of that signature's block; the ggml decoder has none through
+    /// this trait. Without them the contract is the exact-prefix stream: every earlier frame as left context,
+    /// [`DEFAULT_HOLD`](crate::stream::DEFAULT_HOLD) frames held back, in blocks of
+    /// [`DEFAULT_EVERY`](crate::stream::DEFAULT_EVERY). Its own frame stream
+    /// ([`native_frame_stream`](ChunkDecoder::native_frame_stream)) is used in place of either.
+    fn contract(&mut self) -> DecodeContract {
+        let sample_rate = self.decoder.config().sample_rate as u32;
+        match self.decoder.carried_block_frames() {
+            Some(block) => DecodeContract::carried(block, sample_rate).on_another_thread(),
+            None => DecodeContract {
+                carried_state: false,
+                block_frames: crate::stream::DEFAULT_EVERY,
+                lookahead_frames: crate::stream::DEFAULT_HOLD,
+                left_context_frames: DecodeContract::ALL,
+                sendable: true,
+                sample_rate,
+            },
+        }
     }
 
     fn carried_block(
@@ -1055,7 +1074,18 @@ impl ChunkDecoder for QwenDecoder {
     /// [`DEFAULT_EVERY`](crate::stream::DEFAULT_EVERY) frames (about a second), for `render.stream_unit` `frame`. A
     /// decoder that cannot carry state (the LiteRT decoder) streams by the exact prefix instead (#863), which
     /// re-decodes the chunk so far at each block: the frame modes run on every backend rather than failing the read.
-    fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+    fn has_native_frame_stream(&self) -> bool {
+        true
+    }
+
+    fn native_frame_stream(&mut self, _seed: u64) -> Option<Result<Box<dyn FrameStream + '_>, EngineError>> {
+        Some(self.carried_or_prefix_stream())
+    }
+}
+
+impl QwenDecoder {
+    /// [`ChunkDecoder::native_frame_stream`].
+    fn carried_or_prefix_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
         let sample_rate = self.decoder.config().sample_rate as u32;
         let (inner, context) = self
             .decoder
@@ -1076,7 +1106,7 @@ impl ChunkDecoder for QwenDecoder {
     }
 }
 
-/// [`QwenDecoder::frame_stream`]'s stream: the codec's frame decoder, taking the core's `u16` codes.
+/// [`QwenDecoder`]'s own frame stream: the codec's frame decoder, taking the core's `u16` codes.
 struct CarriedFrames<'d> {
     inner: Box<dyn FrameDecoder + 'd>,
     sample_rate: u32,

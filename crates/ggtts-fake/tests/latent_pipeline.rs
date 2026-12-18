@@ -7,7 +7,10 @@
 //! * a decoder handed the other kind of units, or latents of another dimension, refuses and names what it takes;
 //! * the codes observer, which writes codec tokens, refuses a latent draw rather than mislabel it.
 
-use ggtts_core::engine::{ChunkDecoder, ChunkRequest, Codes, Engine, Latents, UnitKind, Units, UnitsRef};
+use ggtts_core::engine::{
+    ChunkDecoder, ChunkRequest, Codes, DecodeContract, DecodeRequest, Engine, FrameStream, Latents, UnitKind, Units,
+    UnitsRef,
+};
 use ggtts_core::hooks::Hooks;
 use ggtts_core::pipeline::{
     plan_story, render_plan, DrawRecord, DurationJudge, Observers, Output, Read, RenderError, RenderOptions,
@@ -15,7 +18,8 @@ use ggtts_core::pipeline::{
 };
 use ggtts_core::trace::NullEvents;
 use ggtts_fake::latent::{
-    latents_of, samples_of, LatentFake, BLOCK_FRAMES, DIM, FRAMES_PER_STEP, SAMPLES_PER_FRAME, SAMPLE_RATE,
+    latents_of, samples_in_context, samples_of, LatentFake, BLOCK_FRAMES, DIM, FRAMES_PER_STEP, SAMPLES_PER_FRAME,
+    SAMPLE_RATE,
 };
 use ggtts_fake::FakeEngine;
 
@@ -199,10 +203,14 @@ fn latent_steps_stream_to_the_output_as_they_are_generated() {
 fn carried_blocks_are_the_whole_decode() {
     let latents = Units::Latents(latents_of("今日天氣好好。", 7));
     let mut decoder = LatentFake::default().carried().decoder;
-    let whole = decoder.decode(&latents).unwrap();
+    let whole = decoder.decode(&DecodeRequest::new(&latents, 7)).unwrap();
     assert_eq!(whole.sample_rate, SAMPLE_RATE);
-    let (block, rate) = decoder.carried_block_frames().unwrap();
-    assert_eq!((block, rate), (BLOCK_FRAMES, SAMPLE_RATE));
+    let contract = decoder.contract();
+    assert_eq!(
+        contract,
+        DecodeContract::carried(BLOCK_FRAMES, SAMPLE_RATE).on_another_thread()
+    );
+    let block = contract.block_frames;
     let mut state = Vec::new();
     let mut joined = Vec::new();
     for at in (0..latents.n_frames()).step_by(block) {
@@ -227,7 +235,7 @@ fn a_decoder_handed_the_wrong_units_names_what_it_takes() {
         codebooks: 16,
         frames: vec![0; 32],
     });
-    let e = latent.decode(&codes).unwrap_err();
+    let e = latent.decode(&DecodeRequest::new(&codes, 0)).unwrap_err();
     assert_eq!(
         e.0,
         "the fake latent decoder takes latent frames and was handed codec tokens"
@@ -236,11 +244,11 @@ fn a_decoder_handed_the_wrong_units_names_what_it_takes() {
         dim: 4,
         frames: vec![0.0; 8],
     });
-    let e = latent.decode(&narrow).unwrap_err();
+    let e = latent.decode(&DecodeRequest::new(&narrow, 0)).unwrap_err();
     assert!(e.0.contains("dimension 8") && e.0.contains("dimension 4"), "{e}");
     let e = latent.decoder.carried_block(&mut Vec::new(), &codes, 0).unwrap_err();
     assert!(e.0.contains("takes latent frames"), "{e}");
-    let mut stream = latent.decoder.frame_stream().unwrap();
+    let mut stream = ggtts_core::pipeline::frame_stream(&mut latent.decoder, 0).unwrap();
     let e = stream.push(UnitsRef::code_frame(&[1, 2])).unwrap_err();
     assert!(
         e.0.contains("takes latent frames") && e.0.contains("codec tokens"),
@@ -259,7 +267,9 @@ fn a_decoder_handed_the_wrong_units_names_what_it_takes() {
         steer: None,
     };
     fake.generate(&req).unwrap();
-    let e = fake.decode(&Units::Latents(latents_of("好。", 1))).unwrap_err();
+    let e = fake
+        .decode(&DecodeRequest::new(&Units::Latents(latents_of("好。", 1)), 1))
+        .unwrap_err();
     assert_eq!(
         e.0,
         "the fake engine's decoder takes codec tokens and was handed latent frames"
@@ -288,4 +298,179 @@ fn the_codes_observer_refuses_a_latent_draw() {
         "{e}"
     );
     assert_eq!(seen, 0);
+}
+
+/// The contract each mode of the decoder declares, and the token fake's: a whole chunk on the generating thread.
+#[test]
+fn each_decoder_declares_its_contract() {
+    let each = LatentFake::default().decoder.contract();
+    assert_eq!(each, DecodeContract::each_frame(SAMPLE_RATE).on_another_thread());
+    assert!(each.streams_by_frame() && !each.carried_state);
+    let lookahead = LatentFake::default().lookahead(3).decoder.contract();
+    assert_eq!((lookahead.lookahead_frames, lookahead.left_context_frames), (3, 0));
+    let left = LatentFake::default().left_context(12).decoder.contract();
+    assert_eq!(
+        (left.lookahead_frames, left.left_context_frames, left.carried_state),
+        (0, 12, false)
+    );
+    let whole = LatentFake::default().whole_chunk().decoder.contract();
+    assert!(!whole.streams_by_frame() && !whole.carried_state && whole.sendable);
+    // A contract's `sendable` is what the decoder hands out.
+    for mut engine in [
+        LatentFake::default(),
+        LatentFake::default().carried(),
+        LatentFake::default().lookahead(3),
+    ] {
+        assert_eq!(engine.decoder.contract().sendable, engine.decoder.sendable().is_some());
+        assert_eq!(engine.decode_contract(), engine.decoder.contract());
+    }
+    let mut fake = FakeEngine::default();
+    let joined = fake.decode_contract();
+    assert!(!joined.streams_by_frame() && !joined.carried_state && !joined.sendable);
+}
+
+/// One draw streamed frame by frame through the stream a contract describes, joined.
+fn streamed_draw(engine: &mut LatentFake, latents: &Units, seed: u64) -> Vec<f32> {
+    let mut stream = ggtts_core::pipeline::frame_stream(&mut engine.decoder, seed).unwrap();
+    let mut joined = Vec::new();
+    let (w, per_step) = (usize::from(DIM), usize::from(FRAMES_PER_STEP));
+    let frames = &latents.as_latents().unwrap().frames;
+    for step in frames.chunks(w * per_step) {
+        joined.extend(stream.push(UnitsRef::Latents { dim: DIM, frames: step }).unwrap());
+    }
+    joined.extend(stream.finish().unwrap());
+    assert_eq!(stream.sample_rate(), SAMPLE_RATE);
+    joined
+}
+
+/// A decoder with a lookahead of 3 frames, and one that re-reads 12 frames of left context and carries no state,
+/// each stream a draw whose joined audio is the whole-chunk decode. Their samples depend on those neighbours, so a
+/// window one frame short is a different sound.
+#[test]
+fn a_lookahead_and_a_left_context_stream_the_whole_decode() {
+    let latents = Units::Latents(latents_of("今日天氣好好，我哋去公園散步。", 11));
+    assert!(latents.n_frames() > 40, "the draw must be longer than both windows");
+    let plain = LatentFake::default()
+        .decoder
+        .decode(&DecodeRequest::new(&latents, 11))
+        .unwrap();
+    for (name, mut engine) in [
+        ("lookahead 3", LatentFake::default().lookahead(3)),
+        ("left context 12", LatentFake::default().left_context(12)),
+        ("both", LatentFake::default().lookahead(3).left_context(12)),
+        ("each frame", LatentFake::default()),
+        ("carried", LatentFake::default().carried()),
+    ] {
+        let whole = engine.decoder.decode(&DecodeRequest::new(&latents, 11)).unwrap();
+        if name != "each frame" && name != "carried" {
+            assert_ne!(whole.samples, plain.samples, "{name}: the neighbours must be heard");
+        }
+        let before = engine.decoder.decodes;
+        let joined = streamed_draw(&mut engine, &latents, 11);
+        assert_eq!(joined.len(), whole.samples.len(), "{name}");
+        assert_eq!(joined, whole.samples, "{name}: streamed is not the whole decode");
+        if name == "carried" {
+            assert!(engine.decoder.blocks > 1 && engine.decoder.decodes == before, "{name}");
+        } else {
+            assert!(engine.decoder.decodes - before > 1, "{name}: it streamed in one piece");
+        }
+    }
+    // The control: the lookahead decoder streamed as if it had none is a different sound.
+    let mut short = LatentFake::default().lookahead(3);
+    let whole = short.decoder.decode(&DecodeRequest::new(&latents, 11)).unwrap();
+    let mut wrong = DecodeContract::each_frame(SAMPLE_RATE);
+    wrong.sendable = true;
+    let mut stream = ggtts_core::pipeline::ContractStream::new(&mut short.decoder, wrong, 11);
+    let mut joined = Vec::new();
+    for frame in latents.as_latents().unwrap().frames.chunks(usize::from(DIM)) {
+        joined.extend(
+            stream
+                .push(UnitsRef::Latents {
+                    dim: DIM,
+                    frames: frame,
+                })
+                .unwrap(),
+        );
+    }
+    joined.extend(stream.finish().unwrap());
+    assert_eq!(joined.len(), whole.samples.len());
+    assert_ne!(joined, whole.samples, "a stream without the lookahead must differ");
+}
+
+/// A read of the story on `engine`, streamed raw: the read, or the refusal as text.
+fn read(engine: &mut LatentFake, scheduler: &str, unit: &str, batch_decode: &str) -> Result<Read, String> {
+    let chunks = plan_story(engine.profile(), &story()).unwrap();
+    let seeds = StorySeeds {
+        story_id: "latents",
+        salt: "",
+    };
+    let mut o = opts(engine, scheduler);
+    o.stream_unit = unit.into();
+    o.batch_decode = batch_decode.into();
+    o.level = false;
+    let mut sink = |_: ggtts_core::pipeline::StreamPiece<'_>| Ok(());
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let obs = &mut Observers::new(&mut events, &mut hooks);
+    let output = Output::Stream {
+        sink: &mut sink,
+        level: StreamMode::Raw,
+    };
+    render_plan(engine, &chunks, &seeds, &mut DurationJudge, &o, obs, output).map_err(|e| e.to_string())
+}
+
+/// Frame streaming through the pipeline on a decoder with a lookahead and on one with a left context: every chunk
+/// streamed by frame is the whole decode of its latents, neighbours included.
+#[test]
+fn every_streaming_contract_renders_the_whole_decode_by_frame() {
+    for (name, left, lookahead) in [("lookahead 3", 0, 3), ("left context 12", 12, 0)] {
+        let mut engine = LatentFake::new(1).lookahead(lookahead).left_context(left);
+        let read = read(&mut engine, "sequential", "frame_all", "auto").unwrap();
+        assert_eq!(
+            read.chunks.len(),
+            engine.generator.calls.len(),
+            "{name}: one draw a chunk"
+        );
+        for (chunk, (text, seed)) in read.chunks.iter().zip(&engine.generator.calls) {
+            assert_eq!(
+                read.samples[chunk.span.0..chunk.span.1],
+                samples_in_context(&latents_of(text, *seed).frames, left, lookahead)[..],
+                "{name}: chunk {:?}",
+                chunk.span
+            );
+        }
+    }
+}
+
+/// A decoder whose contract takes a whole chunk is refused frame streaming before anything is drawn, with the
+/// refusal every engine without frame streaming gives; and carried decode without carried state likewise.
+#[test]
+fn a_contract_without_frame_streaming_or_carried_state_is_refused_before_a_draw() {
+    let mut engine = LatentFake::new(2).whole_chunk();
+    for unit in ["frame", "frame_all"] {
+        let e = read(&mut engine, "sequential", unit, "auto").unwrap_err();
+        assert!(e.contains(&format!("cannot stream by {unit}")), "{e}");
+        assert!(
+            e.contains("takes a whole chunk at once") && e.ends_with("it streams by chunk"),
+            "{e}"
+        );
+    }
+    assert!(
+        engine.generator.calls.is_empty(),
+        "a refusal drew {:?}",
+        engine.generator.calls
+    );
+    let e = read(&mut engine, "batched", "chunk", "carried").unwrap_err();
+    assert!(e.contains("declares carried state"), "{e}");
+    assert!(
+        engine.generator.calls.is_empty(),
+        "a refusal drew {:?}",
+        engine.generator.calls
+    );
+    // It still renders by chunk, on every scheduler.
+    let want = read(&mut LatentFake::new(2), "sequential", "chunk", "auto").unwrap();
+    for scheduler in ["sequential", "overlapped", "batched"] {
+        let mut engine = LatentFake::new(2).whole_chunk();
+        let got = read(&mut engine, scheduler, "chunk", "auto").unwrap();
+        assert_eq!(got.samples, want.samples, "{scheduler}");
+    }
 }

@@ -613,7 +613,8 @@ struct ToneDec {
 }
 
 impl ChunkDecoder for ToneDec {
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let codes = req.units;
         let codes = codes.codes_for("this decoder")?;
         let n = (codes.frames.len() as f64 * self.rate.frame_s * f64::from(RATE)).round() as usize;
         Ok(Pcm {
@@ -623,6 +624,9 @@ impl ChunkDecoder for ToneDec {
     }
     fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {
         Some(self)
+    }
+    fn contract(&mut self) -> ggtts_core::engine::DecodeContract {
+        ggtts_core::engine::DecodeContract::whole_chunk(RATE).on_another_thread()
     }
 }
 
@@ -646,8 +650,8 @@ impl Engine for RateFake {
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.gen.generate(req)
     }
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-        self.dec.decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.dec.decode(req)
     }
     fn split(&mut self) -> Option<Split<'_>> {
         Some(Split {

@@ -10,7 +10,7 @@ use ggtts_book::manifest::{Manifest, MANIFEST_FILE};
 use ggtts_book::plan::{plan_book, DEFAULT_SEED_ROOT};
 use ggtts_book::render::{render_book, ChapterOutcome, ChapterReport};
 use ggtts_book::Book;
-use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Units};
+use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm};
 use ggtts_core::profile::Profile;
 use ggtts_fake::FakeEngine;
 use ggtts_qwen3_tts::PROFILE;
@@ -68,8 +68,8 @@ impl Engine for Counting {
         self.pending = Some(fresh);
         Ok(generated)
     }
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-        self.pending.take().expect("decode follows generate").decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.pending.take().expect("decode follows generate").decode(req)
     }
 }
 
@@ -304,8 +304,8 @@ fn cancelled_offline_render_resumes_completed_chunks() {
             self.calls += 1;
             self.inner.generate(req).map(CancelOutcome::Completed)
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            self.inner.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.inner.decode(req)
         }
     }
     let out = dir("cancellable-resume");

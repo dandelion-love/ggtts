@@ -80,8 +80,12 @@ fn event_trace_emits_steps_without_changing_tokens_or_audio() {
         plain.expect_codes().frames == traced.expect_codes().frames,
         "trace changed tokens"
     );
-    let a = engine.decode(&plain.units).unwrap();
-    let b = engine.decode(&traced.units).unwrap();
+    let a = engine
+        .decode(&ggtts_core::engine::DecodeRequest::new(&plain.units, 0))
+        .unwrap();
+    let b = engine
+        .decode(&ggtts_core::engine::DecodeRequest::new(&traced.units, 0))
+        .unwrap();
     assert!(a.samples == b.samples, "trace changed audio");
     // The talker also reports the EOS step and any non-audio thinking steps.
     assert!(events.lines.len() >= traced.expect_codes().n_frames());
@@ -115,7 +119,9 @@ fn stop_trace_tensor_hook_preserves_real_tokens_and_samples() {
     };
     let mut engine = Qwen3Tts::load(&talker, &codec, 4, voice).unwrap();
     let plain = engine.generate(&req).unwrap();
-    let plain_audio = engine.decode(&plain.units).unwrap();
+    let plain_audio = engine
+        .decode(&ggtts_core::engine::DecodeRequest::new(&plain.units, 0))
+        .unwrap();
 
     let path = std::env::temp_dir().join(format!("ggtts-real-stop-hook-{}-{backend}.jsonl", std::process::id()));
     let file = std::fs::File::create(&path).unwrap();
@@ -125,7 +131,9 @@ fn stop_trace_tensor_hook_preserves_real_tokens_and_samples() {
     let observed = engine.generate_hooked(&req, &mut events, &mut hooks).unwrap();
     hooks.finish();
     assert!(hooks.failures().is_empty(), "{:?}", hooks.failures());
-    let observed_audio = engine.decode(&observed.units).unwrap();
+    let observed_audio = engine
+        .decode(&ggtts_core::engine::DecodeRequest::new(&observed.units, 0))
+        .unwrap();
     assert!(
         !plain.expect_codes().frames.is_empty(),
         "an empty generation proves nothing"

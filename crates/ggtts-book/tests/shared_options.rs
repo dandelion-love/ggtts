@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use common::nested;
 use ggtts_book::render::{render_command_options, LoadedEngine};
-use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Units};
+use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm};
 use ggtts_core::profile::Profile;
 use ggtts_fake::FakeEngine;
 use serde_json::Value;
@@ -55,8 +55,8 @@ impl Engine for Recording {
         };
         self.inner.generate(&plain)
     }
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-        self.inner.decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.inner.decode(req)
     }
 }
 

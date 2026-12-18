@@ -52,8 +52,8 @@ impl<E: Engine> Engine for Capture<E> {
         }
         Ok(result)
     }
-    fn decode(&mut self, codes: &ggtts_core::engine::Units) -> Result<Pcm, EngineError> {
-        let mut pcm = self.engine.decode(codes)?;
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let mut pcm = self.engine.decode(req)?;
         if self.plant_sample && !pcm.samples.is_empty() {
             pcm.samples[0] += 0.25;
         }

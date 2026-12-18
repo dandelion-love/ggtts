@@ -12,7 +12,7 @@ use common::nested;
 use ggtts_book::plan::{plan_book, ChapterPlan, DEFAULT_SEED_ROOT};
 use ggtts_book::render::{render_command_options, LoadedEngine};
 use ggtts_book::Book;
-use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Units};
+use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm};
 use ggtts_core::pipeline::{DurationJudge, Judge};
 use ggtts_core::profile::Profile;
 use ggtts_fake::FakeEngine;
@@ -71,8 +71,8 @@ impl Engine for Planted {
         self.pending = Some(fresh);
         Ok(generated)
     }
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-        let mut pcm = self.pending.take().expect("decode follows generate").decode(codes)?;
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let mut pcm = self.pending.take().expect("decode follows generate").decode(req)?;
         let per_char = if self.runaway { 1.2 } else { 0.3 };
         pcm.samples = tone(per_char * self.chars as f64, pcm.sample_rate);
         Ok(pcm)
@@ -172,13 +172,13 @@ fn the_planted_draw_is_one_the_judge_rejects() {
         steer: None,
     };
     let g = e.generate(&req).unwrap();
-    let pcm = e.decode(&g.units).unwrap();
+    let pcm = e.decode(&ggtts_core::engine::DecodeRequest::new(&g.units, 0)).unwrap();
     assert!(DurationJudge
         .judge(&PROFILE, &pcm.samples, pcm.sample_rate, text)
         .verdict
         .is_some());
     let g = e.generate(&ChunkRequest { draw: 1, ..req }).unwrap();
-    let pcm = e.decode(&g.units).unwrap();
+    let pcm = e.decode(&ggtts_core::engine::DecodeRequest::new(&g.units, 0)).unwrap();
     assert!(DurationJudge
         .judge(&PROFILE, &pcm.samples, pcm.sample_rate, text)
         .verdict

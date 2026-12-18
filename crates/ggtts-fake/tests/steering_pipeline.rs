@@ -48,7 +48,8 @@ impl Engine for SteeringEngine {
             stop: Stop::Eos,
         })
     }
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let codes = req.units;
         let codes = codes.codes_for("this decoder")?;
         Ok(Pcm {
             samples: codes

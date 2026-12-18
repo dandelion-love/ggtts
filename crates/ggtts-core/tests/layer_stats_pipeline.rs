@@ -1,5 +1,5 @@
 use ggtts_core::audio::{Judgement, Verdict};
-use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Units};
+use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm};
 use ggtts_core::hooks::{Hooks, LayerStep, Step};
 use ggtts_core::layer_stats::LayerStats;
 use ggtts_core::pipeline::{render_plan, Judge, Observers, Output, RenderOptions};
@@ -29,8 +29,8 @@ impl Engine for LayerEngine {
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.inner.generate(req)
     }
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-        self.inner.decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.inner.decode(req)
     }
     fn generate_hooked(
         &mut self,

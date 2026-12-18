@@ -64,7 +64,7 @@ All in `crates/ggtts-core/src/pipeline.rs` unless named otherwise. "Engines" say
 | plan | `plan_story` (`crates/ggtts-core/src/text.rs` `plan`) | paragraphs, the profile's ceiling | `PlannedChunk` list (text, mark, paragraph end) | all | not timed |
 | seed | `SeedSource` (`StorySeeds`, `Given`, or a caller's closure) | chunk index, text, draw | `u64` seed in `ChunkRequest::seed` | all | not timed |
 | generate | the generator half, `ChunkGenerator::generate`, `generate_traced`, `generate_hooked`, `generate_cancellable` (`crates/ggtts-core/src/engine.rs`), called in `draw_chunk` through `Halves` | `ChunkRequest` (`text`, `seed`, `chunk`, `draw`, `instruction`, `steer`) | `Generated { codes: Codes, stop: Stop }` | all; cancellable only where `supports_cancellation` | `StageTimings::generate_ns`, trace `timing` stage `generate` |
-| decode | the decoder half, `ChunkDecoder::decode` | `Units`: `Codes` (frame-major, `codebooks` per frame: 16 on Qwen3-TTS, 1 on Kitten) or `Latents` (frame-major `f32`, `dim` per frame) | `Pcm { samples, sample_rate }` | all | `StageTimings::decode_ns`, stage `decode` |
+| decode | the decoder half, `ChunkDecoder::decode` | `DecodeRequest { units, seed }`, the draw's units and its seed. `Units`: `Codes` (frame-major, `codebooks` per frame: 16 on Qwen3-TTS, 1 on Kitten) or `Latents` (frame-major `f32`, `dim` per frame) | `Pcm { samples, sample_rate }` | all | `StageTimings::decode_ns`, stage `decode` |
 | judge and redraw | `Judge` (`DurationJudge`; a text judge in `crates/ggtts-core/src/textjudge.rs`), the `for k in 0..=opts.redraw` loop | the draw's `Pcm` and text | `Judgement` (verdict, seconds per character); a reading for the trace; a fault stops the render | all | `StageTimings::judge_ns`, stage `judge` |
 | trim | `trim_edges_f32` (`crates/ggtts-core/src/audio.rs`), when `RenderOptions::trim` | the kept draw's samples | `KeptChunk` (trimmed samples, every `DrawRecord`) | all | not timed separately |
 | join | `render_plan` / `render_plan_with`, `gap_samples`, after the `Scheduler` (`Sequential` by default) hands each kept chunk on | each `KeptChunk` in order | the read's samples, with each chunk's `span` | all | inside `render_ms` |
@@ -96,6 +96,47 @@ The codes observer and the `--codes` file hold codec tokens, so they refuse a dr
 The latent fake engine (`load.engine` `fake-latent`) is the test engine for this path. It makes two 8-value frames a
 step at 25 frames a second, decodes at 48 kHz, and runs every scheduler and stream unit with no model file. Every
 front end renders it in `crates/ggtts-cli/tests/conformance.rs` and `crates/ggtts-book/tests/shared_options.rs`.
+
+### The decode request and the decoder's contract
+
+A decoder is handed a `DecodeRequest`: the draw's units and the draw's seed. A decoder that draws noise (a flow, a
+diffusion decoder) takes it from the request, so nothing is kept between `generate` and `decode` and a draw decoded
+on another thread, or later, decodes the same. Kitten-TTS 2 reads its seed there; the Qwen3-TTS codec draws none.
+
+How a decoder streams is data it declares, `ChunkDecoder::contract` (`Engine::decode_contract` for an engine that
+does not split), a `DecodeContract`:
+
+| Field | Meaning |
+|---|---|
+| `carried_state` | blocks decode once each through `carried_block`, the caller holding the state between them |
+| `block_frames` | frames in one block; 0 for any size |
+| `lookahead_frames` | frames it must see past a block before the block's samples are final; `ALL` when it takes the whole chunk |
+| `left_context_frames` | frames before a block it re-reads when it carries no state; `ALL` for every earlier frame |
+| `sendable` | it may run on another thread while the generator runs |
+| `sample_rate` | the rate of its samples |
+
+| Decoder | Contract |
+|---|---|
+| Qwen3-TTS, LiteRT file with the carried-state signature | carried state, blocks of that signature's size (16 frames), another thread |
+| Qwen3-TTS, ggml, and a LiteRT file without the signature | no carried state through this interface: every earlier frame as left context, 32 frames of lookahead, blocks of 12, another thread. Its own frame stream is used for `frame` |
+| Kitten-TTS 2 | whole chunk, the generating thread; reads the request's seed |
+| the fake engine | whole chunk, the generating thread |
+| the latent fake engine | each frame on its own, or carried blocks of 5, or a lookahead, or a left context, as it is built; another thread |
+
+The schedulers read the contract and never an engine's name. `batched` decodes in carried blocks where
+`carried_state` is set, `overlapped` and `batched` move the decode to another thread where `sendable` is set, and
+`frame` streams through `pipeline::frame_stream`: the decoder's own stream where it has one
+(`ChunkDecoder::native_frame_stream`), else `ContractStream`, which decodes carried blocks or windows of whole
+decodes (a block with its left context before it and its lookahead after it) and keeps each block's samples. A
+decoder whose contract takes a whole chunk is refused `frame` and `frame_all`, and one without carried state is
+refused `carried`, before anything is drawn (`pipeline::check_contract`). The engine's capabilities say what its
+family can do before a file is loaded; the contract says what the decoder that was loaded does.
+
+Pinned in `crates/ggtts-fake/tests/latent_pipeline.rs`: a decoder with a lookahead of 3 frames and one with 12
+frames of left context and no carried state each stream a draw whose joined samples are the whole decode's
+(`a_lookahead_and_a_left_context_stream_the_whole_decode`, with a control that a stream without the lookahead
+differs), by frame through the pipeline (`every_streaming_contract_renders_the_whole_decode_by_frame`), and the
+refusals come before a draw (`a_contract_without_frame_streaming_or_carried_state_is_refused_before_a_draw`).
 
 ### The engine registry
 
@@ -226,7 +267,7 @@ file a whole decode of a chunk longer than its whole windows is itself that carr
 same blocks, so `carried` gives the whole decode's samples bit for bit: measured on a Galaxy Z Fold5, the 15-character
 line and the 154-character story start were byte-identical FLACs under both. On a decoder whose whole windows hold the
 chunk the samples are the carried stream's, not the whole decode's (class unmeasured, as `frame`'s). `auto`, the default, is `carried` where the decoder offers
-carried-state blocks (`ChunkDecoder::carried_block_frames`) and `whole` elsewhere; `carried` on a decoder without them
+carried-state blocks (its `DecodeContract::carried_state`) and `whole` elsewhere; `carried` on a decoder without them
 is refused before any draw. A redrawn or lone chunk is decoded whole. A book decodes whole, so a resumed chapter draws
 the same samples. Pinned on the fake engine by `a_carried_batch_decode_runs_beside_generation_and_keeps_the_same_read`.
 

@@ -259,7 +259,8 @@ fn draw_of(req: &ChunkRequest<'_>) -> Generated {
 }
 
 impl ChunkDecoder for Dec {
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let codes = req.units;
         let codes = codes.codes_for("this decoder")?;
         let f = &codes.frames;
         let ms = (u64::from(f[0]) << 16) | u64::from(f[1]);
@@ -301,8 +302,13 @@ impl ChunkDecoder for Dec {
             None
         }
     }
-    fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
-        self.carried.map(|n| (n, RATE))
+    fn contract(&mut self) -> ggtts_core::engine::DecodeContract {
+        let mut contract = match self.carried {
+            Some(n) => ggtts_core::engine::DecodeContract::carried(n, RATE),
+            None => ggtts_core::engine::DecodeContract::each_frame(RATE),
+        };
+        contract.sendable = self.sendable;
+        contract
     }
     fn carried_block(
         &mut self,
@@ -331,7 +337,9 @@ impl ChunkDecoder for Dec {
         // The completing block decodes through `decode`, which logs a `decode start` of its own: say so first, so a
         // test can tell a block's decode from a whole one.
         self.log.lock().unwrap().lines.push("carried decode".into());
-        Ok(self.decode(&Units::Codes(whole))?.samples)
+        Ok(self
+            .decode(&ggtts_core::engine::DecodeRequest::new(&Units::Codes(whole), 0))?
+            .samples)
     }
 }
 
@@ -358,8 +366,8 @@ impl Engine for SplitFake {
     ) -> Result<CancelOutcome<Generated>, EngineError> {
         self.gen.generate_cancellable(req, signal)
     }
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-        self.dec.decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.dec.decode(req)
     }
     // Claimed so a render with layer statistics reaches the scheduler, whose refusal is what is tested.
     fn supports_layer_hooks(&self) -> bool {

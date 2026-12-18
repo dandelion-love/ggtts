@@ -1759,7 +1759,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ggtts_core::engine::{ChunkRequest, EngineError, EngineInfo, Generated, Pcm, Units};
+    use ggtts_core::engine::{ChunkRequest, EngineError, EngineInfo, Generated, Pcm};
     use ggtts_core::profile::Profile;
 
     /// A command line as `ggtts-render` reads it, with no environment, refused in its own words.
@@ -2048,8 +2048,8 @@ mod tests {
             fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
                 self.inner.generate(req)
             }
-            fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-                self.inner.decode(codes)
+            fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+                self.inner.decode(req)
             }
         }
         let root = std::env::temp_dir().join(format!("ggtts-engine-drop-{}", std::process::id()));
@@ -2191,8 +2191,8 @@ mod tests {
                 ..*req
             })
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            self.inner.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.inner.decode(req)
         }
     }
 
@@ -2322,7 +2322,7 @@ mod tests {
         fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
             self.inner.generate(req)
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
             self.calls += 1;
             if self.all_empty || self.calls == 1 {
                 Ok(Pcm {
@@ -2330,7 +2330,7 @@ mod tests {
                     sample_rate: 24_000,
                 })
             } else {
-                self.inner.decode(codes)
+                self.inner.decode(req)
             }
         }
     }
@@ -2878,8 +2878,8 @@ mod tests {
                 ..*req
             })
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            self.inner.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.inner.decode(req)
         }
     }
 
@@ -3150,7 +3150,7 @@ mod tests {
 mod text_path {
     use super::*;
     use ggtts_core::capabilities::Capabilities;
-    use ggtts_core::engine::{ChunkRequest, EngineError, EngineInfo, Generated, Pcm, Units};
+    use ggtts_core::engine::{ChunkRequest, EngineError, EngineInfo, Generated, Pcm};
     use ggtts_core::flac::to_i16;
     use ggtts_core::profile::Profile;
     use std::cell::RefCell;
@@ -3179,9 +3179,9 @@ mod text_path {
                 .push((req.text.to_string(), req.seed, req.chunk, req.draw));
             self.inner.generate(req)
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
             // A quarter of the fake's amplitude, so a level step would change every sample.
-            let mut pcm = self.inner.decode(codes)?;
+            let mut pcm = self.inner.decode(req)?;
             pcm.samples.iter_mut().for_each(|x| *x *= 0.25);
             self.decoded.borrow_mut().push(pcm.samples.clone());
             Ok(pcm)
@@ -3303,8 +3303,8 @@ mod text_path {
                 self.inner.generate(req)
             }
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            self.inner.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.inner.decode(req)
         }
     }
 

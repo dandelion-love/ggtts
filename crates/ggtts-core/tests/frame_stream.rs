@@ -80,15 +80,22 @@ impl ChunkGenerator for Generator {
 }
 
 impl ChunkDecoder for Decoder {
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let codes = req.units;
         let codes = codes.codes_for("this decoder")?;
         Ok(Pcm {
             samples: codes.frames.chunks(2).flat_map(samples_of).collect(),
             sample_rate: 400,
         })
     }
-    fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
-        Ok(Box::new(Blocks(Vec::new())))
+    fn contract(&mut self) -> ggtts_core::engine::DecodeContract {
+        ggtts_core::engine::DecodeContract::each_frame(400)
+    }
+    fn has_native_frame_stream(&self) -> bool {
+        true
+    }
+    fn native_frame_stream(&mut self, _seed: u64) -> Option<Result<Box<dyn FrameStream + '_>, EngineError>> {
+        Some(Ok(Box::new(Blocks(Vec::new()))))
     }
 }
 
@@ -146,8 +153,8 @@ impl Engine for Framer {
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.generator.generate(req)
     }
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-        self.decoder.decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.decoder.decode(req)
     }
     fn split(&mut self) -> Option<Split<'_>> {
         Some(Split {
@@ -793,16 +800,22 @@ fn all_frame_rejects_a_changed_later_callback_rate_before_delivery() {
         }
     }
     impl ChunkDecoder for ChangingDecoder {
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            Decoder.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            Decoder.decode(req)
         }
-        fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+        fn contract(&mut self) -> ggtts_core::engine::DecodeContract {
+            ggtts_core::engine::DecodeContract::each_frame(400)
+        }
+        fn has_native_frame_stream(&self) -> bool {
+            true
+        }
+        fn native_frame_stream(&mut self, _seed: u64) -> Option<Result<Box<dyn FrameStream + '_>, EngineError>> {
             let n = self.0.get();
             self.0.set(n + 1);
-            Ok(Box::new(Rated {
+            Some(Ok(Box::new(Rated {
                 inner: Blocks(Vec::new()),
                 rate: if n == 0 { 400 } else { 401 },
-            }))
+            })))
         }
     }
     struct ChangingEngine {
@@ -826,8 +839,8 @@ fn all_frame_rejects_a_changed_later_callback_rate_before_delivery() {
         fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
             self.generator.generate(req)
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            self.decoder.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.decoder.decode(req)
         }
         fn split(&mut self) -> Option<Split<'_>> {
             Some(Split {
@@ -907,17 +920,23 @@ fn empty_first_frame_still_establishes_the_rate_before_later_delivery() {
         }
     }
     impl ChunkDecoder for ChangingDecoder {
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            Decoder.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            Decoder.decode(req)
         }
-        fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+        fn contract(&mut self) -> ggtts_core::engine::DecodeContract {
+            ggtts_core::engine::DecodeContract::each_frame(400)
+        }
+        fn has_native_frame_stream(&self) -> bool {
+            true
+        }
+        fn native_frame_stream(&mut self, _seed: u64) -> Option<Result<Box<dyn FrameStream + '_>, EngineError>> {
             let n = self.0.get();
             self.0.set(n + 1);
-            Ok(Box::new(Rated {
+            Some(Ok(Box::new(Rated {
                 inner: Blocks(Vec::new()),
                 empty: n == 0,
                 rate: if n == 0 { 400 } else { 401 },
-            }))
+            })))
         }
     }
     struct ChangingEngine {
@@ -941,8 +960,8 @@ fn empty_first_frame_still_establishes_the_rate_before_later_delivery() {
         fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
             self.generator.generate(req)
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            self.decoder.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.decoder.decode(req)
         }
         fn split(&mut self) -> Option<Split<'_>> {
             Some(Split {

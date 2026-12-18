@@ -1,0 +1,14 @@
+{
+  "name": "ggtts-journeys",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.mjs",
+    "check": "node generate.mjs --check",
+    "test": "node --test generator.test.mjs && npm run check"
+  },
+  "dependencies": {
+    "@cucumber/gherkin": "43.1.1",
+    "mermaid": "13.0.0"
+  }
+}

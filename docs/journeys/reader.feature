@@ -6,28 +6,38 @@ Feature: Review Cantonese speech at a convenient time
     Given a ready voice and readable text
 
   Rule: The listener controls when sound begins
+    @choose
+    Scenario: Choose how to hear a passage
+      When I enter readable text
+      Then Speak and Render are available
+
+    @live
     Scenario: Listen to a new passage immediately
       Given no saved read matches the passage
       When I choose Speak
       Then playback starts as speech is generated
 
+    @silent
     Scenario: Prepare quietly even with a saved match
       Given an exact saved read exists
       When I choose Render
       Then a fresh recording is generated without live playback
       And the finished recording waits for Play
 
+    @cancel
     Scenario: Cancel an unfinished recording
       When I stop Render before completion
       Then the unfinished recording is unavailable for playback or saving
 
+    @failure
     Scenario: Recover from a failed generation
       When generation fails before completion
       Then no partial file is offered as the completed read
       And I can start another read
 
   Rule: Playback uses the completed file
-    Scenario Outline: Review a phrase after either mode
+    @review
+    Scenario Outline: Review a phrase after <mode>
       Given a read completed via <mode>
       When I press Play and pause
       And I seek to halfway and resume
@@ -40,6 +50,20 @@ Feature: Review Cantonese speech at a convenient time
         | Speak  |
         | Render |
 
+    @transport
+    Scenario: Return to the start of a paused recording
+      Given a completed recording is playing
+      When I pause, seek and restart
+      Then the playhead returns to the beginning without generating speech
+
+    @retry
+    Scenario: Retry playback when the file fails to open
+      Given a completed recording
+      When the player fails to open the recording
+      Then the player shows an error
+      And another Play attempt can start the recording
+
+    @language
     Scenario: Change the interface language while paused
       Given playback is paused in the English interface
       When I switch to Traditional Chinese for Hong Kong

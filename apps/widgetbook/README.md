@@ -1,5 +1,7 @@
 # ggtts reader Widgetbook
 
+[Explore the journey map and acceptance examples](../../docs/journeys/reader.md)
+
 The catalog previews the reader journey on Windows desktop. It depends on the
 Flutter app in [`../flutter`](../flutter/) and uses its real
 [`CompletedReadPlayer`](../flutter/lib/completed_read_player.dart) and strings

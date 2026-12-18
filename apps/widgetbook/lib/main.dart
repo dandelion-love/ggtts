@@ -17,7 +17,7 @@ class ReaderCatalog extends StatelessWidget {
           name: 'Journeys',
           children: [
             WidgetbookComponent(
-              name: 'Reader',
+              name: readerComponent,
               useCases: [
                 for (final scenario in ReaderScenario.values)
                   WidgetbookUseCase(

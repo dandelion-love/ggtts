@@ -7,19 +7,7 @@ import 'package:ggtts_app/completed_read_player.dart';
 
 import 'preview_audio.dart';
 
-enum ReaderScenario {
-  input('Enter text'),
-  speak('Speak live'),
-  render('Render silently'),
-  completedSpeak('Completed Speak'),
-  completedRender('Completed Render'),
-  stop('Stop and recover'),
-  playbackError('Playback error and retry');
-
-  const ReaderScenario(this.title);
-
-  final String title;
-}
+part 'reader.g.dart';
 
 enum _ReadPhase { input, preparing, active, stopping, stopped, completed }
 
@@ -88,11 +76,9 @@ class _ReaderPreviewState extends State<ReaderPreview> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final previousSample = _sample;
     final firstLocale = _locale == null;
     _locale = Localizations.localeOf(context);
-    if ((firstLocale && widget.scenario != ReaderScenario.input) ||
-        (_text.text == previousSample && previousSample != _sample)) {
+    if (firstLocale && widget.scenario != ReaderScenario.input) {
       _text.text = _sample;
     }
   }

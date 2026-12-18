@@ -51,6 +51,47 @@ Future<void> _seek(WidgetTester tester, double milliseconds) async {
 }
 
 void main() {
+  testWidgets('Paused language switch keeps the passage and position', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      const scene = ReaderScenario.completedRender;
+      await _open(tester, scene);
+      String passage() =>
+          tester.widget<TextField>(find.byType(TextField)).controller!.text;
+      final initial = passage();
+      expect(initial, isNotEmpty);
+      await tester.tap(find.byTooltip('Play completed read'));
+      final pause = find.byTooltip('Pause completed read');
+      await _waitFor(tester, pause);
+      await _waitFor(tester, find.text('0:01 / 0:20'));
+      await tester.tap(pause);
+      await _waitFor(tester, find.byTooltip('Resume completed read'));
+      await _seek(tester, 9500);
+      await _open(tester, scene, locale: _hk);
+      await _waitFor(tester, find.byTooltip('繼續播放已完成的朗讀'));
+      expect(passage(), initial);
+      expect(find.text('0:09 / 0:20'), findsOneWidget);
+      await _open(tester, scene);
+      await _waitFor(tester, find.byTooltip('Resume completed read'));
+      expect(passage(), initial);
+      expect(find.text('0:09 / 0:20'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  testWidgets('Readable text enables both Speak and Render', (tester) async {
+    await _open(tester, ReaderScenario.input);
+    final speak = find.byType(FilledButton);
+    final render = find.byType(OutlinedButton);
+    expect(tester.widget<FilledButton>(speak).onPressed, isNull);
+    expect(tester.widget<OutlinedButton>(render).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), '渡輪駛過維港。');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(speak).onPressed, isNotNull);
+    expect(tester.widget<OutlinedButton>(render).onPressed, isNotNull);
+  });
+
   testWidgets('opens the Reader component from the Widgetbook sidebar', (
     tester,
   ) async {

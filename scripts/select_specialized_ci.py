@@ -317,7 +317,8 @@ def decide(event, base_ref, head_ref, same_repo, paths, workflow_selected=None, 
                 selected.update(("binding", "android"))
         if path.startswith(("android/", "scripts/android_build.sh")):
             selected.update(("android", "binding"))
-        if path.startswith(("apps/flutter/", "scripts/release_android.sh", "scripts/test_release_android.sh")):
+        if path.startswith(("apps/flutter/", "scripts/release_android.sh", "scripts/test_release_android.sh",
+                            "scripts/android_signing.sh", "scripts/test_android_signing.sh")):
             # The Flutter app and the release's app recipe: flutter-packaging builds them as release.yml does.
             selected.add("android")
         if path.startswith(("scripts/kotlin_binding_test.sh",)):

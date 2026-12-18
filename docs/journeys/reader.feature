@@ -13,13 +13,13 @@ Feature: Review Cantonese speech at a convenient time
 
     @live
     Scenario: Listen to a new passage immediately
-      Given no saved read matches the passage
+      Given no pending read matches the passage
       When I choose Speak
       Then playback starts as speech is generated
 
     @silent
-    Scenario: Prepare quietly even with a saved match
-      Given an exact saved read exists
+    Scenario: Prepare quietly even with a pending match
+      Given an exact completed unsaved read exists
       When I choose Render
       Then a fresh recording is generated without live playback
       And the finished recording waits for Play

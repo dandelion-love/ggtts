@@ -1,0 +1,261 @@
+{
+  "version": 1,
+  "component": "Bindings",
+  "title": "Integrate ggtts in your code",
+  "surface": "C · Python · Kotlin",
+  "external": true,
+  "start": "package",
+  "nodes": [
+    {
+      "id": "package",
+      "label": "Choose a package",
+      "example": "package",
+      "evidence": {
+        "kind": "source",
+        "path": "README.md",
+        "anchor": "an Android AAR, and the app for Android"
+      },
+      "limit": "Release inventory. Package availability alone does not establish runtime parity."
+    },
+    {
+      "id": "model",
+      "label": "Choose engine and model inputs",
+      "example": "model",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-ffi/tests/c_abi.rs",
+        "anchor": "no_model_resolves_the_default_files_and_never_downloads_unless_allowed"
+      },
+      "limit": "C download policy. Python defaults to allowing downloads."
+    },
+    {
+      "id": "c",
+      "label": "Render and reuse a C handle",
+      "example": "c",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-ffi/tests/c_abi.rs",
+        "anchor": "load_render_and_free_on_the_fake_engine"
+      },
+      "limit": "Fake engine. No real-model performance or quality result."
+    },
+    {
+      "id": "py",
+      "label": "Render with Python",
+      "example": "py",
+      "evidence": {
+        "kind": "python",
+        "path": "crates/ggtts-py/tests/test_doc_examples.py",
+        "anchor": "test_an_example_runs_on_the_fake_engine"
+      },
+      "limit": "Examples run with a fake engine."
+    },
+    {
+      "id": "kt",
+      "label": "Render with Kotlin",
+      "example": "kt",
+      "evidence": {
+        "kind": "source",
+        "path": "android/ggtts/src/test/kotlin/ggtts/BindingTest.kt",
+        "anchor": "val pcm = g.render(TEXT)"
+      },
+      "limit": "BindingTest.kt host runner. Host JVM and JNI fixture. Android runtime parity is unverified here."
+    },
+    {
+      "id": "cb",
+      "label": "Stop a C stream",
+      "example": "cb",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-ffi/tests/c_abi.rs",
+        "anchor": "the_stream_hands_over_every_piece_in_order_and_can_be_stopped"
+      },
+      "limit": "Callback ordering and cancellation on the fake engine."
+    },
+    {
+      "id": "pb",
+      "label": "Stop a Python stream",
+      "example": "pb",
+      "evidence": {
+        "kind": "python",
+        "path": "crates/ggtts-py/tests/test_ggtts.py",
+        "anchor": "test_a_stream_can_be_stopped"
+      },
+      "limit": "Iterator and callback paths on the fake engine."
+    },
+    {
+      "id": "kb",
+      "label": "Stop a Kotlin stream",
+      "example": "kb",
+      "evidence": {
+        "kind": "source",
+        "path": "android/ggtts/src/test/kotlin/ggtts/BindingTest.kt",
+        "anchor": "check(!stopped && seen == 1,"
+      },
+      "limit": "BindingTest.kt host runner. Host contract. The same function checks render and stream calls after close."
+    },
+    {
+      "id": "ci",
+      "label": "Fix invalid C options",
+      "example": "ci",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-ffi/tests/c_abi.rs",
+        "anchor": "a_refused_setting_is_a_code_and_a_message_and_no_handle"
+      },
+      "limit": "Refused settings, error code and message, no usable handle."
+    },
+    {
+      "id": "pi",
+      "label": "Fix invalid Python options",
+      "example": "pi",
+      "evidence": {
+        "kind": "python",
+        "path": "crates/ggtts-py/tests/test_ggtts.py",
+        "anchor": "test_an_invalid_argument_or_refusal_is_a_code_and_a_message"
+      },
+      "limit": "Parameterised argument and engine refusals."
+    },
+    {
+      "id": "ki",
+      "label": "Fix invalid Kotlin options",
+      "example": "ki",
+      "evidence": {
+        "kind": "source",
+        "path": "android/ggtts/src/test/kotlin/ggtts/BindingTest.kt",
+        "anchor": "private fun optionsDocuments()"
+      },
+      "limit": "BindingTest.kt host runner. Host JNI option document validation."
+    },
+    {
+      "id": "cf",
+      "label": "Free the C handle",
+      "example": "cf",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-ffi/tests/c_abi.rs",
+        "anchor": "a_freed_or_null_handle_is_an_error_never_a_crash"
+      },
+      "limit": "Checks rejection of stale handles."
+    },
+    {
+      "id": "pf",
+      "label": "Close the Python engine",
+      "example": "pf",
+      "evidence": {
+        "kind": "python",
+        "path": "crates/ggtts-py/tests/test_ggtts.py",
+        "anchor": "test_a_closed_engine_is_a_handle_error"
+      },
+      "limit": "Checks use after close."
+    },
+    {
+      "id": "kf",
+      "label": "Close the Kotlin instance",
+      "example": "kf",
+      "evidence": {
+        "kind": "source",
+        "path": "android/ggtts/src/test/kotlin/ggtts/BindingTest.kt",
+        "anchor": "\"capabilities after close\""
+      },
+      "limit": "BindingTest.kt host runner. Host check uses capabilities after close. The main check also covers render and stream after close."
+    }
+  ],
+  "edges": [
+    [
+      "package",
+      "Install or build binding",
+      "model"
+    ],
+    [
+      "model",
+      "Load C",
+      "c"
+    ],
+    [
+      "c",
+      "Stream and stop",
+      "cb"
+    ],
+    [
+      "cb",
+      "Render again",
+      "c"
+    ],
+    [
+      "model",
+      "C refuses",
+      "ci"
+    ],
+    [
+      "ci",
+      "Correct and retry",
+      "model"
+    ],
+    [
+      "c",
+      "Release",
+      "cf"
+    ],
+    [
+      "model",
+      "Load Python",
+      "py"
+    ],
+    [
+      "py",
+      "Stream and stop",
+      "pb"
+    ],
+    [
+      "pb",
+      "Render again",
+      "py"
+    ],
+    [
+      "model",
+      "Python refuses",
+      "pi"
+    ],
+    [
+      "pi",
+      "Correct and retry",
+      "model"
+    ],
+    [
+      "py",
+      "Release",
+      "pf"
+    ],
+    [
+      "model",
+      "Load Kotlin",
+      "kt"
+    ],
+    [
+      "kt",
+      "Stream and stop",
+      "kb"
+    ],
+    [
+      "kb",
+      "Render again",
+      "kt"
+    ],
+    [
+      "model",
+      "Kotlin refuses",
+      "ki"
+    ],
+    [
+      "ki",
+      "Correct and retry",
+      "model"
+    ],
+    [
+      "kt",
+      "Release",
+      "kf"
+    ]
+  ]
+}

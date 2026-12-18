@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "component": "Feedback",
+  "title": "Offline desktop feedback",
+  "surface": "Desktop · CLI and browser",
+  "external": true,
+  "start": "render",
+  "nodes": [
+    {
+      "id": "render",
+      "label": "Render FLAC, HTML and provenance",
+      "example": "render",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/feedback_page.rs",
+        "anchor": "cli_page_chunks_are_exact_spans_of_the_written_levelled_flac"
+      },
+      "limit": "Synthetic render compared at the decoded sample level."
+    },
+    {
+      "id": "play",
+      "label": "Play the verified page offline",
+      "example": "play",
+      "evidence": {
+        "kind": "source",
+        "path": "scripts/test_feedback_desktop_walkthrough.py",
+        "anchor": "headless play/offline evidence missing"
+      },
+      "limit": "Opt-in Chromium walkthrough checks an ended playback event and zero external resources for a synthetic render."
+    },
+    {
+      "id": "mark",
+      "label": "Mark characters, rate and recover a draft",
+      "example": "mark",
+      "evidence": {
+        "kind": "source",
+        "path": "scripts/test_feedback_desktop_walkthrough.py",
+        "anchor": "a separate browser process restored the draft"
+      },
+      "limit": "Chromium walkthrough covers draft restoration. File URL storage behavior depends on the browser."
+    },
+    {
+      "id": "export",
+      "label": "Validate and save the result sidecar",
+      "example": "export",
+      "evidence": {
+        "kind": "python",
+        "path": "scripts/test_feedback_desktop_independent.py",
+        "anchor": "test_real_generated_page_opens_and_result_round_trips_next_to_audio"
+      },
+      "limit": "Synthetic CLI render and host save. Browser launch is mocked in this fixture."
+    },
+    {
+      "id": "wrong",
+      "label": "Reject the wrong audio identity",
+      "example": "wrong",
+      "evidence": {
+        "kind": "python",
+        "path": "scripts/test_feedback_desktop_independent.py",
+        "anchor": "test_tampered_audio_or_companion_rejected"
+      },
+      "limit": "Host verification fixture alters the audio bytes and companion separately."
+    }
+  ],
+  "edges": [
+    [
+      "render",
+      "Verify and open",
+      "play"
+    ],
+    [
+      "play",
+      "Play and annotate",
+      "mark"
+    ],
+    [
+      "mark",
+      "Export and save",
+      "export"
+    ],
+    [
+      "play",
+      "Audio or provenance mismatched",
+      "wrong"
+    ],
+    [
+      "export",
+      "Validation detects mismatch",
+      "wrong"
+    ],
+    [
+      "wrong",
+      "Restore matching artifacts",
+      "play"
+    ]
+  ]
+}

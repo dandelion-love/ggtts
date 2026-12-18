@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "component": "Measure",
+  "title": "Measure an existing recording",
+  "surface": "CLI",
+  "external": true,
+  "start": "audio",
+  "nodes": [
+    {
+      "id": "audio",
+      "label": "Start with existing audio",
+      "example": "audio",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/measure_cli.rs",
+        "anchor": "no_engine_is_loaded"
+      },
+      "limit": "Uses a FLAC from the fake engine."
+    },
+    {
+      "id": "instrument",
+      "label": "Select an instrument",
+      "example": "instrument",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/measure_cli.rs",
+        "anchor": "audio_state_is_explicit_and_consistent_in_both_reports"
+      },
+      "limit": "Small Python fixture. Provenance records the supplied audio state."
+    },
+    {
+      "id": "report",
+      "label": "Read the report",
+      "example": "report",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/measure_cli.rs",
+        "anchor": "the_same_instrument_reports_the_same_from_both_paths"
+      },
+      "limit": "Compares one synthetic instrument on the same FLAC and checks provenance and input hashes. Instrument coverage is limited to this fixture."
+    },
+    {
+      "id": "failed",
+      "label": "Inspect an incomplete result",
+      "example": "failed",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/measure_cli.rs",
+        "anchor": "a_required_instrument_decides_completeness_as_in_a_render"
+      },
+      "limit": "Planted required failure checks exit status and completeness. Source-byte preservation is checked separately in the next row."
+    },
+    {
+      "id": "preserve",
+      "label": "Keep the source for retry",
+      "example": "preserve",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-cli/tests/measure_cli.rs",
+        "anchor": "the_given_file_is_never_written"
+      },
+      "limit": "Tampering fixture is optional. The runner detects a write to its staged copy and restores it."
+    },
+    {
+      "id": "export",
+      "label": "Export a shareable copy",
+      "example": "export",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-instruments/tests/report_export.rs",
+        "anchor": "separate_export_preserves_original_and_refuses_bad_inputs"
+      },
+      "limit": "Synthetic report. Checks removal of planted strings and preservation of the original report."
+    }
+  ],
+  "edges": [
+    [
+      "audio",
+      "Choose checks and audio state",
+      "instrument"
+    ],
+    [
+      "instrument",
+      "Complete",
+      "report"
+    ],
+    [
+      "instrument",
+      "Required check failed",
+      "failed"
+    ],
+    [
+      "failed",
+      "Retain original input",
+      "preserve"
+    ],
+    [
+      "preserve",
+      "Fix check and use a new report directory",
+      "instrument"
+    ],
+    [
+      "report",
+      "Share filtered report",
+      "export"
+    ]
+  ]
+}

@@ -1,0 +1,153 @@
+{
+  "version": 1,
+  "component": "Books",
+  "title": "Open and follow an EPUB",
+  "surface": "Android · Windows",
+  "external": true,
+  "start": "open",
+  "nodes": [
+    {
+      "id": "open",
+      "label": "Select an EPUB",
+      "example": "open",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/integration_test/app_flows_test.dart",
+        "anchor": "'epub-chapter',"
+      },
+      "limit": "The integration setup injects a picker or import fixture. It does not verify the native file chooser on each platform."
+    },
+    {
+      "id": "search",
+      "label": "Search or choose a chapter",
+      "example": "search",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/chapter_picker_test.dart",
+        "anchor": "opens at the current chapter and searches from the top"
+      },
+      "limit": "Widget fixture with synthetic chapters."
+    },
+    {
+      "id": "follow",
+      "label": "Follow the playback position",
+      "example": "follow",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "follows a verified playback head and lets the reader browse"
+      },
+      "limit": "Injected playback evidence. No acoustic timing measurement."
+    },
+    {
+      "id": "browse",
+      "label": "Browse and return to following",
+      "example": "browse",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "follows a verified playback head and lets the reader browse"
+      },
+      "limit": "Widget check uses a synthetic head."
+    },
+    {
+      "id": "invalid",
+      "label": "Stop highlighting on invalid timing",
+      "example": "invalid",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "desktop follows output handoff and stops on invalid evidence"
+      },
+      "limit": "Injected desktop output evidence. Sound can lag."
+    },
+    {
+      "id": "restart",
+      "label": "Read from the selected chapter",
+      "example": "restart",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "reading from a selected chapter stops and closes before restarting"
+      },
+      "limit": "Widget flow with fake audio and engine controls."
+    },
+    {
+      "id": "cleanup",
+      "label": "Keep a failed restart stopped",
+      "example": "cleanup",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "chapter restart does not begin if audio cleanup fails"
+      },
+      "limit": "Injected cleanup failure."
+    },
+    {
+      "id": "linux",
+      "label": "Check Linux control availability",
+      "example": "linux",
+      "evidence": {
+        "kind": "gap"
+      },
+      "limit": "No supported Linux EPUB controls are demonstrated by the Windows and Android evidence."
+    }
+  ],
+  "edges": [
+    [
+      "open",
+      "Open chapter list",
+      "search"
+    ],
+    [
+      "open",
+      "Linux evidence boundary",
+      "linux"
+    ],
+    [
+      "search",
+      "Start reading",
+      "follow"
+    ],
+    [
+      "follow",
+      "Browse and return",
+      "browse"
+    ],
+    [
+      "browse",
+      "Follow current position",
+      "follow"
+    ],
+    [
+      "follow",
+      "Invalid evidence",
+      "invalid"
+    ],
+    [
+      "invalid",
+      "Choose another chapter",
+      "search"
+    ],
+    [
+      "browse",
+      "Read from selected chapter",
+      "restart"
+    ],
+    [
+      "restart",
+      "Cleanup succeeds",
+      "follow"
+    ],
+    [
+      "restart",
+      "Cleanup fails",
+      "cleanup"
+    ],
+    [
+      "cleanup",
+      "Choose chapter again",
+      "search"
+    ]
+  ]
+}

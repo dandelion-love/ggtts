@@ -68,6 +68,7 @@ void main() {
       await tester.tap(pause);
       await _waitFor(tester, find.byTooltip('Resume completed read'));
       await _seek(tester, 9500);
+      await _waitFor(tester, find.text('0:09 / 0:20'));
       await _open(tester, scene, locale: _hk);
       await _waitFor(tester, find.byTooltip('繼續播放已完成的朗讀'));
       expect(passage(), initial);

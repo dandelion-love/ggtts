@@ -1377,7 +1377,7 @@ jobs:
         run: |
           flutter pub get
           flutter gen-l10n
-          flutter test --no-pub test/live_benchmark_test.dart test/paired_native_hold_test.dart test/translated_views_test.dart
+          flutter test --no-pub test/live_benchmark_test.dart test/paired_native_hold_test.dart test/translated_views_test.dart test/licence_page_test.dart
 
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook

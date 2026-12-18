@@ -52,6 +52,45 @@ void main() {
     'capabilities': <String, Object?>{},
   };
 
+  testWidgets(
+    'existing folder selection checks offline before offering missing files',
+    (tester) async {
+      final store = MemoryInventory(SharedModelInventory.empty());
+      final modes = <bool>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadPage(
+            loadSettings: () async => {},
+            prepare: (_) async => ready,
+            sharedInventoryStore: () async => store,
+            sharedFolderPicker: () async => newTree,
+            sharedDocumentOverride: (document, offline) async {
+              modes.add(offline);
+              if (offline) {
+                throw SharedModelMissing(
+                  hasFolder: store.value.preferredTree != null,
+                );
+              }
+              return document;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use existing folder'));
+      await tester.pumpAndSettle();
+      expect(store.value.preferredTree, newTree);
+      expect(modes, [true, true]);
+      expect(
+        find.text('Some model files are missing or do not match this release.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Download missing model files'));
+      await tester.pumpAndSettle();
+      expect(modes, [true, true, false]);
+    },
+  );
+
   testWidgets('older engines explain how to use a published model', (
     tester,
   ) async {

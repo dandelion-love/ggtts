@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/voice_reference_store.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
 import 'package:ggtts_app/ggtts.dart';
@@ -303,6 +304,58 @@ void main() {
       },
     );
   }
+  for (final action in ['Speak', 'Render']) {
+    testWidgets('$action submits only the selected EPUB chapter by default', (
+      tester,
+    ) async {
+      final harness = await Harness.start(tester, book: true, largeBook: true);
+      try {
+        await tester.ensureVisible(find.byTooltip('Open EPUB'));
+        await tester.tap(find.byTooltip('Open EPUB'));
+        await tester.pumpAndSettle();
+        await harness.tap(action);
+        await harness.waitFor('worker');
+        final request = harness.events.whereType<Map>().firstWhere(
+          (event) => event['kind'] == 'render_request',
+        );
+        final text = request['text'] as String;
+        expect(text.length, 'First words'.length);
+        expect(text, 'First words');
+        expect(find.text('11 characters in this chapter'), findsOneWidget);
+        harness.worker!.send('stopped');
+        await harness.waitText('Read stopped.');
+      } finally {
+        await harness.close();
+      }
+    });
+  }
+
+  testWidgets('continuous reading opts in and resets for a replacement EPUB', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, book: true);
+    try {
+      await harness.openContinuousBook();
+      await harness.speak();
+      await harness.waitFor('worker');
+      final request = harness.events.whereType<Map>().firstWhere(
+        (event) => event['kind'] == 'render_request',
+      );
+      expect(request['text'], 'First words\nSecond words');
+      final scope = find.byKey(const Key('read_to_end'));
+      expect(tester.widget<SwitchListTile>(scope).onChanged, isNull);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+      await harness.waitSpeakReady();
+      await harness.tap('Change book');
+      await tester.pumpAndSettle();
+      expect(find.text('11 characters in this chapter'), findsOneWidget);
+      expect(tester.widget<SwitchListTile>(scope).value, isFalse);
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets('book playback and chapter navigation fit enlarged text', (
     tester,
   ) async {
@@ -361,8 +414,7 @@ void main() {
       recovery: true,
     );
     try {
-      await tester.tap(find.byTooltip('Open EPUB'));
-      await tester.pumpAndSettle();
+      await harness.openContinuousBook();
       expect(find.text('Test book'), findsOneWidget);
       final chapterText = tester
           .widget<BookChapterView>(find.byType(BookChapterView))
@@ -434,8 +486,7 @@ void main() {
   ) async {
     final harness = await Harness.start(tester, book: true, follow: true);
     try {
-      await tester.tap(find.byTooltip('Open EPUB'));
-      await tester.pumpAndSettle();
+      await harness.openContinuousBook();
       await harness.speak();
       await harness.waitFor('worker');
       harness.worker!.send('start_follow');
@@ -492,8 +543,7 @@ void main() {
       adaptive: true,
     );
     try {
-      await tester.tap(find.byTooltip('Open EPUB'));
-      await tester.pumpAndSettle();
+      await harness.openContinuousBook();
       await harness.speak();
       await harness.waitFor('worker');
       harness.worker!.send('start_follow');
@@ -548,8 +598,7 @@ void main() {
       followGeneration: true,
     );
     try {
-      await tester.tap(find.byTooltip('Open EPUB'));
-      await tester.pumpAndSettle();
+      await harness.openContinuousBook();
       await harness.speak();
       await harness.waitFor('worker');
       harness.worker!.send('start_follow');
@@ -602,8 +651,7 @@ void main() {
       followHandoff: true,
     );
     try {
-      await tester.tap(find.byTooltip('Open EPUB'));
-      await tester.pumpAndSettle();
+      await harness.openContinuousBook();
       await harness.speak();
       await harness.waitFor('worker');
       harness.worker!.send('start_follow');
@@ -694,7 +742,7 @@ void main() {
             .whereType<Map>()
             .where((e) => e['kind'] == 'render_request')
             .toList();
-        expect(requests.first['text'], 'First words\nSecond words');
+        expect(requests.first['text'], 'First words');
         expect(requests.last['text'], 'Second words');
         expect(
           harness.events.indexOf('close'),
@@ -1612,6 +1660,9 @@ class Harness {
 
   static Future<Harness> start(
     WidgetTester tester, {
+    ResidentWorkerClient? resident,
+    Future<VoiceStore> Function() openVoiceStore = VoiceStore.open,
+    Future<Map<String, Object?>> Function(Map<String, Object?>, bool)? sharedDocument,
     bool holdClose = false,
     bool failClose = false,
     bool holdPause = false,
@@ -1630,6 +1681,7 @@ class Harness {
     bool legacySchema = false,
     int? playbackPrebufferMs,
     bool book = false,
+    bool largeBook = false,
     bool follow = false,
     bool adaptive = false,
     bool followGeneration = false,
@@ -1709,6 +1761,9 @@ class Harness {
               )
             : null,
         home: ReadPage(
+          residentForTesting: resident,
+          openVoiceStore: openVoiceStore,
+          sharedDocumentOverride: sharedDocument,
           replayPlayerForTesting: replayTesting || replayPlay != null
               ? () => ReplayPlayerFake(
                   playFile: replayPlay,
@@ -1797,7 +1852,7 @@ class Harness {
                     () => 1,
                     (_) {},
                     (_) {},
-                    (_, _) async => '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"Second words"}],"chunks":[{"paragraph":0}]}]}',
+                    (_, _) async => '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"${largeBook ? "後" * 200000 : "Second words"}"}],"chunks":[{"paragraph":0}]}]}',
                   ),
                 )
               : null,
@@ -1871,6 +1926,16 @@ class Harness {
       await tick();
     }
     fail('Speak did not become available');
+  }
+
+  Future<void> openContinuousBook() async {
+    await tester.tap(find.byTooltip('Open EPUB'));
+    await tester.pumpAndSettle();
+    await tap('Read to end of book');
+    await tester.pumpAndSettle();
+    expect(find.text('24 characters from this chapter'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('chapter')));
+    await tester.pumpAndSettle();
   }
 
   Future<void> speak() async {

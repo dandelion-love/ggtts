@@ -41,13 +41,13 @@ internal class SafSharedModelReader(private val resolver: ContentResolver) : Sha
                     val read = input.read(buffer)
                     if (read < 0) break
                     check(read != 0) { "The provider returned an empty read" }
-                    check(read.toLong() <= file.size - count) { "Model exceeds its pinned size" }
+                    if (read.toLong() > file.size - count) throw ModelPinMismatch()
                     count += read
                     digest.update(buffer, 0, read)
                 }
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            check(count == file.size && hash == file.sha256) { "Model does not match its pinned size and SHA-256" }
+            if (count != file.size || hash != file.sha256) throw ModelPinMismatch()
             Os.lseek(held.fileDescriptor, 0, OsConstants.SEEK_SET)
             return object : SharedModelDescriptor {
                 override val fd: Int = held.fd

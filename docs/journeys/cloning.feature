@@ -41,6 +41,7 @@ Feature: Prepare a local voice
     Given a reference is saved
     When I choose Use
     Then the reader selects the prepared voice
+    And the next read uses that voice with the model files still open
 
   @missing
   Scenario: Keep a reference after failure

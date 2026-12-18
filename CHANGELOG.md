@@ -11,6 +11,13 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Flow solver settings
+
+- `load.flow_steps` (`--flow-steps`) and `load.flow_guidance` (`--flow-guidance`) set the solver steps and the
+  guidance scale of an engine that makes audio by a flow-matching solve. No model engine in this release has one,
+  so both are refused on Qwen3-TTS and Kitten-TTS 2; the options are in place for an engine that does.
+- The capability statement gains `flow`: the range of each on such an engine, `null` otherwise.
+
 ### Cap a draw in seconds of audio
 
 - `load.max_audio_s` (`--max-audio-s`) caps one chunk's draw in seconds of audio, on any engine that caps a draw's
@@ -21,12 +28,18 @@ that a merge places under a released heading is caught.
   engine)`.
 - The engine's capability statement gains `keys`, the groups of settings it takes. `sampler` stays.
 
-### Flow solver settings
+## v1.0.13 (2026-12-18)
 
-- `load.flow_steps` (`--flow-steps`) and `load.flow_guidance` (`--flow-guidance`) set the solver steps and the
-  guidance scale of an engine that makes audio by a flow-matching solve. No model engine in this release has one,
-  so both are refused on Qwen3-TTS and Kitten-TTS 2; the options are in place for an engine that does.
-- The capability statement gains `flow`: the range of each on such an engine, `null` otherwise.
+### Android reader fixes
+
+- **EPUB playback** — Speak and Render now start with the selected chapter only. Turn on **Read to end of book** to continue through later chapters. Opening another book resets this choice. Whole-book export is unchanged. A single long chapter can still take time to start.
+- **Reference voices** — Selecting **Use** now keeps the model files open for the next read. This fixes an “Illegal seek” failure caused by closing those files too early. Storage providers still need to support seeking.
+- **Model reuse** — Choose **Use existing folder** to check files already in a folder, including after a reinstall. The reader reuses matching, seekable files and fetches only what is missing or fails verification.
+- **Licences** — Open **Settings → Licences** or the reader’s information screen to view app and third-party notices offline and find model licence information.
+
+**Before upgrading** — Android builds use a debug signing key that can change between releases ([#1064](https://github.com/dandelion-love/ggtts/issues/1064)). If Android rejects an update, back up any recordings, voices and other local data you want to keep before uninstalling. Uninstalling removes app data.
+
+**Testing limits** — Device checks were waived for this release. There are no new device benchmarks or measured time-to-first-sound improvements. See [release tracking](https://github.com/dandelion-love/ggtts/issues/1180).
 
 ## v1.0.12 (2026-12-18)
 

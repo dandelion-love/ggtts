@@ -32,6 +32,10 @@ pub const WORD_START: char = '\u{2581}';
 
 /// The token that ends the text and starts the audio, appended to every request's text tokens.
 pub const AUDIO_START: u32 = 101;
+/// The token that opens a reference clip placed ahead of the text (VoxCPM2).
+pub const REF_AUDIO_START: u32 = 103;
+/// The token that closes it.
+pub const REF_AUDIO_END: u32 = 104;
 /// The token that ends the audio of a continued clip.
 pub const AUDIO_END: u32 = 102;
 /// The tokens around a reference clip's audio.

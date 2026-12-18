@@ -210,7 +210,11 @@ impl VoxGenerator {
         let requests: Vec<generator::Request<'_>> = tokens
             .iter()
             .zip(&settings)
-            .map(|(tokens, settings)| generator::Request { tokens, settings })
+            .map(|(tokens, settings)| generator::Request {
+                tokens,
+                settings,
+                prompt: None,
+            })
             .collect();
         let mut seeded: Vec<Seeded> = reqs.iter().map(|r| Seeded(r.seed)).collect();
         let mut noises: Vec<&mut dyn Noise> = seeded.iter_mut().map(|s| s as &mut dyn Noise).collect();

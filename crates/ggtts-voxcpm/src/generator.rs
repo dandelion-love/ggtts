@@ -503,12 +503,39 @@ impl Settings {
     }
 }
 
+/// How many prompt patches the local encoder reads in one graph while a prefix is read.
+const PREFIX_ENCODE_ROWS: usize = 8;
+
 /// One request of a batch ([`Model::generate_rows`]): the text's tokens, then the audio-start token, and how the
 /// draw is steered and capped.
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'a> {
     pub tokens: &'a [u32],
     pub settings: &'a Settings,
+    /// The voice the draw takes, when it clones one.
+    pub prompt: Option<&'a Prompt>,
+}
+
+/// A voice to clone, as latent patches (each `[feat_dim, patch_size]`, channel by channel, as
+/// [`Output::latents`] holds them; either may be empty).
+///
+/// * `reference` is a clip the model hears ahead of the text, between two marker tokens, and takes the voice of.
+///   It needs no transcript. VoxCPM2 only.
+/// * `continuation` is a clip the draw continues: its patches follow the text as if the model had just made them,
+///   so the request's tokens must be the clip's transcript followed by the text to speak.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Prompt {
+    pub reference: Vec<f32>,
+    pub continuation: Vec<f32>,
+}
+
+impl Prompt {
+    /// How many positions of the model's context the prompt takes: its patches, and the two markers round a
+    /// reference.
+    pub fn positions(&self, patch: usize) -> usize {
+        let (r, c) = (self.reference.len() / patch, self.continuation.len() / patch);
+        r + c + if r > 0 { 2 } else { 0 }
+    }
 }
 
 /// Why generation ended.
@@ -691,6 +718,103 @@ impl Model {
             .map_err(|_| "the text graph gave the wrong outputs".to_string())
     }
 
+    /// Read a request's whole prefix: [`Self::read_text`] when it is text alone, and otherwise the positions of the
+    /// reference (marker, patches, marker), the text, and the clip being continued. A patch's position carries the
+    /// local encoder's embedding of it in place of a token's, and is quantised as a generated patch's is.
+    /// Gives what [`Self::read_text`] gives, and the last patch of the prefix, frame by frame: what the first
+    /// generated patch is conditioned on (silence when the prefix ends in text).
+    fn read_prefix(
+        &self,
+        tokens: &[u32],
+        prompt: Option<&Prompt>,
+        base: &mut Cache,
+        residual: &mut Cache,
+    ) -> Result<([Vec<f32>; 4], Vec<f32>), String> {
+        let c = &self.config;
+        let (feat, frames) = (c.feat_dim as usize, c.patch_size as usize);
+        let size = feat * frames;
+        let none = Prompt::default();
+        let prompt = prompt.unwrap_or(&none);
+        let (nr, nc) = (prompt.reference.len() / size, prompt.continuation.len() / size);
+        if nr + nc == 0 {
+            return Ok((self.read_text(tokens, base, residual)?, vec![0f32; size]));
+        }
+        let hidden = c.base_lm.hidden as usize;
+        let lead = if nr > 0 { nr + 2 } else { 0 };
+        let n = lead + tokens.len() + nc;
+        // Which positions hold a patch, and the token of each that does not.
+        let mut ids = vec![0i32; n];
+        let mut audio = vec![false; n];
+        if nr > 0 {
+            ids[0] = crate::tokenizer::REF_AUDIO_START as i32;
+            ids[nr + 1] = crate::tokenizer::REF_AUDIO_END as i32;
+            audio[1..=nr].fill(true);
+        }
+        for (i, t) in tokens.iter().enumerate() {
+            ids[lead + i] = *t as i32;
+        }
+        audio[lead + tokens.len()..].fill(true);
+
+        // Every patch through the local encoder, a few at a time so a long clip is not one large graph.
+        let patches: Vec<f32> = prompt
+            .reference
+            .chunks_exact(size)
+            .chain(prompt.continuation.chunks_exact(size))
+            .flat_map(|p| by_frame(p, feat, frames))
+            .collect();
+        let mut embedded = Vec::with_capacity((nr + nc) * hidden);
+        for group in patches.chunks(PREFIX_ENCODE_ROWS * size) {
+            embedded.extend(self.encode(group, group.len() / size)?);
+        }
+        let mut heard = vec![0f32; hidden * n];
+        let (mut text_mask, mut audio_mask) = (vec![1f32; n], vec![0f32; n]);
+        let mut next = embedded.chunks_exact(hidden);
+        for i in (0..n).filter(|i| audio[*i]) {
+            let e = next.next().ok_or("the prefix has more patches than embeddings")?;
+            heard[i * hidden..(i + 1) * hidden].copy_from_slice(e);
+            (text_mask[i], audio_mask[i]) = (0.0, 1.0);
+        }
+
+        let mut gr = Graph::new(self)?;
+        let ids = gr.ids(&ids);
+        let heard = gr.input(&[hidden, n], &heard);
+        let text_mask = gr.input(&[1, n], &text_mask);
+        let audio_mask = gr.input(&[1, n], &audio_mask);
+        let (read, into_residual) = unsafe {
+            let ctx = gr.ctx;
+            let text = g::ggml_get_rows(ctx, self.embed, ids);
+            let x = g::ggml_add(ctx, g::ggml_mul(ctx, text, text_mask), heard);
+            let read = gr.stack(&self.base, x, &[Some(&*base)]);
+            // A patch's position is quantised, a token's is not.
+            let (quantised, _) = gr.quantise(read);
+            let read = g::ggml_add(
+                ctx,
+                g::ggml_mul(ctx, quantised, audio_mask),
+                g::ggml_mul(ctx, read, text_mask),
+            );
+            let into_residual = match self.fusion {
+                None => g::ggml_add(ctx, read, heard),
+                Some(fusion) => gr.linear(fusion, g::ggml_concat(ctx, read, heard, 0)),
+            };
+            (read, into_residual)
+        };
+        let detail = gr.stack(&self.residual, into_residual, &[Some(&*residual)]);
+        let lm = gr.output(gr.column(read, n - 1));
+        let res = gr.output(gr.column(detail, n - 1));
+        let (steer, stop) = gr.heads(lm, res);
+        let out = gr.run(&[lm, res, steer, stop])?;
+        base.used += n;
+        residual.used += n;
+        let previous = match nc {
+            0 => vec![0f32; size],
+            _ => patches[patches.len() - size..].to_vec(),
+        };
+        let out: [Vec<f32>; 4] = out
+            .try_into()
+            .map_err(|_| "the prefix graph gave the wrong outputs".to_string())?;
+        Ok((out, previous))
+    }
+
     /// One step of both language models for every row, on each row's finished patch's embedding (`embeddings` holds
     /// them one after another). Each row has its own caches, at its own position.
     /// Gives, for each row, the steering and the stop scores for its next patch, and the quantiser's levels before
@@ -859,7 +983,11 @@ impl Model {
         cancel: &CancelSignal,
         mut on_patch: impl FnMut(usize, &mut [f32]),
     ) -> Result<Output, String> {
-        let request = Request { tokens, settings };
+        let request = Request {
+            tokens,
+            settings,
+            prompt: None,
+        };
         let mut kept = None;
         let cancelled = self
             .generate_rows(
@@ -931,9 +1059,33 @@ impl Model {
             {
                 return Err("the requests of one batch share the flow's steps, guidance and temperature".into());
             }
-            if (tokens.len() + settings.max_patches) as u64 > room {
+            let held = request.prompt.map_or(0, |p| p.positions(feat * frames));
+            if let Some(p) = request.prompt {
+                if p.reference.len() % (feat * frames) != 0 || p.continuation.len() % (feat * frames) != 0 {
+                    return Err(format!(
+                        "a prompt is whole patches of {} values, and this one is not",
+                        feat * frames
+                    ));
+                }
+                if !p.reference.is_empty() && c.version == Version::One {
+                    return Err(
+                        "VoxCPM 1.5 takes a clip to continue, with its transcript, and no reference clip".into(),
+                    );
+                }
+                if !p.reference.is_empty() && u64::from(crate::tokenizer::REF_AUDIO_END) >= c.vocab {
+                    return Err(format!(
+                        "the model's vocabulary of {} has no tokens to mark a reference clip with",
+                        c.vocab
+                    ));
+                }
+                if p.reference.iter().chain(&p.continuation).any(|v| !v.is_finite()) {
+                    return Err("a prompt holds a value that is not a number".into());
+                }
+            }
+            if (held + tokens.len() + settings.max_patches) as u64 > room {
                 return Err(format!(
-                    "{} text tokens and {} patches are more than the model's {room} positions",
+                    "{} text tokens, {held} positions of prompt and {} patches are more than the model's {room} \
+                     positions",
                     tokens.len(),
                     settings.max_patches
                 ));
@@ -957,19 +1109,23 @@ impl Model {
             out: Output,
         }
         let start = |request: usize| -> Result<Lane, String> {
-            let (tokens, settings) = (requests[request].tokens, requests[request].settings);
-            let positions = tokens.len() + settings.max_patches;
+            let (tokens, settings, prompt) = (
+                requests[request].tokens,
+                requests[request].settings,
+                requests[request].prompt,
+            );
+            let positions = prompt.map_or(0, |p| p.positions(size)) + tokens.len() + settings.max_patches;
             let mut base = Cache::new(&self.be, &self.base, positions)?;
             let mut residual = Cache::new(&self.be, &self.residual, positions)?;
             let started = Instant::now();
-            let [lm, res, steer, stop] = self.read_text(tokens, &mut base, &mut residual)?;
+            let ([lm, res, steer, stop], previous) = self.read_prefix(tokens, prompt, &mut base, &mut residual)?;
             Ok(Lane {
                 request,
                 base,
                 residual,
                 steer,
                 stop,
-                previous: vec![0f32; size],
+                previous,
                 x: vec![0f32; size],
                 out: Output {
                     latents: Vec::new(),

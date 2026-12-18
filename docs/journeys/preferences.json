@@ -55,11 +55,11 @@
       "label": "View app licences",
       "example": "licences",
       "evidence": {
-        "kind": "source",
-        "path": "apps/flutter/lib/l10n/app_en.arb",
-        "anchor": "\"readerLicences\": \"Licences\""
+        "kind": "dart",
+        "path": "apps/flutter/test/licence_page_test.dart",
+        "anchor": "Reader opens offline licences and model sources"
       },
-      "limit": "English action label in source. Licence screen navigation was not independently observed."
+      "limit": "Widget test with a sample catalogue. Voice terms depend on the source."
     }
   ],
   "edges": [
@@ -90,12 +90,12 @@
     ],
     [
       "default",
-      "Open Reader menu",
+      "Choose Licences",
       "licences"
     ],
     [
       "select",
-      "Open Reader menu",
+      "Choose Licences",
       "licences"
     ]
   ]

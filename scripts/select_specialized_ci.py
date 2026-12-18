@@ -49,10 +49,12 @@ JOB_MAP = {
 # Where `feature = "ggml"` gates code: the default build compiles none of it, so only the ggml job runs its tests.
 # The engine crates are gated throughout; elsewhere it is these files. A test greps the tree and fails when a gated
 # file is in neither list. (crates/ggtts-ggml-sys/ and crates/ggtts-ffi/ select ggml by their own rule below.)
-GGML_GATED_CRATES = ("crates/ggtts-kitten/", "crates/ggtts-qwen3-tts/", "crates/ggtts-load/")
+GGML_GATED_CRATES = ("crates/ggtts-kitten/", "crates/ggtts-qwen3-tts/", "crates/ggtts-load/", "crates/ggtts-voxcpm/")
 GGML_GATED_FILES = {
     "crates/ggtts-cli/src/bin/ggtts-render.rs",
     "crates/ggtts-cli/tests/batched_cli.rs",
+    # The conformance suite runs in every build; one check in it reads whether the engines are compiled in.
+    "crates/ggtts-cli/tests/conformance.rs",
     "crates/ggtts-cli/tests/default_models_cli.rs",
     "crates/ggtts-cli/tests/kitten_refusals.rs",
     "crates/ggtts-cli/tests/no_change_real.rs",

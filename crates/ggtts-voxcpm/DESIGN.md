@@ -46,11 +46,110 @@ One difference is deliberate: the reference reads the spelling of a control toke
 `<|im_end|>`) as that control token; this engine reads it as ordinary characters, so a story's text cannot inject
 the tokens that start and end audio.
 
+**The generator (`src/generator.rs`, with the `ggml` feature).** `Model::load` reads the generator's tensors at the
+types the file stores them in, onto a ggml backend. `Model::generate` takes the text's tokens and gives latent
+patches:
+
+1. **Prefill.** The base language model reads the tokens; the residual language model reads its states. The
+   keys and values of every layer are kept, so each later step runs one position.
+2. **A patch.** The two models' last states make the flow head's conditioning. The flow head starts from noise and
+   takes the Euler steps `src/solver.rs` schedules, each one a guided velocity: the head run with the conditioning
+   and without it, combined by the guidance rule. The previous patch is the head's local context (zeros for the
+   first).
+3. **The stop decision.** The stop head reads the base model's state. Generation ends when it says stop on a patch
+   past the minimum (2), when the length cap is reached, or when the render is cancelled.
+4. **A step.** The local encoder turns the patch into one embedding; the base model reads it, its state is
+   quantised (each channel rounded to a level), and the residual model reads the result. Back to 2.
+
+`on_patch` is called with every patch as it is made, so a decoder can stream; what it leaves in the patch is what
+the model continues from.
+
+What a render can set is `Settings`: the flow's step count, the guidance scale, the temperature, the patch cap and
+the minimum; the seed is the `Noise` it passes. `tests/generate.rs` checks each on tiny synthetic models of both
+versions, in CI's ggml job. Capability keys and the registry row wait for the decoder: a row there offers the
+engine on every front end, and until it decodes there is nothing to offer.
+
+`Timings` reports the four components: prefill, the flow head, the local encoder and the language-model step.
+`examples/voxcpm_generate.rs` prints them for a text.
+
+**Noise (`src/noise.rs`).** Each patch's flow starts from `channels x frames` standard normal values, multiplied
+by the temperature. They come from the seed in this order, which is part of the engine's contract because the
+same seed must give the same render on every machine:
+
+* patch `i` has its own generator: xoshiro256++ whose four words are the first four outputs of SplitMix64 started
+  at `seed + i * 0xD1B54A32D192ED03` (wrapping). A patch's noise therefore does not depend on how many came
+  before, and one patch can be re-rendered alone;
+* a uniform in [0, 1) is the top 53 bits of an output times 2^-53;
+* two uniforms `a`, `b` give two normals by Box-Muller in 64-bit floats, `r = sqrt(-2 ln(1 - a))`, then
+  `r cos(2 pi b)` and `r sin(2 pi b)`, each rounded to 32 bits;
+* values fill the patch channel by channel (channel 0's frames first).
+
+`fixtures/noise-seed-20261218-patch-0.txt` pins the first four values; `tools/dump_reference.py --noise-check`
+prints them from a second statement of the generator in Python. A test can pass `Injected` noise instead.
+
+This is not the reference implementation's noise: that is PyTorch's generator, whose stream no other runtime
+reproduces. So a seed here and the same seed there give different, equally valid renders.
+
+**Parity with the reference (`tests/parity.rs`).** `tools/dump_reference.py` runs the upstream package in 32-bit
+floats on the CPU, handing it this engine's noise in place of its own draws, and records the states after the
+text and every patch. The test runs the engine on the 32-bit float model file with the same seed and compares.
+Six texts a model are in `fixtures/parity/` (lines 1, 2, 3, 7, 13 and 25 of the tokenizer fixture: 13 to 68
+tokens, 18 to 63 patches). Each is generated twice:
+
+* **on the reference's history**: after each patch is compared the model continues from the reference's patch,
+  so every patch is judged on the same past;
+* **on its own**: as a render runs. A difference in one patch feeds the next here, so the latents are printed and
+  not held to a tolerance; what is held is that generation stops at the reference's patch. On the longest text
+  VoxCPM2's own continuation ends 2.2 away from the reference's (latents are of order 1) and still stops at the
+  same patch.
+
+| | VoxCPM 1.5 | VoxCPM2 |
+|---|---|---|
+| States after the text, worst difference | 5.7e-6 | 7.6e-6 |
+| Latents on the reference's history, worst | 2.7e-5 | 4.9e-5 |
+| Latents on its own, worst (printed, not held) | 4.1e-3 | 2.2 |
+| Stop patch | the reference's, 6 of 6, both ways | the reference's, 6 of 6, both ways |
+
+**The tolerances and how they were chosen.** States after the text: 1e-4, over ten times the worst measured.
+Latents on the reference's history: 2e-3. The worst measured is under 1e-4 with the engine's noise, and was 3.7e-4
+in an earlier run on the reference's own draws, so the tolerance is five times the worst seen; latent values are of
+order 1, and the one real divergence met (below) showed as 4e-2 and more.
+
+**One exemption, measured.** The quantiser between the two language models rounds each channel (256 of them in
+VoxCPM 1.5, 512 in VoxCPM2) to the nearest ninth. When a channel lands within a hair of a rounding boundary, two
+correct implementations whose arithmetic differs in the last bits round it different ways, and from there they are two different, equally valid
+continuations. It was seen once: with the reference's own draws, the third text ran 7.6e-6 of a level from a
+boundary before patch 10, and the difference jumped from 2e-5 to 4e-2 at that patch (and both sides still stopped
+at the same patch). The engine reports how close each step came (`Output::quantiser_margins`). On the reference's
+history, a patch is exempt from the latent tolerance only when the margin of the step before it is under 1e-4 of a
+level. The test prints every exemption it takes, and the stop patch is never exempt. With the committed fixtures it
+takes none.
+
+**What parity does not cover.** The quantised model files (Q4_K, Q8_0) run through the same code but have no
+reference to equal, and how they sound is a listening question for the decoder's story. The reference was run
+without a prompt clip; voice cloning has its own story.
+
+**Timings.** On a desktop CPU, half its cores, 32-bit float weights, for one patch (0.16 s of audio):
+
+| | VoxCPM 1.5 | VoxCPM2 |
+|---|---|---|
+| Flow head (10 steps, guided) | 235 ms | 450 ms |
+| Language-model step | 38 ms | 130 ms |
+| Local encoder | 11 ms | 16 ms |
+| Prefill, 13 to 68 tokens | 55 to 270 ms | 210 to 960 ms |
+
+So the flow head is about four fifths of a render, and before any decoding the 32-bit files run at about 1.8 times
+the audio's length (VoxCPM 1.5) and 3.7 times (VoxCPM2).
+
+The Q4_K files run through the same code faster: on the same machine and one short text, a patch costs 107 ms in
+the flow head, 8 ms in the language-model step and 4 ms in the local encoder for VoxCPM 1.5 (0.75 times the audio's
+length), and 215, 21 and 6 ms for VoxCPM2 (1.6 times). One known cost is left in: each Euler step builds and plans
+its graph again. That is for the speed story, which starts from these numbers.
+
 ## What is not built yet
 
-The generator (the language models, local encoder and flow head on ggml, seeded noise, the parity check against the
-reference implementation's latents), the decoder (the VAE), voice cloning and the engine's registry row. The engine is not
-listed in the registry until it can render: a row there offers the engine on every front end.
+The decoder (the VAE), voice cloning, the engine's capability keys and its registry row. The engine is not listed in
+the registry until it can render: a row there offers the engine on every front end.
 
 ## The model file layout
 

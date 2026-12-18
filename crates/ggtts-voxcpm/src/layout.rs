@@ -174,6 +174,11 @@ pub struct Config {
     pub max_positions: u64,
     pub norm_eps: f32,
     pub rope_theta: f32,
+    /// The per-frequency divisors of the rotary positions (MiniCPM's "long RoPE"), one for each pair of a head's
+    /// channels. Every stack shares them.
+    pub rope_factors: Vec<f32>,
+    /// What the rotary sines and cosines are multiplied by: 1 unless the model extends its original context.
+    pub rope_scale: f32,
     /// The channels of one latent frame.
     pub feat_dim: u64,
     /// The latent frames in one patch, which is one language-model step.
@@ -324,6 +329,32 @@ impl Keys<'_> {
         self.kv(key).and_then(Kv::as_str)
     }
 
+    /// An array of finite, positive numbers.
+    fn floats(&self, key: &str) -> Result<Vec<f32>, Refusal> {
+        let kv = self.need(key)?;
+        let bad = |why: &str| Refusal::BadKey {
+            key: key.to_string(),
+            why: why.to_string(),
+        };
+        if kv.ty != TYPE_ARRAY || kv.raw.len() < 12 {
+            return Err(bad("it is not an array"));
+        }
+        if u32::from_le_bytes(kv.raw[..4].try_into().unwrap()) != TYPE_F32 {
+            return Err(bad("it is not an array of floats"));
+        }
+        let n = u64::from_le_bytes(kv.raw[4..12].try_into().unwrap());
+        let body = &kv.raw[12..];
+        if n == 0 || n > 4096 || body.len() as u64 != n * 4 {
+            return Err(bad("it does not hold between 1 and 4096 floats"));
+        }
+        body.chunks_exact(4)
+            .map(|c| match f32::from_le_bytes(c.try_into().unwrap()) {
+                v if v.is_finite() && v > 0.0 => Ok(v),
+                _ => Err(bad("it holds a value that is not a positive number")),
+            })
+            .collect()
+    }
+
     /// An array of positive integers.
     fn sizes(&self, key: &str) -> Result<Vec<u64>, Refusal> {
         let kv = self.need(key)?;
@@ -402,6 +433,44 @@ fn config(keys: &Keys, version: Version) -> Result<Config, Refusal> {
     let encoder = stack(keys, "encoder_config", None, Some(base_lm.kv_heads))?;
     let flow = stack(keys, "dit_config", None, Some(base_lm.kv_heads))?;
     let sample_rate = keys.size("voxcpm_audio_vae_config_sample_rate")?;
+    if keys.flag_or("voxcpm_lm_config_use_mup", false)? {
+        return Err(Refusal::BadKey {
+            key: "voxcpm_lm_config_use_mup".into(),
+            why: "the engine does not read a model that scales its embeddings and residuals (use_mup)".into(),
+        });
+    }
+    // The reference builds its rotary table for the model's whole context: the long factors when that is past the
+    // original context, the short ones otherwise.
+    let max_positions = keys.size("voxcpm_lm_config_max_position_embeddings")?;
+    let original = keys.size_or(
+        "voxcpm_lm_config_rope_scaling_original_max_position_embeddings",
+        max_positions,
+    )?;
+    let factors_key = match max_positions > original {
+        true => "voxcpm_lm_config_rope_scaling_long_factor",
+        false => "voxcpm_lm_config_rope_scaling_short_factor",
+    };
+    let rope_factors = keys.floats(factors_key)?;
+    for (what, stack) in [
+        ("language model", &base_lm),
+        ("local encoder", &encoder),
+        ("flow head", &flow),
+    ] {
+        if rope_factors.len() as u64 * 2 != stack.head_dim {
+            return Err(Refusal::BadKey {
+                key: factors_key.into(),
+                why: format!(
+                    "it holds {} factors, and the {what}'s heads are {} wide (two channels a factor)",
+                    rope_factors.len(),
+                    stack.head_dim
+                ),
+            });
+        }
+    }
+    let rope_scale = match original {
+        0 | 1 => 1.0,
+        o => (1.0 + (max_positions as f64 / o as f64).ln() / (o as f64).ln()).sqrt() as f32,
+    };
     Ok(Config {
         version,
         base_lm,
@@ -410,9 +479,11 @@ fn config(keys: &Keys, version: Version) -> Result<Config, Refusal> {
         encoder,
         flow,
         vocab: keys.size("voxcpm_lm_config_vocab_size")?,
-        max_positions: keys.size("voxcpm_lm_config_max_position_embeddings")?,
+        max_positions,
         norm_eps: keys.number("voxcpm_lm_config_rms_norm_eps")?,
         rope_theta: keys.number("voxcpm_lm_config_rope_theta")?,
+        rope_factors,
+        rope_scale,
         feat_dim: keys.size("voxcpm_feat_dim")?,
         patch_size: keys.size("voxcpm_patch_size")?,
         fsq_dim: keys.size("voxcpm_scalar_quantization_latent_dim")?,
@@ -540,7 +611,13 @@ pub fn check(header: &Header, file_len: Option<u64>) -> Result<Layout, Refusal> 
         let found = tensors
             .get(&name)
             .ok_or_else(|| Refusal::MissingTensor { name: name.clone() })?;
-        if found.dims != expected {
+        // Trailing dimensions of 1 are the same shape: one export keeps the local encoder's special token as a
+        // vector, another as the four-dimensional parameter it was trained as.
+        let mut dims = found.dims.clone();
+        while dims.len() > expected.len() && dims.last() == Some(&1) {
+            dims.pop();
+        }
+        if dims != expected {
             return Err(Refusal::WrongShape {
                 name,
                 expected,

@@ -8,6 +8,10 @@ Runs the upstream `voxcpm` package (2.0.3) in float32 on the CPU, with no prompt
 * every latent patch it generated, and the stop head's scores before each;
 * the patch generation stopped at, and whether the model or the cap stopped it.
 
+With `--prompt` the text is spoken in a cloned voice: the clip is the made-up signal of `dump_encode.py`, read by
+the reference's own encoder, and the dump carries its latent patches, so the parity test hands the engine the same
+prompt.
+
 The flow's starting noise is the engine's own (`--noise engine`, the default): this file holds the generator
 `src/noise.rs` documents, and hands its values to the reference in place of the library's draws, so the Rust parity
 test needs only the seed. `--noise reference` keeps the library's draws and records them, with the flow's other
@@ -94,6 +98,14 @@ def main():
     ap.add_argument("--guidance", type=float, default=2.0)
     ap.add_argument("--seed", type=int, default=20261218)
     ap.add_argument("--max-patches", type=int, default=0, help="stop after this many patches (0: the model's own cap)")
+    ap.add_argument(
+        "--prompt",
+        choices=["reference", "continuation", "both"],
+        help="clone the made-up clip of dump_encode.py: as a reference ahead of the text (VoxCPM2), as a clip the "
+        "draw continues (its transcript is --prompt-text), or both",
+    )
+    ap.add_argument("--prompt-text", default="你好")
+    ap.add_argument("--prompt-patches", type=int, default=3)
     args = ap.parse_args()
     if args.noise_check:
         print(" ".join(repr(struct.unpack("<f", struct.pack("<f", v))[0]) for v in engine_noise(20261218, 0, 4)))
@@ -111,6 +123,25 @@ def main():
     model = Model.from_local(float32_copy(args.snapshot), optimize=False, device="cpu")
     model.eval()
     assert next(model.base_lm.parameters()).dtype == torch.float32
+
+    prompt = None
+    if args.prompt:
+        from dump_encode import signal
+
+        vae = model.audio_vae.float()
+        n = args.prompt_patches * model.patch_size * int(vae.hop_length)
+        clip = torch.tensor(signal(n, int(vae.sample_rate)), dtype=torch.float32).reshape(1, -1)
+        with torch.inference_mode():
+            feat = vae.encode(clip, int(vae.sample_rate)).float().cpu()
+        # (patches, frames, channels), as the model's own prompt cache holds a clip.
+        feat = feat.view(vae.latent_dim, -1, model.patch_size).permute(1, 2, 0).contiguous()
+        prompt = {}
+        if args.prompt in ("reference", "both"):
+            prompt["ref_audio_feat"] = feat
+        if args.prompt in ("continuation", "both"):
+            prompt["audio_feat"] = feat
+            prompt["prompt_text"] = args.prompt_text
+        prompt["mode"] = {"reference": "reference", "continuation": "continuation", "both": "ref_continuation"}[args.prompt]
 
     texts = open(args.text_file, encoding="utf-8").read().split("\n")
     ids = args.ids.split(",")
@@ -163,20 +194,31 @@ def main():
             model.stop_head.register_forward_hook(keep_stop),
         ]
         cfm.forward = forward
-        tokens = list(model.text_tokenizer(text)) + [model.audio_start_token]
-        cap = min(int((len(tokens) - 1) * 6.0 + 10), 2000)
+        read = (prompt or {}).get("prompt_text", "") + text
+        tokens = list(model.text_tokenizer(read)) + [model.audio_start_token]
+        cap = min(int(len(model.text_tokenizer(text)) * 6.0 + 10), 2000)
         if args.max_patches:
             cap = min(cap, args.max_patches)
         torch.manual_seed(args.seed)
         try:
             with torch.inference_mode():
-                gen = model._generate(
-                    target_text=text,
-                    inference_timesteps=args.steps,
-                    cfg_value=args.guidance,
-                    max_len=cap,
-                    retry_badcase=False,
-                )
+                if prompt is None:
+                    gen = model._generate(
+                        target_text=text,
+                        inference_timesteps=args.steps,
+                        cfg_value=args.guidance,
+                        max_len=cap,
+                        retry_badcase=False,
+                    )
+                else:
+                    gen = model._generate_with_prompt_cache(
+                        target_text=text,
+                        prompt_cache=prompt,
+                        inference_timesteps=args.steps,
+                        cfg_value=args.guidance,
+                        max_len=cap,
+                        retry_badcase=False,
+                    )
                 next(gen)
                 gen.close()
         finally:
@@ -189,6 +231,10 @@ def main():
         # The stop head runs once a patch, on the hidden state the patch was made from.
         stop = [int(s.argmax(dim=-1)[0].item()) for s in rec["stop"]]
         arrays = [("base_hidden", hidden["base"]), ("residual_hidden", hidden["residual"])]
+        for name, key in (("prompt.reference", "ref_audio_feat"), ("prompt.continuation", "audio_feat")):
+            if prompt and key in prompt:
+                # (patches, channels, frames): each patch channel by channel, as a generated patch is.
+                arrays.append((name, prompt[key].permute(0, 2, 1).contiguous()))
         for i in range(n):
             if args.noise == "reference":
                 arrays += [(f"noise.{i}", rec["noise"][i]), (f"mu.{i}", rec["mu"][i]), (f"cond.{i}", rec["cond"][i])]
@@ -207,6 +253,8 @@ def main():
             "stop_flags": stop,
             "stopped_by_model": n < cap,
             "layout": "a patch is (1, channels, frames), channel by channel",
+            "prompt": args.prompt,
+            "prompt_text": (prompt or {}).get("prompt_text"),
             "arrays": [{"name": name, "shape": list(t.shape)} for name, t in arrays],
         }
         json.dump(meta, open(os.path.join(args.out, f"{case}.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)

@@ -12,6 +12,10 @@ publish = false
 name = "voxcpm_generate"
 required-features = ["ggml"]
 
+[[example]]
+name = "voxcpm_rows"
+required-features = ["ggml"]
+
 [[test]]
 name = "parity"
 required-features = ["ggml"]
@@ -40,3 +44,7 @@ ggtts-ggml-sys = { path = "../ggtts-ggml-sys", optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
+
+[[test]]
+name = "schedulers"
+required-features = ["ggml"]

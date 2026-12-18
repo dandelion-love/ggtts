@@ -287,14 +287,14 @@ no document's validity, so no version bump. An option that is not a variant has 
 
 The first is `render.scheduler`: type enum, default `auto` (exact), phase render, flag `--scheduler`, document
 key `render.scheduler`. `sequential` (exact) runs each chunk's generation and decode before the next. `overlapped`
-(exact, qwen3-tts only, [#595](https://github.com/dandelion-love/ggtts/issues/595)) decodes chunk k on its own thread
+(exact, qwen3-tts and voxcpm, [#595](https://github.com/dandelion-love/ggtts/issues/595)) decodes chunk k on its own thread
 while chunk k+1 generates, with the same tokens and samples; named, an engine that does not split refuses it. `auto`
 (exact, every engine, [#800](https://github.com/dandelion-love/ggtts/issues/800)) runs `overlapped` where it runs and
 `sequential` where a named `overlapped` would refuse: an engine that does not split, layer statistics, or `frame_all`.
-`batched` (distribution, qwen3-tts only, [#814](https://github.com/dandelion-love/ggtts/issues/814)) draws the first
+`batched` (distribution, qwen3-tts and voxcpm, [#814](https://github.com/dandelion-love/ggtts/issues/814)) draws the first
 chunk alone, then the following chunks through one batched pass of the engine's `batch_rows` rows
 ([#353](https://github.com/dandelion-love/ggtts/issues/353)) while the earlier ones decode on a worker thread, and
-keeps them in order. On qwen3-tts a chunk that stops hands its row to the next chunk
+keeps them in order. On qwen3-tts and voxcpm a chunk that stops hands its row to the next chunk
 ([#811](https://github.com/dandelion-love/ggtts/issues/811)), so every chunk after the first is one pass and no row
 runs empty while a chunk waits; `GGTTS_BATCH_REFILL=0` draws batches of `batch_rows` instead, each as long as its
 longest chunk. A chunk's tokens are the same either way. On a Galaxy Z Fold5 (1.7B q4_0 story, three alternating
@@ -419,7 +419,8 @@ start without a long gap. A read written whole ignores all three. Front ends: as
 `render.batch_decode` ([#977](https://github.com/dandelion-love/ggtts/issues/977)): type enum `auto`, `whole`,
 `carried`; unset is `auto`; phase render, flag `--batch-decode`, document key `render.batch_decode`. It says how the
 batched scheduler decodes its chunks: `whole` each at once when it stops, `carried` block by block through the decoder's
-carried-state signature as it is generated (qwen3-tts on LiteRT), `auto` carried where the decoder can. Other schedulers
+carried-state signature as it is generated (qwen3-tts on LiteRT, and voxcpm, a patch a block), `auto` carried where the
+decoder can. Other schedulers
 decode whole. Front ends: `ggtts-render`, the C ABI, Python, Kotlin and the Android app carry it as they carry
 `render.scheduler`; `ggtts-book` refuses it (a book decodes whole, so a resumed chapter draws the same samples); the
 Kitten parity tool refuses it with the scheduler. See [render-pipeline.md](render-pipeline.md).

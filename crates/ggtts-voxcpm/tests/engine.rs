@@ -70,8 +70,11 @@ fn the_engine_declares_one_family_and_its_units() {
         );
         assert_eq!(units.sample_rate, rate);
         assert!((units.step_audio_s - 40.0 / f64::from(rate)).abs() < 1e-12);
-        // The decoder streams: blocks of one patch, carried state, no lookahead, on the generating thread.
-        assert_eq!(e.decode_contract(), DecodeContract::carried(2, rate));
+        // The decoder streams: blocks of one patch, carried state, no lookahead; it may run on another thread.
+        assert_eq!(
+            e.decode_contract(),
+            DecodeContract::carried(2, rate).on_another_thread()
+        );
         e.decode_contract().check().unwrap();
         assert!(e.decode_contract().streams_by_frame());
         assert!(e.split().is_some());

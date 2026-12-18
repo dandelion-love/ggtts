@@ -328,7 +328,8 @@ pub const REGISTRY: &[EngineRow] = &[
         qualifiers: &[],
     },
     // VoxCPM 1.5 and VoxCPM2 are one family: one file holds the language models, the flow head and the VAE, and
-    // says which version it is. Its decoder is causal, so it streams by frame; it does not run on another thread.
+    // says which version it is. Its halves are split: the decoder runs on another thread, draws batch, and, the
+    // decoder being causal, it streams by frame.
     EngineRow {
         name: "voxcpm",
         scripted: false,
@@ -341,7 +342,7 @@ pub const REGISTRY: &[EngineRow] = &[
         device_profiles: None,
         capabilities: voxcpm,
         profile: &VOXCPM_PROFILE,
-        variants: &[("render.stream_unit", &["frame", "frame_all"])],
+        variants: SPLIT,
         qualifiers: &[],
     },
     // The token fake renders on the Qwen3-TTS profile, joined: the default of every variant option.

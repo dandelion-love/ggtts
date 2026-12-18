@@ -62,6 +62,7 @@ android {
         release {
             // The binding's JNI entry points are named after ggtts.Native and its callback interface: keep them.
             proguardFiles(rootProject.projectDir.parentFile.parentFile.parentFile.resolve("android/ggtts/consumer-rules.pro"))
+            proguardFiles("voice-encoder.pro")
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")

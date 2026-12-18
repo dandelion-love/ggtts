@@ -26,6 +26,7 @@ Feature: Set the display language
 
   @licences
   Scenario: View app licences
-    Given the Reader menu is open
-    When I choose Licences
-    Then the app opens its licence notices
+    Given the Reader is open
+    When I choose Licences using the information button or Settings
+    Then I can read the app licence offline and browse package notices
+    And expanding a published model shows the file licences and sources when available

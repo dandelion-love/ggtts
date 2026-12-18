@@ -1153,7 +1153,12 @@
     }
   },
   "playerCleanupError": "Completed playback could not stop. Restart the app before playing again.",
-  "readerLicenceDetails": "Model and voice licence details are not available from this engine. Consult the source of each model or voice.",
+  "licenceThirdParty": "Third-party notices",
+  "licencePackages": "Flutter and package licences",
+  "licenceModels": "Published models and voices",
+  "licenceVoices": "Expand a model to see each file and its source. The catalogue does not list separate voice terms. For custom models and recordings, check the source and the speaker’s permission.",
+  "licenceMissing": "No file licences reported for this model.",
+  "licenceReadError": "Could not open this notice.",
   "readerBenchmarkPlayingHint": "Playing the fixed passage. Stop ends the current read when supported and preserves completed results.",
   "readerBenchmarkUnavailable": "unavailable",
   "readerReportMissing": "Report could not be saved.",

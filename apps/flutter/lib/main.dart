@@ -44,6 +44,7 @@ import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
 import 'android_model_binding.dart';
 import 'model_catalog.dart';
+import 'licence_page.dart';
 import 'shared_model_binding.dart';
 import 'shared_model_install.dart';
 import 'shared_model_inventory.dart';
@@ -6412,8 +6413,9 @@ class _ReadPageState extends State<ReadPage>
           ),
           IconButton(
             tooltip: strings.readerLicences,
-            onPressed: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const LicencePage())),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => LicencePage(models: _catalog)),
+            ),
             icon: const Icon(Icons.info_outline),
           ),
           IconButton(
@@ -7539,18 +7541,6 @@ class _ReadPageState extends State<ReadPage>
         ? RepaintBoundary(key: _diagnosticBoundary, child: page)
         : page;
   }
-}
-
-class LicencePage extends StatelessWidget {
-  const LicencePage({super.key});
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(appStrings(context).readerLicences)),
-    body: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Text(appStrings(context).readerLicenceDetails),
-    ),
-  );
 }
 
 /// What installing `model` downloads: its required files and, on a build

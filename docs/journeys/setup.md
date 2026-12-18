@@ -56,8 +56,8 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Supply a prepared Kitten voice | — | [Supply a prepared Kitten voice](setup.feature#L28) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L337) — Widget checks selection, not reference recording or inference. | — |
 | Reuse verified files | — | [Reuse verified files](setup.feature#L34) | [Flutter](../../apps/flutter/test/shared_model_install_test.dart#L70) — Injected document lookup and persisted inventory. No physical provider run. | — |
 | Prepare the selected release | — | [Prepare the selected release](setup.feature#L41) | [Source](../flutter-reader-design.md#L21) — Recorded Windows inference for one model and short passage. | — |
-| Recover the previous selection | — | [Recover the previous selection](setup.feature#L47) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L122) — Simulated folder access. Revoking a real grant and recovering an incomplete voice together remain unobserved. | — |
-| Explicitly redownload | — | [Explicitly redownload](setup.feature#L53) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L202) — UI recovery with injected storage. | — |
+| Recover the previous selection | — | [Recover the previous selection](setup.feature#L47) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L123) — Simulated folder access. Revoking a real grant and recovering an incomplete voice together remain unobserved. | — |
+| Explicitly redownload | — | [Explicitly redownload](setup.feature#L53) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L203) — UI recovery with injected storage. | — |
 
 [Journey source](setup.json) · [How to update](README.md)
 

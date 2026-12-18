@@ -40,6 +40,9 @@ pub struct EngineRow {
     pub profile: &'static Profile,
     /// The values it runs of each variant option, beyond those every engine runs: `(option key, values)`.
     pub variants: &'static [(&'static str, &'static [&'static str])],
+    /// What narrows a capability key on this engine, for a refusal that says who has it: `(key, words after the
+    /// engine's name)`, such as the checkpoints that take a style instruction.
+    pub qualifiers: &'static [(&'static str, &'static str)],
 }
 
 impl EngineRow {
@@ -73,7 +76,7 @@ fn qwen3_tts() -> Capabilities {
         devices: vec!["cpu", "cuda"],
         hooks: BOTH,
         step_events: true,
-        sampler: true,
+        keys: crate::capabilities::TOKEN_SAMPLER_KEYS.to_vec(),
         codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
         carried_blocks: true,
         ..Capabilities::none("qwen3-tts")
@@ -96,8 +99,12 @@ fn fake() -> Capabilities {
     }
 }
 
+/// The stand-in for an engine of continuous latents: it caps a draw's length, in frames or in seconds of audio.
 fn fake_latent() -> Capabilities {
-    Capabilities::none("fake-latent")
+    Capabilities {
+        keys: vec!["length_cap"],
+        ..Capabilities::none("fake-latent")
+    }
 }
 
 /// The values a split engine runs beyond the default: decode on another thread, batched draws, frame streaming.
@@ -142,6 +149,7 @@ pub const REGISTRY: &[EngineRow] = &[
             ("load.subtalker_speculate", &["2", "4", "8"]),
             ("load.cpu_threadpool", &["persistent"]),
         ],
+        qualifiers: &[("instruction", "'s custom_voice (1.7B) and voice_design checkpoints")],
     },
     EngineRow {
         name: "kitten-tts-2",
@@ -166,6 +174,7 @@ pub const REGISTRY: &[EngineRow] = &[
         capabilities: kitten_tts_2,
         profile: &KITTEN_TTS_2_PROFILE,
         variants: &[],
+        qualifiers: &[],
     },
     // The token fake renders on the Qwen3-TTS profile, joined: the default of every variant option.
     EngineRow {
@@ -175,6 +184,7 @@ pub const REGISTRY: &[EngineRow] = &[
         capabilities: fake,
         profile: &QWEN3_TTS_PROFILE,
         variants: &[],
+        qualifiers: &[],
     },
     // The latent fake (`ggtts_fake::latent`): split halves on the same profile.
     EngineRow {
@@ -184,6 +194,7 @@ pub const REGISTRY: &[EngineRow] = &[
         capabilities: fake_latent,
         profile: &QWEN3_TTS_PROFILE,
         variants: SPLIT,
+        qualifiers: &[],
     },
 ];
 
@@ -191,6 +202,22 @@ pub const REGISTRY: &[EngineRow] = &[
 /// because the options table is one.
 pub const ENGINE_CHOICES: &[&str] = &["auto", "qwen3-tts", "kitten-tts-2", "fake", "fake-latent"];
 
+/// Who has the capability `key`, as a refusal says it: each model engine that declares it, with what narrows it
+/// there ([`EngineRow::qualifiers`]). Scripted test engines are left out.
+pub fn declaring(key: &str) -> String {
+    let who: Vec<String> = REGISTRY
+        .iter()
+        .filter(|r| !r.scripted && (r.capabilities)().has(key))
+        .map(|r| {
+            let narrowed = r.qualifiers.iter().find(|(k, _)| *k == key).map_or("", |(_, w)| *w);
+            format!("the {} engine{narrowed}", r.name)
+        })
+        .collect();
+    match who.len() {
+        0 => "no engine in this build".to_string(),
+        _ => who.join(" and "),
+    }
+}
 /// The row of the engine named `name`.
 pub fn row(name: &str) -> Option<&'static EngineRow> {
     REGISTRY.iter().find(|r| r.name == name)

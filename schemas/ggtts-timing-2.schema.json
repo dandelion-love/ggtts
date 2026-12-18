@@ -378,6 +378,11 @@
           "type": "integer",
           "minimum": 1
         },
+        "max_audio_s": {
+          "description": "The cap on one draw in seconds of audio (load.max_audio_s); added within this format version.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
         "language": {
           "enum": [
             "auto",

@@ -41,6 +41,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "load.decoder_threads",
     "load.cpu_threadpool",
     "load.max_frames",
+    "load.max_audio_s",
     "load.language",
     "load.codec_runtime",
     "load.codec_litert",

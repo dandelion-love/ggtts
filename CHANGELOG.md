@@ -11,6 +11,16 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Cap a draw in seconds of audio
+
+- `load.max_audio_s` (`--max-audio-s`) caps one chunk's draw in seconds of audio, on any engine that caps a draw's
+  length. `load.max_frames` keeps its meaning and its default; giving both is refused.
+- An option an engine does not take is still refused under the same key. The messages for the sampler settings, frame
+  cap, language and codec runtime now name the group the option belongs to and the engines that take it, for example
+  `load.top_k: the kitten-tts-2 engine does not take the token sampling settings (supported only by the qwen3-tts
+  engine)`.
+- The engine's capability statement gains `keys`, the groups of settings it takes. `sampler` stays.
+
 ## v1.0.12 (2026-12-18)
 
 ### Use a local voice in the Android reader

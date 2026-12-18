@@ -84,7 +84,7 @@ fn each_setting_is_read_from_its_flag_and_from_a_document() {
 fn an_engine_without_them_refuses_each_by_its_key() {
     for engine in ["kitten-tts-2", "fake"] {
         let caps = Capabilities::of(engine).unwrap();
-        assert!(!caps.sampler, "{engine}");
+        assert!(!caps.has("sampler.tokens"), "{engine}");
         for key in SAMPLER {
             let row = descriptor(key).unwrap();
             let r = check(&flags(&[row.flags[0], sample(key)]), &caps).unwrap_err();
@@ -94,7 +94,7 @@ fn an_engine_without_them_refuses_each_by_its_key() {
     }
     // Qwen3-TTS takes every one of them.
     let qwen = Capabilities::of("qwen3-tts").unwrap();
-    assert!(qwen.sampler);
+    assert!(qwen.has("sampler.tokens"));
     for key in SAMPLER {
         let row = descriptor(key).unwrap();
         let mut given = vec![row.flags[0], sample(key)];

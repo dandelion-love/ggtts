@@ -277,7 +277,7 @@ pub fn default_codec_litert(
 
 /// Open the engine `req` names from its (resolved) paths.
 pub fn load(req: &Request) -> Result<Box<dyn Engine>, String> {
-    if let Some(engine) = ggtts_fake::scripted(&req.engine) {
+    if let Some(engine) = ggtts_fake::scripted_capped(&req.engine, req.max_frames, req.max_audio_s) {
         return Ok(engine);
     }
     if ggtts_core::engines::row(&req.engine).is_none() {
@@ -494,6 +494,8 @@ pub struct Tuning {
     /// false); unset keeps the engine's default (`DEFAULT_PERSISTENT_POOL`: on for Android, off elsewhere, #984).
     pub persistent_pool: Option<bool>,
     pub max_frames: Option<i32>,
+    /// The cap on one draw in seconds of audio (`load.max_audio_s`); unset is the engine's own cap.
+    pub max_audio_s: Option<f64>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
     /// The codec decoder's runtime ([`ggtts_core::options::CODEC_RUNTIMES`]); unset is ggml.
@@ -541,6 +543,7 @@ impl Tuning {
             decoder_threads: load.decoder_threads,
             persistent_pool: load.cpu_threadpool.as_deref().map(|p| p == "persistent"),
             max_frames: load.max_frames,
+            max_audio_s: load.max_audio_s,
             language: load
                 .language
                 .as_deref()
@@ -588,8 +591,9 @@ impl Tuning {
             voice.persistent_pool = p;
         }
         voice.auto_batches = self.auto_batches();
-        if let Some(n) = self.max_frames {
-            voice.max_frames = n;
+        // In frames as given, or the last whole frame within the seconds given, at the codec's 12.5 frames a second.
+        if let Some(n) = ggtts_core::options::frame_cap(self.max_frames, self.max_audio_s, 12.5) {
+            voice.max_frames = i32::try_from(n).unwrap_or(i32::MAX);
         }
         if let Some(l) = self.language {
             voice.language = l.to_string();

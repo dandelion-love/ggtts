@@ -44,6 +44,7 @@ pub mod stream;
 pub mod text;
 pub mod textjudge;
 pub mod trace;
+pub mod units_file;
 pub mod variants;
 pub mod voices;
 

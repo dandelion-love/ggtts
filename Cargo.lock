@@ -454,6 +454,7 @@ dependencies = [
  "ggtts-core",
  "ggtts-qwen3-tts",
  "libm",
+ "serde_json",
 ]
 
 [[package]]

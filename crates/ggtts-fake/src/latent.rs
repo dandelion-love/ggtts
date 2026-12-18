@@ -20,18 +20,23 @@
 
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::capabilities::Capabilities;
+use ggtts_core::components::{ComponentTimings, NamedTiming};
 use ggtts_core::engine::{
     refuse_instruction, CarriedState, ChunkDecoder, ChunkGenerator, ChunkRequest, DecodeContract, Engine, EngineError,
     EngineInfo, Generated, Latents, Pcm, Split, Stop, UnitFormat, UnitKind, Units, UnitsRef,
 };
 use ggtts_core::hooks::Hooks;
 use ggtts_core::profile::Profile;
-use ggtts_core::trace::Events;
+use ggtts_core::trace::{Event, Events};
 
 use crate::{fake_token, FakeEngine};
 
 /// The flow this engine stands in with ([`ggtts_core::engines::FAKE_LATENT_FLOW`]).
 pub const FLOW: ggtts_core::capabilities::FlowRange = ggtts_core::engines::FAKE_LATENT_FLOW;
+
+/// The parts of this engine's generation it reports: the language model's step and the flow's solve. Not a
+/// talker and a code predictor, so `ggtts-timing/2` has no field for either.
+pub const COMPONENTS: &[&str] = &["lm_step", "flow_solve"];
 
 /// The engine's family name.
 pub const FAMILY: &str = "fake-latent";
@@ -124,6 +129,8 @@ pub struct LatentGenerator {
     pub flow_steps: Option<u32>,
     /// The flow's guidance scale (`load.flow_guidance`); none is the model's own.
     pub flow_guidance: Option<f64>,
+    /// The component times since they were last taken.
+    pub times: Option<ComponentTimings>,
     /// Every draw, in order: its text and seed.
     pub calls: Vec<(String, u64)>,
     /// Every batched pass, in order: how many chunks it drew together.
@@ -154,6 +161,30 @@ impl LatentGenerator {
         (by_steps * by_guidance) as f32
     }
 
+    /// [`draw`](Self::draw), with one `step` line a generation step into `events` when its level is above 0: the
+    /// norm of the step's patch of latents and the probability of stopping, and no token.
+    fn draw_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        let generated = self.draw(req)?;
+        if events.level() > 0 {
+            let latents = latents_in(&generated);
+            let steps = steps_in(&generated);
+            for s in 0..steps {
+                let UnitsRef::Latents { frames, .. } = step_of(latents, s) else {
+                    unreachable!("the latent fake draws latents")
+                };
+                let norm = frames.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt();
+                events.emit(Event::LatentStep {
+                    chunk: req.chunk,
+                    frame: (s * usize::from(FRAMES_PER_STEP)) as u32,
+                    norm,
+                    // Rises to 1 on the step the draw stops at.
+                    p_stop: Some((s + 1) as f64 / steps as f64),
+                });
+            }
+        }
+        Ok(generated)
+    }
+
     fn draw(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         refuse_instruction(req, FAMILY)?;
         ggtts_core::steer::refuse_steer(req, FAMILY)?;
@@ -175,6 +206,24 @@ impl LatentGenerator {
         if let Some(cap) = capped {
             latents.frames.truncate(cap * usize::from(DIM));
         }
+        // What the draw's parts did: a language-model step a generation step, and the solver's evaluations.
+        let steps = (latents.frames.len() / usize::from(DIM) / step) as u64;
+        let evals = u64::from(self.step_evals());
+        ComponentTimings::accumulate(
+            &mut self.times,
+            Some(ComponentTimings::of_named(&[
+                NamedTiming {
+                    name: COMPONENTS[0],
+                    ns: 0,
+                    calls: steps,
+                },
+                NamedTiming {
+                    name: COMPONENTS[1],
+                    ns: 0,
+                    calls: steps * evals,
+                },
+            ])),
+        );
         Ok(Generated {
             units: Units::Latents(latents),
             stop: if capped.is_some() { Stop::Cap } else { Stop::Eos },
@@ -206,6 +255,14 @@ impl ChunkGenerator for LatentGenerator {
 
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.draw(req)
+    }
+
+    fn generate_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        self.draw_traced(req, events)
+    }
+
+    fn take_component_times(&mut self) -> Option<ComponentTimings> {
+        self.times.take()
     }
 
     fn supports_cancellation(&self) -> bool {
@@ -466,8 +523,16 @@ impl Engine for LatentFake {
         })
     }
 
+    fn component_names(&self) -> &'static [&'static str] {
+        COMPONENTS
+    }
+
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.generator.generate(req)
+    }
+
+    fn generate_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        self.generator.draw_traced(req, events)
     }
 
     fn supports_cancellation(&self) -> bool {

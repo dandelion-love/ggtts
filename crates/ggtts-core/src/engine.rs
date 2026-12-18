@@ -123,6 +123,21 @@ impl UnitKind {
             UnitKind::Latents => "latent frames",
         }
     }
+
+    /// The kind as a record's `kind` field writes it: `codes` or `latents`.
+    pub fn key(self) -> &'static str {
+        match self {
+            UnitKind::Codes => "codes",
+            UnitKind::Latents => "latents",
+        }
+    }
+
+    /// The kind a record's `kind` field names.
+    pub fn of_key(key: &str) -> Option<Self> {
+        [UnitKind::Codes, UnitKind::Latents]
+            .into_iter()
+            .find(|k| k.key() == key)
+    }
 }
 
 /// What an engine's units are, declared by the engine ([`Engine::unit_format`]).
@@ -137,6 +152,26 @@ pub struct UnitFormat {
     pub step_audio_s: f64,
     /// The rate of the audio the decoder returns.
     pub sample_rate: u32,
+}
+
+impl UnitFormat {
+    /// Seconds of audio one frame is: the unit of every frame count in a record of this engine's render.
+    pub fn frame_s(&self) -> f64 {
+        self.step_audio_s / f64::from(self.frames_per_step.max(1))
+    }
+
+    /// The format as a trace header and a timing report record it (`units`): the kind, the values per frame, the
+    /// frames of one generation step, and what a frame and a step are in seconds of audio.
+    pub fn record(&self) -> serde_json::Value {
+        serde_json::json!({
+            "kind": self.kind.key(),
+            "width": self.width,
+            "frames_per_step": self.frames_per_step,
+            "frame_s": self.frame_s(),
+            "step_audio_s": self.step_audio_s,
+            "sample_rate": self.sample_rate,
+        })
+    }
 }
 
 /// What a generator hands its decoder: one draw's codec tokens or latent frames.
@@ -485,6 +520,11 @@ pub trait Engine {
     /// not declared it (a test engine); a real engine declares it.
     fn unit_format(&self) -> Option<UnitFormat> {
         None
+    }
+    /// The parts of this engine's generation that it times, by name, in the order a timing report lists them
+    /// ([`crate::components`]). The default is none: an engine that times no part of its generation.
+    fn component_names(&self) -> &'static [&'static str] {
+        &[]
     }
     /// What this engine supports beyond rendering text ([`crate::capabilities`]). The default is nothing optional.
     fn capabilities(&self) -> Capabilities {

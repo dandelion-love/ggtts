@@ -683,6 +683,11 @@ impl Engine for Qwen3Tts {
     }
 
     /// Sixteen codebooks of codec tokens, one frame a step, at the codec's own frame and sample rates.
+    /// A talker and its code predictor, each with its prefill.
+    fn component_names(&self) -> &'static [&'static str] {
+        ggtts_core::components::TALKER_COMPONENTS
+    }
+
     fn unit_format(&self) -> Option<UnitFormat> {
         let config = self.codec.decoder.config();
         Some(UnitFormat {
@@ -756,6 +761,7 @@ impl ChunkGenerator for QwenGenerator {
                 code_predictor_calls: Some(t.code_predictor_calls),
                 code_predictor_prefill_ns: t.code_predictor_prefill_ns,
                 batch_by_live_rows: t.batch_by_live_rows,
+                named: ggtts_core::components::NO_NAMED,
             })
     }
 

@@ -98,6 +98,10 @@ pub struct Header {
     /// The Qwen3-TTS sampler settings, frame cap and language given (`load.temperature` and the rest, by their name
     /// in the load section), as the record's `sampling`. Absent from the line when none is given.
     pub sampling: Option<Value>,
+    /// What the engine's generator hands its decoder ([`UnitFormat::record`](crate::engine::UnitFormat::record)):
+    /// the kind of unit and what one frame is in seconds, the unit of every frame count in the trace. Absent from
+    /// the line for an engine that declares no format, and from traces written before it was recorded.
+    pub units: Option<Value>,
 }
 
 impl Header {
@@ -132,6 +136,7 @@ impl Header {
             steer: None,
             kitten_full_head: false,
             sampling: None,
+            units: engine.unit_format().map(|f| f.record()),
         }
     }
 }
@@ -161,6 +166,14 @@ pub enum Event<'a> {
         cb: Option<&'a [u16]>,
         /// Level 2 only.
         cb_p: Option<&'a [f64]>,
+    },
+    /// One generation step of an engine of latent frames, written as a `step` line with no `token`: the step's
+    /// first frame, the norm of the patch of latents it made, and the probability the engine gave to stopping.
+    LatentStep {
+        chunk: u32,
+        frame: u32,
+        norm: f64,
+        p_stop: Option<f64>,
     },
     ChunkEnd {
         chunk: u32,
@@ -251,6 +264,7 @@ impl Event<'_> {
                     m.insert("kitten_full_head".into(), true.into());
                 }
                 put(&mut m, "sampling", h.sampling.clone());
+                put(&mut m, "units", h.units.clone());
             }
             Event::ChunkBegin {
                 chunk,
@@ -289,6 +303,18 @@ impl Event<'_> {
                 put(&mut m, "rank", *rank);
                 put(&mut m, "cb", cb.map(|v| v.to_vec()));
                 put(&mut m, "cb_p", cb_p.map(|v| v.to_vec()));
+            }
+            Event::LatentStep {
+                chunk,
+                frame,
+                norm,
+                p_stop,
+            } => {
+                m.insert("ev".into(), "step".into());
+                m.insert("chunk".into(), (*chunk).into());
+                m.insert("frame".into(), (*frame).into());
+                m.insert("norm".into(), (*norm).into());
+                put(&mut m, "p_stop", *p_stop);
             }
             Event::ChunkEnd {
                 chunk,
@@ -744,6 +770,10 @@ pub fn replay_steered(
         .and_then(|v| u8::try_from(v).ok())
         .ok_or_else(|| TraceError("the header has no trace_level".into()))?;
     let info = engine.info();
+    // A trace of one kind of unit cannot be replayed by an engine of the other: said first, naming both kinds.
+    if let Some(refusal) = wrong_kind_of_trace(head, lines, engine) {
+        return Err(TraceError(refusal));
+    }
     for (k, want) in [("engine", &info.family), ("backend", &info.backend)] {
         if head.get(k).and_then(Value::as_str) != Some(want.as_str()) {
             return Err(TraceError(format!(
@@ -817,6 +847,35 @@ pub fn replay_steered(
         draws,
         events: recorded.len(),
         mismatch: compare(&recorded, &replayed),
+    })
+}
+
+/// Why `engine` cannot replay a trace of the other kind of unit, when it is one. The trace's kind is the header's
+/// `units.kind`; a trace written before that was recorded is of codec tokens when its steps carry a `token`.
+fn wrong_kind_of_trace(head: &Map<String, Value>, lines: &[Map<String, Value>], engine: &dyn Engine) -> Option<String> {
+    use crate::engine::UnitKind;
+    let makes = engine.unit_format()?.kind;
+    let recorded = head
+        .get("units")
+        .and_then(|u| u.get("kind"))
+        .and_then(Value::as_str)
+        .and_then(UnitKind::of_key)
+        .or_else(|| {
+            let step = lines.iter().find(|m| m["ev"] == "step")?;
+            Some(if step.contains_key("token") {
+                UnitKind::Codes
+            } else {
+                UnitKind::Latents
+            })
+        })?;
+    (recorded != makes).then(|| {
+        format!(
+            "the trace is of {}, and the {} engine makes {}: replay it with an engine of {}",
+            recorded.as_str(),
+            engine.info().family,
+            makes.as_str(),
+            recorded.as_str()
+        )
     })
 }
 

@@ -11,6 +11,20 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Timing reports and traces for any engine
+
+- `--timing-version 3` (`observe.timing_version`) writes the timing report as `ggtts-timing/3`: `components` is a
+  list of the parts the engine declares, each with its name, time and call count, and the batch groups move to
+  `component_batches`. `ggtts-timing/2` stays the default for Qwen3-TTS and Kitten-TTS 2, with the same fields and
+  values as before. `docs/timing-and-logging.md` lists each reader and the version it reads.
+- Timing reports and trace headers gain `units`: the kind of unit the engine generates and what one frame is in
+  seconds of audio, the unit of every frame count.
+- A trace `timing` line's `stage` may be any component name an engine declares. A `step` line of an engine of
+  latent frames carries `norm` and no `token`. Both are additions within `ggtts-trace/3`; traces written before
+  still read and replay.
+- `--codes FILE` on an engine of latent frames writes `ggtts-units/1` lines (`docs/codes.md`). On Qwen3-TTS and
+  Kitten-TTS 2 the file is unchanged.
+
 ### Cap a draw in seconds of audio
 
 - `load.max_audio_s` (`--max-audio-s`) caps one chunk's draw in seconds of audio, on any engine that caps a draw's

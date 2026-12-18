@@ -15,7 +15,13 @@ fn a_good_file_of_each_version_loads_with_the_sizes_its_keys_state() {
         assert_eq!(layout.config, probe_config(&model));
         assert_eq!(layout.config.version, version);
         assert_eq!(layout.generator_tensors(), generator_tensors(&layout.config).len());
-        assert_eq!(layout.vae_tensors(), 1);
+        // The decoder half: two tensors for each of the first two convolutions, 21 for each upsampling block (and
+        // two more where the decoder is conditioned on its output rate), and three at the end.
+        let conditioned = if version == Version::Two { 2 } else { 0 };
+        assert_eq!(layout.vae_tensors(), 4 + 2 * (21 + conditioned) + 3);
+        assert_eq!(layout.vae_tensors(), layout::decoder_tensors(&layout.config).len());
+        layout::check_decoder(&layout, None).unwrap();
+        assert_eq!(layout.config.sr_bucket(), if version == Version::Two { 3 } else { 0 });
     }
 }
 
@@ -226,4 +232,54 @@ fn a_file_cut_short_is_refused() {
     std::fs::write(&text, b"this is not a model").unwrap();
     let said = layout::inspect(&text).unwrap_err().to_string();
     assert!(said.contains("not a readable GGUF file"), "{said}");
+}
+
+#[test]
+fn a_file_whose_decoder_is_incomplete_or_misshapen_is_refused_naming_the_tensor() {
+    for version in [Version::One, Version::Two] {
+        let name = |what: &str| format!("decoder-{what}-{}.gguf", version.name());
+        // A tensor missing.
+        let mut model = tiny(version);
+        let gone = "audio_vae.decoder.model.3.block.2.block.3.weight";
+        model.tensors.retain(|(n, _, _)| n != gone);
+        let layout = model.inspect(&name("missing")).unwrap();
+        match layout::check_decoder(&layout, None) {
+            Err(Refusal::MissingTensor { name }) => assert_eq!(name, gone),
+            other => panic!("{other:?}"),
+        }
+        // An upsampling whose kernel is not twice its rate.
+        let mut model = tiny(version);
+        let kernel = "audio_vae.decoder.model.2.block.1.weight";
+        let slot = model.tensors.iter_mut().find(|(n, _, _)| n == kernel).unwrap();
+        assert_eq!(slot.1, vec![10, 4, 8]);
+        slot.1 = vec![9, 4, 8];
+        let layout = model.inspect(&name("kernel")).unwrap();
+        match layout::check_decoder(&layout, None) {
+            Err(Refusal::WrongShape { name, expected, found }) => {
+                assert_eq!(
+                    (name.as_str(), expected, found),
+                    (kernel, vec![10, 4, 8], vec![9, 4, 8])
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // A convolution stored in a block-quantized type, which the decoder reads only for its matrices.
+        let mut model = tiny(version);
+        let taps = "audio_vae.decoder.model.0.weight";
+        model.tensors.iter_mut().find(|(n, _, _)| n == taps).unwrap().2 = 12;
+        let layout = model.inspect(&name("type")).unwrap();
+        match layout::check_decoder(&layout, None) {
+            Err(Refusal::UnknownTensorType { name, ggml_type }) => assert_eq!((name.as_str(), ggml_type), (taps, 12)),
+            other => panic!("{other:?}"),
+        }
+        // A width that cannot be halved once for each rate.
+        let mut model = tiny(version);
+        model.set("voxcpm_audio_vae_config_decoder_dim", Val::U32(6));
+        let layout = model.inspect(&name("width")).unwrap();
+        let refusal = layout::check_decoder(&layout, None).unwrap_err().to_string();
+        assert!(
+            refusal.contains("voxcpm_audio_vae_config_decoder_dim") && refusal.contains("6"),
+            "{refusal}"
+        );
+    }
 }

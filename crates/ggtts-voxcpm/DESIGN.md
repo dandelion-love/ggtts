@@ -146,10 +146,139 @@ the flow head, 8 ms in the language-model step and 4 ms in the local encoder for
 length), and 215, 21 and 6 ms for VoxCPM2 (1.6 times). One known cost is left in: each Euler step builds and plans
 its graph again. That is for the speed story, which starts from these numbers.
 
-## What is not built yet
+## The decoder
 
-The decoder (the VAE), voice cloning, the engine's capability keys and its registry row. The engine is not listed in
-the registry until it can render: a row there offers the engine on every front end.
+**The VAE decoder (`src/vae.rs`).** Latent frames in, audio out. It is a stack of causal convolutions: a 7-tap
+depthwise convolution and a 1×1 convolution on the way in, then one block for each upsampling rate (a transposed
+convolution of twice its stride, then three residual units at dilations 1, 3 and 9), then a 7-tap convolution to one
+channel and a `tanh`. Between them is the snake activation, `x + sin²(αx) / α`. VoxCPM2 adds a scale and a bias for
+each block, chosen by the output sample rate. Every size is read from the file; the stride of each transposed
+convolution is half its kernel.
+
+**It is causal, and that is the whole streaming contract.** Every convolution pads on the left only, so a sample
+never depends on a later frame. What a block of frames needs from the past is fixed: for each wide convolution the
+last `6 × dilation` columns of its input, and for each transposed convolution the half of its last input frame that
+lands in the next frame's output. That is the carried state (1.4 MB for VoxCPM 1.5, 2.5 MB for VoxCPM2), handed
+back by one block and given to the next. The engine declares it as `DecodeContract::carried(patch, rate)`: blocks
+of one patch, no lookahead, no warm-up, and a decoder that shares the generator's thread.
+
+A chunk decoded whole is the same code run over blocks of 16 frames from an empty state, so decoding whole and
+decoding as the frames arrive are one path.
+
+**How the graph is built.** A depthwise convolution is seven shifted multiply-adds over the carried columns and the
+new ones; a 1×1 convolution is a matrix product, at whatever type the file stores it. A transposed convolution of
+kernel `2 × stride` is split at load into two matrices, the half of each input frame that lands in its own output
+frame and the half that lands in the next, so each is one matrix product and the "next" half of the last frame is
+the state. ggml's own transposed convolution is not used: it has no carried form.
+
+**Checked against the reference.** `tools/dump_decode.py` runs the reference decoder on a patch-aligned latent
+sequence from the committed generator fixtures and writes the audio (`fixtures/decode/`). `tests/decode.rs`, given a
+model file in `GGTTS_VOXCPM_MODEL`, holds:
+
+| | VoxCPM 1.5, 32-bit floats | VoxCPM2, 16-bit floats |
+|---|---|---|
+| Worst sample difference from the reference, short text | 1.2e-6 | 1.9e-3 |
+| The same, longest text | 2.6e-6 | 9.2e-4 |
+| Tolerance | 1e-4 | 5e-3 |
+| In blocks of 1, 4 and all frames against whole | the same bits | the same bits |
+| Largest step in the first 5 ms against the largest later | 3.8e-5 against 0.14 | 6.1e-3 against 0.35 |
+| Decode time against the audio's length | 0.14 | 0.16 |
+
+Samples are in -1 to 1. The tolerance is stated by what the file stores: 1e-4 when every decoder tensor is a 32-bit
+float (forty times the worst measured), and 5e-3 when any is a 16-bit float, where the rounding of the weights
+themselves is what is measured (two and a half times the worst). A quantised file (Q4_K, Q8_0) stores the
+decoder's 1×1 matrices quantised and has no reference to equal; it differs from the reference by about 0.1 at its
+worst sample, and how that sounds is a listening question. The test says which case it ran.
+
+**No click at the start of a chunk.** A chunk starts from an empty state, which is what the reference does, so the
+check is on the audio: the largest step between samples in the first 5 ms, counting the step up from silence, is
+not above the largest step later in the same clip. It is under a twentieth of it on both models. So no warm-up
+frames are declared and none are generated.
+
+**Refusals.** The decoder loads beside a generator and is given its version: a file whose decoder is the other
+version's is refused naming both, and so is one whose decoder reads a different latent width than the generator
+writes. Frames of another width, codec tokens, a block longer than a patch and a block with no state behind it are
+each refused naming what was expected and what arrived.
+
+**On synthetic models.** With no model file, `tests/decode.rs` builds a tiny decoder of each version and holds it to
+a plain re-statement of the arithmetic (worst difference under 1e-5), in blocks of 1, 2, 5 and all frames (the same
+bits), and to the refusals above.
+
+## The engine
+
+**`src/engine.rs`** puts the two halves behind the traits the shared pipeline drives, as one family, `voxcpm`, for
+both versions. One file is opened twice, on two CPU backends, so the decoder can run on its own thread while the
+generator draws the next chunk.
+
+| A render may set | Key | How |
+|---|---|---|
+| Flow steps, 1 to 100 | `flow` | `--flow-steps`; unset is 10 |
+| Flow guidance, 1 to 10 | `flow` | `--flow-guidance`; unset is the file's own scale (2 in the released files). At exactly 1 the unsteered pass is skipped, which halves the flow's work |
+| Temperature | `sampler.temperature` | `--temperature`; what each patch's starting noise is multiplied by; unset is 1 |
+| Length cap | `length_cap` | `--max-frames` or `--max-audio-s`, rounded down to whole patches, never under one; unset is six patches a text token and ten more, the reference's ratio |
+| Seed | every request's | the noise is drawn from it in a documented order (see the noise section), so the same seed is the same draw |
+| Cancellation | asked of the engine | read before each patch |
+
+It declares nothing else: no style instruction, no steering, no speakers (voice cloning is its own story) and no
+tensor hooks, and a request for any of them is refused by name. The device is the CPU.
+
+**The stop probability.** Each patch's step line carries the stop head's probability that the text has been spoken,
+read before the patch is made, and the patch's norm.
+
+**The registry row** names one file role, `model`, and no default files: a model is given by path. Released model
+files, and a default, come with the story that publishes them.
+
+## Rendered through the shared pipeline
+
+`tools/render_fixtures.sh GGTTS_RENDER MODEL OUT_DIR` renders the six parity texts (lines 1, 2, 3, 7, 13 and 25 of
+`fixtures/tokens/texts.txt`) and a 235-character story (`crates/ggtts-qwen3-tts/fixtures/story/outing.txt`, eight
+chunks) to FLAC with `ggtts-render --engine voxcpm`, seed 20261218, each with its trace, timing report and the
+shipped instruments (`render-totals`, `draws`, `edge-trim`, `audio-levels`, `p-stop-early`, `render-timing`). The
+story is rendered twice, chunk by chunk and frame by frame, each with its raw stream. The script writes every
+command to `OUT_DIR/commands.txt`; `tools/render_summary.py OUT_DIR` prints a row a chunk.
+
+Run on the Q4_K files of both models (2026-12-18, a desktop CPU, six threads):
+
+| | VoxCPM 1.5 | VoxCPM2 |
+|---|---|---|
+| Renders that wrote audio | 8 of 8 | 8 of 8 |
+| Draws, and how each stopped | 22, each at the stop head | 22, each at the stop head |
+| Draws the judge rejected | 0 | 0 |
+| Seconds of speech a character, Chinese first draws | 0.166 to 0.293 | 0.150 to 0.360 |
+| The same, the English text | 0.387 | 0.356 |
+| Engine time against the audio's length | 0.90 | 1.71 |
+| Story: audio, and engine time | 53.5 s in 46.4 s | 48.0 s in 76.4 s |
+| Story, first audio: chunk by chunk, then frame by frame | 8.1 s, 0.26 s | not timed, 0.60 s |
+| Instruments | 5 ok on each render | 5 ok on each render |
+
+These are counts and timings. Whether a render sounds right is a listening question and nothing here answers it.
+
+Two limits, both the pipeline's and not this engine's. The `render-timing` instrument needs a stream (`--stream`)
+to time first audio, and on a render made frame by frame it reports that it has no decode time for each draw, because
+decoding is interleaved with generation there; the first-audio time is in the trace either way. And a stream handed
+out as it is made is trimmed and joined as it goes, so its samples are not the chunked stream's (the story's two
+streams differ by 20 ms in length); what is the same bits is the decoder, block by block against whole, as above.
+
+## The draft story profile
+
+`draft/voxcpm` in `crates/ggtts-core/src/engines.rs`. No story protocol has been recorded for this family, so every
+number is either another engine's, kept for a stated reason, or measured above. It is a draft until a listening
+test has judged it.
+
+| Number | Value | Where it comes from |
+|---|---|---|
+| Story ceiling, passage ceiling | 45 and 26 characters | Qwen3-TTS's. The model reads far longer text (60 characters in one draw above, and its context is thousands of tokens), but a draw is judged whole and a chunk is heard only once its first patch is decoded, so a longer chunk loses more to one bad draw. Nothing here has measured a longer one |
+| Shortest chunk | 4 characters | Qwen3-TTS's |
+| Split marks and sentence ends | the Chinese marks and `. ! ? ; :` | the model speaks Chinese and English, so both sets of marks close a clause |
+| Runaway bar | 0.60 s of speech a character | Qwen3-TTS's. The largest of 44 first draws is 0.387, so the bar is half as much again |
+| Silent bar | 0.07 s a character | Qwen3-TTS's. The smallest of 44 first draws is 0.150, twice the bar. The judge counts a third of the Latin letters, so English lands in the same range (0.36 to 0.39) |
+| Redraws | 0 | as the other profiles: a chunk is its first draw. No draw above was rejected, so no redraw rate is known |
+| Edge kept after trimming, loudness floor | 0.12 s, 40 dB | Qwen3-TTS's |
+| Pauses | 0.16 to 0.50 s by mark | Qwen3-TTS's for the Chinese marks, and the same for their Latin counterparts |
+| Stream rate | unknown | no device has measured this engine's step cost, so a live read is not planned from one |
+| Level | -20 dB RMS target | as the other profiles |
+
+Undo: change the constant. The profile is one value and nothing else depends on its numbers.
 
 ## The model file layout
 

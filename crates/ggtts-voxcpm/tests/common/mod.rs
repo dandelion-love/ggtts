@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use ggtts_voxcpm::layout::{self, generator_tensors, Refusal, Version, KEY_ARCHITECTURE};
+use ggtts_voxcpm::layout::{self, decoder_tensors, generator_tensors, Refusal, Version, KEY_ARCHITECTURE};
 
 #[derive(Clone)]
 pub enum Val {
@@ -13,6 +13,7 @@ pub enum Val {
     Str(String),
     U32s(Vec<u32>),
     F32s(Vec<f32>),
+    Strs(Vec<String>),
 }
 
 /// A synthetic model file: its keys and its tensors, written as GGUF v3 with float tensors of zeros.
@@ -70,6 +71,14 @@ impl Model {
                     out.extend_from_slice(&(xs.len() as u64).to_le_bytes());
                     for x in xs {
                         out.extend_from_slice(&x.to_le_bytes());
+                    }
+                }
+                Val::Strs(xs) => {
+                    out.extend_from_slice(&9u32.to_le_bytes());
+                    out.extend_from_slice(&8u32.to_le_bytes());
+                    out.extend_from_slice(&(xs.len() as u64).to_le_bytes());
+                    for x in xs {
+                        out.extend(string(x));
                     }
                 }
                 Val::U32s(xs) => {
@@ -161,6 +170,8 @@ pub fn tiny(version: Version) -> Model {
         ("voxcpm_max_length".into(), Val::U32(64)),
         ("voxcpm_audio_vae_config_sample_rate".into(), Val::U32(16000)),
         ("voxcpm_audio_vae_config_decoder_rates".into(), Val::U32s(vec![5, 4])),
+        ("voxcpm_audio_vae_config_latent_dim".into(), Val::U32(3)),
+        ("voxcpm_audio_vae_config_decoder_dim".into(), Val::U32(8)),
     ];
     // One rotary factor for each pair of a head's channels: heads are 2 wide in the first architecture's tiny
     // model (hidden 8 over 4 heads, and 4 over 2), and 3 is not even, so the VoxCPM2 one states 4.
@@ -175,6 +186,10 @@ pub fn tiny(version: Version) -> Model {
             ("voxcpm_dit_config_kv_channels".into(), Val::U32(4)),
             ("voxcpm_residual_lm_no_rope".into(), Val::U32(1)),
             ("voxcpm_audio_vae_config_out_sample_rate".into(), Val::U32(48000)),
+            (
+                "voxcpm_audio_vae_config_sr_bin_boundaries".into(),
+                Val::U32s(vec![20000, 30000, 40000]),
+            ),
         ]);
     }
     let mut model = Model { keys, tensors: vec![] };
@@ -188,7 +203,7 @@ pub fn tiny(version: Version) -> Model {
     model.tensors = generator_tensors(&config).into_iter().map(|(n, d)| (n, d, 0)).collect();
     model
         .tensors
-        .push(("audio_vae.decoder.model.0.bias".into(), vec![3], 0));
+        .extend(decoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
     model
 }
 
@@ -252,5 +267,58 @@ pub fn probe_config(model: &Model) -> layout::Config {
         sample_rate: 16000,
         out_sample_rate: if two { 48000 } else { 16000 },
         decoder_rates: vec![5, 4],
+        vae_latent_dim: 3,
+        decoder_dim: 8,
+        sr_boundaries: if two { vec![20000, 30000, 40000] } else { vec![] },
     }
+}
+
+/// A tensor's values for a model that computes something: norm weights are 1, and everything else is a small
+/// scatter that depends only on the tensor's name, so a test can work the same values out again.
+pub fn scatter(name: &str, n: usize) -> Vec<f32> {
+    if name.ends_with("_norm.weight") {
+        return vec![1.0; n];
+    }
+    let mut state = name
+        .bytes()
+        .fold(0x9E37_79B9u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    (0..n)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((state >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.6
+        })
+        .collect()
+}
+
+/// The vocabulary of a [`speaking`] model: the unknown token, the word start, the Latin letters, a few Chinese
+/// characters, and fillers up to the ids the engine appends to a request.
+pub const SPEAKING_VOCAB: usize = 112;
+
+/// A tiny model the engine can render with: [`tiny`], with a tokenizer in the file and a vocabulary that holds the
+/// token that starts the audio. Its tensors are [`scatter`]ed.
+pub fn speaking(version: Version) -> PathBuf {
+    static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
+    let write = |version: Version| {
+        let mut model = tiny(version);
+        let mut tokens: Vec<String> = vec!["<unk>".into(), "\u{2581}".into()];
+        tokens.extend(('a'..='z').map(String::from));
+        tokens.extend("唔該借我想喺前面個站落車你好".chars().map(String::from));
+        tokens.extend((tokens.len()..SPEAKING_VOCAB).map(|i| format!("<filler{i}>")));
+        model.set("voxcpm_lm_config_vocab_size", Val::U32(SPEAKING_VOCAB as u32));
+        model.set("tokenizer.ggml.tokens", Val::Strs(tokens));
+        model.set("tokenizer.ggml.merges", Val::Strs(vec![]));
+        model.set("tokenizer.ggml.unknown_token_id", Val::U32(0));
+        let mut config = probe_config(&model);
+        config.vocab = SPEAKING_VOCAB as u64;
+        model.tensors = generator_tensors(&config).into_iter().map(|(n, d)| (n, d, 0)).collect();
+        model
+            .tensors
+            .extend(decoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
+        model.write_bytes(
+            &format!("speaking-{}.gguf", version.name()),
+            &model.bytes_with(&scatter),
+        )
+    };
+    let files = FILES.get_or_init(|| [write(Version::One), write(Version::Two)]);
+    files[(version == Version::Two) as usize].clone()
 }

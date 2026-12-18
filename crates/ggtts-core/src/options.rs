@@ -351,8 +351,9 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--temperature"],
-        help: "Qwen3-TTS only: the talker's sampling temperature, above 0 (greedy decoding does not terminate on this \
-               model); unset is 0.9, the reference CLI's.",
+        help: "The sampling temperature. Qwen3-TTS: the talker's, above 0 (greedy decoding does not terminate on this \
+               model); unset is 0.9, the reference CLI's. VoxCPM: what the noise each patch starts from is multiplied \
+               by; unset is 1.",
         needs: Some("sampler.temperature"),
         ..row("temperature", SL, L, Kind::Number { min: None }, "null")
     },
@@ -498,8 +499,9 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--max-frames"],
-        help: "Qwen3-TTS only: the frame cap of one chunk (12.5 frames a second); unset is 1200, as ggtts has always \
-               rendered.",
+        help: "The frame cap of one chunk, in the engine's own frames. Qwen3-TTS: 12.5 frames a second; unset is 1200, \
+               as ggtts has always rendered. VoxCPM: 25 latent frames a second, capped at the last whole patch of \
+               four; unset is six patches for each text token and ten more.",
         needs: Some("length_cap"),
         ..row(
             "max_frames",
@@ -530,8 +532,8 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--flow-guidance"],
         help: "On an engine that makes audio by a flow-matching solve: the guidance scale of the solve, within the \
-               range the engine declares; 0 turns guidance off, which halves the solver's work. Unset is the model's \
-               own scale.",
+               range the engine declares; the low end of that range turns guidance off, which halves the solver's \
+               work (1 on VoxCPM). Unset is the model's own scale.",
         needs: Some("flow"),
         ..row("flow_guidance", SL, L, Kind::Number { min: Some(0.0) }, "null")
     },

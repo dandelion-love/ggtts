@@ -1007,6 +1007,10 @@ fn render_document_inner(
     o.read_steering().map_err(refusal_err)?;
     let mut opts = o.render_options(engine.profile()).map_err(refusal_err)?;
     let timing_enabled = timing_sink.is_some();
+    // A timing trace takes whole chunks, so the planner is not left to pick frame streaming under it (#1158).
+    if timing_enabled && opts.stream_unit == ggtts_core::variants::AUTO_STREAM_UNIT {
+        opts.stream_unit = ggtts_core::variants::DEFAULT_STREAM_UNIT.into();
+    }
     if timing_enabled && opts.frame_streams() {
         return Err(key_err(
             "render.stream_unit",

@@ -28,8 +28,8 @@ use ggtts_core::hooks::Hooks;
 use ggtts_core::options::Options;
 use ggtts_core::pipeline::{render_plan, Judge, Observers, Output, RenderOptions, StorySeeds, StreamMode};
 use ggtts_core::planning::{
-    best_playback, best_playback_with, choose_playback, playback_plan, predict_playback, spoken_chars, Objectives,
-    Piece, PlanningMode, PlaybackPrediction, StreamRate,
+    best_playback, best_playback_with, choose_playback, flow_step_s, frame_stream_fits, frame_stream_gap_s,
+    playback_plan, predict_playback, spoken_chars, Objectives, Piece, PlanningMode, PlaybackPrediction, StreamRate,
 };
 use ggtts_core::profile::Profile;
 use ggtts_core::text::{plan, strip, PlannedChunk};
@@ -374,15 +374,16 @@ fn text(rng: &mut Lcg) -> Vec<String> {
 fn rate(rng: &mut Lcg, batch_step_s: f64) -> StreamRate {
     let row_step_s = batch_step_s * rng.between(0.0, 0.2);
     StreamRate {
-        edge_frames: rng.between(0.0, 20.0),
-        frames_per_char: rng.between(2.0, 6.0),
-        frame_s: 0.08,
+        edge_steps: rng.between(0.0, 20.0),
+        steps_per_char: rng.between(2.0, 6.0),
+        step_audio_s: 0.08,
         kept_edge_s: rng.between(0.0, 0.3),
         chunk_s: rng.between(0.0, 0.2),
         solo_step_s: batch_step_s * rng.between(0.4, 1.0),
         pass_step_s: batch_step_s - 4.0 * row_step_s,
         row_step_s,
         kv_step_s: 0.0,
+        decode_s_per_audio_s: 0.0,
     }
 }
 
@@ -489,7 +490,7 @@ fn a_read_generation_cannot_keep_up_with_reports_its_underrun() {
     for case in 0..50 {
         let paragraphs: Vec<String> = (0..4).map(|_| text(&mut rng).concat()).collect();
         let rows = 2 + rng.below(3) as usize;
-        // rows × frame_s / step < 1: the batch makes audio slower than it plays.
+        // rows × step_audio_s / step < 1: the batch makes audio slower than it plays.
         let step = 0.08 * rows as f64 * rng.between(1.5, 3.0);
         let rate = StreamRate {
             pass_step_s: step,
@@ -527,7 +528,7 @@ struct RateGen {
 }
 
 fn frames_of(rate: &StreamRate, text: &str) -> usize {
-    rate.frames(spoken_chars(&LIVE, text)).round() as usize
+    rate.steps(spoken_chars(&LIVE, text)).round() as usize
 }
 
 fn draw(rate: &StreamRate, req: &ChunkRequest<'_>) -> Generated {
@@ -607,7 +608,7 @@ impl ChunkGenerator for RateGen {
     }
 }
 
-/// Decodes instantly: a frame is `frame_s` of a steady tone.
+/// Decodes instantly: a frame is `step_audio_s` of a steady tone.
 struct ToneDec {
     rate: StreamRate,
 }
@@ -616,7 +617,7 @@ impl ChunkDecoder for ToneDec {
     fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
         let codes = req.units;
         let codes = codes.codes_for("this decoder")?;
-        let n = (codes.frames.len() as f64 * self.rate.frame_s * f64::from(RATE)).round() as usize;
+        let n = (codes.frames.len() as f64 * self.rate.step_audio_s * f64::from(RATE)).round() as usize;
         Ok(Pcm {
             samples: (0..n).map(|i| 0.3 * (i as f32 * 0.3).sin()).collect(),
             sample_rate: RATE,
@@ -1086,7 +1087,7 @@ fn on_the_independent_size_fixture_the_live_plan_waits_less_and_plays_without_ga
         // gap, the plan may start later instead (the start ceiling bounds how much); those texts are listed.
         let first_clause: String = t.text.chars().take_while(|c| !LIVE.split_marks.contains(c)).collect();
         let clause_s = BATCH_STREAM_RATE.chunk_s
-            + BATCH_STREAM_RATE.frames(spoken_chars(&LIVE, &first_clause)) * BATCH_STREAM_RATE.solo_step_s;
+            + BATCH_STREAM_RATE.steps(spoken_chars(&LIVE, &first_clause)) * BATCH_STREAM_RATE.solo_step_s;
         // 9 s since the one-row refit (#1003): a clause of 19 characters drawn alone is heard after about 6.4 s.
         if p.first_audio_s() > clause_s.max(9.0) + 0.01 {
             late.push(format!(
@@ -1148,7 +1149,7 @@ fn least_silence_within(profile: &Profile, rate: &StreamRate, paragraphs: &[Stri
             .filter(|c| profile.split_marks.contains(c))
             .into_iter()
             .collect();
-        let f_o = rate.frames(spoken_chars(profile, opener));
+        let f_o = rate.steps(spoken_chars(profile, opener));
         let audio_o =
             rate.audio_s(spoken_chars(profile, opener)) + Piece::of(profile, opener, &mark, end == first.len()).pause_s;
         let alone_s = rate.chunk_s + f_o * rate.solo_step_s;
@@ -1158,7 +1159,7 @@ fn least_silence_within(profile: &Profile, rate: &StreamRate, paragraphs: &[Stri
             }
             continue;
         }
-        let f_n = rate.frames(spoken_chars(profile, next));
+        let f_n = rate.steps(spoken_chars(profile, next));
         if alone_s <= budget {
             least = least.min((rate.chunk_s + f_n * rate.solo_step_s - audio_o).max(0.0));
         }
@@ -2197,4 +2198,180 @@ fn comparison_objectives_on_the_ladder() {
             eprintln!("{ceiling}{}", table_row(label, &profile, paragraphs));
         }
     }
+}
+
+/// The live plan of each of the 24 size-fixture texts at Qwen3-TTS's rate, and the playback it is predicted to give,
+/// as recorded before the cost model was restated in generation steps (#1158): the chunk lengths, the opening, and
+/// every predicted time to the bit. A change to the model that is meant to leave Qwen3-TTS's plans alone leaves this
+/// file alone. `GGTTS_BLESS=1` rewrites it; the diff is then reviewed.
+#[test]
+fn the_size_fixtures_live_plans_are_the_recorded_ones() {
+    const RECORDED: &str = "tests/fixtures/hk-sizes-live-plans.json";
+    let texts: Vec<SizeText> =
+        serde_json::from_str(include_str!("../../ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json")).unwrap();
+    assert_eq!(texts.len(), 24);
+    let opts = live_opts();
+    let plans: Vec<serde_json::Value> = texts
+        .iter()
+        .map(|t| {
+            let (chunks, p) = live_plan_at(std::slice::from_ref(&t.text), BATCH_STREAM_RATE, &opts);
+            serde_json::json!({
+                "id": t.id,
+                "chunk_chars": lens(&chunks),
+                "alone": p.alone,
+                "ready_s": p.ready_s,
+                "start_s": p.start_s,
+                "gap_s": p.gap_s,
+                "start_hold_s": p.start_hold_s,
+                "holds_s": p.holds_s,
+                "pessimistic_max_gap_s": p.pessimistic_max_gap_s,
+                "pessimistic_first_audio_s": p.pessimistic_first_audio_s,
+                "audio_s": p.audio_s,
+                "end_s": p.end_s,
+            })
+        })
+        .collect();
+    let now = serde_json::to_string_pretty(&plans).unwrap() + "\n";
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(RECORDED);
+    if std::env::var_os("GGTTS_BLESS").is_some() {
+        std::fs::write(&path, &now).unwrap();
+    }
+    let recorded = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
+    assert!(
+        recorded == now,
+        "{RECORDED} is not the live plans of the size fixture: a plan or a predicted time changed. If that is meant, \
+         run the test with GGTTS_BLESS=1 and review the diff"
+    );
+}
+
+/// Three pieces of ten characters, a pause after each, a hold allowed at each mark.
+fn three_pieces() -> Vec<Piece> {
+    vec![
+        Piece {
+            chars: 10,
+            pause_s: 0.3,
+            hold_cap_s: 0.8,
+        };
+        3
+    ]
+}
+
+/// A rate in round numbers: a step makes 0.1 s of audio and costs `step_s` alone or in a pass.
+fn round_rate(step_s: f64) -> StreamRate {
+    StreamRate {
+        edge_steps: 10.0,
+        steps_per_char: 3.0,
+        step_audio_s: 0.1,
+        kept_edge_s: 0.0,
+        chunk_s: 0.0,
+        solo_step_s: step_s,
+        pass_step_s: step_s,
+        row_step_s: 0.0,
+        kv_step_s: 0.0,
+        decode_s_per_audio_s: 0.0,
+    }
+}
+
+/// #1158: a decoder that shares the generator's processor costs time generation waits for. Each chunk's arrival
+/// moves out by its own decode and by that of every chunk decoded before it; a decoder with no cost changes nothing.
+#[test]
+fn a_decode_cost_delays_each_piece_by_the_decodes_before_it() {
+    let pieces = three_pieces();
+    let free = round_rate(0.05);
+    let costly = StreamRate {
+        decode_s_per_audio_s: 0.25,
+        ..free
+    };
+    // Each chunk is 40 steps, 4 s of generated audio: a second of decode.
+    assert!((costly.decode_s(costly.steps(10)) - 1.0).abs() < 1e-12);
+    assert_eq!(free.decode_s(free.steps(10)), 0.0);
+    // Drawn one after another, alone: piece i waits for i + 1 decodes.
+    let (a, b) = (
+        predict_playback(&pieces, &free, 1, 3),
+        predict_playback(&pieces, &costly, 1, 3),
+    );
+    for i in 0..3 {
+        let late = b.ready_s[i] - a.ready_s[i];
+        assert!((late - (i + 1) as f64).abs() < 1e-9, "piece {i} is {late} s later");
+    }
+    // Drawn together in one pass of three rows: all finish on the same step, and are decoded in row order.
+    let (a, b) = (
+        predict_playback(&pieces, &free, 3, 0),
+        predict_playback(&pieces, &costly, 3, 0),
+    );
+    assert!((b.ready_s[0] - a.ready_s[0] - 1.0).abs() < 1e-9);
+    assert!((b.ready_s[2] - a.ready_s[2] - 3.0).abs() < 1e-9);
+    assert!(b.first_audio_s() > a.first_audio_s());
+    assert!(b.rtf() > a.rtf());
+    // The live plan is made against it: a plan chosen with the decode counted is predicted to start later.
+    let text = vec!["今日天氣好好，我哋一齊去公園散步啦。公園入面有好多人，有啲喺度跑步，有啲喺度打太極。".to_string()];
+    let (_, quick) = live_plan_at(&text, BATCH_STREAM_RATE, &live_opts());
+    let (_, slow) = live_plan_at(
+        &text,
+        StreamRate {
+            decode_s_per_audio_s: 0.25,
+            ..BATCH_STREAM_RATE
+        },
+        &live_opts(),
+    );
+    assert!(slow.first_audio_s() > quick.first_audio_s());
+    assert!(slow.generated_s() > quick.generated_s());
+}
+
+#[test]
+fn the_decode_term_is_part_of_a_usable_rate_and_slows_with_it() {
+    let rate = StreamRate {
+        decode_s_per_audio_s: 0.2,
+        ..round_rate(0.05)
+    };
+    assert!(rate.is_known());
+    assert!((rate.slower(1.5).decode_s_per_audio_s - 0.3).abs() < 1e-12);
+    for bad in [-0.1, f64::NAN, f64::INFINITY] {
+        let rate = StreamRate {
+            decode_s_per_audio_s: bad,
+            ..rate
+        };
+        assert!(!rate.is_known(), "a decode cost of {bad} is no rate");
+    }
+    // Qwen3-TTS's decoder runs beside generation: no decode term, so its plans are the ones it had.
+    assert_eq!(BATCH_STREAM_RATE.decode_s_per_audio_s, 0.0);
+    // A flow engine's step is its language model's step and the solver's evaluations.
+    assert!((flow_step_s(0.01, 0.006, 20) - 0.13).abs() < 1e-12);
+    assert!(flow_step_s(0.01, 0.006, 10) < flow_step_s(0.01, 0.006, 20));
+}
+
+/// #1158: a first chunk is handed to the output as it is made only when the rate predicts no silence over the
+/// objective, at the rate and at `PESSIMISM` times the step times.
+#[test]
+fn frame_streaming_fits_a_rate_faster_than_playback_and_not_a_slower_one() {
+    let pieces = three_pieces();
+    let objectives = Objectives::DEFAULT;
+    // Five times faster than playback: nothing is ever late.
+    let fast = round_rate(0.02);
+    assert_eq!(frame_stream_gap_s(&pieces, &fast, 4), 0.0);
+    assert!(frame_stream_fits(&pieces, &fast, 4, &objectives));
+    // A fifth slower than playback: 39 steps each fall 20 ms behind in the first chunk, and the later chunks, which
+    // nothing holds for, come later still.
+    let slow = round_rate(0.12);
+    assert!(frame_stream_gap_s(&pieces, &slow, 4) > 0.78);
+    assert!(!frame_stream_fits(&pieces, &slow, 4, &objectives));
+    // Just ahead of playback at the rate, behind at the slower one a plan is also scored at: not picked.
+    let fragile = round_rate(0.09);
+    assert_eq!(frame_stream_gap_s(&pieces[..1], &fragile, 4), 0.0);
+    assert!(!frame_stream_fits(&pieces[..1], &fragile, 4, &objectives));
+    // A decoder that shares the processor counts against each step.
+    let decoding = StreamRate {
+        decode_s_per_audio_s: 0.9,
+        ..fast
+    };
+    assert!(!frame_stream_fits(&pieces, &decoding, 4, &objectives));
+    // A wider objective takes what a narrower one refuses; no rate fits nothing.
+    let patient = Objectives {
+        max_gap_s: 60.0,
+        ..objectives
+    };
+    assert!(frame_stream_fits(&pieces, &slow, 4, &patient));
+    assert!(!frame_stream_fits(&pieces, &StreamRate::UNKNOWN, 4, &patient));
+    // Qwen3-TTS on the phone its rate was fitted on: a step costs more than the 80 ms it plays, so by chunk.
+    assert!(!frame_stream_fits(&pieces, &BATCH_STREAM_RATE, 4, &objectives));
 }

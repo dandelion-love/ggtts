@@ -1102,12 +1102,14 @@
           "enum": [
             "chunk",
             "frame",
-            "frame_all"
+            "frame_all",
+            "auto"
           ],
           "x-ggtts-flags": [
             "--stream-unit"
           ],
           "x-ggtts-identity": {
+            "auto": "unmeasured",
             "chunk": "exact",
             "frame": "unmeasured",
             "frame_all": "unmeasured"

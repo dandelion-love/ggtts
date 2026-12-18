@@ -117,6 +117,11 @@ pub const SPECULATE: &[Variant] = &[
 /// (contract C6 in `docs/render-pipeline.md`). Its first chunk's samples are the carried decoder's, which are not
 /// bit-identical to the batch decode, so its class is unmeasured. `frame_all` opts every chunk into the same
 /// untrimmed, no-redraw frame path; it requires ordered sequential scheduling and raw streaming.
+///
+/// `auto` (#1158) leaves the choice between `chunk` and `frame` to the planner, on every engine: `frame` only for a
+/// read handed to a raw stream as it is made, on an engine and decoder that stream by frame, when the engine's cost
+/// model predicts no silence over the read's objective (`planning::frame_stream_fits`); `chunk` everywhere else. It
+/// may run `frame`, so its class is `frame`'s.
 pub const STREAM_UNITS: &[Variant] = &[
     Variant {
         name: "chunk",
@@ -133,10 +138,18 @@ pub const STREAM_UNITS: &[Variant] = &[
         identity: Identity::Unmeasured,
         engines: Some("render.stream_unit"),
     },
+    Variant {
+        name: AUTO_STREAM_UNIT,
+        identity: Identity::Unmeasured,
+        engines: None,
+    },
 ];
 
 /// `render.stream_unit`'s values by name, as its table row lists them.
-pub const STREAM_UNIT_NAMES: &[&str] = &["chunk", "frame", "frame_all"];
+pub const STREAM_UNIT_NAMES: &[&str] = &["chunk", "frame", "frame_all", AUTO_STREAM_UNIT];
+
+/// The stream unit that leaves `chunk` or `frame` to the planner.
+pub const AUTO_STREAM_UNIT: &str = "auto";
 
 /// The stream unit every render runs when none is named.
 pub const DEFAULT_STREAM_UNIT: &str = "chunk";

@@ -61,6 +61,41 @@ pub const TONE_HZ: f64 = 225.0;
 
 const DECODER: &str = "the fake latent decoder";
 
+/// What a paced engine ([`LatentFake::paced`]) says a generation step costs: stand-in numbers, not a measurement.
+/// A language-model step, each of the flow solver's network evaluations in a step, what each further live row adds
+/// to a batched step as a share of it, and the decode per second of audio.
+pub const LM_STEP_S: f64 = 0.01;
+/// See [`LM_STEP_S`].
+pub const FLOW_EVAL_S: f64 = 0.006;
+/// See [`LM_STEP_S`].
+pub const ROW_STEP_SHARE: f64 = 0.1;
+/// See [`LM_STEP_S`].
+pub const DECODE_S_PER_AUDIO_S: f64 = 0.05;
+
+/// The opening chunk's ceiling a paced engine's balanced plan uses, as a batching Qwen3-TTS voice's.
+pub const OPENING: usize = 12;
+
+/// The cost model of a paced engine whose flow makes `evals` network evaluations a generation step (#1158). The
+/// step counts and the audio are what [`latents_of`] draws: [`FRAMES_PER_STEP`] frames a step at [`FRAME_RATE`],
+/// [`LEAD_FRAMES`] and [`TAIL_FRAMES`] silent frames at the edges, and a quarter second a CJK character. The step
+/// cost follows the flow settings ([`ggtts_core::planning::flow_step_s`]), so a cheaper solve plans a different read.
+pub fn stream_rate(evals: u32) -> ggtts_core::planning::StreamRate {
+    let per_step = f64::from(FRAMES_PER_STEP);
+    let step = ggtts_core::planning::flow_step_s(LM_STEP_S, FLOW_EVAL_S, evals);
+    ggtts_core::planning::StreamRate {
+        edge_steps: (LEAD_FRAMES + TAIL_FRAMES) as f64 / per_step,
+        steps_per_char: 0.25 * FRAME_RATE / per_step,
+        step_audio_s: per_step / FRAME_RATE,
+        kept_edge_s: 0.0,
+        chunk_s: 0.0,
+        solo_step_s: step,
+        pass_step_s: step,
+        row_step_s: step * ROW_STEP_SHARE,
+        kv_step_s: 0.0,
+        decode_s_per_audio_s: DECODE_S_PER_AUDIO_S,
+    }
+}
+
 /// The latent value at `(seed, frame, dimension)`, in `[-1, 1)`.
 pub fn latent_value(seed: u64, frame: u64, dim: u64) -> f32 {
     f32::from(fake_token(seed, frame, 4096 + dim)) / 1024.0 - 1.0
@@ -424,6 +459,8 @@ impl ChunkDecoder for LatentDecoder {
 pub struct LatentFake {
     info: EngineInfo,
     profile: Profile,
+    /// Whether it declares a step cost ([`paced`](Self::paced)).
+    paced: bool,
     pub generator: LatentGenerator,
     pub decoder: LatentDecoder,
 }
@@ -445,6 +482,7 @@ impl LatentFake {
                 parity: "none".into(),
             },
             profile: ggtts_qwen3_tts::PROFILE,
+            paced: false,
             generator: LatentGenerator {
                 rows,
                 ..LatentGenerator::default()
@@ -457,7 +495,34 @@ impl LatentFake {
     pub fn flow(mut self, steps: Option<i32>, guidance: Option<f64>) -> Self {
         self.generator.flow_steps = steps.and_then(|n| u32::try_from(n).ok());
         self.generator.flow_guidance = guidance;
+        self.declare();
         self
+    }
+
+    /// The same engine, declaring what a generation step costs at its flow settings ([`stream_rate`]), so a read
+    /// someone hears as it is made is planned against it (#1158): batched passes of its rows, with Qwen3-TTS's holds
+    /// at the marks. Without this it declares no rate, and every read gets the balanced plan.
+    pub fn paced(mut self) -> Self {
+        self.paced = true;
+        self.declare();
+        self
+    }
+
+    /// The profile a paced engine declares, from the load's flow settings: the rate is computed here, at load, so a
+    /// setting that changes a step's cost changes the plan.
+    fn declare(&mut self) {
+        if !self.paced {
+            return;
+        }
+        let rows = self.generator.rows.max(1);
+        self.profile = Profile {
+            balance_rows: if rows > 1 { rows } else { 0 },
+            balance_opening: OPENING,
+            stream_rate: stream_rate(self.generator.step_evals()),
+            hold_clause_s: ggtts_qwen3_tts::BATCH_HOLDS.0,
+            hold_sentence_s: ggtts_qwen3_tts::BATCH_HOLDS.1,
+            ..ggtts_qwen3_tts::PROFILE
+        };
     }
 
     /// The same engine, each draw stopped at `frames` frames (`None`: no cap).

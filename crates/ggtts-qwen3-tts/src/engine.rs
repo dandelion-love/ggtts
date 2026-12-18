@@ -694,7 +694,7 @@ impl Engine for Qwen3Tts {
             kind: UnitKind::Codes,
             width: 16,
             frames_per_step: 1,
-            step_audio_s: crate::BATCH_STREAM_RATE.frame_s,
+            step_audio_s: crate::BATCH_STREAM_RATE.step_audio_s,
             sample_rate: config.sample_rate as u32,
         })
     }

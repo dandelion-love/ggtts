@@ -11,6 +11,17 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+### Live reads planned from a step cost the engine supplies
+
+- `--stream-unit auto` (`render.stream_unit`) leaves the choice between `chunk` and `frame` to the planner. It hands
+  a read's first chunk to the output as it is made only when the engine's cost model predicts no silence longer than
+  `render.max_gap_s`; otherwise the read is planned in chunks, as before. The default stays `chunk`.
+- The cost model a live read is planned against is stated per generation step, and an engine computes it from its
+  load. It gains a decode cost for a decoder that shares the processor with generation.
+- Qwen3-TTS reads are planned exactly as before. An engine that declares no cost model still gets the balanced plan.
+- For code that builds a `StreamRate`: `edge_frames`, `frames_per_char` and `frame_s` are now `edge_steps`,
+  `steps_per_char` and `step_audio_s`, `frames()` is `steps()`, and there is a new field, `decode_s_per_audio_s`.
+
 ### Model files by role, and device profiles per engine
 
 - Each engine's registry row names the files it is loaded from by role, and which are optional. The loader,

@@ -577,6 +577,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ggtts-voxcpm"
+version = "0.0.1"
+dependencies = [
+ "ggtts-core",
+]
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

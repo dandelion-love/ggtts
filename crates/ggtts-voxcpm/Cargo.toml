@@ -29,6 +29,10 @@ name = "decode"
 required-features = ["ggml"]
 
 [[test]]
+name = "encode"
+required-features = ["ggml"]
+
+[[test]]
 name = "engine"
 required-features = ["ggml"]
 

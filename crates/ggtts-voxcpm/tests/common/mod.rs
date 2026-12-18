@@ -4,7 +4,9 @@
 
 use std::path::PathBuf;
 
-use ggtts_voxcpm::layout::{self, decoder_tensors, generator_tensors, Refusal, Version, KEY_ARCHITECTURE};
+use ggtts_voxcpm::layout::{
+    self, decoder_tensors, encoder_tensors, generator_tensors, Refusal, Version, KEY_ARCHITECTURE,
+};
 
 #[derive(Clone)]
 pub enum Val {
@@ -172,6 +174,8 @@ pub fn tiny(version: Version) -> Model {
         ("voxcpm_audio_vae_config_decoder_rates".into(), Val::U32s(vec![5, 4])),
         ("voxcpm_audio_vae_config_latent_dim".into(), Val::U32(3)),
         ("voxcpm_audio_vae_config_decoder_dim".into(), Val::U32(8)),
+        ("voxcpm_audio_vae_config_encoder_dim".into(), Val::U32(2)),
+        ("voxcpm_audio_vae_config_encoder_rates".into(), Val::U32s(vec![4, 5])),
     ];
     // One rotary factor for each pair of a head's channels: heads are 2 wide in the first architecture's tiny
     // model (hidden 8 over 4 heads, and 4 over 2), and 3 is not even, so the VoxCPM2 one states 4.
@@ -204,6 +208,9 @@ pub fn tiny(version: Version) -> Model {
     model
         .tensors
         .extend(decoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
+    model
+        .tensors
+        .extend(encoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
     model
 }
 
@@ -270,6 +277,8 @@ pub fn probe_config(model: &Model) -> layout::Config {
         vae_latent_dim: 3,
         decoder_dim: 8,
         sr_boundaries: if two { vec![20000, 30000, 40000] } else { vec![] },
+        encoder_dim: Some(2),
+        encoder_rates: vec![4, 5],
     }
 }
 
@@ -314,6 +323,9 @@ pub fn speaking(version: Version) -> PathBuf {
         model
             .tensors
             .extend(decoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
+        model
+            .tensors
+            .extend(encoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
         model.write_bytes(
             &format!("speaking-{}.gguf", version.name()),
             &model.bytes_with(&scatter),

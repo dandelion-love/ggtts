@@ -1445,7 +1445,7 @@ class ReadPage extends StatefulWidget {
     this.offlineSavePicker,
     this.offlineExportFactory,
     this.systemEngine,
-    this.replayPlayForTesting,
+    this.replayPlayerForTesting,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
   final Future<Map<String, Object?>> Function(
@@ -1524,7 +1524,7 @@ class ReadPage extends StatefulWidget {
   @visibleForTesting
   final SystemEngine? systemEngine;
   @visibleForTesting
-  final Future<void> Function(String)? replayPlayForTesting;
+  final AudioPlayer Function()? replayPlayerForTesting;
   @override
   State<ReadPage> createState() => _ReadPageState();
 }
@@ -1640,6 +1640,7 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
   "The saved audio did not play; rendering the read." =>
     text.readerSavedPlayFailed,
   "Replay stopped." => text.readerReplayStopped,
+  "Replay complete." => text.readerReplayComplete,
   "Switching chapter…" => text.readerSwitchingChapter,
   "Stopping..." => text.readerStopping,
   "Paused." => text.readerPaused,
@@ -1865,7 +1866,6 @@ class _ReadPageState extends State<ReadPage>
   bool _replacementDecoderEffective = false;
 
   /// Playing a finished read's saved audio instead of rendering it (#862).
-  AudioPlayer? _replayPlayer;
   bool _replayActive = false;
   Completer<bool>? _replayDone;
 
@@ -5799,63 +5799,82 @@ class _ReadPageState extends State<ReadPage>
 
   /// Play a finished read's saved audio. Returns the status to show after,
   /// or null when the player cannot open the file, so the read renders.
-  Future<String?> _playReplay(PendingReadInfo saved, int queueReadId) async {
-    final player = widget.replayPlayForTesting == null ? AudioPlayer() : null;
+  Future<String?> _playReplay(ReplayMatch saved, int queueReadId) async {
+    final player = widget.replayPlayerForTesting?.call() ?? AudioPlayer();
     final done = Completer<bool>();
     Object? playError;
-    final ended = player?.onPlayerComplete.listen(
+    final ended = player.onPlayerComplete.listen(
       (_) {
         if (!done.isCompleted) done.complete(false);
       },
-      // The player reports a source it cannot open on its event stream too;
-      // play() below throws the same error.
-      onError: (Object error) => playError ??= error,
+      // Decoding can fail after play() returns. Wake the same waiter as Stop.
+      onError: (Object error) {
+        if (done.isCompleted) return;
+        playError = error;
+        done.complete(false);
+      },
     );
-    _replayPlayer = player;
     _replayActive = true;
     _replayDone = done;
     try {
       setState(() {
-        _pendingToken = saved.token;
+        _pendingToken = saved.pending ? saved.token : null;
         _replayed = true;
         _modelReused = null;
         _loadedAfter = null;
         _status = 'Playing the saved read…';
       });
       try {
-        if (player != null) {
-          await player.play(DeviceFileSource(saved.audioPath));
-        } else {
-          await widget.replayPlayForTesting!(saved.audioPath);
-        }
+        // Stop must interrupt a slow source open. The losing future remains
+        // observed if native preparation reports an error after disposal.
+        await Future.any<void>([
+          player.play(DeviceFileSource(saved.audioPath)),
+          done.future.then<void>((_) {}),
+        ]);
       } catch (error) {
         playError ??= error;
       }
-      if (playError != null) {
+      if (playError == null && !done.isCompleted) {
+        _firstAudioAfter = _readClock?.elapsed;
+        _stopReadTicker();
+        if (mounted) setState(() {});
+      } else if (!done.isCompleted) {
+        done.complete(false);
+      }
+      final stopped = await done.future;
+      if (playError != null && !stopped) {
         debugPrint('ggtts-read: saved audio did not play: $playError');
         if (mounted) {
           setState(() {
             _replayed = false;
+            _pendingToken = null;
+            _startReadClock();
             _status = 'The saved audio did not play; rendering the read.';
           });
         }
         return null;
       }
-      _firstAudioAfter = _readClock?.elapsed;
-      _stopReadTicker();
-      if (mounted) setState(() {});
-      final stopped = await done.future;
       if (_queueReadId == queueReadId) {
         stopped ? _queue.stopped() : _queue.completed();
       }
       _readCompleted = !stopped;
-      return stopped ? 'Replay stopped.' : 'Ready to save';
+      if (stopped) return 'Replay stopped.';
+      return saved.pending ? 'Ready to save' : 'Replay complete.';
     } finally {
-      await ended?.cancel();
-      _replayPlayer = null;
       _replayActive = false;
       _replayDone = null;
-      await player?.dispose();
+      // A failed native creation can throw again on release. Cleanup must
+      // not replace the decision to regenerate an unreadable recording.
+      try {
+        await ended.cancel();
+      } catch (error) {
+        debugPrint('ggtts-read: replay subscription cleanup failed: $error');
+      }
+      try {
+        await player.dispose();
+      } catch (error) {
+        debugPrint('ggtts-read: replay player cleanup failed: $error');
+      }
     }
   }
 
@@ -5863,7 +5882,7 @@ class _ReadPageState extends State<ReadPage>
     final done = _replayDone;
     if (done == null || done.isCompleted) return;
     done.complete(true);
-    unawaited(_replayPlayer?.stop());
+    // The replay finally block disposes the player, which stops it.
   }
 
   void _restartAtChapter() {

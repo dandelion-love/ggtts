@@ -2,7 +2,7 @@
 
 A Hong Kong Cantonese reader wants to check how a passage sounds. They can listen immediately, or prepare the recording quietly and listen later. Both routes end at the same player.
 
-**Speak** starts audio as the reader generates it. An exact [pending match](library.md) can replay instead. Saved library copies have their own Play action. **Render** always starts a new generation, runs without waiting for playback and stays silent until the listener presses Play.
+**Speak** starts audio as the reader generates it. With an eligible [saved or pending match](library.md), Speak replays the most recently completed take. Saving it keeps it eligible. **Render** always starts a new generation, runs without waiting for playback and stays silent until the listener presses Play.
 
 <!-- journey:start -->
 
@@ -12,6 +12,7 @@ A Hong Kong Cantonese reader wants to check how a passage sounds. They can liste
 flowchart TD
   step_input["Choose how to listen"]
   step_speak["Hear speech as it arrives"]
+  step_reuse["Replay matching saved audio"]
   step_render["Generate without sound"]
   step_completedSpeak["Live read finished"]
   step_completedRender["Recording ready"]
@@ -20,7 +21,10 @@ flowchart TD
   step_play["Play, pause, seek or restart"]
   step_failure["Generation failed"]
   step_language["Switch language while paused"]
-  step_input -->|Speak| step_speak
+  step_input -->|Speak without a match| step_speak
+  step_input -->|Speak with saved match| step_reuse
+  step_reuse -->|Finish| step_completedSpeak
+  step_reuse -->|Cannot play| step_speak
   step_input -->|Render| step_render
   step_speak -->|Finish| step_completedSpeak
   step_render -->|Finish| step_completedRender
@@ -43,14 +47,15 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 | --- | --- | --- | --- | --- |
 | Choose how to listen | [Enter text](../../apps/widgetbook/lib/reader.g.dart#L7) | [Choose how to hear a passage](reader.feature#L10) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L84) | — |
 | Hear speech as it arrives | [Speak live](../../apps/widgetbook/lib/reader.g.dart#L8) | [Listen to a new passage immediately](reader.feature#L15) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L137) | [Simulation](reader-speak-live.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
-| Generate without sound | [Render silently](../../apps/widgetbook/lib/reader.g.dart#L9) | [Prepare quietly even with a pending match](reader.feature#L21) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L919) — The app test seeds an exact pending match. The preview simulates generation. | [Simulation](reader-render-silently.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
-| Live read finished | [Completed Speak](../../apps/widgetbook/lib/reader.g.dart#L10) | [Review a phrase after Speak](reader.feature#L50) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L216) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-speak-idle.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
-| Recording ready | [Completed Render](../../apps/widgetbook/lib/reader.g.dart#L11) | [Review a phrase after Render](reader.feature#L51) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L216) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-render-idle.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
-| Discard partial audio | [Stop and recover](../../apps/widgetbook/lib/reader.g.dart#L12) | [Cancel an unfinished recording](reader.feature#L28) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L200) | — |
-| Retry opening the file | [Playback error and retry](../../apps/widgetbook/lib/reader.g.dart#L13) | [Retry playback when the file fails to open](reader.feature#L60) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L244) | — |
-| Play, pause, seek or restart | — | [Return to the start of a paused recording](reader.feature#L54) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L216) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-render-paused-seek.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
-| Generation failed | — | [Recover from a failed generation](reader.feature#L33) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L309) | — |
-| Switch language while paused | — | [Change the interface language while paused](reader.feature#L67) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L54) | [Tab S9](../android/data/language-tabs9-v1.0.12/hong-kong-paused.png) [origin](../android/data/language-tabs9-v1.0.12/README.md) |
+| Replay matching saved audio | — | [Speak again after saving](reader.feature#L21) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L959) | — |
+| Generate without sound | [Render silently](../../apps/widgetbook/lib/reader.g.dart#L9) | [Prepare quietly even with a pending match](reader.feature#L28) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L922) — The app test seeds an exact pending match. The preview simulates generation. | [Simulation](reader-render-silently.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
+| Live read finished | [Completed Speak](../../apps/widgetbook/lib/reader.g.dart#L10) | [Review a phrase after Speak](reader.feature#L57) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L216) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-speak-idle.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
+| Recording ready | [Completed Render](../../apps/widgetbook/lib/reader.g.dart#L11) | [Review a phrase after Render](reader.feature#L58) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L216) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-render-idle.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
+| Discard partial audio | [Stop and recover](../../apps/widgetbook/lib/reader.g.dart#L12) | [Cancel an unfinished recording](reader.feature#L35) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L203) | — |
+| Retry opening the file | [Playback error and retry](../../apps/widgetbook/lib/reader.g.dart#L13) | [Retry playback when the file fails to open](reader.feature#L67) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L244) | — |
+| Play, pause, seek or restart | — | [Return to the start of a paused recording](reader.feature#L61) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L216) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-render-paused-seek.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
+| Generation failed | — | [Recover from a failed generation](reader.feature#L40) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L312) | — |
+| Switch language while paused | — | [Change the interface language while paused](reader.feature#L74) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L54) | [Tab S9](../android/data/language-tabs9-v1.0.12/hong-kong-paused.png) [origin](../android/data/language-tabs9-v1.0.12/README.md) |
 
 [Journey source](reader.json) · [How to update](README.md)
 

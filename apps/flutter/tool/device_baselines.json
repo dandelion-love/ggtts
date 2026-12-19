@@ -1,6 +1,6 @@
 {
   "schema": "ggtts-device-baselines/1",
-  "about": "Per phone model (the device report's phone.model), the RTF and first audio of every read in the device flows, keyed by flow and read label, from the release named. The release gate compares each read with this (bars in device_flows.py). Write an entry with device_flows.py --record-baseline REPORT --release vX.Y.Z; a phone with no entry is held to the clip-size RTF bar only.",
+  "about": "Per phone model (the device report's phone.model), the RTF and first audio of every read in the device flows, keyed by flow and read label, from the release named. The release gate compares each read with this (bars in device_flows.py). Write an entry with device_flows.py --record-baseline REPORT --release vX.Y.Z; a phone with no entry is held to the clip-size RTF bar only. A phone's own entry is the qwen3-tts engine's; each other engine's baseline on that phone is under its engines, by family, in the same shape, and an engine with none there is reported as unmeasured.",
   "devices": {
     "SM-F946W": {
       "release": "v1.0.9",

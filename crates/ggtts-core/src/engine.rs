@@ -541,8 +541,13 @@ pub trait Engine {
         }
         self.generate_traced(req, events)
     }
-    /// Units to PCM. A decoder handed the other kind of units refuses, naming what it takes.
-    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError>;
+    /// Units to PCM ([`DecodeRequest`]). A decoder handed the other kind of units refuses, naming what it takes.
+    fn decode(&mut self, req: &DecodeRequest<'_>) -> Result<Pcm, EngineError>;
+    /// How this engine's decoder streams ([`DecodeContract`]). The default is a decoder that takes a whole chunk
+    /// on the thread that generated it.
+    fn decode_contract(&mut self) -> DecodeContract {
+        DecodeContract::whole_chunk(0)
+    }
     /// The engine's two halves as separate borrows, for a scheduler that drives them apart ([`Halves`]). The default
     /// is `None`: the engine is one object, and [`Halves::of`] wraps it so its generate and decode methods are the
     /// halves ([`Joined`]). An engine whose generator and decoder own disjoint state returns them here.
@@ -662,27 +667,34 @@ pub trait ChunkGenerator {
 /// The decoder half of an engine: units to PCM ([`Engine::decode`]).
 pub trait ChunkDecoder {
     /// [`Engine::decode`].
-    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError>;
-    /// A decoder for one draw's frames as they arrive (`render.stream_unit` `frame`, #626). The default refuses: an
-    /// engine without one does not stream by frame.
-    fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
-        Err(EngineError("this engine has no frame decoder".into()))
+    fn decode(&mut self, req: &DecodeRequest<'_>) -> Result<Pcm, EngineError>;
+    /// How this decoder streams, as data ([`DecodeContract`]): what a scheduler reads to choose carried block
+    /// decode, decode on another thread and frame streaming. It may depend on the files the decoder loaded, never
+    /// on the engine's name. The default is a decoder that takes a whole chunk on the generating thread.
+    fn contract(&mut self) -> DecodeContract {
+        DecodeContract::whole_chunk(0)
+    }
+    /// The decoder's own stream for one draw's frames as they arrive, where it has one faster than the stream its
+    /// contract describes ([`crate::pipeline::frame_stream`] builds that one). The default has none.
+    fn native_frame_stream(&mut self, seed: u64) -> Option<Result<Box<dyn FrameStream + '_>, EngineError>> {
+        let _ = seed;
+        None
+    }
+    /// Whether [`native_frame_stream`](Self::native_frame_stream) gives a stream. Asked before it, so the stream
+    /// is built once.
+    fn has_native_frame_stream(&self) -> bool {
+        false
     }
     /// This decoder as one that may run on another thread while the generator runs on this one (`render.scheduler`
-    /// `overlapped`, #595). The default is `None`: a decoder is not handed to another thread unless its engine says
-    /// it may be.
+    /// `overlapped`, #595): `Some` exactly when its contract says [`sendable`](DecodeContract::sendable). The default
+    /// is `None`.
     fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {
         None
     }
-    /// The frames in one carried-state block and the samples' rate, if this decoder can decode several draws block
-    /// by block as they are generated, each draw's state held by the caller (`render.batch_decode` `carried`,
-    /// #977). `None`, the default: it decodes each draw whole.
-    fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
-        None
-    }
-    /// Decode `units` (at most [`carried_block_frames`](Self::carried_block_frames) frames) at frame `pos` of a draw
-    /// whose carried state is `state`: empty at the draw's start, updated after every full block. A short block is the
-    /// draw's last. The default refuses.
+    /// Decode `units` (at most the contract's [`block_frames`](DecodeContract::block_frames) frames, where it
+    /// names a size) at frame `pos` of a draw whose carried state is `state`: empty at the draw's start, updated
+    /// after every full block. A short block is the draw's last. Only a decoder whose contract has
+    /// [`carried_state`](DecodeContract::carried_state) takes it. The default refuses.
     fn carried_block(&mut self, state: &mut CarriedState, units: &Units, pos: usize) -> Result<Vec<f32>, EngineError> {
         let _ = (state, units, pos);
         Err(EngineError("this decoder has no carried-state blocks".into()))
@@ -693,7 +705,7 @@ pub trait ChunkDecoder {
 /// the first block.
 pub type CarriedState = Vec<Vec<f32>>;
 
-/// One draw's frames in as they are generated, samples out as they are ready ([`ChunkDecoder::frame_stream`]). The
+/// One draw's frames in as they are generated, samples out as they are ready ([`crate::pipeline::frame_stream`]). The
 /// concatenation of every [`push`](Self::push) and the [`finish`](Self::finish) result is the draw's audio.
 pub trait FrameStream {
     /// The rate of the samples it returns.
@@ -703,6 +715,112 @@ pub trait FrameStream {
     fn push(&mut self, frame: UnitsRef<'_>) -> Result<Vec<f32>, EngineError>;
     /// The draw is complete: every sample not yet returned.
     fn finish(&mut self) -> Result<Vec<f32>, EngineError>;
+}
+
+/// A decoder whose contract says it may run on another thread and that hands out no such decoder: its own fault.
+pub const NOT_SENDABLE: &str =
+    "this decoder's contract says it may run on another thread, and it hands out no decoder that can";
+
+/// The refusal of `render.batch_decode` `carried` on a decoder whose contract has no carried state.
+pub const NO_CARRIED_BLOCKS: &str =
+    "carried needs a decoder whose contract declares carried state, and this one decodes each chunk whole; render \
+     with whole or auto";
+
+/// What a decoder is handed for one draw: its units, and the draw's seed for a decoder that draws noise of its own
+/// (a flow solve, a vocoder's source). A decoder that draws none ignores the seed.
+#[derive(Debug, Clone, Copy)]
+pub struct DecodeRequest<'a> {
+    pub units: &'a Units,
+    /// The seed the draw was generated with ([`ChunkRequest::seed`]).
+    pub seed: u64,
+}
+
+impl<'a> DecodeRequest<'a> {
+    pub fn new(units: &'a Units, seed: u64) -> Self {
+        Self { units, seed }
+    }
+}
+
+/// How a decoder streams, declared as data instead of discovered by engine name. A scheduler reads it to choose
+/// carried block decode (`render.batch_decode` `carried`), decode on another thread (`render.scheduler`
+/// `overlapped` and `batched`) and frame streaming (`render.stream_unit` `frame`).
+///
+/// A decoder without carried state streams by windows: to emit the frames of a block it decodes the block with
+/// [`left_context_frames`](Self::left_context_frames) before it and
+/// [`lookahead_frames`](Self::lookahead_frames) after it, and keeps the block's samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeContract {
+    /// Each block is decoded once through [`ChunkDecoder::carried_block`], its state held by the caller. Such a
+    /// decoder keeps any lookahead in that state, so its `lookahead_frames` is 0.
+    pub carried_state: bool,
+    /// The frames in one block of a carried or windowed decode; 0 for any size.
+    pub block_frames: usize,
+    /// Frames it must see past a block before the block's samples are final; [`ALL`](Self::ALL) when it needs the
+    /// whole chunk, so it does not stream by frame.
+    pub lookahead_frames: usize,
+    /// Frames before a block it re-reads when it has no carried state; [`ALL`](Self::ALL) for every earlier frame.
+    pub left_context_frames: usize,
+    /// It may run on another thread while the generator runs ([`ChunkDecoder::sendable`] is `Some`).
+    pub sendable: bool,
+    /// The rate of the samples it returns; 0 when only a decode tells.
+    pub sample_rate: u32,
+}
+
+impl DecodeContract {
+    /// Every frame: the whole chunk as lookahead, or every earlier frame as left context.
+    pub const ALL: usize = usize::MAX;
+
+    /// A decoder that takes a whole chunk at once on the generating thread, at `sample_rate`.
+    pub const fn whole_chunk(sample_rate: u32) -> Self {
+        Self {
+            carried_state: false,
+            block_frames: 0,
+            lookahead_frames: Self::ALL,
+            left_context_frames: 0,
+            sendable: false,
+            sample_rate,
+        }
+    }
+
+    /// A decoder that decodes each frame on its own as it arrives, at `sample_rate`.
+    pub const fn each_frame(sample_rate: u32) -> Self {
+        Self {
+            lookahead_frames: 0,
+            ..Self::whole_chunk(sample_rate)
+        }
+    }
+
+    /// A decoder that decodes blocks of `block_frames` frames with carried state, at `sample_rate`.
+    pub const fn carried(block_frames: usize, sample_rate: u32) -> Self {
+        Self {
+            carried_state: true,
+            block_frames,
+            lookahead_frames: 0,
+            ..Self::whole_chunk(sample_rate)
+        }
+    }
+
+    /// The same contract for a decoder that may run on another thread.
+    pub const fn on_another_thread(mut self) -> Self {
+        self.sendable = true;
+        self
+    }
+
+    /// Whether a draw's frames can be decoded as they arrive: every decoder but one that needs the whole chunk.
+    pub fn streams_by_frame(&self) -> bool {
+        self.lookahead_frames != Self::ALL
+    }
+
+    /// What the contract cannot mean, as a decoder's own fault: carried state with a lookahead.
+    pub fn check(&self) -> Result<(), EngineError> {
+        if self.carried_state && self.lookahead_frames != 0 {
+            return Err(EngineError(format!(
+                "a decoder with carried state keeps its lookahead in that state; its contract declares {} frames",
+                self.lookahead_frames
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// An engine's halves as two borrows that do not alias ([`Engine::split`]).
@@ -747,8 +865,11 @@ impl ChunkGenerator for Joined<'_> {
 }
 
 impl ChunkDecoder for Joined<'_> {
-    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
-        self.0.decode(units)
+    fn decode(&mut self, req: &DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.0.decode(req)
+    }
+    fn contract(&mut self) -> DecodeContract {
+        self.0.decode_contract()
     }
 }
 

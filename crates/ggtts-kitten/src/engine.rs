@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ggtts_core::engine::{
-    refuse_instruction, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop, UnitFormat,
-    UnitKind, Units,
+    refuse_instruction, ChunkRequest, Codes, DecodeContract, DecodeRequest, Engine, EngineError, EngineInfo, Generated,
+    Pcm, Stop, UnitFormat, UnitKind, Units,
 };
 use ggtts_core::profile::Profile;
 
@@ -317,7 +317,6 @@ pub struct KittenEngine {
     /// Compute the whole output head, as a front end asked (`load.kitten_full_head`). Without it the engine still
     /// reads `GGTTS_KITTEN_FULL_HEAD` itself, for a caller that does not read the options (the bindings).
     pub full_head: bool,
-    seed_for_decode: u64,
     tag: u32,
 }
 
@@ -392,7 +391,6 @@ impl KittenEngine {
             decoder,
             last: GenStats::default(),
             full_head: false,
-            seed_for_decode: 0,
             tag: 0,
         })
     }
@@ -526,7 +524,6 @@ impl Engine for KittenEngine {
             .filter(|&&t| (lo..hi).contains(&t))
             .map(|&t| (t - lo) as u16)
             .collect();
-        self.seed_for_decode = req.seed;
         Ok(Generated {
             units: Units::Codes(Codes { codebooks: 1, frames }),
             stop,
@@ -544,8 +541,15 @@ impl Engine for KittenEngine {
         })
     }
 
-    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-        let codes = codes.codes_for("the kitten-tts-2 decoder")?;
+    /// The flow and the vocoder take a whole chunk, on the generating thread, and draw their noise from the
+    /// request's seed.
+    fn decode_contract(&mut self) -> DecodeContract {
+        DecodeContract::whole_chunk(24_000)
+    }
+
+    /// The draw's seed comes with the request, so nothing is kept between `generate` and `decode`.
+    fn decode(&mut self, req: &DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let codes = req.units.codes_for("the kitten-tts-2 decoder")?;
         self.tag += 1;
         let tag = format!("chunk{}-{}", self.tag, std::process::id());
         let samples = match &self.decoder {
@@ -555,10 +559,10 @@ impl Engine for KittenEngine {
                     .s3
                     .as_ref()
                     .ok_or_else(|| EngineError("no S3Gen conditioning".into()))?;
-                d.decode(&codes.frames, r, self.seed_for_decode).map_err(EngineError)?
+                d.decode(&codes.frames, r, req.seed).map_err(EngineError)?
             }
             Decoder::PyTorch(p) => p
-                .decode(&self.reference.path, &codes.frames, self.seed_for_decode, &tag)
+                .decode(&self.reference.path, &codes.frames, req.seed, &tag)
                 .map_err(EngineError)?,
         };
         Ok(Pcm {

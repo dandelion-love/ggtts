@@ -90,7 +90,7 @@ impl Auto {
         work.obs.layer_stats.is_none()
             && !work.opts.all_frame_streams()
             && match &mut work.halves {
-                Halves::Split(split) => split.decoder.sendable().is_some(),
+                Halves::Split(split) => split.decoder.contract().sendable,
                 Halves::Joined(_) => false,
             }
     }

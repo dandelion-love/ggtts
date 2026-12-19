@@ -1716,7 +1716,7 @@ fn load_real(
 
 #[cfg(feature = "plant")]
 mod planted {
-    use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Units};
+    use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm};
     use ggtts_core::profile::Profile;
 
     /// The fake engine, except that generating panics: the planted defect for the boundary tests.
@@ -1732,8 +1732,8 @@ mod planted {
         fn generate(&mut self, _req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
             panic!("planted panic in generate")
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            self.0.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.0.decode(req)
         }
     }
 
@@ -1755,8 +1755,8 @@ mod planted {
         fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
             self.0.generate(req)
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            self.0.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.0.decode(req)
         }
     }
 
@@ -1774,8 +1774,8 @@ mod planted {
             std::thread::sleep(std::time::Duration::from_millis(250));
             self.0.generate(req)
         }
-        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-            self.0.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.0.decode(req)
         }
     }
 }

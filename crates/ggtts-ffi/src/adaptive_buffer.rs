@@ -676,7 +676,7 @@ mod tests {
     #[test]
     fn adaptive_render_streams_via_clock_and_shared_policy() {
         use ggtts_core::cancel::{CancelOutcome, CancelSignal};
-        use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Units};
+        use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm};
         struct Cancellable(ggtts_fake::FakeEngine);
         impl Engine for Cancellable {
             fn info(&self) -> &EngineInfo {
@@ -705,8 +705,8 @@ mod tests {
                     self.0.generate(req).map(CancelOutcome::Completed)
                 }
             }
-            fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
-                self.0.decode(codes)
+            fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+                self.0.decode(req)
             }
         }
         struct Sink {

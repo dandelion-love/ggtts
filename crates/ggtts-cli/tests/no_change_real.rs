@@ -60,8 +60,8 @@ impl<E: Engine> Engine for Capture<E> {
         }
         Ok(result)
     }
-    fn decode(&mut self, codes: &ggtts_core::engine::Units) -> Result<Pcm, EngineError> {
-        self.engine.decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.engine.decode(req)
     }
 }
 

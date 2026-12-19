@@ -431,9 +431,13 @@ fn the_trace_changes_no_token_and_no_sample_on_the_tiny_model() {
             steer: None,
         };
         let a = plain.generate(&req).unwrap();
-        let pa = plain.decode(&a.units).unwrap();
+        let pa = plain
+            .decode(&ggtts_core::engine::DecodeRequest::new(&a.units, 0))
+            .unwrap();
         let b = traced.generate(&req).unwrap();
-        let pb = traced.decode(&b.units).unwrap();
+        let pb = traced
+            .decode(&ggtts_core::engine::DecodeRequest::new(&b.units, 0))
+            .unwrap();
         let tokens = a.expect_codes() == b.expect_codes();
         let samples = pa.samples == pb.samples && pa.sample_rate == pb.sample_rate;
         println!(

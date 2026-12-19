@@ -62,7 +62,7 @@ pub(super) fn overlapped<'o>(
     }
     // Checked before any draw, a frame-streamed first chunk included, so a refusal keeps nothing.
     if let Halves::Split(split) = &mut work.halves {
-        if split.decoder.sendable().is_none() {
+        if !split.decoder.contract().sendable {
             return Err(overlap_refusal(
                 "needs a decoder that may run on another thread, and this engine's may not",
             ));
@@ -96,19 +96,17 @@ pub(super) fn overlapped<'o>(
     };
     let generator = &mut *split.generator;
     let Some(decoder) = split.decoder.sendable() else {
-        return Err(overlap_refusal(
-            "needs a decoder that may run on another thread, and this engine's may not",
-        ));
+        return Err(RenderError::Engine(EngineError(crate::engine::NOT_SENDABLE.into())));
     };
     let redraws = opts.redraw;
     std::thread::scope(|scope| -> Result<(), RenderError> {
         // One draw's codes in flight at a time; each comes back with its samples and the decode's wall time.
-        let (jobs, inbox) = std::sync::mpsc::channel::<Units>();
+        let (jobs, inbox) = std::sync::mpsc::channel::<(Units, u64)>();
         let (done, results) = std::sync::mpsc::channel::<(Units, Result<Pcm, EngineError>, DecodeTime)>();
         scope.spawn(move || {
-            for codes in inbox {
+            for (codes, seed) in inbox {
                 let start = std::time::Instant::now();
-                let pcm = decoder.decode(&codes);
+                let pcm = decoder.decode(&crate::engine::DecodeRequest::new(&codes, seed));
                 if done
                     .send((codes, pcm, DecodeTime::finish(start, None, std::time::Duration::ZERO)))
                     .is_err()
@@ -121,7 +119,7 @@ pub(super) fn overlapped<'o>(
         // Send a draw's codes to the worker, and take them back with its samples.
         let send = |draw: &mut GeneratedDraw| -> Result<(), RenderError> {
             let codes = std::mem::take(&mut draw.generated.units);
-            jobs.send(codes).map_err(|_| lost())
+            jobs.send((codes, draw.seed)).map_err(|_| lost())
         };
         let receive = |draw: &mut GeneratedDraw| -> Result<(Pcm, DecodeTime), RenderError> {
             let (codes, pcm, elapsed) = results.recv().map_err(|_| lost())?;

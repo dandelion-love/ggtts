@@ -72,7 +72,7 @@ pub(super) fn batch_refused(work: &mut Work<'_, '_>) -> Option<RenderError> {
             split.generator.family()
         )));
     }
-    if split.decoder.sendable().is_none() {
+    if !split.decoder.contract().sendable {
         return Some(batch_refusal(
             "needs a decoder that may run on another thread, and this engine's may not",
         ));
@@ -110,7 +110,8 @@ type TaggedDecode = ((u32, u32), Units, Result<Pcm, EngineError>, DecodeTime);
 /// Work for the decode worker: a whole draw's codes, or (`render.batch_decode` `carried`, #977) one block of a
 /// batched draw's frames as they are generated, at its frame position.
 enum Job {
-    Decode((u32, u32), Units),
+    /// The units of a draw, and its seed.
+    Decode((u32, u32), Units, u64),
     Block((u32, u32), Units, usize),
 }
 
@@ -309,7 +310,7 @@ pub(super) fn batched<'o>(
     let rows = generator.batch_rows();
     let refills = generator.batch_refills();
     let Some(decoder) = split.decoder.sendable() else {
-        unreachable!("checked by batch_refused")
+        return Err(RenderError::Engine(EngineError(crate::engine::NOT_SENDABLE.into())));
     };
     let judge = &mut **judge;
     let cancel = obs.cancel;
@@ -320,15 +321,17 @@ pub(super) fn batched<'o>(
         let (done, results) = std::sync::mpsc::channel::<TaggedDecode>();
         // `render.batch_decode` `carried` (and `auto` where the decoder can, #977): each batched draw's frames go to
         // the worker in blocks as they are generated, so its decode runs beside generation.
+        let contract = decoder.contract();
         let carried = match opts.batch_decode.as_str() {
             "whole" => None,
-            _ => decoder.carried_block_frames(),
+            _ => contract
+                .carried_state
+                .then_some((contract.block_frames, contract.sample_rate)),
         };
         if opts.batch_decode == "carried" && carried.is_none() {
             return Err(RenderError::Refused(crate::options::Refusal::new(
                 "render.batch_decode",
-                "carried needs a decoder with carried-state blocks (qwen3-tts on LiteRT with a carried-state \
-                 signature); render with whole or auto",
+                crate::engine::NO_CARRIED_BLOCKS,
             )));
         }
         // The record names the decode that ran, `auto` resolved (#977).
@@ -358,20 +361,21 @@ pub(super) fn batched<'o>(
                         }
                         c.spent += start.elapsed();
                     }
-                    Job::Decode(key, codes) => {
+                    Job::Decode(key, codes, seed) => {
                         let start = std::time::Instant::now();
+                        let whole = crate::engine::DecodeRequest::new(&codes, seed);
                         let (pcm, first_block, spent) = match (carried, open.remove(&key)) {
                             // A draw that sent no blocks (a lone chunk, an opener or a redraw) is decoded whole.
-                            (Some(_), None) => (decoder.decode(&codes), None, std::time::Duration::ZERO),
+                            (Some(_), None) => (decoder.decode(&whole), None, std::time::Duration::ZERO),
                             (Some((_, rate)), Some(carry)) => {
                                 let spent = carry.spent;
                                 let first_block = carry.first_block;
                                 match carry.finish(&mut *decoder, &codes, block, rate) {
                                     Some(pcm) => (Ok(pcm), first_block, spent),
-                                    None => (decoder.decode(&codes), first_block, spent),
+                                    None => (decoder.decode(&whole), first_block, spent),
                                 }
                             }
-                            (None, _) => (decoder.decode(&codes), None, std::time::Duration::ZERO),
+                            (None, _) => (decoder.decode(&whole), None, std::time::Duration::ZERO),
                         };
                         if done
                             .send((key, codes, pcm, DecodeTime::finish(start, first_block, spent)))
@@ -385,7 +389,7 @@ pub(super) fn batched<'o>(
         });
         let send = |draw: &mut GeneratedDraw| -> Result<(), RenderError> {
             let codes = std::mem::take(&mut draw.generated.units);
-            jobs.send(Job::Decode((draw.chunk, draw.draw), codes))
+            jobs.send(Job::Decode((draw.chunk, draw.draw), codes, draw.seed))
                 .map_err(|_| batch_lost())
         };
         let mut waiting: std::collections::VecDeque<Waiting> = std::collections::VecDeque::new();
@@ -472,7 +476,11 @@ pub(super) fn batched<'o>(
                             if r < take
                                 && !sent_early[r]
                                 && jobs
-                                    .send(Job::Decode(((next + r) as u32, 0), generated.units.clone()))
+                                    .send(Job::Decode(
+                                        ((next + r) as u32, 0),
+                                        generated.units.clone(),
+                                        seeds.seed(next + r, &chunks[next + r].text, draw_shift(opts)),
+                                    ))
                                     .is_ok()
                             {
                                 sent_early[r] = true;

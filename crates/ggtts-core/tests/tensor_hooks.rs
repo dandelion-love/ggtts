@@ -462,7 +462,7 @@ impl Engine for Plain {
             stop: Stop::Eos,
         })
     }
-    fn decode(&mut self, _codes: &Units) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, _codes: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
         Ok(Pcm {
             samples: vec![0.0],
             sample_rate: 24000,

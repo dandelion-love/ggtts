@@ -47,7 +47,8 @@ pub struct Capabilities {
     /// `ggml`, and on Qwen3-TTS `litert-cpu`, `litert-gpu` and `litert-gpu-fp16` where LiteRT is built ([`compiled_codec_runtimes`](Self::compiled_codec_runtimes)).
     pub codec_runtimes: Vec<&'static str>,
     /// Its decoder decodes block by block with carried state, so `render.batch_decode` may be `carried`
-    /// ([`ChunkDecoder::carried_block_frames`](crate::engine::ChunkDecoder::carried_block_frames)).
+    /// where the loaded decoder's contract has carried state
+    /// ([`DecodeContract::carried_state`](crate::engine::DecodeContract::carried_state)).
     pub carried_blocks: bool,
 }
 
@@ -143,8 +144,8 @@ impl Capabilities {
             },
             "render.stream_unit" => match value.filter(|v| crate::variants::stream_unit(v).is_some()) {
                 Some(v) => format!(
-                    "the {family} engine cannot stream by {v}: frame-level streaming needs a codec decoder that \
-                     decodes frames as they are generated, which only the qwen3-tts engine has; it streams by {}",
+                    "the {family} engine cannot stream by {v}: frame-level streaming needs a decoder that decodes \
+                     frames as they are generated, and its decoder takes a whole chunk at once; it streams by {}",
                     self.stream_units.join(" or ")
                 ),
                 None => format!(
@@ -154,8 +155,8 @@ impl Capabilities {
                 ),
             },
             "render.batch_decode" => format!(
-                "the {family} engine cannot decode batched chunks in carried-state blocks: that needs a codec decoder \
-                 with carried-state blocks, which only the qwen3-tts engine has; it decodes whole or auto"
+                "the {family} engine cannot decode batched chunks in carried-state blocks: {}",
+                crate::engine::NO_CARRIED_BLOCKS
             ),
             other => format!("the {family} engine has no {other}"),
         };

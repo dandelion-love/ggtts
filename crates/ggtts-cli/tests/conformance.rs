@@ -2567,9 +2567,9 @@ impl ggtts_core::engine::Engine for Recorder {
     }
     fn decode(
         &mut self,
-        codes: &ggtts_core::engine::Units,
+        req: &ggtts_core::engine::DecodeRequest<'_>,
     ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
-        self.fake.decode(codes)
+        self.fake.decode(req)
     }
 }
 

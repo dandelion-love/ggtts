@@ -32,7 +32,7 @@ say() { echo "python_wheel: $*" >&2; }
 die() { say "FAILED: $*"; exit 1; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 crate="$root/crates/ggtts-py"
-SHIPPED_ENGINES='["fake", "qwen3-tts", "kitten-tts-2", "fake-latent"]'
+SHIPPED_ENGINES='["fake", "qwen3-tts", "kitten-tts-2", "voxcpm", "fake-latent"]'
 
 python_cmd() {
     if [ -n "${PYTHON:-}" ]; then echo "$PYTHON"

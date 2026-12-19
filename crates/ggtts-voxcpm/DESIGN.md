@@ -204,6 +204,117 @@ each refused naming what was expected and what arrived.
 a plain re-statement of the arithmetic (worst difference under 1e-5), in blocks of 1, 2, 5 and all frames (the same
 bits), and to the refusals above.
 
+## The decoder as a LiteRT graph
+
+A first step towards decoding on a phone GPU: VoxCPM2's decoder exported as a LiteRT file and checked on a desktop
+CPU. Nothing in the engine loads it yet, and nothing here was run on a phone or a GPU.
+
+`scripts/litert/voxcpm_vae_export.py` writes the file from the published `audiovae.pth` (377 MB, held to its
+sha256). Each signature `b<frames>` takes a block of latent frames and the decoder's state and returns the block's
+audio and the next state: 26 state tensors, 161,856 values, in the order `Vae::state_shape` lists them. A state
+of zeros starts a chunk. The default file has `b4` and `b16` over one set of weights.
+
+| File | Size | Weights |
+|---|---|---|
+| `voxcpm2_vae_fp32.tflite` | 183 MB | 32-bit |
+| `voxcpm2_vae_fp16.tflite` (`--fp16`) | 92 MB | 16-bit |
+
+`scripts/litert/voxcpm_vae_parity.py` runs a file on the CPU and compares its audio with this crate's decoder
+(`examples/voxcpm_decode.rs`) on the same latent frames. Measured on the 24 texts of the size fixture
+(`crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, 325 s of audio, latent frames from `voxcpm_generate` on
+`voxcpm2-q4_k.gguf`), against this crate's decoder reading `voxcpm2-f16.gguf`. A distance is the largest sample
+difference (samples are in -1..1) and the signal-to-difference ratio:
+
+| Compared with the CPU decoder on the f16 file | Worst line | Median line |
+|---|---|---|
+| The CPU decoder at blocks of 4 against blocks of 16 (the no-op floor) | 0, identical | identical |
+| The fp32 graph, `b16` and `b4` | 1.6e-3, 61.8 dB | 63.0 dB |
+| The fp16 graph, `b16` and `b4` | 1.3e-3, 63.9 dB | 64.7 dB |
+| The CPU decoder on `voxcpm2-q4_k.gguf` | 0.18, 21.9 dB | 23.6 dB |
+
+- In PyTorch the exported module, block by block, is within 1e-7 of the model's own whole decode, and the fp32
+  graph is within 9e-7 of PyTorch (two lines). So the graphs' distance in the table is the f16 file's rounding of
+  the reference, which is why the fp16 graph sits closer than the fp32 one.
+- The script's check can fail: with the graph's audio shifted by one sample (`--plant`), all 24 lines exceed the
+  allowed difference of 2e-3 (worst line 17 dB).
+- **The last row is a finding about the 4-bit file, not about the graph.** That file stores the decoder's weights at
+  4 bits too, and its audio is about 24 dB from the unquantized decoder's on the same latent frames. Whether that
+  is audible has not been judged by anyone.
+
+Not done: loading the graph in the engine and its fallback; any run on a phone GPU, where the GPU delegate may not
+take every operation (the snake activation's sine, the transposed convolutions); memory; a listen.
+
+## The flow head as a LiteRT graph
+
+The same first step for the flow head, which is most of a render's time. Checked on a desktop CPU only; nothing in
+the engine loads it.
+
+`scripts/litert/voxcpm_flow_export.py` writes the file from a model file whose flow weights are unquantized
+(`voxcpm2-f16.gguf`; a quantized file is refused): 123 tensors, 212 million values. A signature is one evaluation
+of the flow head for R rows, with the solver's steps and the guidance arithmetic left to the caller. The file has
+both for each row count the engine draws, 1 and 4 (`BATCH_ROWS`):
+
+| Signature | Takes | Gives |
+|---|---|---|
+| `r<R>g` | each row's noisy patch, previous patch and steering, and the time's embedding | each row's steered and unsteered velocity, from one pass of 2 R sequences |
+| `r<R>` | the same | each row's steered velocity (guidance 1) |
+
+The patches are R x 4 x 64, frame by frame; the steering R x 2 x 1024; the time's embedding 1 x 1024, which the
+caller computes as `solver::time_embedding` does. A sequence is 11 positions, so its rotary table is a constant in
+the file. Rows do not see each other, so fewer live rows than R are padded. The fp32 file is 840 MB and the fp16
+file (`--fp16`) 420 MB.
+
+The reference is the engine itself. `Model::trace_flow` keeps every call a render makes of its flow head, and
+`examples/voxcpm_flow_trace.rs` writes them to a file, each with the steered velocity asked for again on its own.
+`scripts/litert/voxcpm_flow_parity.py` runs each call through the graph. Measured on one fixture line (`hk-030-a`,
+31 patches, 279 calls at 10 steps and guidance 2, velocities up to 7.1 in size), against the engine reading
+`voxcpm2-f16.gguf`:
+
+| Compared with the engine's answer | Worst call | Median call |
+|---|---|---|
+| The engine's steered velocity alone against in a pass of two (the no-op floor) | 0, identical | identical |
+| The fp32 graph, steered | 5.0e-3, 59.2 dB | 69.3 dB |
+| The fp32 graph, unsteered | 5.0e-3, 62.2 dB | 68.3 dB |
+| The fp16 graph | the same to three figures (273 of 279 calls differ in a later digit) | |
+| The fp16 graph, four calls of one time in one pass (`r4g`, 252 calls), each row against its own call | 5.0e-3, 59.2 dB | 68.2 dB |
+| A whole patch made on the fp16 graph's own velocities (`--solve`, 31 patches up to 7.4 in size), against the engine's patch | 4.2e-2, 44.5 dB | 70.0 dB |
+
+- The distance is rounding on the engine's side: ggml multiplies by 16-bit weights with the other operand rounded
+  to 16 bits as well, and the graph does not. It is the same size as the decoder's (64 dB).
+- The check can fail: given the noisy patch with its frames reversed (`--plant`), all 279 calls are refused, alone and
+  four together (median -1 dB against the allowed difference of 1e-2).
+- The patch line takes all 9 evaluations of a solve on the graph's own answers, so its difference is what a patch
+  would carry. The script re-states the solve from `solver`, and first takes the engine's velocities through that
+  re-statement: it lands within 1e-6 of the engine's own next value at every step, and a wrong `--steps` is
+  refused.
+- Not measured: how a patch's difference carries into the patches after it (they are read back by the language
+  models), more than one line, and anything on a GPU at 16-bit precision.
+
+## Which runtime a part runs on
+
+`src/runtime.rs` holds the rule for where the decoder and the flow head run, ahead of there being a second place.
+The engine's load goes through it today and always ends on the CPU, because ggml on the CPU is the only runtime
+built.
+
+- **Named** (`load.codec_runtime`'s names: `ggml`, `litert-gpu`, `litert-gpu-fp16`): the runtime is used or the
+  load is refused, never swapped for another.
+- **Not named:** `litert-gpu-fp16`, then `litert-gpu`, then `ggml`. A runtime that does not load, or loads and
+  fails its load check, is passed over with a warning in the log saying why and what is tried next
+  (`the voxcpm decoder: litert-gpu-fp16 is not used (...); falling back to litert-gpu`). The CPU's copy is not
+  loaded when a faster one is used.
+- **The load check** (`check_decoder`): the candidate decodes three fixed blocks one after another, as the CPU
+  decoder does, and is refused when a block's audio is not finite, is the wrong length, or is further than
+  `DECODER_TOLERANCE` (1e-2, provisional until a phone GPU is measured) from the CPU's. Three blocks, so a
+  decoder that drops its carried state is caught on the second.
+
+Checked with the probes planted to fail (`runtime`'s unit tests): no GPU runtime loads, and the CPU is chosen with
+both reasons kept; a runtime fails its check and the next is taken; a named runtime that fails is refused and the
+CPU is never loaded. On the real CPU decoder (`tests/decode.rs`), the check passes the decoder against itself at
+a tolerance of zero and refuses a decoder that starts every block from nothing, at block 1.
+
+Not done: a second runtime. No option row or capability changes until one exists, so `load.codec_runtime` still
+lists `ggml` alone for this engine, and the flow head has no load check yet.
+
 ## The engine
 
 **`src/engine.rs`** puts the two halves behind the traits the shared pipeline drives, as one family, `voxcpm`, for
@@ -219,14 +330,95 @@ generator draws the next chunk (see "Every scheduler").
 | Seed | every request's | the noise is drawn from it in a documented order (see the noise section), so the same seed is the same draw |
 | Cancellation | asked of the engine | read before each patch |
 
-It declares nothing else: no style instruction, no steering, no speakers (voice cloning is its own story) and no
-tensor hooks, and a request for any of them is refused by name. The device is the CPU.
+It also takes a voice to clone (`--voice`, see "A cloned voice"). It declares nothing else: no style instruction, no
+steering, no speakers and no tensor hooks, and a request for any of them is refused by name. The device is the CPU.
 
 **The stop probability.** Each patch's step line carries the stop head's probability that the text has been spoken,
 read before the patch is made, and the patch's norm.
 
-**The registry row** names one file role, `model`, and no default files: a model is given by path. Released model
+**The registry row** names two file roles, `model` and the optional `voice`, and no default files: a model is given
+by path. Released model
 files, and a default, come with the story that publishes them.
+
+## A cloned voice
+
+**`src/reference.rs`** and `VoxCpm::open_in_voice` take a voice to clone as the engine's `voice` file (`--voice`,
+`load.voice`), so every front end carries it with no option of its own.
+
+| What is given | How the clip is used | VoxCPM2 | VoxCPM 1.5 |
+|---|---|---|---|
+| A clip (WAV or FLAC, any rate, 1 to 30 s) | a reference: its patches go before the text, between two marker tokens | yes | refused: it has no reference, and the message says to give the transcript |
+| A record, `{"format": "ggtts-voxcpm-voice-v1", "clip": "me.wav", "transcript": "..."}` | a continuation: the transcript is read before each chunk's text and the clip's patches follow it, as audio already spoken | yes | yes |
+
+A record may also say how its clip is used, with `"use"`: `"reference"`, `"continuation"` or `"both"`, as the
+reference implementation allows (both is the `b01` parity fixture: the clip as a reference ahead of the text, and
+again as a continuation after it). Without `"use"` the table above holds. A use the record or the model cannot
+serve is refused when the engine opens, saying why:
+
+| `"use"` | Needs | VoxCPM2 | VoxCPM 1.5 |
+|---|---|---|---|
+| `"reference"` | the clip | yes; a transcript given is not read | refused: it hears no reference |
+| `"continuation"` | the clip and its transcript | yes | yes |
+| `"both"` | the clip and its transcript | yes | refused: it hears no reference |
+
+Which use a clip with a transcript gets by default is still continuation. Choosing it from a listen is the rest of
+[#1209](https://github.com/dandelion-love/ggtts/issues/1209); to change it, change the default in `Voice::uses`.
+
+**Prepared once.** The clip is resampled to the rate the encoder reads (16 kHz on VoxCPM2, 44.1 kHz on VoxCPM
+1.5), padded to whole patches (at the front for a continuation, as the reference implementation pads it, and at
+the end for a reference), and encoded by the VAE encoder. The patches are written beside the clip as
+`<clip>.<clip hash>-<model hash>-<use>.voxcpm`: a JSON header line and little-endian floats. The model hash covers
+the file's length and its first 4 MiB and last 1 MiB, so opening a model does not read gigabytes to name a cache
+file. A clip used both ways has two such files, one per padding, and is encoded only for a file it lacks. A later load reads the file back when its header matches, and encodes again when it does not or the file is
+damaged. A prepared file that cannot be written is not an error: the voice is encoded on each load.
+
+**Refused, each with its reason:** a clip under 1 s or over 30 s, a file that is not WAV or FLAC, a record of
+another format or with no clip, a clip with no transcript on VoxCPM 1.5, a model file with no encoder, and a chunk
+whose text with the voice's positions does not fit the model.
+
+**Primed once for a read.** At open the voice's patches are run through the local encoder once, and for a
+reference the language models read its positions once and their state is kept (`Model::prime`,
+`generator::Primed`). Every chunk then starts from a copy of that state. A continued clip follows each chunk's
+text, so its positions are read again for every chunk, and only its local-encoder work is kept. The cap on a
+chunk's length is counted from its own text, not from the transcript.
+
+`tests/generate.rs` holds a primed draw to the same draw with the voice read afresh, on tiny models of both
+versions and in a two-row batch: the same bits where nothing is kept, and within 3e-7 where the state is copied.
+
+**Measured** with `examples/voxcpm_voice`, on the released VoxCPM2 q4_k file, six desktop CPU threads, beside
+other work on the machine. The six voices are VoxCPM2's own, one seed each with no voice given, reading 7 to 10 s
+of Cantonese; each was then cloned reading one other sentence.
+
+| | A clip as a reference | A clip continued |
+|---|---|---|
+| Encoding a 7 to 10 s clip, first load | 1.4 to 2.3 s | 1.2 to 2.1 s |
+| Reading it back, a later load (9.8 s clip) | 23 ms | |
+| Priming, once a read | 0.7 to 1.6 s | 0.3 to 0.4 s |
+| Positions kept of the voice's | all (46 to 63) | none (of 44 to 61) |
+| A chunk's prefix, voice primed (median of 21 and of 18) | 0.45 s | 1.28 s |
+| A chunk's prefix, voice read afresh | 1.34 s | 1.61 s |
+
+So a reference costs a chunk nothing after the first, about 0.9 s a chunk saved here, and a continued clip costs
+each chunk its positions and its transcript's.
+
+**How like the clip.** Cosine similarity of ECAPA-TDNN speaker embeddings
+([`speechbrain/spkrec-ecapa-voxceleb`](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb)), audio at 16
+kHz, each cloned render against its own clip and against the five other clips:
+
+| Voice | Reference: own clip | nearest other | Continuation: own clip | nearest other |
+|---|---|---|---|---|
+| 1 | 0.80 | 0.47 | 0.81 | 0.39 |
+| 2 | 0.75 | 0.22 | 0.80 | 0.26 |
+| 3 | 0.69 | 0.39 | 0.89 | 0.52 |
+| 4 | 0.71 | 0.50 | 0.71 | 0.56 |
+| 5 | 0.73 | 0.32 | 0.82 | 0.39 |
+| 6 | 0.74 | 0.28 | 0.85 | 0.29 |
+| Mean | 0.74 | | 0.81 | |
+
+Every render is nearest its own clip, in both uses. The clips are 0.33 alike on average among themselves (0.55 at
+most), and the same sentence rendered with no voice is 0.12 to 0.59 from them. This says the voice is carried. It
+does not say how a clone sounds, which is a listening question, and these are the model's own voices: a recorded
+person, a noisy room and a phone microphone are untested.
 
 ## Rendered through the shared pipeline
 

@@ -84,9 +84,12 @@ fn the_engine_declares_one_family_and_its_units() {
 #[test]
 fn the_engine_declares_exactly_the_keys_its_row_does() {
     let registered = ggtts_core::capabilities::Capabilities::of(FAMILY).unwrap();
-    // The flow's steps and guidance, the temperature, and the length cap; the seed is every request's, and
-    // cancellation is asked of the engine itself.
-    assert_eq!(registered.declared(), ["sampler.temperature", "length_cap", "flow"]);
+    // The flow's steps and guidance, the temperature, the length cap and the decoder's threads; the seed is every
+    // request's, and cancellation is asked of the engine itself.
+    assert_eq!(
+        registered.declared(),
+        ["sampler.temperature", "length_cap", "decoder_threads", "flow"]
+    );
     assert!(registered.unhandled().is_empty());
     assert!(!registered.instruction && !registered.steering && !registered.speakers);
     assert_eq!(registered.devices, ["cpu"]);
@@ -98,7 +101,25 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
         assert_eq!(loaded.declared(), registered.declared());
         // The loaded engine states its own file's guidance scale; the tiny files say 2.
         assert_eq!(loaded.flow.unwrap().default_guidance, 2.0);
-        assert_eq!(loaded, registered);
+        // And what a voice needs of it: its version's, at the rate its encoder reads.
+        let voice = loaded.reference.unwrap();
+        assert_eq!(
+            voice.transcript,
+            if version == Version::Two {
+                "optional"
+            } else {
+                "required"
+            }
+        );
+        assert_eq!(voice.sample_rate, Some(16_000));
+        assert_eq!(registered.reference.unwrap().sample_rate, None);
+        assert_eq!(
+            ggtts_core::capabilities::Capabilities {
+                reference: registered.reference,
+                ..loaded
+            },
+            registered
+        );
         assert!(e.supports_cancellation());
         assert!(e.speakers().is_empty());
     }

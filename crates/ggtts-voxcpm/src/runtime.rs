@@ -1,0 +1,390 @@
+//! Which runtime a fixed-shape part of the model (the decoder, the flow head) runs on, and the rule for falling
+//! back to the CPU.
+//!
+//! Today the engine has one runtime, ggml on the CPU, so [`choose`] always ends there. The rule is here ahead of a
+//! second runtime so that one arrives into a path that already refuses it when it is wrong:
+//!
+//! * A runtime the load **names** is used or refused, never swapped for another.
+//! * With **none named**, the runtimes are tried fastest first ([`auto_tries`]) and ggml last. One that does not
+//!   load (no usable GPU driver, a missing or unreadable graph), or that loads and fails its load check, is passed
+//!   over: the reason is logged as a warning and kept in [`Chosen::passed_over`], and the next is tried.
+//! * The **load check** runs the part on fixed input on both the candidate and the CPU ([`check_decoder`] for the
+//!   decoder) and refuses a candidate whose answer is not finite, the wrong length, or further than a tolerance
+//!   from the CPU's ([`within`]). ggml is the reference and is not checked against itself.
+//!
+//! Nothing here needs a compute backend.
+
+/// The CPU runtime: every build has it, and it is what the others are held to.
+pub const GGML: &str = "ggml";
+
+/// The runtimes an unnamed choice tries before [`GGML`], fastest first: the GPU with 16-bit arithmetic, then the
+/// GPU with 32-bit. The names are `load.codec_runtime`'s.
+pub const AUTO_ORDER: [&str; 2] = ["litert-gpu-fp16", "litert-gpu"];
+
+/// The largest sample difference from the CPU decoder a candidate decoder may have on the load check. Provisional:
+/// a graph on a desktop CPU is within 2e-3 of the CPU decoder on real lines (`DESIGN.md`), and no phone GPU has
+/// been measured, so this allows five times that and is to be set again from the phone runs.
+pub const DECODER_TOLERANCE: f32 = 1e-2;
+
+/// The runtimes an unnamed choice tries, in order: [`AUTO_ORDER`] when this build and device can run them at all,
+/// then [`GGML`], which always can.
+pub fn auto_tries(accelerated: bool) -> Vec<&'static str> {
+    let mut tries = if accelerated { AUTO_ORDER.to_vec() } else { Vec::new() };
+    tries.push(GGML);
+    tries
+}
+
+/// A runtime an unnamed choice tried and did not use.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PassedOver {
+    pub runtime: &'static str,
+    pub why: String,
+}
+
+/// What [`choose`] settled on.
+#[derive(Debug)]
+pub struct Chosen<T> {
+    pub part: T,
+    pub runtime: &'static str,
+    /// The runtimes tried before it, each with why it was not used; empty when the first one was.
+    pub passed_over: Vec<PassedOver>,
+}
+
+/// Pick the runtime `what` (the part's name, for messages) runs on.
+///
+/// `asked` is the runtime the load names, if any; `tries` what to try when it names none. `load` makes the part on
+/// a runtime and `check` is that runtime's load check; neither is called for a runtime that is not reached, so the
+/// CPU's copy is not loaded when a faster one is used.
+pub fn choose<T>(
+    what: &str,
+    asked: Option<&str>,
+    tries: &[&'static str],
+    mut load: impl FnMut(&'static str) -> Result<T, String>,
+    mut check: impl FnMut(&'static str, &mut T) -> Result<(), String>,
+) -> Result<Chosen<T>, String> {
+    let mut attempt = |runtime: &'static str| -> Result<T, String> {
+        let mut part = load(runtime)?;
+        if runtime != GGML {
+            check(runtime, &mut part).map_err(|e| format!("it failed its load check: {e}"))?;
+        }
+        Ok(part)
+    };
+    if let Some(name) = asked {
+        let known = AUTO_ORDER.iter().chain([&GGML]).find(|r| **r == name);
+        let Some(runtime) = known else {
+            return Err(format!(
+                "load.codec_runtime {name}: not a runtime {what} runs ({GGML}, {})",
+                AUTO_ORDER.join(", ")
+            ));
+        };
+        return match attempt(runtime) {
+            Ok(part) => Ok(Chosen {
+                part,
+                runtime,
+                passed_over: Vec::new(),
+            }),
+            Err(why) => Err(format!("load.codec_runtime {runtime}: {what} is not run on it ({why})")),
+        };
+    }
+    let mut passed_over = Vec::new();
+    for (i, runtime) in tries.iter().enumerate() {
+        match attempt(runtime) {
+            Ok(part) => {
+                return Ok(Chosen {
+                    part,
+                    runtime,
+                    passed_over,
+                })
+            }
+            Err(why) => {
+                match tries.get(i + 1) {
+                    Some(next) => tracing::warn!("{what}: {runtime} is not used ({why}); falling back to {next}"),
+                    None => tracing::warn!("{what}: {runtime} is not used ({why}); nothing is left to try"),
+                }
+                passed_over.push(PassedOver { runtime, why });
+            }
+        }
+    }
+    Err(match passed_over.last() {
+        Some(last) => format!(
+            "{what}: no runtime loaded; the last, {}, said: {}",
+            last.runtime, last.why
+        ),
+        None => format!("{what}: no runtime to try"),
+    })
+}
+
+/// Whether `got` is `want` to within `tolerance`: the same length, every value finite, and no value further than
+/// `tolerance` from its counterpart. The error says which of these failed.
+pub fn within(got: &[f32], want: &[f32], tolerance: f32) -> Result<(), String> {
+    if got.len() != want.len() {
+        return Err(format!("{} values where the CPU gives {}", got.len(), want.len()));
+    }
+    if let Some(i) = got.iter().position(|v| !v.is_finite()) {
+        return Err(format!("value {i} is {}", got[i]));
+    }
+    let worst = got.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+    if worst > tolerance {
+        return Err(format!(
+            "its answer is {worst:.3e} from the CPU's, and {tolerance:.0e} is allowed"
+        ));
+    }
+    Ok(())
+}
+
+/// A decoder that takes a chunk's latent frames a block at a time, carrying its state: what the engine's CPU
+/// decoder is, and what another runtime's decoder has to be.
+pub trait BlockDecoder {
+    /// Decode the next frames of a chunk (`frames[f * channels + c]`) and update `state`, empty at a chunk's start.
+    fn decode_block(&mut self, latents: &[f32], state: &mut Vec<Vec<f32>>) -> Result<Vec<f32>, String>;
+}
+
+/// The fixed latent frames the decoder's load check decodes: `blocks` blocks of `block_frames` frames of
+/// `channels` channels, a fixed pattern of about unit size with no two blocks alike.
+pub fn check_latents(channels: usize, block_frames: usize, blocks: usize) -> Vec<Vec<f32>> {
+    (0..blocks)
+        .map(|b| {
+            (0..block_frames * channels)
+                .map(|i| {
+                    let (frame, channel) = ((b * block_frames + i / channels) as f32, (i % channels) as f32);
+                    (0.37 * frame + 0.11 * channel).sin() + 0.5 * (0.05 * frame * (channel + 1.0)).cos()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The decoder's load check: `candidate` decodes three blocks of [`check_latents`] one after another, as
+/// `reference` (the CPU decoder) does, and each block's audio must be [`within`] `tolerance` of the reference's.
+/// Three blocks, so that a decoder which does not carry its state from block to block is caught on the second.
+pub fn check_decoder(
+    candidate: &mut dyn BlockDecoder,
+    reference: &mut dyn BlockDecoder,
+    channels: usize,
+    block_frames: usize,
+    tolerance: f32,
+) -> Result<(), String> {
+    let (mut ours, mut theirs) = (Vec::new(), Vec::new());
+    for (b, block) in check_latents(channels, block_frames, 3).iter().enumerate() {
+        let want = reference
+            .decode_block(block, &mut ours)
+            .map_err(|e| format!("the CPU decoder failed on the check's block {b}: {e}"))?;
+        let got = candidate
+            .decode_block(block, &mut theirs)
+            .map_err(|e| format!("block {b}: {e}"))?;
+        within(&got, &want, tolerance).map_err(|e| format!("block {b}: {e}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// A stand-in decoder: a running sum over the frames, so its audio depends on everything before it in the
+    /// chunk. `forgets` plants the defect of not carrying state; `off` adds a constant error.
+    struct Sum {
+        forgets: bool,
+        off: f32,
+    }
+
+    impl BlockDecoder for Sum {
+        fn decode_block(&mut self, latents: &[f32], state: &mut Vec<Vec<f32>>) -> Result<Vec<f32>, String> {
+            if state.is_empty() || self.forgets {
+                *state = vec![vec![0.0]];
+            }
+            Ok(latents
+                .iter()
+                .map(|v| {
+                    state[0][0] = 0.9 * state[0][0] + 0.1 * v;
+                    state[0][0] + self.off
+                })
+                .collect())
+        }
+    }
+
+    fn exact() -> Sum {
+        Sum {
+            forgets: false,
+            off: 0.0,
+        }
+    }
+
+    #[test]
+    fn an_unnamed_choice_takes_the_first_runtime_that_loads_and_never_loads_the_rest() {
+        let loaded = RefCell::new(Vec::new());
+        let chosen = choose(
+            "the decoder",
+            None,
+            &auto_tries(true),
+            |r| {
+                loaded.borrow_mut().push(r);
+                Ok(r)
+            },
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(chosen.runtime, "litert-gpu-fp16");
+        assert!(chosen.passed_over.is_empty());
+        assert_eq!(*loaded.borrow(), ["litert-gpu-fp16"]);
+    }
+
+    #[test]
+    fn with_no_gpu_driver_an_unnamed_choice_falls_back_to_the_cpu_and_says_why() {
+        // The probe planted to fail: no GPU runtime loads.
+        let chosen = choose(
+            "the decoder",
+            None,
+            &auto_tries(true),
+            |r| match r {
+                GGML => Ok(r),
+                _ => Err("LiteRT registered no GPU accelerator".to_string()),
+            },
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(chosen.runtime, GGML);
+        assert_eq!(
+            chosen.passed_over,
+            AUTO_ORDER.map(|runtime| PassedOver {
+                runtime,
+                why: "LiteRT registered no GPU accelerator".into()
+            })
+        );
+    }
+
+    #[test]
+    fn a_runtime_that_fails_its_load_check_is_passed_over_and_the_cpu_is_never_checked() {
+        let checked = RefCell::new(Vec::new());
+        let chosen = choose("the decoder", None, &auto_tries(true), Ok, |r, _| {
+            checked.borrow_mut().push(r);
+            match r {
+                "litert-gpu-fp16" => Err("block 0: its answer is 3.000e-1 from the CPU's".to_string()),
+                _ => Ok(()),
+            }
+        })
+        .unwrap();
+        assert_eq!(chosen.runtime, "litert-gpu");
+        assert_eq!(chosen.passed_over.len(), 1);
+        assert_eq!(chosen.passed_over[0].runtime, "litert-gpu-fp16");
+        assert!(chosen.passed_over[0]
+            .why
+            .starts_with("it failed its load check: block 0"));
+        // With every GPU check failing, the CPU is used without a check of its own.
+        checked.borrow_mut().clear();
+        let chosen = choose("the decoder", None, &auto_tries(true), Ok, |r, _| {
+            checked.borrow_mut().push(r);
+            Err("wrong".to_string())
+        })
+        .unwrap();
+        assert_eq!(chosen.runtime, GGML);
+        assert_eq!(*checked.borrow(), AUTO_ORDER);
+    }
+
+    #[test]
+    fn a_named_runtime_is_used_or_refused_and_never_swapped() {
+        let loaded = RefCell::new(Vec::new());
+        let refused = choose(
+            "the decoder",
+            Some("litert-gpu"),
+            &auto_tries(true),
+            |r| {
+                loaded.borrow_mut().push(r);
+                Err::<&str, _>("no OpenCL driver".to_string())
+            },
+            |_, _| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused,
+            "load.codec_runtime litert-gpu: the decoder is not run on it (no OpenCL driver)"
+        );
+        assert_eq!(*loaded.borrow(), ["litert-gpu"]);
+        // A named runtime that loads and fails its check is refused too.
+        let refused = choose("the decoder", Some("litert-gpu-fp16"), &[], Ok, |_, _| {
+            Err("block 1: value 7 is NaN".to_string())
+        })
+        .unwrap_err();
+        assert!(
+            refused.contains("it failed its load check: block 1: value 7 is NaN"),
+            "{refused}"
+        );
+        // The CPU, named, is used; an unknown name is refused before anything loads.
+        let cpu = choose("the decoder", Some(GGML), &[], Ok, |_, _| Err("never asked".into())).unwrap();
+        assert_eq!(cpu.runtime, GGML);
+        let unknown = choose("the decoder", Some("vulkan"), &auto_tries(true), Ok, |_, _| Ok(())).unwrap_err();
+        assert!(
+            unknown.starts_with("load.codec_runtime vulkan: not a runtime"),
+            "{unknown}"
+        );
+    }
+
+    #[test]
+    fn when_nothing_loads_the_error_is_the_last_runtimes() {
+        let e = choose(
+            "the decoder",
+            None,
+            &auto_tries(false),
+            |_| Err::<(), _>("the file ends early".to_string()),
+            |_, _| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(
+            e,
+            "the decoder: no runtime loaded; the last, ggml, said: the file ends early"
+        );
+    }
+
+    #[test]
+    fn within_takes_a_no_op_and_refuses_each_fault() {
+        let want = [0.5f32, -0.25, 0.0];
+        assert_eq!(within(&want, &want, 0.0), Ok(()));
+        assert_eq!(within(&[0.5, -0.25, 0.004], &want, 5e-3), Ok(()));
+        assert!(within(&[0.5, -0.25, 0.02], &want, 5e-3)
+            .unwrap_err()
+            .contains("from the CPU's"));
+        assert!(within(&[0.5, -0.25], &want, 1.0)
+            .unwrap_err()
+            .contains("2 values where the CPU gives 3"));
+        assert!(within(&[0.5, f32::NAN, 0.0], &want, 1.0)
+            .unwrap_err()
+            .contains("value 1 is NaN"));
+        assert!(within(&[f32::INFINITY, 0.0, 0.0], &want, 1.0)
+            .unwrap_err()
+            .contains("value 0 is inf"));
+    }
+
+    #[test]
+    fn the_decoder_check_passes_a_same_decoder_and_catches_one_that_forgets_its_state() {
+        assert_eq!(check_decoder(&mut exact(), &mut exact(), 8, 4, 0.0), Ok(()));
+        // Within the tolerance, and outside it.
+        let mut near = Sum {
+            forgets: false,
+            off: 1e-3,
+        };
+        assert_eq!(check_decoder(&mut near, &mut exact(), 8, 4, DECODER_TOLERANCE), Ok(()));
+        let mut far = Sum {
+            forgets: false,
+            off: 0.05,
+        };
+        let e = check_decoder(&mut far, &mut exact(), 8, 4, DECODER_TOLERANCE).unwrap_err();
+        assert!(e.starts_with("block 0: its answer is"), "{e}");
+        // The planted defect: a decoder that starts every block from nothing is right on the first block only.
+        let mut forgets = Sum {
+            forgets: true,
+            off: 0.0,
+        };
+        let e = check_decoder(&mut forgets, &mut exact(), 8, 4, DECODER_TOLERANCE).unwrap_err();
+        assert!(e.starts_with("block 1: its answer is"), "{e}");
+    }
+
+    #[test]
+    fn the_check_latents_are_fixed_and_no_two_blocks_are_alike() {
+        let a = check_latents(64, 4, 3);
+        assert_eq!(a, check_latents(64, 4, 3));
+        assert_eq!(a.iter().map(Vec::len).collect::<Vec<_>>(), [256, 256, 256]);
+        assert!(a[0] != a[1] && a[1] != a[2]);
+        assert!(a.iter().flatten().all(|v| v.abs() <= 1.5));
+    }
+}

@@ -282,6 +282,37 @@ void main() {
     expect(find.textContaining('Allow microphone'), findsOneWidget);
     expect(store.entries, isEmpty);
   });
+  test('A new clip is recorded at the rate the loaded engine reads', () {
+    // No engine, or one that states no rate: the rate saved references have.
+    expect(defaultReferenceRate, 24000);
+    expect(ReferenceAudio().sampleRate, 24000);
+    expect(referenceRateOf(null), 24000);
+    expect(referenceRateOf({'reference': null}), 24000);
+    expect(
+      referenceRateOf({
+        'reference': {'transcript': 'optional', 'sample_rate': null},
+      }),
+      24000,
+    );
+    // An engine's own rate is taken as stated.
+    for (final rate in [16000, 24000, 44100]) {
+      final stated = referenceRateOf({
+        'reference': {'transcript': 'required', 'sample_rate': rate},
+      });
+      expect(stated, rate);
+      expect(ReferenceAudio(sampleRate: stated).sampleRate, rate);
+    }
+    // A rate no recorder takes is not passed on.
+    for (final bad in [0, 4000, 400000, '24000', 24000.5]) {
+      expect(
+        referenceRateOf({
+          'reference': {'sample_rate': bad},
+        }),
+        24000,
+      );
+    }
+  });
+
   test(
     'Private library persists a copy and preserves the imported original',
     () async {

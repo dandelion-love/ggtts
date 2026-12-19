@@ -20,15 +20,25 @@
 //! (`Output::quantiser_margins`); on the reference's history a patch is exempt from the latent tolerance only when
 //! the margin of the step before it is under [`NEAR_BOUNDARY`], and the test prints every exemption it takes.
 //!
+//! A model file whose generator is stored in anything but 32-bit floats is refused before any case runs, naming
+//! how many tensors and the first of them: at 16 bits the rounded weights alone move the latents past
+//! [`LATENT_TOLERANCE`], and a run would report that as a parity failure. (The decoder is not read here.)
+//!
+//! Three more dumps a model are in a cloned voice (`--prompt`): `r01` hears a clip as a reference ahead of the
+//! text, `k01` continues a clip, and `b01` does both (VoxCPM 1.5 has `k01` alone). Each carries the clip's latent
+//! patches, which the test hands the engine as the request's prompt.
+//!
 //! Other variables: `GGTTS_VOXCPM_PARITY_DUMPS` reads dumps from another folder, `GGTTS_VOXCPM_PARITY_ONLY` runs
 //! one case, `GGTTS_VOXCPM_PARITY_TRACE` prints every patch's difference and margin.
+
+mod common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ggtts_core::cancel::CancelSignal;
 use ggtts_voxcpm::backend::Backend;
-use ggtts_voxcpm::generator::{Model, Output, Settings, Stop};
+use ggtts_voxcpm::generator::{Model, Output, Prompt, Request, Settings, Stop};
 use ggtts_voxcpm::noise::{Injected, Noise, Seeded};
 
 /// How far a latent value may sit from the reference's when both continue from the same history. Latent values
@@ -92,16 +102,80 @@ fn generate(model: &Model, d: &Dump, on_reference_history: bool) -> (Output, Vec
             (0..patches).map(|i| d.arrays[&format!("noise.{i}")].clone()).collect(),
         )),
     };
+    // A dump made in a cloned voice carries the clip's latent patches.
+    let clip = |name: &str| d.arrays.get(name).cloned().unwrap_or_default();
+    let prompt = Prompt {
+        reference: clip("prompt.reference"),
+        continuation: clip("prompt.continuation"),
+    };
+    let request = Request {
+        tokens: &tokens,
+        settings: &settings,
+        prompt: (prompt != Prompt::default()).then_some(&prompt),
+        primed: None,
+    };
     let mut made: Vec<Vec<f32>> = Vec::new();
     let out = model
-        .generate(&tokens, &settings, noise.as_mut(), &CancelSignal::new(), |i, patch| {
-            made.push(patch.to_vec());
-            if let (true, Some(reference)) = (on_reference_history, d.arrays.get(&format!("patch.{i}"))) {
-                patch.copy_from_slice(reference);
-            }
-        })
-        .unwrap();
+        .generate_rows(
+            &[request],
+            1,
+            &mut [noise.as_mut()],
+            &CancelSignal::new(),
+            &mut |_, i, patch| {
+                made.push(patch.to_vec());
+                if let (true, Some(reference)) = (on_reference_history, d.arrays.get(&format!("patch.{i}"))) {
+                    patch.copy_from_slice(reference);
+                }
+            },
+            &mut |_, _| {},
+        )
+        .unwrap()
+        .expect("nobody cancelled")
+        .remove(0);
     (out, made)
+}
+
+/// Why `layout`'s generator cannot be held to the reference at these tolerances, or `None` when every one of its
+/// tensors is stored in 32-bit floats.
+fn not_float32(layout: &ggtts_voxcpm::layout::Layout) -> Option<String> {
+    let others: Vec<(&String, u32)> = layout
+        .tensors
+        .iter()
+        .filter(|(name, t)| !name.starts_with(ggtts_voxcpm::layout::DECODER_PREFIX) && t.ggml_type != 0)
+        .map(|(name, t)| (name, t.ggml_type))
+        .collect();
+    let (first, ty) = *others.first()?;
+    let kind = match ty {
+        1 => "16-bit floats (F16)".to_string(),
+        30 => "16-bit floats (BF16)".to_string(),
+        n => format!("ggml type {n}"),
+    };
+    Some(format!(
+        "{} of the generator's tensors are not 32-bit floats; the first, {first}, is stored as {kind}. The parity \
+         check holds latents to {LATENT_TOLERANCE:.0e}, which rounded weights alone exceed: give it a model file \
+         with 32-bit float weights",
+        others.len()
+    ))
+}
+
+#[test]
+fn a_model_file_not_in_32_bit_floats_is_refused_by_name() {
+    let model = common::tiny(ggtts_voxcpm::layout::Version::Two);
+    assert_eq!(not_float32(&model.inspect("parity-f32.gguf").unwrap()), None);
+    for (ty, said) in [(1u32, "16-bit floats (F16)"), (30, "16-bit floats (BF16)")] {
+        let mut half = model.clone();
+        let at = half
+            .tensors
+            .iter()
+            .position(|(name, dims, _)| !name.starts_with(ggtts_voxcpm::layout::DECODER_PREFIX) && dims.len() == 2)
+            .expect("a matrix in the generator");
+        half.tensors[at].2 = ty;
+        let name = half.tensors[at].0.clone();
+        let layout = ggtts_voxcpm::layout::inspect(&half.write(&format!("parity-{ty}.gguf"))).unwrap();
+        let why = not_float32(&layout).expect("refused");
+        assert!(why.starts_with("1 of the generator's tensors"), "{why}");
+        assert!(why.contains(&name) && why.contains(said), "{why}");
+    }
 }
 
 #[test]
@@ -110,6 +184,9 @@ fn the_generator_matches_the_reference() {
         println!("skipped: set GGTTS_VOXCPM_PARITY_MODEL to a 32-bit float model file to run the parity check");
         return;
     };
+    if let Some(why) = not_float32(&ggtts_voxcpm::layout::inspect(Path::new(&model)).unwrap()) {
+        panic!("{model}: {why}");
+    }
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() / 2).max(1);
     let model = Model::load(Path::new(&model), Backend::cpu(threads).unwrap()).unwrap();
     let dumps = std::env::var("GGTTS_VOXCPM_PARITY_DUMPS")
@@ -177,8 +254,13 @@ fn the_generator_matches_the_reference() {
                 .map(|i| format!("{i} ({:.1e})", drift[i]))
                 .collect();
             let overall = drift.iter().copied().fold(0.0, f32::max);
-            let state = worst(&out.text_states.0, &d.arrays["base_hidden"])
-                .max(worst(&out.text_states.1, &d.arrays["residual_hidden"]));
+            // After a clip to continue, the prefix ends on a patch, whose base state the engine gives quantised and
+            // the dump holds as the language model left it: only the residual state is the same thing in both.
+            let state = match d.arrays.contains_key("prompt.continuation") {
+                true => worst(&out.text_states.1, &d.arrays["residual_hidden"]),
+                false => worst(&out.text_states.0, &d.arrays["base_hidden"])
+                    .max(worst(&out.text_states.1, &d.arrays["residual_hidden"])),
+            };
             let t = out.timings;
             println!(
                 "{id} {how}: {} patches (reference {patches}), stop {:?}; text states off by {state:.1e}, latents \

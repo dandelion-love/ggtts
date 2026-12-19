@@ -9,11 +9,23 @@ rust-version.workspace = true
 publish = false
 
 [[example]]
+name = "voxcpm_decode"
+required-features = ["ggml"]
+
+[[example]]
+name = "voxcpm_flow_trace"
+required-features = ["ggml"]
+
+[[example]]
 name = "voxcpm_generate"
 required-features = ["ggml"]
 
 [[example]]
 name = "voxcpm_rows"
+required-features = ["ggml"]
+
+[[example]]
+name = "voxcpm_voice"
 required-features = ["ggml"]
 
 [[test]]
@@ -29,6 +41,10 @@ name = "decode"
 required-features = ["ggml"]
 
 [[test]]
+name = "encode"
+required-features = ["ggml"]
+
+[[test]]
 name = "engine"
 required-features = ["ggml"]
 
@@ -41,9 +57,18 @@ ggml = ["dep:ggtts-ggml-sys", "ggtts-ggml-sys/ggml"]
 [dependencies]
 ggtts-core.workspace = true
 ggtts-ggml-sys = { path = "../ggtts-ggml-sys", optional = true }
+# A voice record and a prepared voice's first line are JSON (`reference`).
+serde_json.workspace = true
+# A prepared voice is named for the hash of its clip and of the model (`reference`).
+sha2 = "0.10"
+# A runtime that is passed over for the CPU is a warning in the log (`runtime`).
+tracing = "0.1.44"
 
 [dev-dependencies]
-serde_json.workspace = true
+
+[[test]]
+name = "reference"
+required-features = ["ggml"]
 
 [[test]]
 name = "schedulers"

@@ -18,6 +18,8 @@ serde_json = { workspace = true, features = ["float_roundtrip"] }
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
+# The clip reader (`clip`) decodes FLAC.
+claxon.workspace = true
 
 [features]
 # Test-only: the planted render variants (`variants::planted`), selectable as data but never in the options table or
@@ -27,5 +29,4 @@ plant = []
 [dev-dependencies]
 ggtts-fake = { workspace = true, features = ["plant"] }
 ggtts-qwen3-tts.workspace = true
-claxon.workspace = true
 jsonschema = { version = "0.60.2", default-features = false }

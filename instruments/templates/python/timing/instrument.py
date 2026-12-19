@@ -13,6 +13,9 @@ from ggtts_instrument import read_trace, run
 
 NAME, VERSION = "render-timing", "0.1.0"
 
+# The timing lines a draw's decode is written as: apart from its generation, or inside it when streamed by frame.
+DECODE_KINDS = ("decode", "decode_in_generate")
+
 
 def measure(ctx, env):
     trace = read_trace(ctx.events)
@@ -34,11 +37,14 @@ def measure(ctx, env):
     timing = trace.of("timing")
     stages = {}
     for stage in ("generate", "decode", "judge"):
-        rows = [e for e in timing if e.get("stage") == stage]
+        # A draw streamed by frame decodes inside its generation and writes `decode_in_generate` in place of
+        # `decode`: its share of the draw's generate time. Either kind counts as the draw's decode.
+        kinds = DECODE_KINDS if stage == "decode" else (stage,)
+        rows = [e for e in timing if e.get("stage") in kinds]
         keys = [(e.get("chunk"), e.get("draw")) for e in rows]
         if len(keys) != len(expected) or set(keys) != expected or any(
                 not isinstance(e.get("ms"), int) or isinstance(e.get("ms"), bool) or e["ms"] < 0 for e in rows):
-            env.status("skipped", "missing or invalid per-draw " + stage + " timing")
+            env.status("skipped", "missing or invalid per-draw " + " or ".join(kinds) + " timing")
             return
         stages[stage] = sum(e["ms"] for e in rows)
     stage_only = ctx.config.get("stage_only", "false")

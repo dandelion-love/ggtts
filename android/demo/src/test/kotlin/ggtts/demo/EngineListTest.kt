@@ -1,6 +1,7 @@
 package ggtts.demo
 
 import java.io.File
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -18,7 +19,16 @@ class EngineListTest {
 
     @Test
     fun anEngineAddedToTheSchemaIsListed() {
-        val grown = schema.replace("\"kitten-tts-2\"\n            ]", "\"kitten-tts-2\",\n              \"another\"\n            ]")
-        assertEquals(listOf("qwen3-tts", "kitten-tts-2", "another"), EngineList.modelEngines(grown))
+        val grown = JSONObject(schema)
+        grown.getJSONObject("properties").getJSONObject("load").getJSONObject("properties")
+            .getJSONObject("engine").getJSONObject("x-ggtts-engines").getJSONArray("model").put("another")
+        assertEquals(listOf("qwen3-tts", "kitten-tts-2", "another"), EngineList.modelEngines(grown.toString()))
+    }
+
+    @Test
+    fun ignoresOtherModelListsAndScriptedEngines() {
+        val registry = """{"files":{"model":["unrelated"]},"scripted":["fake"],"model":["second","first"]}"""
+        val text = """{"properties":{"load":{"properties":{"engine":{"x-ggtts-engines":$registry}}}}}"""
+        assertEquals(listOf("second", "first"), EngineList.modelEngines(text))
     }
 }

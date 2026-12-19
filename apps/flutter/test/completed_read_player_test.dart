@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/completed_read_player.dart';
+import 'package:ggtts_app/flac.dart';
+import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:material_ui/material_ui.dart';
@@ -66,6 +69,63 @@ void main() {
   });
 
   tearDown(() => dir.delete(recursive: true));
+
+  testWidgets('seeks before Play and restores duration on the saved path', (
+    tester,
+  ) async {
+    final writer = FlacWriter(file);
+    writer.append(Pcm(Float32List(80000), 8000));
+    writer.finish();
+    final stagedAudio = TestAudio();
+    final savedAudio = TestAudio();
+    final stagedKey = GlobalKey<CompletedReadPlayerState>();
+    Widget show(Key key, String path, TestAudio audio, {bool enabled = true}) =>
+        MaterialApp(
+          home: Scaffold(
+            body: CompletedReadPlayer(
+              key: key,
+              path: path,
+              enabled: enabled,
+              createAudio: () => audio,
+            ),
+          ),
+        );
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(show(stagedKey, file.path, stagedAudio));
+      await pumpUntil(
+        tester,
+        () => find.text('0:00 / 0:10').evaluate().isNotEmpty,
+      );
+      expect(stagedAudio.calls, isEmpty);
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.max, 10000);
+      slider.onChanged!(4000);
+      slider.onChangeEnd!(4000);
+      await pumpUntil(
+        tester,
+        () => stagedAudio.calls.contains(const Duration(seconds: 4)),
+      );
+      expect(find.text('0:04 / 0:10'), findsOneWidget);
+      expect(stagedAudio.calls, [file.path, const Duration(seconds: 4)]);
+
+      await stagedKey.currentState!.interrupt();
+      expect(stagedAudio.calls.last, 'dispose');
+      final saved = await file.rename('${dir.path}/saved.flac');
+      const savedKey = ValueKey('saved');
+      await tester.pumpWidget(
+        show(savedKey, saved.path, savedAudio, enabled: false),
+      );
+      await pumpUntil(
+        tester,
+        () => find.text('0:00 / 0:10').evaluate().isNotEmpty,
+      );
+      expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNull);
+      await tester.pumpWidget(show(savedKey, saved.path, savedAudio));
+      expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNotNull);
+      expect(savedAudio.calls, isEmpty);
+    });
+  });
 
   testWidgets('plays the same file and exposes real position and transport', (
     tester,

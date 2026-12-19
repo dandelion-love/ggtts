@@ -20,8 +20,14 @@
 //! (`Output::quantiser_margins`); on the reference's history a patch is exempt from the latent tolerance only when
 //! the margin of the step before it is under [`NEAR_BOUNDARY`], and the test prints every exemption it takes.
 //!
+//! A model file whose generator is stored in anything but 32-bit floats is refused before any case runs, naming
+//! how many tensors and the first of them: at 16 bits the rounded weights alone move the latents past
+//! [`LATENT_TOLERANCE`], and a run would report that as a parity failure. (The decoder is not read here.)
+//!
 //! Other variables: `GGTTS_VOXCPM_PARITY_DUMPS` reads dumps from another folder, `GGTTS_VOXCPM_PARITY_ONLY` runs
 //! one case, `GGTTS_VOXCPM_PARITY_TRACE` prints every patch's difference and margin.
+
+mod common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -104,12 +110,58 @@ fn generate(model: &Model, d: &Dump, on_reference_history: bool) -> (Output, Vec
     (out, made)
 }
 
+/// Why `layout`'s generator cannot be held to the reference at these tolerances, or `None` when every one of its
+/// tensors is stored in 32-bit floats.
+fn not_float32(layout: &ggtts_voxcpm::layout::Layout) -> Option<String> {
+    let others: Vec<(&String, u32)> = layout
+        .tensors
+        .iter()
+        .filter(|(name, t)| !name.starts_with(ggtts_voxcpm::layout::DECODER_PREFIX) && t.ggml_type != 0)
+        .map(|(name, t)| (name, t.ggml_type))
+        .collect();
+    let (first, ty) = *others.first()?;
+    let kind = match ty {
+        1 => "16-bit floats (F16)".to_string(),
+        30 => "16-bit floats (BF16)".to_string(),
+        n => format!("ggml type {n}"),
+    };
+    Some(format!(
+        "{} of the generator's tensors are not 32-bit floats; the first, {first}, is stored as {kind}. The parity \
+         check holds latents to {LATENT_TOLERANCE:.0e}, which rounded weights alone exceed: give it a model file \
+         with 32-bit float weights",
+        others.len()
+    ))
+}
+
+#[test]
+fn a_model_file_not_in_32_bit_floats_is_refused_by_name() {
+    let model = common::tiny(ggtts_voxcpm::layout::Version::Two);
+    assert_eq!(not_float32(&model.inspect("parity-f32.gguf").unwrap()), None);
+    for (ty, said) in [(1u32, "16-bit floats (F16)"), (30, "16-bit floats (BF16)")] {
+        let mut half = model.clone();
+        let at = half
+            .tensors
+            .iter()
+            .position(|(name, dims, _)| !name.starts_with(ggtts_voxcpm::layout::DECODER_PREFIX) && dims.len() == 2)
+            .expect("a matrix in the generator");
+        half.tensors[at].2 = ty;
+        let name = half.tensors[at].0.clone();
+        let layout = ggtts_voxcpm::layout::inspect(&half.write(&format!("parity-{ty}.gguf"))).unwrap();
+        let why = not_float32(&layout).expect("refused");
+        assert!(why.starts_with("1 of the generator's tensors"), "{why}");
+        assert!(why.contains(&name) && why.contains(said), "{why}");
+    }
+}
+
 #[test]
 fn the_generator_matches_the_reference() {
     let Ok(model) = std::env::var("GGTTS_VOXCPM_PARITY_MODEL") else {
         println!("skipped: set GGTTS_VOXCPM_PARITY_MODEL to a 32-bit float model file to run the parity check");
         return;
     };
+    if let Some(why) = not_float32(&ggtts_voxcpm::layout::inspect(Path::new(&model)).unwrap()) {
+        panic!("{model}: {why}");
+    }
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() / 2).max(1);
     let model = Model::load(Path::new(&model), Backend::cpu(threads).unwrap()).unwrap();
     let dumps = std::env::var("GGTTS_VOXCPM_PARITY_DUMPS")

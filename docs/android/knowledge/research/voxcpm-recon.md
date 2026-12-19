@@ -206,11 +206,46 @@ Both run through one code path, so an engine built for one loads the other. VoxC
 the engine reaches real time on a phone; VoxCPM2 is the one that says it speaks Cantonese. Whether either reads Hong
 Kong Cantonese acceptably is a listening question no source answers.
 
+## Settled by a desktop render (2026-12-18)
+
+The 24 texts of `crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json` (15 to 240 characters) were rendered on a
+desktop CPU with the upstream `voxcpm` 2.0.3 package in bfloat16, one draw per text at seed 20261218, the retry on
+a long draw turned off. Weights: `openbmb/VoxCPM2` at revision `7936080b` and `openbmb/VoxCPM1.5` at `cdaae72f`.
+The baseline is `jmtl/hk-cantonese-cc0-qwen3-tts` rendered by `ggtts-render`. Each clip was read back by
+Qwen3-ASR-1.7B, and the character error rate (CER) is taken after folding both sides to simplified characters.
+
+| Route | Clips | Stopped at the length cap | Silent | Read back as Cantonese | Read back as Mandarin | CER median | Compute seconds per second of audio |
+|---|---|---|---|---|---|---|---|
+| Baseline (Qwen3-TTS fine-tune) | 24 | 0 | 0 | 24 | 0 | 0.075 | about 0.9 |
+| VoxCPM2, plain text | 24 | 0 | 0 | 24 | 0 | 0.062 | 7.4 |
+| VoxCPM2, `(粤语)` instruction | 24 | 0 | 0 | 24 | 0 | 0.041 | 6.8 |
+| VoxCPM2, continuing a Cantonese clip | 24 | 0 | 0 | 24 | 0 | 0.033 | 7.2 |
+| VoxCPM 1.5, continuing the same clip | 24 | 0 | 0 | 24 | 0 | 0.040 | 5.2 (one text, run alone) |
+| VoxCPM2, 5 flow steps | 8 | 0 | 0 | 8 | 0 | 0.055 | 4.3 |
+| VoxCPM2, guidance 1.0 | 8 | 0 | 0 | 5 | 3 | 0.392 | 9.8 |
+
+What this settles:
+
+* **Cantonese is selected without the instruction.** Plain Hong Kong Cantonese text was read back as Cantonese on
+  24 of 24 clips. The instruction lowered the median CER from 0.062 to 0.041; it was not needed to pick the language.
+* **Neither version ran to the length cap or produced a silent clip** on these texts, with or without a prompt clip.
+* **Guidance cannot be turned off for speed.** At guidance 1.0, 3 of 8 clips were read back as Mandarin and the
+  median CER rose to 0.392. Its measured cost (9.8) was no better than the default's, and the cause was not isolated.
+* **Halving the flow steps keeps the read-back intact** (median CER 0.055) and takes the cost from about 7 to 4.3.
+* **On a desktop CPU the upstream package is about seven times slower than real time**, against about 0.9 for the
+  baseline engine. This is PyTorch on a desktop, not a phone figure.
+
+What it does not settle: a read-back scores which characters were said, not how natural, accented or expressive the
+voice is. The maintainer's listen decides that. Two caveats on the numbers: the 1.5 arm's full run shared the CPU
+with another job, so its speed is quoted from one text run alone; and VoxCPM 1.5's prompt loader failed until
+`torchaudio.load` was replaced with a `soundfile` read (its `torchcodec` library would not load).
+
 ## Not confirmed
 
-* How reliably the "Cantonese" instruction selects Cantonese, and the hours of Cantonese in training.
+* The hours of Cantonese in training.
+* How the Hong Kong Cantonese sounds to a listener: the renders below were counted by machine and a listen is pending.
 * Any VoxCPM2 measurement on Android, and any VoxCPM measurement on a Snapdragon 8 Gen 2.
 * Whether VoiceBag's GPU and NPU paths run on an 8 Gen 2.
 * The VAE's parameter count and its decode cost per second of audio.
-* Cross-lingual and Cantonese cloning quality.
+* Cross-lingual cloning quality, and Cantonese cloning quality as heard (the continuation renders below are counted, not judged).
 * Every figure in the "derived" section.

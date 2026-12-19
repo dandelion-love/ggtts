@@ -962,6 +962,32 @@ mod decoder_thread_tests {
 /// decoder is the reference; `GGTTS_VOXCPM_LITERT_FILE` the decoder's LiteRT export, for the test that runs it
 /// (with LiteRT's library on the loader's path). Each test without what it needs passes without checking.
 #[cfg(test)]
+mod backend_name {
+    use super::*;
+
+    #[test]
+    fn the_backend_names_each_part_that_is_not_on_ggml() {
+        assert_eq!(backend_label("ggml", "ggml"), "ggml-cpu");
+        assert_eq!(backend_label("litert-gpu-fp16", "ggml"), "ggml-cpu+litert-gpu-fp16");
+        assert_eq!(backend_label("ggml", "litert-cpu"), "ggml-cpu+flow-litert-cpu");
+        assert_eq!(
+            backend_label("litert-gpu", "litert-gpu"),
+            "ggml-cpu+litert-gpu+flow-litert-gpu"
+        );
+    }
+
+    #[test]
+    fn the_flow_export_is_found_by_its_role_among_file_entries() {
+        let entries = [
+            "vae_encoder=a.gguf".to_string(),
+            "flow_litert=dir/f=1.tflite".to_string(),
+        ];
+        assert_eq!(role_file(&entries, FLOW_LITERT_ROLE), Some("dir/f=1.tflite".into()));
+        assert_eq!(role_file(&entries[..1], FLOW_LITERT_ROLE), None);
+    }
+}
+
+#[cfg(test)]
 mod decoder_choice {
     use super::*;
     use std::path::PathBuf;

@@ -1725,6 +1725,7 @@ fn load_real(
                 temperature: tuning.temperature,
                 max_frames: tuning.max_frames,
                 max_audio_s: tuning.max_audio_s,
+                decoder_threads: tuning.decoder_threads,
             };
             ggtts_voxcpm::engine::VoxCpm::open(model, threads as usize, settings)
                 // SAFETY: VoxCPM is not `Send` to the compiler for its raw ggml pointers and for the `Rc<Backend>`

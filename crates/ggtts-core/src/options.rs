@@ -451,10 +451,11 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--decoder-threads"],
-        help: "Qwen3-TTS only: CPU threads for the codec decoder; unset is load.threads. Given, the talker's and the \
-               decoder's threads together are capped at the CPUs this process may use, since under the overlapped \
-               scheduler they run at once (#595). The decoded samples do not depend on the count.",
-        needs: Some("codec_runtime"),
+        help: "CPU threads for the decoder (Qwen3-TTS's codec decoder, VoxCPM's VAE decoder); unset is load.threads. \
+               Given or not, the generator's and the decoder's threads together are capped at the CPUs this process \
+               may use, since under the overlapped scheduler they run at once (#595). The decoded samples do not \
+               depend on the count.",
+        needs: Some("decoder_threads"),
         ..row(
             "decoder_threads",
             SL,

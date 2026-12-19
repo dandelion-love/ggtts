@@ -1,5 +1,13 @@
 # Log
 
+## 2026-12-17
+
+- Read VoxCPM2 and VoxCPM 1.5 from their code, model cards and report, and twelve TTS runtimes from source, to plan
+  an engine whose intermediate is continuous. VoxCPM has no codec: each 160 ms is a language-model step and a flow
+  solve (nine evaluations at batch two by default), decoded by a causal VAE. No VoxCPM2 phone measurement exists;
+  our derived estimate for a Snapdragon 8 Gen 2 is about twice slower than real time on the CPU at defaults, and
+  about 1.1 to 1.2 for VoxCPM 1.5, which is not offered in Cantonese. The design is `docs/engine-middle-layer.md`.
+
 ## 2026-12-10
 
 - Wrote the cost model a live read is planned against (#672). It fits the Fold5 ladder it was fitted to (frames

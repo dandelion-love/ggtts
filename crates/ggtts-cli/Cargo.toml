@@ -16,6 +16,11 @@ path = "src/bin/ggtts-render.rs"
 name = "ggtts-measure"
 path = "src/bin/ggtts-measure.rs"
 
+# Runs the tiny synthetic VoxCPM model through the program, which needs the engines.
+[[test]]
+name = "voxcpm_voice"
+required-features = ["ggml"]
+
 [dependencies]
 ggtts-core.workspace = true
 ggtts-instruments.workspace = true

@@ -11,6 +11,7 @@ import 'display_language.dart';
 import 'read_options.dart';
 import 'model_picker.dart';
 import 'model_catalog.dart';
+import 'licence_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -19,6 +20,7 @@ class SettingsPage extends StatefulWidget {
     this.devices = const [],
     this.codecRuntimes = const [],
     this.schedulers = const [],
+    this.engines = const [],
     this.pickFile = pickModelFile,
     this.pickedFilesAreOwned,
     this.loadModels = loadPublishedModels,
@@ -36,6 +38,11 @@ class SettingsPage extends StatefulWidget {
   /// `render.scheduler`, without `auto` ([schedulersOf]). Empty until a model
   /// has been prepared, when only the default and the saved choice are offered.
   final List<String> schedulers;
+
+  /// The model engines the library registers ([modelEnginesOf] its options
+  /// schema). Empty when the library could not be read: only Automatic and the
+  /// saved choice are then offered.
+  final List<String> engines;
   final Future<String?> Function(String) pickFile;
   final Future<List<PublishedModel>> Function() loadModels;
   final Future<void> Function(Set<String>) settleDocumentGrants;
@@ -752,14 +759,15 @@ class _SettingsPageState extends State<SettingsPage> {
                                 appStrings(context).settingsAutomatic,
                               ),
                             ),
-                            const DropdownMenuItem(
-                              value: 'qwen3-tts',
-                              child: Text('Qwen3-TTS'),
-                            ),
-                            const DropdownMenuItem(
-                              value: 'kitten-tts-2',
-                              child: Text('Kitten-TTS 2'),
-                            ),
+                            for (final engine in {
+                              ...widget.engines,
+                              if (_engine != null && _engine != 'fake')
+                                _engine!,
+                            })
+                              DropdownMenuItem(
+                                value: engine,
+                                child: Text(engineLabel(engine)),
+                              ),
                             if (_engine == 'fake')
                               DropdownMenuItem(
                                 value: 'fake',
@@ -841,6 +849,15 @@ class _SettingsPageState extends State<SettingsPage> {
                         decoration: InputDecoration(
                           labelText: appStrings(context).settingsPrebuffer,
                           helperText: appStrings(context).settingsPrebufferHelp,
+                        ),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.info_outline),
+                        title: Text(appStrings(context).readerLicences),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => LicencePage(models: _models),
+                          ),
                         ),
                       ),
                       ExpansionTile(

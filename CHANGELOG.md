@@ -11,6 +11,21 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+The Flutter Android reader now uses a persistent release signing key. **Back up local data before uninstalling** a debug-signed build (including v1.0.13 and earlier). Android cannot install the new signature over it. Subsequent releases use the same certificate. See [Android signing](https://github.com/dandelion-love/ggtts/blob/rc/docs/android/signing.md).
+
+## v1.0.13 (2026-12-18)
+
+### Android reader fixes
+
+- **EPUB playback** — Speak and Render now start with the selected chapter only. Turn on **Read to end of book** to continue through later chapters. Opening another book resets this choice. Whole-book export is unchanged. A single long chapter can still take time to start.
+- **Reference voices** — Selecting **Use** now keeps the model files open for the next read. This fixes an “Illegal seek” failure caused by closing those files too early. Storage providers still need to support seeking.
+- **Model reuse** — Choose **Use existing folder** to check files already in a folder, including after a reinstall. The reader reuses matching, seekable files and fetches only what is missing or fails verification.
+- **Licences** — Open **Settings → Licences** or the reader’s information screen to view app and third-party notices offline and find model licence information.
+
+**Before upgrading** — Android builds use a debug signing key that can change between releases ([#1064](https://github.com/dandelion-love/ggtts/issues/1064)). If Android rejects an update, back up any recordings, voices and other local data you want to keep before uninstalling. Uninstalling removes app data.
+
+**Testing limits** — Device checks were waived for this release. There are no new device benchmarks or measured time-to-first-sound improvements. See [release tracking](https://github.com/dandelion-love/ggtts/issues/1180).
+
 ## v1.0.12 (2026-12-18)
 
 ### Use a local voice in the Android reader

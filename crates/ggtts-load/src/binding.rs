@@ -1340,7 +1340,7 @@ pub struct Opened {
 }
 
 /// The engines a build can load by name, besides the test engines.
-pub use crate::ENGINES;
+pub use crate::model_engines;
 
 /// The release `load.model` names, for `engine` (`auto` for any), refused under `load.model` as every binding shows it
 /// ([`ggtts_models::select`]).
@@ -1409,8 +1409,8 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
             files: Vec::new(),
         });
     }
-    if !ENGINES.contains(&name) {
-        return Err(engine_err(format!("no engine named {name:?}")));
+    if ggtts_core::engines::row(name).is_none() {
+        return Err(engine_err(ggtts_core::engines::unknown(name)));
     }
     // Refused before any file is read or downloaded.
     if req.device == Device::Cuda && !cfg!(feature = "cuda") {
@@ -1547,7 +1547,7 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
 /// (each chunk takes a quarter second) and `panic-load` (loading panics).
 fn test_engine(name: &str) -> Option<Held> {
     match name {
-        "fake" => Some(Held::checked(Box::new(ggtts_fake::FakeEngine::default()), None)),
+        name if ggtts_fake::is_scripted(name) => ggtts_fake::scripted(name).map(|e| Held::checked(e, None)),
         #[cfg(feature = "plant")]
         "panic" => Some(Held::checked(
             Box::new(planted::Panics(ggtts_fake::FakeEngine::default())),
@@ -1716,7 +1716,7 @@ fn load_real(
 
 #[cfg(feature = "plant")]
 mod planted {
-    use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm};
+    use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm};
     use ggtts_core::profile::Profile;
 
     /// The fake engine, except that generating panics: the planted defect for the boundary tests.
@@ -1732,8 +1732,8 @@ mod planted {
         fn generate(&mut self, _req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
             panic!("planted panic in generate")
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-            self.0.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.0.decode(req)
         }
     }
 
@@ -1755,8 +1755,8 @@ mod planted {
         fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
             self.0.generate(req)
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-            self.0.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.0.decode(req)
         }
     }
 
@@ -1774,8 +1774,8 @@ mod planted {
             std::thread::sleep(std::time::Duration::from_millis(250));
             self.0.generate(req)
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-            self.0.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.0.decode(req)
         }
     }
 }

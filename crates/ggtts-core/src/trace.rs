@@ -987,7 +987,11 @@ pub fn check_trace_identity(
     for req in requests {
         let a = plain.generate_traced(req, &mut NullEvents)?;
         let b = traced.generate_traced(req, &mut rec)?;
-        if let Some(d) = first_token_diff(req, &a.codes, &b.codes) {
+        if let Some(d) = first_token_diff(
+            req,
+            a.units.codes_for("the trace-identity check")?,
+            b.units.codes_for("the trace-identity check")?,
+        ) {
             return Ok(Some(d));
         }
     }

@@ -63,7 +63,7 @@ fn tiny_codes(engine: &mut Qwen3Tts, text: &str) -> Vec<i32> {
     engine
         .generate(&req)
         .unwrap()
-        .codes
+        .expect_codes()
         .frames
         .iter()
         .map(|&c| i32::from(c))
@@ -431,19 +431,23 @@ fn the_trace_changes_no_token_and_no_sample_on_the_tiny_model() {
             steer: None,
         };
         let a = plain.generate(&req).unwrap();
-        let pa = plain.decode(&a.codes).unwrap();
+        let pa = plain
+            .decode(&ggtts_core::engine::DecodeRequest::new(&a.units, 0))
+            .unwrap();
         let b = traced.generate(&req).unwrap();
-        let pb = traced.decode(&b.codes).unwrap();
-        let tokens = a.codes == b.codes;
+        let pb = traced
+            .decode(&ggtts_core::engine::DecodeRequest::new(&b.units, 0))
+            .unwrap();
+        let tokens = a.expect_codes() == b.expect_codes();
         let samples = pa.samples == pb.samples && pa.sample_rate == pb.sample_rate;
         println!(
             "{name:<14} {} frames, {} samples: tokens {}, samples {}",
-            a.codes.n_frames(),
+            a.expect_codes().n_frames(),
             pa.samples.len(),
             if tokens { "identical" } else { "DIFFER" },
             if samples { "identical" } else { "DIFFER" },
         );
-        if !(tokens && samples && a.codes.n_frames() > 0) {
+        if !(tokens && samples && a.expect_codes().n_frames() > 0) {
             failures.push(name);
         }
     }
@@ -747,7 +751,7 @@ fn default_speaker_check(
     drop(unnamed);
     let mut named = named();
     let b = named.generate(&req).map_err(|e| e.0)?;
-    if a.codes != b.codes {
+    if a.expect_codes() != b.expect_codes() {
         return Err(format!("no speaker named: the codes differ from {want:?} named"));
     }
     Ok(())

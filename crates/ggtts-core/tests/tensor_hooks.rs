@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop};
+use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop, Units};
 use ggtts_core::hooks::{Hooks, Step, StopTrace, TensorHook, Wants};
 use ggtts_core::pipeline::{render_story, render_story_hooked, Read};
 use ggtts_core::profile::Profile;
@@ -247,13 +247,13 @@ fn the_stop_trace_hook_writes_the_values_the_engine_has() {
     let g = e.generate_hooked(&req, &mut NullEvents, &mut h).unwrap();
     h.finish();
     assert!(h.failures().is_empty(), "{:?}", h.failures());
-    let n = g.codes.n_frames() as u64;
+    let n = g.expect_codes().n_frames() as u64;
     let want: String = (0..n)
         .map(|f| {
             format!(
                 "{{\"chunk\":2,\"draw\":1,\"seed\":9,\"frame\":{f},\"token\":{},\"p_stop\":{:e},\"p_stop_semantics\":\"fake-synthetic/1\"}}
 ",
-                g.codes.frames[(f * 16) as usize],
+                g.expect_codes().frames[(f * 16) as usize],
                 fake_p_stop(f, n)
             )
         })
@@ -294,7 +294,9 @@ fn a_logits_hook_sees_the_engine_logits() {
     let mut h = Hooks::new();
     h.add(Box::new(Logits(seen.clone())));
     let g = e.generate_hooked(&req, &mut NullEvents, &mut h).unwrap();
-    let want: Vec<f32> = (0..g.codes.n_frames() as u64).flat_map(|f| fake_logits(9, f)).collect();
+    let want: Vec<f32> = (0..g.expect_codes().n_frames() as u64)
+        .flat_map(|f| fake_logits(9, f))
+        .collect();
     assert_eq!(*seen.borrow(), want);
 }
 
@@ -453,14 +455,14 @@ impl Engine for Plain {
     }
     fn generate(&mut self, _req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         Ok(Generated {
-            codes: Codes {
+            units: Units::Codes(Codes {
                 codebooks: 1,
                 frames: vec![1],
-            },
+            }),
             stop: Stop::Eos,
         })
     }
-    fn decode(&mut self, _codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, _codes: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
         Ok(Pcm {
             samples: vec![0.0],
             sample_rate: 24000,

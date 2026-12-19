@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/model_catalog.dart';
+import 'package:ggtts_app/device_profile.dart';
 import 'package:ggtts_app/shared_model_install.dart';
 import 'package:ggtts_app/shared_model_inventory.dart';
 import 'package:ggtts_app/verified_model_transfer.dart';
@@ -63,6 +64,134 @@ void main() {
     voices: 1,
     isDefault: true,
     files: [talker, codec],
+  );
+
+  test(
+    'existing folder restores a complete model without downloading',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('ggtts-existing-');
+      addTearDown(() => dir.delete(recursive: true));
+      final store = SharedModelInventoryStore(
+        File('${dir.path}/inventory.json'),
+      );
+      const plan = SharedInstallPlan(null, {});
+      final found = await recoverSharedModel(
+        inventory: SharedModelInventory.empty().prefer(tree),
+        store: store,
+        tree: tree,
+        model: model,
+        plan: plan,
+        fetchOptional: false,
+        stopped: () => false,
+        find: (folder, pin) async {
+          expect(folder, tree);
+          return Uri.parse('content://provider/document/${pin.role}');
+        },
+      );
+      expect(found.documentsFor(tree, model)!.length, 2);
+      final restored = await recoverSharedModel(
+        inventory: await store.load(),
+        store: store,
+        tree: tree,
+        model: model,
+        plan: plan,
+        fetchOptional: false,
+        stopped: () => false,
+        find: (_, _) async => fail('complete inventory must not rescan'),
+      );
+      for (final offline in [true, false]) {
+        final result = await installForProfile(
+          inventory: restored,
+          tree: tree,
+          model: model,
+          plan: plan,
+          fetchOptional: false,
+          reconfigure: false,
+          offline: offline,
+          install: (_) async => fail('unexpected download'),
+        );
+        expect(result.needsDownload, isFalse);
+        expect(result.written, isEmpty);
+      }
+    },
+  );
+
+  test(
+    'partial recovery downloads only missing files and skips unused exports',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('ggtts-partial-');
+      addTearDown(() => dir.delete(recursive: true));
+      final store = SharedModelInventoryStore(
+        File('${dir.path}/inventory.json'),
+      );
+      final optional = PublishedModelFile(
+        role: 'codec_litert',
+        filename: 'optional.tflite',
+        sizeBytes: 1,
+        url: codec.url,
+        sha256: 'f' * 64,
+        licence: 'test',
+        optional: true,
+        codecRuntimes: ['litert-gpu'],
+      );
+      final release = PublishedModel(
+        id: model.id,
+        title: model.title,
+        description: '',
+        engine: model.engine,
+        sizeBytes: 5,
+        voices: 1,
+        isDefault: true,
+        files: [talker, codec, optional],
+      );
+      const plan = SharedInstallPlan(null, {'codec_runtime': 'ggml'});
+      final checked = <String>[];
+      final recovered = await recoverSharedModel(
+        inventory: SharedModelInventory.empty().prefer(tree),
+        store: store,
+        tree: tree,
+        model: release,
+        plan: plan,
+        fetchOptional: true,
+        stopped: () => false,
+        find: (_, pin) async {
+          checked.add(pin.role);
+          return pin == talker
+              ? Uri.parse('content://provider/document/talker')
+              : null;
+        },
+      );
+      expect(checked, ['talker', 'codec']);
+      final downloads = <String>[];
+      Future<ProfileInstall> run(bool offline) => installForProfile(
+        inventory: recovered,
+        tree: tree,
+        model: release,
+        plan: plan,
+        fetchOptional: true,
+        reconfigure: false,
+        offline: offline,
+        install: (wants) => installSharedModel(
+          inventory: recovered,
+          store: store,
+          tree: tree,
+          model: release,
+          wants: wants,
+          cancellation: ModelTransferCancellation(),
+          destination: (_, pin) async =>
+              Destination(Uri.parse('content://provider/document/${pin.role}')),
+          source: (pin, _) async* {
+            downloads.add(pin.role);
+            yield [4, 5];
+          },
+        ),
+      );
+      expect((await run(true)).needsDownload, isTrue);
+      expect(downloads, isEmpty);
+      expect((await run(false)).written, ['codec']);
+      expect(downloads, ['codec']);
+      expect((await store.load()).documentsFor(tree, release)!.length, 2);
+    },
   );
 
   test('stopping during final publication records the file and reports cancellation', () async {

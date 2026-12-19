@@ -246,7 +246,7 @@ pub const TABLE: &[Descriptor] = &[
             "engine",
             SL,
             L,
-            Kind::Choice(&["auto", "qwen3-tts", "kitten-tts-2", "fake"]),
+            Kind::Choice(crate::engines::ENGINE_CHOICES),
             "\"auto\"",
         )
     },
@@ -1906,8 +1906,8 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     if !caps.stream_units.contains(&o.render.stream_unit.as_str()) {
         out.push("render.stream_unit");
     }
-    // `carried` names the qwen3-tts decoder's carried-state blocks (#977); every other engine decodes whole.
-    if o.render.batch_decode.as_deref() == Some("carried") && caps.family != "qwen3-tts" {
+    // `carried` names a decoder's carried-state blocks (#977); an engine without them decodes whole.
+    if o.render.batch_decode.as_deref() == Some("carried") && !caps.carried_blocks {
         out.push("render.batch_decode");
     }
     out
@@ -2262,6 +2262,10 @@ pub fn schema() -> Value {
                     .map(|v| (v.name.to_string(), v.identity.name().into()))
                     .collect();
                 p.insert("x-ggtts-identity".into(), Value::Object(identity));
+            }
+            // The registry, where the option that names an engine is described: a binding's app reads its engines here.
+            if d.key() == "load.engine" {
+                p.insert("x-ggtts-engines".into(), crate::engines::statement());
             }
             if let Some(needed) = d.requires {
                 dependent.insert(d.name.into(), json!([needed]));

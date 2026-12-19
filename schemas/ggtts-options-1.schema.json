@@ -132,11 +132,22 @@
             "auto",
             "qwen3-tts",
             "kitten-tts-2",
-            "fake"
+            "fake",
+            "fake-latent"
           ],
           "x-ggtts-c": [
             "engine"
           ],
+          "x-ggtts-engines": {
+            "model": [
+              "qwen3-tts",
+              "kitten-tts-2"
+            ],
+            "scripted": [
+              "fake",
+              "fake-latent"
+            ]
+          },
           "x-ggtts-flags": [
             "--engine"
           ],

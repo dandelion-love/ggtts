@@ -392,9 +392,9 @@ fn render_cmd(a: &Args) -> Result<bool, String> {
             println!(
                 "{:02}: {} codes ({:?}) in {lm_s:.1}s: {:?}",
                 i + 1,
-                gen.codes.frames.len(),
+                gen.expect_codes().frames.len(),
                 gen.stop,
-                gen.codes.frames
+                gen.expect_codes().frames
             );
         }
         gens.push((gen, lm_s, eng.last.clone(), line_seed));
@@ -404,7 +404,7 @@ fn render_cmd(a: &Args) -> Result<bool, String> {
     }
     // Phase 2: the decoder. The PyTorch bridge decodes every line in one process; the ggml decoder in this one.
     let td = Instant::now();
-    let chunks: Vec<Vec<u16>> = gens.iter().map(|g| g.0.codes.frames.clone()).collect();
+    let chunks: Vec<Vec<u16>> = gens.iter().map(|g| g.0.expect_codes().frames.clone()).collect();
     let (pcms, bridge_load_s, dec_each) = match &eng.decoder {
         Decoder::PyTorch(p) => p.decode_many(
             &eng.reference.path,
@@ -439,12 +439,12 @@ fn render_cmd(a: &Args) -> Result<bool, String> {
         sum_audio += audio_s;
         println!(
             "{}: {} codes ({:?}), {:.2}s audio; LM {:.1}s (prefill {} tokens {:.1}s, {:.1} tokens/s), decode {:.1}s; RTF LM {:.2}, LM+decode {:.2}",
-            path.display(), gen.codes.frames.len(), gen.stop, audio_s, lm_s, st.prompt_tokens, st.prefill_s, tok_per_s,
+            path.display(), gen.expect_codes().frames.len(), gen.stop, audio_s, lm_s, st.prompt_tokens, st.prefill_s, tok_per_s,
             dec_s, lm_s / audio_s.max(1e-9), (lm_s + dec_s) / audio_s.max(1e-9)
         );
         report.push(serde_json::json!({
             "file": path.file_name().map(|s| s.to_string_lossy().into_owned()),
-            "text": text_of(&lines, i), "seed": line_seed, "codes": gen.codes.frames, "stop": format!("{:?}", gen.stop),
+            "text": text_of(&lines, i), "seed": line_seed, "codes": gen.expect_codes().frames, "stop": format!("{:?}", gen.stop),
             "audio_s": audio_s, "lm_s": lm_s, "prefill_s": st.prefill_s, "prompt_tokens": st.prompt_tokens,
             "generated_tokens": st.generated, "lm_tokens_per_s": tok_per_s, "decode_s": dec_s,
             "rtf_lm": lm_s / audio_s.max(1e-9), "rtf_lm_decode": (lm_s + dec_s) / audio_s.max(1e-9),

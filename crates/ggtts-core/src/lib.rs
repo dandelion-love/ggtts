@@ -21,6 +21,7 @@ pub mod cancel;
 pub mod capabilities;
 pub mod components;
 pub mod engine;
+pub mod engines;
 pub mod fdpath;
 pub mod feedback;
 pub mod flac;

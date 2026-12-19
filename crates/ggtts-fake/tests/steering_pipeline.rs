@@ -2,7 +2,7 @@
 //! This engine consumes scaled vectors; it does not represent the numerical behavior of Qwen.
 
 use ggtts_core::capabilities::Capabilities;
-use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop};
+use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop, Units};
 use ggtts_core::hooks::Hooks;
 use ggtts_core::pipeline::{exact, render_plan, DurationJudge, Observers, Output, RenderOptions};
 use ggtts_core::profile::Profile;
@@ -44,11 +44,13 @@ impl Engine for SteeringEngine {
         }
         self.seen.push(scaled);
         Ok(Generated {
-            codes: Codes { codebooks: 1, frames },
+            units: Units::Codes(Codes { codebooks: 1, frames }),
             stop: Stop::Eos,
         })
     }
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let codes = req.units;
+        let codes = codes.codes_for("this decoder")?;
         Ok(Pcm {
             samples: codes
                 .frames

@@ -655,7 +655,7 @@ fn every_failure_is_a_code_and_a_message() {
 
     // An engine that does not exist, and a NULL argument.
     assert_eq!(load("nonesuch", None, None).0, GGTTS_ERR_ENGINE);
-    assert!(last_error().contains("no engine named"), "{}", last_error());
+    assert!(last_error().contains("unknown engine"), "{}", last_error());
     let mut h = 0;
     let code = unsafe { ggtts_load(ptr::null(), ptr::null(), ptr::null(), ptr::null(), 0, &mut h) };
     assert_eq!(code, GGTTS_ERR_ARG);

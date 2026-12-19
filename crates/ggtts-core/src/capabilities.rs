@@ -46,6 +46,10 @@ pub struct Capabilities {
     /// The `load.codec_runtime` values it runs ([`crate::options::CODEC_RUNTIMES`]): every engine's own decoder,
     /// `ggml`, and on Qwen3-TTS `litert-cpu`, `litert-gpu` and `litert-gpu-fp16` where LiteRT is built ([`compiled_codec_runtimes`](Self::compiled_codec_runtimes)).
     pub codec_runtimes: Vec<&'static str>,
+    /// Its decoder decodes block by block with carried state, so `render.batch_decode` may be `carried`
+    /// where the loaded decoder's contract has carried state
+    /// ([`DecodeContract::carried_state`](crate::engine::DecodeContract::carried_state)).
+    pub carried_blocks: bool,
 }
 
 impl Capabilities {
@@ -84,40 +88,14 @@ impl Capabilities {
             schedulers: crate::variants::schedulers_for(family),
             stream_units: crate::variants::stream_units_for(family),
             codec_runtimes: vec!["ggml"],
+            carried_blocks: false,
         }
     }
 
     /// The capabilities of the engine named `name`, before it is loaded; `None` for a name that is no engine. A
     /// loaded engine may say less: a Qwen3-TTS checkpoint that takes no instruction says so when it is opened.
     pub fn of(name: &str) -> Option<Self> {
-        let both = Wants {
-            p_stop: true,
-            logits: true,
-        };
-        match name {
-            "qwen3-tts" => Some(Self {
-                instruction: true,
-                steering: true,
-                speakers: true,
-                devices: vec!["cpu", "cuda"],
-                hooks: both,
-                step_events: true,
-                sampler: true,
-                codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
-                ..Self::none(name)
-            }),
-            "kitten-tts-2" => Some(Self {
-                devices: vec!["cpu", "cuda"],
-                full_head: true,
-                ..Self::none(name)
-            }),
-            "fake" => Some(Self {
-                hooks: both,
-                step_events: true,
-                ..Self::none(name)
-            }),
-            _ => None,
-        }
+        crate::engines::row(name).map(|r| (r.capabilities)())
     }
 
     /// The refusal of the option `key` (its schema name) on this engine, given as `value` where the message names
@@ -166,8 +144,8 @@ impl Capabilities {
             },
             "render.stream_unit" => match value.filter(|v| crate::variants::stream_unit(v).is_some()) {
                 Some(v) => format!(
-                    "the {family} engine cannot stream by {v}: frame-level streaming needs a codec decoder that \
-                     decodes frames as they are generated, which only the qwen3-tts engine has; it streams by {}",
+                    "the {family} engine cannot stream by {v}: frame-level streaming needs a decoder that decodes \
+                     frames as they are generated, and its decoder takes a whole chunk at once; it streams by {}",
                     self.stream_units.join(" or ")
                 ),
                 None => format!(
@@ -177,8 +155,8 @@ impl Capabilities {
                 ),
             },
             "render.batch_decode" => format!(
-                "the {family} engine cannot decode batched chunks in carried-state blocks: that needs a codec decoder \
-                 with carried-state blocks, which only the qwen3-tts engine has; it decodes whole or auto"
+                "the {family} engine cannot decode batched chunks in carried-state blocks: {}",
+                crate::engine::NO_CARRIED_BLOCKS
             ),
             other => format!("the {family} engine has no {other}"),
         };
@@ -220,8 +198,8 @@ impl Capabilities {
     pub fn check_render(&self, opts: &RenderOptions, wants: Wants) -> Result<(), Refusal> {
         self.check_scheduler(&opts.scheduler)?;
         self.check_stream_unit(&opts.stream_unit)?;
-        // `carried` names the qwen3-tts decoder's carried-state blocks (#977); every other engine decodes whole.
-        if opts.batch_decode == "carried" && self.family != "qwen3-tts" {
+        // `carried` names a decoder's carried-state blocks (#977); an engine without them decodes whole.
+        if opts.batch_decode == "carried" && !self.carried_blocks {
             return Err(self.refusal("render.batch_decode", Some("carried")));
         }
         self.check_instruction(opts.instruction.as_deref())?;
@@ -269,6 +247,9 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         schedulers,
         stream_units,
         codec_runtimes,
+        // What the pipeline asks before a carried batch decode, not a statement key: the statement's keys are a
+        // contract with the front ends, and `load.codec_runtime` already says which decoder was loaded.
+        carried_blocks: _,
     } = engine.capabilities();
     serde_json::json!({
         "format": STATEMENT_FORMAT,

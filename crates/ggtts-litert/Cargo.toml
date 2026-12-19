@@ -1,0 +1,15 @@
+[package]
+name = "ggtts-litert"
+description = "The ggtts binding to Google's LiteRT runtime, opened with dlopen at load, shared by every engine's LiteRT parts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+ggtts-core.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

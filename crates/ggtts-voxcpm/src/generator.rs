@@ -16,6 +16,7 @@
 //! Each of the four parts runs as its own graph, so each can be timed ([`Timings`]). The arithmetic follows the
 //! reference implementation (`voxcpm` 2.0.3); `tests/parity.rs` holds the engine to it.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::io::{Read, Seek, SeekFrom};
@@ -86,6 +87,19 @@ pub struct Model {
     fsq_out: Linear,
     stop_proj: Linear,
     stop_head: T,
+    flow_trace: RefCell<Option<Vec<FlowCall>>>,
+}
+
+/// One call of the flow head while generating, kept by [`Model::trace_flow`]: what went in and what came out, as
+/// [`Model::velocity`] takes and gives them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlowCall {
+    pub x: Vec<f32>,
+    pub previous: Vec<f32>,
+    pub steers: Vec<Vec<f32>>,
+    pub t: f32,
+    pub both: bool,
+    pub velocities: Vec<Vec<f32>>,
 }
 
 impl Drop for Model {
@@ -746,6 +760,7 @@ impl Model {
             fsq_out: linear("fsq.out_proj"),
             stop_proj: linear("stop.stop_proj"),
             stop_head: get("stop.stop_head.weight"),
+            flow_trace: RefCell::new(None),
             be,
             ctx,
             buf,
@@ -1073,13 +1088,24 @@ impl Model {
         Ok(gr.run(&outs)?.concat())
     }
 
+    /// Start keeping every call generation makes of the flow head, for checking another runtime's flow head against
+    /// this one on the inputs a render really gives it. Nothing is kept until this is called.
+    pub fn trace_flow(&self) {
+        *self.flow_trace.borrow_mut() = Some(Vec::new());
+    }
+
+    /// The calls kept since [`Self::trace_flow`], and stop keeping them.
+    pub fn take_flow_trace(&self) -> Vec<FlowCall> {
+        self.flow_trace.borrow_mut().take().unwrap_or_default()
+    }
+
     /// The flow head's velocity for every row's noisy patch at time `t`: with the row's steering, and when `both`
     /// also without it. `x` and `previous` hold the rows' patches one after another, each `[feat_dim, patch_size]`,
     /// frame by frame. Gives, for each row in turn, the steered velocity and then (when `both`) the unsteered one.
     ///
     /// Every row, steered and unsteered, is one sequence of a single pass over the flow head: `rows` sequences, or
     /// twice that under guidance.
-    fn velocity(
+    pub fn velocity(
         &self,
         x: &[f32],
         previous: &[f32],
@@ -1371,6 +1397,16 @@ impl Model {
                 let asked = self.velocity(&xs, &previous, &steers, t, both)?;
                 if asked.len() != live * if both { 2 } else { 1 } {
                     return Err("the flow graph gave the wrong outputs".into());
+                }
+                if let Some(trace) = self.flow_trace.borrow_mut().as_mut() {
+                    trace.push(FlowCall {
+                        x: xs.clone(),
+                        previous: previous.clone(),
+                        steers: steers.iter().map(|s| s.to_vec()).collect(),
+                        t,
+                        both,
+                        velocities: asked.clone(),
+                    });
                 }
                 for (ri, lane) in lanes.iter_mut().enumerate() {
                     match both {

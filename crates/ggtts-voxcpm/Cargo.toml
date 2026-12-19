@@ -13,6 +13,10 @@ name = "voxcpm_decode"
 required-features = ["ggml"]
 
 [[example]]
+name = "voxcpm_flow_trace"
+required-features = ["ggml"]
+
+[[example]]
 name = "voxcpm_generate"
 required-features = ["ggml"]
 

@@ -241,9 +241,49 @@ difference (samples are in -1..1) and the signal-to-difference ratio:
   4 bits too, and its audio is about 24 dB from the unquantized decoder's on the same latent frames. Whether that
   is audible has not been judged by anyone.
 
-Not done: the flow head's export; loading a graph in the engine and its fallback; any run on a phone GPU, where
-the GPU delegate may not take every operation (the snake activation's sine, the transposed convolutions); memory;
-a listen.
+Not done: loading the graph in the engine and its fallback; any run on a phone GPU, where the GPU delegate may not
+take every operation (the snake activation's sine, the transposed convolutions); memory; a listen.
+
+## The flow head as a LiteRT graph
+
+The same first step for the flow head, which is most of a render's time. Checked on a desktop CPU only; nothing in
+the engine loads it.
+
+`scripts/litert/voxcpm_flow_export.py` writes the file from a model file whose flow weights are unquantized
+(`voxcpm2-f16.gguf`; a quantized file is refused): 123 tensors, 212 million values. A signature is one evaluation
+of the flow head for R rows, with the solver's steps and the guidance arithmetic left to the caller. The file has
+both for each row count the engine draws, 1 and 4 (`BATCH_ROWS`):
+
+| Signature | Takes | Gives |
+|---|---|---|
+| `r<R>g` | each row's noisy patch, previous patch and steering, and the time's embedding | each row's steered and unsteered velocity, from one pass of 2 R sequences |
+| `r<R>` | the same | each row's steered velocity (guidance 1) |
+
+The patches are R x 4 x 64, frame by frame; the steering R x 2 x 1024; the time's embedding 1 x 1024, which the
+caller computes as `solver::time_embedding` does. A sequence is 11 positions, so its rotary table is a constant in
+the file. Rows do not see each other, so fewer live rows than R are padded. The fp32 file is 840 MB and the fp16
+file (`--fp16`) 420 MB.
+
+The reference is the engine itself. `Model::trace_flow` keeps every call a render makes of its flow head, and
+`examples/voxcpm_flow_trace.rs` writes them to a file, each with the steered velocity asked for again on its own.
+`scripts/litert/voxcpm_flow_parity.py` runs each call through the graph. Measured on one fixture line (`hk-030-a`,
+31 patches, 279 calls at 10 steps and guidance 2, velocities up to 7.1 in size), against the engine reading
+`voxcpm2-f16.gguf`:
+
+| Compared with the engine's answer | Worst call | Median call |
+|---|---|---|
+| The engine's steered velocity alone against in a pass of two (the no-op floor) | 0, identical | identical |
+| The fp32 graph, steered | 5.0e-3, 59.2 dB | 69.3 dB |
+| The fp32 graph, unsteered | 5.0e-3, 62.2 dB | 68.3 dB |
+| The fp16 graph | the same to three figures (273 of 279 calls differ in a later digit) | |
+| The fp16 graph, four calls of one time in one pass (`r4g`, 252 calls), each row against its own call | 5.0e-3, 59.2 dB | 68.2 dB |
+
+- The distance is rounding on the engine's side: ggml multiplies by 16-bit weights with the other operand rounded
+  to 16 bits as well, and the graph does not. It is the same size as the decoder's (64 dB).
+- The check can fail: given the noisy patch with its frames reversed (`--plant`), all 279 calls are refused, alone and
+  four together (median -1 dB against the allowed difference of 1e-2).
+- This is one evaluation at a time. How the difference adds up over the 9 evaluations of a patch, and over the
+  patches that follow from it, is not measured; nor is anything on a GPU at 16-bit precision.
 
 ## The engine
 

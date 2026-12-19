@@ -254,9 +254,16 @@ jobs:
         run: |
           set -eu
           f=crates/ggtts-core/src/engines.rs
-          grep -q '^    story_ceiling: 45,$' "$f"
-          sed -i 's/^    story_ceiling: 45,$/    story_ceiling: 44,/' "$f"
+          # only inside QWEN3_TTS_PROFILE: other profiles may share the ceiling, and must keep it
+          awk '/^pub const QWEN3_TTS_PROFILE: Profile = Profile \{$/ { q = 1 }
+               q && /^    story_ceiling: 45,$/ { sub(/45/, "44"); n++ }
+               q && /^};$/ { q = 0 }
+               { print }
+               END { if (n != 1) { print "QWEN3_TTS_PROFILE has " n + 0 " story_ceiling: 45 lines, not 1" > "/dev/stderr"; exit 1 } }' \
+            "$f" > "$f.planted"
+          mv "$f.planted" "$f"
           grep -n '^    story_ceiling:' "$f"
+          test "$(git diff --numstat -- "$f")" = "1	1	$f" || { echo "::error::the plant changed more than one line"; git diff -- "$f"; exit 1; }
       - name: The pipeline cases must fail, and name what failed
         run: |
           set -u

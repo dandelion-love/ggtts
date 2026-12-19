@@ -573,6 +573,14 @@ pub const TABLE: &[Descriptor] = &[
         needs: Some("codec_runtime"),
         ..row("codec_litert", SL, L, Kind::Path, "null")
     },
+    Descriptor {
+        flags: &["--file"],
+        help: "A model file by its role, ROLE=PATH; repeatable. For a file role of the engine that no option of its \
+               own names: load.model, load.codec and load.voice give an engine's first three roles in order, and a \
+               further one is given here. A role the engine does not have is refused, naming the engine's roles, \
+               and so is a role given twice.",
+        ..row("file", SL, L, Kind::Texts, "[]")
+    },
     // ── render ──
     Descriptor {
         flags: &["--text", "-t"],
@@ -1112,9 +1120,39 @@ pub struct Load {
     /// Qwen3-TTS's codec decoder as a LiteRT file, for a LiteRT `codec_runtime`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec_litert: Option<PathBuf>,
+    /// Model files by role, each `ROLE=PATH`: a role of the engine that no option of its own names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub file: Vec<String>,
 }
 
 impl Load {
+    /// The files this load gives, by the roles of the engine `row` ([`crate::engines::EngineRow::files_given`]):
+    /// each file option's path under the role it names, and each `load.file` entry. Refused under `load.file`.
+    pub fn files_given(&self, row: &crate::engines::EngineRow) -> Result<Vec<(String, PathBuf)>, Refusal> {
+        row.files_given(
+            &[
+                ("model", self.model.as_deref()),
+                ("codec", self.codec.as_deref()),
+                ("voice", self.voice.as_deref()),
+                ("codec_litert", self.codec_litert.as_deref()),
+            ],
+            &self.file,
+        )
+        .map_err(|m| Refusal::new("load.file", m))
+    }
+
+    /// Names `path` as the file of the option `option` (`model`, `codec`, `voice`, `codec_litert`): how a resolved
+    /// file reaches the option its role is given by. Nothing for another name.
+    pub fn set_file(&mut self, option: &str, path: PathBuf) {
+        match option {
+            "model" => self.model = Some(path),
+            "codec" => self.codec = Some(path),
+            "voice" => self.voice = Some(path),
+            "codec_litert" => self.codec_litert = Some(path),
+            _ => {}
+        }
+    }
+
     /// The sampler settings, frame cap and language given, by their name in the section, as JSON: what
     /// [`record`] writes as `sampling`. Empty when none is given.
     pub fn sampling(&self) -> Map<String, Value> {
@@ -1195,6 +1233,7 @@ impl Default for Load {
             language: None,
             codec_runtime: None,
             codec_litert: None,
+            file: Vec::new(),
         }
     }
 }
@@ -2169,6 +2208,10 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
     let mut warnings = Vec::new();
     if let Some(r) = sampler_refusal(options, caps) {
         return Err(r);
+    }
+    // A file by role is checked against the engine's roles (`load.file`).
+    if let Some(row) = crate::engines::row(&caps.family) {
+        options.load.files_given(row)?;
     }
     for key in lacking(options, caps) {
         let d = descriptor(key).expect("a lacking key is a row");

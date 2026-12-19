@@ -1,5 +1,6 @@
-//! The device profiles (`load.profile`, #830): for each kind of device, the files a load needs and the settings that
-//! are fastest there without changing the output. One table, read by `ggtts_load::profile`, which picks a profile for
+//! The device profiles (`load.profile`, #830): for each engine that has been measured on a kind of device, the files
+//! a load needs there and the settings that are fastest without changing the output. A profile belongs to one
+//! engine ([`Profile::engine`]); an engine with none ([`for_engine`] is empty) runs the plain plan on its defaults. One table, read by `ggtts_load::profile`, which picks a profile for
 //! `auto` from the platform and applies the chosen one's settings to what the caller left unset. A front end never
 //! carries its own copy.
 //!
@@ -21,6 +22,8 @@ pub enum Threads {
 /// One profile.
 #[derive(Debug)]
 pub struct Profile {
+    /// The engine it was measured with, by its registry name. An engine's registry row says whose profiles it takes.
+    pub engine: &'static str,
     /// What `load.profile` names it by.
     pub name: &'static str,
     /// When `auto` picks it.
@@ -45,6 +48,7 @@ const CODEC: &Pinned = &QWEN3_TTS.files[1];
 /// Every profile, in the order `auto` considers them.
 pub const PROFILES: &[Profile] = &[
     Profile {
+        engine: "qwen3-tts",
         name: "android-gpu",
         picked_when: "an Android build with LiteRT",
         files: &[TALKER, CODEC, &QWEN3_TTS_CODEC_LITERT],
@@ -57,6 +61,7 @@ pub const PROFILES: &[Profile] = &[
                    1.01 (0.6B q8_0)",
     },
     Profile {
+        engine: "qwen3-tts",
         name: "android-cpu",
         picked_when: "an Android build without LiteRT",
         files: &[TALKER, CODEC],
@@ -66,6 +71,7 @@ pub const PROFILES: &[Profile] = &[
         measured: "Galaxy Tab S9: 4 threads fastest, 8 twice as slow; batched as android-gpu (the same CPU talker)",
     },
     Profile {
+        engine: "qwen3-tts",
         name: "desktop-cuda",
         picked_when: "load.device cuda, in a CUDA build",
         files: &[TALKER, CODEC],
@@ -75,6 +81,7 @@ pub const PROFILES: &[Profile] = &[
         measured: "a desktop NVIDIA GPU: RTF 0.47 on a story and 0.13 on lines",
     },
     Profile {
+        engine: "qwen3-tts",
         name: "desktop-cpu",
         picked_when: "any other build",
         files: &[TALKER, CODEC],
@@ -88,6 +95,23 @@ pub const PROFILES: &[Profile] = &[
 
 /// `load.profile`'s values: `auto`, then each profile's name.
 pub const PROFILE_NAMES: &[&str] = &["auto", "android-gpu", "android-cpu", "desktop-cuda", "desktop-cpu"];
+
+/// The profiles measured with `engine`, in the order `auto` considers them; empty for an engine none was measured
+/// with.
+pub fn for_engine(engine: &str) -> Vec<&'static Profile> {
+    PROFILES.iter().filter(|p| p.engine == engine).collect()
+}
+
+/// The engines that have a device profile, each once, in table order.
+pub fn engines() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for p in PROFILES {
+        if !out.contains(&p.engine) {
+            out.push(p.engine);
+        }
+    }
+    out
+}
 
 /// The profile named `name`; `None` for `auto` or a name that is not one.
 pub fn profile(name: &str) -> Option<&'static Profile> {
@@ -106,6 +130,20 @@ mod tests {
         assert!(PROFILES
             .iter()
             .all(|p| profile(p.name).is_some_and(|q| q.name == p.name)));
+    }
+
+    /// Profiles are held per engine: every one names its engine, a name is one engine's, and an engine nothing was
+    /// measured with has none.
+    #[test]
+    fn profiles_are_held_per_engine() {
+        assert_eq!(engines(), ["qwen3-tts"]);
+        let qwen: Vec<&str> = for_engine("qwen3-tts").iter().map(|p| p.name).collect();
+        assert_eq!(qwen, &PROFILE_NAMES[1..]);
+        assert!(for_engine("kitten-tts-2").is_empty());
+        assert!(for_engine("fake-latent").is_empty());
+        for p in PROFILES {
+            assert_eq!(PROFILES.iter().filter(|q| q.name == p.name).count(), 1, "{}", p.name);
+        }
     }
 
     #[test]

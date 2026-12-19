@@ -66,6 +66,10 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
   `litert-gpu` or `litert-gpu-fp16` as for Qwen3-TTS. Unset, it tries the GPU runtimes, then ggml. A LiteRT decoder
   must decode three fixed blocks within 1e-2 of the ggml decoder before it is used, and the engine's `backend` names
   the runtime it chose. Without `--codec-litert` nothing changes.
+- VoxCPM2's flow head can run on LiteRT too: give its export (`scripts/litert/voxcpm_flow_export.py`) as `--file
+  flow_litert=PATH`, and it follows `--codec-runtime` as the decoder does. It must answer fixed inputs within 2e-2
+  of the ggml flow head, for one row and four, before it is used, and the engine's `backend` names it
+  (`+flow-litert-cpu`). Without the file nothing changes.
 
 ### Live reads planned from a step cost the engine supplies
 

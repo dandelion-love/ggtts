@@ -186,6 +186,71 @@ pub fn check_decoder(
     Ok(())
 }
 
+/// The largest velocity difference from the CPU flow head a candidate may have on its load check. Provisional: the
+/// fp16 export is within 5e-3 of the engine on 279 traced calls whose velocities peak near 7 (`DESIGN.md`), and no
+/// phone GPU has been measured, so this allows four times that and is to be set again from the phone runs.
+pub const FLOW_TOLERANCE: f32 = 2e-2;
+
+/// The flow head: the velocity for each row's noisy patch at time `t`, as [`crate::generator::Model::velocity`]
+/// takes and gives it. What the engine's CPU flow head is, and what another runtime's has to be.
+pub trait FlowHead {
+    /// `x` and `previous` hold the rows' patches one after another, frame by frame; `steers` one steering per row.
+    /// Gives each row's steered velocity, then (when `both`) its unsteered one.
+    fn velocity(
+        &self,
+        x: &[f32],
+        previous: &[f32],
+        steers: &[&[f32]],
+        t: f32,
+        both: bool,
+    ) -> Result<Vec<Vec<f32>>, String>;
+}
+
+/// A fixed pattern of `n` values of about unit size, different for each `seed`.
+fn pattern(n: usize, seed: f32) -> Vec<f32> {
+    (0..n)
+        .map(|i| (0.37 * i as f32 + seed).sin() + 0.5 * (0.013 * i as f32 * (seed + 1.0)).cos())
+        .collect()
+}
+
+/// The flow head's load check: `candidate` answers fixed inputs as `reference` (the CPU flow head) does, for one row
+/// and for `rows` rows, with guidance and without, at two times; every velocity must be [`within`] `tolerance` of
+/// the reference's. `patch` is a patch's values (frames times channels) and `steer` a steering's.
+pub fn check_flow(
+    candidate: &dyn FlowHead,
+    reference: &dyn FlowHead,
+    patch: usize,
+    steer: usize,
+    rows: usize,
+    tolerance: f32,
+) -> Result<(), String> {
+    for r in [1, rows.max(1)] {
+        let x = pattern(r * patch, 0.3);
+        let previous = pattern(r * patch, 1.7);
+        let steers: Vec<Vec<f32>> = (0..r).map(|i| pattern(steer, 2.9 + i as f32)).collect();
+        let steers: Vec<&[f32]> = steers.iter().map(Vec::as_slice).collect();
+        for (t, both) in [(0.9, true), (0.35, false)] {
+            let want = reference
+                .velocity(&x, &previous, &steers, t, both)
+                .map_err(|e| format!("the CPU flow head failed on the check: {e}"))?;
+            let got = candidate
+                .velocity(&x, &previous, &steers, t, both)
+                .map_err(|e| format!("{r} rows at time {t}: {e}"))?;
+            if got.len() != want.len() {
+                return Err(format!(
+                    "{r} rows at time {t}: {} answers where the CPU gives {}",
+                    got.len(),
+                    want.len()
+                ));
+            }
+            for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+                within(g, w, tolerance).map_err(|e| format!("{r} rows at time {t}, answer {i}: {e}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,5 +460,68 @@ mod tests {
         assert_eq!(a.iter().map(Vec::len).collect::<Vec<_>>(), [256, 256, 256]);
         assert!(a[0] != a[1] && a[1] != a[2]);
         assert!(a.iter().flatten().all(|v| v.abs() <= 1.5));
+    }
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+
+    /// A stand-in flow head: each velocity is the row's patch scaled by the time plus its steering's mean, and the
+    /// unsteered one leaves the steering out. `off` adds a constant error; `drops` gives one answer too few.
+    struct Toy {
+        off: f32,
+        drops: bool,
+    }
+
+    impl FlowHead for Toy {
+        fn velocity(
+            &self,
+            x: &[f32],
+            _previous: &[f32],
+            steers: &[&[f32]],
+            t: f32,
+            both: bool,
+        ) -> Result<Vec<Vec<f32>>, String> {
+            let n = x.len() / steers.len();
+            let mut out = Vec::new();
+            for (r, s) in steers.iter().enumerate() {
+                let mean = s.iter().sum::<f32>() / s.len() as f32;
+                let row = &x[r * n..(r + 1) * n];
+                out.push(row.iter().map(|v| v * t + mean + self.off).collect());
+                if both {
+                    out.push(row.iter().map(|v| v * t + self.off).collect());
+                }
+            }
+            if self.drops {
+                out.pop();
+            }
+            Ok(out)
+        }
+    }
+
+    #[test]
+    fn a_flow_head_that_agrees_passes_its_check() {
+        let exact = Toy { off: 0.0, drops: false };
+        check_flow(&exact, &exact, 256, 2048, 4, FLOW_TOLERANCE).unwrap();
+        let close = Toy {
+            off: FLOW_TOLERANCE / 2.0,
+            drops: false,
+        };
+        check_flow(&close, &exact, 256, 2048, 4, FLOW_TOLERANCE).unwrap();
+    }
+
+    #[test]
+    fn a_flow_head_off_by_more_than_the_tolerance_or_short_an_answer_fails() {
+        let exact = Toy { off: 0.0, drops: false };
+        let off = Toy {
+            off: 2.0 * FLOW_TOLERANCE,
+            drops: false,
+        };
+        let err = check_flow(&off, &exact, 256, 2048, 4, FLOW_TOLERANCE).unwrap_err();
+        assert!(err.starts_with("1 rows at time 0.9, answer 0:"), "{err}");
+        let short = Toy { off: 0.0, drops: true };
+        let err = check_flow(&short, &exact, 256, 2048, 4, FLOW_TOLERANCE).unwrap_err();
+        assert!(err.contains("1 answers where the CPU gives 2"), "{err}");
     }
 }

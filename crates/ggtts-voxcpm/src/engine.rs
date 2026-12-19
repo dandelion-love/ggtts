@@ -46,6 +46,7 @@ pub const BATCH_ROWS: usize = 4;
 pub const COMPONENTS: &[&str] = &["text_read", "flow_solve", "local_encoder", "lm_step"];
 
 const DECODER: &str = "the voxcpm decoder";
+const FLOW_HEAD: &str = "the voxcpm flow head";
 
 /// What a load sets. Each `None` is the model's own.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -441,14 +442,27 @@ impl ChunkGenerator for VoxGenerator {
     }
 }
 
-/// Where the decoder runs, as a load names it: `load.codec_runtime` and `load.codec_litert`.
+/// Where the decoder and the flow head run, as a load names it: `load.codec_runtime`, `load.codec_litert` and the
+/// `flow_litert` file role (`load.file flow_litert=PATH`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecoderChoice {
     /// `ggml`, `litert-cpu`, `litert-gpu` or `litert-gpu-fp16`; `None` or `auto` tries the GPU runtimes where a
-    /// LiteRT file is given and this build has LiteRT, then ggml.
+    /// LiteRT file is given and this build has LiteRT, then ggml. Each part with a LiteRT file is chosen apart.
     pub runtime: Option<String>,
     /// VoxCPM2's decoder exported to LiteRT (`scripts/litert/voxcpm_vae_export.py`).
     pub litert: Option<std::path::PathBuf>,
+    /// VoxCPM2's flow head exported to LiteRT (`scripts/litert/voxcpm_flow_export.py`).
+    pub flow_litert: Option<std::path::PathBuf>,
+}
+
+/// The file role a load gives VoxCPM2's flow head export by (`load.file flow_litert=PATH`).
+pub const FLOW_LITERT_ROLE: &str = "flow_litert";
+
+/// The path `load.file` gives for `role` (`ROLE=PATH` entries, checked by the load before an engine opens).
+pub fn role_file(entries: &[String], role: &str) -> Option<std::path::PathBuf> {
+    entries
+        .iter()
+        .find_map(|e| e.split_once('=').filter(|(r, _)| *r == role).map(|(_, p)| p.into()))
 }
 
 /// The decoder a load chose: ggml's, or LiteRT's.
@@ -604,7 +618,8 @@ impl VoxCpm {
         let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
         let decoder_threads = decoder_threads(threads, settings.decoder_threads)?;
-        let model = Model::load(path, Backend::cpu(threads)?)?;
+        let mut model = Model::load(path, Backend::cpu(threads)?)?;
+        let flow_runtime = choose_flow(&mut model, runtime, threads, LITERT_LIBRARY)?;
         let beside = Some(threads.max(1) as i32);
         let from = decoder.unwrap_or(path);
         let vae = Vae::load(
@@ -636,11 +651,7 @@ impl VoxCpm {
         Ok(Self {
             info: EngineInfo {
                 family: FAMILY.into(),
-                backend: if runtime_name == runtime::GGML {
-                    "ggml-cpu".into()
-                } else {
-                    format!("ggml-cpu+{runtime_name}")
-                },
+                backend: backend_label(runtime_name, flow_runtime),
                 // Held to the reference implementation patch by patch on the reference's own history; a free
                 // run parts ways with it where its quantiser rounds the other way (DESIGN.md).
                 parity: "distribution".into(),
@@ -673,6 +684,95 @@ impl VoxCpm {
 
 /// The decoder `decoder` names, by [`runtime::choose`]: ggml's `vae`, or LiteRT's from `decoder.litert`, held to
 /// `vae` on [`runtime::check_decoder`] and dropped for it when it fails and no runtime was named.
+/// The engine's `backend`: `ggml-cpu`, then the decoder's runtime when it is not ggml (`ggml-cpu+litert-gpu-fp16`, as
+/// Qwen3-TTS names its codec's), then the flow head's (`+flow-litert-gpu-fp16`).
+fn backend_label(decoder: &str, flow: &str) -> String {
+    let mut out = String::from("ggml-cpu");
+    if decoder != runtime::GGML {
+        out += &format!("+{decoder}");
+    }
+    if flow != runtime::GGML {
+        out += &format!("+flow-{flow}");
+    }
+    out
+}
+
+/// The flow head `choice` names, by [`runtime::choose`]: ggml's (the model's own), or LiteRT's from
+/// `choice.flow_litert`, held to ggml's on [`runtime::check_flow`] and passed over when it fails and no runtime was
+/// named. Without a flow head file, ggml's, with nothing tried.
+fn choose_flow(
+    model: &mut Model,
+    choice: &DecoderChoice,
+    threads: usize,
+    library: &str,
+) -> Result<&'static str, String> {
+    let Some(file) = choice.flow_litert.as_deref() else {
+        return Ok(runtime::GGML);
+    };
+    if model.config.version != Version::Two {
+        return Err(format!(
+            "load.file {FLOW_LITERT_ROLE}: only VoxCPM2's flow head has a LiteRT export, and this is {}",
+            model.config.version.name()
+        ));
+    }
+    let asked = choice.runtime.as_deref().filter(|r| *r != "auto");
+    if asked == Some(runtime::GGML) {
+        return Err(format!(
+            "load.file {FLOW_LITERT_ROLE}: refused with load.codec_runtime ggml, which runs the flow head without it"
+        ));
+    }
+    let c = &model.config;
+    let (patch, steer) = (
+        (c.feat_dim * c.patch_size) as usize,
+        // VoxCPM2's steering is two tokens of the flow head's width.
+        2 * c.flow.hidden as usize,
+    );
+    let reference: &Model = model;
+    let chosen = runtime::choose(
+        FLOW_HEAD,
+        asked,
+        &runtime::auto_tries(cfg!(all(feature = "litert", unix))),
+        |name| match name {
+            runtime::GGML => Ok(None),
+            _ => open_flow(name, file, threads, library).map(Some),
+        },
+        |_, candidate| match candidate {
+            Some(head) => runtime::check_flow(
+                head.as_ref(),
+                reference,
+                patch,
+                steer,
+                BATCH_ROWS,
+                runtime::FLOW_TOLERANCE,
+            ),
+            None => Ok(()),
+        },
+    )?;
+    if chosen.runtime != runtime::GGML {
+        tracing::info!("{FLOW_HEAD} runs on {}", chosen.runtime);
+    }
+    model.set_flow_head(chosen.part);
+    Ok(chosen.runtime)
+}
+
+#[cfg(all(feature = "litert", unix))]
+fn open_flow(
+    name: &'static str,
+    file: &Path,
+    threads: usize,
+    library: &str,
+) -> Result<Box<dyn runtime::FlowHead>, String> {
+    crate::litert_flow::LiteRtFlow::load_from(library, file, litert_accel(name)?, threads as i32)
+        .map(|f| Box::new(f) as Box<dyn runtime::FlowHead>)
+}
+
+#[cfg(not(all(feature = "litert", unix)))]
+fn open_flow(name: &'static str, _: &Path, _: usize, _: &str) -> Result<Box<dyn runtime::FlowHead>, String> {
+    Err(format!(
+        "load.codec_runtime {name}: this build has no LiteRT (rebuild with --features litert)"
+    ))
+}
+
 fn choose_decoder(
     vae: Vae,
     decoder: &DecoderChoice,
@@ -727,14 +827,20 @@ const LITERT_LIBRARY: &str = "libLiteRt.so";
 
 #[cfg(all(feature = "litert", unix))]
 fn open_litert(name: &'static str, decoder: &DecoderChoice, threads: usize, library: &str) -> Result<Audio, String> {
-    let accel = match name {
-        "litert-cpu" => ggtts_litert::Accel::Cpu,
-        "litert-gpu" => ggtts_litert::Accel::Gpu,
-        "litert-gpu-fp16" => ggtts_litert::Accel::GpuFp16,
-        other => return Err(format!("{other} is not a LiteRT runtime")),
-    };
+    let accel = litert_accel(name)?;
     let file = decoder.litert.as_deref().ok_or("no load.codec_litert file")?;
     crate::litert::LiteRtVae::load_from(library, file, accel, threads as i32).map(|v| Audio::LiteRt(Box::new(v)))
+}
+
+/// The LiteRT accelerator a `load.codec_runtime` value names.
+#[cfg(all(feature = "litert", unix))]
+fn litert_accel(name: &str) -> Result<ggtts_litert::Accel, String> {
+    match name {
+        "litert-cpu" => Ok(ggtts_litert::Accel::Cpu),
+        "litert-gpu" => Ok(ggtts_litert::Accel::Gpu),
+        "litert-gpu-fp16" => Ok(ggtts_litert::Accel::GpuFp16),
+        other => Err(format!("{other} is not a LiteRT runtime")),
+    }
 }
 
 #[cfg(not(all(feature = "litert", unix)))]
@@ -869,6 +975,7 @@ mod decoder_choice {
         DecoderChoice {
             runtime: runtime.map(str::to_string),
             litert,
+            flow_litert: None,
         }
     }
 

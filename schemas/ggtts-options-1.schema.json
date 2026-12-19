@@ -229,6 +229,11 @@
                   "name": "codec_litert",
                   "option": "codec_litert",
                   "required": false
+                },
+                {
+                  "name": "flow_litert",
+                  "option": "file",
+                  "required": false
                 }
               ]
             },

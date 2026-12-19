@@ -373,6 +373,12 @@ pub const REGISTRY: &[EngineRow] = &[
                 required: false,
                 what: "VoxCPM2's audio decoder exported to LiteRT (scripts/litert/voxcpm_vae_export.py)",
             },
+            FileRole {
+                name: "flow_litert",
+                option: FILE_OPTION,
+                required: false,
+                what: "VoxCPM2's flow head exported to LiteRT (scripts/litert/voxcpm_flow_export.py)",
+            },
         ],
         device_profiles: None,
         capabilities: voxcpm,
@@ -741,7 +747,10 @@ mod tests {
         assert_eq!(names("fake-latent"), ["model", "vae", "vae_encoder"]);
         // VoxCPM's model file holds its decoder; a second file for the decoder is optional, and so are its voice and
         // the decoder's LiteRT export.
-        assert_eq!(names("voxcpm"), ["model", "vae", "voice", "codec_litert"]);
+        assert_eq!(
+            names("voxcpm"),
+            ["model", "vae", "voice", "codec_litert", "flow_litert"]
+        );
         let voxcpm = row("voxcpm").unwrap();
         let vae = voxcpm.role_of_option("codec").unwrap();
         assert!(vae.name == "vae" && !vae.required);

@@ -21,6 +21,7 @@ ggtts-core.workspace = true
 ggtts-instruments.workspace = true
 ggtts-qwen3-tts.workspace = true
 ggtts-kitten = { path = "../ggtts-kitten" }
+ggtts-voxcpm = { path = "../ggtts-voxcpm" }
 ggtts-fake.workspace = true
 ggtts-models.workspace = true
 # Not called by ggtts-render yet; linked so the ggml builds of this crate (CI's ggml job) compile the
@@ -51,7 +52,7 @@ jsonschema = { version = "0.60.2", default-features = false }
 default = []
 # The engines over ggml. Off by default, so the workspace builds without the ggml submodule; ggtts-render then
 # only reports its version.
-ggml = ["ggtts-qwen3-tts/ggml", "ggtts-kitten/ggml", "ggtts-load/ggml"]
+ggml = ["ggtts-qwen3-tts/ggml", "ggtts-kitten/ggml", "ggtts-voxcpm/ggml", "ggtts-load/ggml"]
 # The CUDA backend as well, for --device cuda.
 cuda = ["ggml", "ggtts-qwen3-tts/cuda", "ggtts-kitten/cuda", "ggtts-load/cuda"]
 # The Qwen3-TTS codec decoder on LiteRT as well (load.codec_runtime litert-cpu, #583).

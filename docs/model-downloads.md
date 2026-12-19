@@ -53,6 +53,7 @@ resolve the same way.
 | `kitten-tts-2` | `model` | `load.model` | yes | the LM GGUF |
 | | `codec` | `load.codec` | yes | the S3Gen GGUF |
 | | `voice` | `load.voice` | yes | a prepared reference voice JSON |
+| `voxcpm` | `model` | `load.model` | yes | the VoxCPM GGUF, which holds the language models, the flow head and the VAE |
 
 `load.model`, `load.codec` and `load.voice` are the same three options on every engine: they give the engine's first
 three roles, in the registry's order. The C library's load calls take the same three files by position, so an engine

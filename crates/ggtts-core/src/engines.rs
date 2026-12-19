@@ -197,6 +197,27 @@ fn kitten_tts_2() -> Capabilities {
     }
 }
 
+/// The flow VoxCPM solves with: 1 to 100 solver steps for each patch, and a guidance scale from 1 to 10, where 1
+/// is the solve without guidance. Ten steps at scale 2 when a load names neither; a loaded model states its own
+/// scale.
+pub const VOXCPM_FLOW: crate::capabilities::FlowRange = crate::capabilities::FlowRange {
+    steps: (1, 100),
+    guidance: (1.0, 10.0),
+    default_steps: 10,
+    default_guidance: 2.0,
+};
+
+/// VoxCPM 1.5 and VoxCPM2: a flow's steps and guidance, the temperature of its starting noise, and a cap on a
+/// draw's length. Its decoder decodes block by block with carried state.
+fn voxcpm() -> Capabilities {
+    Capabilities {
+        keys: vec!["sampler.temperature", "length_cap"],
+        flow: Some(VOXCPM_FLOW),
+        carried_blocks: true,
+        ..Capabilities::none("voxcpm")
+    }
+}
+
 fn fake() -> Capabilities {
     Capabilities {
         hooks: BOTH,
@@ -306,6 +327,24 @@ pub const REGISTRY: &[EngineRow] = &[
         variants: &[],
         qualifiers: &[],
     },
+    // VoxCPM 1.5 and VoxCPM2 are one family: one file holds the language models, the flow head and the VAE, and
+    // says which version it is. Its halves are split: the decoder runs on another thread, draws batch, and, the
+    // decoder being causal, it streams by frame.
+    EngineRow {
+        name: "voxcpm",
+        scripted: false,
+        roles: &[FileRole {
+            name: "model",
+            option: "model",
+            required: true,
+            what: "the VoxCPM GGUF, which holds the language models, the flow head and the VAE",
+        }],
+        device_profiles: None,
+        capabilities: voxcpm,
+        profile: &VOXCPM_PROFILE,
+        variants: SPLIT,
+        qualifiers: &[],
+    },
     // The token fake renders on the Qwen3-TTS profile, joined: the default of every variant option.
     EngineRow {
         name: "fake",
@@ -355,7 +394,7 @@ pub const REGISTRY: &[EngineRow] = &[
 
 /// What `load.engine` takes: `auto`, then every registered engine ([`REGISTRY`], checked by a test). A constant
 /// because the options table is one.
-pub const ENGINE_CHOICES: &[&str] = &["auto", "qwen3-tts", "kitten-tts-2", "fake", "fake-latent"];
+pub const ENGINE_CHOICES: &[&str] = &["auto", "qwen3-tts", "kitten-tts-2", "voxcpm", "fake", "fake-latent"];
 
 /// What [`declaring`] answers when no model engine declares a key.
 pub const NO_ENGINE: &str = "no engine in this build";
@@ -525,6 +564,57 @@ pub const KITTEN_TTS_2_PROFILE: Profile = Profile {
     clip: 0.999,
 };
 
+/// A draft profile for VoxCPM 1.5 and VoxCPM2: no story protocol has been recorded for this family. Where each
+/// number comes from is in `crates/ggtts-voxcpm/DESIGN.md` ("The draft story profile").
+///
+/// * The ceilings are those of Qwen3-TTS (45 and 26 code points). The model reads much longer text, but a chunk is
+///   heard only once its first patch is decoded and a draw is judged whole, so a longer chunk waits longer and
+///   loses more to one bad draw; nothing here has measured a longer one.
+/// * The split marks, sentence ends and pauses are the Chinese and the Latin ones, since the model speaks both.
+/// * The judge bars are those of Qwen3-TTS: a draw is a runaway past 0.60 s of speech a character and silent under
+///   0.07. The 44 first draws measured (six texts and an eight-chunk story, both models) ran from 0.150 to 0.387,
+///   the English one included, since the judge counts a third of the Latin letters.
+pub const VOXCPM_PROFILE: Profile = Profile {
+    name: "draft/voxcpm",
+    protocol: "draft",
+    story_ceiling: 45,
+    passage_ceiling: 26,
+    min_chunk_chars: 4,
+    split_marks: &['，', '。', '、', '；', '：', '！', '？', '.', '!', '?', ';', ':'],
+    unmarked_joiner: '，',
+    split_at_sentence_end: false,
+    sentence_end_marks: &['。', '！', '？', '.', '!', '?'],
+    first_chunk_ceiling: 0,
+    balance_rows: 0,
+    balance_opening: 0,
+    stream_rate: crate::planning::StreamRate::UNKNOWN,
+    redraw: 0,
+    edge_s: 0.12,
+    top_db: 40.0,
+    runaway_spc: 0.60,
+    silent_spc: 0.07,
+    pauses: &[
+        ("，", 0.20),
+        ("、", 0.16),
+        ("：", 0.30),
+        ("；", 0.32),
+        ("。", 0.48),
+        ("！", 0.48),
+        ("？", 0.50),
+        (".", 0.48),
+        ("!", 0.48),
+        ("?", 0.50),
+    ],
+    default_pause_s: 0.18,
+    para_extra_s: 0.45,
+    hold_clause_s: 0.0,
+    hold_sentence_s: 0.0,
+    objectives: crate::planning::Objectives::DEFAULT,
+    target_rms_db: -20.0,
+    level_floor: 1e-3,
+    clip: 0.999,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,7 +745,7 @@ mod tests {
     fn an_unknown_name_is_refused_with_the_registered_engines() {
         assert_eq!(
             unknown("nope"),
-            "unknown engine \"nope\": expected qwen3-tts, kitten-tts-2, fake or fake-latent"
+            "unknown engine \"nope\": expected qwen3-tts, kitten-tts-2, voxcpm, fake or fake-latent"
         );
     }
 }

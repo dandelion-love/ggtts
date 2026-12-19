@@ -45,11 +45,12 @@ pub fn render_incremental(
         && obs.events.level() == 0
         && obs.hooks.is_empty()
         && obs.codes.is_none()
+        && obs.units.is_none()
         && obs.layer_stats.is_none()
         && opts.steer.is_none()
     {
         engine.split().is_some_and(|split| {
-            split.generator.auto_batches() && split.generator.batch_rows() > 1 && split.decoder.sendable().is_some()
+            split.generator.auto_batches() && split.generator.batch_rows() > 1 && split.decoder.contract().sendable
         })
     } else {
         false
@@ -67,6 +68,7 @@ pub fn render_incremental(
         .capabilities()
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
+    crate::pipeline::check_contract(engine, opts)?;
     let profile = *engine.profile();
     let mut planner = crate::rolling_text::RollingText::new(*planning_profile, text);
     planner.set_cancel(obs.cancel.cloned());
@@ -182,7 +184,12 @@ fn render_batched_incremental(
     sink: &mut dyn FnMut(BoundaryStreamEvent<'_>) -> Result<(), String>,
 ) -> Result<IncrementalReport, RenderError> {
     // Per-chunk observation currently exposes the scheduler's local indices.
-    if obs.events.level() > 0 || !obs.hooks.is_empty() || obs.codes.is_some() || obs.layer_stats.is_some() {
+    if obs.events.level() > 0
+        || !obs.hooks.is_empty()
+        || obs.codes.is_some()
+        || obs.units.is_some()
+        || obs.layer_stats.is_some()
+    {
         return Err(RenderError::Refused(crate::options::Refusal::new(
             "observe",
             "batched incremental rendering does not support per-chunk observers",
@@ -192,6 +199,7 @@ fn render_batched_incremental(
         .capabilities()
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
+    crate::pipeline::check_contract(engine, opts)?;
     let profile = *engine.profile();
     let mut planner = crate::rolling_text::RollingText::new(*planning_profile, text);
     planner.set_cancel(obs.cancel.cloned());

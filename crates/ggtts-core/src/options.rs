@@ -140,6 +140,10 @@ pub struct Descriptor {
     pub kotlin: &'static [&'static str],
     /// Another option of the same section that must be given with this one.
     pub requires: Option<&'static str>,
+    /// The capability key an engine must declare to take this option ([`crate::capabilities::KEYS`]); `None` for
+    /// an option every engine takes, or one whose values an engine lists (a device, a scheduler). An engine without
+    /// the key refuses the option under its schema key.
+    pub needs: Option<&'static str>,
     /// A variant option's values, each with the identity class it claims against the default
     /// ([`crate::variants`]); `None` for an option that is not a variant. The schema writes them as
     /// `x-ggtts-identity`.
@@ -171,9 +175,10 @@ pub const PROFILES: &[&str] = &["auto", "android-gpu", "android-cpu", "desktop-c
 /// The runtimes `load.codec_runtime` names; an engine runs those [`Capabilities::codec_runtimes`] lists.
 pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"];
 
-/// The Qwen3-TTS sampler settings, frame cap, language and codec runtime, by schema key: what an engine without
-/// [`Capabilities::sampler`] refuses.
-pub const SAMPLER: [&str; 17] = [
+/// The engine settings of a load, by schema key: the sampler settings, thread settings, frame cap, language and
+/// codec runtime. Each names the capability key it needs ([`Descriptor::needs`]), and an engine without that key
+/// refuses it. [`Load::sampling`] records the ones given.
+pub const SAMPLER: [&str; 20] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -188,6 +193,9 @@ pub const SAMPLER: [&str; 17] = [
     "load.decoder_threads",
     "load.cpu_threadpool",
     "load.max_frames",
+    "load.max_audio_s",
+    "load.flow_steps",
+    "load.flow_guidance",
     "load.language",
     "load.codec_runtime",
     "load.codec_litert",
@@ -209,6 +217,7 @@ const fn row(name: &'static str, section: Section, phase: Phase, kind: Kind, def
         c: NONE,
         kotlin: NONE,
         requires: None,
+        needs: None,
         variants: None,
         help: "",
     }
@@ -246,7 +255,7 @@ pub const TABLE: &[Descriptor] = &[
             "engine",
             SL,
             L,
-            Kind::Choice(&["auto", "qwen3-tts", "kitten-tts-2", "fake"]),
+            Kind::Choice(crate::engines::ENGINE_CHOICES),
             "\"auto\"",
         )
     },
@@ -280,6 +289,7 @@ pub const TABLE: &[Descriptor] = &[
         c: &["speaker"],
         kotlin: &["speaker"],
         help: "A named Qwen3-TTS speaker; unset is the model's default speaker.",
+        needs: Some("speakers"),
         ..row("speaker", SL, L, named(), "null")
     },
     Descriptor {
@@ -336,18 +346,21 @@ pub const TABLE: &[Descriptor] = &[
         env: Some("GGTTS_KITTEN_FULL_HEAD"),
         help: "Kitten-TTS 2 only: compute the whole output head, not only the rows a step can sample at the default \
                sampler settings. A diagnostic; the bindings' engine reads GGTTS_KITTEN_FULL_HEAD=1 itself.",
+        needs: Some("full_head"),
         ..row("kitten_full_head", SL, L, Kind::Bool, "false")
     },
     Descriptor {
         flags: &["--temperature"],
         help: "Qwen3-TTS only: the talker's sampling temperature, above 0 (greedy decoding does not terminate on this \
                model); unset is 0.9, the reference CLI's.",
+        needs: Some("sampler.temperature"),
         ..row("temperature", SL, L, Kind::Number { min: None }, "null")
     },
     Descriptor {
         flags: &["--top-k"],
         help: "Qwen3-TTS only: the talker's top-k, 0 for off; 1 is greedy decoding, refused since it does not \
                terminate on this model; unset is 50, the reference CLI's.",
+        needs: Some("sampler.tokens"),
         ..row(
             "top_k",
             SL,
@@ -362,24 +375,28 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--top-p"],
         help: "Qwen3-TTS only: the talker's top-p; 0 and 1.0 are off; unset is 1.0, the reference CLI's.",
+        needs: Some("sampler.tokens"),
         ..row("top_p", SL, L, Kind::Number { min: Some(0.0) }, "null")
     },
     Descriptor {
         flags: &["--repetition-penalty"],
         help: "Qwen3-TTS only: the talker's repetition penalty on codebook 0, above 0; unset is 1.05, the reference \
                CLI's.",
+        needs: Some("sampler.tokens"),
         ..row("repetition_penalty", SL, L, Kind::Number { min: None }, "null")
     },
     Descriptor {
         flags: &["--subtalker-temperature"],
         help: "Qwen3-TTS only: the sub-talker's (code predictor's) temperature, above 0 (greedy decoding of the \
                sub-talker does not terminate on this model); unset is the talker's, as in the reference CLI.",
+        needs: Some("sampler.subtalker"),
         ..row("subtalker_temperature", SL, L, Kind::Number { min: None }, "null")
     },
     Descriptor {
         flags: &["--subtalker-top-k"],
         help: "Qwen3-TTS only: the sub-talker's top-k, 0 for off; 1 is greedy decoding, refused since it does not \
                terminate; unset is the talker's.",
+        needs: Some("sampler.subtalker"),
         ..row(
             "subtalker_top_k",
             SL,
@@ -394,6 +411,7 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--subtalker-top-p"],
         help: "Qwen3-TTS only: the sub-talker's top-p; 0 and 1.0 are off; unset is the talker's.",
+        needs: Some("sampler.subtalker"),
         ..row("subtalker_top_p", SL, L, Kind::Number { min: Some(0.0) }, "null")
     },
     Descriptor {
@@ -403,6 +421,7 @@ pub const TABLE: &[Descriptor] = &[
                depths' heads and checks K of them in one pass, accepting by rejection sampling, so a frame's codes \
                come from the same distribution in fewer passes. 1 is off; unset is off. With K above 1 the same seed \
                gives different codes from the same distribution (identity class distribution).",
+        needs: Some("sampler.subtalker"),
         ..row(
             "subtalker_speculate",
             SL,
@@ -417,6 +436,7 @@ pub const TABLE: &[Descriptor] = &[
                step is about 190 small nodes, so on a phone a few threads beat four, where each node's barrier \
                across cores of different speeds costs more than the work (#585); on Android's persistent pool two \
                beat one (#984). Applies to the default predictor; the talker step and the decoder keep load.threads.",
+        needs: Some("sampler.subtalker"),
         ..row(
             "subtalker_threads",
             SL,
@@ -433,6 +453,7 @@ pub const TABLE: &[Descriptor] = &[
         help: "Qwen3-TTS only: CPU threads for the codec decoder; unset is load.threads. Given, the talker's and the \
                decoder's threads together are capped at the CPUs this process may use, since under the overlapped \
                scheduler they run at once (#595). The decoded samples do not depend on the count.",
+        needs: Some("codec_runtime"),
         ..row(
             "decoder_threads",
             SL,
@@ -450,6 +471,7 @@ pub const TABLE: &[Descriptor] = &[
         help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). Unset is persistent on Android (#984) and per_compute elsewhere. per_compute is ggml's default, a disposable pool started for every compute, sixteen a frame; \
                persistent keeps one pool per CPU backend (talker and code predictor, and ggml's codec decoder) \
                for the engine's lifetime, sized to its threads, and never grows it. The codes and samples do not depend on it (identity class exact).",
+        needs: Some("threadpool"),
         ..row(
             "cpu_threadpool",
             SL,
@@ -465,17 +487,20 @@ pub const TABLE: &[Descriptor] = &[
                by its offset before the later depth's head, so more drafts are accepted; the verifier is unchanged, \
                so the codes keep their distribution. Needs load.subtalker_speculate above 1; unset drafts from the \
                rows unchanged.",
+        needs: Some("sampler.subtalker"),
         ..row("subtalker_draft_offsets", SL, L, Kind::Path, "null")
     },
     Descriptor {
         flags: &["--subtalker-draft-tree"],
         help: "Qwen3-TTS only: a tree of drafted codebooks to verify per code-predictor pass, a JSON file (draft_tree                measure writes one per node budget) checked in one pass whose mask lets a node see only its ancestors.                {\"nodes\": [[0], [1], [0, 0], ...]} (#724): candidate-rank paths, each code drawn with the default's                own uniform and the walk descending while the code drawn is a drafted child, so the codes are the                default predictor's (identity class exact). {\"branching\": [4, 1, 1]} (#728): that many children                sampled from the drafter per node at each depth, accepted by multi-round speculative sampling against                the residual, so the codes are drawn from the default's distribution (identity class distribution).                Needs load.subtalker_speculate above 1; it replaces the chain of K drafts.",
+        needs: Some("sampler.subtalker"),
         ..row("subtalker_draft_tree", SL, L, Kind::Path, "null")
     },
     Descriptor {
         flags: &["--max-frames"],
         help: "Qwen3-TTS only: the frame cap of one chunk (12.5 frames a second); unset is 1200, as ggtts has always \
                rendered.",
+        needs: Some("length_cap"),
         ..row(
             "max_frames",
             SL,
@@ -488,9 +513,33 @@ pub const TABLE: &[Descriptor] = &[
         )
     },
     Descriptor {
+        flags: &["--max-audio-s"],
+        help: "The cap on one chunk's draw in seconds of audio, above 0, on any engine that caps a draw's length: the \
+               engine stops the draw at the last whole frame within it. Unset is the engine's own cap. Refused with \
+               load.max_frames, which caps the same draw in frames.",
+        needs: Some("length_cap"),
+        ..row("max_audio_s", SL, L, Kind::Number { min: Some(0.0) }, "null")
+    },
+    Descriptor {
+        flags: &["--flow-steps"],
+        help: "On an engine that makes audio by a flow-matching solve: the solver steps of one generation step, within \
+               the range the engine declares. Fewer steps are faster and coarser. Unset is the model's own count.",
+        needs: Some("flow"),
+        ..row("flow_steps", SL, L, Kind::Int { min: 1, max: 1000 }, "null")
+    },
+    Descriptor {
+        flags: &["--flow-guidance"],
+        help: "On an engine that makes audio by a flow-matching solve: the guidance scale of the solve, within the \
+               range the engine declares; 0 turns guidance off, which halves the solver's work. Unset is the model's \
+               own scale.",
+        needs: Some("flow"),
+        ..row("flow_guidance", SL, L, Kind::Number { min: Some(0.0) }, "null")
+    },
+    Descriptor {
         flags: &["--language"],
         help: "Qwen3-TTS only: the language token the talker is prompted with, as the reference CLI's -l takes it \
                (auto prompts with none); unset is zh.",
+        needs: Some("language"),
         ..row("language", SL, L, Kind::Choice(LANGUAGES), "null")
     },
     Descriptor {
@@ -508,6 +557,7 @@ pub const TABLE: &[Descriptor] = &[
                litert-gpu-fp16 is the same GPU decode at fp16 precision (#759), the first an unset runtime tries: about \
                2.2x faster than fp32 with about half the GPU memory, measurably different from fp32 on the spectrum, \
                and heard as no different for the earlier whole-window decoder in a blind A/B listen (6 of 6 pairs; one voice, one phone GPU). The stateful decoder has an informal one-clip listen only.",
+        needs: Some("codec_runtime"),
         ..row("codec_runtime", SL, L, Kind::Choice(CODEC_RUNTIMES), "null")
     },
     Descriptor {
@@ -520,7 +570,16 @@ pub const TABLE: &[Descriptor] = &[
                or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec \
                GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under \
                load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
+        needs: Some("codec_runtime"),
         ..row("codec_litert", SL, L, Kind::Path, "null")
+    },
+    Descriptor {
+        flags: &["--file"],
+        help: "A model file by its role, ROLE=PATH; repeatable. For a file role of the engine that no option of its \
+               own names: load.model, load.codec and load.voice give an engine's first three roles in order, and a \
+               further one is given here. A role the engine does not have is refused, naming the engine's roles, \
+               and so is a role given twice.",
+        ..row("file", SL, L, Kind::Texts, "[]")
     },
     // ── render ──
     Descriptor {
@@ -555,11 +614,13 @@ pub const TABLE: &[Descriptor] = &[
         c: &["instruction"],
         kotlin: &["instruction"],
         help: "A style instruction for every chunk; empty is none. The bindings take it at load, as every render's.",
+        needs: Some("instruction"),
         ..row("instruction", SR, R, text(), "null")
     },
     Descriptor {
         flags: &["--steer"],
         help: "A steering file (safetensors, one F32 vector per talker layer): a path, or an https:// URL or hf://owner/repo[@rev]/path downloaded once into the cache (#sha256=<hex> pins it).",
+        needs: Some("steering"),
         ..row("steer", SR, R, path(), "null")
     },
     Descriptor {
@@ -765,6 +826,14 @@ pub const TABLE: &[Descriptor] = &[
         flags: &["--timing-report"],
         help: "A new file for the stage timing report.",
         ..row("timing_report", SO, R, path(), "null")
+    },
+    Descriptor {
+        flags: &["--timing-version"],
+        requires: Some("timing_report"),
+        help: "The timing report's format version: 2 (components as the fields of a talker and a code predictor) or 3 \
+               (components as the list the engine declares). Unset is 2 where it can hold the engine's components, \
+               else 3.",
+        ..row("timing_version", SO, R, Kind::Int { min: 2, max: 3 }, "null")
     },
     Descriptor {
         flags: &["--duration-report"],
@@ -1033,6 +1102,15 @@ pub struct Load {
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_frames: Option<i32>,
+    /// The cap on one chunk's draw in seconds of audio ([`frame_cap`]); the engine's own cap when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_audio_s: Option<f64>,
+    /// The solver steps of a flow-matching engine's generation step; the model's own when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flow_steps: Option<i32>,
+    /// The guidance scale of a flow-matching engine's solve; the model's own when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flow_guidance: Option<f64>,
     /// Qwen3-TTS's prompt language ([`LANGUAGES`]); `zh` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -1042,9 +1120,39 @@ pub struct Load {
     /// Qwen3-TTS's codec decoder as a LiteRT file, for a LiteRT `codec_runtime`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec_litert: Option<PathBuf>,
+    /// Model files by role, each `ROLE=PATH`: a role of the engine that no option of its own names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub file: Vec<String>,
 }
 
 impl Load {
+    /// The files this load gives, by the roles of the engine `row` ([`crate::engines::EngineRow::files_given`]):
+    /// each file option's path under the role it names, and each `load.file` entry. Refused under `load.file`.
+    pub fn files_given(&self, row: &crate::engines::EngineRow) -> Result<Vec<(String, PathBuf)>, Refusal> {
+        row.files_given(
+            &[
+                ("model", self.model.as_deref()),
+                ("codec", self.codec.as_deref()),
+                ("voice", self.voice.as_deref()),
+                ("codec_litert", self.codec_litert.as_deref()),
+            ],
+            &self.file,
+        )
+        .map_err(|m| Refusal::new("load.file", m))
+    }
+
+    /// Names `path` as the file of the option `option` (`model`, `codec`, `voice`, `codec_litert`): how a resolved
+    /// file reaches the option its role is given by. Nothing for another name.
+    pub fn set_file(&mut self, option: &str, path: PathBuf) {
+        match option {
+            "model" => self.model = Some(path),
+            "codec" => self.codec = Some(path),
+            "voice" => self.voice = Some(path),
+            "codec_litert" => self.codec_litert = Some(path),
+            _ => {}
+        }
+    }
+
     /// The sampler settings, frame cap and language given, by their name in the section, as JSON: what
     /// [`record`] writes as `sampling`. Empty when none is given.
     pub fn sampling(&self) -> Map<String, Value> {
@@ -1078,6 +1186,9 @@ impl Load {
         put("decoder_threads", self.decoder_threads.map(Value::from));
         put("cpu_threadpool", self.cpu_threadpool.clone().map(Value::from));
         put("max_frames", self.max_frames.map(Value::from));
+        put("max_audio_s", self.max_audio_s.map(Value::from));
+        put("flow_steps", self.flow_steps.map(Value::from));
+        put("flow_guidance", self.flow_guidance.map(Value::from));
         put("language", self.language.clone().map(Value::from));
         put("codec_runtime", self.codec_runtime.clone().map(Value::from));
         put(
@@ -1116,9 +1227,13 @@ impl Default for Load {
             decoder_threads: None,
             cpu_threadpool: None,
             max_frames: None,
+            max_audio_s: None,
+            flow_steps: None,
+            flow_guidance: None,
             language: None,
             codec_runtime: None,
             codec_litert: None,
+            file: Vec::new(),
         }
     }
 }
@@ -1271,6 +1386,9 @@ pub struct Observe {
     pub layer_stats_layers: Option<Vec<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing_report: Option<PathBuf>,
+    /// The timing report's format version; unset is the newest the engine's components need.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing_version: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_report: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1873,47 +1991,69 @@ pub struct Checked {
 /// instruction, steering, a speaker, and a device it does not run on.
 fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if o.load.speaker.is_some() && !caps.speakers {
+    // An option's capability key comes from its row, and the engine says whether it has it.
+    let has = |key: &str| needs(key).is_none_or(|k| caps.has(k));
+    if o.load.speaker.is_some() && !has("load.speaker") {
         out.push("load.speaker");
     }
     if o.load.device.as_deref().is_some_and(|d| !caps.devices.contains(&d)) {
         out.push("load.device");
     }
-    if o.render.instruction.as_deref().is_some_and(|i| !i.is_empty()) && !caps.instruction {
+    if o.render.instruction.as_deref().is_some_and(|i| !i.is_empty()) && !has("render.instruction") {
         out.push("render.instruction");
     }
-    if o.render.steer.is_some() && !caps.steering {
+    if o.render.steer.is_some() && !has("render.steer") {
         out.push("render.steer");
     }
-    if o.load.kitten_full_head && !caps.full_head {
+    if o.load.kitten_full_head && !has("load.kitten_full_head") {
         out.push("load.kitten_full_head");
     }
     if o.load
         .codec_runtime
         .as_deref()
         .is_some_and(|r| !caps.codec_runtimes.contains(&r))
-        && caps.sampler
+        && has("load.codec_runtime")
     {
         out.push("load.codec_runtime");
     }
-    if !caps.sampler {
-        let given = o.load.sampling();
-        out.extend(SAMPLER.iter().filter(|k| given.contains_key(&k["load.".len()..])));
-    }
+    let given = o.load.sampling();
+    out.extend(
+        SAMPLER
+            .iter()
+            .filter(|k| given.contains_key(&k["load.".len()..]) && !has(k)),
+    );
     if !caps.schedulers.contains(&o.render.scheduler.as_str()) {
         out.push("render.scheduler");
     }
     if !caps.stream_units.contains(&o.render.stream_unit.as_str()) {
         out.push("render.stream_unit");
     }
-    // `carried` names the qwen3-tts decoder's carried-state blocks (#977); every other engine decodes whole.
-    if o.render.batch_decode.as_deref() == Some("carried") && caps.family != "qwen3-tts" {
+    // `carried` names a decoder's carried-state blocks (#977); an engine without them decodes whole.
+    if o.render.batch_decode.as_deref() == Some("carried") && !caps.carried_blocks {
         out.push("render.batch_decode");
     }
     out
 }
 
-/// The sampler setting of `o` an engine that takes them (`caps.sampler`) still will not run, refused under its key:
+/// The frame cap of one draw that a load asks for, on an engine that makes `frames_per_s` frames a second:
+/// `max_frames` as given, else the last whole frame within `max_audio_s` (at least one frame); `None` when neither
+/// is given, for the engine's own cap. [`check`] refuses a load that gives both.
+pub fn frame_cap(max_frames: Option<i32>, max_audio_s: Option<f64>, frames_per_s: f64) -> Option<usize> {
+    match (max_frames, max_audio_s) {
+        (Some(n), _) => Some(n.max(1) as usize),
+        (None, Some(s)) => Some(((s * frames_per_s).floor() as usize).max(1)),
+        (None, None) => None,
+    }
+}
+
+/// The capability key the option `key` (its schema name) needs, from its row; `None` for a key that is no row or
+/// a row that needs none.
+pub fn needs(key: &str) -> Option<&'static str> {
+    descriptor(key).and_then(|d| d.needs)
+}
+
+/// The sampler setting of `o` an engine that takes it (it has the setting's capability key) still will not run,
+/// refused under its key:
 /// a temperature at or below zero, or a top-k of 1 (greedy decoding, which does not terminate on Qwen3-TTS, talker or
 /// sub-talker),
 /// and a repetition penalty at or below zero, which the sampler divides by.
@@ -1929,10 +2069,20 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
             ),
         )
     };
-    if let Some(t) = l.temperature.filter(|t| *t <= 0.0) {
+    // A check applies where the engine takes the setting; elsewhere the setting itself is refused.
+    let takes = |key: &str| needs(key).is_some_and(|k| caps.has(k));
+    // Greedy decoding is a token sampler's failure: an engine with a temperature and no token sampler may take 0.
+    let tokens = caps.has("sampler.tokens");
+    if let Some(t) = l
+        .temperature
+        .filter(|t| *t <= 0.0 && tokens && takes("load.temperature"))
+    {
         return Some(greedy("load.temperature", "", t));
     }
-    if let Some(t) = l.subtalker_temperature.filter(|t| *t <= 0.0) {
+    if let Some(t) = l
+        .subtalker_temperature
+        .filter(|t| *t <= 0.0 && takes("load.subtalker_temperature"))
+    {
         return Some(greedy("load.subtalker_temperature", "of the sub-talker ", t));
     }
     // Top-k 1 keeps only the most likely token: greedy decoding, whatever the temperature.
@@ -1945,17 +2095,62 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
             ),
         )
     };
-    if l.top_k == Some(1) {
+    if l.top_k == Some(1) && takes("load.top_k") {
         return Some(top_one("load.top_k", ""));
     }
-    if l.subtalker_top_k == Some(1) {
+    if l.subtalker_top_k == Some(1) && takes("load.subtalker_top_k") {
         return Some(top_one("load.subtalker_top_k", "of the sub-talker "));
     }
-    if let Some(p) = l.repetition_penalty.filter(|p| *p <= 0.0) {
+    if let Some(p) = l
+        .repetition_penalty
+        .filter(|p| *p <= 0.0 && takes("load.repetition_penalty"))
+    {
         return Some(Refusal::new(
             "load.repetition_penalty",
             format!("{p} refused: it must be above 0, since the sampler divides by it"),
         ));
+    }
+    // One draw has one cap: in frames or in seconds of audio.
+    if takes("load.max_audio_s") {
+        if let Some(s) = l.max_audio_s {
+            if s <= 0.0 {
+                return Some(Refusal::new(
+                    "load.max_audio_s",
+                    format!("{s} refused: it must be above 0, the seconds of audio one draw may make"),
+                ));
+            }
+            if l.max_frames.is_some() {
+                return Some(Refusal::new(
+                    "load.max_audio_s",
+                    "refused with load.max_frames: each caps one draw's length, in seconds of audio or in frames; \
+                     give one",
+                ));
+            }
+        }
+    }
+    // A flow engine declares the steps and guidance it solves with; a value outside them is refused under its key.
+    if let Some(range) = caps.flow.filter(|_| takes("load.flow_steps")) {
+        if let Some(n) = l.flow_steps.filter(|n| !range.takes_steps(*n)) {
+            return Some(Refusal::new(
+                "load.flow_steps",
+                format!(
+                    "{n} refused: the {family} engine solves its flow in {} to {} steps",
+                    range.steps.0, range.steps.1
+                ),
+            ));
+        }
+        if let Some(g) = l.flow_guidance.filter(|g| !range.takes_guidance(*g)) {
+            return Some(Refusal::new(
+                "load.flow_guidance",
+                format!(
+                    "{g} refused: the {family} engine takes a guidance scale from {} to {}",
+                    range.guidance.0, range.guidance.1
+                ),
+            ));
+        }
+    }
+    if !takes("load.codec_runtime") && !takes("load.subtalker_speculate") {
+        return None;
     }
     // Unset, the engine picks the fastest runtime that loads (#800), so only a named one is checked against the file.
     let runtime = l.codec_runtime.as_deref().unwrap_or("auto");
@@ -2011,10 +2206,12 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
 pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal> {
     let mut o = options.clone();
     let mut warnings = Vec::new();
-    if caps.sampler {
-        if let Some(r) = sampler_refusal(options, caps) {
-            return Err(r);
-        }
+    if let Some(r) = sampler_refusal(options, caps) {
+        return Err(r);
+    }
+    // A file by role is checked against the engine's roles (`load.file`).
+    if let Some(row) = crate::engines::row(&caps.family) {
+        options.load.files_given(row)?;
     }
     for key in lacking(options, caps) {
         let d = descriptor(key).expect("a lacking key is a row");
@@ -2255,6 +2452,10 @@ pub fn schema() -> Value {
             if let Some(env) = d.env {
                 p.insert("x-ggtts-env".into(), env.into());
             }
+            // The capability key an engine must declare to take the option.
+            if let Some(key) = d.needs {
+                p.insert("x-ggtts-needs".into(), key.into());
+            }
             // Only the published values: a planted one is never in the table, so never here.
             if let Some(variants) = d.variants {
                 let identity: Map<String, Value> = variants
@@ -2262,6 +2463,10 @@ pub fn schema() -> Value {
                     .map(|v| (v.name.to_string(), v.identity.name().into()))
                     .collect();
                 p.insert("x-ggtts-identity".into(), Value::Object(identity));
+            }
+            // The registry, where the option that names an engine is described: a binding's app reads its engines here.
+            if d.key() == "load.engine" {
+                p.insert("x-ggtts-engines".into(), crate::engines::statement());
             }
             if let Some(needed) = d.requires {
                 dependent.insert(d.name.into(), json!([needed]));

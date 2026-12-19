@@ -24,14 +24,17 @@ use std::path::{Path, PathBuf};
 use ggtts_core::engine::Engine;
 use ggtts_models::{Cache, Defaults, Fetch, ModelFile};
 
-/// The model engines this crate can load, by name. `fake` loads too, and needs no files.
-pub const ENGINES: &[&str] = &["qwen3-tts", "kitten-tts-2"];
+/// The model engines this crate can load, by name: the registry's ([`ggtts_core::engines::model_engines`]). The
+/// scripted engines load too, and need no files.
+pub fn model_engines() -> Vec<&'static str> {
+    ggtts_core::engines::model_engines()
+}
 
 /// The refusal for a model engine in a build without engines.
 pub const NO_ENGINES: &str = "this build has no engines: rebuild with --features ggml";
 
 fn unknown(engine: &str) -> String {
-    format!("unknown engine {engine:?}: expected qwen3-tts, kitten-tts-2 or fake")
+    ggtts_core::engines::unknown(engine)
 }
 
 /// Whether this build carries the model engines.
@@ -64,9 +67,9 @@ pub fn resolve(
     fetch: &dyn Fetch,
     say: &mut dyn FnMut(&str),
 ) -> Result<Vec<ModelFile>, String> {
-    if req.engine != "fake" && !ENGINES.contains(&req.engine.as_str()) {
+    let Some(row) = ggtts_core::engines::row(&req.engine) else {
         return Err(unknown(&req.engine));
-    }
+    };
     let engine = req.engine.clone();
     if let Some(r) = profile::apply_for(&engine, req)? {
         if let Some(why) = &r.saved_ignored {
@@ -78,21 +81,22 @@ pub fn resolve(
     if named.is_some() {
         req.model = None;
     }
-    let given = [req.model.clone(), req.codec.clone(), req.voice.clone()];
+    // The paths given, each under its role in the engine's registry row.
+    let by_role = req.files_given(row).map_err(|r| r.to_string())?;
     let Some(defaults) = named.or_else(|| ggtts_models::defaults_for(&req.engine)) else {
-        if req.model.is_none() && req.engine != "fake" {
+        if req.model.is_none() && !row.scripted {
             return Err(format!(
                 "--model is required: the {} engine has no default model files",
                 req.engine
             ));
         }
-        let roles = ["model", "codec", "voice"];
-        return Ok(roles
-            .iter()
-            .zip(given)
-            .filter_map(|(role, path)| path.map(|p| ModelFile::given(role, p)))
+        return Ok(by_role
+            .into_iter()
+            .map(|(role, path)| ModelFile::given(&role, path))
             .collect());
     };
+    // The path given for each of the release's files, by the file's role.
+    let given = given_for(defaults, &by_role);
     // The default codec's LiteRT export (#818), before the default files, so a codec given as a path that is the
     // release's takes it too.
     let litert = default_codec_litert(
@@ -109,8 +113,7 @@ pub fn resolve(
     if let Some(f) = &litert {
         req.codec_litert = Some(f.path.clone());
     }
-    let n = defaults.files.len();
-    if given[..n].iter().all(Option::is_some) {
+    if given.iter().all(Option::is_some) {
         return Ok(defaults
             .files
             .iter()
@@ -123,16 +126,39 @@ pub fn resolve(
     if !engines_built() {
         return Err(NO_ENGINES.into());
     }
-    let mut files = ggtts_models::resolve(defaults, &given[..n], &cache()?, req.offline, fetch, say)?;
+    let mut files = ggtts_models::resolve(defaults, &given, &cache()?, req.offline, fetch, say)?;
     if req.model.is_none() && req.speaker.is_none() && req.voice.is_none() {
         req.speaker = defaults.default_speaker.map(str::to_string);
     }
-    let mut paths = files.iter().map(|f| Some(f.path.clone()));
-    req.model = paths.next().flatten();
-    req.codec = paths.next().flatten().or(req.codec.take());
-    req.voice = paths.next().flatten().or(req.voice.take());
+    take_paths(row, req, &files);
     files.extend(litert);
     Ok(files)
+}
+
+/// The path a load gives for each file of `defaults`, in the release's order, by the file's role: what
+/// [`ggtts_models::resolve`] takes. `by_role` is [`ggtts_core::options::Load::files_given`].
+pub fn given_for(defaults: &Defaults, by_role: &[(String, PathBuf)]) -> Vec<Option<PathBuf>> {
+    defaults
+        .files
+        .iter()
+        .map(|p| {
+            by_role
+                .iter()
+                .find(|(role, _)| role == p.role)
+                .map(|(_, path)| path.clone())
+        })
+        .collect()
+}
+
+/// Names each resolved file in `req`, under the option its role is given by in `row`: the talker a release
+/// resolved becomes `load.model`, as though its path had been given. A file whose role has no option of its own
+/// is left to the files list.
+pub fn take_paths(row: &ggtts_core::engines::EngineRow, req: &mut Request, files: &[ModelFile]) {
+    for f in files {
+        if let Some(role) = row.role(&f.role) {
+            req.set_file(role.option, f.path.clone());
+        }
+    }
 }
 
 /// Whether this build is for Android with LiteRT, where the default codec brings its LiteRT export (#818).
@@ -273,10 +299,10 @@ pub fn default_codec_litert(
 
 /// Open the engine `req` names from its (resolved) paths.
 pub fn load(req: &Request) -> Result<Box<dyn Engine>, String> {
-    if req.engine == "fake" {
-        return Ok(Box::new(ggtts_fake::FakeEngine::default()));
+    if let Some(engine) = ggtts_fake::scripted_with(&req.engine, &ggtts_fake::Settings::of(req)) {
+        return Ok(engine);
     }
-    if !ENGINES.contains(&req.engine.as_str()) {
+    if ggtts_core::engines::row(&req.engine).is_none() {
         return Err(unknown(&req.engine));
     }
     load_model_engine(req)
@@ -286,9 +312,17 @@ pub fn load(req: &Request) -> Result<Box<dyn Engine>, String> {
 fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
     let threads = req.threads.unwrap_or(4);
     let model = req.model.as_ref().ok_or("no model file: resolve the request first")?;
+    // The files the engine's registry row requires, refused by role before anything is opened.
+    let missing = ggtts_core::engines::row(&req.engine).and_then(|row| {
+        let given = req.files_given(row).unwrap_or_default();
+        row.first_missing(|role| given.iter().any(|(r, _)| r == role))
+    });
+    if let Some(missing) = missing {
+        return Err(missing);
+    }
     match req.engine.as_str() {
         "qwen3-tts" => {
-            let codec = req.codec.as_ref().ok_or("the qwen3-tts engine needs --codec")?;
+            let codec = req.codec.as_ref().ok_or("no codec file")?;
             let device = req.device.as_deref().unwrap_or("cpu");
             let mut voice = ggtts_qwen3_tts::engine::Voice {
                 device: ggtts_qwen3_tts::cpu::Device::parse(device)
@@ -311,12 +345,8 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
             .map_err(|e| e.to_string())
         }
         "kitten-tts-2" => {
-            let codec = req.codec.as_ref().ok_or(
-                "the kitten-tts-2 engine needs --codec, the S3Gen GGUF that ggtts-kitten-convert --s3gen writes",
-            )?;
-            let voice = req.voice.as_ref().ok_or(
-                "the kitten-tts-2 engine needs --voice, a reference voice JSON that ggtts-kitten prepare writes",
-            )?;
+            let codec = req.codec.as_ref().ok_or("no codec file")?;
+            let voice = req.voice.as_ref().ok_or("no voice file")?;
             let device = match req.device.as_deref().unwrap_or("cpu") {
                 "cuda" => ggtts_kitten::backend::Device::Cuda,
                 "cpu" => ggtts_kitten::backend::Device::Cpu,
@@ -327,7 +357,10 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 Box::new(e) as Box<dyn Engine>
             })
         }
-        other => Err(format!("unknown engine {other:?}")),
+        // A registered model engine with no arm here: the registry and this loader disagree.
+        other => Err(format!(
+            "the {other} engine is registered and this loader cannot open it"
+        )),
     }
 }
 
@@ -480,12 +513,20 @@ pub struct Tuning {
     /// false); unset keeps the engine's default (`DEFAULT_PERSISTENT_POOL`: on for Android, off elsewhere, #984).
     pub persistent_pool: Option<bool>,
     pub max_frames: Option<i32>,
+    /// The cap on one draw in seconds of audio (`load.max_audio_s`); unset is the engine's own cap.
+    pub max_audio_s: Option<f64>,
+    /// A flow engine's solver steps (`load.flow_steps`); unset is the model's own.
+    pub flow_steps: Option<i32>,
+    /// A flow engine's guidance scale (`load.flow_guidance`); unset is the model's own.
+    pub flow_guidance: Option<f64>,
     /// One of [`ggtts_core::options::LANGUAGES`].
     pub language: Option<&'static str>,
     /// The codec decoder's runtime ([`ggtts_core::options::CODEC_RUNTIMES`]); unset is ggml.
     pub codec_runtime: Option<String>,
     /// The codec decoder exported to LiteRT, for a LiteRT `codec_runtime`.
     pub codec_litert: Option<std::path::PathBuf>,
+    /// Model files by role, `ROLE=PATH` (`load.file`): a role of the engine with no option of its own.
+    pub file: Vec<String>,
     /// Where LiteRT keeps the decoder's packed weights: `litert` under the cache root (`load.cache_dir`, else the
     /// per-user cache); none when there is no cache root.
     pub codec_litert_cache: Option<std::path::PathBuf>,
@@ -527,12 +568,16 @@ impl Tuning {
             decoder_threads: load.decoder_threads,
             persistent_pool: load.cpu_threadpool.as_deref().map(|p| p == "persistent"),
             max_frames: load.max_frames,
+            max_audio_s: load.max_audio_s,
+            flow_steps: load.flow_steps,
+            flow_guidance: load.flow_guidance,
             language: load
                 .language
                 .as_deref()
                 .and_then(|l| ggtts_core::options::LANGUAGES.iter().copied().find(|k| *k == l)),
             codec_runtime: load.codec_runtime.clone(),
             codec_litert: load.codec_litert.clone(),
+            file: load.file.clone(),
             codec_litert_cache: cache_root(load.cache_dir.as_deref()).ok().map(|r| r.join("litert")),
             profile: load.profile.clone(),
             device: load.device.clone(),
@@ -574,8 +619,9 @@ impl Tuning {
             voice.persistent_pool = p;
         }
         voice.auto_batches = self.auto_batches();
-        if let Some(n) = self.max_frames {
-            voice.max_frames = n;
+        // In frames as given, or the last whole frame within the seconds given, at the codec's 12.5 frames a second.
+        if let Some(n) = ggtts_core::options::frame_cap(self.max_frames, self.max_audio_s, 12.5) {
+            voice.max_frames = i32::try_from(n).unwrap_or(i32::MAX);
         }
         if let Some(l) = self.language {
             voice.language = l.to_string();

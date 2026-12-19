@@ -492,6 +492,35 @@ jobs:
           set -euo pipefail
           FLUTTER_JAVA_HOME=$JAVA_HOME_21_X64 scripts/release_android.sh build "$TAG" dist
           ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staged-android
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 2
+
+  sign-android:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: android-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: staged-android
+          path: dist
+      - name: Ensure Android signing tools are installed
+        run: test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+      - name: Sign the Flutter reader and enforce its pinned certificate
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: bash scripts/android_signing.sh sign "dist/ggtts-$GITHUB_REF_NAME-flutter-android.apk"
       - name: Record each file's sha256, which the published check holds it to
         run: |
           set -euo pipefail
@@ -568,7 +597,7 @@ jobs:
   publish:
     name: attest and publish
     # Nothing is attested or published until every archive and wheel has passed its smoke.
-    needs: [build, cuda-build, smoke, smoke-cuda, build-wheel, smoke-wheel, android, flutter-windows]
+    needs: [build, cuda-build, smoke, smoke-cuda, build-wheel, smoke-wheel, sign-android, flutter-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -589,6 +618,10 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
+      - name: Ensure Android signing tools are installed
+        run: test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+      - name: Reject a substituted or debug-signed reader before attestation
+        run: bash scripts/android_signing.sh verify "dist/ggtts-$GITHUB_REF_NAME-flutter-android.apk"
       - name: Copy checksum-verified reference benchmark evidence
         env:
           TAG: ${{ github.ref_name }}
@@ -600,8 +633,8 @@ jobs:
           [ -s "$inventory" ] || { echo "missing SHA256SUMS.txt in $evidence" >&2; exit 1; }
           mkdir -p dist sums-release-evidence
           assets=(benchmark-fold5.json benchmark-tabs9.json benchmark-screens.zip timing-replay.zip)
-          # Device checks waived for this tag only (#1180). Verify and attest the notice.
-          if [ "$TAG" = v1.0.13 ]; then
+          # Verify and attest the tag-specific exceptions in #1180 and #1203.
+          if [ "$TAG" = v1.0.13 ] || [ "$TAG" = v1.0.14 ]; then
             assets=(benchmark-waiver.md)
           fi
           for name in "${assets[@]}"; do

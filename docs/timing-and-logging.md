@@ -4,7 +4,7 @@ Both `ggtts-render` and `ggtts-measure` accept `--log-level error|warn|info|debu
 
 Logging configuration errors use the valid output format selected before the error; an invalid format falls back to text.
 
-`ggtts-render --timing-report path.json` writes a new `ggtts-timing/2` report even at error level or without a trace. The path must not already exist. Its schema is `schemas/ggtts-timing-2.schema.json`. `/2` is `/1` plus `components`, the frame-level component times, and `scheduler`, the render variant that ran with its identity class (as the provenance record names it); readers of the report (`scripts/logging_overhead_probe.py`) accept both, and a `/1` report validates against `schemas/ggtts-timing-1.schema.json`. Its `models` list (also in the duration report, the instrument `report.json` and the trace header) names every model file the render used, with its role, path, sha256, whether it came from the cache or a given path, and a cached file's URL; a cached file's hash is the pinned one it was verified against, and a given file is hashed when the report is written. Reports written before `models` was added are still valid `ggtts-timing/1`. `--trace` enables the story event trace; `--trace-level 1` selects summary events and `--trace-level 2` adds detailed events. Traces can contain input text and should be handled as user data.
+`ggtts-render --timing-report path.json` writes a new `ggtts-timing/2` report even at error level or without a trace. An engine whose parts are not a talker and a code predictor writes `ggtts-timing/3`, and `--timing-version 3` asks for it on any engine ([timing versions](#timing-versions-components-as-fields-and-as-the-engines-list)); its schema is `schemas/ggtts-timing-3.schema.json`. The path must not already exist. Its schema is `schemas/ggtts-timing-2.schema.json`. `/2` is `/1` plus `components`, the frame-level component times, and `scheduler`, the render variant that ran with its identity class (as the provenance record names it); readers of the report (`scripts/logging_overhead_probe.py`) accept both, and a `/1` report validates against `schemas/ggtts-timing-1.schema.json`. Its `models` list (also in the duration report, the instrument `report.json` and the trace header) names every model file the render used, with its role, path, sha256, whether it came from the cache or a given path, and a cached file's URL; a cached file's hash is the pinned one it was verified against, and a given file is hashed when the report is written. Reports written before `models` was added are still valid `ggtts-timing/1`. `--trace` enables the story event trace; `--trace-level 1` selects summary events and `--trace-level 2` adds detailed events. Traces can contain input text and should be handled as user data.
 
 Instrumented renders automatically write `duration.json` and `duration.md` in the report directory. A render without instruments can request the same `ggtts-duration/1` data with `--duration-report path.json`, including when tracing is disabled. A story reports each **kept draw** at its decoder's rate: decoded sample count before edge trim and count retained after it. Discarded redraws are excluded; `kept_draw` is the zero-based draw index. No concatenated raw story is claimed. Join samples are the inserted pauses in the output-rate domain; output samples are after joining and whole-read levelling (which changes amplitudes, not length). Engines' rates are retained separately: the story pipeline does not resample or verify equal rates, so a differing rate changes its playback duration at the first chunk's output rate. Zero rate makes seconds unknown (`null`), not zero. A text render bypasses story trimming, joins and levelling: its decoded and output samples are the same, and story fields are null. These counts are taken at ggtts's own decode boundary; a duration measured by another tool at a different boundary need not match them. Reports are written only after successful rendering; they do not establish quality. On a rerun to the same output, the report directory's `duration.json` and `duration.md` are replaced, like the other files there; an explicit `--duration-report` path must be a new file whose directory exists, and is checked before rendering.
 
@@ -90,6 +90,51 @@ Three different quantities appear here and are not interchangeable. **Audio dura
 **Backend synchronisation.** On `--device cuda` a ggml graph call returns when ggml returns, and ggml may queue work or fall back to the CPU for some operations. These host clocks therefore measure when the host saw the work finish, not exclusive GPU kernel time, and the split between `generate_ns` and `decode_ns` can move work across the boundary when a backend completes it lazily. Compare CPU and GPU results only as separate tables.
 
 **Logging off.** There is no level that turns logging off, by design: errors and incomplete required measurements must stay visible at every level. `--log-level error` is the quiet baseline. On a successful render it dispatches no records (`logging.records` is 0 and stderr is empty, checked by `json_logs_are_consistent_and_do_not_contaminate_audio_stdout` in `crates/ggtts-cli/tests/logging_cli.rs`), so it is the closest measurable state to logging off. The stage timers cannot be switched off; the probe compares levels against that baseline. The component timers can: the `ggtts-qwen3-tts` feature `untimed` compiles them out (their `Stopwatch` reads no clock), so a build with them and one without can be compared. The audio, codes and seeds are byte-identical either way.
+
+## Timing versions: components as fields, and as the engine's list
+
+The timing report has two current versions, and they differ only in how they write `components`.
+
+| Version | `components` | Written |
+| --- | --- | --- |
+| `ggtts-timing/2` | An object with a field for each part of a talker with a code predictor (the table above), and `batch_by_live_rows` inside it. | By default, for an engine whose declared components it has a field for: Qwen3-TTS, and the engines that declare none (Kitten-TTS 2, the token test engine), which write every field `null`. |
+| `ggtts-timing/3` | A list, one entry for each component the engine declares, in its order: `{"name", "ns", "calls"}`, with `null` for a time or a count that was not measured. The batch groups are beside it in `component_batches`, each with its own list. | By default, for an engine with other parts. On any engine with `--timing-version 3` (the option `observe.timing_version`). |
+
+An engine declares its components by name (`Engine::component_names`). Qwen3-TTS declares `talker_prefill`,
+`talker_step`, `code_predictor` and `code_predictor_prefill`, and reports the same values in both versions:
+`talker_step` has `ns` = `talker_step_ns` and `calls` = `talker_steps`, `code_predictor` likewise, and the two
+prefills have a time and `calls: null`, since `/2` has no count for them. An engine that times no part of its
+generation writes an empty list in `/3`. `--timing-version 2` on an engine whose components `/2` has no field for
+is refused before the render, naming them.
+
+Both versions also carry `units`: what the engine's generator hands its decoder, and the unit of every frame count
+in the report.
+
+| `units` field | Meaning |
+| --- | --- |
+| `kind` | `codes` (codec tokens) or `latents` (continuous latent frames) |
+| `width` | values per frame: codebooks, or the latent dimension |
+| `frames_per_step` | frames one generation step makes |
+| `frame_s` | seconds of audio one frame is: `frames_generated` times this is the audio generated |
+| `step_audio_s` | seconds of audio one generation step makes |
+| `sample_rate` | the rate of the audio the decoder returns |
+
+The trace header carries the same `units`, and its component `timing` lines use the same component names.
+
+### Readers, and the version each reads
+
+`/2` stays the default for Qwen3-TTS until every reader below reads `/3`. A reader that does not read `components`
+reads fields the two versions share, so either version serves it.
+
+| Reader | Reads | Version |
+| --- | --- | --- |
+| `scripts/android_on_device/frame-profile-analyze.py` | `components` fields, `stages` | `/2` |
+| `scripts/logging_overhead_probe.py` | `components` fields by name, `render_ms`, `stages`, `logging` | `/2` and `/1` |
+| `scripts/compare_stop_overhead.py` | `render_ms`, `stages`, `trace_sink` | either (no `components`) |
+| `scripts/android_on_device/frame-profile.sh`, `armfeat-measure.sh`, `head-measure.sh`, `tq1-measure.sh`, `threads.sh`, `threads_rev.sh`, `dist.sh`, `parity.sh`, `run-budget.sh` | write a report and read `render_ms`, `load_ms`, `audio_seconds` or `stages` | either (no `components`) |
+| The committed reports under `docs/android/data/` | recorded as written | `/2`, and `/1` for the oldest |
+| The release gate (`scripts/rc_gate.sh`) | no timing report | none |
+| The Flutter app's benchmark and read chart | `ggtts-read-timing/1`, a different record ([app-benchmark.md](app-benchmark.md)) | none |
 
 ## Measuring the overhead
 

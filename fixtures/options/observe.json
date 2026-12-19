@@ -8,6 +8,7 @@
     "layer_stats": "read.layers.json",
     "layer_stats_layers": [0, 1],
     "timing_report": "timing.json",
+    "timing_version": 3,
     "duration_report": "durations.json",
     "log_level": "debug",
     "log_format": "json",

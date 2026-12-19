@@ -12,6 +12,40 @@ import 'dart:typed_data';
 
 import 'ggtts.dart';
 
+/// Read the declared duration of a finalized native FLAC without a decoder.
+Future<Duration?> readFlacDuration(File file) async {
+  try {
+    if (await FileSystemEntity.type(file.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return null;
+    }
+    final input = await file.open();
+    try {
+      // The marker and mandatory first metadata block (STREAMINFO).
+      final bytes = await input.read(42);
+      if (bytes.length != 42) return null;
+      final header = ByteData.sublistView(bytes);
+      if (header.getUint32(0) != 0x664c6143 ||
+          header.getUint32(4) & 0x7fffffff != 34) {
+        return null;
+      }
+      // Sample rate is the first 20 bits, sample count the last 36 bits.
+      final upper = header.getUint32(18);
+      final rate = upper >> 12;
+      final samples = ((upper & 0xf) << 32) | header.getUint32(22);
+      if (rate == 0 || samples == 0) return null;
+      return Duration(
+        microseconds: samples * Duration.microsecondsPerSecond ~/ rate,
+      );
+    } finally {
+      await input.close();
+    }
+  } on FileSystemException {
+    // The staged file may already have moved or been removed.
+    return null;
+  }
+}
+
 class FlacWriter {
   FlacWriter(File file) : _file = file.openSync(mode: FileMode.write);
   final RandomAccessFile _file;

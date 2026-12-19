@@ -21,6 +21,7 @@ pub mod cancel;
 pub mod capabilities;
 pub mod components;
 pub mod engine;
+pub mod engines;
 pub mod fdpath;
 pub mod feedback;
 pub mod flac;
@@ -43,6 +44,7 @@ pub mod stream;
 pub mod text;
 pub mod textjudge;
 pub mod trace;
+pub mod units_file;
 pub mod variants;
 pub mod voices;
 

@@ -39,6 +39,7 @@ android {
 // read MainActivity.kt's source. Declared as inputs so a change to either re-runs the tests instead of reusing an
 // up-to-date result.
 tasks.withType<Test>().configureEach {
+    inputs.file("../../schemas/ggtts-options-1.schema.json").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file("src/main/AndroidManifest.xml").withPathSensitivity(PathSensitivity.RELATIVE)
     // WordsTest and AboutTest read the string resources and the screen's source, which a code change alone would miss.
     inputs.dir("src/main/res/values").withPathSensitivity(PathSensitivity.RELATIVE)
@@ -64,6 +65,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     testImplementation("junit:junit:4.13.2")
+    // Use the Android org.json on the host JVM instead of the SDK stub.
+    testImplementation("com.vaadin.external.google:android-json:0.0.20131108.vaadin1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("junit:junit:4.13.2")

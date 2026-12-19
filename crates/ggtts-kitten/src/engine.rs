@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ggtts_core::engine::{
-    refuse_instruction, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop,
+    refuse_instruction, ChunkRequest, Codes, DecodeContract, DecodeRequest, Engine, EngineError, EngineInfo, Generated,
+    Pcm, Stop, UnitFormat, UnitKind, Units,
 };
 use ggtts_core::profile::Profile;
 
@@ -25,40 +26,9 @@ use crate::prompt::TokenMap;
 use crate::sampler::{self, Ids, Rng, Settings};
 use crate::tokenizer::Tokenizer;
 
-/// A provisional profile. The story ceiling is 80 code points, cut at Chinese clause punctuation: rendering long
-/// Cantonese prose from the published TQ1_0 GGUF on the CUDA release, 80-character chunks kept the error rate of
-/// 45-character ones (0 runaway or silent first draws at 45, 80 and 130), and 130 did not (chars-weighted CER
-/// 0.09 at 45 and 80, 0.18 at 130). The passage ceiling keeps Kitten's own `generation.chunk_chars` (380),
-/// which no measurement here has tested. No story protocol has been recorded for this family yet.
-pub const PROFILE: Profile = Profile {
-    name: "draft/kitten-tts-2",
-    protocol: "draft",
-    story_ceiling: 80,
-    passage_ceiling: 380,
-    min_chunk_chars: 1,
-    split_marks: &['，', '。', '、', '；', '：', '！', '？', '.', '!', '?', ';', ':'],
-    unmarked_joiner: ',',
-    split_at_sentence_end: false,
-    sentence_end_marks: &['。', '！', '？', '.', '!', '?'],
-    first_chunk_ceiling: 0,
-    balance_rows: 0,
-    balance_opening: 0,
-    stream_rate: ggtts_core::planning::StreamRate::UNKNOWN,
-    redraw: 0,
-    edge_s: 0.12,
-    top_db: 40.0,
-    runaway_spc: 0.60,
-    silent_spc: 0.01,
-    pauses: &[(".", 0.30), ("!", 0.30), ("?", 0.30)],
-    default_pause_s: 0.2,
-    para_extra_s: 0.4,
-    hold_clause_s: 0.0,
-    hold_sentence_s: 0.0,
-    objectives: ggtts_core::planning::Objectives::DEFAULT,
-    target_rms_db: -20.0,
-    level_floor: 1e-3,
-    clip: 0.999,
-};
+/// The provisional profile this engine renders with: the engine registry's
+/// ([`ggtts_core::engines::KITTEN_TTS_2_PROFILE`]), where its measurements are recorded.
+pub const PROFILE: Profile = ggtts_core::engines::KITTEN_TTS_2_PROFILE;
 
 /// A reference voice, as `tools/kitten_ref.py reference` writes it.
 pub struct Reference {
@@ -347,7 +317,6 @@ pub struct KittenEngine {
     /// Compute the whole output head, as a front end asked (`load.kitten_full_head`). Without it the engine still
     /// reads `GGTTS_KITTEN_FULL_HEAD` itself, for a caller that does not read the options (the bindings).
     pub full_head: bool,
-    seed_for_decode: u64,
     tag: u32,
 }
 
@@ -422,7 +391,6 @@ impl KittenEngine {
             decoder,
             last: GenStats::default(),
             full_head: false,
-            seed_for_decode: 0,
             tag: 0,
         })
     }
@@ -556,14 +524,32 @@ impl Engine for KittenEngine {
             .filter(|&&t| (lo..hi).contains(&t))
             .map(|&t| (t - lo) as u16)
             .collect();
-        self.seed_for_decode = req.seed;
         Ok(Generated {
-            codes: Codes { codebooks: 1, frames },
+            units: Units::Codes(Codes { codebooks: 1, frames }),
             stop,
         })
     }
 
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    /// One codebook of S3 speech tokens, 25 a second (the S3 tokenizer's rate), decoded at 24 kHz.
+    fn unit_format(&self) -> Option<UnitFormat> {
+        Some(UnitFormat {
+            kind: UnitKind::Codes,
+            width: 1,
+            frames_per_step: 1,
+            step_audio_s: 0.04,
+            sample_rate: 24_000,
+        })
+    }
+
+    /// The flow and the vocoder take a whole chunk, on the generating thread, and draw their noise from the
+    /// request's seed.
+    fn decode_contract(&mut self) -> DecodeContract {
+        DecodeContract::whole_chunk(24_000)
+    }
+
+    /// The draw's seed comes with the request, so nothing is kept between `generate` and `decode`.
+    fn decode(&mut self, req: &DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let codes = req.units.codes_for("the kitten-tts-2 decoder")?;
         self.tag += 1;
         let tag = format!("chunk{}-{}", self.tag, std::process::id());
         let samples = match &self.decoder {
@@ -573,10 +559,10 @@ impl Engine for KittenEngine {
                     .s3
                     .as_ref()
                     .ok_or_else(|| EngineError("no S3Gen conditioning".into()))?;
-                d.decode(&codes.frames, r, self.seed_for_decode).map_err(EngineError)?
+                d.decode(&codes.frames, r, req.seed).map_err(EngineError)?
             }
             Decoder::PyTorch(p) => p
-                .decode(&self.reference.path, &codes.frames, self.seed_for_decode, &tag)
+                .decode(&self.reference.path, &codes.frames, req.seed, &tag)
                 .map_err(EngineError)?,
         };
         Ok(Pcm {

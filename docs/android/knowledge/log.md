@@ -1,5 +1,21 @@
 # Log
 
+## 2026-12-18
+
+- Restated the cost model in generation steps (#1158), so an engine other than Qwen3-TTS can be planned against it.
+  A step makes `step_audio_s` of audio, the engine computes the rate from its load, and a decode term covers a
+  decoder that shares the processor with generation. Qwen3-TTS's constants and its live plans on the 24 size texts
+  are unchanged, to the bit. `render.stream_unit` `auto` lets the planner stream a first chunk by frame only when the
+  rate predicts no silence over the objective. No flow engine has been fitted yet.
+
+## 2026-12-17
+
+- Read VoxCPM2 and VoxCPM 1.5 from their code, model cards and report, and twelve TTS runtimes from source, to plan
+  an engine whose intermediate is continuous. VoxCPM has no codec: each 160 ms is a language-model step and a flow
+  solve (nine evaluations at batch two by default), decoded by a causal VAE. No VoxCPM2 phone measurement exists;
+  our derived estimate for a Snapdragon 8 Gen 2 is about twice slower than real time on the CPU at defaults, and
+  about 1.1 to 1.2 for VoxCPM 1.5, which is not offered in Cantonese. The design is `docs/engine-middle-layer.md`.
+
 ## 2026-12-10
 
 - Wrote the cost model a live read is planned against (#672). It fits the Fold5 ladder it was fitted to (frames

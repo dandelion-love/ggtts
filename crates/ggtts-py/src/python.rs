@@ -252,13 +252,20 @@ fn configure(py: Python<'_>, options: Option<String>) -> PyResult<String> {
     r.map_err(|(e, key)| keyed_error(py, e, key))
 }
 
-/// The engines this build can load: `fake` always, the model engines with the ggml feature, the planted test
-/// engines with the plant feature.
+/// The engines this build can load, from the registry: `fake` always, the model engines with the ggml feature, the
+/// other scripted engines, and the planted test engines with the plant feature.
 fn built_engines() -> Vec<&'static str> {
+    let registry = ggtts_core::engines::REGISTRY;
     let mut v = vec!["fake"];
     if cfg!(feature = "ggml") {
-        v.extend_from_slice(core::ENGINES);
+        v.extend(core::model_engines());
     }
+    v.extend(
+        registry
+            .iter()
+            .filter(|r| r.scripted && r.name != "fake")
+            .map(|r| r.name),
+    );
     if cfg!(feature = "plant") {
         v.extend_from_slice(&["panic", "slow", "panic-load", "steerable"]);
     }

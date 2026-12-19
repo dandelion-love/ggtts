@@ -154,6 +154,10 @@ fn every_variant() -> Vec<Map<String, Value>> {
             json!({"temperature": 0.7, "top_k": 0, "subtalker_temperature": 1.1, "max_frames": 600,
             "language": "en"}),
         ),
+        units: Some(
+            json!({"kind": "latents", "width": 8, "frames_per_step": 2, "frame_s": 0.04, "step_audio_s": 0.08,
+            "sample_rate": 24000}),
+        ),
     };
     // Steering with one scale per layer, in place of the one scale.
     let per_layer = Header {
@@ -170,6 +174,7 @@ fn every_variant() -> Vec<Map<String, Value>> {
         steer: None,
         kitten_full_head: false,
         sampling: None,
+        units: None,
         ..full.clone()
     };
     let (cb, cb_p) = ([3u16, 4, 5], [0.5, 0.25, 1.0]);
@@ -222,6 +227,18 @@ fn every_variant() -> Vec<Map<String, Value>> {
             rank: None,
             cb: None,
             cb_p: None,
+        },
+        Event::LatentStep {
+            chunk: 0,
+            frame: 4,
+            norm: 1.25,
+            p_stop: Some(0.5),
+        },
+        Event::LatentStep {
+            chunk: 0,
+            frame: 0,
+            norm: 0.0,
+            p_stop: None,
         },
         Event::ChunkEnd {
             chunk: 0,

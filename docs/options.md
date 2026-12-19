@@ -72,7 +72,7 @@ waiting and cannot guarantee continuous or audible playback.
 fastest on a kind of device. The profiles are data in one place, `ggtts_models::profiles`; one step,
 `ggtts_load::profile`, picks one and applies it for every front end before anything is planned or loaded.
 
-| Profile | `auto` picks it on | Files | Unset `load.threads` | Unset `load.device` |
+| Profile (Qwen3-TTS) | `auto` picks it on | Files | Unset `load.threads` | Unset `load.device` |
 |---|---|---|---|---|
 | `android-gpu` | an Android build with LiteRT | talker, codec, the codec's LiteRT export | 4 | cpu |
 | `android-cpu` | an Android build without LiteRT | talker, codec | 4 | cpu |
@@ -88,8 +88,10 @@ physical cores (`num_cpus`), and so does a hybrid part none of these names, such
 leaves the output byte-identical: the codes and samples do not depend on the thread count. On an i9-12900K (8
 performance and 8 efficiency cores) a line read at RTF 1.31 with 4 threads and 0.88 with 8, and 16 was no faster
 than 8 ([#602](https://github.com/dandelion-love/ggtts/issues/602)). `ggtts-render`'s timing report carries the
-profile, whether `auto` picked it, what it filled, and the facts it was picked from. Profiles are measured on
-Qwen3-TTS only: Kitten keeps its own defaults, and a profile named for it is refused.
+profile, whether `auto` picked it, what it filled, and the facts it was picked from. Profiles are
+held per engine: each profile names the engine it was measured with (all four are Qwen3-TTS's today), and an
+engine's registry row says whose profiles it takes. An engine no device was measured with (Kitten-TTS 2, and the
+latent test engine) keeps its own defaults and the plain plan, and a profile named for it is refused.
 
 #### Setting up an install: configure
 
@@ -162,14 +164,46 @@ unset is the value every render had before these options existed, so a render th
 | `load.decoder_threads` | `--decoder-threads` | `load.threads` | CPU threads for the codec decoder ([#595](https://github.com/dandelion-love/ggtts/issues/595)). Given or not, the decoder's threads are capped so that they and generation's (the larger of `load.threads` and `load.subtalker_threads`) fit the CPUs the process may use, since under `render.scheduler` `overlapped` they run at once; at the defaults (4 and 4) the cap bites only below 8 CPUs. The decoded samples do not depend on the count. Zero or a negative count is refused. |
 | `load.cpu_threadpool` | `--cpu-threadpool` | `persistent` on Android ([#984](https://github.com/dandelion-love/ggtts/issues/984)), `per_compute` elsewhere | the CPU threads a graph runs on ([#593](https://github.com/dandelion-love/ggtts/issues/593)). `per_compute` is ggml's default: a disposable pool started and joined for every compute, sixteen a frame. `persistent` keeps one pool per CPU backend (the talker and code predictor, and ggml's codec decoder) for the engine's lifetime, sized to its threads; a compute asking for fewer runs on that many, and the pool never grows. A variant option, identity class `exact`: the codes and samples do not depend on it. Qwen3-TTS only. |
 | `load.max_frames` | `--max-frames` | 1200 | the frame cap of one chunk, at 12.5 frames a second |
+| `load.max_audio_s` | `--max-audio-s` | the engine's own cap | the cap of one chunk's draw in seconds of audio, above 0: the draw stops at the last whole frame within it. Works on every engine that caps a draw's length. Refused with `load.max_frames`, which caps the same draw in frames |
+| `load.flow_steps` | `--flow-steps` | the model's own | on an engine that makes audio by a flow-matching solve: the solver steps of one generation step, within the range the engine declares. Fewer steps are faster and coarser |
+| `load.flow_guidance` | `--flow-guidance` | the model's own | the guidance scale of that solve, within the range the engine declares. 0 turns guidance off, which halves the solver's work |
 | `load.language` | `--language` | `zh` | the reference CLI's `-l` names: `auto`, `en`, `ru`, `zh`, `ja`, `ko`, `de`, `fr`, `es`, `it`, `pt` |
 | `load.codec_runtime` | `--codec-runtime` | the fastest that loads | the runtime the codec decoder runs on ([#583](https://github.com/dandelion-love/ggtts/issues/583)). Unset ([#800](https://github.com/dandelion-love/ggtts/issues/800)), it is the fastest that loads: with `load.codec_litert` given and a CPU talker, `litert-gpu-fp16`, then `litert-gpu`, then `ggml`, each tried when the one before fails to load (`litert-cpu` only when named, [#818](https://github.com/dandelion-love/ggtts/issues/818)); without a LiteRT file, `ggml`. On Android builds with LiteRT the default model's codec brings its LiteRT export as `load.codec_litert` when none is given, so an unset runtime decodes there on the GPU. That holds only where the process can load an OpenCL driver (`libOpenCL.so`, `libOpenCL-pixel.so` or `libOpenCL-car.so`; an app must declare it with `<uses-native-library>`). Without one, LiteRT's GPU would run on OpenGL, which is unchecked against ggml and whose memory grew over a long read until the app was killed. So an unset or `auto` runtime decodes with `ggml`, with a load notice saying why, and a named GPU runtime is used with a warning ([#853](https://github.com/dandelion-love/ggtts/issues/853)). The check only asks whether a driver library opens: a stub `libOpenCL.so`, or a driver whose context creation fails, still lets LiteRT fall back to OpenGL, and this rule does not catch that. The engine's `backend` (in the capabilities statement and every record) names the one that loaded, for example `ggml-cpu+litert-gpu-fp16`. A runtime named here is used or refused, never swapped, except for a chunk longer than a LiteRT file holds (below). The values: `ggml`, ggtts's own; `litert-cpu`, Google's LiteRT on the CPU, in builds with the `litert` feature (capabilities list it), from the file `load.codec_litert` names. A file with stateful blocks carries the earlier context across blocks; a whole-window file pads a chunk to the smallest window that holds it. A chunk longer than a whole-window-only file decodes on ggml's decoder instead, loaded the first time one comes and kept, with one `tracing` warning (target `ggtts`, event `long_chunk_fallback`) ([#869](https://github.com/dandelion-love/ggtts/issues/869)); windows of the file's size would not match, since the codec reaches back about 45 s. It decodes through ggml's carried stream, 12 frames at a time with every earlier frame's context kept, so its memory stays flat in the chunk's length (a 416-frame chunk peaked at 0.50 GB resident on a desktop CPU, against 2.73 GB decoded in one graph, which ran a Galaxy Z Fold5 out of memory). Its samples differ from a one-graph ggml decode by at most 670 in 32,767 on two real 410- and 416-frame chunks (4 to 5 on average), from the attention's reduction length. On the Fold5 it is slow: a story chunked at `render.chunk_ceiling` 120 gave first audio after 121 s (the stateful decoder in [#820](https://github.com/dandelion-love/ggtts/issues/820) moves these chunks to the GPU). Never exact (fp16 weights; parity `unmeasured`). `litert-gpu`, LiteRT on the GPU at fp32 precision ([#758](https://github.com/dandelion-love/ggtts/issues/758)), from the same file, which must be exported with the GPU fixes (`codec_export_shared.py` marks it with a `gpufix1` signature; without it LiteRT 2.4.1's GPU decodes wrong with no error, [#747](https://github.com/dandelion-love/ggtts/issues/747)); it needs LiteRT's GPU accelerator `libLiteRtClGlAccelerator.so` beside `libLiteRt.so`, and is refused at load when no GPU accelerator registers, never run on the CPU alone; the CPU runs only the ops the GPU delegate cannot (the codebook lookup and the weights' dequantize, about 170 of each decode size's 1,160). `litert-gpu-fp16`, the same GPU decode at fp16 precision ([#759](https://github.com/dandelion-love/ggtts/issues/759)): the first an unset runtime tries, never what `litert-gpu` runs, with the same file, library and refusals as `litert-gpu`. On a Galaxy Z Fold5 it took about 119 ms per second of audio against fp32's 262, with about half the GPU memory. Its output is measurably different from fp32's (log-mel L1 about 10x the distance between two equivalent decoders, with no rise in ASR errors; `docs/android/knowledge/research/litert-gpu-fp16-decode.md`), and a blind A/B listen of the earlier whole-window decoder heard no difference on 6 of 6 pairs (6 pairs, one voice, one phone GPU, Adreno 740). For the stateful decoder, the owner found one FP16 clip acceptable in an informal unblinded check; broader quality and other GPUs remain unmeasured. Named, a missing library or file is an error naming the option, never a fallback to ggml. |
 | `load.codec_litert` | `--codec-litert` | none; on Android builds with LiteRT, the default model's export when the codec is the release's | A LiteRT codec decoder file. Whole-window signatures `t<N>` decode N frames, while an optional `b<N>` signature carries context between blocks, including longer chunks. The default Android export contains a stateful `b16` signature; it is downloaded and verified like the model files. A file without a stateful signature falls back to ggml for chunks longer than its largest whole window. The selected LiteRT runtime must be built and available; `load.codec` still names the codec GGUF. A file explicitly given by the caller is used instead of the default. |
+| `load.file` | `--file ROLE=PATH` (repeatable) | none | a model file by its role in the engine ([file roles](model-downloads.md#file-roles-what-each-engine-is-loaded-from)), for a role that no option of its own names. `load.model`, `load.codec` and `load.voice` give an engine's first three roles in order. A role the engine does not have is refused, naming the engine's roles |
 
 They are load options because the engine reads them when it opens: to compare settings, load once per setting. The
 reference CLI has no sub-talker settings (its code predictor samples with the talker's temperature, top-k and top-p,
-and no repetition penalty), so the `subtalker_*` keys are ggtts's own. An engine without them (`Capabilities::sampler`
-false: Kitten-TTS 2, the fake engine) refuses each one given, by its key. The C ABI, Python (`options=`) and Kotlin
+and no repetition penalty), so the `subtalker_*` keys are ggtts's own.
+
+Each of these options names the **capability key** it needs (`Descriptor::needs`, written to the schema as
+`x-ggtts-needs`), and an engine declares the keys it has (`Capabilities::has`). An engine without an option's key
+refuses the option given, under the option's own schema key, and the message names the engines that have it, read
+from the engine registry:
+
+| Capability key | Options | Qwen3-TTS | Kitten-TTS 2 | fake | fake-latent |
+|---|---|---|---|---|---|
+| `sampler.tokens` | `load.top_k`, `load.top_p`, `load.repetition_penalty` | yes | no | no | no |
+| `sampler.temperature` | `load.temperature` | yes | no | no | no |
+| `sampler.subtalker` | the seven `load.subtalker_*` options | yes | no | no | no |
+| `language` | `load.language` | yes | no | no | no |
+| `length_cap` | `load.max_frames`, `load.max_audio_s` | yes | no | no | yes |
+| `codec_runtime` | `load.codec_runtime`, `load.codec_litert`, `load.decoder_threads` | yes | no | no | no |
+| `threadpool` | `load.cpu_threadpool` | yes | no | no | no |
+| `flow` | `load.flow_steps`, `load.flow_guidance` | no | no | no | yes |
+| `instruction` | `render.instruction` | some checkpoints | no | no | no |
+| `steering` | `render.steer` | yes | no | no | no |
+| `speakers` | `load.speaker` | yes | no | no | no |
+| `full_head` | `load.kitten_full_head` | no | yes | no | no |
+
+So an engine that takes a temperature and a length cap and no token sampler says exactly that, and
+`load.top_k` on it is refused while `load.temperature` is not.
+
+An engine with the `flow` key also declares the steps and guidance scales it takes and the model's own
+(`Capabilities::flow`, the capability statement's `flow`). A value outside that range is refused under the option's
+key before anything loads. No model engine in this build declares `flow`: Qwen3-TTS has no flow, and Kitten-TTS 2's
+decoder solves a fixed two-step flow, which is not a setting. The latent test engine declares it, so every front
+end's handling of the two options is tested. The C ABI, Python (`options=`) and Kotlin
 (`options`) take them in a load document, and the Android app through the Kotlin binding.
 `crates/ggtts-qwen3-tts/scripts/sampler_parity.sh` checks each against the reference CLI on CPU.
 
@@ -322,9 +356,16 @@ streams and non-streaming or levelled output refuse this mode. Each front end:
 * the C ABI, Python and Kotlin: carried through the render document;
 * the Android app: carried, by handing its document to the Kotlin binding.
 
+`auto` ([#1158](https://github.com/dandelion-love/ggtts/issues/1158)) leaves the choice between `chunk` and `frame`
+to the planner, and runs on every engine. It picks `frame` only when all of these hold: the read goes to a raw stream
+with no read progress; the engine and its loaded decoder stream by frame; the engine declares a cost model; and that
+model predicts no silence longer than `render.max_gap_s`, at its rate and at 1.4 times its step times. Otherwise it
+runs `chunk`. A read with a timing trace, a book, and a read returned whole run `chunk`. The record names `auto`, not
+the unit it picked.
+
 An engine states the units it runs (`Capabilities::stream_units`, `stream_units` in the C ABI's statement); Kitten-TTS 2
-and the fake engine run `chunk` only and refuse frame modes under `render.stream_unit` before anything is drawn, as does a
-stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
+and the fake engine run `chunk` and `auto` only and refuse frame modes under `render.stream_unit` before anything is drawn,
+as does a stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
 
 `render.live_plan` ([#672](https://github.com/dandelion-love/ggtts/issues/672),
 [#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type bool; unset is on; phase render, flags

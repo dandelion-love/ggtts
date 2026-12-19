@@ -29,6 +29,48 @@
     "format": {
       "const": "ggtts-timing/2"
     },
+    "units": {
+      "description": "What the engine's generator hands its decoder, and the unit of frames_generated: one frame is frame_s seconds of audio. Absent for an engine that declares no format. Added within this format version.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "width",
+        "frames_per_step",
+        "frame_s",
+        "step_audio_s",
+        "sample_rate"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "codes",
+            "latents"
+          ]
+        },
+        "width": {
+          "description": "Values per frame: codebooks, or the latent dimension.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "frames_per_step": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "frame_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "step_audio_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "sample_rate": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
     "engine": {
       "type": "string"
     },
@@ -377,6 +419,21 @@
         "max_frames": {
           "type": "integer",
           "minimum": 1
+        },
+        "max_audio_s": {
+          "description": "The cap on one draw in seconds of audio (load.max_audio_s); added within this format version.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "flow_steps": {
+          "description": "A flow engine's solver steps per generation step (load.flow_steps); added within this format version.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "flow_guidance": {
+          "description": "A flow engine's guidance scale (load.flow_guidance); added within this format version.",
+          "type": "number",
+          "minimum": 0
         },
         "language": {
           "enum": [

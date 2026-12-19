@@ -502,7 +502,8 @@ pub const RELEASES: &[&Release] = &[
 ];
 
 /// Every engine that has default files: the release a render of that engine uses when it names no model. An engine
-/// left out renders only from given paths or a named release.
+/// left out renders only from given paths or a named release. The order matters: the first entry is the release a
+/// model picker starts on ([`is_picker_default`]).
 pub const ALL: &[&Defaults] = &[&QWEN3_TTS, &VOXCPM2];
 
 /// The default files of `engine`, if it has any.

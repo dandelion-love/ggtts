@@ -49,7 +49,7 @@ pub fn render_incremental(
         && opts.steer.is_none()
     {
         engine.split().is_some_and(|split| {
-            split.generator.auto_batches() && split.generator.batch_rows() > 1 && split.decoder.sendable().is_some()
+            split.generator.auto_batches() && split.generator.batch_rows() > 1 && split.decoder.contract().sendable
         })
     } else {
         false
@@ -67,6 +67,7 @@ pub fn render_incremental(
         .capabilities()
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
+    crate::pipeline::check_contract(engine, opts)?;
     let profile = *engine.profile();
     let mut planner = crate::rolling_text::RollingText::new(*planning_profile, text);
     planner.set_cancel(obs.cancel.cloned());
@@ -192,6 +193,7 @@ fn render_batched_incremental(
         .capabilities()
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
+    crate::pipeline::check_contract(engine, opts)?;
     let profile = *engine.profile();
     let mut planner = crate::rolling_text::RollingText::new(*planning_profile, text);
     planner.set_cancel(obs.cancel.cloned());

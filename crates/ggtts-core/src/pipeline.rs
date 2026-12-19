@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use crate::audio::{judge_f32, trim_edges_f32, Judgement, Verdict};
 use crate::engine::{
-    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, Generated, Halves, Pcm, Stop,
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, Generated, Halves, Pcm, Stop, Units,
+    UnitsRef,
 };
 use crate::hooks::Hooks;
 use crate::numeric::{log10, mean_f32, pow};
@@ -624,7 +625,9 @@ pub trait Scheduler {
 }
 
 // Scheduling implementations live separately from the render contract and lifecycle.
+mod contract_stream;
 mod scheduling;
+pub use contract_stream::{frame_stream, ContractStream};
 pub(crate) use scheduling::RollingBatched;
 pub use scheduling::{scheduler_named, Auto, Batched, Overlapped, Sequential};
 
@@ -829,6 +832,26 @@ pub fn render_story_streamed(
     render_plan(engine, chunks, &seeds, &mut DurationJudge, opts, obs, output)
 }
 
+/// Refuses what `opts` asks of the loaded engine's decoder that its contract ([`crate::engine::ChunkDecoder::contract`]) lacks,
+/// before anything is drawn: frame streaming from a decoder that takes a whole chunk. The engine's capabilities
+/// say what its family can do before load; the contract says what the decoder that was loaded does.
+pub(crate) fn check_contract(engine: &mut dyn Engine, opts: &RenderOptions) -> Result<(), RenderError> {
+    if !opts.frame_streams() {
+        return Ok(());
+    }
+    let mut caps = engine.capabilities();
+    let contract = Halves::of(engine).decoder().contract();
+    contract.check()?;
+    if !contract.streams_by_frame() {
+        caps.stream_units
+            .retain(|unit| *unit == crate::variants::DEFAULT_STREAM_UNIT);
+        return Err(RenderError::Refused(
+            caps.refusal("render.stream_unit", Some(&opts.stream_unit)),
+        ));
+    }
+    Ok(())
+}
+
 /// Render one planned chunk: each draw at `seeds`' seed for (`index`, draw), generated, decoded and judged, redrawn up
 /// to `opts.redraw` times while `judge` rejects it (the last draw is kept either way), then trimmed to `opts.edge_s`
 /// (unless `opts.trim` is off).
@@ -852,6 +875,7 @@ pub fn render_chunk(
     caps.check_scheduler(&opts.scheduler).map_err(RenderError::Refused)?;
     caps.check_stream_unit(&opts.stream_unit)
         .map_err(RenderError::Refused)?;
+    check_contract(engine, opts)?;
     let profile = *engine.profile();
     let mut halves = Halves::of(engine);
     if opts.all_frame_streams() {
@@ -950,7 +974,9 @@ fn draw_chunk(
             Some(pcm) => pcm,
             None => {
                 let start = std::time::Instant::now();
-                let pcm = halves.decoder().decode(&draw.generated.codes)?;
+                let pcm = halves
+                    .decoder()
+                    .decode(&crate::engine::DecodeRequest::new(&draw.generated.units, draw.seed))?;
                 draw.decoded(DecodeTime::finish(start, None, Duration::ZERO), obs, &mut acc)?;
                 pcm
             }
@@ -970,8 +996,8 @@ struct ChunkDraws {
     /// Batched generation time covers more than one row and must not be reported per piece.
     shared_generate_timing: bool,
     boundaries: PieceBoundaries,
-    /// The last judged draw's samples and codes: the kept one once the chunk is done.
-    kept: Option<(Pcm, Codes)>,
+    /// The last judged draw's samples and units: the kept one once the chunk is done.
+    kept: Option<(Pcm, Units)>,
 }
 
 impl ChunkDraws {
@@ -1079,11 +1105,11 @@ fn generate_draw(
                 return Err(RenderError::CancelUnsupported);
             }
         }
-        let mut stream = decoder.frame_stream()?;
+        let mut stream = frame_stream(decoder, req.seed)?;
         let rate = stream.sample_rate();
         let mut samples: Vec<f32> = Vec::new();
         let mut failed: Option<RenderError> = None;
-        let mut on_frame = |frame: &[u16]| {
+        let mut on_frame = |frame: UnitsRef<'_>| {
             if failed.is_some() {
                 return;
             }
@@ -1225,7 +1251,7 @@ fn judge_draw(
             acc.timings.as_mut().map(|t| &mut t.judge_ns),
         );
     }
-    let frames = generated.codes.n_frames();
+    let frames = generated.units.n_frames();
     if let Some(t0) = t0 {
         events.emit(Event::ChunkEnd {
             chunk,
@@ -1266,7 +1292,7 @@ fn judge_draw(
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);
     }
-    acc.kept = Some((pcm, generated.codes));
+    acc.kept = Some((pcm, generated.units));
     Ok(clean || k == redraws)
 }
 
@@ -1287,12 +1313,14 @@ fn finish_chunk(
         mut boundaries,
         kept,
     } = acc;
-    let (pcm, codes) = kept.expect("at least one draw");
+    let (pcm, units) = kept.expect("at least one draw");
     if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);
     }
     if let Some(observe) = obs.codes.as_mut() {
-        observe(index, draws.last().expect("at least one draw"), &codes);
+        // The codes observer writes codec tokens; latent frames get their own record, not a mislabelled one.
+        let codes = units.codes_for("the codes observer").map_err(RenderError::Engine)?;
+        observe(index, draws.last().expect("at least one draw"), codes);
     }
     let decoded_samples = pcm.samples.len();
     let mut samples = pcm.samples;
@@ -1443,6 +1471,7 @@ pub fn render_kept_plan(
         .capabilities()
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
+    check_contract(engine, opts)?;
     check_layer_hooks(engine, obs)?;
     let profile = *engine.profile();
     let frame_next = std::cell::Cell::new(0usize);
@@ -1531,6 +1560,7 @@ pub(crate) fn render_plan_with_offset(
         .capabilities()
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
+    check_contract(engine, opts)?;
     // `auto` runs every-chunk frame streaming in order, as sequential does (#800).
     if opts.all_frame_streams() && !matches!(scheduler.name(), "sequential" | "auto") {
         return Err(RenderError::Refused(crate::options::Refusal::new(

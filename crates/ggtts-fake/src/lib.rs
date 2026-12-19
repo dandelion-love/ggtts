@@ -31,12 +31,28 @@ use ggtts_core::hooks::{Hooks, Step as HookStep, Wants};
 use std::collections::HashMap;
 
 use ggtts_core::engine::{
-    refuse_instruction, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop,
+    refuse_instruction, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop, UnitFormat,
+    UnitKind,
 };
 use ggtts_core::profile::Profile;
 use ggtts_core::text::cjk_len;
 use ggtts_core::trace::{Event, Events, NullEvents};
 
+pub mod latent;
+
+/// Whether `name` is a scripted engine: one the registry ([`ggtts_core::engines`]) says needs no model files.
+pub fn is_scripted(name: &str) -> bool {
+    ggtts_core::engines::is_scripted(name)
+}
+
+/// The scripted engine `name`, or `None` for any other name: the one place a front end opens one.
+pub fn scripted(name: &str) -> Option<Box<dyn ggtts_core::engine::Engine + Send>> {
+    match name {
+        "fake" => Some(Box::new(FakeEngine::default())),
+        latent::FAMILY => Some(Box::new(latent::LatentFake::new(2))),
+        _ => None,
+    }
+}
 pub mod signal;
 
 /// Silence before the tone, in seconds.
@@ -210,6 +226,17 @@ impl Engine for FakeEngine {
         &self.profile
     }
 
+    /// Codec tokens shaped like Qwen3-TTS's, which this engine stands in for.
+    fn unit_format(&self) -> Option<UnitFormat> {
+        Some(UnitFormat {
+            kind: UnitKind::Codes,
+            width: CODEBOOKS,
+            frames_per_step: 1,
+            step_audio_s: 1.0 / FRAME_RATE,
+            sample_rate: SAMPLE_RATE,
+        })
+    }
+
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.generate_traced(req, &mut NullEvents)
     }
@@ -310,16 +337,24 @@ impl Engine for FakeEngine {
             sample_rate: shape.sample_rate.unwrap_or(SAMPLE_RATE),
             spike: shape.spike,
         });
-        Ok(Generated {
-            codes: Codes {
+        Ok(Generated::codes(
+            Codes {
                 codebooks: CODEBOOKS,
                 frames,
             },
-            stop: Stop::Eos,
-        })
+            Stop::Eos,
+        ))
     }
 
-    fn decode(&mut self, _codes: &Codes) -> Result<Pcm, EngineError> {
+    /// A whole chunk at once, on the generating thread: it decodes only right after its own generate. Its rate is
+    /// the draw's shape's, so only a decode tells it.
+    fn decode_contract(&mut self) -> ggtts_core::engine::DecodeContract {
+        ggtts_core::engine::DecodeContract::whole_chunk(0)
+    }
+
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let units = req.units;
+        units.codes_for("the fake engine's decoder")?;
         let p = self
             .pending
             .take()

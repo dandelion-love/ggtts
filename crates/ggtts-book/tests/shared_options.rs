@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use common::nested;
 use ggtts_book::render::{render_command_options, LoadedEngine};
-use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm};
+use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm};
 use ggtts_core::profile::Profile;
 use ggtts_fake::FakeEngine;
 use serde_json::Value;
@@ -55,8 +55,8 @@ impl Engine for Recording {
         };
         self.inner.generate(&plain)
     }
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-        self.inner.decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.inner.decode(req)
     }
 }
 
@@ -408,4 +408,51 @@ fn book_render_refuses_adaptive_playback_before_opening_or_loading() {
     let error =
         render_command_options(Path::new("missing.epub"), &options, || panic!("loader must not run")).unwrap_err();
     assert!(error.contains("output.adaptive_buffer_ms"), "{error}");
+}
+
+/// A book renders on an engine whose units are latent frames, at that engine's own sample rate: the chapter files
+/// carry the rate the engine decoded at, not the codec engines'.
+#[test]
+fn a_book_renders_on_the_latent_engine_at_its_own_rate() {
+    use ggtts_fake::latent::{FAMILY, SAMPLE_RATE};
+    let d = dir("latent");
+    let book = nested().write_temp("options-latent");
+    let out = d.join("out");
+    let args = [
+        book.to_string_lossy().into_owned(),
+        "--out".into(),
+        out.to_string_lossy().into_owned(),
+        "--engine".into(),
+        FAMILY.into(),
+    ];
+    let (path, options) = ggtts_book::options::parse("render", &args, &|_| None).unwrap();
+    let report = render_command_options(&path, &options, || {
+        Ok(LoadedEngine {
+            engine: ggtts_fake::scripted(FAMILY).unwrap(),
+            files: Vec::new(),
+            speaker: None,
+        })
+    })
+    .unwrap();
+    let rendered: u64 = chapters(&report).iter().map(|c| c.1).sum();
+    assert!(rendered > 3, "the fixture book renders chunks");
+    let mut files = 0;
+    let mut stack = vec![out.clone()];
+    while let Some(folder) = stack.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|e| e == "flac") {
+                let f = std::fs::read(&p).unwrap();
+                assert_eq!(&f[..4], b"fLaC");
+                let rate = (u32::from(f[18]) << 12) | (u32::from(f[19]) << 4) | (u32::from(f[20]) >> 4);
+                assert_eq!(rate, SAMPLE_RATE, "{}", p.display());
+                files += 1;
+            }
+        }
+    }
+    assert!(files > 0, "the book wrote no chapter audio");
+    std::fs::remove_dir_all(&d).ok();
+    std::fs::remove_dir_all(book.parent().unwrap()).ok();
 }

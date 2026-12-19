@@ -98,51 +98,9 @@ pub fn batch_graph_rows(requests: usize, rows: usize) -> usize {
     }
 }
 
-/// `story-v1/qwen3-tts`: the story path's numbers for Qwen3-TTS (render spec sections 1 to 7).
-///
-/// Every number is part of the protocol. Changing one is a new protocol version, with a changed set of pipeline
-/// cases.
-pub const PROFILE: Profile = Profile {
-    name: "story-v1/qwen3-tts",
-    protocol: "story-v1",
-    story_ceiling: 45,
-    passage_ceiling: 26,
-    min_chunk_chars: 4,
-    // ASCII punctuation, quotes and `……` are not split points.
-    split_marks: &['，', '。', '、', '；', '：', '！', '？'],
-    unmarked_joiner: '，',
-    // The 1.7B merges whole sentences up to the ceiling, as it always has.
-    split_at_sentence_end: false,
-    sentence_end_marks: &['。', '！', '？'],
-    first_chunk_ceiling: 0,
-    balance_rows: 0,
-    balance_opening: 0,
-    stream_rate: ggtts_core::planning::StreamRate::UNKNOWN,
-    // Zero: every chunk is its first draw, defects and all.
-    redraw: 0,
-    edge_s: 0.12,
-    top_db: 40.0,
-    runaway_spc: 0.60,
-    silent_spc: 0.07,
-    pauses: &[
-        ("，", 0.20),
-        ("、", 0.16),
-        ("：", 0.30),
-        ("；", 0.32),
-        ("。", 0.48),
-        ("！", 0.48),
-        ("？", 0.50),
-    ],
-    default_pause_s: 0.18,
-    para_extra_s: 0.45,
-    // Set with the stream rate where the voice batches ([`BATCH_HOLDS`]).
-    hold_clause_s: 0.0,
-    hold_sentence_s: 0.0,
-    objectives: ggtts_core::planning::Objectives::DEFAULT,
-    target_rms_db: -20.0,
-    level_floor: 1e-3,
-    clip: 0.999,
-};
+/// `story-v1/qwen3-tts`: the profile this engine renders stories with. It is the engine registry's
+/// ([`ggtts_core::engines::QWEN3_TTS_PROFILE`]), where its measurements are recorded.
+pub const PROFILE: Profile = ggtts_core::engines::QWEN3_TTS_PROFILE;
 
 /// `story-v1/qwen3-tts-0b6`: the 0.6B's chunking. It is [`PROFILE`] with every sentence end closing its chunk: the
 /// 0.6B skips words far more often than the 1.7B when several short sentences share one chunk. The ceiling stays

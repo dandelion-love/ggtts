@@ -19,7 +19,7 @@ pub use ggtts_load::binding::{
     guard, Device, Fail, ERR_ARG, ERR_BUSY, ERR_ENGINE, ERR_HANDLE, ERR_PANIC, ERR_STOPPED, OK,
 };
 /// The engines a build can load, by name, besides the test engines.
-pub use ggtts_load::ENGINES;
+pub use ggtts_load::model_engines;
 
 /// The seed a render uses when given none, as `ggtts-render`.
 pub use ggtts_load::binding::DEFAULT_SEED;
@@ -594,9 +594,9 @@ mod tests {
         }
         fn decode(
             &mut self,
-            codes: &ggtts_core::engine::Codes,
+            req: &ggtts_core::engine::DecodeRequest<'_>,
         ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
-            self.inner.decode(codes)
+            self.inner.decode(req)
         }
     }
 
@@ -774,9 +774,9 @@ mod tests {
         }
         fn decode(
             &mut self,
-            codes: &ggtts_core::engine::Codes,
+            req: &ggtts_core::engine::DecodeRequest<'_>,
         ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
-            self.0.decode(codes)
+            self.0.decode(req)
         }
     }
 
@@ -836,9 +836,9 @@ mod tests {
             }
             fn decode(
                 &mut self,
-                codes: &ggtts_core::engine::Codes,
+                req: &ggtts_core::engine::DecodeRequest<'_>,
             ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
-                self.0.decode(codes)
+                self.0.decode(req)
             }
         }
         for instruction in [Some("Speak slowly."), None] {

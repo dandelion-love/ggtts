@@ -211,12 +211,14 @@ pub fn plan_book(profile: &Profile, book: &Book, seed_root: &str) -> Result<Vec<
 /// rather than guessed.
 pub fn engine_profile(engine: &str) -> Result<Profile, String> {
     match engine {
-        "qwen3-tts" | "fake" => Ok(ggtts_qwen3_tts::PROFILE),
+        // The book's own limit, not the registry's: it has never rendered this engine.
         "kitten-tts-2" => Err(
             "engine kitten-tts-2: its profile is compiled only with the ggml feature, which ggtts-book does not build \
              with yet"
                 .to_string(),
         ),
-        other => Err(format!("unknown engine {other:?}: expected qwen3-tts or fake")),
+        other => ggtts_core::engines::row(other)
+            .map(|r| *r.profile)
+            .ok_or_else(|| ggtts_core::engines::unknown(other)),
     }
 }

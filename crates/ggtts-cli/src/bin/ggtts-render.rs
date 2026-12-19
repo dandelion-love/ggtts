@@ -419,10 +419,6 @@ fn refusal_settings(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Lo
 const TEXT_HOLD: &str = "--stream-level-seconds (output.stream_level_seconds): --text renders one chunk, and the \
 stream levels it by its own gain whatever the hold; give it with --story";
 
-/// The model engines this binary can carry, by architecture name: `load_engine` has an arm for each, and
-/// `engine_lines` lists them when the build has them. `every_engine_has_a_load_arm` holds the two together.
-const ENGINES: &[&str] = &["qwen3-tts", "kitten-tts-2"];
-
 #[cfg(feature = "ggml")]
 fn qwen_voice(a: &Options) -> Result<ggtts_qwen3_tts::engine::Voice, String> {
     let device = a.load.device.as_deref().unwrap_or("cpu");
@@ -444,10 +440,24 @@ fn qwen_voice(a: &Options) -> Result<ggtts_qwen3_tts::engine::Voice, String> {
 /// not hidden.
 fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>, String> {
     let threads = a.load.threads.unwrap_or(4);
+    // The files the engine's registry row requires, refused by role before anything is opened.
+    #[cfg(feature = "ggml")]
+    {
+        let missing = ggtts_core::engines::row(name).and_then(|row| {
+            row.first_missing(|role| match role {
+                "codec" => a.load.codec.is_some(),
+                "voice" => a.load.voice.is_some(),
+                _ => true,
+            })
+        });
+        if let Some(missing) = missing {
+            return Err(missing);
+        }
+    }
     match name {
         #[cfg(feature = "ggml")]
         "qwen3-tts" => {
-            let codec = a.load.codec.as_ref().ok_or("the qwen3-tts engine needs --codec")?;
+            let codec = a.load.codec.as_ref().ok_or("no codec file")?;
             let voice = qwen_voice(a)?;
             // A checkpoint that takes no instruction refuses one while loading, before anything is rendered.
             let e = ggtts_qwen3_tts::engine::Qwen3Tts::load_with_reference(
@@ -469,12 +479,8 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
         // Kitten-TTS 2: --model is the LM GGUF, --codec the S3Gen GGUF, --voice the reference (`ggtts-kitten prepare`).
         #[cfg(feature = "ggml")]
         "kitten-tts-2" => {
-            let codec = a.load.codec.as_ref().ok_or(
-                "the kitten-tts-2 engine needs --codec, the S3Gen GGUF that ggtts-kitten-convert --s3gen writes",
-            )?;
-            let voice = a.load.voice.as_ref().ok_or(
-                "the kitten-tts-2 engine needs --voice, a reference voice JSON that ggtts-kitten prepare writes",
-            )?;
+            let codec = a.load.codec.as_ref().ok_or("no codec file")?;
+            let voice = a.load.voice.as_ref().ok_or("no voice file")?;
             let device = match a.load.device.as_deref().unwrap_or("cpu") {
                 "cuda" => ggtts_kitten::backend::Device::Cuda,
                 _ => ggtts_kitten::backend::Device::Cpu,
@@ -485,12 +491,14 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
             })
         }
         #[cfg(not(feature = "ggml"))]
-        name if ENGINES.contains(&name) => {
+        name if ggtts_core::engines::row(name).is_some_and(|r| !r.scripted) => {
             let _ = (threads, model, &a.load.voice);
             Err("this build has no engines: rebuild with --features ggml".into())
         }
-        "fake" => Ok(Box::new(ggtts_fake::FakeEngine::default())),
-        other => Err(format!("no engine for architecture {other:?}")),
+        other => match ggtts_fake::scripted(other) {
+            Some(e) => Ok(e),
+            None => Err(ggtts_core::engines::unknown(other)),
+        },
     }
 }
 
@@ -552,7 +560,7 @@ fn resolve_models_with(
     }
     let given = [a.model.clone(), a.codec.clone(), a.voice.clone()];
     let Some(defaults) = named.or_else(|| ggtts_models::defaults_for(name)) else {
-        if a.model.is_none() && name != "fake" {
+        if a.model.is_none() && !ggtts_fake::is_scripted(name) {
             return Err(format!(
                 "--model is required: the {name} engine has no default model files"
             ));
@@ -971,14 +979,15 @@ fn render_with_models(
         // A Qwen3-TTS model given as a file plans with the chunking its header declares; one not yet downloaded
         // plans with the default and is planned again once loaded, below.
         let base = match name.as_str() {
-            "fake" => *ggtts_fake::FakeEngine::default().profile(),
             "qwen3-tts" => match a.load.model.as_deref().filter(|m| m.is_file()) {
                 Some(m) => ggtts_qwen3_tts::profile_of_file(m).map_err(|e| format!("{}: {e}", m.display()))?,
                 None => ggtts_qwen3_tts::PROFILE,
             },
-            #[cfg(feature = "ggml")]
-            "kitten-tts-2" => ggtts_kitten::engine::PROFILE,
-            _ => return Err(format!("no available profile for architecture {name:?}")),
+            // Every other engine plans with its registry row's profile.
+            other => match ggtts_core::engines::row(other) {
+                Some(row) => *row.profile,
+                None => return Err(ggtts_core::engines::unknown(other)),
+            },
         };
         // A read streamed to a listener (`--stream`) is planned so it plays without gaps; one written to a file only
         // keeps the full-speed plan (#672).
@@ -1134,6 +1143,9 @@ fn render_with_models(
             .transpose()?;
         let mut codes_error: Option<String> = None;
         let family = engine.info().family.clone();
+        // The codes file holds codec tokens, so its observer is attached only when one is asked for: an engine of
+        // latent frames then renders, and is refused only where --codes names a file it cannot fill.
+        let wants_codes = codes_out.is_some();
         let mut write_codes = |chunk: usize, draw: &DrawRecord, codes: &Codes| {
             let Some(w) = codes_out.as_mut() else { return };
             if codes_error.is_some() {
@@ -1152,9 +1164,10 @@ fn render_with_models(
             &chunks,
         ));
         let mut on_start = |ran: &'static str| read_log.borrow_mut().started(ran);
-        let mut observers = Observers::new(&mut events, &mut hooks)
-            .with_codes(&mut write_codes)
-            .with_on_start(&mut on_start);
+        let mut observers = Observers::new(&mut events, &mut hooks).with_on_start(&mut on_start);
+        if wants_codes {
+            observers = observers.with_codes(&mut write_codes);
+        }
         if let Some(stats) = &stats {
             observers = observers.with_layer_stats(stats.clone());
         }
@@ -1405,7 +1418,7 @@ fn render_with_models(
         if let Some(path) = &a.observe.feedback_page {
             let audio = written.as_deref().ok_or("--feedback-page: audio was not written")?;
             let audio_hash = ggtts_models::sha256_file(audio)?;
-            if engine_info.family != "fake" && model_files.is_empty() {
+            if !ggtts_fake::is_scripted(&engine_info.family) && model_files.is_empty() {
                 return Err("--feedback-page: model provenance is unavailable".into());
             }
             let id = format!("read-{}", &audio_hash[..24]);
@@ -1624,7 +1637,11 @@ fn engine_lines() -> Vec<String> {
     if cfg!(feature = "cuda") {
         backends.push("cuda");
     }
-    let engines: &[&str] = if cfg!(feature = "ggml") { ENGINES } else { &[] };
+    let engines: Vec<&str> = if cfg!(feature = "ggml") {
+        ggtts_core::engines::model_engines()
+    } else {
+        Vec::new()
+    };
     if engines.is_empty() {
         return vec!["engines: none (built without the ggml feature)".into()];
     }
@@ -1742,7 +1759,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ggtts_core::engine::{ChunkRequest, Codes, EngineError, EngineInfo, Generated, Pcm};
+    use ggtts_core::engine::{ChunkRequest, EngineError, EngineInfo, Generated, Pcm};
     use ggtts_core::profile::Profile;
 
     /// A command line as `ggtts-render` reads it, with no environment, refused in its own words.
@@ -2031,8 +2048,8 @@ mod tests {
             fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
                 self.inner.generate(req)
             }
-            fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-                self.inner.decode(codes)
+            fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+                self.inner.decode(req)
             }
         }
         let root = std::env::temp_dir().join(format!("ggtts-engine-drop-{}", std::process::id()));
@@ -2174,8 +2191,8 @@ mod tests {
                 ..*req
             })
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-            self.inner.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.inner.decode(req)
         }
     }
 
@@ -2305,7 +2322,7 @@ mod tests {
         fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
             self.inner.generate(req)
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
             self.calls += 1;
             if self.all_empty || self.calls == 1 {
                 Ok(Pcm {
@@ -2313,7 +2330,7 @@ mod tests {
                     sample_rate: 24_000,
                 })
             } else {
-                self.inner.decode(codes)
+                self.inner.decode(req)
             }
         }
     }
@@ -2826,12 +2843,12 @@ mod tests {
                 .err()
                 .unwrap_or_default()
         };
-        for name in ENGINES {
+        for name in ggtts_core::engines::model_engines() {
             let err = refused(name);
             assert!(!err.is_empty(), "{name}: loaded with no model");
-            assert!(!err.starts_with("no engine for architecture"), "{name}: {err}");
+            assert!(!err.starts_with("unknown engine"), "{name}: {err}");
         }
-        assert!(refused("not-an-engine").starts_with("no engine for architecture"));
+        assert_eq!(refused("not-an-engine"), ggtts_core::engines::unknown("not-an-engine"));
     }
 
     /// The fake engine, recording each request's steering record and rendering as if unsteered. A stand-in for the
@@ -2861,8 +2878,8 @@ mod tests {
                 ..*req
             })
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-            self.inner.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.inner.decode(req)
         }
     }
 
@@ -3133,7 +3150,7 @@ mod tests {
 mod text_path {
     use super::*;
     use ggtts_core::capabilities::Capabilities;
-    use ggtts_core::engine::{ChunkRequest, Codes, EngineError, EngineInfo, Generated, Pcm};
+    use ggtts_core::engine::{ChunkRequest, EngineError, EngineInfo, Generated, Pcm};
     use ggtts_core::flac::to_i16;
     use ggtts_core::profile::Profile;
     use std::cell::RefCell;
@@ -3162,9 +3179,9 @@ mod text_path {
                 .push((req.text.to_string(), req.seed, req.chunk, req.draw));
             self.inner.generate(req)
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
             // A quarter of the fake's amplitude, so a level step would change every sample.
-            let mut pcm = self.inner.decode(codes)?;
+            let mut pcm = self.inner.decode(req)?;
             pcm.samples.iter_mut().for_each(|x| *x *= 0.25);
             self.decoded.borrow_mut().push(pcm.samples.clone());
             Ok(pcm)
@@ -3286,8 +3303,8 @@ mod text_path {
                 self.inner.generate(req)
             }
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-            self.inner.decode(codes)
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.inner.decode(req)
         }
     }
 

@@ -349,6 +349,12 @@ void main() {
         'format': 'ggtts-voxcpm-voice-v1',
         'clip': 'audio.wav',
       });
+      // Two references in one folder: each record names its own clip.
+      final other = File('${dir.path}/other.flac')..writeAsStringSync('fLaC');
+      final second = await writeClipVoiceRecord(saved('二', other.path));
+      expect(second, isNot(record));
+      expect(jsonDecode(File(second).readAsStringSync())['clip'], 'other.flac');
+      expect(jsonDecode(File(record).readAsStringSync())['clip'], 'audio.wav');
       // A compressed clip is not one such an engine reads.
       expect(
         () => writeClipVoiceRecord(saved('你好', '${dir.path}/audio.m4a')),

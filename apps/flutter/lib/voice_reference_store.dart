@@ -104,13 +104,15 @@ String? referenceFamilyOf(Map<String, Object?>? caps) {
 
 /// The file an engine that clones from the clip itself is given as
 /// `load.voice`: a record beside the saved clip naming it and, when the
-/// reference has one, its transcript. Such an engine reads WAV and FLAC.
+/// reference has one, its transcript. Such an engine reads WAV and FLAC. The
+/// record is named for its clip (`<clip>.voice.json`), so two references
+/// saved in one folder each keep their own.
 Future<String> writeClipVoiceRecord(VoiceReference item) async {
   final clip = File(item.sample.path);
   final name = clip.uri.pathSegments.last;
   final ext = name.split('.').last.toLowerCase();
   if (ext != 'wav' && ext != 'flac') throw const FormatException('format');
-  final record = File('${clip.parent.path}/clip-voice.json');
+  final record = File('${clip.parent.path}/$name.voice.json');
   final transcript = item.transcript.trim();
   final temp = File('${record.path}.tmp');
   await temp.writeAsString(

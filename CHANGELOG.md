@@ -70,6 +70,10 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
   flow_litert=PATH`, and it follows `--codec-runtime` as the decoder does. It must answer fixed inputs within 2e-2
   of the ggml flow head, for one row and four, before it is used, and the engine's `backend` names it
   (`+flow-litert-cpu`). Without the file nothing changes.
+- On the CPU, VoxCPM's LiteRT decoder and flow head keep their packed weights under the cache root's `litert/`
+  (`load.cache_dir`), as Qwen3-TTS's decoder does, so a later load maps them instead of packing them again. The
+  LiteRT decoder now takes the thread count the ggml decoder would take beside generation, so the two no longer ask
+  for more CPUs than the process has. The samples are unchanged.
 
 ### Live reads planned from a step cost the engine supplies
 

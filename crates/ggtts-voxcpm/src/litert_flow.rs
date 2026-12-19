@@ -46,17 +46,38 @@ impl LiteRtFlow {
 
     /// [`load`](Self::load) with the runtime library named: for a check that a missing library is refused.
     pub fn load_from(library: &str, tflite: &Path, accel: Accel, threads: i32) -> Result<Self, String> {
-        Self::load_inner(library, tflite, accel, threads).map_err(|e| accel.reword(e).0)
+        Self::load_with(library, tflite, accel, threads, None)
     }
 
-    fn load_inner(library: &str, tflite: &Path, accel: Accel, threads: i32) -> Result<Self, EngineError> {
+    /// [`load_from`](Self::load_from) with a weight cache folder, as [`crate::litert::LiteRtVae::load_with`].
+    pub fn load_with(
+        library: &str,
+        tflite: &Path,
+        accel: Accel,
+        threads: i32,
+        cache: Option<&Path>,
+    ) -> Result<Self, String> {
+        Self::load_inner(library, tflite, accel, threads, cache).map_err(|e| accel.reword(e).0)
+    }
+
+    fn load_inner(
+        library: &str,
+        tflite: &Path,
+        accel: Accel,
+        threads: i32,
+        cache: Option<&Path>,
+    ) -> Result<Self, EngineError> {
         if !tflite.is_file() {
             return Err(err(format!(
                 "the LiteRT flow head file {} does not exist (load.file flow_litert)",
                 tflite.display()
             )));
         }
-        let rt = Compiled::load(library, tflite, accel, threads, None, |_| Ok(()))?;
+        let cache = match accel {
+            Accel::Cpu => cache.and_then(|dir| ggtts_litert::cache_file(dir, tflite)),
+            _ => None,
+        };
+        let rt = Compiled::load(library, tflite, accel, threads, cache.as_deref(), |_| Ok(()))?;
         // SAFETY: the model is loaded.
         let keys = unsafe { rt.signature_keys()? };
         let mut f = Self {

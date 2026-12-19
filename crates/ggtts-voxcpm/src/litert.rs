@@ -52,7 +52,20 @@ impl LiteRtVae {
 
     /// [`load`](Self::load) with the runtime library named: for a check that a missing library is refused.
     pub fn load_from(library: &str, tflite: &Path, accel: Accel, threads: i32) -> Result<Self, String> {
-        Self::load_inner(library, tflite, accel, threads).map_err(|e| accel.reword(e).0)
+        Self::load_with(library, tflite, accel, threads, None)
+    }
+
+    /// [`load_from`](Self::load_from) with a weight cache: on the CPU, XNNPACK's packed weights are kept in a file in
+    /// the folder `cache` between loads ([`ggtts_litert::cache_file`]), so a later load maps them instead of packing
+    /// them again. The GPU uses none. The samples do not depend on it.
+    pub fn load_with(
+        library: &str,
+        tflite: &Path,
+        accel: Accel,
+        threads: i32,
+        cache: Option<&Path>,
+    ) -> Result<Self, String> {
+        Self::load_inner(library, tflite, accel, threads, cache).map_err(|e| accel.reword(e).0)
     }
 
     fn load_inner(
@@ -60,6 +73,7 @@ impl LiteRtVae {
         tflite: &Path,
         accel: Accel,
         threads: i32,
+        cache: Option<&Path>,
     ) -> Result<Self, ggtts_core::engine::EngineError> {
         use ggtts_litert::err;
         if !tflite.is_file() {
@@ -68,7 +82,11 @@ impl LiteRtVae {
                 tflite.display()
             )));
         }
-        let rt = Compiled::load(library, tflite, accel, threads, None, |_| Ok(()))?;
+        let cache = match accel {
+            Accel::Cpu => cache.and_then(|dir| ggtts_litert::cache_file(dir, tflite)),
+            _ => None,
+        };
+        let rt = Compiled::load(library, tflite, accel, threads, cache.as_deref(), |_| Ok(()))?;
         // SAFETY: the model is loaded.
         let keys = unsafe { rt.signature_keys()? };
         let mut v = Self {

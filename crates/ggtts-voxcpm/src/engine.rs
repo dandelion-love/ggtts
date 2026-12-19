@@ -453,6 +453,16 @@ pub struct DecoderChoice {
     pub litert: Option<std::path::PathBuf>,
     /// VoxCPM2's flow head exported to LiteRT (`scripts/litert/voxcpm_flow_export.py`).
     pub flow_litert: Option<std::path::PathBuf>,
+    /// The folder LiteRT keeps each part's packed CPU weights in between loads (`litert` under `load.cache_dir`, as
+    /// for Qwen3-TTS's decoder); `None` packs them in memory on every load. The samples do not depend on it.
+    pub litert_cache: Option<std::path::PathBuf>,
+}
+
+/// The CPU threads VoxCPM's LiteRT decoder is compiled with: the count the ggml decoder would take beside a generator
+/// of `generator` threads on `allowed` CPUs ([`crate::backend::compute_threads`]). LiteRT fixes its threads when it
+/// compiles, so the cap is read once, at load, where ggml's is read at every decode.
+pub fn litert_decoder_threads(decoder: usize, generator: usize, allowed: usize) -> usize {
+    crate::backend::compute_threads(decoder.max(1) as i32, Some(generator.max(1) as i32), allowed).max(1) as usize
 }
 
 /// The file role a load gives VoxCPM2's flow head export by (`load.file flow_litert=PATH`).
@@ -637,7 +647,8 @@ impl VoxCpm {
             }
         })?;
         let (dim, patch, rate) = (vae.latent_dim(), vae.config.patch_size as usize, vae.sample_rate());
-        let chosen = choose_decoder(vae, runtime, decoder_threads, LITERT_LIBRARY)?;
+        let litert_threads = litert_decoder_threads(decoder_threads, threads, ggtts_ggml_sys::allowed_cpus_now());
+        let chosen = choose_decoder(vae, runtime, litert_threads, LITERT_LIBRARY)?;
         let runtime_name = chosen.runtime;
         let voice = match voice {
             Some(at) => {
@@ -734,7 +745,7 @@ fn choose_flow(
         &runtime::auto_tries(cfg!(all(feature = "litert", unix))),
         |name| match name {
             runtime::GGML => Ok(None),
-            _ => open_flow(name, file, threads, library).map(Some),
+            _ => open_flow(name, file, threads, choice.litert_cache.as_deref(), library).map(Some),
         },
         |_, candidate| match candidate {
             Some(head) => runtime::check_flow(
@@ -760,14 +771,22 @@ fn open_flow(
     name: &'static str,
     file: &Path,
     threads: usize,
+    cache: Option<&Path>,
     library: &str,
 ) -> Result<Box<dyn runtime::FlowHead>, String> {
-    crate::litert_flow::LiteRtFlow::load_from(library, file, litert_accel(name)?, threads as i32)
+    // The flow head is part of generation, so it takes the generator's threads, as ggml's flow head does.
+    crate::litert_flow::LiteRtFlow::load_with(library, file, litert_accel(name)?, threads as i32, cache)
         .map(|f| Box::new(f) as Box<dyn runtime::FlowHead>)
 }
 
 #[cfg(not(all(feature = "litert", unix)))]
-fn open_flow(name: &'static str, _: &Path, _: usize, _: &str) -> Result<Box<dyn runtime::FlowHead>, String> {
+fn open_flow(
+    name: &'static str,
+    _: &Path,
+    _: usize,
+    _: Option<&Path>,
+    _: &str,
+) -> Result<Box<dyn runtime::FlowHead>, String> {
     Err(format!(
         "load.codec_runtime {name}: this build has no LiteRT (rebuild with --features litert)"
     ))
@@ -837,7 +856,8 @@ const LITERT_LIBRARY: &str = "libLiteRt.so";
 fn open_litert(name: &'static str, decoder: &DecoderChoice, threads: usize, library: &str) -> Result<Audio, String> {
     let accel = litert_accel(name)?;
     let file = decoder.litert.as_deref().ok_or("no load.codec_litert file")?;
-    crate::litert::LiteRtVae::load_from(library, file, accel, threads as i32).map(|v| Audio::LiteRt(Box::new(v)))
+    crate::litert::LiteRtVae::load_with(library, file, accel, threads as i32, decoder.litert_cache.as_deref())
+        .map(|v| Audio::LiteRt(Box::new(v)))
 }
 
 /// The LiteRT accelerator a `load.codec_runtime` value names.
@@ -952,7 +972,25 @@ impl Engine for VoxCpm {
 
 #[cfg(test)]
 mod decoder_thread_tests {
-    use super::decoder_threads;
+    use super::{decoder_threads, litert_decoder_threads};
+
+    /// LiteRT's decoder takes the count the ggml decoder takes beside the generator, so the two leave each other
+    /// the CPUs ggml's would; alone on enough CPUs it keeps its count.
+    #[test]
+    fn the_litert_decoder_takes_the_ggml_decoders_count_beside_the_generator() {
+        for allowed in [1usize, 2, 4, 8] {
+            for generator in 1..=allowed {
+                for decoder in 1..=allowed {
+                    let want = crate::backend::compute_threads(decoder as i32, Some(generator as i32), allowed);
+                    assert_eq!(litert_decoder_threads(decoder, generator, allowed), want as usize);
+                }
+            }
+        }
+        // Four of each on four CPUs: the decoder gives up what the generator holds.
+        assert!(litert_decoder_threads(4, 4, 4) < 4);
+        assert_eq!(litert_decoder_threads(2, 2, 8), 2);
+        assert_eq!(litert_decoder_threads(0, 0, 1), 1);
+    }
 
     #[test]
     fn the_decoder_takes_the_load_threads_or_the_count_given() {
@@ -1010,6 +1048,7 @@ mod decoder_choice {
             runtime: runtime.map(str::to_string),
             litert,
             flow_litert: None,
+            litert_cache: None,
         }
     }
 

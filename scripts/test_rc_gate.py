@@ -415,6 +415,143 @@ class GateTest(unittest.TestCase):
         self.assertEqual(verdict["status"], "fail")
         self.assertIn("story-154 / story start: RTF 0.60 -> 0.90", verdict["problems"][0])
 
+    def engine_report(self, root, family, changes=None):
+        """regression_report with every read marked as the engine log marks it: read by `family`."""
+        path, flows, model = self.regression_report(root, changes)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for flow in data["flows"]:
+            for read in flow.get("reads") or []:
+                read.setdefault("engine", {})["family"] = family
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path, flows, model
+
+    def test_each_engine_is_compared_with_its_own_baseline(self):
+        root = Path(__file__).resolve().parents[1]
+        check = GATED_SPEED_CHECK(root)
+        df = check.__globals__
+        fixture = df["load_baselines"](FIXTURE_BASELINES)
+        # The engine's log names the family at each read's start, and the read keeps it.
+        start = 1_700_000_000.0
+        log = [f"{start:.3f}  1234  1250 I ggtts   : read start: scheduler batched, stream unit chunk, backend "
+               'ggml-cpu, 1 chunks of [15] characterscomponent="render"event="start"fields_json='
+               + json.dumps({"backend": "ggml-cpu", "settings": {"engine": "voxcpm"}}),
+               f"{start + 3:.3f}  1234  1250 I ggtts   : read done: 1 pieces, 3.00 s of audio in 2.50 s of engine time "
+               '(RTF 0.833; 2.50 s wall)component="render"event="end"fields_json={"rtf":0.833}']
+        reads = df["engine_reads"](log)
+        self.assertEqual([r["family"] for r in reads], ["voxcpm"])
+        flows = [{"name": "short-line", "reads": [{"label": "short line", "characters": 15,
+                                                    "started_epoch_ms": start * 1000,
+                                                    "ended_epoch_ms": (start + 5) * 1000}]}]
+        self.assertEqual(df["attach_engine"](flows, reads), 1)
+        self.assertEqual(df["report_engine"]({"flows": flows}), ("voxcpm", None))
+        # A report from before the log named the engine is the first engine's.
+        self.assertEqual(df["report_engine"]({"flows": [{"name": "f", "reads": [{"label": "r"}]}]}),
+                         (df["DEFAULT_ENGINE"], None))
+
+        # AC5: an engine with no baseline on the phone is unmeasured, and the gate does not pass it. The first
+        # engine's baseline on the same phone is not used for it, though every number matches it.
+        path, names, model = self.engine_report(root, "voxcpm")
+        entry = gate.check_device_report(path, "abc", names, lambda r, sizes=True: check(r, fixture, sizes))
+        self.assertEqual(entry["status"], "incomplete", entry.get("reason"))
+        self.assertIn(f"unmeasured: no voxcpm baseline for {model}", entry["reason"])
+        self.assertIsNone(entry["speed"]["regressions"]["baseline"])
+        self.assertEqual(entry["speed"]["regressions"]["compared"], [])
+        # The same reads marked as the first engine's pass against that phone's own entry, as before.
+        path, names, _ = self.engine_report(root, df["DEFAULT_ENGINE"])
+        entry = gate.check_device_report(path, "abc", names, lambda r, sizes=True: check(r, fixture, sizes))
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+
+        # With a baseline of its own the engine is held to it: equal numbers pass, a slower read fails and names
+        # the engine, and the first engine's entry beside it is untouched by either.
+        own = json.loads(json.dumps(fixture))
+        phone = own["devices"][model]
+        phone["engines"] = {"voxcpm": {"release": "v9.9.9", "commit": "c" * 40,
+                                       "reads": json.loads(json.dumps(phone["reads"]))}}
+        path, names, _ = self.engine_report(root, "voxcpm")
+        entry = gate.check_device_report(path, "abc", names, lambda r, sizes=True: check(r, own, sizes))
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+        self.assertEqual(entry["speed"]["regressions"]["baseline"]["engine"], "voxcpm")
+        path, names, _ = self.engine_report(root, "voxcpm", {("story-154", "story start"): (9.0, 99.0)})
+        entry = gate.check_device_report(path, "abc", names, lambda r, sizes=True: check(r, own, sizes))
+        self.assertEqual(entry["status"], "fail")
+        self.assertIn(f"against the {model} voxcpm v9.9.9 baseline", entry["reason"])
+        # Its own baseline, however slow, never judges the first engine.
+        slow = json.loads(json.dumps(own))
+        for labels in slow["devices"][model]["engines"]["voxcpm"]["reads"].values():
+            for was in labels.values():
+                was["rtf"] = None if was["rtf"] is None else 0.01
+        path, names, _ = self.engine_report(root, df["DEFAULT_ENGINE"])
+        entry = gate.check_device_report(path, "abc", names, lambda r, sizes=True: check(r, slow, sizes))
+        self.assertEqual(entry["status"], "pass", entry.get("reason"))
+
+        # Reads on two engines are no one engine's speed.
+        path, names, _ = self.engine_report(root, "voxcpm")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        next(r for f in data["flows"] for r in f.get("reads") or [])["engine"]["family"] = "qwen3-tts"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        entry = gate.check_device_report(path, "abc", names, lambda r, sizes=True: check(r, own, sizes))
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("the reads ran on more than one engine (qwen3-tts, voxcpm)", entry["reason"])
+
+    def test_a_baseline_is_recorded_for_the_engine_that_read_it(self):
+        root = Path(__file__).resolve().parents[1]
+        df = GATED_SPEED_CHECK(root).__globals__
+        tmp = Path(tempfile.mkdtemp())
+        store = tmp / "baselines.json"
+        store.write_text(FIXTURE_BASELINES.read_text(encoding="utf-8"), encoding="utf-8")
+        before = df["load_baselines"](store)["devices"]["SM-F946W"]
+
+        def report(name, flow, family, rtf):
+            data = {"commit": "c" * 40, "dirty": False, "phone": {"model": "SM-F946W"},
+                    "flows": [{"name": flow, "passed": True, "reads": [
+                        {"label": "read", "ended": "completed", "first_audio_s": 2.0, "engine": {"family": family},
+                         "rtf_line": f"RTF {rtf:.2f}: generation time 5.0 s for 10.0 s of audio"}]}]}
+            path = tmp / name
+            path.write_text(json.dumps(data), encoding="utf-8")
+            return path
+
+        self.assertEqual(df["record_baseline"]([report("v.json", "replay", "voxcpm", 0.7)], "v9.9.9", store), 0)
+        phone = df["load_baselines"](store)["devices"]["SM-F946W"]
+        # The phone's own entry (the first engine's) is as it was; the new engine's sits beside it.
+        self.assertEqual({k: v for k, v in phone.items() if k != "engines"}, before)
+        own = phone["engines"]["voxcpm"]
+        self.assertEqual((own["release"], own["commit"]), ("v9.9.9", "c" * 40))
+        self.assertEqual(own["reads"], {"replay": {"read": {"ended": "completed", "rtf": 0.7, "first_audio_s": 2.0}}})
+        self.assertEqual(df["engine_baseline"](df["load_baselines"](store), "SM-F946W", "voxcpm"), own)
+        self.assertIsNone(df["engine_baseline"](df["load_baselines"](store), "SM-F946W", "kitten-tts-2"))
+        # A later baseline of the first engine keeps the other engine's.
+        self.assertEqual(df["record_baseline"]([report("q.json", "replay", "qwen3-tts", 0.5)], "v9.9.10", store), 0)
+        phone = df["load_baselines"](store)["devices"]["SM-F946W"]
+        self.assertEqual(phone["release"], "v9.9.10")
+        self.assertEqual(phone["engines"]["voxcpm"], own)
+        # Reports from two engines are not one baseline, and the store is untouched.
+        text = store.read_text(encoding="utf-8")
+        both = [report("a.json", "replay", "voxcpm", 0.7), report("b.json", "story-154", "qwen3-tts", 0.5)]
+        self.assertEqual(df["record_baseline"](both, "v9.9.11", store), 1)
+        self.assertEqual(store.read_text(encoding="utf-8"), text)
+
+    def test_the_size_table_reports_gaps_before_speed(self):
+        root = Path(__file__).resolve().parents[1]
+        df = GATED_SPEED_CHECK(root).__globals__
+        read = {"engine": {"silences_s": [2.0, 0.0, 3.5]}}
+        self.assertEqual((df["silence_s"](read), df["longest_gap_s"](read)), (5.5, 3.5))
+        self.assertEqual(df["longest_gap_s"]({"engine": {"silences_s": []}}), 0.0)
+        self.assertIsNone(df["longest_gap_s"]({}))
+        path, _ = self.size_report(root)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        ladder = next(f for f in data["flows"] if f["name"] == "size-ladder")
+        for r in ladder["reads"]:
+            r["engine"] = {"silences_s": [1.0, 2.5], "steps": {"lm_step_ms": 41.0, "flow_ms": 77.5, "frames": 9}}
+        verdict = df["check_speed"](data, baselines={"devices": {}})
+        row = verdict["sizes"][0]
+        self.assertEqual((row["silence_s"], row["longest_gap_s"]), (3.5, 2.5))
+        line = next(l for l in df["speed_table"](verdict).splitlines() if l.lstrip().startswith("size "))
+        order = [line.index(k)
+                 for k in ("silence after first audio 3.5 s", "longest gap 2.5 s", "RTF ", ", first audio ")]
+        self.assertEqual(order, sorted(order), line)
+        # Step times are printed under the names the engine gives them.
+        self.assertIn("ms a frame: lm_step_ms 41.0, flow_ms 77.5", df["speed_table"](verdict))
+
     def test_a_baseline_from_several_reports_replaces_only_their_flows(self):
         root = Path(__file__).resolve().parents[1]
         df = GATED_SPEED_CHECK(root).__globals__

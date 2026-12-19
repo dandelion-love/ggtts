@@ -9,6 +9,10 @@ rust-version.workspace = true
 publish = false
 
 [[example]]
+name = "voxcpm_decode"
+required-features = ["ggml"]
+
+[[example]]
 name = "voxcpm_generate"
 required-features = ["ggml"]
 

@@ -204,6 +204,47 @@ each refused naming what was expected and what arrived.
 a plain re-statement of the arithmetic (worst difference under 1e-5), in blocks of 1, 2, 5 and all frames (the same
 bits), and to the refusals above.
 
+## The decoder as a LiteRT graph
+
+A first step towards decoding on a phone GPU: VoxCPM2's decoder exported as a LiteRT file and checked on a desktop
+CPU. Nothing in the engine loads it yet, and nothing here was run on a phone or a GPU.
+
+`scripts/litert/voxcpm_vae_export.py` writes the file from the published `audiovae.pth` (377 MB, held to its
+sha256). Each signature `b<frames>` takes a block of latent frames and the decoder's state and returns the block's
+audio and the next state: 26 state tensors, 161,856 values, in the order `Vae::state_shape` lists them. A state
+of zeros starts a chunk. The default file has `b4` and `b16` over one set of weights.
+
+| File | Size | Weights |
+|---|---|---|
+| `voxcpm2_vae_fp32.tflite` | 183 MB | 32-bit |
+| `voxcpm2_vae_fp16.tflite` (`--fp16`) | 92 MB | 16-bit |
+
+`scripts/litert/voxcpm_vae_parity.py` runs a file on the CPU and compares its audio with this crate's decoder
+(`examples/voxcpm_decode.rs`) on the same latent frames. Measured on the 24 texts of the size fixture
+(`crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, 325 s of audio, latent frames from `voxcpm_generate` on
+`voxcpm2-q4_k.gguf`), against this crate's decoder reading `voxcpm2-f16.gguf`. A distance is the largest sample
+difference (samples are in -1..1) and the signal-to-difference ratio:
+
+| Compared with the CPU decoder on the f16 file | Worst line | Median line |
+|---|---|---|
+| The CPU decoder at blocks of 4 against blocks of 16 (the no-op floor) | 0, identical | identical |
+| The fp32 graph, `b16` and `b4` | 1.6e-3, 61.8 dB | 63.0 dB |
+| The fp16 graph, `b16` and `b4` | 1.3e-3, 63.9 dB | 64.7 dB |
+| The CPU decoder on `voxcpm2-q4_k.gguf` | 0.18, 21.9 dB | 23.6 dB |
+
+- In PyTorch the exported module, block by block, is within 1e-7 of the model's own whole decode, and the fp32
+  graph is within 9e-7 of PyTorch (two lines). So the graphs' distance in the table is the f16 file's rounding of
+  the reference, which is why the fp16 graph sits closer than the fp32 one.
+- The script's check can fail: with the graph's audio shifted by one sample (`--plant`), all 24 lines exceed the
+  allowed difference of 2e-3 (worst line 17 dB).
+- **The last row is a finding about the 4-bit file, not about the graph.** That file stores the decoder's weights at
+  4 bits too, and its audio is about 24 dB from the unquantized decoder's on the same latent frames. Whether that
+  is audible has not been judged by anyone.
+
+Not done: the flow head's export; loading a graph in the engine and its fallback; any run on a phone GPU, where
+the GPU delegate may not take every operation (the snake activation's sine, the transposed convolutions); memory;
+a listen.
+
 ## The engine
 
 **`src/engine.rs`** puts the two halves behind the traits the shared pipeline drives, as one family, `voxcpm`, for

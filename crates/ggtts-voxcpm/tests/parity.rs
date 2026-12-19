@@ -24,6 +24,10 @@
 //! how many tensors and the first of them: at 16 bits the rounded weights alone move the latents past
 //! [`LATENT_TOLERANCE`], and a run would report that as a parity failure. (The decoder is not read here.)
 //!
+//! Three more dumps a model are in a cloned voice (`--prompt`): `r01` hears a clip as a reference ahead of the
+//! text, `k01` continues a clip, and `b01` does both (VoxCPM 1.5 has `k01` alone). Each carries the clip's latent
+//! patches, which the test hands the engine as the request's prompt.
+//!
 //! Other variables: `GGTTS_VOXCPM_PARITY_DUMPS` reads dumps from another folder, `GGTTS_VOXCPM_PARITY_ONLY` runs
 //! one case, `GGTTS_VOXCPM_PARITY_TRACE` prints every patch's difference and margin.
 
@@ -34,7 +38,7 @@ use std::path::{Path, PathBuf};
 
 use ggtts_core::cancel::CancelSignal;
 use ggtts_voxcpm::backend::Backend;
-use ggtts_voxcpm::generator::{Model, Output, Settings, Stop};
+use ggtts_voxcpm::generator::{Model, Output, Prompt, Request, Settings, Stop};
 use ggtts_voxcpm::noise::{Injected, Noise, Seeded};
 
 /// How far a latent value may sit from the reference's when both continue from the same history. Latent values
@@ -98,15 +102,36 @@ fn generate(model: &Model, d: &Dump, on_reference_history: bool) -> (Output, Vec
             (0..patches).map(|i| d.arrays[&format!("noise.{i}")].clone()).collect(),
         )),
     };
+    // A dump made in a cloned voice carries the clip's latent patches.
+    let clip = |name: &str| d.arrays.get(name).cloned().unwrap_or_default();
+    let prompt = Prompt {
+        reference: clip("prompt.reference"),
+        continuation: clip("prompt.continuation"),
+    };
+    let request = Request {
+        tokens: &tokens,
+        settings: &settings,
+        prompt: (prompt != Prompt::default()).then_some(&prompt),
+        primed: None,
+    };
     let mut made: Vec<Vec<f32>> = Vec::new();
     let out = model
-        .generate(&tokens, &settings, noise.as_mut(), &CancelSignal::new(), |i, patch| {
-            made.push(patch.to_vec());
-            if let (true, Some(reference)) = (on_reference_history, d.arrays.get(&format!("patch.{i}"))) {
-                patch.copy_from_slice(reference);
-            }
-        })
-        .unwrap();
+        .generate_rows(
+            &[request],
+            1,
+            &mut [noise.as_mut()],
+            &CancelSignal::new(),
+            &mut |_, i, patch| {
+                made.push(patch.to_vec());
+                if let (true, Some(reference)) = (on_reference_history, d.arrays.get(&format!("patch.{i}"))) {
+                    patch.copy_from_slice(reference);
+                }
+            },
+            &mut |_, _| {},
+        )
+        .unwrap()
+        .expect("nobody cancelled")
+        .remove(0);
     (out, made)
 }
 
@@ -229,8 +254,13 @@ fn the_generator_matches_the_reference() {
                 .map(|i| format!("{i} ({:.1e})", drift[i]))
                 .collect();
             let overall = drift.iter().copied().fold(0.0, f32::max);
-            let state = worst(&out.text_states.0, &d.arrays["base_hidden"])
-                .max(worst(&out.text_states.1, &d.arrays["residual_hidden"]));
+            // After a clip to continue, the prefix ends on a patch, whose base state the engine gives quantised and
+            // the dump holds as the language model left it: only the residual state is the same thing in both.
+            let state = match d.arrays.contains_key("prompt.continuation") {
+                true => worst(&out.text_states.1, &d.arrays["residual_hidden"]),
+                false => worst(&out.text_states.0, &d.arrays["base_hidden"])
+                    .max(worst(&out.text_states.1, &d.arrays["residual_hidden"])),
+            };
             let t = out.timings;
             println!(
                 "{id} {how}: {} patches (reference {patches}), stop {:?}; text states off by {state:.1e}, latents \

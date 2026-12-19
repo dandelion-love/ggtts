@@ -4,7 +4,9 @@
 
 use std::path::PathBuf;
 
-use ggtts_voxcpm::layout::{self, decoder_tensors, generator_tensors, Refusal, Version, KEY_ARCHITECTURE};
+use ggtts_voxcpm::layout::{
+    self, decoder_tensors, encoder_tensors, generator_tensors, Refusal, Version, KEY_ARCHITECTURE,
+};
 
 #[derive(Clone)]
 pub enum Val {
@@ -172,6 +174,8 @@ pub fn tiny(version: Version) -> Model {
         ("voxcpm_audio_vae_config_decoder_rates".into(), Val::U32s(vec![5, 4])),
         ("voxcpm_audio_vae_config_latent_dim".into(), Val::U32(3)),
         ("voxcpm_audio_vae_config_decoder_dim".into(), Val::U32(8)),
+        ("voxcpm_audio_vae_config_encoder_dim".into(), Val::U32(2)),
+        ("voxcpm_audio_vae_config_encoder_rates".into(), Val::U32s(vec![4, 5])),
     ];
     // One rotary factor for each pair of a head's channels: heads are 2 wide in the first architecture's tiny
     // model (hidden 8 over 4 heads, and 4 over 2), and 3 is not even, so the VoxCPM2 one states 4.
@@ -201,6 +205,10 @@ pub fn tiny(version: Version) -> Model {
     }
     let config = probe_config(&model);
     model.tensors = generator_tensors(&config).into_iter().map(|(n, d)| (n, d, 0)).collect();
+    // The encoder ahead of the decoder, so the file ends in the decoder's last tensor.
+    model
+        .tensors
+        .extend(encoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
     model
         .tensors
         .extend(decoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
@@ -270,6 +278,8 @@ pub fn probe_config(model: &Model) -> layout::Config {
         vae_latent_dim: 3,
         decoder_dim: 8,
         sr_boundaries: if two { vec![20000, 30000, 40000] } else { vec![] },
+        encoder_dim: Some(2),
+        encoder_rates: vec![4, 5],
     }
 }
 
@@ -298,8 +308,23 @@ pub const SPEAKING_VOCAB: usize = 112;
 /// token that starts the audio. Its tensors are [`scatter`]ed.
 pub fn speaking(version: Version) -> PathBuf {
     static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
-    let write = |version: Version| {
+    let files = FILES.get_or_init(|| [speaking_of(Version::One, 64), speaking_of(Version::Two, 64)]);
+    files[(version == Version::Two) as usize].clone()
+}
+
+/// [`speaking`], with room for 1024 positions: enough to hold a second of a voice's clip beside the text.
+#[allow(dead_code)]
+pub fn roomy(version: Version) -> PathBuf {
+    static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
+    let files = FILES.get_or_init(|| [speaking_of(Version::One, 1024), speaking_of(Version::Two, 1024)]);
+    files[(version == Version::Two) as usize].clone()
+}
+
+fn speaking_of(version: Version, room: u32) -> PathBuf {
+    {
         let mut model = tiny(version);
+        model.set("voxcpm_lm_config_max_position_embeddings", Val::U32(room));
+        model.set("voxcpm_max_length", Val::U32(room));
         let mut tokens: Vec<String> = vec!["<unk>".into(), "\u{2581}".into()];
         tokens.extend(('a'..='z').map(String::from));
         tokens.extend("唔該借我想喺前面個站落車你好".chars().map(String::from));
@@ -314,11 +339,12 @@ pub fn speaking(version: Version) -> PathBuf {
         model
             .tensors
             .extend(decoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
+        model
+            .tensors
+            .extend(encoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
         model.write_bytes(
-            &format!("speaking-{}.gguf", version.name()),
+            &format!("speaking-{}-{room}.gguf", version.name()),
             &model.bytes_with(&scatter),
         )
-    };
-    let files = FILES.get_or_init(|| [write(Version::One), write(Version::Two)]);
-    files[(version == Version::Two) as usize].clone()
+    }
 }

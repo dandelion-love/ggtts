@@ -369,7 +369,7 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 max_frames: req.max_frames,
                 max_audio_s: req.max_audio_s,
             };
-            ggtts_voxcpm::engine::VoxCpm::open(model, threads as usize, settings)
+            ggtts_voxcpm::engine::VoxCpm::open_in_voice(model, req.voice.as_deref(), threads as usize, settings)
                 .map(|e| Box::new(e) as Box<dyn Engine>)
         }
         // A registered model engine with no arm here: the registry and this loader disagree.

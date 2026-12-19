@@ -14,7 +14,7 @@
 use std::path::Path;
 
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
-use ggtts_core::capabilities::{Capabilities, FlowRange};
+use ggtts_core::capabilities::{Capabilities, FlowRange, Reference};
 use ggtts_core::components::{ComponentTimings, NamedTiming};
 use ggtts_core::engine::{
     refuse_instruction, CarriedState, ChunkDecoder, ChunkGenerator, ChunkRequest, DecodeContract, DecodeRequest,
@@ -25,9 +25,10 @@ use ggtts_core::profile::Profile;
 use ggtts_core::trace::{Event, Events, NullEvents};
 
 use crate::backend::Backend;
-use crate::generator::{self, Model, Output};
-use crate::layout::Config;
+use crate::generator::{self, Model, Output, Primed};
+use crate::layout::{Config, Version};
 use crate::noise::{Noise, Seeded};
+use crate::reference::{self, Prepared, Voice};
 use crate::tokenizer::Tokenizer;
 use crate::vae::Vae;
 
@@ -65,10 +66,33 @@ pub struct VoxGenerator {
     model: Model,
     tokenizer: Tokenizer,
     settings: Settings,
+    /// The voice every draw takes, when the load named one.
+    voice: Option<(Prepared, Primed)>,
     times: Option<ComponentTimings>,
 }
 
 impl VoxGenerator {
+    /// The voice the load named, as it was prepared.
+    pub fn voice(&self) -> Option<&Prepared> {
+        self.voice.as_ref().map(|(v, _)| v)
+    }
+
+    /// A request's tokens, and how many of them are the text's own. A voice that is continued puts its
+    /// transcript ahead of the text, as one text.
+    fn tokens_for(&self, text: &str) -> (Vec<u32>, usize) {
+        match self.voice().and_then(|v| v.transcript.as_deref()) {
+            Some(said) => (
+                self.tokenizer.request(&format!("{said}{text}")),
+                self.tokenizer.request(text).len(),
+            ),
+            None => {
+                let t = self.tokenizer.request(text);
+                let n = t.len();
+                (t, n)
+            }
+        }
+    }
+
     pub fn config(&self) -> &Config {
         &self.model.config
     }
@@ -83,10 +107,15 @@ impl VoxGenerator {
         )
     }
 
-    /// How a draw of `tokens` tokens is steered: the load's settings over the model's own, and the cap.
-    fn settings_for(&self, tokens: usize) -> Result<generator::Settings, EngineError> {
+    /// How a draw is steered: the load's settings over the model's own, and the cap. `tokens` is every token of
+    /// the request and `own` how many are the text's; the cap follows the text, and the room what is held.
+    fn settings_for(&self, tokens: usize, own: usize) -> Result<generator::Settings, EngineError> {
         let c = &self.model.config;
-        let mut s = generator::Settings::for_text(c, tokens);
+        let voice = self
+            .voice
+            .as_ref()
+            .map_or(0, |(_, p)| p.prompt().positions((c.feat_dim * c.patch_size) as usize));
+        let mut s = generator::Settings::for_text(c, own);
         (s.steps, s.guidance) = self.flow();
         if let Some(t) = self.settings.temperature {
             s.temperature = t as f32;
@@ -99,13 +128,21 @@ impl VoxGenerator {
         }
         // The text and every patch take one position each of the model's context.
         let room = c.max_length.min(c.max_positions) as usize;
-        if tokens >= room {
-            return Err(EngineError(format!(
-                "the text is {tokens} tokens and the {FAMILY} model reads at most {room} positions, text and audio \
-                 together; render it in shorter chunks"
-            )));
+        let held = tokens + voice;
+        if held >= room {
+            return Err(EngineError(match voice {
+                0 => format!(
+                    "the text is {tokens} tokens and the {FAMILY} model reads at most {room} positions, text and \
+                     audio together; render it in shorter chunks"
+                ),
+                _ => format!(
+                    "the text and the voice's transcript are {tokens} tokens and the voice's clip {voice} \
+                     positions, and the {FAMILY} model reads at most {room} positions, text and audio together; \
+                     render it in shorter chunks or use a shorter clip"
+                ),
+            }));
         }
-        s.max_patches = s.max_patches.min(room - tokens);
+        s.max_patches = s.max_patches.min(room - held);
         Ok(s)
     }
 
@@ -120,15 +157,19 @@ impl VoxGenerator {
         ggtts_core::steer::refuse_steer(req, FAMILY)?;
         let c = &self.model.config;
         let (dim, per_patch) = (c.feat_dim as usize, c.patch_size as usize);
-        let tokens = self.tokenizer.request(req.text);
-        let settings = self.settings_for(tokens.len())?;
+        let (tokens, own) = self.tokens_for(req.text);
+        let settings = self.settings_for(tokens.len(), own)?;
         let never = CancelSignal::new();
         let mut framed = vec![0f32; dim * per_patch];
         let out = self
             .model
-            .generate(
-                &tokens,
-                &settings,
+            .generate_one(
+                generator::Request {
+                    tokens: &tokens,
+                    settings: &settings,
+                    prompt: None,
+                    primed: self.voice.as_ref().map(|(_, p)| p),
+                },
                 &mut Seeded(req.seed),
                 cancel.unwrap_or(&never),
                 |_, patch| {
@@ -203,14 +244,19 @@ impl VoxGenerator {
         for req in reqs {
             refuse_instruction(req, FAMILY)?;
             ggtts_core::steer::refuse_steer(req, FAMILY)?;
-            let t = self.tokenizer.request(req.text);
-            settings.push(self.settings_for(t.len())?);
+            let (t, own) = self.tokens_for(req.text);
+            settings.push(self.settings_for(t.len(), own)?);
             tokens.push(t);
         }
         let requests: Vec<generator::Request<'_>> = tokens
             .iter()
             .zip(&settings)
-            .map(|(tokens, settings)| generator::Request { tokens, settings })
+            .map(|(tokens, settings)| generator::Request {
+                tokens,
+                settings,
+                prompt: None,
+                primed: self.voice.as_ref().map(|(_, p)| p),
+            })
             .collect();
         let mut seeded: Vec<Seeded> = reqs.iter().map(|r| Seeded(r.seed)).collect();
         let mut noises: Vec<&mut dyn Noise> = seeded.iter_mut().map(|s| s as &mut dyn Noise).collect();
@@ -451,10 +497,30 @@ pub struct VoxCpm {
 impl VoxCpm {
     /// Load both halves from the model file at `path`, each on `threads` CPU threads.
     pub fn open(path: &Path, threads: usize, settings: Settings) -> Result<Self, String> {
+        Self::open_in_voice(path, None, threads, settings)
+    }
+
+    /// [`Self::open`] in a voice to clone (`load.voice`): a clip, or a record of a clip and its transcript
+    /// ([`crate::reference`]). The clip is prepared here, once, or read as it was prepared before.
+    pub fn open_in_voice(
+        path: &Path,
+        voice: Option<&Path>,
+        threads: usize,
+        settings: Settings,
+    ) -> Result<Self, String> {
         let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
         let model = Model::load(path, Backend::cpu(threads)?)?;
         let vae = Vae::load(path, Backend::cpu(threads)?, Some(model.config.version))?;
+        let voice = match voice {
+            Some(at) => {
+                let prepared = reference::prepare(&Voice::read(at)?, path, &model.config, threads)?;
+                // What every chunk of a read would do again for the voice is done here, once.
+                let primed = model.prime(&prepared.prompt())?;
+                Some((prepared, primed))
+            }
+            None => None,
+        };
         Ok(Self {
             info: EngineInfo {
                 family: FAMILY.into(),
@@ -467,6 +533,7 @@ impl VoxCpm {
                 model,
                 tokenizer,
                 settings,
+                voice,
                 times: None,
             },
             decoder: VoxDecoder { vae },
@@ -475,6 +542,11 @@ impl VoxCpm {
 
     pub fn config(&self) -> &Config {
         self.generator.config()
+    }
+
+    /// The generator half, for what it states of itself.
+    pub fn generator(&self) -> &VoxGenerator {
+        &self.generator
     }
 }
 
@@ -511,6 +583,14 @@ impl Engine for VoxCpm {
             flow: Some(FlowRange {
                 default_guidance: f64::from(self.config().guidance),
                 ..FLOW
+            }),
+            // The loaded version says what a voice needs: VoxCPM 1.5 only continues a clip it has the words of.
+            reference: Some(Reference {
+                transcript: match self.config().version {
+                    Version::One => "required",
+                    Version::Two => "optional",
+                },
+                sample_rate: Some(self.config().sample_rate as u32),
             }),
             ..Capabilities::of(FAMILY).expect("voxcpm is a registered engine")
         }

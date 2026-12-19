@@ -18,8 +18,14 @@ fn a_good_file_of_each_version_loads_with_the_sizes_its_keys_state() {
         // The decoder half: two tensors for each of the first two convolutions, 21 for each upsampling block (and
         // two more where the decoder is conditioned on its output rate), and three at the end.
         let conditioned = if version == Version::Two { 2 } else { 0 };
-        assert_eq!(layout.vae_tensors(), 4 + 2 * (21 + conditioned) + 3);
-        assert_eq!(layout.vae_tensors(), layout::decoder_tensors(&layout.config).len());
+        let decoder = layout::decoder_tensors(&layout.config).len();
+        assert_eq!(decoder, 4 + 2 * (21 + conditioned) + 3);
+        // The file's VAE tensors are the decoder's and the encoder's.
+        assert_eq!(
+            layout.vae_tensors(),
+            decoder + layout::encoder_tensors(&layout.config).len()
+        );
+        layout::check_encoder(&layout, None).unwrap();
         layout::check_decoder(&layout, None).unwrap();
         assert_eq!(layout.config.sr_bucket(), if version == Version::Two { 3 } else { 0 });
     }

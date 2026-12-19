@@ -208,12 +208,24 @@ pub struct Config {
     pub decoder_dim: u64,
     /// The sample-rate boundaries the VAE decoder is conditioned on; empty for a decoder with one output rate.
     pub sr_boundaries: Vec<u64>,
+    /// The VAE encoder's width after its first convolution; each downsampling doubles it. `None` for a file that
+    /// states no encoder, which speaks and cannot read a clip.
+    pub encoder_dim: Option<u64>,
+    /// The VAE encoder's downsampling rates; their product is the samples it reads for one latent frame. Empty
+    /// with no encoder.
+    pub encoder_rates: Vec<u64>,
 }
 
 impl Config {
     /// Audio samples in one latent frame, at the output rate.
     pub fn samples_per_frame(&self) -> u64 {
         self.decoder_rates.iter().product()
+    }
+
+    /// Audio samples the encoder reads for one latent frame, at the rate it reads ([`Self::sample_rate`]); `None`
+    /// for a file with no encoder.
+    pub fn samples_per_frame_in(&self) -> Option<u64> {
+        self.encoder_dim.map(|_| self.encoder_rates.iter().product())
     }
 
     /// Which of the decoder's sample-rate buckets the output rate falls in: the boundaries below it.
@@ -514,6 +526,14 @@ fn config(keys: &Keys, version: Version) -> Result<Config, Refusal> {
             Some(_) => keys.sizes("voxcpm_audio_vae_config_sr_bin_boundaries")?,
             None => Vec::new(),
         },
+        encoder_dim: match keys.kv("voxcpm_audio_vae_config_encoder_dim") {
+            Some(_) => Some(keys.size("voxcpm_audio_vae_config_encoder_dim")?),
+            None => None,
+        },
+        encoder_rates: match keys.kv("voxcpm_audio_vae_config_encoder_dim") {
+            Some(_) => keys.sizes("voxcpm_audio_vae_config_encoder_rates")?,
+            None => Vec::new(),
+        },
     })
 }
 
@@ -673,6 +693,129 @@ pub fn decoder_tensors(config: &Config) -> Vec<(String, Vec<u64>, DecoderUse)> {
     out.push((format!("{p}model.{}.weight", n + 3), vec![KERNEL, width, 1], Floats));
     out.push((format!("{p}model.{}.bias", n + 3), vec![1], Floats));
     out
+}
+
+pub const ENCODER_PREFIX: &str = "audio_vae.encoder.";
+
+/// The taps of the convolution that gives a latent frame its values.
+pub const MU_KERNEL: u64 = 3;
+
+/// How the encoder reads one of its tensors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncoderUse {
+    /// Read into 32-bit floats when loaded.
+    Floats,
+    /// A convolution's weight, `[taps, inputs, outputs]`: a matrix product over a window of its input, so it is
+    /// kept at the type the file stores it in, and may be stored with its taps and inputs as one dimension.
+    Window,
+}
+
+/// How many columns before its input a downsampling of `stride` reads: the padding the reference gives it, which
+/// the first architecture makes one column longer for an odd stride.
+pub fn downsampling_reach(version: Version, stride: u64) -> u64 {
+    let padding = stride.div_ceil(2);
+    match version {
+        Version::One => 2 * padding,
+        Version::Two => 2 * padding - stride % 2,
+    }
+}
+
+/// Every tensor the encoder half reads, with the shape `config` gives it and how it is read, in a fixed order.
+/// Empty for a file with no encoder.
+///
+/// The encoder mirrors the decoder: a convolution from the one channel of audio, then for each rate three residual
+/// units followed by a downsampling (a convolution whose kernel is twice its stride) that doubles the width, then
+/// a convolution to the latent frame's channels.
+pub fn encoder_tensors(config: &Config) -> Vec<(String, Vec<u64>, EncoderUse)> {
+    use EncoderUse::{Floats, Window};
+    let Some(dim) = config.encoder_dim else {
+        return Vec::new();
+    };
+    let p = ENCODER_PREFIX;
+    let mut out = vec![
+        (format!("{p}block.0.weight"), vec![KERNEL, 1, dim], Floats),
+        (format!("{p}block.0.bias"), vec![dim], Floats),
+    ];
+    let mut width = dim;
+    for (i, rate) in config.encoder_rates.iter().enumerate() {
+        let m = format!("{p}block.{}.block", i + 1);
+        for unit in 0..DILATIONS.len() {
+            let u = format!("{m}.{unit}.block");
+            out.push((format!("{u}.0.alpha"), vec![1, width], Floats));
+            out.push((format!("{u}.1.weight"), vec![KERNEL, 1, width], Floats));
+            out.push((format!("{u}.1.bias"), vec![width], Floats));
+            out.push((format!("{u}.2.alpha"), vec![1, width], Floats));
+            out.push((format!("{u}.3.weight"), vec![1, width, width], Window));
+            out.push((format!("{u}.3.bias"), vec![width], Floats));
+        }
+        let n = DILATIONS.len();
+        out.push((format!("{m}.{n}.alpha"), vec![1, width], Floats));
+        out.push((
+            format!("{m}.{}.weight", n + 1),
+            vec![2 * rate, width, 2 * width],
+            Window,
+        ));
+        out.push((format!("{m}.{}.bias", n + 1), vec![2 * width], Floats));
+        width *= 2;
+    }
+    out.push((
+        format!("{p}fc_mu.weight"),
+        vec![MU_KERNEL, width, config.vae_latent_dim],
+        Window,
+    ));
+    out.push((format!("{p}fc_mu.bias"), vec![config.vae_latent_dim], Floats));
+    out
+}
+
+/// Check the encoder half of a file whose generator half passed [`check`]: the file states an encoder, and every
+/// encoder tensor is there, at the shape the configuration gives and a type the encoder reads.
+pub fn check_encoder(layout: &Layout, file_len: Option<u64>) -> Result<(), Refusal> {
+    let config = &layout.config;
+    if config.encoder_dim.is_none() {
+        return Err(Refusal::MissingKey {
+            key: "voxcpm_audio_vae_config_encoder_dim".to_string(),
+        });
+    }
+    let squeezed = |dims: &[u64]| -> Vec<u64> {
+        let kept: Vec<u64> = dims.iter().copied().filter(|d| *d != 1).collect();
+        match kept.is_empty() {
+            true => vec![1],
+            false => kept,
+        }
+    };
+    for (name, expected, reads) in encoder_tensors(config) {
+        let found = layout
+            .tensors
+            .get(&name)
+            .ok_or_else(|| Refusal::MissingTensor { name: name.clone() })?;
+        let shaped = squeezed(&found.dims) == squeezed(&expected)
+            || (reads == EncoderUse::Window
+                && squeezed(&found.dims) == squeezed(&[expected[0] * expected[1], expected[2]]));
+        if !shaped {
+            return Err(Refusal::WrongShape {
+                name,
+                expected,
+                found: found.dims.clone(),
+            });
+        }
+        let readable = match reads {
+            EncoderUse::Floats => FLOAT_TYPES.contains(&found.ggml_type),
+            EncoderUse::Window => TENSOR_TYPES.contains(&found.ggml_type),
+        };
+        if !readable {
+            return Err(Refusal::UnknownTensorType {
+                name,
+                ggml_type: found.ggml_type,
+            });
+        }
+        if let Some(file_len) = file_len {
+            let needs = layout.data_start.saturating_add(found.offset);
+            if needs >= file_len {
+                return Err(Refusal::Truncated { name, needs, file_len });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Check the decoder half of a file whose generator half passed [`check`]: every decoder tensor is there, at the

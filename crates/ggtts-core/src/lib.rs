@@ -19,6 +19,7 @@ pub mod adaptive_buffer;
 pub mod audio;
 pub mod cancel;
 pub mod capabilities;
+pub mod clip;
 pub mod components;
 pub mod engine;
 pub mod engines;

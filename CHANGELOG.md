@@ -43,6 +43,9 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
 - Its story profile is a draft (`draft/voxcpm`); `crates/ggtts-voxcpm/DESIGN.md` says where each number comes from.
 - `--temperature` and `--max-frames` were Qwen3-TTS's alone and are now refused by an engine that does not declare
   them naming both engines that do.
+- A read streamed by frame (`--stream-unit frame`) now reports `render-timing`. Its trace writes each draw's decoder
+  time as a `timing` line of stage `decode_in_generate`, in place of `decode`, since the decode runs inside the
+  generate stage. `decode_ms_total` counts either kind. Before, the instrument was skipped for every such read.
 
 ### Live reads planned from a step cost the engine supplies
 

@@ -1013,9 +1013,20 @@ fn draw_chunk(
                 None,
             )?,
         };
-        // Streamed by frame, the decode ran inside the generation and its time is in the generate stage.
+        // Streamed by frame, the decode ran inside the generation: its time is in the generate stage, and is
+        // written as the draw's `decode_in_generate` line, its share of that stage.
         let pcm = match framed_pcm {
-            Some(pcm) => pcm,
+            Some((pcm, decoding)) => {
+                stage_record(
+                    decoding,
+                    "decode_in_generate",
+                    draw.chunk,
+                    draw.draw,
+                    &mut *obs.events,
+                    None,
+                );
+                pcm
+            }
             None => {
                 let start = std::time::Instant::now();
                 let pcm = halves
@@ -1097,7 +1108,8 @@ impl GeneratedDraw {
 
 /// Generate draw `k` of chunk `index` on `generator`: its `chunk_begin`, the engine's steps, the `generate` stage and
 /// its component times. With `framed`, the draw's frames are decoded as they are generated and handed to the frame
-/// output, and the decoded draw is returned with it; otherwise the draw is returned undecoded.
+/// output, and the decoded draw is returned with it and the time spent decoding it; otherwise the draw is returned
+/// undecoded.
 #[allow(clippy::too_many_arguments)]
 fn generate_draw(
     generator: &mut dyn ChunkGenerator,
@@ -1111,7 +1123,7 @@ fn generate_draw(
     stop_on_abort: bool,
     acc: &mut ChunkDraws,
     request_index: Option<usize>,
-) -> Result<(GeneratedDraw, Option<Pcm>), RenderError> {
+) -> Result<(GeneratedDraw, Option<(Pcm, Duration)>), RenderError> {
     let cancel = obs.cancel;
     let events = &mut *obs.events;
     let tracing = events.level() > 0;
@@ -1139,7 +1151,7 @@ fn generate_draw(
     // Discard component times from anything the generator ran before this draw, so the draw reports its own.
     generator.take_component_times();
     let stage_start = (tracing || acc.timings.is_some()).then(std::time::Instant::now);
-    let mut framed_pcm: Option<Pcm> = None;
+    let mut framed_pcm: Option<(Pcm, Duration)> = None;
     let generated = if let Some((decoder, out)) = framed {
         if let Some(signal) = cancel {
             if signal.is_cancelled() {
@@ -1153,11 +1165,16 @@ fn generate_draw(
         let rate = stream.sample_rate();
         let mut samples: Vec<f32> = Vec::new();
         let mut failed: Option<RenderError> = None;
+        // Only the decoder's own work: not the generator's, nor the output's.
+        let mut decoding = Duration::ZERO;
         let mut on_frame = |frame: UnitsRef<'_>| {
             if failed.is_some() {
                 return;
             }
-            match stream.push(frame) {
+            let started = Instant::now();
+            let pushed = stream.push(frame);
+            decoding += started.elapsed();
+            match pushed {
                 Ok(piece) if piece.is_empty() => {}
                 Ok(piece) => {
                     samples.extend_from_slice(&piece);
@@ -1177,15 +1194,20 @@ fn generate_draw(
             crate::cancel::CancelOutcome::Stopped => return Err(RenderError::Stopped),
             crate::cancel::CancelOutcome::Unsupported => return Err(RenderError::CancelUnsupported),
         };
+        let started = Instant::now();
         let tail = stream.finish()?;
+        decoding += started.elapsed();
         if !tail.is_empty() {
             samples.extend_from_slice(&tail);
             out(&tail, rate)?;
         }
-        framed_pcm = Some(Pcm {
-            samples,
-            sample_rate: rate,
-        });
+        framed_pcm = Some((
+            Pcm {
+                samples,
+                sample_rate: rate,
+            },
+            decoding,
+        ));
         generated
     } else if let Some(signal) = cancel {
         if signal.is_cancelled() {

@@ -3,7 +3,6 @@
 //! release name, or naming nothing, resolves the release's one file. On tiny synthetic models.
 
 #[path = "../../ggtts-voxcpm/tests/common/mod.rs"]
-#[allow(dead_code)]
 mod common;
 
 use std::path::{Path, PathBuf};

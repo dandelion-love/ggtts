@@ -1488,8 +1488,12 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
             req.tuning.codec_litert = Some(f.path.clone());
         }
     }
+    // An engine loaded from one file has no codec role: its model file is all it reads.
+    let one_file = ggtts_core::engines::row(name)
+        .is_some_and(|row| row.role_of_option("codec").is_none_or(|codec| !codec.required));
     let (model, codec, mut files) = match (&req.models, named.or_else(|| ggtts_models::defaults_for(name))) {
-        (Some(models), Some(defaults)) if given_model.is_none() || req.codec.is_none() => {
+        // A file the load does not name is the release's. A one-file engine has only its model to name.
+        (Some(models), Some(defaults)) if given_model.is_none() || (!one_file && req.codec.is_none()) => {
             let files = resolve_defaults(
                 defaults,
                 given_model,
@@ -1516,9 +1520,6 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
                     ),
                 ));
             }
-            // An engine loaded from one file has no codec role: its model file is all it reads.
-            let one_file = ggtts_core::engines::row(name)
-                .is_some_and(|row| row.role_of_option("codec").is_none_or(|codec| !codec.required));
             let (model, codec) = match wording.file_checks {
                 _ if one_file => {
                     let model = need(&req.model, "model")?;
@@ -1608,7 +1609,8 @@ fn test_engine(name: &str, tuning: &crate::Tuning) -> Option<Held> {
 }
 
 /// What [`resolve_defaults`] found: the model and codec paths, the speaker to use when none is given (the default
-/// model's default speaker; a given model keeps its own), and every file with where it came from.
+/// model's default speaker; a given model keeps its own), and every file with where it came from. A release of one
+/// file (VoxCPM's) has no codec file: `codec` is then the model's path, as a load by path gives a one-file engine.
 #[derive(Debug)]
 pub struct DefaultFiles {
     pub model: PathBuf,
@@ -1647,12 +1649,19 @@ pub fn resolve_defaults(
             engine_err(e)
         }
     })?;
+    let speaker = if model_given { None } else { defaults.default_speaker };
     let mut paths = files.iter().map(|f| f.path.clone());
     match (paths.next(), paths.next()) {
         (Some(model), Some(codec)) => Ok(DefaultFiles {
             model,
             codec,
-            speaker: if model_given { None } else { defaults.default_speaker },
+            speaker,
+            files,
+        }),
+        (Some(model), None) if defaults.files.len() == 1 => Ok(DefaultFiles {
+            codec: model.clone(),
+            model,
+            speaker,
             files,
         }),
         _ => Err(engine_err(format!(

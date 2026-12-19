@@ -54,6 +54,49 @@ void main() {
       );
     },
   );
+  test('lists a one-file release of another engine beside the default', () {
+    // As the library lists VoxCPM2: one model file, no named voices, and not
+    // the release a picker starts on.
+    final voxcpm = <String, Object?>{
+      'id': 'voxcpm2-2b-q4k',
+      'title': 'Multilingual · VoxCPM2 2B',
+      'description': '48 kHz · clones a voice from a clip',
+      'engine': 'voxcpm',
+      'size_bytes': 1517531200,
+      'voices': 0,
+      'default_speaker': null,
+      'default': false,
+      'requires_voice': false,
+      'files': [
+        {
+          'role': 'model',
+          'filename': 'voxcpm2-q4_k.gguf',
+          'url': 'https://huggingface.co/bluryar/VoxCPM-GGUF/resolve/7a16c13bad65c5505e38df153d69e02f96eb3960/voxcpm2-q4_k.gguf',
+          'size_bytes': 1517531200,
+          'sha256': '2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b',
+          'licence': 'Apache-2.0',
+          'optional': false,
+        },
+      ],
+    };
+    final models = parseModelCatalog(
+      catalog([row('one', isDefault: true), voxcpm]),
+    );
+    final listed = models.last;
+    expect(listed.engine, 'voxcpm');
+    expect(listed.sizeBytes, 1517531200);
+    expect(listed.requiresVoice, isFalse);
+    expect(listed.files!.single.role, 'model');
+    expect(listed.files!.single.usedBy({'engine': 'voxcpm'}), isTrue);
+    // Naming it selects it; naming nothing still selects the default.
+    expect(
+      selectedPublishedModel({
+        'load': {'engine': 'voxcpm', 'model': 'voxcpm2-2b-q4k'},
+      }, models)?.id,
+      'voxcpm2-2b-q4k',
+    );
+    expect(selectedPublishedModel({}, models)?.id, 'one');
+  });
   test('rejects unsafe names, duplicates and ambiguous defaults', () {
     for (final rows in [
       [row('../file', isDefault: true)],

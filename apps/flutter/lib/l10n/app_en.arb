@@ -26,6 +26,39 @@
   "settingsScheduler": "Scheduler",
   "settingsSchedulerHelp": "Prepare the model to list the schedulers it supports.",
   "settingsSchedulerDescription": "How a read draws and decodes its chunks.",
+  "settingsFlowSteps": "Flow steps, {min} to {max} (blank for {own})",
+  "@settingsFlowSteps": {
+    "placeholders": {
+      "min": {"type": "int"},
+      "max": {"type": "int"},
+      "own": {"type": "int"}
+    }
+  },
+  "settingsFlowStepsHelp": "More steps take longer for each piece of audio.",
+  "settingsFlowGuidance": "Flow guidance, {min} to {max} (blank for {own})",
+  "@settingsFlowGuidance": {
+    "placeholders": {
+      "min": {"type": "String"},
+      "max": {"type": "String"},
+      "own": {"type": "String"}
+    }
+  },
+  "settingsFlowGuidanceHelp": "How strongly the audio follows the text. The lowest value turns guidance off and is faster.",
+  "settingsFlowStepsRange": "Flow steps must be a whole number from {min} to {max}.",
+  "@settingsFlowStepsRange": {
+    "placeholders": {
+      "min": {"type": "int"},
+      "max": {"type": "int"}
+    }
+  },
+  "settingsFlowGuidanceRange": "Flow guidance must be a number from {min} to {max}.",
+  "@settingsFlowGuidanceRange": {
+    "placeholders": {
+      "min": {"type": "String"},
+      "max": {"type": "String"}
+    }
+  },
+  "referenceTranscriptOptional": "Optional for this model. If you add one, check every word against the audio.",
   "settingsThreads": "Threads (blank for default)",
   "settingsNeedVoice": "Choose a prepared reference voice for this model.",
   "settingsThreadsNumber": "Threads must be a whole number.",

@@ -37,3 +37,7 @@ plant = []
 [[test]]
 name = "voxcpm_voice"
 required-features = ["ggml"]
+
+[[test]]
+name = "voxcpm_release"
+required-features = ["ggml"]

@@ -447,11 +447,64 @@ pub const KITTEN_CANTONESE: Release = Release {
     default_speaker: None,
 };
 
-pub const RELEASES: &[&Release] = &[&QWEN3_TTS, &QWEN3_TTS_Q8, &QWEN3_TTS_06, &KITTEN_CANTONESE];
+/// VoxCPM2 (2B), 4-bit: one file of [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF) at commit
+/// `7a16c13bad65c5505e38df153d69e02f96eb3960`, converted from `openbmb/VoxCPM2` (Apache-2.0). The file holds the
+/// language models, the flow head and the VAE, and renders at 48 kHz. It has no named speakers: its voice is its
+/// own, or a clip's (`load.voice`). It is the voxcpm engine's default.
+pub const VOXCPM2: Release = Release {
+    name: "voxcpm2-2b-q4k",
+    title: "Multilingual · VoxCPM2 2B",
+    description: "48 kHz · clones a voice from a clip",
+    requires_voice: false,
+    engine: "voxcpm",
+    release: "bluryar/VoxCPM-GGUF (voxcpm2, q4_k)",
+    files: &[Pinned {
+        role: "model",
+        file_name: "voxcpm2-q4_k.gguf",
+        url: "https://huggingface.co/bluryar/VoxCPM-GGUF/resolve/7a16c13bad65c5505e38df153d69e02f96eb3960/voxcpm2-q4_k.gguf",
+        size: 1_517_531_200,
+        sha256: "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b",
+        licence: "Apache-2.0",
+    }],
+    speakers: &[],
+    default_speaker: None,
+};
+
+/// VoxCPM 1.5 (0.8B), 4-bit, from the same repository and commit as [`VOXCPM2`], converted from
+/// `openbmb/VoxCPM1.5` (Apache-2.0). Chinese and English, 44.1 kHz. It clones a voice only from a clip with its
+/// transcript.
+pub const VOXCPM_1_5: Release = Release {
+    name: "voxcpm-1.5-0.8b-q4k",
+    title: "Chinese and English · VoxCPM 1.5 0.8B",
+    description: "44.1 kHz · smaller · clones a voice from a clip with its transcript",
+    requires_voice: false,
+    engine: "voxcpm",
+    release: "bluryar/VoxCPM-GGUF (voxcpm1.5, q4_k)",
+    files: &[Pinned {
+        role: "model",
+        file_name: "voxcpm1.5-q4_k.gguf",
+        url: "https://huggingface.co/bluryar/VoxCPM-GGUF/resolve/7a16c13bad65c5505e38df153d69e02f96eb3960/voxcpm1.5-q4_k.gguf",
+        size: 610_029_088,
+        sha256: "d3004553fb6512f193d60ec8de98b1aa0378eff47c347481ce009a43a1804397",
+        licence: "Apache-2.0",
+    }],
+    speakers: &[],
+    default_speaker: None,
+};
+
+pub const RELEASES: &[&Release] = &[
+    &QWEN3_TTS,
+    &QWEN3_TTS_Q8,
+    &QWEN3_TTS_06,
+    &KITTEN_CANTONESE,
+    &VOXCPM2,
+    &VOXCPM_1_5,
+];
 
 /// Every engine that has default files: the release a render of that engine uses when it names no model. An engine
-/// left out renders only from given paths or a named release.
-pub const ALL: &[&Defaults] = &[&QWEN3_TTS];
+/// left out renders only from given paths or a named release. The order matters: the first entry is the release a
+/// model picker starts on ([`is_picker_default`]).
+pub const ALL: &[&Defaults] = &[&QWEN3_TTS, &VOXCPM2];
 
 /// The default files of `engine`, if it has any.
 pub fn defaults_for(engine: &str) -> Option<&'static Defaults> {
@@ -466,6 +519,12 @@ pub fn named(name: &str) -> Option<&'static Release> {
 /// Whether `release` is its engine's default.
 pub fn is_default(release: &Release) -> bool {
     defaults_for(release.engine).is_some_and(|d| d.name == release.name)
+}
+
+/// Whether `release` is the one a model picker starts on: the default of the first engine that has one, which is
+/// what a load naming neither an engine nor a model renders with. Exactly one release is.
+pub fn is_picker_default(release: &Release) -> bool {
+    ALL.first().is_some_and(|d| d.name == release.name)
 }
 
 /// Every release name, in table order, joined with `, `: what a refusal of an unknown name lists.

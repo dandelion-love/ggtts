@@ -509,6 +509,21 @@ impl VoxCpm {
         threads: usize,
         settings: Settings,
     ) -> Result<Self, String> {
+        Self::open_with(path, None, voice, threads, settings)
+    }
+
+    /// [`Self::open_in_voice`] with the audio decoder read from `decoder` (the `vae` file role, `load.codec`) in
+    /// place of the model file's own. It is for a model file whose decoder weights were quantized with the rest
+    /// (DESIGN.md, "The decoder of a quantized file"). `decoder` is any VoxCPM GGUF of the same version, and only
+    /// its decoder is read; another version's is refused, since each version's latent frames are its own. A
+    /// voice is still prepared with the model file's encoder, which the generator was trained beside.
+    pub fn open_with(
+        path: &Path,
+        decoder: Option<&Path>,
+        voice: Option<&Path>,
+        threads: usize,
+        settings: Settings,
+    ) -> Result<Self, String> {
         let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
         let model = Model::load(path, Backend::cpu(threads)?)?;
@@ -517,7 +532,18 @@ impl VoxCpm {
             DECODER,
             None,
             &runtime::auto_tries(false),
-            |_| Vae::load(path, Backend::cpu(threads)?, Some(model.config.version)),
+            |_| {
+                let from = decoder.unwrap_or(path);
+                Vae::load(from, Backend::cpu(threads)?, Some(model.config.version)).map_err(|e| {
+                    // A refusal names the file it is about; one that does not is given it here.
+                    let at = from.display().to_string();
+                    if e.contains(&at) {
+                        e
+                    } else {
+                        format!("{at}: {e}")
+                    }
+                })
+            },
             |_, _| Ok(()),
         )?
         .part;

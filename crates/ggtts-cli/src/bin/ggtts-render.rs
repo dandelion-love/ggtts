@@ -491,6 +491,7 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
             })
         }
         // VoxCPM 1.5 and VoxCPM2: --model is the one GGUF, which holds the language models, the flow head and the VAE.
+        // --codec, when given, is a second VoxCPM GGUF whose audio decoder is used in place of that file's.
         #[cfg(feature = "ggml")]
         "voxcpm" => {
             let settings = ggtts_voxcpm::engine::Settings {
@@ -500,8 +501,14 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
                 max_frames: a.load.max_frames,
                 max_audio_s: a.load.max_audio_s,
             };
-            ggtts_voxcpm::engine::VoxCpm::open(model, threads as usize, settings)
-                .map(|e| Box::new(e) as Box<dyn Engine>)
+            ggtts_voxcpm::engine::VoxCpm::open_with(
+                model,
+                a.load.codec.as_deref(),
+                a.load.voice.as_deref(),
+                threads as usize,
+                settings,
+            )
+            .map(|e| Box::new(e) as Box<dyn Engine>)
         }
         #[cfg(not(feature = "ggml"))]
         name if ggtts_core::engines::row(name).is_some_and(|r| !r.scripted) => {

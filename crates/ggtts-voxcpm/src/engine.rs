@@ -455,7 +455,7 @@ pub struct DecoderChoice {
 enum Audio {
     Ggml(Box<Vae>),
     #[cfg(all(feature = "litert", unix))]
-    LiteRt(crate::litert::LiteRtVae),
+    LiteRt(Box<crate::litert::LiteRtVae>),
 }
 
 /// The decoder half: latent frames to audio.
@@ -487,15 +487,18 @@ impl VoxDecoder {
 
     /// A whole chunk from a fresh state, a patch at a time.
     fn decode_all(&mut self, latents: &[f32]) -> Result<Vec<f32>, String> {
-        if let Audio::Ggml(v) = &self.audio {
-            return v.decode(latents);
+        match &mut self.audio {
+            Audio::Ggml(v) => Vae::decode(v, latents),
+            #[cfg(all(feature = "litert", unix))]
+            Audio::LiteRt(l) => {
+                let mut state = Vec::new();
+                let mut audio = Vec::new();
+                for block in latents.chunks(self.patch * self.dim) {
+                    audio.extend(l.decode_block(block, &mut state)?);
+                }
+                Ok(audio)
+            }
         }
-        let mut state = Vec::new();
-        let mut audio = Vec::new();
-        for block in latents.chunks(self.patch * self.dim) {
-            audio.extend(self.decode_block(block, &mut state)?);
-        }
-        Ok(audio)
     }
 }
 
@@ -636,7 +639,7 @@ impl VoxCpm {
                 backend: if runtime_name == runtime::GGML {
                     "ggml-cpu".into()
                 } else {
-                    format!("ggml-cpu; decoder {runtime_name}")
+                    format!("ggml-cpu+{runtime_name}")
                 },
                 // Held to the reference implementation patch by patch on the reference's own history; a free
                 // run parts ways with it where its quantiser rounds the other way (DESIGN.md).
@@ -695,7 +698,9 @@ fn choose_decoder(
         &runtime::auto_tries(litert),
         |name| {
             if name == runtime::GGML {
-                return Ok(Audio::Ggml(Box::new(vae.borrow_mut().take().expect("ggml is tried once, last"))));
+                return Ok(Audio::Ggml(Box::new(
+                    vae.borrow_mut().take().expect("ggml is tried once, last"),
+                )));
             }
             open_litert(name, decoder, threads, library)
         },
@@ -703,7 +708,7 @@ fn choose_decoder(
             #[cfg(all(feature = "litert", unix))]
             (Audio::LiteRt(l), Some(reference)) => {
                 let (channels, frames) = (reference.latent_dim(), reference.config.patch_size as usize);
-                runtime::check_decoder(l, reference, channels, frames, runtime::DECODER_TOLERANCE)
+                runtime::check_decoder(l.as_mut(), reference, channels, frames, runtime::DECODER_TOLERANCE)
             }
             _ => Ok(()),
         },
@@ -729,7 +734,7 @@ fn open_litert(name: &'static str, decoder: &DecoderChoice, threads: usize, libr
         other => return Err(format!("{other} is not a LiteRT runtime")),
     };
     let file = decoder.litert.as_deref().ok_or("no load.codec_litert file")?;
-    crate::litert::LiteRtVae::load_from(library, file, accel, threads as i32).map(Audio::LiteRt)
+    crate::litert::LiteRtVae::load_from(library, file, accel, threads as i32).map(|v| Audio::LiteRt(Box::new(v)))
 }
 
 #[cfg(not(all(feature = "litert", unix)))]
@@ -884,7 +889,11 @@ mod decoder_choice {
             // Both GPU runtimes were tried and passed over, each saying why.
             let tried: Vec<_> = chosen.passed_over.iter().map(|p| p.runtime).collect();
             assert_eq!(tried, runtime::AUTO_ORDER);
-            assert!(chosen.passed_over.iter().all(|p| p.why.contains(ABSENT)), "{:?}", chosen.passed_over);
+            assert!(
+                chosen.passed_over.iter().all(|p| p.why.contains(ABSENT)),
+                "{:?}",
+                chosen.passed_over
+            );
         } else {
             assert!(chosen.passed_over.is_empty());
         }
@@ -907,17 +916,23 @@ mod decoder_choice {
     #[test]
     fn a_litert_runtime_needs_the_export_and_ggml_refuses_one() {
         let Some(vae) = vae() else { return };
-        let err = choose_decoder(vae, &choice(Some("litert-cpu"), None), 1, ABSENT).map(|_| ()).unwrap_err();
+        let err = choose_decoder(vae, &choice(Some("litert-cpu"), None), 1, ABSENT)
+            .map(|_| ())
+            .unwrap_err();
         assert!(err.contains("load.codec_litert"), "{err}");
         let vae = self::vae().unwrap();
-        let err = choose_decoder(vae, &choice(Some("ggml"), Some(some_file())), 1, ABSENT).map(|_| ()).unwrap_err();
+        let err = choose_decoder(vae, &choice(Some("ggml"), Some(some_file())), 1, ABSENT)
+            .map(|_| ())
+            .unwrap_err();
         assert!(err.starts_with("load.codec_litert"), "{err}");
     }
 
     #[cfg(all(feature = "litert", unix))]
     #[test]
     fn a_named_litert_cpu_decoder_loads_and_passes_its_check() {
-        let (Some(vae), Some(file)) = (vae(), std::env::var_os("GGTTS_VOXCPM_LITERT_FILE")) else { return };
+        let (Some(vae), Some(file)) = (vae(), std::env::var_os("GGTTS_VOXCPM_LITERT_FILE")) else {
+            return;
+        };
         let chosen = choose_decoder(vae, &choice(Some("litert-cpu"), Some(file.into())), 2, LITERT_LIBRARY).unwrap();
         assert_eq!(chosen.runtime, "litert-cpu");
         assert!(matches!(chosen.part, Audio::LiteRt(_)));

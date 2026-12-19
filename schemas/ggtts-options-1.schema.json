@@ -62,7 +62,7 @@
           ]
         },
         "codec_litert": {
-          "description": "Qwen3-TTS only: a LiteRT codec decoder file. Whole-window signatures t<N> decode up to N frames; an optional stateful signature b<N> carries context between blocks, including for longer chunks. Without a stateful signature, a chunk too long for the file falls back to the ggml codec. Unset, Android builds with LiteRT take the default model's export when the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
+          "description": "A LiteRT decoder file. Qwen3-TTS: the codec decoder; whole-window signatures t<N> decode up to N frames, an optional stateful signature b<N> carries context between blocks, including for longer chunks, and without one a chunk too long for the file falls back to the ggml codec. VoxCPM2: the audio decoder's stateful export (scripts/litert/voxcpm_vae_export.py, signatures b<N>), held at load to the ggml decoder on three fixed blocks. Unset, Android builds with LiteRT take the default model's export when the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec GGUF, whose configuration it reports. LiteRT keeps the decoder's packed weights in litert/ under load.cache_dir's root (written on the first load, mapped after), which lowers peak memory.",
           "minLength": 1,
           "type": "string",
           "x-ggtts-flags": [
@@ -223,6 +223,11 @@
                 {
                   "name": "voice",
                   "option": "voice",
+                  "required": false
+                },
+                {
+                  "name": "codec_litert",
+                  "option": "codec_litert",
                   "required": false
                 }
               ]

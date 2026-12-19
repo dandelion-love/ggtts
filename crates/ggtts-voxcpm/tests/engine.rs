@@ -84,11 +84,17 @@ fn the_engine_declares_one_family_and_its_units() {
 #[test]
 fn the_engine_declares_exactly_the_keys_its_row_does() {
     let registered = ggtts_core::capabilities::Capabilities::of(FAMILY).unwrap();
-    // The flow's steps and guidance, the temperature, the length cap and the decoder's threads; the seed is every
-    // request's, and cancellation is asked of the engine itself.
+    // The flow's steps and guidance, the temperature, the length cap, the decoder's runtime and threads; the seed
+    // is every request's, and cancellation is asked of the engine itself.
     assert_eq!(
         registered.declared(),
-        ["sampler.temperature", "length_cap", "decoder_threads", "flow"]
+        [
+            "sampler.temperature",
+            "length_cap",
+            "codec_runtime",
+            "decoder_threads",
+            "flow"
+        ]
     );
     assert!(registered.unhandled().is_empty());
     assert!(!registered.instruction && !registered.steering && !registered.speakers);
@@ -118,7 +124,10 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
                 reference: registered.reference,
                 ..loaded
             },
+            // A build without LiteRT runs its decoder on ggml alone.
             registered
+                .clone()
+                .compiled_codec_runtimes(cfg!(all(feature = "litert", unix)))
         );
         assert!(e.supports_cancellation());
         assert!(e.speakers().is_empty());

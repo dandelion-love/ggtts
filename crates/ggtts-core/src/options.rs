@@ -565,9 +565,11 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--codec-litert"],
-        help: "Qwen3-TTS only: a LiteRT codec decoder file. Whole-window signatures t<N> decode up to N frames; \
-               an optional stateful signature b<N> carries context between blocks, including for longer chunks. \
-               Without a stateful signature, a chunk too long for the file falls back to the ggml codec. \
+        help: "A LiteRT decoder file. Qwen3-TTS: the codec decoder; whole-window signatures t<N> decode up to N \
+               frames, an optional stateful signature b<N> carries context between blocks, including for longer \
+               chunks, and without one a chunk too long for the file falls back to the ggml codec. VoxCPM2: the \
+               audio decoder's stateful export (scripts/litert/voxcpm_vae_export.py, signatures b<N>), held at load \
+               to the ggml decoder on three fixed blocks. \
                Unset, Android builds with LiteRT take the default model's export when \
                the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, \
                or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec \
@@ -1117,10 +1119,10 @@ pub struct Load {
     /// Qwen3-TTS's prompt language ([`LANGUAGES`]); `zh` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// Qwen3-TTS's codec decoder runtime ([`CODEC_RUNTIMES`]); ggml when not given.
+    /// The decoder's runtime ([`CODEC_RUNTIMES`]): Qwen3-TTS's codec decoder, VoxCPM's audio decoder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec_runtime: Option<String>,
-    /// Qwen3-TTS's codec decoder as a LiteRT file, for a LiteRT `codec_runtime`.
+    /// The decoder as a LiteRT file, for a LiteRT `codec_runtime`: Qwen3-TTS's codec decoder, VoxCPM2's audio decoder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec_litert: Option<PathBuf>,
     /// Model files by role, each `ROLE=PATH`: a role of the engine that no option of its own names.

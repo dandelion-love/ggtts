@@ -213,10 +213,12 @@ pub const VOXCPM_FLOW: crate::capabilities::FlowRange = crate::capabilities::Flo
 };
 
 /// VoxCPM 1.5 and VoxCPM2: a flow's steps and guidance, the temperature of its starting noise, and a cap on a
-/// draw's length. Its decoder decodes block by block with carried state.
+/// draw's length. Its decoder decodes block by block with carried state, on ggml or, for VoxCPM2 in a build with
+/// LiteRT, on LiteRT from the decoder's export (`load.codec_litert`).
 fn voxcpm() -> Capabilities {
     Capabilities {
-        keys: vec!["sampler.temperature", "length_cap", "decoder_threads"],
+        keys: vec!["sampler.temperature", "length_cap", "codec_runtime", "decoder_threads"],
+        codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
         flow: Some(VOXCPM_FLOW),
         carried_blocks: true,
         // VoxCPM2 clones from a clip alone or continues a clip with its transcript; VoxCPM 1.5 only continues
@@ -356,6 +358,12 @@ pub const REGISTRY: &[EngineRow] = &[
                 option: "voice",
                 required: false,
                 what: "a clip of a voice to clone (WAV or FLAC), or a record naming a clip and its transcript",
+            },
+            FileRole {
+                name: "codec_litert",
+                option: "codec_litert",
+                required: false,
+                what: "VoxCPM2's audio decoder exported to LiteRT (scripts/litert/voxcpm_vae_export.py)",
             },
         ],
         device_profiles: None,
@@ -724,7 +732,7 @@ mod tests {
         assert_eq!(names("kitten-tts-2"), ["model", "codec", "voice"]);
         assert_eq!(names("fake-latent"), ["model", "vae", "vae_encoder"]);
         // VoxCPM has no codec: its voice follows its model, is given by the same option, and is optional.
-        assert_eq!(names("voxcpm"), ["model", "voice"]);
+        assert_eq!(names("voxcpm"), ["model", "voice", "codec_litert"]);
         let voxcpm = row("voxcpm").unwrap();
         let voice = voxcpm.role_of_option("voice").unwrap();
         assert!(voice.name == "voice" && !voice.required);

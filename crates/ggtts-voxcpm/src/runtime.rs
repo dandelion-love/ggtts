@@ -21,6 +21,10 @@ pub const GGML: &str = "ggml";
 /// GPU with 32-bit. The names are `load.codec_runtime`'s.
 pub const AUTO_ORDER: [&str; 2] = ["litert-gpu-fp16", "litert-gpu"];
 
+/// The runtimes a load may name but an unnamed choice does not try: LiteRT on the CPU, which is not faster than
+/// ggml's own CPU decoder.
+pub const NAMED_ONLY: [&str; 1] = ["litert-cpu"];
+
 /// The largest sample difference from the CPU decoder a candidate decoder may have on the load check. Provisional:
 /// a graph on a desktop CPU is within 2e-3 of the CPU decoder on real lines (`DESIGN.md`), and no phone GPU has
 /// been measured, so this allows five times that and is to be set again from the phone runs.
@@ -70,10 +74,15 @@ pub fn choose<T>(
         Ok(part)
     };
     if let Some(name) = asked {
-        let known = AUTO_ORDER.iter().chain([&GGML]).find(|r| **r == name);
+        let known = AUTO_ORDER
+            .iter()
+            .chain(&NAMED_ONLY)
+            .chain([&GGML])
+            .find(|r| **r == name);
         let Some(runtime) = known else {
             return Err(format!(
-                "load.codec_runtime {name}: not a runtime {what} runs ({GGML}, {})",
+                "load.codec_runtime {name}: not a runtime {what} runs ({GGML}, {}, {})",
+                NAMED_ONLY.join(", "),
                 AUTO_ORDER.join(", ")
             ));
         };

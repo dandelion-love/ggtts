@@ -53,10 +53,13 @@ default = []
 # The generator's ggml graphs. Off by default, like ggtts-ggml-sys's own feature, so the default workspace build
 # needs neither the ggml submodule nor a C toolchain; the layout reader, tokenizer, noise and solver need none.
 ggml = ["dep:ggtts-ggml-sys", "ggtts-ggml-sys/ggml"]
+# The audio decoder on LiteRT as well (load.codec_runtime litert-cpu, litert-gpu, litert-gpu-fp16), from its export.
+litert = ["ggml", "dep:ggtts-litert"]
 
 [dependencies]
 ggtts-core.workspace = true
 ggtts-ggml-sys = { path = "../ggtts-ggml-sys", optional = true }
+ggtts-litert = { path = "../ggtts-litert", version = "0.0.1", optional = true }
 # A voice record and a prepared voice's first line are JSON (`reference`).
 serde_json.workspace = true
 # A prepared voice is named for the hash of its clip and of the model (`reference`).
@@ -73,3 +76,7 @@ required-features = ["ggml"]
 [[test]]
 name = "schedulers"
 required-features = ["ggml"]
+
+[[test]]
+name = "litert"
+required-features = ["litert"]

@@ -501,8 +501,18 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
                 max_audio_s: a.load.max_audio_s,
                 decoder_threads: a.load.decoder_threads,
             };
-            ggtts_voxcpm::engine::VoxCpm::open_in_voice(model, a.load.voice.as_deref(), threads as usize, settings)
-                .map(|e| Box::new(e) as Box<dyn Engine>)
+            let decoder = ggtts_voxcpm::engine::DecoderChoice {
+                runtime: a.load.codec_runtime.clone(),
+                litert: a.load.codec_litert.clone(),
+            };
+            ggtts_voxcpm::engine::VoxCpm::open_decoding(
+                model,
+                a.load.voice.as_deref(),
+                threads as usize,
+                settings,
+                &decoder,
+            )
+            .map(|e| Box::new(e) as Box<dyn Engine>)
         }
         #[cfg(not(feature = "ggml"))]
         name if ggtts_core::engines::row(name).is_some_and(|r| !r.scripted) => {

@@ -1,0 +1,233 @@
+//! The generator against the reference implementation: the same text and the same starting noise must give the
+//! same latent patches and stop at the same patch.
+//!
+//! The reference's side is a set of dumps made by `tools/dump_reference.py`, which runs the upstream `voxcpm`
+//! package in 32-bit floats on the CPU. The dumps for six texts a model are in `fixtures/parity/`. The engine's
+//! side needs the matching model file at 32-bit float weights, which is several gigabytes, so the test runs only
+//! when `GGTTS_VOXCPM_PARITY_MODEL` names one; without it the test says so and passes.
+//!
+//! Each text is generated twice:
+//!
+//! * **on the reference's history**: after each patch is compared, the model continues from the reference's
+//!   patch, so every patch is judged on the same past and a difference cannot compound;
+//! * **on its own**: the model continues from its own patches, as a render does, and must stop at the same patch.
+//!   A difference in one patch feeds the next here, so the latents are printed and not held to a tolerance.
+//!
+//! One exception is named and measured, not waved through. Between the two language models sits a quantiser that
+//! rounds each channel to a level. When a channel lands within a hair of a rounding boundary, two correct
+//! implementations whose arithmetic differs in the last bits round it different ways, and from there they are
+//! two different, equally valid continuations. The engine reports how close each step came
+//! (`Output::quantiser_margins`); on the reference's history a patch is exempt from the latent tolerance only when
+//! the margin of the step before it is under [`NEAR_BOUNDARY`], and the test prints every exemption it takes.
+//!
+//! Other variables: `GGTTS_VOXCPM_PARITY_DUMPS` reads dumps from another folder, `GGTTS_VOXCPM_PARITY_ONLY` runs
+//! one case, `GGTTS_VOXCPM_PARITY_TRACE` prints every patch's difference and margin.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use ggtts_core::cancel::CancelSignal;
+use ggtts_voxcpm::backend::Backend;
+use ggtts_voxcpm::generator::{Model, Output, Settings, Stop};
+use ggtts_voxcpm::noise::{Injected, Noise, Seeded};
+
+/// How far a latent value may sit from the reference's when both continue from the same history. Latent values
+/// are of order 1.
+const LATENT_TOLERANCE: f32 = 2e-3;
+/// The same, for the hidden states after the text is read (of order 1 to 10).
+const STATE_TOLERANCE: f32 = 1e-4;
+/// A quantiser margin (in levels) under which the two sides may round a channel different ways.
+const NEAR_BOUNDARY: f32 = 1e-4;
+
+struct Dump {
+    meta: serde_json::Value,
+    arrays: BTreeMap<String, Vec<f32>>,
+}
+
+fn load(json: &Path) -> Dump {
+    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap();
+    let raw = std::fs::read(json.with_extension("f32")).unwrap();
+    let mut at = 0;
+    let mut arrays = BTreeMap::new();
+    for a in meta["arrays"].as_array().unwrap() {
+        let shape = a["shape"].as_array().unwrap();
+        let n: usize = shape.iter().map(|d| d.as_u64().unwrap() as usize).product();
+        let values = raw[at..at + n * 4]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        arrays.insert(a["name"].as_str().unwrap().to_string(), values);
+        at += n * 4;
+    }
+    assert_eq!(at, raw.len(), "{}: the arrays do not fill the file", json.display());
+    Dump { meta, arrays }
+}
+
+fn worst(a: &[f32], b: &[f32]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
+}
+
+/// One generation of a dump's text. Gives the output and each patch as the engine made it.
+fn generate(model: &Model, d: &Dump, on_reference_history: bool) -> (Output, Vec<Vec<f32>>) {
+    let m = &d.meta;
+    let tokens: Vec<u32> = m["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_u64().unwrap() as u32)
+        .collect();
+    let patches = m["patches"].as_u64().unwrap() as usize;
+    let settings = Settings {
+        steps: m["steps"].as_u64().unwrap() as usize,
+        guidance: m["guidance"].as_f64().unwrap() as f32,
+        temperature: 1.0,
+        min_patches: 2,
+        max_patches: m["cap"].as_u64().unwrap() as usize,
+    };
+    // A dump made on the engine's own noise names its seed; one made on the reference's carries the draws.
+    let mut noise: Box<dyn Noise> = match m["noise"].as_str() {
+        Some("engine") => Box::new(Seeded(m["seed"].as_u64().unwrap())),
+        _ => Box::new(Injected(
+            (0..patches).map(|i| d.arrays[&format!("noise.{i}")].clone()).collect(),
+        )),
+    };
+    let mut made: Vec<Vec<f32>> = Vec::new();
+    let out = model
+        .generate(&tokens, &settings, noise.as_mut(), &CancelSignal::new(), |i, patch| {
+            made.push(patch.to_vec());
+            if let (true, Some(reference)) = (on_reference_history, d.arrays.get(&format!("patch.{i}"))) {
+                patch.copy_from_slice(reference);
+            }
+        })
+        .unwrap();
+    (out, made)
+}
+
+#[test]
+fn the_generator_matches_the_reference() {
+    let Ok(model) = std::env::var("GGTTS_VOXCPM_PARITY_MODEL") else {
+        println!("skipped: set GGTTS_VOXCPM_PARITY_MODEL to a 32-bit float model file to run the parity check");
+        return;
+    };
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get() / 2).max(1);
+    let model = Model::load(Path::new(&model), Backend::cpu(threads).unwrap()).unwrap();
+    let dumps = std::env::var("GGTTS_VOXCPM_PARITY_DUMPS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("fixtures/parity")
+                .join(model.config.version.name())
+        });
+    let mut cases: Vec<PathBuf> = std::fs::read_dir(&dumps)
+        .unwrap_or_else(|e| panic!("{}: {e}", dumps.display()))
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    cases.sort();
+    assert!(!cases.is_empty(), "{} holds no dumps", dumps.display());
+    let only = std::env::var("GGTTS_VOXCPM_PARITY_ONLY").ok();
+    let trace = std::env::var("GGTTS_VOXCPM_PARITY_TRACE").is_ok();
+    let mut failures = Vec::new();
+    let mut ran = 0;
+    for case in &cases {
+        let d = load(case);
+        let id = d.meta["id"].as_str().unwrap();
+        if only.as_deref().is_some_and(|o| o != id) {
+            continue;
+        }
+        ran += 1;
+        assert_eq!(
+            d.meta["architecture"].as_str().unwrap(),
+            model.config.version.name(),
+            "{id}: the dump is of another model"
+        );
+        let patches = d.meta["patches"].as_u64().unwrap() as usize;
+        let stopped_by_model = d.meta["stopped_by_model"].as_bool().unwrap();
+        let reference = |i: usize| &d.arrays[&format!("patch.{i}")];
+
+        for on_reference_history in [true, false] {
+            let how = if on_reference_history {
+                "on the reference's history"
+            } else {
+                "on its own"
+            };
+            let (out, made) = generate(&model, &d, on_reference_history);
+            let drift: Vec<f32> = made
+                .iter()
+                .take(patches)
+                .enumerate()
+                .map(|(i, p)| worst(p, reference(i)))
+                .collect();
+            // The margin of the step that made the state patch `i` was made from; the first patch follows the text.
+            let margin = |i: usize| match i {
+                0 => 0.5,
+                i => out.quantiser_margins.get(i - 1).copied().unwrap_or(0.5),
+            };
+            // On the reference's history a patch is judged unless the step before it ran close to a rounding
+            // boundary. On its own nothing is judged against a tolerance: a difference feeds the next patch, so
+            // what is held is the stop patch, and the worst difference is printed.
+            let judged = |i: usize| on_reference_history && margin(i) >= NEAR_BOUNDARY;
+            let latent = (0..drift.len())
+                .filter(|i| judged(*i))
+                .map(|i| drift[i])
+                .fold(0.0, f32::max);
+            let exempt: Vec<String> = (0..drift.len())
+                .filter(|i| on_reference_history && !judged(*i) && drift[*i] > LATENT_TOLERANCE)
+                .map(|i| format!("{i} ({:.1e})", drift[i]))
+                .collect();
+            let overall = drift.iter().copied().fold(0.0, f32::max);
+            let state = worst(&out.text_states.0, &d.arrays["base_hidden"])
+                .max(worst(&out.text_states.1, &d.arrays["residual_hidden"]));
+            let t = out.timings;
+            println!(
+                "{id} {how}: {} patches (reference {patches}), stop {:?}; text states off by {state:.1e}, latents \
+                 by at most {overall:.1e} ({latent:.1e} judged); exempt patches past the tolerance: {}; closest \
+                 margin {:.1e}; \
+                 prefill {:.0?}, flow {:.2?}, encoder {:.0?}, LM steps {:.0?}",
+                out.patches,
+                out.stop,
+                if exempt.is_empty() {
+                    "none".to_string()
+                } else {
+                    exempt.join(", ")
+                },
+                out.quantiser_margins.iter().copied().fold(0.5, f32::min),
+                t.prefill,
+                t.flow,
+                t.encoder,
+                t.lm_step,
+            );
+            if trace {
+                let line: Vec<String> = drift.iter().map(|d| format!("{d:.1e}")).collect();
+                println!("  by patch: {}", line.join(" "));
+                let line: Vec<String> = (0..drift.len()).map(|i| format!("{:.1e}", margin(i))).collect();
+                println!("  margins:  {}", line.join(" "));
+            }
+            if out.patches != patches {
+                failures.push(format!(
+                    "{id} {how}: stopped at patch {}, the reference at {patches}",
+                    out.patches
+                ));
+            }
+            if (out.stop == Stop::Model) != stopped_by_model {
+                failures.push(format!(
+                    "{id} {how}: stop {:?}, and the reference's model stop was {stopped_by_model}",
+                    out.stop
+                ));
+            }
+            if state > STATE_TOLERANCE {
+                failures.push(format!(
+                    "{id} {how}: the text states are off by {state:.3e}, past {STATE_TOLERANCE:.0e}"
+                ));
+            }
+            if latent > LATENT_TOLERANCE {
+                failures.push(format!(
+                    "{id} {how}: a latent is off by {latent:.3e}, past {LATENT_TOLERANCE:.0e}"
+                ));
+            }
+        }
+    }
+    assert!(ran > 0, "no case ran");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

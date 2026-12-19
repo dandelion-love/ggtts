@@ -13,6 +13,21 @@ that a merge places under a released heading is caught.
 
 The Flutter Android reader now uses a persistent release signing key. **Back up local data before uninstalling** a debug-signed build (including v1.0.13 and earlier). Android cannot install the new signature over it. Subsequent releases use the same certificate. See [Android signing](https://github.com/dandelion-love/ggtts/blob/rc/docs/android/signing.md).
 
+### A third engine: VoxCPM
+
+- `--engine voxcpm` renders with VoxCPM 1.5 or VoxCPM2 from one GGUF (`--model`), in the layout of
+  [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF). The file says which version it is. It runs on
+  the CPU, through the same chunking, judging, trimming and joining as the other engines, and `ggtts-render
+  --version` lists it in a build with engines. No model file is downloaded by default yet: give a path.
+- It takes `--flow-steps` (1 to 100, unset 10), `--flow-guidance` (1 to 10, unset the file's own scale; 1 turns
+  guidance off and halves the solver's work), `--temperature`, `--max-frames` or `--max-audio-s`, and a seed. It
+  takes no style instruction, steering, speaker or cloned voice, and refuses each by name.
+- `--stream-unit frame` plays a chunk as it is made: the decoder is causal, so the audio is the same samples as the
+  chunk decoded whole.
+- Its story profile is a draft (`draft/voxcpm`); `crates/ggtts-voxcpm/DESIGN.md` says where each number comes from.
+- `--temperature` and `--max-frames` were Qwen3-TTS's alone and are now refused by an engine that does not declare
+  them naming both engines that do.
+
 ### Live reads planned from a step cost the engine supplies
 
 - `--stream-unit auto` (`render.stream_unit`) leaves the choice between `chunk` and `frame` to the planner. It hands

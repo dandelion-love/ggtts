@@ -14,6 +14,7 @@ ggtts-models.workspace = true
 ggtts-fake.workspace = true
 ggtts-qwen3-tts.workspace = true
 ggtts-kitten = { path = "../ggtts-kitten" }
+ggtts-voxcpm = { path = "../ggtts-voxcpm" }
 serde_json.workspace = true
 # The read's log events (#865): which settings and plan a read used, and each piece's timing.
 tracing = "0.1.44"
@@ -25,7 +26,7 @@ num_cpus = "1.16"
 [features]
 default = []
 # The engines over ggml. Without it only the fake engine loads, and a model engine is refused with a named reason.
-ggml = ["ggtts-qwen3-tts/ggml", "ggtts-kitten/ggml"]
+ggml = ["ggtts-qwen3-tts/ggml", "ggtts-kitten/ggml", "ggtts-voxcpm/ggml"]
 cuda = ["ggml", "ggtts-qwen3-tts/cuda", "ggtts-kitten/cuda"]
 # The Qwen3-TTS codec decoder on LiteRT as well (load.codec_runtime litert-cpu, #583).
 litert = ["ggml", "ggtts-qwen3-tts/litert"]

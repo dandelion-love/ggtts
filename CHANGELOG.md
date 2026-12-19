@@ -13,6 +13,42 @@ that a merge places under a released heading is caught.
 
 The Flutter Android reader now uses a persistent release signing key. **Back up local data before uninstalling** a debug-signed build (including v1.0.13 and earlier). Android cannot install the new signature over it. Subsequent releases use the same certificate. See [Android signing](https://github.com/dandelion-love/ggtts/blob/rc/docs/android/signing.md).
 
+### A third engine: VoxCPM
+
+- `--engine voxcpm` renders with VoxCPM 1.5 or VoxCPM2 from one GGUF (`--model`), in the layout of
+  [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF). The file says which version it is. It runs on
+  the CPU, through the same chunking, judging, trimming and joining as the other engines, and `ggtts-render
+  --version` lists it in a build with engines. With no `--model` it downloads VoxCPM2's 4-bit file once (`voxcpm2-2b-q4k`, 1.52 GB, Apache-2.0) and verifies
+  it; `--model voxcpm-1.5-0.8b-q4k` names VoxCPM 1.5's (0.61 GB). A path is used as given.
+- It takes `--flow-steps` (1 to 100, unset 10), `--flow-guidance` (1 to 10, unset the file's own scale; 1 turns
+  guidance off and halves the solver's work), `--temperature`, `--max-frames` or `--max-audio-s`, and a seed. It
+  takes no style instruction, steering or speaker, and refuses each by name.
+- `--voice` (`load.voice`) clones a voice from a recorded clip, 1 to 30 seconds of WAV or FLAC at any sample rate.
+  Given the clip alone, VoxCPM2 takes its voice as a reference. Given a record of the clip and what is said in it
+  (`{"format": "ggtts-voxcpm-voice-v1", "clip": "me.wav", "transcript": "..."}`), either version continues the
+  clip, which also carries its language and accent. VoxCPM 1.5 needs the transcript and says so without one.
+- The clip is encoded once. The result is kept beside the clip in a file named for the clip's content, the model
+  and the use (`me.wav.<clip>-<model>-reference.voxcpm`), and later loads read it. Delete it freely.
+- The capability statement gains `reference`: whether an engine that clones from a clip needs its transcript, and
+  the sample rate it reads a clip at. The Android reader records a new reference at the loaded engine's rate.
+- The reader lists VoxCPM's two releases with the others and installs them by the same download flow. A saved
+  reference voice is used by VoxCPM as its clip and transcript (WAV or FLAC), and a new reference may leave the
+  transcript out when the loaded engine does not need one. Flow steps and flow guidance appear in settings when
+  the loaded engine declares a flow, within the range it states.
+- The model catalog marks one release as the default a model picker starts on, though each engine may have a
+  default of its own.
+- `--stream-unit frame` plays a chunk as it is made: the decoder is causal, so the audio is the same samples as the
+  chunk decoded whole.
+- It runs every scheduler. `--scheduler overlapped` decodes a chunk on its own thread while the next is drawn, and is
+  what `auto` picks. `--scheduler batched` draws four chunks a pass, a chunk that stops handing its row to the next,
+  and decodes each row patch by patch as it is made (`--batch-decode carried`, which `auto` picks). A chunk drawn in
+  a batch is the chunk drawn alone. On a desktop CPU a batched story read 19% faster than a sequential one on VoxCPM
+  1.5 and 11% faster on VoxCPM2, most of it from decoding on another thread; `crates/ggtts-voxcpm/DESIGN.md` has the
+  timings for one, two and four rows.
+- Its story profile is a draft (`draft/voxcpm`); `crates/ggtts-voxcpm/DESIGN.md` says where each number comes from.
+- `--temperature` and `--max-frames` were Qwen3-TTS's alone and are now refused by an engine that does not declare
+  them naming both engines that do.
+
 ### Live reads planned from a step cost the engine supplies
 
 - `--stream-unit auto` (`render.stream_unit`) leaves the choice between `chunk` and `frame` to the planner. It hands

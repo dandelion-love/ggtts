@@ -49,7 +49,12 @@ fn every_released_file_has_a_role_of_its_engine() {
         }
         // The files a release must have are roles a positional load gives, in the row's order.
         let options: Vec<&str> = release.files.iter().map(|f| row.role(f.role).unwrap().option).collect();
-        assert_eq!(options, ["model", "codec"], "{}", release.name);
+        // An engine whose model is one file has no codec to release.
+        assert!(
+            options == ["model", "codec"] || options == ["model"],
+            "{}",
+            release.name
+        );
     }
     let litert = &ggtts_models::QWEN3_TTS_CODEC_LITERT;
     let role = engines::row("qwen3-tts")

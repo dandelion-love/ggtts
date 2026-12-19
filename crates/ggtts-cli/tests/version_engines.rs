@@ -45,7 +45,8 @@ fn check(required: &[&str]) -> (i32, String) {
 fn the_release_check_refuses_a_build_without_engines() {
     let (code, out) = check(&["qwen3-tts", "kitten-tts-2"]);
     if cfg!(feature = "ggml") {
-        assert_eq!((code, out.as_str()), (0, r#"["qwen3-tts","kitten-tts-2"]"#));
+        // The check prints every engine the build has; the two it was asked for are among them.
+        assert_eq!((code, out.as_str()), (0, r#"["qwen3-tts","kitten-tts-2","voxcpm"]"#));
         let (code, _) = check(&["qwen3-tts", "an-engine-it-does-not-have"]);
         assert_eq!(code, 1, "a missing required engine must fail");
     } else {

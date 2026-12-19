@@ -92,6 +92,7 @@ fn expected(caps: &Capabilities, speakers: &[String], backend: &str) -> Value {
         "sampler": caps.has("sampler.tokens"),
         "keys": caps.keys,
         "flow": serde_json::Value::Null,
+        "reference": serde_json::Value::Null,
         "schedulers": caps.schedulers,
         "stream_units": caps.stream_units,
         "codec_runtimes": caps.codec_runtimes,
@@ -130,12 +131,24 @@ fn catalog_lists_exactly_the_releases_the_resolver_knows() {
     assert_eq!(catalog["format"], "ggtts-model-catalog/1");
     let models = catalog["models"].as_array().unwrap();
     assert_eq!(models.len(), ggtts_models::RELEASES.len());
+    // A model picker starts on exactly one release, though more than one engine has a default of its own.
+    assert_eq!(models.iter().filter(|m| m["default"] == true).count(), 1);
+    assert!(ggtts_models::ALL.len() > 1);
+    let voxcpm = models
+        .iter()
+        .find(|m| m["id"] == "voxcpm2-2b-q4k")
+        .expect("VoxCPM2 is listed");
+    assert_eq!(
+        (voxcpm["engine"].as_str(), voxcpm["files"].as_array().map(Vec::len)),
+        (Some("voxcpm"), Some(1))
+    );
+    assert_eq!(voxcpm["size_bytes"], 1_517_531_200u64);
     for (entry, release) in models.iter().zip(ggtts_models::RELEASES) {
         assert_eq!(entry["id"], release.name);
         assert_eq!(entry["size_bytes"], release.size());
         assert_eq!(entry["voices"], release.speakers.len());
         assert_eq!(entry["default_speaker"].as_str(), release.default_speaker);
-        assert_eq!(entry["default"], ggtts_models::is_default(release));
+        assert_eq!(entry["default"], ggtts_models::is_picker_default(release));
         assert!(!entry["title"].as_str().unwrap().is_empty());
         let files = entry["files"].as_array().unwrap();
         assert_eq!(files.len(), release.files.len());

@@ -69,6 +69,9 @@ const LOAD: &[&str] = &[
 const KITTEN_HEAD: &[&str] = &["load.kitten_full_head"];
 /// The device profile (#830): resolved in `ggtts_load::profile`, the one step every front end runs before loading.
 const PROFILE: &[&str] = &["load.profile"];
+/// A model file by its role in the engine's registry row: checked against the roles in `options::check`, and
+/// resolved in the loader's one step.
+const FILE_BY_ROLE: &[&str] = &["load.file"];
 const SAMPLER: &[&str] = &ggtts_core::options::SAMPLER;
 const STEER: &[&str] = &[
     "render.steer",
@@ -80,7 +83,11 @@ const TRACE: &[&str] = &["observe.trace", "observe.trace_level"];
 const CODES: &[&str] = &["observe.codes"];
 const FEEDBACK: &[&str] = &["observe.feedback_page"];
 const LAYER_STATS: &[&str] = &["observe.layer_stats", "observe.layer_stats_layers"];
-const REPORTS: &[&str] = &["observe.timing_report", "observe.duration_report"];
+const REPORTS: &[&str] = &[
+    "observe.timing_report",
+    "observe.timing_version",
+    "observe.duration_report",
+];
 const LOG: &[&str] = &["observe.log_level", "observe.log_format"];
 const INSTRUMENTS: &[&str] = &[
     "observe.instruments",
@@ -157,6 +164,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -207,6 +215,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -265,6 +274,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.instruction", "render.redraw", "render.judge"], Carried),
             (STEER, Carried),
@@ -309,6 +319,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -368,6 +379,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.cache_dir"], Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -427,6 +439,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.device"], Refused(CPU_ONLY)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -495,6 +508,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.offline"], Refused(NEVER_DOWNLOADS)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             // The app hands its options document to the Kotlin binding, which carries them.
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
@@ -546,6 +560,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Refused(PARITY_TOOL)),
             (KITTEN_HEAD, Refused(PARITY_TOOL)),
             (PROFILE, Refused(PARITY_TOOL)),
+            (FILE_BY_ROLE, Refused(PARITY_TOOL)),
             (SAMPLER, Refused(PARITY_TOOL)),
             (
                 &[
@@ -1519,6 +1534,8 @@ fn stream_unit_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
 fn sample_value(d: &Descriptor) -> Option<&'static str> {
     match d.kind {
         Kind::Bool => None,
+        // The smallest value a ranged whole number takes, where 1 is below it.
+        Kind::Int { min: 2, .. } => Some("2"),
         Kind::Int { .. } | Kind::Number { .. } | Kind::Seed => Some("1"),
         Kind::Choice(choices) => choices.first().copied(),
         Kind::Layers => Some("0"),
@@ -3580,6 +3597,81 @@ fn a_front_end_that_drops_the_scheduler_fails() {
             e.contains("render.scheduler is Carried in the table, and the probe saw it Dropped"),
             "{fe}: {e}"
         );
+    }
+}
+
+/// A binding load of a document that gives a flow option on the fake engine, which has no flow, through a front end
+/// that may drop the option from the document first.
+fn binding_flow_seen(fe: &str, key: &str, drops_it: bool) -> Seen {
+    let name = key.strip_prefix("load.").unwrap();
+    let doc = if drops_it {
+        r#"{"load": {"engine": "fake"}}"#.to_string()
+    } else {
+        format!(r#"{{"load": {{"engine": "fake", "{name}": 1}}}}"#)
+    };
+    let want = ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal(key, None)
+        .to_string();
+    match fe {
+        "c-abi" => {
+            use ggtts_ffi::{ggtts_free, ggtts_load_opts, GGTTS_ERR_ARG, GGTTS_OK};
+            let c = CString::new(doc).unwrap();
+            let mut h = 0u64;
+            match unsafe { ggtts_load_opts(c.as_ptr(), &mut h) } {
+                GGTTS_ERR_ARG if last_error() == want => Seen::Carried,
+                GGTTS_ERR_ARG => Seen::Refused,
+                GGTTS_OK => {
+                    ggtts_free(h);
+                    Seen::Dropped
+                }
+                code => panic!("c-abi: {key} gave {code}: {}", last_error()),
+            }
+        }
+        "python" => {
+            use ggtts_py::core::{guard_keyed, load, LoadRequest};
+            let req = LoadRequest {
+                options: Some(doc),
+                ..Default::default()
+            };
+            match guard_keyed(|| load(&req, &mut |_| {}).map(|_| ())) {
+                Err(((_, msg), Some(k))) if k == key && msg == want => Seen::Carried,
+                Err(_) => Seen::Refused,
+                Ok(()) => Seen::Dropped,
+            }
+        }
+        "kotlin" => {
+            use ggtts_ffi::kotlin::{load, LoadArgs};
+            use ggtts_py::core::guard_keyed;
+            match guard_keyed(|| load(&doc, &LoadArgs::default())) {
+                Err(((_, msg), Some(k))) if k == key && msg == want => Seen::Carried,
+                Err(_) => Seen::Refused,
+                Ok(h) => {
+                    ggtts_ffi::ggtts_free(h);
+                    Seen::Dropped
+                }
+            }
+        }
+        _ => unreachable!("{fe}"),
+    }
+}
+
+/// A planted front end that drops a flow option from its document before loading turns its carried cell red: the
+/// load goes ahead on an engine that has no flow. Unplanted, each binding carries both.
+#[test]
+fn a_front_end_that_drops_a_flow_option_fails() {
+    let cells = cells(TABLE, FRONT_ENDS).unwrap();
+    for fe in ["c-abi", "python", "kotlin"] {
+        for key in ["load.flow_steps", "load.flow_guidance"] {
+            let cell = cells[&(fe.to_string(), key.to_string())];
+            assert_eq!(cell, Carried, "{fe} {key}");
+            verdict(fe, key, cell, binding_flow_seen(fe, key, false)).unwrap();
+            let e = verdict(fe, key, cell, binding_flow_seen(fe, key, true)).unwrap_err();
+            assert!(
+                e.contains(&format!("{key} is Carried in the table, and the probe saw it Dropped")),
+                "{fe}: {e}"
+            );
+        }
     }
 }
 

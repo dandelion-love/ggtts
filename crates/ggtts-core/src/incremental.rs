@@ -45,6 +45,7 @@ pub fn render_incremental(
         && obs.events.level() == 0
         && obs.hooks.is_empty()
         && obs.codes.is_none()
+        && obs.units.is_none()
         && obs.layer_stats.is_none()
         && opts.steer.is_none()
     {
@@ -183,7 +184,12 @@ fn render_batched_incremental(
     sink: &mut dyn FnMut(BoundaryStreamEvent<'_>) -> Result<(), String>,
 ) -> Result<IncrementalReport, RenderError> {
     // Per-chunk observation currently exposes the scheduler's local indices.
-    if obs.events.level() > 0 || !obs.hooks.is_empty() || obs.codes.is_some() || obs.layer_stats.is_some() {
+    if obs.events.level() > 0
+        || !obs.hooks.is_empty()
+        || obs.codes.is_some()
+        || obs.units.is_some()
+        || obs.layer_stats.is_some()
+    {
         return Err(RenderError::Refused(crate::options::Refusal::new(
             "observe",
             "batched incremental rendering does not support per-chunk observers",

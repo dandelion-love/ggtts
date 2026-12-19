@@ -47,9 +47,66 @@ pub fn is_scripted(name: &str) -> bool {
 
 /// The scripted engine `name`, or `None` for any other name: the one place a front end opens one.
 pub fn scripted(name: &str) -> Option<Box<dyn ggtts_core::engine::Engine + Send>> {
+    scripted_capped(name, None, None)
+}
+
+/// The scripted engine `name` with the cap on a draw's length a load asks for (`load.max_frames`,
+/// `load.max_audio_s`, [`ggtts_core::options::frame_cap`]). Only an engine that declares the `length_cap`
+/// capability is asked for one: the options check refuses the cap on any other.
+pub fn scripted_capped(
+    name: &str,
+    max_frames: Option<i32>,
+    max_audio_s: Option<f64>,
+) -> Option<Box<dyn ggtts_core::engine::Engine + Send>> {
+    scripted_with(
+        name,
+        &Settings {
+            max_frames,
+            max_audio_s,
+            ..Settings::default()
+        },
+    )
+}
+
+/// The engine settings of a load that a scripted engine honours, each unset when not given: the cap on a draw's
+/// length and the flow's solver steps and guidance scale.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Settings {
+    pub max_frames: Option<i32>,
+    pub max_audio_s: Option<f64>,
+    pub flow_steps: Option<i32>,
+    pub flow_guidance: Option<f64>,
+}
+
+impl Settings {
+    /// The settings `load` gives.
+    pub fn of(load: &ggtts_core::options::Load) -> Self {
+        Self {
+            max_frames: load.max_frames,
+            max_audio_s: load.max_audio_s,
+            flow_steps: load.flow_steps,
+            flow_guidance: load.flow_guidance,
+        }
+    }
+}
+
+/// The scripted engine `name` with the engine settings a load gives. An engine is handed only the settings whose
+/// capability it declares: the options check refuses the rest before this.
+pub fn scripted_with(name: &str, s: &Settings) -> Option<Box<dyn ggtts_core::engine::Engine + Send>> {
     match name {
-        "fake" => Some(Box::new(FakeEngine::default())),
-        latent::FAMILY => Some(Box::new(latent::LatentFake::new(2))),
+        "fake" => Some(Box::new(FakeEngine {
+            max_frames: ggtts_core::options::frame_cap(s.max_frames, s.max_audio_s, FRAME_RATE),
+            ..FakeEngine::default()
+        })),
+        latent::FAMILY => Some(Box::new(
+            latent::LatentFake::new(2)
+                .capped(ggtts_core::options::frame_cap(
+                    s.max_frames,
+                    s.max_audio_s,
+                    latent::FRAME_RATE,
+                ))
+                .flow(s.flow_steps, s.flow_guidance),
+        )),
         _ => None,
     }
 }
@@ -104,6 +161,8 @@ pub struct FakeEngine {
     shape: HashMap<String, Shape>,
     draws: HashMap<String, usize>,
     pending: Option<Pending>,
+    /// The most frames one draw makes, as an engine that caps a draw's length would be told; none is no cap.
+    pub max_frames: Option<usize>,
     /// Every `generate` call, in order.
     pub calls: Vec<Call>,
     /// The last decoded clip per chunk text: the draw the pipeline kept.
@@ -154,6 +213,7 @@ impl FakeEngine {
                 parity: "none".into(),
             },
             profile,
+            max_frames: None,
             script,
             shape,
             draws: HashMap::new(),
@@ -278,7 +338,14 @@ impl Engine for FakeEngine {
             speech_s,
             amplitude_scale: amplitude,
         });
-        let n_frames = (speech_s * FRAME_RATE).ceil() as u64;
+        // A cap on the draw's length cuts the tone at the cap's last frame and says so in the stop.
+        let uncapped = (speech_s * FRAME_RATE).ceil() as u64;
+        let n_frames = self.max_frames.map_or(uncapped, |cap| uncapped.min(cap as u64));
+        let (speech_s, stop) = if n_frames < uncapped {
+            (n_frames as f64 / FRAME_RATE, Stop::Cap)
+        } else {
+            (speech_s, Stop::Eos)
+        };
         let planted = self.planted_frame(req, events, wants);
         // The stream: one extra draw from the planted frame on moves every later token.
         let stream = |f: u64| {
@@ -342,7 +409,7 @@ impl Engine for FakeEngine {
                 codebooks: CODEBOOKS,
                 frames,
             },
-            Stop::Eos,
+            stop,
         ))
     }
 

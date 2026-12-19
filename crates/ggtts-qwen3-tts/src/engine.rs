@@ -682,6 +682,11 @@ impl Engine for Qwen3Tts {
         &self.profile
     }
 
+    /// A talker and its code predictor, each with its prefill.
+    fn component_names(&self) -> &'static [&'static str] {
+        ggtts_core::components::TALKER_COMPONENTS
+    }
+
     /// Sixteen codebooks of codec tokens, one frame a step, at the codec's own frame and sample rates.
     fn unit_format(&self) -> Option<UnitFormat> {
         let config = self.codec.decoder.config();
@@ -689,7 +694,7 @@ impl Engine for Qwen3Tts {
             kind: UnitKind::Codes,
             width: 16,
             frames_per_step: 1,
-            step_audio_s: crate::BATCH_STREAM_RATE.frame_s,
+            step_audio_s: crate::BATCH_STREAM_RATE.step_audio_s,
             sample_rate: config.sample_rate as u32,
         })
     }
@@ -756,6 +761,7 @@ impl ChunkGenerator for QwenGenerator {
                 code_predictor_calls: Some(t.code_predictor_calls),
                 code_predictor_prefill_ns: t.code_predictor_prefill_ns,
                 batch_by_live_rows: t.batch_by_live_rows,
+                named: ggtts_core::components::NO_NAMED,
             })
     }
 

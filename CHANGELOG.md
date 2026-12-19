@@ -13,6 +13,64 @@ that a merge places under a released heading is caught.
 
 The Flutter Android reader now uses a persistent release signing key. **Back up local data before uninstalling** a debug-signed build (including v1.0.13 and earlier). Android cannot install the new signature over it. Subsequent releases use the same certificate. See [Android signing](https://github.com/dandelion-love/ggtts/blob/rc/docs/android/signing.md).
 
+### Live reads planned from a step cost the engine supplies
+
+- `--stream-unit auto` (`render.stream_unit`) leaves the choice between `chunk` and `frame` to the planner. It hands
+  a read's first chunk to the output as it is made only when the engine's cost model predicts no silence longer than
+  `render.max_gap_s`; otherwise the read is planned in chunks, as before. The default stays `chunk`.
+- The cost model a live read is planned against is stated per generation step, and an engine computes it from its
+  load. It gains a decode cost for a decoder that shares the processor with generation.
+- Qwen3-TTS reads are planned exactly as before. An engine that declares no cost model still gets the balanced plan.
+- For code that builds a `StreamRate`: `edge_frames`, `frames_per_char` and `frame_s` are now `edge_steps`,
+  `steps_per_char` and `step_audio_s`, `frames()` is `steps()`, and there is a new field, `decode_s_per_audio_s`.
+
+### Model files by role, and device profiles per engine
+
+- Each engine's registry row names the files it is loaded from by role, and which are optional. The loader,
+  `ggtts-render` and the bindings resolve paths and released files against those roles, and the options schema
+  states them (`x-ggtts-engines.files`). `docs/model-downloads.md` lists the roles per engine.
+- `--file ROLE=PATH` (`load.file`, repeatable) gives a file whose role has no option of its own. `--model`,
+  `--codec` and `--voice`, and the C library's positional files, give an engine's first three roles in order, as
+  before.
+- A required file that is missing is refused naming its role and the engine's roles: `the kitten-tts-2 engine
+  needs its voice file (--voice), ...; its files are: model, codec, voice`. This replaces `the kitten-tts-2 engine
+  needs --voice, ...`.
+- Device profiles (`load.profile`) are held per engine. A profile named for an engine that has none is refused
+  with `the <engine> engine has no device profiles (they are measured for qwen3-tts)`. The latent test engine no
+  longer takes Qwen3-TTS's profiles.
+- Loading Qwen3-TTS or Kitten-TTS 2, by path or by released name, resolves the same files and settings as before.
+
+### Timing reports and traces for any engine
+
+- `--timing-version 3` (`observe.timing_version`) writes the timing report as `ggtts-timing/3`: `components` is a
+  list of the parts the engine declares, each with its name, time and call count, and the batch groups move to
+  `component_batches`. `ggtts-timing/2` stays the default for Qwen3-TTS and Kitten-TTS 2, with the same fields and
+  values as before. `docs/timing-and-logging.md` lists each reader and the version it reads.
+- Timing reports and trace headers gain `units`: the kind of unit the engine generates and what one frame is in
+  seconds of audio, the unit of every frame count.
+- A trace `timing` line's `stage` may be any component name an engine declares. A `step` line of an engine of
+  latent frames carries `norm` and no `token`. Both are additions within `ggtts-trace/3`; traces written before
+  still read and replay.
+- `--codes FILE` on an engine of latent frames writes `ggtts-units/1` lines (`docs/codes.md`). On Qwen3-TTS and
+  Kitten-TTS 2 the file is unchanged.
+
+### Flow solver settings
+
+- `load.flow_steps` (`--flow-steps`) and `load.flow_guidance` (`--flow-guidance`) set the solver steps and the
+  guidance scale of an engine that makes audio by a flow-matching solve. No model engine in this release has one,
+  so both are refused on Qwen3-TTS and Kitten-TTS 2; the options are in place for an engine that does.
+- The capability statement gains `flow`: the range of each on such an engine, `null` otherwise.
+
+### Cap a draw in seconds of audio
+
+- `load.max_audio_s` (`--max-audio-s`) caps one chunk's draw in seconds of audio, on any engine that caps a draw's
+  length. `load.max_frames` keeps its meaning and its default; giving both is refused.
+- An option an engine does not take is still refused under the same key. The messages for the sampler settings, frame
+  cap, language and codec runtime now name the group the option belongs to and the engines that take it, for example
+  `load.top_k: the kitten-tts-2 engine does not take the token sampling settings (supported only by the qwen3-tts
+  engine)`.
+- The engine's capability statement gains `keys`, the groups of settings it takes. `sampler` stays.
+
 ## v1.0.13 (2026-12-18)
 
 ### Android reader fixes

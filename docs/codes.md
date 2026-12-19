@@ -1,7 +1,9 @@
-# Codes files (`ggtts-codes/1`)
+# Codes files (`ggtts-codes/1`) and units files (`ggtts-units/1`)
 
 `ggtts-render --codes FILE` (the option `observe.codes`) writes the codec tokens of every chunk the render keeps,
-one JSON object per line, on `--text` and `--story` alike and on every engine and device. These are the tokens the
+one JSON object per line, on `--text` and `--story` alike and on every engine and device. An engine whose
+generator hands its decoder continuous latent frames, not codec tokens, fills the same file with
+[`ggtts-units/1` lines](#units-lines-an-engine-of-latent-frames). These are the tokens the
 engine generated and the decoder read, so two renders can be compared code for code: when they differ only in their
 audio, the difference is in decoding, not in generation.
 
@@ -26,6 +28,27 @@ One line per kept chunk, in chunk order:
 Only kept draws are written; a draw the judge rejected is not decoded into the output, so it has no place here. The
 trace's `step` events at `--trace-level 2` (see [hooks.md](instruments/hooks.md)) also carry codebooks 1 onward for
 an engine that emits steps, for every draw including rejected ones; the codes file is the record of the audio.
+
+## Units lines: an engine of latent frames
+
+An engine of latent frames has no codec tokens to write, so `--codes FILE` holds one `ggtts-units/1` line per kept
+chunk: the latent frames its decoder read. The first five fields are those of a codes line.
+
+| Field | Meaning |
+|---|---|
+| `format` | `"ggtts-units/1"` |
+| `engine`, `chunk`, `draw`, `seed` | As in a codes line. |
+| `kind` | `"latents"` |
+| `frames` | Latent frames in the draw. |
+| `dim` | Values per frame. |
+| `latents` | `frames x dim` values, frame-major: frame `f`, value `d` is `latents[f * dim + d]`. Each is written so that it reads back as the same 32-bit float. |
+
+`schemas/ggtts-units-1.schema.json` describes a line. `ggtts_core::units_file` reads a file of either format
+(`parse`) and decodes a line with an engine (`Line::decode`): the chunk's draw before the edge trim, the same
+samples the render decoded. A line of one kind handed to an engine of the other is refused, naming both: `the file
+holds latent frames, and the qwen3-tts engine decodes codec tokens`. A trace replays under the same rule: its
+header's `units` says which kind it is of, and a trace written before the header carried `units` is of codec tokens
+when its steps carry a `token`.
 
 ## Decoding a line again
 

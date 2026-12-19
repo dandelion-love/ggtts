@@ -15,8 +15,69 @@ use crate::hooks::Wants;
 use crate::options::Refusal;
 use crate::pipeline::RenderOptions;
 
+/// Every capability key an option may need ([`crate::options::Descriptor::needs`]), each with the words a refusal
+/// uses for what the engine lacks. An engine declares the keys it has; no check or message names an engine.
+pub const KEYS: &[(&str, &str)] = &[
+    ("instruction", "a style instruction"),
+    ("steering", "steering"),
+    ("speakers", "a speaker"),
+    ("full_head", "the whole output head"),
+    ("sampler.tokens", "the token sampling settings"),
+    ("sampler.temperature", "the sampling temperature"),
+    ("sampler.subtalker", "the sub-talker settings"),
+    ("language", "the language"),
+    ("length_cap", "the cap on a draw's length"),
+    ("codec_runtime", "the codec runtime settings"),
+    ("threadpool", "the CPU threadpool setting"),
+    ("flow", "the flow solver settings"),
+];
+
+/// The capability keys of the engine settings a load records as its sampling ([`crate::options::SAMPLER`]).
+pub const SETTINGS_KEYS: &[&str] = &[
+    "sampler.tokens",
+    "sampler.temperature",
+    "sampler.subtalker",
+    "language",
+    "length_cap",
+    "codec_runtime",
+    "threadpool",
+    "flow",
+];
+
+/// What a flow-matching engine solves with: the steps and guidance scales it takes (both ends included) and the
+/// model's own, used when the option is unset.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlowRange {
+    pub steps: (u32, u32),
+    pub guidance: (f64, f64),
+    pub default_steps: u32,
+    pub default_guidance: f64,
+}
+
+impl FlowRange {
+    pub fn takes_steps(&self, n: i32) -> bool {
+        u32::try_from(n).is_ok_and(|n| (self.steps.0..=self.steps.1).contains(&n))
+    }
+
+    pub fn takes_guidance(&self, g: f64) -> bool {
+        g >= self.guidance.0 && g <= self.guidance.1
+    }
+}
+
+/// The settings keys of the engines that sample codec tokens with a talker and a sub-talker and decode them with a
+/// codec.
+pub const TOKEN_SAMPLER_KEYS: &[&str] = &[
+    "sampler.tokens",
+    "sampler.temperature",
+    "sampler.subtalker",
+    "language",
+    "length_cap",
+    "codec_runtime",
+    "threadpool",
+];
+
 /// What one engine supports beyond rendering text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Capabilities {
     /// The engine's family name, as [`EngineInfo::family`](crate::engine::EngineInfo::family).
     pub family: String,
@@ -37,8 +98,12 @@ pub struct Capabilities {
     pub step_events: bool,
     /// Can compute its whole output head instead of a measured subset of it (`load.kitten_full_head`).
     pub full_head: bool,
-    /// Takes the Qwen3-TTS sampler settings, frame cap and language ([`crate::options::SAMPLER`]).
-    pub sampler: bool,
+    /// The flow it solves with, on an engine that makes audio by a flow-matching solve: the `flow` capability key,
+    /// with the range `load.flow_steps` and `load.flow_guidance` are held to.
+    pub flow: Option<FlowRange>,
+    /// The capability keys it declares beyond the fields above ([`KEYS`]): which groups of engine settings it
+    /// takes. [`has`](Self::has) answers for these and for the fields.
+    pub keys: Vec<&'static str>,
     /// The `render.scheduler` values it runs ([`crate::variants::schedulers_for`]): every engine runs the default.
     pub schedulers: Vec<&'static str>,
     /// The `render.stream_unit` values it runs ([`crate::variants::stream_units_for`]): every engine runs `chunk`.
@@ -84,12 +149,44 @@ impl Capabilities {
             hooks: Wants::NONE,
             step_events: false,
             full_head: false,
-            sampler: false,
+            flow: None,
+            keys: Vec::new(),
             schedulers: crate::variants::schedulers_for(family),
             stream_units: crate::variants::stream_units_for(family),
             codec_runtimes: vec!["ggml"],
             carried_blocks: false,
         }
+    }
+
+    /// Whether the engine declares the capability `key` ([`KEYS`]): a field of this value, or one of its
+    /// [`keys`](Self::keys). An unknown key is one no engine has.
+    pub fn has(&self, key: &str) -> bool {
+        match key {
+            "instruction" => self.instruction,
+            "steering" => self.steering,
+            "speakers" => self.speakers,
+            "full_head" => self.full_head,
+            "flow" => self.flow.is_some(),
+            other => self.keys.contains(&other),
+        }
+    }
+
+    /// Every key this engine declares, in [`KEYS`] order, then any it declares that [`KEYS`] does not list.
+    pub fn declared(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = KEYS.iter().map(|(k, _)| *k).filter(|k| self.has(k)).collect();
+        out.extend(self.keys.iter().filter(|k| !KEYS.iter().any(|(known, _)| known == *k)));
+        out
+    }
+
+    /// The keys this engine declares that nothing handles: not in [`KEYS`], or needed by no option. A registered
+    /// engine has none.
+    pub fn unhandled(&self) -> Vec<&str> {
+        self.declared()
+            .into_iter()
+            .filter(|k| {
+                !KEYS.iter().any(|(known, _)| known == k) || !crate::options::TABLE.iter().any(|d| d.needs == Some(*k))
+            })
+            .collect()
     }
 
     /// The capabilities of the engine named `name`, before it is loaded; `None` for a name that is no engine. A
@@ -102,25 +199,31 @@ impl Capabilities {
     /// it. The one wording every front end shows.
     pub fn refusal(&self, key: &str, value: Option<&str>) -> Refusal {
         let family = &self.family;
+        // The engines that declare the option's capability key, read from the registry.
+        let needs = crate::options::needs(key).unwrap_or("");
+        let engines = crate::engines::declaring(needs);
+        let what = KEYS
+            .iter()
+            .find(|(k, _)| *k == needs)
+            .map_or("that setting", |(_, w)| *w);
         let message = match key {
             "render.instruction" => match &self.no_instruction_why {
                 Some(why) => why.clone(),
-                None => format!(
-                    "the {family} engine takes no style instruction, which is only supported by the qwen3-tts \
-                     engine's custom_voice (1.7B) and voice_design checkpoints"
-                ),
+                None => format!("the {family} engine takes no style instruction, which is only supported by {engines}"),
             },
             "render.steer" => {
-                format!("the {family} engine cannot apply steering, which is only supported by the qwen3-tts engine")
+                format!("the {family} engine cannot apply steering, which is only supported by {engines}")
             }
-            "load.speaker" => format!("a speaker is only supported by the qwen3-tts engine, not {family}"),
+            "load.speaker" => format!("a speaker is only supported by {engines}, not {family}"),
             "load.kitten_full_head" => {
-                format!("the whole output head is a kitten-tts-2 engine option; the {family} engine has no such head")
+                format!("the whole output head is only supported by {engines}; the {family} engine has no such head")
             }
-            k if crate::options::SAMPLER.contains(&k) => format!(
-                "the sampler settings, the frame cap and the language are qwen3-tts engine settings; the {family} \
-                 engine takes none"
-            ),
+            _ if !needs.is_empty() && engines == crate::engines::NO_ENGINE => {
+                format!("the {family} engine does not take {what} ({engines} does)")
+            }
+            _ if !needs.is_empty() => {
+                format!("the {family} engine does not take {what} (supported only by {engines})")
+            }
             "load.device" => format!(
                 "the {family} engine runs on {}, not {}",
                 self.devices.join(" or "),
@@ -243,7 +346,8 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         hooks,
         step_events,
         full_head,
-        sampler,
+        flow,
+        keys,
         schedulers,
         stream_units,
         codec_runtimes,
@@ -264,7 +368,16 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         "hooks": {"p_stop": hooks.p_stop, "logits": hooks.logits},
         "step_events": step_events,
         "full_head": full_head,
-        "sampler": sampler,
+        // Whether it takes the token sampler's settings; `keys` says which groups of settings it takes.
+        "sampler": keys.contains(&"sampler.tokens"),
+        "keys": keys,
+        // A flow engine's solver range: `load.flow_steps` and `load.flow_guidance` outside it are refused.
+        "flow": flow.map(|f| serde_json::json!({
+            "steps": [f.steps.0, f.steps.1],
+            "guidance": [f.guidance.0, f.guidance.1],
+            "default_steps": f.default_steps,
+            "default_guidance": f.default_guidance,
+        })),
         "schedulers": schedulers,
         "stream_units": stream_units,
         "codec_runtimes": codec_runtimes,

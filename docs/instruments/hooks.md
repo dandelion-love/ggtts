@@ -24,6 +24,7 @@ stream carries is an event instrument. A tensor hook is justified only by a valu
 | Per step | Stop probability | Event | `step.p_stop` | Engine-reported value; see the versioned meaning in the trace header | Available on Qwen and the fake engine; unavailable on Kitten |
 | Per step | Sampler state | Event | `step.entropy`, `step.top1_p`, `step.rank` | Entropy in nats after temperature, before top-k and top-p; the most likely token's probability; the rank of the token drawn | Available (the fake engine) |
 | Per step | Token | Event | `step.token`, and at level 2 `step.cb`, `step.cb_p` | Codebook 0's token; at level 2 the depth model's tokens (codebooks 1 onward) and their probabilities | Available (the fake engine) |
+| Per step | Latent patch | Event | `step.norm`, `step.p_stop`, and no `step.token` | On an engine of latent frames, one `step` a generation step: `frame` is the step's first frame, and `norm` the L2 norm of the patch of latents the step made | Available (the latent test engine) |
 | Per step | Talker logits | Tensor | A tensor hook's `&[f32]` | The full logit vector for codebook 0 before temperature | Planned |
 | Per chunk | Draw begins | Event | `chunk_begin` | Chunk index, draw index, the chunk's text, its seed, and the request's style instruction (`instruction`, absent when there is none) | Available |
 | Per chunk | Draw ends | Event | `chunk_end` | Frames, stop reason (`eos`, `cap`, `abort`), the judge's seconds per character and verdict, wall-clock ms | Available |

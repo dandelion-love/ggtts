@@ -1007,6 +1007,10 @@ fn render_document_inner(
     o.read_steering().map_err(refusal_err)?;
     let mut opts = o.render_options(engine.profile()).map_err(refusal_err)?;
     let timing_enabled = timing_sink.is_some();
+    // A timing trace takes whole chunks, so the planner is not left to pick frame streaming under it (#1158).
+    if timing_enabled && opts.stream_unit == ggtts_core::variants::AUTO_STREAM_UNIT {
+        opts.stream_unit = ggtts_core::variants::DEFAULT_STREAM_UNIT.into();
+    }
     if timing_enabled && opts.frame_streams() {
         return Err(key_err(
             "render.stream_unit",
@@ -1399,14 +1403,32 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
     if name != "qwen3-tts" {
         refuse_settings(name, speaker, instruction)?;
     }
-    if let Some(held) = test_engine(name) {
+    if let Some(held) = test_engine(name, &req.tuning) {
         if req.device != Device::Cpu {
             return Err(arg_err((wording.cpu_only)(name, req.device)));
         }
+        // A scripted engine reads no file; the files given under its roles are still the load's files.
+        let files = match ggtts_core::engines::row(name) {
+            Some(row) => row
+                .files_given(
+                    &[
+                        ("model", req.model.as_deref()),
+                        ("codec", req.codec.as_deref()),
+                        ("voice", req.voice.as_deref()),
+                    ],
+                    &req.tuning.file,
+                )
+                .map_err(|m| key_err("load.file", format!("load.file: {m}")))?
+                .into_iter()
+                .filter(|(role, _)| row.role(role).is_some())
+                .map(|(role, path)| ModelFile::given(&role, path))
+                .collect(),
+            None => Vec::new(),
+        };
         return Ok(Opened {
             held,
             speaker: None,
-            files: Vec::new(),
+            files,
         });
     }
     if ggtts_core::engines::row(name).is_none() {
@@ -1545,9 +1567,17 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
 
 /// The test engines, which need no files: `fake`, and with the `plant` feature `panic` (generating panics), `slow`
 /// (each chunk takes a quarter second) and `panic-load` (loading panics).
-fn test_engine(name: &str) -> Option<Held> {
+fn test_engine(name: &str, tuning: &crate::Tuning) -> Option<Held> {
     match name {
-        name if ggtts_fake::is_scripted(name) => ggtts_fake::scripted(name).map(|e| Held::checked(e, None)),
+        name if ggtts_fake::is_scripted(name) => {
+            let settings = ggtts_fake::Settings {
+                max_frames: tuning.max_frames,
+                max_audio_s: tuning.max_audio_s,
+                flow_steps: tuning.flow_steps,
+                flow_guidance: tuning.flow_guidance,
+            };
+            ggtts_fake::scripted_with(name, &settings).map(|e| Held::checked(e, None))
+        }
         #[cfg(feature = "plant")]
         "panic" => Some(Held::checked(
             Box::new(planted::Panics(ggtts_fake::FakeEngine::default())),
@@ -1977,6 +2007,66 @@ mod tests {
             &wording(),
             &mut |_| {},
         )
+    }
+
+    /// A binding's load gives its positional files to the engine's roles in order, and a further role by key.
+    #[test]
+    fn a_bindings_files_take_the_engines_roles_in_order() {
+        let open_latent = |model: Option<&str>, codec: Option<&str>, voice: Option<&str>, file: &[&str]| {
+            open(
+                Request {
+                    engine: "fake-latent",
+                    model: model.map(PathBuf::from),
+                    codec: codec.map(PathBuf::from),
+                    voice: voice.map(PathBuf::from),
+                    speaker: None,
+                    instruction: None,
+                    device: Device::Cpu,
+                    threads: 0,
+                    models: None,
+                    tuning: crate::Tuning {
+                        file: file.iter().map(|s| s.to_string()).collect(),
+                        ..Default::default()
+                    },
+                },
+                &wording(),
+                &mut |_| {},
+            )
+        };
+        let roles = |o: &Opened| {
+            o.files
+                .iter()
+                .map(|f| (f.role.clone(), f.path.display().to_string()))
+                .collect::<Vec<_>>()
+        };
+        let pair = |r: &str, p: &str| (r.to_string(), p.to_string());
+        let two = open_latent(Some("lm.gguf"), Some("vae.gguf"), None, &[]).ok().unwrap();
+        assert_eq!(roles(&two), [pair("model", "lm.gguf"), pair("vae", "vae.gguf")]);
+        let three = open_latent(Some("lm.gguf"), Some("vae.gguf"), None, &["vae_encoder=enc.gguf"])
+            .ok()
+            .unwrap();
+        assert_eq!(
+            roles(&three),
+            [
+                pair("model", "lm.gguf"),
+                pair("vae", "vae.gguf"),
+                pair("vae_encoder", "enc.gguf")
+            ]
+        );
+        assert_eq!(three.held.engine().info().family, "fake-latent");
+        // With no file it loads as before, and a third positional file it has no role for is not one of its files.
+        assert!(open_latent(None, None, None, &[]).ok().unwrap().files.is_empty());
+        let voiced = open_latent(Some("lm.gguf"), None, Some("v.json"), &[]).ok().unwrap();
+        assert_eq!(roles(&voiced), [pair("model", "lm.gguf")]);
+        // An unknown role is refused under the option's key, naming the engine's roles.
+        let (_, message) = open_latent(Some("lm.gguf"), None, None, &["talker=t.gguf"])
+            .err()
+            .unwrap();
+        assert_eq!(
+            message,
+            "load.file: the fake-latent engine has no file role \"talker\"; its files are: model (optional), vae \
+             (optional), vae_encoder (optional)"
+        );
     }
 
     /// #830 review F2: a saved profile the load cannot use is said through the load's notice, which every front end

@@ -20,15 +20,23 @@
 
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::capabilities::Capabilities;
+use ggtts_core::components::{ComponentTimings, NamedTiming};
 use ggtts_core::engine::{
     refuse_instruction, CarriedState, ChunkDecoder, ChunkGenerator, ChunkRequest, DecodeContract, Engine, EngineError,
     EngineInfo, Generated, Latents, Pcm, Split, Stop, UnitFormat, UnitKind, Units, UnitsRef,
 };
 use ggtts_core::hooks::Hooks;
 use ggtts_core::profile::Profile;
-use ggtts_core::trace::Events;
+use ggtts_core::trace::{Event, Events};
 
 use crate::{fake_token, FakeEngine};
+
+/// The flow this engine stands in with ([`ggtts_core::engines::FAKE_LATENT_FLOW`]).
+pub const FLOW: ggtts_core::capabilities::FlowRange = ggtts_core::engines::FAKE_LATENT_FLOW;
+
+/// The parts of this engine's generation it reports: the language model's step and the flow's solve. Not a
+/// talker and a code predictor, so `ggtts-timing/2` has no field for either.
+pub const COMPONENTS: &[&str] = &["lm_step", "flow_solve"];
 
 /// The engine's family name.
 pub const FAMILY: &str = "fake-latent";
@@ -52,6 +60,41 @@ pub const TAIL_FRAMES: usize = 12;
 pub const TONE_HZ: f64 = 225.0;
 
 const DECODER: &str = "the fake latent decoder";
+
+/// What a paced engine ([`LatentFake::paced`]) says a generation step costs: stand-in numbers, not a measurement.
+/// A language-model step, each of the flow solver's network evaluations in a step, what each further live row adds
+/// to a batched step as a share of it, and the decode per second of audio.
+pub const LM_STEP_S: f64 = 0.01;
+/// See [`LM_STEP_S`].
+pub const FLOW_EVAL_S: f64 = 0.006;
+/// See [`LM_STEP_S`].
+pub const ROW_STEP_SHARE: f64 = 0.1;
+/// See [`LM_STEP_S`].
+pub const DECODE_S_PER_AUDIO_S: f64 = 0.05;
+
+/// The opening chunk's ceiling a paced engine's balanced plan uses, as a batching Qwen3-TTS voice's.
+pub const OPENING: usize = 12;
+
+/// The cost model of a paced engine whose flow makes `evals` network evaluations a generation step (#1158). The
+/// step counts and the audio are what [`latents_of`] draws: [`FRAMES_PER_STEP`] frames a step at [`FRAME_RATE`],
+/// [`LEAD_FRAMES`] and [`TAIL_FRAMES`] silent frames at the edges, and a quarter second a CJK character. The step
+/// cost follows the flow settings ([`ggtts_core::planning::flow_step_s`]), so a cheaper solve plans a different read.
+pub fn stream_rate(evals: u32) -> ggtts_core::planning::StreamRate {
+    let per_step = f64::from(FRAMES_PER_STEP);
+    let step = ggtts_core::planning::flow_step_s(LM_STEP_S, FLOW_EVAL_S, evals);
+    ggtts_core::planning::StreamRate {
+        edge_steps: (LEAD_FRAMES + TAIL_FRAMES) as f64 / per_step,
+        steps_per_char: 0.25 * FRAME_RATE / per_step,
+        step_audio_s: per_step / FRAME_RATE,
+        kept_edge_s: 0.0,
+        chunk_s: 0.0,
+        solo_step_s: step,
+        pass_step_s: step,
+        row_step_s: step * ROW_STEP_SHARE,
+        kv_step_s: 0.0,
+        decode_s_per_audio_s: DECODE_S_PER_AUDIO_S,
+    }
+}
 
 /// The latent value at `(seed, frame, dimension)`, in `[-1, 1)`.
 pub fn latent_value(seed: u64, frame: u64, dim: u64) -> f32 {
@@ -115,6 +158,14 @@ pub fn samples_in_context(frames: &[f32], left: usize, lookahead: usize) -> Vec<
 #[derive(Debug, Default)]
 pub struct LatentGenerator {
     rows: usize,
+    /// The most frames one draw makes (`load.max_frames`, `load.max_audio_s`); none is no cap.
+    pub cap: Option<usize>,
+    /// The flow's solver steps per generation step (`load.flow_steps`); none is the model's own.
+    pub flow_steps: Option<u32>,
+    /// The flow's guidance scale (`load.flow_guidance`); none is the model's own.
+    pub flow_guidance: Option<f64>,
+    /// The component times since they were last taken.
+    pub times: Option<ComponentTimings>,
     /// Every draw, in order: its text and seed.
     pub calls: Vec<(String, u64)>,
     /// Every batched pass, in order: how many chunks it drew together.
@@ -122,13 +173,95 @@ pub struct LatentGenerator {
 }
 
 impl LatentGenerator {
+    /// The solver steps and guidance scale in force: the load's, else the model's own.
+    pub fn flow(&self) -> (u32, f64) {
+        (
+            self.flow_steps.unwrap_or(FLOW.default_steps),
+            self.flow_guidance.unwrap_or(FLOW.default_guidance),
+        )
+    }
+
+    /// The solver's network evaluations in one generation step: one a solver step, doubled by guidance, which
+    /// solves once with the condition and once without. What the flow settings cost.
+    pub fn step_evals(&self) -> u32 {
+        let (steps, guidance) = self.flow();
+        steps * if guidance == 0.0 { 1 } else { 2 }
+    }
+
+    /// What the solve does to a latent frame's level, against the model's own steps and guidance: 1 exactly there.
+    fn flow_shaping(&self) -> f32 {
+        let (steps, guidance) = self.flow();
+        let by_steps = 1.0 + 0.002 * (f64::from(steps) - f64::from(FLOW.default_steps));
+        let by_guidance = 0.5 + 0.5 * guidance / FLOW.default_guidance;
+        (by_steps * by_guidance) as f32
+    }
+
+    /// [`draw`](Self::draw), with one `step` line a generation step into `events` when its level is above 0: the
+    /// norm of the step's patch of latents and the probability of stopping, and no token.
+    fn draw_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        let generated = self.draw(req)?;
+        if events.level() > 0 {
+            let latents = latents_in(&generated);
+            let steps = steps_in(&generated);
+            for s in 0..steps {
+                let UnitsRef::Latents { frames, .. } = step_of(latents, s) else {
+                    unreachable!("the latent fake draws latents")
+                };
+                let norm = frames.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt();
+                events.emit(Event::LatentStep {
+                    chunk: req.chunk,
+                    frame: (s * usize::from(FRAMES_PER_STEP)) as u32,
+                    norm,
+                    // Rises to 1 on the step the draw stops at.
+                    p_stop: Some((s + 1) as f64 / steps as f64),
+                });
+            }
+        }
+        Ok(generated)
+    }
+
     fn draw(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         refuse_instruction(req, FAMILY)?;
         ggtts_core::steer::refuse_steer(req, FAMILY)?;
         self.calls.push((req.text.to_string(), req.seed));
+        let mut latents = latents_of(req.text, req.seed);
+        // The solve shapes the latents: at the model's own steps and guidance they are `latents_of` exactly.
+        let shaping = self.flow_shaping();
+        if shaping != 1.0 {
+            for frame in latents.frames.chunks_exact_mut(usize::from(DIM)) {
+                frame[0] *= shaping;
+            }
+        }
+        // A capped draw stops at the cap's last whole step and says so.
+        let step = usize::from(FRAMES_PER_STEP);
+        let capped = self
+            .cap
+            .map(|cap| (cap / step).max(1) * step)
+            .filter(|cap| *cap < latents.frames.len() / usize::from(DIM));
+        if let Some(cap) = capped {
+            latents.frames.truncate(cap * usize::from(DIM));
+        }
+        // What the draw's parts did: a language-model step a generation step, and the solver's evaluations.
+        let steps = (latents.frames.len() / usize::from(DIM) / step) as u64;
+        let evals = u64::from(self.step_evals());
+        ComponentTimings::accumulate(
+            &mut self.times,
+            Some(ComponentTimings::of_named(&[
+                NamedTiming {
+                    name: COMPONENTS[0],
+                    ns: 0,
+                    calls: steps,
+                },
+                NamedTiming {
+                    name: COMPONENTS[1],
+                    ns: 0,
+                    calls: steps * evals,
+                },
+            ])),
+        );
         Ok(Generated {
-            units: Units::Latents(latents_of(req.text, req.seed)),
-            stop: Stop::Eos,
+            units: Units::Latents(latents),
+            stop: if capped.is_some() { Stop::Cap } else { Stop::Eos },
         })
     }
 }
@@ -157,6 +290,14 @@ impl ChunkGenerator for LatentGenerator {
 
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.draw(req)
+    }
+
+    fn generate_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        self.draw_traced(req, events)
+    }
+
+    fn take_component_times(&mut self) -> Option<ComponentTimings> {
+        self.times.take()
     }
 
     fn supports_cancellation(&self) -> bool {
@@ -318,6 +459,8 @@ impl ChunkDecoder for LatentDecoder {
 pub struct LatentFake {
     info: EngineInfo,
     profile: Profile,
+    /// Whether it declares a step cost ([`paced`](Self::paced)).
+    paced: bool,
     pub generator: LatentGenerator,
     pub decoder: LatentDecoder,
 }
@@ -339,12 +482,53 @@ impl LatentFake {
                 parity: "none".into(),
             },
             profile: ggtts_qwen3_tts::PROFILE,
+            paced: false,
             generator: LatentGenerator {
                 rows,
                 ..LatentGenerator::default()
             },
             decoder: LatentDecoder::default(),
         }
+    }
+
+    /// The same engine, its flow solved in `steps` steps at guidance scale `guidance` (`None`: the model's own).
+    pub fn flow(mut self, steps: Option<i32>, guidance: Option<f64>) -> Self {
+        self.generator.flow_steps = steps.and_then(|n| u32::try_from(n).ok());
+        self.generator.flow_guidance = guidance;
+        self.declare();
+        self
+    }
+
+    /// The same engine, declaring what a generation step costs at its flow settings ([`stream_rate`]), so a read
+    /// someone hears as it is made is planned against it (#1158): batched passes of its rows, with Qwen3-TTS's holds
+    /// at the marks. Without this it declares no rate, and every read gets the balanced plan.
+    pub fn paced(mut self) -> Self {
+        self.paced = true;
+        self.declare();
+        self
+    }
+
+    /// The profile a paced engine declares, from the load's flow settings: the rate is computed here, at load, so a
+    /// setting that changes a step's cost changes the plan.
+    fn declare(&mut self) {
+        if !self.paced {
+            return;
+        }
+        let rows = self.generator.rows.max(1);
+        self.profile = Profile {
+            balance_rows: if rows > 1 { rows } else { 0 },
+            balance_opening: OPENING,
+            stream_rate: stream_rate(self.generator.step_evals()),
+            hold_clause_s: ggtts_qwen3_tts::BATCH_HOLDS.0,
+            hold_sentence_s: ggtts_qwen3_tts::BATCH_HOLDS.1,
+            ..ggtts_qwen3_tts::PROFILE
+        };
+    }
+
+    /// The same engine, each draw stopped at `frames` frames (`None`: no cap).
+    pub fn capped(mut self, frames: Option<usize>) -> Self {
+        self.generator.cap = frames;
+        self
     }
 
     /// The same engine, decoding batched draws block by block with carried state.
@@ -404,8 +588,16 @@ impl Engine for LatentFake {
         })
     }
 
+    fn component_names(&self) -> &'static [&'static str] {
+        COMPONENTS
+    }
+
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.generator.generate(req)
+    }
+
+    fn generate_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        self.generator.draw_traced(req, events)
     }
 
     fn supports_cancellation(&self) -> bool {

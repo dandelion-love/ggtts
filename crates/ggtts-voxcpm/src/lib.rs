@@ -28,6 +28,8 @@ pub mod engine;
 #[cfg(feature = "ggml")]
 pub mod generator;
 pub mod layout;
+#[cfg(all(feature = "litert", unix))]
+pub mod litert;
 pub mod noise;
 #[cfg(feature = "ggml")]
 pub mod reference;

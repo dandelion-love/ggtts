@@ -593,6 +593,7 @@ version = "0.0.1"
 dependencies = [
  "ggtts-core",
  "ggtts-ggml-sys",
+ "ggtts-litert",
  "serde_json",
  "sha2",
  "tracing",

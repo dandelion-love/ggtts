@@ -595,6 +595,230 @@ impl Compiled {
     }
 }
 
+/// One named tensor of a signature, with the buffer made for it.
+pub struct Port {
+    /// Its name in the signature (`args_0`, `output_0`, ...).
+    pub name: String,
+    /// Its element type and shape.
+    pub ty: RankedTensorType,
+    /// Its buffer, made for the compiled model.
+    pub buffer: Handle,
+}
+
+impl Port {
+    /// The number of elements it holds.
+    pub fn len(&self) -> usize {
+        self.ty.dims().iter().map(|d| (*d).max(0) as usize).product()
+    }
+
+    /// Whether it holds no elements.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// One signature of a compiled model, with a buffer for every input and output, made once ([`Compiled::signature`]).
+/// Release it with [`Compiled::release`] before the model drops.
+pub struct Signature {
+    /// Its index in the model.
+    pub index: usize,
+    /// Its key (`b16`, `t64`, ...).
+    pub key: String,
+    /// Its inputs, in the signature's order.
+    pub inputs: Vec<Port>,
+    /// Its outputs, in the signature's order.
+    pub outputs: Vec<Port>,
+}
+
+impl Signature {
+    /// The input named `name`.
+    pub fn input(&self, name: &str) -> Result<&Port, EngineError> {
+        self.inputs
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| err(format!("signature {} has no input {name}", self.key)))
+    }
+
+    /// The output named `name`.
+    pub fn output(&self, name: &str) -> Result<&Port, EngineError> {
+        self.outputs
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| err(format!("signature {} has no output {name}", self.key)))
+    }
+}
+
+impl Compiled {
+    /// The signature `key`, with a buffer made for each of its inputs and outputs.
+    pub fn signature(&self, key: &str) -> Result<Signature, EngineError> {
+        let a = &self.api;
+        let mut n = 0usize;
+        // SAFETY: the model and compiled model are this one's; every handle LiteRT returns is used only while they
+        // live, and each buffer made here is released by `release` (or here, on an error).
+        unsafe {
+            check((a.num_signatures)(self.model, &mut n), "GetNumModelSignatures")?;
+            for index in 0..n {
+                let mut sig: Handle = ptr::null_mut();
+                check((a.signature)(self.model, index, &mut sig), "GetModelSignature")?;
+                let mut k: *const c_char = ptr::null();
+                check((a.signature_key)(sig, &mut k), "GetSignatureKey")?;
+                if k.is_null() || CStr::from_ptr(k).to_string_lossy() != key {
+                    continue;
+                }
+                let mut out = Signature {
+                    index,
+                    key: key.to_string(),
+                    inputs: Vec::new(),
+                    outputs: Vec::new(),
+                };
+                let made = self.ports(sig, index, &mut out);
+                if let Err(e) = made {
+                    self.release(out);
+                    return Err(e);
+                }
+                return Ok(out);
+            }
+        }
+        Err(err(format!("the model file has no signature {key}")))
+    }
+
+    /// Fills `out`'s inputs and outputs from the signature `sig` at `index`.
+    unsafe fn ports(&self, sig: Handle, index: usize, out: &mut Signature) -> Result<(), EngineError> {
+        let a = &self.api;
+        // SAFETY: the caller's.
+        unsafe {
+            for input in [true, false] {
+                let mut n = 0usize;
+                if input {
+                    check((a.num_signature_inputs)(sig, &mut n), "GetNumSignatureInputs")?;
+                } else {
+                    check((a.num_signature_outputs)(sig, &mut n), "GetNumSignatureOutputs")?;
+                }
+                for i in 0..n {
+                    let (mut name, mut tensor, mut req): (*const c_char, Handle, Handle) =
+                        (ptr::null(), ptr::null_mut(), ptr::null_mut());
+                    if input {
+                        check((a.signature_input_name)(sig, i, &mut name), "GetSignatureInputName")?;
+                        check(
+                            (a.signature_input)(sig, i, &mut tensor),
+                            "GetSignatureInputTensorByIndex",
+                        )?;
+                        check(
+                            (a.input_requirements)(self.compiled, index, i, &mut req),
+                            "GetCompiledModelInputBufferRequirements",
+                        )?;
+                    } else {
+                        check((a.signature_output_name)(sig, i, &mut name), "GetSignatureOutputName")?;
+                        check(
+                            (a.signature_output)(sig, i, &mut tensor),
+                            "GetSignatureOutputTensorByIndex",
+                        )?;
+                        check(
+                            (a.output_requirements)(self.compiled, index, i, &mut req),
+                            "GetCompiledModelOutputBufferRequirements",
+                        )?;
+                    }
+                    let mut ty: RankedTensorType = std::mem::zeroed();
+                    check((a.ranked_tensor_type)(tensor, &mut ty), "GetRankedTensorType")?;
+                    let mut buffer: Handle = ptr::null_mut();
+                    check(
+                        (a.create_buffer)(self.env, &ty, req, &mut buffer),
+                        "CreateManagedTensorBuffer",
+                    )?;
+                    let name = if name.is_null() {
+                        String::new()
+                    } else {
+                        CStr::from_ptr(name).to_string_lossy().into_owned()
+                    };
+                    let port = Port { name, ty, buffer };
+                    if input {
+                        out.inputs.push(port);
+                    } else {
+                        out.outputs.push(port);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes `data` into the float32 port `port`, which must hold exactly as many elements.
+    pub fn write_f32(&self, port: &Port, data: &[f32]) -> Result<(), EngineError> {
+        if port.ty.element_type != ELEMENT_FLOAT32 || port.len() != data.len() {
+            return Err(err(format!(
+                "{} takes {:?} (element type {}), and was handed {} float32 values",
+                port.name,
+                port.ty.dims(),
+                port.ty.element_type,
+                data.len()
+            )));
+        }
+        let a = &self.api;
+        // SAFETY: the buffer was made for this port, sized for its elements; the lock is matched by an unlock.
+        unsafe {
+            let mut host: *mut c_void = ptr::null_mut();
+            check((a.lock)(port.buffer, &mut host, LOCK_WRITE), "LockTensorBuffer")?;
+            if host.is_null() {
+                return Err(err("LiteRT's LockTensorBuffer gave no memory"));
+            }
+            std::slice::from_raw_parts_mut(host.cast::<f32>(), data.len()).copy_from_slice(data);
+            check((a.unlock)(port.buffer), "UnlockTensorBuffer")
+        }
+    }
+
+    /// Reads the float32 port `port`.
+    pub fn read_f32(&self, port: &Port) -> Result<Vec<f32>, EngineError> {
+        if port.ty.element_type != ELEMENT_FLOAT32 {
+            return Err(err(format!(
+                "{} holds element type {}, not float32",
+                port.name, port.ty.element_type
+            )));
+        }
+        let a = &self.api;
+        // SAFETY: as in `write_f32`.
+        unsafe {
+            let mut host: *mut c_void = ptr::null_mut();
+            check((a.lock)(port.buffer, &mut host, LOCK_READ), "LockTensorBuffer")?;
+            if host.is_null() {
+                return Err(err("LiteRT's LockTensorBuffer gave no memory"));
+            }
+            let out = std::slice::from_raw_parts(host.cast::<f32>(), port.len()).to_vec();
+            check((a.unlock)(port.buffer), "UnlockTensorBuffer")?;
+            Ok(out)
+        }
+    }
+
+    /// Runs `sig` on what its input buffers hold, into its output buffers.
+    pub fn run(&self, sig: &Signature) -> Result<(), EngineError> {
+        let mut ins: Vec<Handle> = sig.inputs.iter().map(|p| p.buffer).collect();
+        let mut outs: Vec<Handle> = sig.outputs.iter().map(|p| p.buffer).collect();
+        // SAFETY: every buffer was made for this signature of this compiled model.
+        unsafe {
+            check(
+                (self.api.run)(
+                    self.compiled,
+                    sig.index,
+                    ins.len(),
+                    ins.as_mut_ptr(),
+                    outs.len(),
+                    outs.as_mut_ptr(),
+                ),
+                "RunCompiledModel",
+            )
+        }
+    }
+
+    /// Releases `sig`'s buffers.
+    pub fn release(&self, sig: Signature) {
+        for p in sig.inputs.iter().chain(&sig.outputs) {
+            if !p.buffer.is_null() {
+                // SAFETY: made by `signature` for this model, released once (the signature is consumed).
+                unsafe { (self.api.destroy_buffer)(p.buffer) };
+            }
+        }
+    }
+}
+
 impl Drop for Compiled {
     fn drop(&mut self) {
         let a = &self.api;

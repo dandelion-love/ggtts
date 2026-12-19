@@ -1761,7 +1761,11 @@ fn load_real(
             };
             // `codec` is the model file itself unless a second file was given for the decoder.
             let decoder = (codec != model).then_some(codec);
-            ggtts_voxcpm::engine::VoxCpm::open_with(model, decoder, voice, threads as usize, settings)
+            let runtime = ggtts_voxcpm::engine::DecoderChoice {
+                runtime: tuning.codec_runtime.clone(),
+                litert: tuning.codec_litert.clone(),
+            };
+            ggtts_voxcpm::engine::VoxCpm::open_decoding(model, decoder, voice, threads as usize, settings, &runtime)
                 // SAFETY: VoxCPM is not `Send` to the compiler for its raw ggml pointers and for the `Rc<Backend>`
                 // each of its halves holds. Every clone of each `Rc` lives inside this engine, and nothing hands out
                 // a reference to its parts that outlives a call, so the clones always move together and their

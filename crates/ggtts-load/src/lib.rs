@@ -370,12 +370,17 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 max_audio_s: req.max_audio_s,
                 decoder_threads: req.decoder_threads,
             };
-            ggtts_voxcpm::engine::VoxCpm::open_with(
+            let runtime = ggtts_voxcpm::engine::DecoderChoice {
+                runtime: req.codec_runtime.clone(),
+                litert: req.codec_litert.clone(),
+            };
+            ggtts_voxcpm::engine::VoxCpm::open_decoding(
                 model,
                 req.codec.as_deref(),
                 req.voice.as_deref(),
                 threads as usize,
                 settings,
+                &runtime,
             )
             .map(|e| Box::new(e) as Box<dyn Engine>)
         }

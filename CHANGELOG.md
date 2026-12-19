@@ -61,6 +61,11 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
 - A read streamed by frame (`--stream-unit frame`) now reports `render-timing`. Its trace writes each draw's decoder
   time as a `timing` line of stage `decode_in_generate`, in place of `decode`, since the decode runs inside the
   generate stage. `decode_ms_total` counts either kind. Before, the instrument was skipped for every such read.
+- In a build with LiteRT (the `litert` feature), VoxCPM2's audio decoder can run on LiteRT: give its stateful export
+  (`scripts/litert/voxcpm_vae_export.py`) as `--codec-litert`, and `--codec-runtime` takes `litert-cpu`,
+  `litert-gpu` or `litert-gpu-fp16` as for Qwen3-TTS. Unset, it tries the GPU runtimes, then ggml. A LiteRT decoder
+  must decode three fixed blocks within 1e-2 of the ggml decoder before it is used, and the engine's `backend` names
+  the runtime it chose. Without `--codec-litert` nothing changes.
 
 ### Live reads planned from a step cost the engine supplies
 

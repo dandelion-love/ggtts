@@ -277,13 +277,18 @@ The reference is the engine itself. `Model::trace_flow` keeps every call a rende
 | The fp32 graph, unsteered | 5.0e-3, 62.2 dB | 68.3 dB |
 | The fp16 graph | the same to three figures (273 of 279 calls differ in a later digit) | |
 | The fp16 graph, four calls of one time in one pass (`r4g`, 252 calls), each row against its own call | 5.0e-3, 59.2 dB | 68.2 dB |
+| A whole patch made on the fp16 graph's own velocities (`--solve`, 31 patches up to 7.4 in size), against the engine's patch | 4.2e-2, 44.5 dB | 70.0 dB |
 
 - The distance is rounding on the engine's side: ggml multiplies by 16-bit weights with the other operand rounded
   to 16 bits as well, and the graph does not. It is the same size as the decoder's (64 dB).
 - The check can fail: given the noisy patch with its frames reversed (`--plant`), all 279 calls are refused, alone and
   four together (median -1 dB against the allowed difference of 1e-2).
-- This is one evaluation at a time. How the difference adds up over the 9 evaluations of a patch, and over the
-  patches that follow from it, is not measured; nor is anything on a GPU at 16-bit precision.
+- The patch line takes all 9 evaluations of a solve on the graph's own answers, so its difference is what a patch
+  would carry. The script re-states the solve from `solver`, and first takes the engine's velocities through that
+  re-statement: it lands within 1e-6 of the engine's own next value at every step, and a wrong `--steps` is
+  refused.
+- Not measured: how a patch's difference carries into the patches after it (they are read back by the language
+  models), more than one line, and anything on a GPU at 16-bit precision.
 
 ## Which runtime a part runs on
 

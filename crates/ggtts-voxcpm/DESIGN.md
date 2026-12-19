@@ -219,14 +219,85 @@ generator draws the next chunk (see "Every scheduler").
 | Seed | every request's | the noise is drawn from it in a documented order (see the noise section), so the same seed is the same draw |
 | Cancellation | asked of the engine | read before each patch |
 
-It declares nothing else: no style instruction, no steering, no speakers (voice cloning is its own story) and no
-tensor hooks, and a request for any of them is refused by name. The device is the CPU.
+It also takes a voice to clone (`--voice`, see "A cloned voice"). It declares nothing else: no style instruction, no
+steering, no speakers and no tensor hooks, and a request for any of them is refused by name. The device is the CPU.
 
 **The stop probability.** Each patch's step line carries the stop head's probability that the text has been spoken,
 read before the patch is made, and the patch's norm.
 
-**The registry row** names one file role, `model`, and no default files: a model is given by path. Released model
+**The registry row** names two file roles, `model` and the optional `voice`, and no default files: a model is given
+by path. Released model
 files, and a default, come with the story that publishes them.
+
+## A cloned voice
+
+**`src/reference.rs`** and `VoxCpm::open_in_voice` take a voice to clone as the engine's `voice` file (`--voice`,
+`load.voice`), so every front end carries it with no option of its own.
+
+| What is given | How the clip is used | VoxCPM2 | VoxCPM 1.5 |
+|---|---|---|---|
+| A clip (WAV or FLAC, any rate, 1 to 30 s) | a reference: its patches go before the text, between two marker tokens | yes | refused: it has no reference, and the message says to give the transcript |
+| A record, `{"format": "ggtts-voxcpm-voice-v1", "clip": "me.wav", "transcript": "..."}` | a continuation: the transcript is read before each chunk's text and the clip's patches follow it, as audio already spoken | yes | yes |
+
+The reference implementation can also use one clip both ways at once. The generator draws that (the `b01` parity
+fixture) and no front end asks for it yet: [#1209](https://github.com/dandelion-love/ggtts/issues/1209). To change
+which use a transcript selects, change `Voice::mode`.
+
+**Prepared once.** The clip is resampled to the rate the encoder reads (16 kHz on VoxCPM2, 44.1 kHz on VoxCPM
+1.5), padded to whole patches (at the front for a continuation, as the reference implementation pads it, and at
+the end for a reference), and encoded by the VAE encoder. The patches are written beside the clip as
+`<clip>.<clip hash>-<model hash>-<use>.voxcpm`: a JSON header line and little-endian floats. The model hash covers
+the file's length and its first 4 MiB and last 1 MiB, so opening a model does not read gigabytes to name a cache
+file. A later load reads the file back when its header matches, and encodes again when it does not or the file is
+damaged. A prepared file that cannot be written is not an error: the voice is encoded on each load.
+
+**Refused, each with its reason:** a clip under 1 s or over 30 s, a file that is not WAV or FLAC, a record of
+another format or with no clip, a clip with no transcript on VoxCPM 1.5, a model file with no encoder, and a chunk
+whose text with the voice's positions does not fit the model.
+
+**Primed once for a read.** At open the voice's patches are run through the local encoder once, and for a
+reference the language models read its positions once and their state is kept (`Model::prime`,
+`generator::Primed`). Every chunk then starts from a copy of that state. A continued clip follows each chunk's
+text, so its positions are read again for every chunk, and only its local-encoder work is kept. The cap on a
+chunk's length is counted from its own text, not from the transcript.
+
+`tests/generate.rs` holds a primed draw to the same draw with the voice read afresh, on tiny models of both
+versions and in a two-row batch: the same bits where nothing is kept, and within 3e-7 where the state is copied.
+
+**Measured** with `examples/voxcpm_voice`, on the released VoxCPM2 q4_k file, six desktop CPU threads, beside
+other work on the machine. The six voices are VoxCPM2's own, one seed each with no voice given, reading 7 to 10 s
+of Cantonese; each was then cloned reading one other sentence.
+
+| | A clip as a reference | A clip continued |
+|---|---|---|
+| Encoding a 7 to 10 s clip, first load | 1.4 to 2.3 s | 1.2 to 2.1 s |
+| Reading it back, a later load (9.8 s clip) | 23 ms | |
+| Priming, once a read | 0.7 to 1.6 s | 0.3 to 0.4 s |
+| Positions kept of the voice's | all (46 to 63) | none (of 44 to 61) |
+| A chunk's prefix, voice primed (median of 21 and of 18) | 0.45 s | 1.28 s |
+| A chunk's prefix, voice read afresh | 1.34 s | 1.61 s |
+
+So a reference costs a chunk nothing after the first, about 0.9 s a chunk saved here, and a continued clip costs
+each chunk its positions and its transcript's.
+
+**How like the clip.** Cosine similarity of ECAPA-TDNN speaker embeddings
+([`speechbrain/spkrec-ecapa-voxceleb`](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb)), audio at 16
+kHz, each cloned render against its own clip and against the five other clips:
+
+| Voice | Reference: own clip | nearest other | Continuation: own clip | nearest other |
+|---|---|---|---|---|
+| 1 | 0.80 | 0.47 | 0.81 | 0.39 |
+| 2 | 0.75 | 0.22 | 0.80 | 0.26 |
+| 3 | 0.69 | 0.39 | 0.89 | 0.52 |
+| 4 | 0.71 | 0.50 | 0.71 | 0.56 |
+| 5 | 0.73 | 0.32 | 0.82 | 0.39 |
+| 6 | 0.74 | 0.28 | 0.85 | 0.29 |
+| Mean | 0.74 | | 0.81 | |
+
+Every render is nearest its own clip, in both uses. The clips are 0.33 alike on average among themselves (0.55 at
+most), and the same sentence rendered with no voice is 0.12 to 0.59 from them. This says the voice is carried. It
+does not say how a clone sounds, which is a listening question, and these are the model's own voices: a recorded
+person, a noisy room and a phone microphone are untested.
 
 ## Rendered through the shared pipeline
 

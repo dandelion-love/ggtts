@@ -1,0 +1,24 @@
+{
+ "id": "c01",
+ "architecture": "voxcpm2",
+ "sample_rate": 16000,
+ "samples_per_frame": 640,
+ "layout": "frames are (1, channels, frames), channel by channel",
+ "arrays": [
+  {
+   "name": "samples",
+   "shape": [
+    1,
+    7680
+   ]
+  },
+  {
+   "name": "frames",
+   "shape": [
+    1,
+    64,
+    12
+   ]
+  }
+ ]
+}

@@ -65,7 +65,12 @@ fn run() -> Result<(), String> {
     let requests: Vec<Request<'_>> = tokens
         .iter()
         .zip(&settings)
-        .map(|(tokens, settings)| Request { tokens, settings })
+        .map(|(tokens, settings)| Request {
+            tokens,
+            settings,
+            prompt: None,
+            primed: None,
+        })
         .collect();
     let draw = |rows: usize| -> Result<(Vec<Output>, f64), String> {
         let mut seeded: Vec<Seeded> = (0..TEXTS).map(|i| Seeded(20261218 + i as u64)).collect();

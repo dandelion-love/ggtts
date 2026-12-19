@@ -500,7 +500,7 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
                 max_frames: a.load.max_frames,
                 max_audio_s: a.load.max_audio_s,
             };
-            ggtts_voxcpm::engine::VoxCpm::open(model, threads as usize, settings)
+            ggtts_voxcpm::engine::VoxCpm::open_in_voice(model, a.load.voice.as_deref(), threads as usize, settings)
                 .map(|e| Box::new(e) as Box<dyn Engine>)
         }
         #[cfg(not(feature = "ggml"))]

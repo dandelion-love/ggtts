@@ -214,6 +214,11 @@
                   "name": "model",
                   "option": "model",
                   "required": true
+                },
+                {
+                  "name": "voice",
+                  "option": "voice",
+                  "required": false
                 }
               ]
             },

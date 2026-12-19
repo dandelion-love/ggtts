@@ -90,7 +90,9 @@ pub fn refusal(key: &str) -> &'static str {
         | "output.stream_raw"
         | "output.stream_level_seconds"
         | "render.stream_unit" => "a book is written as one FLAC per chapter, not streamed",
-        "observe.timing_report" | "observe.duration_report" => "a book writes no timing or duration report",
+        "observe.timing_report" | "observe.timing_version" | "observe.duration_report" => {
+            "a book writes no timing or duration report"
+        }
         "observe.log_level" | "observe.log_format" => "a book writes no log",
         "observe.feedback_page" => "a book does not produce a feedback page yet",
         "observe.layer_stats" | "observe.layer_stats_layers" => "a book writes no layer statistics artifact",

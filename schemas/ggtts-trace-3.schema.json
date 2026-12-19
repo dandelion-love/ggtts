@@ -54,6 +54,7 @@
         },
         "trace_level": { "type": "integer", "minimum": 1, "maximum": 2 },
         "instruction": {"description": "The request's style instruction (ggtts-render --instruction), when it had a non-empty one; absent otherwise. Added within this format version: a document without it is still valid.", "type": "string", "minLength": 1},
+        "units": {"description": "What the engine's generator hands its decoder, and the unit of every frame count in the trace: one frame is frame_s seconds of audio. Absent for an engine that declares no format. Added within this format version: a document without it is of codec tokens when its steps carry a token.", "type": "object", "additionalProperties": false, "required": ["kind", "width", "frames_per_step", "frame_s", "step_audio_s", "sample_rate"], "properties": {"kind": {"enum": ["codes", "latents"]}, "width": {"description": "Values per frame: codebooks, or the latent dimension.", "type": "integer", "minimum": 1}, "frames_per_step": {"type": "integer", "minimum": 1}, "frame_s": {"type": "number", "exclusiveMinimum": 0}, "step_audio_s": {"type": "number", "exclusiveMinimum": 0}, "sample_rate": {"type": "integer", "minimum": 1}}},
         "sampling": {"description": "The Qwen3-TTS sampler settings, frame cap and language the load was given (load.temperature and the rest, by their name in the load section); a setting not given is the engine's default and is absent. Absent when none was given. Added within this format version: a document without it is still valid.", "type": "object", "minProperties": 1, "additionalProperties": false, "properties": {"temperature": {"type": "number", "exclusiveMinimum": 0}, "top_k": {"type": "integer", "minimum": 0}, "top_p": {"type": "number", "minimum": 0}, "repetition_penalty": {"type": "number", "exclusiveMinimum": 0}, "subtalker_temperature": {"type": "number", "exclusiveMinimum": 0}, "subtalker_top_k": {"type": "integer", "minimum": 0}, "subtalker_top_p": {"type": "number", "minimum": 0}, "subtalker_speculate": {"description": "Codes per speculative code-predictor pass (load.subtalker_speculate, #628); added within this format version.", "enum": ["1", "2", "4", "8"]}, "subtalker_draft_offsets": {"description": "The trained drafter offsets file the speculative code predictor drafted with (load.subtalker_draft_offsets, #685), by path; added within this format version.", "type": "string", "minLength": 1}, "subtalker_draft_tree": {"description": "The draft tree file the speculative code predictor verified per pass (load.subtalker_draft_tree, #724), by path; added within this format version.", "type": "string", "minLength": 1}, "max_frames": {"type": "integer", "minimum": 1}, "language": {"enum": ["auto", "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt"]}}},
         "kitten_full_head": {"description": "Kitten-TTS 2 computed its whole output head (load.kitten_full_head, GGTTS_KITTEN_FULL_HEAD), not only the rows a step can sample. Absent when it did not. Added within this format version: a document without it is still valid.", "const": true},
         "steer": {"description": "The render's steering (ggtts-render --steer): the steering file's sha256, the talker layers a vector was added at, and the scale, or one scale per layer (scales). Absent for an unsteered render. Added within this format version: a document without it is still valid.", "type": "object", "additionalProperties": false, "required": ["sha256", "layers"], "oneOf": [{"required": ["scale"]}, {"required": ["scales"]}], "properties": {"sha256": {"$ref": "#/$defs/sha256"}, "layers": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/u32"}}, "scale": {"type": "number"}, "scales": {"description": "One scale per entry of layers, in its order (render.steer_scales), in place of scale. Added within this format version.", "type": "array", "minItems": 1, "items": {"type": "number"}}}},
@@ -65,17 +66,17 @@
       "type": "object",
       "required": ["ev", "t_ms", "stage", "ms"],
       "additionalProperties": false,
-      "if": { "properties": { "stage": { "enum": ["talker_prefill", "talker_step", "code_predictor", "code_predictor_prefill"] } } },
-      "then": { "required": ["chunk", "draw", "calls"] },
-      "else": { "not": { "required": ["calls"] } },
+      "if": { "properties": { "stage": { "enum": ["generate", "decode", "judge", "first_audio", "render"] } } },
+      "then": { "not": { "required": ["calls"] } },
+      "else": { "required": ["chunk", "draw", "calls"] },
       "properties": {
         "ev": { "const": "timing" },
         "t_ms": { "$ref": "#/$defs/t_ms" },
-        "stage": { "enum": ["generate", "decode", "judge", "first_audio", "render", "talker_prefill", "talker_step", "code_predictor", "code_predictor_prefill"] },
+        "stage": { "description": "A stage of the pipeline (generate, decode, judge, first_audio, render), or the name of a component the engine declares: talker_prefill, talker_step, code_predictor and code_predictor_prefill for a talker with a code predictor, and another engine's own names (accepted within this format version).", "type": "string", "minLength": 1 },
         "chunk": { "$ref": "#/$defs/u32" },
         "draw": { "$ref": "#/$defs/u32" },
         "ms": { "$ref": "#/$defs/u64" },
-        "calls": { "description": "For a component stage (talker_prefill, talker_step, code_predictor, code_predictor_prefill, added in ggtts-trace/3): how many calls ms sums, so a per-frame figure is ms divided by calls. Absent for the chunk stages.", "$ref": "#/$defs/u64" }
+        "calls": { "description": "For a component stage (added in ggtts-trace/3): how many calls ms sums, so a per-frame figure is ms divided by calls. Absent for the chunk stages.", "$ref": "#/$defs/u64" }
       }
     },
     "chunk_begin": {
@@ -95,9 +96,10 @@
       }
     },
     "step": {
-      "description": "One frame of one draw, after its token is sampled. cb and cb_p only at trace level 2.",
+      "description": "One generation step of one draw. An engine of codec tokens writes one a frame, after its token is sampled, with token; cb and cb_p only at trace level 2. An engine of latent frames writes one a step with norm and no token (added within this format version): frame is the step's first frame, and norm the L2 norm of the patch of latents the step made. The header's units says which kind the trace is of.",
       "type": "object",
-      "required": ["ev", "t_ms", "chunk", "frame", "token"],
+      "required": ["ev", "t_ms", "chunk", "frame"],
+      "oneOf": [{ "required": ["token"] }, { "required": ["norm"] }],
       "additionalProperties": false,
       "properties": {
         "ev": { "const": "step" },
@@ -105,6 +107,7 @@
         "chunk": { "$ref": "#/$defs/u32" },
         "frame": { "$ref": "#/$defs/u32" },
         "token": { "$ref": "#/$defs/token" },
+        "norm": { "type": "number", "minimum": 0 },
         "p_stop": { "$ref": "#/$defs/probability" },
         "entropy": { "type": "number", "minimum": 0 },
         "top1_p": { "$ref": "#/$defs/probability" },

@@ -820,6 +820,14 @@ pub const TABLE: &[Descriptor] = &[
         ..row("timing_report", SO, R, path(), "null")
     },
     Descriptor {
+        flags: &["--timing-version"],
+        requires: Some("timing_report"),
+        help: "The timing report's format version: 2 (components as the fields of a talker and a code predictor) or 3 \
+               (components as the list the engine declares). Unset is 2 where it can hold the engine's components, \
+               else 3.",
+        ..row("timing_version", SO, R, Kind::Int { min: 2, max: 3 }, "null")
+    },
+    Descriptor {
         flags: &["--duration-report"],
         help: "A new file for the per-chunk duration report.",
         ..row("duration_report", SO, R, path(), "null")
@@ -1339,6 +1347,9 @@ pub struct Observe {
     pub layer_stats_layers: Option<Vec<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing_report: Option<PathBuf>,
+    /// The timing report's format version; unset is the newest the engine's components need.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing_version: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_report: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]

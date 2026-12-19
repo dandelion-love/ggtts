@@ -476,6 +476,9 @@
         "layer_stats_layers": [
           "layer_stats"
         ],
+        "timing_version": [
+          "timing_report"
+        ],
         "trace_level": [
           "trace"
         ]
@@ -648,6 +651,16 @@
           "type": "string",
           "x-ggtts-flags": [
             "--timing-report"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "timing_version": {
+          "description": "The timing report's format version: 2 (components as the fields of a talker and a code predictor) or 3 (components as the list the engine declares). Unset is 2 where it can hold the engine's components, else 3.",
+          "maximum": 3,
+          "minimum": 2,
+          "type": "integer",
+          "x-ggtts-flags": [
+            "--timing-version"
           ],
           "x-ggtts-phase": "render"
         },

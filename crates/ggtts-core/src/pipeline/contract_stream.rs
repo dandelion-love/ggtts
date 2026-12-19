@@ -126,3 +126,13 @@ impl FrameStream for ContractStream<'_> {
         Ok(out)
     }
 }
+
+/// Decodes a kept draw's units as a render decodes them: whole, with the draw's seed. What a units file is decoded
+/// through ([`crate::units_file`]). The engine must make the kind of unit it is handed, which the caller checks.
+pub fn decode_kept(
+    engine: &mut dyn crate::engine::Engine,
+    units: &crate::engine::Units,
+    seed: u64,
+) -> Result<crate::engine::Pcm, EngineError> {
+    engine.decode(&DecodeRequest::new(units, seed))
+}

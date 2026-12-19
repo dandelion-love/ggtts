@@ -80,7 +80,11 @@ const TRACE: &[&str] = &["observe.trace", "observe.trace_level"];
 const CODES: &[&str] = &["observe.codes"];
 const FEEDBACK: &[&str] = &["observe.feedback_page"];
 const LAYER_STATS: &[&str] = &["observe.layer_stats", "observe.layer_stats_layers"];
-const REPORTS: &[&str] = &["observe.timing_report", "observe.duration_report"];
+const REPORTS: &[&str] = &[
+    "observe.timing_report",
+    "observe.timing_version",
+    "observe.duration_report",
+];
 const LOG: &[&str] = &["observe.log_level", "observe.log_format"];
 const INSTRUMENTS: &[&str] = &[
     "observe.instruments",
@@ -1519,6 +1523,8 @@ fn stream_unit_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
 fn sample_value(d: &Descriptor) -> Option<&'static str> {
     match d.kind {
         Kind::Bool => None,
+        // The smallest value a ranged whole number takes, where 1 is below it.
+        Kind::Int { min: 2, .. } => Some("2"),
         Kind::Int { .. } | Kind::Number { .. } | Kind::Seed => Some("1"),
         Kind::Choice(choices) => choices.first().copied(),
         Kind::Layers => Some("0"),

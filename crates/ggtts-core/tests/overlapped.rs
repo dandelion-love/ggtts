@@ -194,6 +194,7 @@ impl ChunkGenerator for Gen {
             code_predictor_calls: Some(1),
             code_predictor_prefill_ns: Some(1),
             batch_by_live_rows,
+            named: ggtts_core::components::NO_NAMED,
         })
     }
     /// Exact, unlike the engine's: each row is the draw [`generate`](ChunkGenerator::generate) gives, so a batched

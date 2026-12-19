@@ -341,6 +341,7 @@ mod tests {
             code_predictor_calls: Some(100),
             code_predictor_prefill_ns: None,
             batch_by_live_rows: None,
+            named: ggtts_core::components::NO_NAMED,
         };
         let t = ggtts_core::pipeline::StageTimings {
             generate_ns: 10_500_000_000,

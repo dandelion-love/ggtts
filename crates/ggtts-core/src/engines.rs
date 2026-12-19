@@ -185,6 +185,11 @@ fn qwen3_tts() -> Capabilities {
         keys: crate::capabilities::TOKEN_SAMPLER_KEYS.to_vec(),
         codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
         carried_blocks: true,
+        // A reference is cloned in context: the clip's codes with its transcript, at the codec's rate.
+        reference: Some(crate::capabilities::Reference {
+            transcript: "required",
+            sample_rate: Some(24000),
+        }),
         ..Capabilities::none("qwen3-tts")
     }
 }
@@ -214,6 +219,12 @@ fn voxcpm() -> Capabilities {
         keys: vec!["sampler.temperature", "length_cap"],
         flow: Some(VOXCPM_FLOW),
         carried_blocks: true,
+        // VoxCPM2 clones from a clip alone or continues a clip with its transcript; VoxCPM 1.5 only continues
+        // one. The two read a clip at different rates, so a loaded engine states its own.
+        reference: Some(crate::capabilities::Reference {
+            transcript: "optional",
+            sample_rate: None,
+        }),
         ..Capabilities::none("voxcpm")
     }
 }
@@ -333,12 +344,20 @@ pub const REGISTRY: &[EngineRow] = &[
     EngineRow {
         name: "voxcpm",
         scripted: false,
-        roles: &[FileRole {
-            name: "model",
-            option: "model",
-            required: true,
-            what: "the VoxCPM GGUF, which holds the language models, the flow head and the VAE",
-        }],
+        roles: &[
+            FileRole {
+                name: "model",
+                option: "model",
+                required: true,
+                what: "the VoxCPM GGUF, which holds the language models, the flow head and the VAE",
+            },
+            FileRole {
+                name: "voice",
+                option: "voice",
+                required: false,
+                what: "a clip of a voice to clone (WAV or FLAC), or a record naming a clip and its transcript",
+            },
+        ],
         device_profiles: None,
         capabilities: voxcpm,
         profile: &VOXCPM_PROFILE,
@@ -659,16 +678,32 @@ mod tests {
     }
 
     /// A positional load call gives three files in the order model, codec, voice: each row's first roles take those
-    /// options in that order, a role beyond them has its own option or none, and no option or name is used twice.
+    /// options in that order (an engine with no codec goes from its model to its voice), a role beyond them has its
+    /// own option or none, and no option or name is used twice.
     #[test]
     fn the_roles_of_a_row_follow_the_positional_order() {
         let positional = ["model", "codec", "voice"];
         for r in REGISTRY {
             let mut seen = Vec::new();
+            let mut last = None;
             for (i, f) in r.roles.iter().enumerate() {
                 match positional.iter().position(|p| *p == f.option) {
-                    Some(p) => assert_eq!(p, i, "{}: {} is given by --{}", r.name, f.name, f.option),
-                    None => assert!(i >= 2, "{}: {} has no positional option", r.name, f.name),
+                    Some(p) => {
+                        assert!(
+                            p >= i && last.is_none_or(|l| p > l),
+                            "{}: {} is given by --{} out of the positional order",
+                            r.name,
+                            f.name,
+                            f.option
+                        );
+                        last = Some(p);
+                    }
+                    None => assert!(
+                        i >= 2 || last.is_some(),
+                        "{}: {} has no positional option",
+                        r.name,
+                        f.name
+                    ),
                 }
                 assert!(!seen.contains(&f.name), "{}: {} twice", r.name, f.name);
                 seen.push(f.name);

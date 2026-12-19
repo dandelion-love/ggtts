@@ -45,9 +45,16 @@ ggml = ["dep:ggtts-ggml-sys", "ggtts-ggml-sys/ggml"]
 [dependencies]
 ggtts-core.workspace = true
 ggtts-ggml-sys = { path = "../ggtts-ggml-sys", optional = true }
+# A voice record and a prepared voice's first line are JSON (`reference`).
+serde_json.workspace = true
+# A prepared voice is named for the hash of its clip and of the model (`reference`).
+sha2 = "0.10"
 
 [dev-dependencies]
-serde_json.workspace = true
+
+[[test]]
+name = "reference"
+required-features = ["ggml"]
 
 [[test]]
 name = "schedulers"

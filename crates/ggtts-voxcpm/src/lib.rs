@@ -27,6 +27,8 @@ pub mod engine;
 pub mod generator;
 pub mod layout;
 pub mod noise;
+#[cfg(feature = "ggml")]
+pub mod reference;
 pub mod solver;
 pub mod tokenizer;
 #[cfg(feature = "ggml")]

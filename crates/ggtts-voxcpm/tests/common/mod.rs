@@ -308,8 +308,23 @@ pub const SPEAKING_VOCAB: usize = 112;
 /// token that starts the audio. Its tensors are [`scatter`]ed.
 pub fn speaking(version: Version) -> PathBuf {
     static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
-    let write = |version: Version| {
+    let files = FILES.get_or_init(|| [speaking_of(Version::One, 64), speaking_of(Version::Two, 64)]);
+    files[(version == Version::Two) as usize].clone()
+}
+
+/// [`speaking`], with room for 1024 positions: enough to hold a second of a voice's clip beside the text.
+#[allow(dead_code)]
+pub fn roomy(version: Version) -> PathBuf {
+    static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
+    let files = FILES.get_or_init(|| [speaking_of(Version::One, 1024), speaking_of(Version::Two, 1024)]);
+    files[(version == Version::Two) as usize].clone()
+}
+
+fn speaking_of(version: Version, room: u32) -> PathBuf {
+    {
         let mut model = tiny(version);
+        model.set("voxcpm_lm_config_max_position_embeddings", Val::U32(room));
+        model.set("voxcpm_max_length", Val::U32(room));
         let mut tokens: Vec<String> = vec!["<unk>".into(), "\u{2581}".into()];
         tokens.extend(('a'..='z').map(String::from));
         tokens.extend("唔該借我想喺前面個站落車你好".chars().map(String::from));
@@ -328,10 +343,8 @@ pub fn speaking(version: Version) -> PathBuf {
             .tensors
             .extend(encoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
         model.write_bytes(
-            &format!("speaking-{}.gguf", version.name()),
+            &format!("speaking-{}-{room}.gguf", version.name()),
             &model.bytes_with(&scatter),
         )
-    };
-    let files = FILES.get_or_init(|| [write(Version::One), write(Version::Two)]);
-    files[(version == Version::Two) as usize].clone()
+    }
 }

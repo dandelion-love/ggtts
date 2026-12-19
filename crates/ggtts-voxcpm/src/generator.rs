@@ -981,12 +981,25 @@ impl Model {
         settings: &Settings,
         noise: &mut dyn Noise,
         cancel: &CancelSignal,
+        on_patch: impl FnMut(usize, &mut [f32]),
+    ) -> Result<Output, String> {
+        self.generate_prompted(tokens, settings, None, noise, cancel, on_patch)
+    }
+
+    /// [`Self::generate`] in a voice: the draw takes `prompt`.
+    pub fn generate_prompted(
+        &self,
+        tokens: &[u32],
+        settings: &Settings,
+        prompt: Option<&Prompt>,
+        noise: &mut dyn Noise,
+        cancel: &CancelSignal,
         mut on_patch: impl FnMut(usize, &mut [f32]),
     ) -> Result<Output, String> {
         let request = Request {
             tokens,
             settings,
-            prompt: None,
+            prompt,
         };
         let mut kept = None;
         let cancelled = self

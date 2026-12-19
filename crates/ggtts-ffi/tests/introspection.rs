@@ -150,7 +150,11 @@ fn catalog_lists_exactly_the_releases_the_resolver_knows() {
         assert_eq!(entry["id"], release.name);
         assert_eq!(entry["size_bytes"], release.size());
         assert_eq!(entry.get("memory_bytes").and_then(Value::as_u64), release.memory);
-        assert!(release.memory.is_none_or(|memory| memory >= release.size() * 9 / 10), "{}", release.name);
+        assert!(
+            release.memory.is_none_or(|memory| memory >= release.size() * 9 / 10),
+            "{}",
+            release.name
+        );
         assert_eq!(entry["voices"], release.speakers.len());
         assert_eq!(entry["default_speaker"].as_str(), release.default_speaker);
         assert_eq!(entry["default"], ggtts_models::is_picker_default(release));

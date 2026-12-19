@@ -5,6 +5,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_strings.dart';
+import 'flac.dart';
 import 'l10n/app_localizations.dart';
 import 'saved_reads.dart';
 
@@ -96,12 +97,31 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   Future<void>? _interruption;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
+  Duration? _metadataDuration;
+  late final Future<void> _durationProbe;
+
+  Duration get _totalDuration => _duration > Duration.zero
+      ? _duration
+      : _metadataDuration ?? Duration.zero;
   double? _dragMs;
   bool _playing = false;
   bool _ended = false;
   bool _closing = false;
   bool _cleanupFailed = false;
   _PlayerFailure? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _durationProbe = _probeDuration();
+  }
+
+  Future<void> _probeDuration() async {
+    final duration = await readFlacDuration(File(widget.path));
+    if (!mounted || duration == null) return;
+    _metadataDuration = duration;
+    if (!_closing) setState(() {});
+  }
 
   Future<void> _open() async {
     if (!await _readableAudio(widget.path)) {
@@ -119,15 +139,19 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
         setState(() {
           _playing = false;
           _ended = true;
-          _position = _duration;
+          _position = _totalDuration;
         });
       }
     }, onError: (Object error) => _outputFailed(audio));
     final duration = await audio.open(widget.path);
-    if (duration == null || duration <= Duration.zero) {
-      throw const FormatException('Completed audio has no duration');
+    if (duration != null && duration > Duration.zero) {
+      if (!identical(_failedAudio, audio)) _duration = duration;
+    } else {
+      await _durationProbe;
+      if (_totalDuration <= Duration.zero) {
+        throw const FormatException('Completed audio has no duration');
+      }
     }
-    if (!identical(_failedAudio, audio)) _duration = duration;
   }
 
   void _outputFailed(CompletedReadAudio audio) {
@@ -247,6 +271,8 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     _closing = true;
     try {
       await _operation;
+      // Close the metadata file before the caller moves or deletes the stage.
+      await _durationProbe;
       if (_cleanupFailed) throw StateError(_cleanupError);
       await _releaseAudio();
       _playing = false;
@@ -289,7 +315,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     final strings = appStrings(context);
     final enabled =
         widget.enabled && !_closing && !_cleanupFailed && _operation == null;
-    final maxMs = _duration.inMilliseconds.toDouble();
+    final maxMs = _totalDuration.inMilliseconds.toDouble();
     final shownMs = (_dragMs ?? _position.inMilliseconds.toDouble()).clamp(
       0.0,
       maxMs,
@@ -297,7 +323,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     final elapsed = _time(strings, Duration(milliseconds: shownMs.round()));
     final total = maxMs == 0
         ? strings.playerUnavailable
-        : _time(strings, _duration);
+        : _time(strings, _totalDuration);
     final playLabel = _playing
         ? strings.playerPause
         : _position > Duration.zero && !_ended
@@ -342,7 +368,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
                 onChanged: enabled && maxMs > 0
                     ? (value) => setState(() => _dragMs = value)
                     : null,
-                onChangeEnd: enabled
+                onChangeEnd: enabled && maxMs > 0
                     ? (value) {
                         _dragMs = null;
                         _run(

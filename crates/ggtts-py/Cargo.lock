@@ -417,6 +417,7 @@ dependencies = [
  "ggtts-ggml-sys",
  "serde_json",
  "sha2",
+ "tracing",
 ]
 
 [[package]]

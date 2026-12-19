@@ -13,6 +13,8 @@ that a merge places under a released heading is caught.
 
 The reader shows the duration after Speak, Render and Save. You can seek to a position before pressing Play.
 
+The model catalog now states the memory a load needs for every release, so the reader's low-memory warning also covers the 0.6B Cantonese model (about 2.0 GB) and the Cantonese Kitten-TTS 2 model (about 3.6 GB). Each figure is the peak resident memory of a load and a 20-character read on a desktop CPU with 4 threads.
+
 The Flutter Android reader now uses a persistent release signing key. **Back up local data before uninstalling** a debug-signed build (including v1.0.13 and earlier). Android cannot install the new signature over it. Subsequent releases use the same certificate. See [Android signing](https://github.com/dandelion-love/ggtts/blob/rc/docs/android/signing.md).
 
 ### A third engine: VoxCPM

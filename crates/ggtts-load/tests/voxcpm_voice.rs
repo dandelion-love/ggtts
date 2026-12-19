@@ -1,5 +1,6 @@
-//! A voice to clone reaches VoxCPM through both of the loader's entry points: `load`, which `ggtts-render` and the
-//! book tool call, and `binding::open`, which the C ABI, Python and Kotlin call. On tiny synthetic models: the same
+//! A voice to clone reaches VoxCPM through both of the loader's entry points: `load`, its own, and `binding::open`,
+//! which the C ABI, Python and Kotlin call (`ggtts-render` builds its own engine and has its own test in
+//! `ggtts-cli`). On tiny synthetic models: the same
 //! clip gives the same draw through each, a draw the unvoiced model does not make, and what cannot be used is
 //! refused through each in the same words.
 

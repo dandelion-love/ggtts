@@ -225,9 +225,11 @@ steering, no speakers and no tensor hooks, and a request for any of them is refu
 **The stop probability.** Each patch's step line carries the stop head's probability that the text has been spoken,
 read before the patch is made, and the patch's norm.
 
-**The registry row** names two file roles, `model` and the optional `voice`, and no default files: a model is given
-by path. Released model
-files, and a default, come with the story that publishes them.
+**The registry row** names two file roles, `model` and the optional `voice`, and a default file. With no `--model`,
+VoxCPM2's 4-bit file is downloaded once and verified (`voxcpm2-2b-q4k`, 1.52 GB); `--model voxcpm-1.5-0.8b-q4k`
+names VoxCPM 1.5's (0.61 GB). Both are pinned to one commit of
+[`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF) by size and sha256
+(`ggtts_models::VOXCPM2`, `VOXCPM_1_5`). A path is used as given.
 
 ## A cloned voice
 

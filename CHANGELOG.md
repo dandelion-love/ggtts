@@ -18,7 +18,8 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
 - `--engine voxcpm` renders with VoxCPM 1.5 or VoxCPM2 from one GGUF (`--model`), in the layout of
   [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF). The file says which version it is. It runs on
   the CPU, through the same chunking, judging, trimming and joining as the other engines, and `ggtts-render
-  --version` lists it in a build with engines. No model file is downloaded by default yet: give a path.
+  --version` lists it in a build with engines. With no `--model` it downloads VoxCPM2's 4-bit file once (`voxcpm2-2b-q4k`, 1.52 GB, Apache-2.0) and verifies
+  it; `--model voxcpm-1.5-0.8b-q4k` names VoxCPM 1.5's (0.61 GB). A path is used as given.
 - It takes `--flow-steps` (1 to 100, unset 10), `--flow-guidance` (1 to 10, unset the file's own scale; 1 turns
   guidance off and halves the solver's work), `--temperature`, `--max-frames` or `--max-audio-s`, and a seed. It
   takes no style instruction, steering or speaker, and refuses each by name.

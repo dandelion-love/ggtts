@@ -188,6 +188,46 @@ fn a_block_after_a_padded_last_block_is_refused() {
     assert!(err.contains("padded"), "{err}");
 }
 
+/// A load with a weight cache folder writes its packed weights there and decodes the same samples as a load without
+/// one; a second load maps that file. Each load's time is printed.
+#[test]
+fn a_cached_load_writes_its_weights_once_and_decodes_the_same() {
+    let Some(file) = var("GGTTS_VOXCPM_LITERT_FILE") else {
+        println!("skipped: set GGTTS_VOXCPM_LITERT_FILE to run");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("ggtts-voxcpm-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let timed = |cache: Option<&Path>| {
+        let start = std::time::Instant::now();
+        let dec = LiteRtVae::load_with(ggtts_litert::LIBRARY, &file, Accel::Cpu, 4, cache).unwrap();
+        (dec, start.elapsed())
+    };
+    let (mut plain, t_plain) = timed(None);
+    let (mut first, t_first) = timed(Some(&dir));
+    let written: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(written.len(), 1, "one cache file: {written:?}");
+    let bytes = std::fs::metadata(&written[0]).unwrap().len();
+    let (mut second, t_second) = timed(Some(&dir));
+    println!(
+        "load without a cache {t_plain:?}, first with one {t_first:?} (writes {bytes} bytes), second {t_second:?}"
+    );
+    let c = plain.latent_dim();
+    let latents: Vec<f32> = (0..20 * c).map(|i| (i as f32 * 0.37).sin() * 0.5).collect();
+    let want = by_blocks(&mut plain, &latents, c, 4);
+    assert_eq!(
+        by_blocks(&mut first, &latents, c, 4),
+        want,
+        "the first cached load decodes the same"
+    );
+    assert_eq!(
+        by_blocks(&mut second, &latents, c, 4),
+        want,
+        "the second cached load decodes the same"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_missing_runtime_library_is_an_error_naming_the_option_and_the_library() {
     // Any file that exists: the library is opened before the file is read.

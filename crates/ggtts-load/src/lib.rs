@@ -374,6 +374,7 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 runtime: req.codec_runtime.clone(),
                 litert: req.codec_litert.clone(),
                 flow_litert: ggtts_voxcpm::engine::role_file(&req.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
+                litert_cache: litert_cache(req.cache_dir.as_deref()),
             };
             ggtts_voxcpm::engine::VoxCpm::open_decoding(
                 model,
@@ -395,6 +396,12 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
 #[cfg(not(feature = "ggml"))]
 fn load_model_engine(_req: &Request) -> Result<Box<dyn Engine>, String> {
     Err(NO_ENGINES.into())
+}
+
+/// Where LiteRT keeps packed CPU weights between loads, for every engine: `litert` under the cache root
+/// ([`cache_root`]); none when there is no cache root.
+pub fn litert_cache(cache_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+    cache_root(cache_dir).ok().map(|r| r.join("litert"))
 }
 
 /// The cache root: `cache_dir` when given, else the per-user cache (`GGTTS_CACHE_DIR`, else the platform's).
@@ -606,7 +613,7 @@ impl Tuning {
             codec_runtime: load.codec_runtime.clone(),
             codec_litert: load.codec_litert.clone(),
             file: load.file.clone(),
-            codec_litert_cache: cache_root(load.cache_dir.as_deref()).ok().map(|r| r.join("litert")),
+            codec_litert_cache: litert_cache(load.cache_dir.as_deref()),
             profile: load.profile.clone(),
             device: load.device.clone(),
             cache_dir: load.cache_dir.clone(),

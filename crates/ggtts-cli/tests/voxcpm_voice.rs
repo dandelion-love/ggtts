@@ -3,7 +3,6 @@
 //! differs from one without, the same clip gives the same read, and a clip that cannot be used is refused.
 
 #[path = "../../ggtts-voxcpm/tests/common/mod.rs"]
-#[allow(dead_code)]
 mod common;
 
 use std::path::{Path, PathBuf};

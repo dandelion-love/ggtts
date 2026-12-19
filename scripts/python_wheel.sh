@@ -21,8 +21,8 @@
 # ELF file needing more than Ubuntu 22.04's runtime (scripts/check_glibc_floor.py on every ELF in the wheel).
 #
 # `smoke` creates a venv with PYTHON (default python3, or python), installs WHEEL alone (no index, no numpy), and
-# passes when ggtts.VERSION is TAG, ggtts.ENGINES is exactly the shipped engines (fake, qwen3-tts, kitten-tts-2; a
-# wheel built with `plant` carries test engines and is refused), a fake-engine line renders and writes a FLAC, and an
+# passes when ggtts.VERSION is TAG, ggtts.ENGINES is exactly the four shipped engines (including both scripted
+# engines but excluding the test-only `plant` engines), both scripted engines render and write FLAC, and an
 # unknown engine is a GgttsError with ERR_ENGINE. --render also loads Qwen3-TTS with the default model (from
 # GGTTS_CACHE_DIR, downloaded first if missing), renders one line with the default speaker hk_voice_343 to a FLAC of
 # 0.5 s to 30 s, and requires an unknown speaker to be refused, naming hk_voice_343.
@@ -32,7 +32,7 @@ say() { echo "python_wheel: $*" >&2; }
 die() { say "FAILED: $*"; exit 1; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 crate="$root/crates/ggtts-py"
-SHIPPED_ENGINES='["fake", "qwen3-tts", "kitten-tts-2"]'
+SHIPPED_ENGINES='["fake", "qwen3-tts", "kitten-tts-2", "fake-latent"]'
 
 python_cmd() {
     if [ -n "${PYTHON:-}" ]; then echo "$PYTHON"
@@ -174,12 +174,13 @@ ok(f"ggtts {ggtts.VERSION} ({ggtts.COMMIT}) from {os.path.dirname(ggtts.__file__
 licenses = os.path.join(os.path.dirname(ggtts.__file__), "licenses")
 if not os.path.isfile(os.path.join(licenses, "python-crates.txt")):
     fail("the installed package has no licenses/python-crates.txt")
-with ggtts.load("fake") as tts:
-    audio = tts.render("今日天氣好好，我哋去公園行下。")
-    path = audio.write_flac("fake.flac")
-if len(audio) == 0 or open(path, "rb").read(4) != b"fLaC":
-    fail("the fake engine rendered nothing, or wrote no FLAC")
-ok(f"fake engine: {len(audio)} samples at {audio.sample_rate} Hz, written to FLAC")
+for engine in ("fake", "fake-latent"):
+    with ggtts.load(engine) as tts:
+        audio = tts.render("今日天氣好好，我哋去公園行下。")
+        path = audio.write_flac(f"{engine}.flac")
+    if len(audio) == 0 or open(path, "rb").read(4) != b"fLaC":
+        fail(f"the {engine} engine rendered nothing, or wrote no FLAC")
+    ok(f"{engine} engine: {len(audio)} samples at {audio.sample_rate} Hz, written to FLAC")
 try:
     ggtts.load("nonesuch")
     fail("an unknown engine loaded")

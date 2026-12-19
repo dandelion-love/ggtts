@@ -1516,7 +1516,15 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
                     ),
                 ));
             }
+            // An engine loaded from one file has no codec role: its model file is all it reads.
+            let one_file = ggtts_core::engines::row(name)
+                .is_some_and(|row| row.role_of_option("codec").is_none_or(|codec| !codec.required));
             let (model, codec) = match wording.file_checks {
+                _ if one_file => {
+                    let model = need(&req.model, "model")?;
+                    check_gguf("model", &model)?;
+                    (model.clone(), model)
+                }
                 FileChecks::InTurn => {
                     let model = need(&req.model, "model")?;
                     check_gguf("model", &model)?;
@@ -1531,10 +1539,10 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
                     (model, codec)
                 }
             };
-            let files = vec![
-                ModelFile::given("model", model.clone()),
-                ModelFile::given("codec", codec.clone()),
-            ];
+            let mut files = vec![ModelFile::given("model", model.clone())];
+            if !one_file {
+                files.push(ModelFile::given("codec", codec.clone()));
+            }
             (model, codec, files)
         }
     };
@@ -1706,6 +1714,26 @@ fn load_real(
                 .map(|e| unsafe { Held::assume_send(Box::new(e), instruction) })
                 // The library's unknown-speaker message names the CLI flag, which a binding caller does not have.
                 .map_err(|e| codec_runtime_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
+        }
+        "voxcpm" => {
+            if device != Device::Cpu {
+                return Err(arg_err((wording.cpu_only)(engine, device)));
+            }
+            let settings = ggtts_voxcpm::engine::Settings {
+                flow_steps: tuning.flow_steps.and_then(|n| u32::try_from(n).ok()),
+                flow_guidance: tuning.flow_guidance,
+                temperature: tuning.temperature,
+                max_frames: tuning.max_frames,
+                max_audio_s: tuning.max_audio_s,
+            };
+            ggtts_voxcpm::engine::VoxCpm::open_in_voice(model, voice, threads as usize, settings)
+                // SAFETY: VoxCPM is not `Send` to the compiler for its raw ggml pointers and for the `Rc<Backend>`
+                // each of its halves holds. Every clone of each `Rc` lives inside this engine, and nothing hands out
+                // a reference to its parts that outlives a call, so the clones always move together and their
+                // counts are only ever touched by the one thread using the engine. The CPU backend keeps no
+                // per-thread state between graph runs. It takes no instruction (refused before loading).
+                .map(|e| unsafe { Held::assume_send(Box::new(e), None) })
+                .map_err(engine_err)
         }
         _ => {
             let voice = voice.ok_or_else(|| arg_err("the kitten-tts-2 engine needs a voice"))?;

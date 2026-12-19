@@ -1,0 +1,75 @@
+[package]
+name = "ggtts-voxcpm"
+description = "The ggtts VoxCPM engine family (VoxCPM 1.5 and VoxCPM2): the model file layout, the generator, the VAE decoder and the engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[example]]
+name = "voxcpm_decode"
+required-features = ["ggml"]
+
+[[example]]
+name = "voxcpm_flow_trace"
+required-features = ["ggml"]
+
+[[example]]
+name = "voxcpm_generate"
+required-features = ["ggml"]
+
+[[example]]
+name = "voxcpm_rows"
+required-features = ["ggml"]
+
+[[example]]
+name = "voxcpm_voice"
+required-features = ["ggml"]
+
+[[test]]
+name = "parity"
+required-features = ["ggml"]
+
+[[test]]
+name = "generate"
+required-features = ["ggml"]
+
+[[test]]
+name = "decode"
+required-features = ["ggml"]
+
+[[test]]
+name = "encode"
+required-features = ["ggml"]
+
+[[test]]
+name = "engine"
+required-features = ["ggml"]
+
+[features]
+default = []
+# The generator's ggml graphs. Off by default, like ggtts-ggml-sys's own feature, so the default workspace build
+# needs neither the ggml submodule nor a C toolchain; the layout reader, tokenizer, noise and solver need none.
+ggml = ["dep:ggtts-ggml-sys", "ggtts-ggml-sys/ggml"]
+
+[dependencies]
+ggtts-core.workspace = true
+ggtts-ggml-sys = { path = "../ggtts-ggml-sys", optional = true }
+# A voice record and a prepared voice's first line are JSON (`reference`).
+serde_json.workspace = true
+# A prepared voice is named for the hash of its clip and of the model (`reference`).
+sha2 = "0.10"
+# A runtime that is passed over for the CPU is a warning in the log (`runtime`).
+tracing = "0.1.44"
+
+[dev-dependencies]
+
+[[test]]
+name = "reference"
+required-features = ["ggml"]
+
+[[test]]
+name = "schedulers"
+required-features = ["ggml"]

@@ -271,6 +271,10 @@ voice"; what an engine makes of it is the engine's.
 * **Within a read, the reference's prompt is computed once.** The language models' KV state after the reference
   prefix is kept and each chunk continues from it, so a 10 s reference costs its 64 positions once per read, not
   once per chunk. Upstream recomputes it on every call; this is our addition, and it is exact.
+* **As built:** this holds in full for a clip used as a reference, whose positions come before the text. A clip
+  that is continued comes after each chunk's text, so the language models read it again for every chunk; what is
+  kept for the read is the clip's encoded patches and their local-encoder embeddings.
+  `crates/ggtts-voxcpm/DESIGN.md`, "A cloned voice", has the measured cost of each.
 * Voice design (a description with no clip) is the style instruction on an engine that declares it; no new surface.
 * The model card forbids impersonation as a usage note. The app's existing reference flow, which records the user's
   own voice or a file they supply, does not change.

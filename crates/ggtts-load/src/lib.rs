@@ -357,6 +357,21 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 Box::new(e) as Box<dyn Engine>
             })
         }
+        "voxcpm" => {
+            match req.device.as_deref().unwrap_or("cpu") {
+                "cpu" => {}
+                other => return Err(format!("the voxcpm engine runs on cpu, not {other}")),
+            }
+            let settings = ggtts_voxcpm::engine::Settings {
+                flow_steps: req.flow_steps.and_then(|n| u32::try_from(n).ok()),
+                flow_guidance: req.flow_guidance,
+                temperature: req.temperature,
+                max_frames: req.max_frames,
+                max_audio_s: req.max_audio_s,
+            };
+            ggtts_voxcpm::engine::VoxCpm::open_in_voice(model, req.voice.as_deref(), threads as usize, settings)
+                .map(|e| Box::new(e) as Box<dyn Engine>)
+        }
         // A registered model engine with no arm here: the registry and this loader disagree.
         other => Err(format!(
             "the {other} engine is registered and this loader cannot open it"

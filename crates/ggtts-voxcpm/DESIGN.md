@@ -384,16 +384,26 @@ names VoxCPM 1.5's (0.61 GB). Both are pinned to one commit of
 | A clip (WAV or FLAC, any rate, 1 to 30 s) | a reference: its patches go before the text, between two marker tokens | yes | refused: it has no reference, and the message says to give the transcript |
 | A record, `{"format": "ggtts-voxcpm-voice-v1", "clip": "me.wav", "transcript": "..."}` | a continuation: the transcript is read before each chunk's text and the clip's patches follow it, as audio already spoken | yes | yes |
 
-The reference implementation can also use one clip both ways at once. The generator draws that (the `b01` parity
-fixture) and no front end asks for it yet: [#1209](https://github.com/dandelion-love/ggtts/issues/1209). To change
-which use a transcript selects, change `Voice::mode`.
+A record may also say how its clip is used, with `"use"`: `"reference"`, `"continuation"` or `"both"`, as the
+reference implementation allows (both is the `b01` parity fixture: the clip as a reference ahead of the text, and
+again as a continuation after it). Without `"use"` the table above holds. A use the record or the model cannot
+serve is refused when the engine opens, saying why:
+
+| `"use"` | Needs | VoxCPM2 | VoxCPM 1.5 |
+|---|---|---|---|
+| `"reference"` | the clip | yes; a transcript given is not read | refused: it hears no reference |
+| `"continuation"` | the clip and its transcript | yes | yes |
+| `"both"` | the clip and its transcript | yes | refused: it hears no reference |
+
+Which use a clip with a transcript gets by default is still continuation. Choosing it from a listen is the rest of
+[#1209](https://github.com/dandelion-love/ggtts/issues/1209); to change it, change the default in `Voice::uses`.
 
 **Prepared once.** The clip is resampled to the rate the encoder reads (16 kHz on VoxCPM2, 44.1 kHz on VoxCPM
 1.5), padded to whole patches (at the front for a continuation, as the reference implementation pads it, and at
 the end for a reference), and encoded by the VAE encoder. The patches are written beside the clip as
 `<clip>.<clip hash>-<model hash>-<use>.voxcpm`: a JSON header line and little-endian floats. The model hash covers
 the file's length and its first 4 MiB and last 1 MiB, so opening a model does not read gigabytes to name a cache
-file. A later load reads the file back when its header matches, and encodes again when it does not or the file is
+file. A clip used both ways has two such files, one per padding, and is encoded only for a file it lacks. A later load reads the file back when its header matches, and encodes again when it does not or the file is
 damaged. A prepared file that cannot be written is not an error: the voice is encoded on each load.
 
 **Refused, each with its reason:** a clip under 1 s or over 30 s, a file that is not WAV or FLAC, a record of

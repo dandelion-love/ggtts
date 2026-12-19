@@ -216,7 +216,7 @@ pub const VOXCPM_FLOW: crate::capabilities::FlowRange = crate::capabilities::Flo
 /// draw's length. Its decoder decodes block by block with carried state.
 fn voxcpm() -> Capabilities {
     Capabilities {
-        keys: vec!["sampler.temperature", "length_cap"],
+        keys: vec!["sampler.temperature", "length_cap", "decoder_threads"],
         flow: Some(VOXCPM_FLOW),
         carried_blocks: true,
         // VoxCPM2 clones from a clip alone or continues a clip with its transcript; VoxCPM 1.5 only continues

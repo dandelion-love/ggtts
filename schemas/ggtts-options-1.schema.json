@@ -102,14 +102,14 @@
           "x-ggtts-phase": "load"
         },
         "decoder_threads": {
-          "description": "Qwen3-TTS only: CPU threads for the codec decoder; unset is load.threads. Given, the talker's and the decoder's threads together are capped at the CPUs this process may use, since under the overlapped scheduler they run at once (#595). The decoded samples do not depend on the count.",
+          "description": "CPU threads for the decoder (Qwen3-TTS's codec decoder, VoxCPM's VAE decoder); unset is load.threads. Given or not, the generator's and the decoder's threads together are capped at the CPUs this process may use, since under the overlapped scheduler they run at once (#595). The decoded samples do not depend on the count.",
           "maximum": 2147483647,
           "minimum": 1,
           "type": "integer",
           "x-ggtts-flags": [
             "--decoder-threads"
           ],
-          "x-ggtts-needs": "codec_runtime",
+          "x-ggtts-needs": "decoder_threads",
           "x-ggtts-phase": "load"
         },
         "device": {

@@ -500,6 +500,7 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
                 temperature: a.load.temperature,
                 max_frames: a.load.max_frames,
                 max_audio_s: a.load.max_audio_s,
+                decoder_threads: a.load.decoder_threads,
             };
             ggtts_voxcpm::engine::VoxCpm::open_with(
                 model,
@@ -1696,24 +1697,30 @@ fn render_with_models(
 /// turns these lines into the release's BUILDINFO list and refuses an empty or short one). The fake engine is a test
 /// instrument, always present, and not listed.
 fn engine_lines() -> Vec<String> {
-    let mut backends = Vec::new();
-    if cfg!(feature = "ggml") {
-        backends.push("cpu");
+    engine_lines_for(cfg!(feature = "ggml"), cfg!(feature = "cuda"))
+}
+
+/// [`engine_lines`] for a build with and without the ggml and cuda features. An engine's backends are the build's
+/// that the engine itself runs on (its capabilities' `devices`), so a cuda build does not list cuda for an engine
+/// that refuses it.
+fn engine_lines_for(ggml: bool, cuda: bool) -> Vec<String> {
+    if !ggml {
+        return vec!["engines: none (built without the ggml feature)".into()];
     }
-    if cfg!(feature = "cuda") {
-        backends.push("cuda");
-    }
-    let engines: Vec<&str> = if cfg!(feature = "ggml") {
-        ggtts_core::engines::model_engines()
-    } else {
-        Vec::new()
-    };
+    let engines = ggtts_core::engines::model_engines();
     if engines.is_empty() {
         return vec!["engines: none (built without the ggml feature)".into()];
     }
     engines
         .iter()
-        .map(|e| format!("engine {e} backends {}", backends.join(",")))
+        .map(|e| {
+            let runs_on = ggtts_core::engines::row(e).map_or_else(|| vec!["cpu"], |row| (row.capabilities)().devices);
+            let backends: Vec<&str> = ["cpu", "cuda"]
+                .into_iter()
+                .filter(|b| (*b == "cpu" || cuda) && runs_on.contains(b))
+                .collect();
+            format!("engine {e} backends {}", backends.join(","))
+        })
         .collect()
 }
 
@@ -1824,6 +1831,30 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cuda_build_lists_cuda_only_for_engines_that_run_on_it() {
+        let lines = super::engine_lines_for(true, true);
+        for line in &lines {
+            let mut words = line.split(' ');
+            let engine = words.nth(1).unwrap();
+            let caps = (ggtts_core::engines::row(engine).unwrap().capabilities)();
+            let listed = line.rsplit(' ').next().unwrap();
+            assert_eq!(listed.contains("cuda"), caps.devices.contains(&"cuda"), "{line}");
+        }
+        assert!(
+            lines.contains(&"engine qwen3-tts backends cpu,cuda".to_string()),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&"engine voxcpm backends cpu".to_string()), "{lines:?}");
+        assert!(super::engine_lines_for(true, false)
+            .iter()
+            .all(|l| l.ends_with(" backends cpu")));
+        assert_eq!(
+            super::engine_lines_for(false, true),
+            ["engines: none (built without the ggml feature)"]
+        );
+    }
+
     use super::*;
     use ggtts_core::engine::{ChunkRequest, EngineError, EngineInfo, Generated, Pcm};
     use ggtts_core::profile::Profile;

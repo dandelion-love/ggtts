@@ -7,6 +7,11 @@ time uses the same origin and includes streaming and levelling, but excludes sto
 before model loading), model loading itself, FLAC writing and instrument execution. Stage totals include redraws and are measured separately; trace overhead and
 millisecond rounding mean they need not add up to total render time.
 
+A draw streamed by frame (`render.stream_unit` `frame` or `frame_all`) decodes each frame as it is generated, so its
+decode runs inside its generate stage. Its trace line is `decode_in_generate`, the time the decoder spent inside the
+draw, written in place of `decode`. `decode_ms_total` sums each draw's decode of either kind, so for such draws it is a
+share of `generate_ms_total`, not added to it. A draw with both kinds, or neither, makes the instrument `skipped`.
+
 The normal configuration requires a complete v2 trace with all stage timings, first-write timing and a positive
 audio duration. A missing timing produces `skipped`, so requiring the instrument makes the measurement incomplete.
 It cannot calculate time to first audio when no stream was requested. A v1 trace remains readable but is not a

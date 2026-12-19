@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/device_profile.dart';
+import 'package:ggtts_app/device_room.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/shared_model_install.dart';
 import 'package:ggtts_app/shared_model_inventory.dart';
@@ -194,6 +195,7 @@ void main() {
     bool reconfigure = false,
     bool offline = false,
     SharedModelInventory? from,
+    Future<int?> Function()? freeBytes,
   }) async {
     final dir = await Directory.systemTemp.createTemp('ggtts-page-test-');
     addTearDown(() => dir.delete(recursive: true));
@@ -218,6 +220,7 @@ void main() {
       fetchOptional: fetchOptional,
       reconfigure: reconfigure,
       offline: offline,
+      freeBytes: freeBytes,
       install: (wants) => installSharedModel(
         store: store,
         inventory: inventory,
@@ -241,6 +244,52 @@ void main() {
     expect([...done.written]..sort(), [...fetched]..sort());
     return (done, fetched);
   }
+
+  test('a download larger than the folder\'s free space is refused with both '
+      'figures, and fetches nothing', () async {
+    // The CPU profile fetches the talker and the codec: 5 bytes.
+    await expectLater(
+      page(cpu, freeBytes: () async => 4),
+      throwsA(
+        isA<ModelStorageTooSmall>()
+            .having((e) => e.neededBytes, 'needed', 5)
+            .having((e) => e.freeBytes, 'free', 4),
+      ),
+    );
+    // The GPU profile also fetches the export: 9 bytes, so 5 free is short.
+    await expectLater(
+      page(gpu, freeBytes: () async => 5),
+      throwsA(
+        isA<ModelStorageTooSmall>().having((e) => e.neededBytes, 'needed', 9),
+      ),
+    );
+    // Exactly enough is enough.
+    final (done, fetched) = await page(cpu, freeBytes: () async => 5);
+    expect(fetched, ['talker', 'codec']);
+    expect(done.storage, RoomCheck.passed);
+  });
+
+  test('free space the platform cannot state skips the check and says so, '
+      'and the download goes on', () async {
+    final (done, fetched) = await page(cpu, freeBytes: () async => null);
+    expect(fetched, ['talker', 'codec']);
+    expect(done.storage, RoomCheck.skipped);
+  });
+
+  test('free space is not asked when nothing is to be fetched', () async {
+    var asked = 0;
+    Future<int?> free() async {
+      asked++;
+      return 0;
+    }
+
+    var (done, fetched) = await page(cpu, existing: true, freeBytes: free);
+    expect(fetched, isEmpty);
+    expect(done.storage, RoomCheck.notNeeded);
+    (done, fetched) = await page(cpu, offline: true, freeBytes: free);
+    expect(done.needsDownload, isTrue);
+    expect(asked, 0);
+  });
 
   test(
     'a first install fetches the profile\'s files and offers nothing more',

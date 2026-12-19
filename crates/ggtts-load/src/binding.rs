@@ -1757,6 +1757,7 @@ fn load_real(
                 temperature: tuning.temperature,
                 max_frames: tuning.max_frames,
                 max_audio_s: tuning.max_audio_s,
+                decoder_threads: tuning.decoder_threads,
             };
             // `codec` is the model file itself unless a second file was given for the decoder.
             let decoder = (codec != model).then_some(codec);

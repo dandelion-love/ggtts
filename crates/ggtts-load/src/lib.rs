@@ -368,6 +368,7 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 temperature: req.temperature,
                 max_frames: req.max_frames,
                 max_audio_s: req.max_audio_s,
+                decoder_threads: req.decoder_threads,
             };
             ggtts_voxcpm::engine::VoxCpm::open_with(
                 model,

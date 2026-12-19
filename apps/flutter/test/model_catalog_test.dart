@@ -15,6 +15,26 @@ void main() {
     'format': 'ggtts-model-catalog/1',
     'models': rows,
   };
+  test('reads the memory a load needs, where the catalog states it', () {
+    final models = parseModelCatalog(
+      catalog([
+        {...row('one', isDefault: true), 'memory_bytes': 250},
+        row('two'),
+      ]),
+    );
+    expect(models.map((m) => m.memoryBytes), [250, null]);
+    for (final bad in [0, -1, '250', 2.5]) {
+      expect(
+        () => parseModelCatalog(
+          catalog([
+            {...row('one', isDefault: true), 'memory_bytes': bad},
+          ]),
+        ),
+        throwsFormatException,
+        reason: '$bad',
+      );
+    }
+  });
   test('accepts unique named releases with exactly one default', () {
     final models = parseModelCatalog(
       catalog([row('one', isDefault: true), row('two')]),

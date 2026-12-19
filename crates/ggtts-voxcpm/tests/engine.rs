@@ -84,9 +84,12 @@ fn the_engine_declares_one_family_and_its_units() {
 #[test]
 fn the_engine_declares_exactly_the_keys_its_row_does() {
     let registered = ggtts_core::capabilities::Capabilities::of(FAMILY).unwrap();
-    // The flow's steps and guidance, the temperature, and the length cap; the seed is every request's, and
-    // cancellation is asked of the engine itself.
-    assert_eq!(registered.declared(), ["sampler.temperature", "length_cap", "flow"]);
+    // The flow's steps and guidance, the temperature, the length cap and the decoder's threads; the seed is every
+    // request's, and cancellation is asked of the engine itself.
+    assert_eq!(
+        registered.declared(),
+        ["sampler.temperature", "length_cap", "decoder_threads", "flow"]
+    );
     assert!(registered.unhandled().is_empty());
     assert!(!registered.instruction && !registered.steering && !registered.speakers);
     assert_eq!(registered.devices, ["cpu"]);

@@ -39,6 +39,7 @@ import 'diagnostics_server.dart';
 import 'diagnostic_shared_storage.dart';
 import 'diagnostic_steering.dart';
 import 'device_profile.dart';
+import 'device_room.dart';
 import 'download_progress.dart';
 import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
@@ -1744,7 +1745,7 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
                 .length,
       ),
     ),
-  _ => text.readerTechnicalFailure(value),
+  _ => roomMessage(text, value) ?? text.readerTechnicalFailure(value),
 };
 
 /// Read-only test observation of the saved player's completed handoff.
@@ -2661,6 +2662,7 @@ class _ReadPageState extends State<ReadPage>
       fetchOptional: fetchOptional,
       reconfigure: reconfigure,
       offline: offline,
+      freeBytes: () => const DeviceRoom().freeStorage(installTree),
       install: (wants) {
         final cancellation = _modelTransferCancellation =
             ModelTransferCancellation();
@@ -2700,10 +2702,32 @@ class _ReadPageState extends State<ReadPage>
       },
     );
     if (done.needsDownload) throw const SharedModelMissing(hasFolder: true);
+    if (done.storage == RoomCheck.skipped) {
+      debugPrint('ggtts: free storage unknown; check before download skipped');
+    }
     inventory = done.inventory;
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final files = inventory.documentsFor(tree, model, load: load);
     if (files == null) throw const SharedModelMissing(hasFolder: true);
+    // Before the files are opened: a model larger than the memory the system
+    // can give out is closed by the system with no message.
+    final (go, memory) = await memoryAllows(
+      neededBytes: model.memoryBytes,
+      available: const DeviceRoom().availableMemory,
+      warn: (needed, available) async =>
+          mounted &&
+          await confirmLowMemory(
+            context,
+            neededBytes: needed,
+            availableBytes: available,
+          ),
+    );
+    if (memory == RoomCheck.skipped) {
+      debugPrint('ggtts: available memory unknown; check before load skipped');
+    }
+    if (!go || _prepareStopped || !mounted) {
+      throw const ModelTransferCancelled();
+    }
     if (mounted) {
       setState(() {
         _decoderOffer = done.offerBytes == 0 ? null : done.offerBytes;
@@ -3196,6 +3220,8 @@ class _ReadPageState extends State<ReadPage>
                 ? null
                 : error is SharedModelUnavailable
                 ? 'The shared model files are unavailable. Choose another folder or download them again.'
+                : error is ModelStorageTooSmall
+                ? error.message
                 : error is PublishedModelFilesUnavailable
                 ? 'This engine cannot download published models to a shared folder. Update the engine or choose your own model files in settings.'
                 : switch (error is GgttsException ? error.key : null) {

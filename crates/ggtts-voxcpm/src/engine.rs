@@ -60,6 +60,22 @@ pub struct Settings {
     pub max_frames: Option<i32>,
     /// The most audio one draw makes, in seconds (`load.max_audio_s`).
     pub max_audio_s: Option<f64>,
+    /// CPU threads for the decoder (`load.decoder_threads`); `None` is the load's threads. Given or not, the
+    /// decoder's count is capped at every decode so that it and the generator, which run at once under the
+    /// overlapped scheduler, ask for no more CPUs than this process may use. The samples do not depend on it.
+    pub decoder_threads: Option<i32>,
+}
+
+/// The decoder's thread count for a load of `threads` with `load.decoder_threads` `given`, before the cap beside the
+/// generator: `given`, or `threads`. A count below one is refused, naming the option.
+pub fn decoder_threads(threads: usize, given: Option<i32>) -> Result<usize, String> {
+    match given {
+        Some(n) if n < 1 => Err(format!(
+            "load.decoder_threads {n}: the decoder needs at least one CPU thread"
+        )),
+        Some(n) => Ok(n as usize),
+        None => Ok(threads.max(1)),
+    }
 }
 
 /// The generator half: text to latent frames.
@@ -496,7 +512,9 @@ pub struct VoxCpm {
 }
 
 impl VoxCpm {
-    /// Load both halves from the model file at `path`, each on `threads` CPU threads.
+    /// Load both halves from the model file at `path`: the generator on `threads` CPU threads, the decoder on
+    /// `settings.decoder_threads` (the load's threads when unset), capped beside the generator's
+    /// ([`Settings::decoder_threads`]).
     pub fn open(path: &Path, threads: usize, settings: Settings) -> Result<Self, String> {
         Self::open_in_voice(path, None, threads, settings)
     }
@@ -526,7 +544,9 @@ impl VoxCpm {
     ) -> Result<Self, String> {
         let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
+        let decoder_threads = decoder_threads(threads, settings.decoder_threads)?;
         let model = Model::load(path, Backend::cpu(threads)?)?;
+        let beside = Some(threads.max(1) as i32);
         // One runtime today, so this always ends on the CPU; the rule a second one arrives into is `runtime`'s.
         let vae = runtime::choose(
             DECODER,
@@ -534,7 +554,12 @@ impl VoxCpm {
             &runtime::auto_tries(false),
             |_| {
                 let from = decoder.unwrap_or(path);
-                Vae::load(from, Backend::cpu(threads)?, Some(model.config.version)).map_err(|e| {
+                Vae::load(
+                    from,
+                    Backend::cpu_beside(decoder_threads, beside)?,
+                    Some(model.config.version),
+                )
+                .map_err(|e| {
                     // A refusal names the file it is about; one that does not is given it here.
                     let at = from.display().to_string();
                     if e.contains(&at) {
@@ -673,5 +698,21 @@ impl Engine for VoxCpm {
             generator: &mut self.generator,
             decoder: &mut self.decoder,
         })
+    }
+}
+
+#[cfg(test)]
+mod decoder_thread_tests {
+    use super::decoder_threads;
+
+    #[test]
+    fn the_decoder_takes_the_load_threads_or_the_count_given() {
+        assert_eq!(decoder_threads(4, None), Ok(4));
+        assert_eq!(decoder_threads(4, Some(2)), Ok(2));
+        assert_eq!(decoder_threads(0, None), Ok(1));
+        for n in [0, -3] {
+            let e = decoder_threads(4, Some(n)).unwrap_err();
+            assert!(e.contains("load.decoder_threads") && e.contains("at least one"), "{e}");
+        }
     }
 }

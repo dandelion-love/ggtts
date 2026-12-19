@@ -28,6 +28,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("language", "the language"),
     ("length_cap", "the cap on a draw's length"),
     ("codec_runtime", "the codec runtime settings"),
+    ("decoder_threads", "the decoder's thread count"),
     ("threadpool", "the CPU threadpool setting"),
     ("flow", "the flow solver settings"),
 ];
@@ -40,6 +41,7 @@ pub const SETTINGS_KEYS: &[&str] = &[
     "language",
     "length_cap",
     "codec_runtime",
+    "decoder_threads",
     "threadpool",
     "flow",
 ];
@@ -73,6 +75,7 @@ pub const TOKEN_SAMPLER_KEYS: &[&str] = &[
     "language",
     "length_cap",
     "codec_runtime",
+    "decoder_threads",
     "threadpool",
 ];
 

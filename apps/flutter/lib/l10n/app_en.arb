@@ -1528,5 +1528,29 @@
   "referenceContinue": "Continue",
   "referenceInvalid": "Could not read this recording. Try another file.",
   "referenceTooLarge": "Choose a file smaller than 32 MB.",
-  "referenceUnsupported": "Choose a WAV, M4A, FLAC or MP3 file."
+  "referenceUnsupported": "Choose a WAV, M4A, FLAC or MP3 file.",
+  "readerStorageTooSmall": "Not enough free storage for this model: it needs {needed} GB and {free} GB is free. Free up space or choose another folder.",
+  "@readerStorageTooSmall": {
+    "placeholders": {
+      "needed": {
+        "type": "String"
+      },
+      "free": {
+        "type": "String"
+      }
+    }
+  },
+  "readerLowMemoryTitle": "Low memory",
+  "readerLowMemoryBody": "This model needs about {needed} GB of memory and {available} GB is available. Loading it may close the app. Close other apps first, or choose a smaller model.",
+  "@readerLowMemoryBody": {
+    "placeholders": {
+      "needed": {
+        "type": "String"
+      },
+      "available": {
+        "type": "String"
+      }
+    }
+  },
+  "readerLowMemoryContinue": "Load anyway"
 }

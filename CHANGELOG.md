@@ -11,11 +11,7 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-The reader shows the duration after Speak, Render and Save. You can seek to a position before pressing Play.
-
 The model catalog now states the memory a load needs for every release, so the reader's low-memory warning also covers the 0.6B Cantonese model (about 2.0 GB) and the Cantonese Kitten-TTS 2 model (about 3.6 GB). Each figure is the peak resident memory of a load and a 20-character read on a desktop CPU with 4 threads.
-
-The Flutter Android reader now uses a persistent release signing key. **Back up local data before uninstalling** a debug-signed build (including v1.0.13 and earlier). Android cannot install the new signature over it. Subsequent releases use the same certificate. See [Android signing](https://github.com/dandelion-love/ggtts/blob/rc/docs/android/signing.md).
 
 ### A third engine: VoxCPM
 
@@ -76,6 +72,18 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
   (`load.cache_dir`), as Qwen3-TTS's decoder does, so a later load maps them instead of packing them again. The
   LiteRT decoder now takes the thread count the ggml decoder would take beside generation, so the two no longer ask
   for more CPUs than the process has. The samples are unchanged.
+
+## v1.0.14 (2026-12-19)
+
+The reader shows the duration after Speak, Render and Save. You can seek to a position before pressing Play.
+
+The Flutter Android reader now uses a persistent release signing key. **Back up local data before uninstalling** a debug-signed build (including v1.0.13 and earlier). Android cannot install the new signature over it. Subsequent releases use the same certificate. See [Android signing](https://github.com/dandelion-love/ggtts/blob/v1.0.14/docs/android/signing.md).
+
+The Android demo now lists model engines even when the schema fields change order.
+
+### Measured speed
+
+All 12 Fold3 functional checks passed. The 15, 20 and 25 character reads missed their speed targets. The maintainer waived those misses and the Fold5 and Tab S9 benchmarks for this release. See the [results and exception](https://github.com/dandelion-love/ggtts/releases/download/v1.0.14/benchmark-waiver.md).
 
 ### Live reads planned from a step cost the engine supplies
 

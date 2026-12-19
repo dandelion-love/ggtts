@@ -79,6 +79,17 @@ pub const TOKEN_SAMPLER_KEYS: &[&str] = &[
     "threadpool",
 ];
 
+/// What an engine clones a voice from: a recorded clip (`load.voice`), and what must come with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reference {
+    /// Whether the clip's transcript must come with it: `required`, or `optional` where the engine also clones
+    /// from a clip alone.
+    pub transcript: &'static str,
+    /// The sample rate the engine reads a clip at, which a recorder should record at and a clip at another rate
+    /// is brought to. `None` where it depends on the model and none is loaded.
+    pub sample_rate: Option<u32>,
+}
+
 /// What one engine supports beyond rendering text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Capabilities {
@@ -104,6 +115,8 @@ pub struct Capabilities {
     /// The flow it solves with, on an engine that makes audio by a flow-matching solve: the `flow` capability key,
     /// with the range `load.flow_steps` and `load.flow_guidance` are held to.
     pub flow: Option<FlowRange>,
+    /// What it clones a voice from, on an engine that takes a reference clip.
+    pub reference: Option<Reference>,
     /// The capability keys it declares beyond the fields above ([`KEYS`]): which groups of engine settings it
     /// takes. [`has`](Self::has) answers for these and for the fields.
     pub keys: Vec<&'static str>,
@@ -153,6 +166,7 @@ impl Capabilities {
             step_events: false,
             full_head: false,
             flow: None,
+            reference: None,
             keys: Vec::new(),
             schedulers: crate::variants::schedulers_for(family),
             stream_units: crate::variants::stream_units_for(family),
@@ -350,6 +364,7 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         step_events,
         full_head,
         flow,
+        reference,
         keys,
         schedulers,
         stream_units,
@@ -380,6 +395,12 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
             "guidance": [f.guidance.0, f.guidance.1],
             "default_steps": f.default_steps,
             "default_guidance": f.default_guidance,
+        })),
+        // What a voice is cloned from: a front end records at `sample_rate`, and asks for the transcript where
+        // it is `required`. `null` on an engine that takes no reference clip.
+        "reference": reference.map(|r| serde_json::json!({
+            "transcript": r.transcript,
+            "sample_rate": r.sample_rate,
         })),
         "schedulers": schedulers,
         "stream_units": stream_units,

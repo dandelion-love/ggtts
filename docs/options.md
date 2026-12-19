@@ -208,6 +208,18 @@ end's handling of the two options is tested. The C ABI, Python (`options=`) and 
 (`options`) take them in a load document, and the Android app through the Kotlin binding.
 `crates/ggtts-qwen3-tts/scripts/sampler_parity.sh` checks each against the reference CLI on CPU.
 
+An engine that clones a voice from a recorded clip (`load.voice`) declares what the clip must come with
+(`Capabilities::reference`, the capability statement's `reference`; `null` on an engine that takes no clip):
+
+| Field | Meaning | Qwen3-TTS | VoxCPM2 | VoxCPM 1.5 |
+| --- | --- | --- | --- | --- |
+| `transcript` | whether what is said in the clip must be given: `required`, or `optional` where a clip alone is also taken | `required` | `optional` | `required` |
+| `sample_rate` | the rate the engine reads a clip at; a recorder records at it, and a clip at another rate is resampled | 24000 | 16000 | 44100 |
+
+VoxCPM states its rate once a model is loaded, since its two versions differ (`null` before). A front end reads
+these and does not name an engine: the Android app records a new reference at the loaded engine's rate, and at
+24000 when none is stated.
+
 ## Seed keys
 
 Three keys, three meanings; no key means two things.

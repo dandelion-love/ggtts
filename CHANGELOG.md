@@ -23,7 +23,17 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
   --version` lists it in a build with engines. No model file is downloaded by default yet: give a path.
 - It takes `--flow-steps` (1 to 100, unset 10), `--flow-guidance` (1 to 10, unset the file's own scale; 1 turns
   guidance off and halves the solver's work), `--temperature`, `--max-frames` or `--max-audio-s`, and a seed. It
-  takes no style instruction, steering, speaker or cloned voice, and refuses each by name.
+  takes no style instruction, steering or speaker, and refuses each by name.
+- `--voice` (`load.voice`) clones a voice from a recorded clip, 1 to 30 seconds of WAV or FLAC at any sample rate.
+  Given the clip alone, VoxCPM2 takes its voice as a reference. Given a record of the clip and what is said in it
+  (`{"format": "ggtts-voxcpm-voice-v1", "clip": "me.wav", "transcript": "..."}`), either version continues the
+  clip, which also carries its language and accent. VoxCPM 1.5 needs the transcript and says so without one.
+  A record may name the use itself, `"use": "reference"`, `"continuation"` or `"both"` (VoxCPM2 hears the clip
+  ahead of the text and continues it too); a use the model or the record cannot serve is refused, saying why.
+- The clip is encoded once. The result is kept beside the clip in a file named for the clip's content, the model
+  and the use (`me.wav.<clip>-<model>-reference.voxcpm`), and later loads read it. Delete it freely.
+- The capability statement gains `reference`: whether an engine that clones from a clip needs its transcript, and
+  the sample rate it reads a clip at. The Android reader records a new reference at the loaded engine's rate.
 - `--stream-unit frame` plays a chunk as it is made: the decoder is causal, so the audio is the same samples as the
   chunk decoded whole.
 - It runs every scheduler. `--scheduler overlapped` decodes a chunk on its own thread while the next is drawn, and is
@@ -41,6 +51,9 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
   beside generation, asking for twice the CPUs on a phone.
 - `ggtts-render --version` lists `cuda` only for an engine that runs on it: a CUDA build lists `engine voxcpm
   backends cpu`, where it listed `cpu,cuda` for an engine that refuses `--device cuda`.
+- A read streamed by frame (`--stream-unit frame`) now reports `render-timing`. Its trace writes each draw's decoder
+  time as a `timing` line of stage `decode_in_generate`, in place of `decode`, since the decode runs inside the
+  generate stage. `decode_ms_total` counts either kind. Before, the instrument was skipped for every such read.
 
 ### Live reads planned from a step cost the engine supplies
 

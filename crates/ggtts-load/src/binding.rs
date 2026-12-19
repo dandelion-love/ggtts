@@ -1727,7 +1727,7 @@ fn load_real(
                 max_audio_s: tuning.max_audio_s,
                 decoder_threads: tuning.decoder_threads,
             };
-            ggtts_voxcpm::engine::VoxCpm::open(model, threads as usize, settings)
+            ggtts_voxcpm::engine::VoxCpm::open_in_voice(model, voice, threads as usize, settings)
                 // SAFETY: VoxCPM is not `Send` to the compiler for its raw ggml pointers and for the `Rc<Backend>`
                 // each of its halves holds. Every clone of each `Rc` lives inside this engine, and nothing hands out
                 // a reference to its parts that outlives a call, so the clones always move together and their

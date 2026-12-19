@@ -26,9 +26,9 @@ use ggtts_ggml_sys as g;
 use crate::backend::{Backend, GRAPH_SIZE};
 use crate::layout::{self, Config, Layout, Version, DECODER_PREFIX, DILATIONS, KERNEL};
 
-type T = *mut g::ggml_tensor;
+pub(crate) type T = *mut g::ggml_tensor;
 
-const TAPS: usize = KERNEL as usize;
+pub(crate) const TAPS: usize = KERNEL as usize;
 
 /// The frames [`Vae::decode`] hands [`Vae::decode_block`] at a time. A whole chunk in one graph would hold every
 /// stage's activations for the whole chunk at once; in blocks the peak is one block's.
@@ -36,19 +36,20 @@ pub const WHOLE_BLOCK: usize = 16;
 
 /// A snake activation's two vectors: `alpha`, and `1 / (alpha + 1e-9)`.
 #[derive(Clone, Copy)]
-struct Snake {
-    alpha: T,
-    inverse: T,
+pub(crate) struct Snake {
+    pub(crate) alpha: T,
+    pub(crate) inverse: T,
 }
 
-struct Unit {
-    dilation: usize,
-    first: Snake,
-    taps: [T; TAPS],
-    taps_bias: T,
-    second: Snake,
-    mix: T,
-    mix_bias: T,
+/// A residual unit: a dilated depthwise convolution and a mixing matrix, each after a snake activation.
+pub(crate) struct Unit {
+    pub(crate) dilation: usize,
+    pub(crate) first: Snake,
+    pub(crate) taps: [T; TAPS],
+    pub(crate) taps_bias: T,
+    pub(crate) second: Snake,
+    pub(crate) mix: T,
+    pub(crate) mix_bias: T,
 }
 
 struct Block {
@@ -115,20 +116,20 @@ fn half(h: u16) -> f32 {
     f32::from_bits(bits)
 }
 
-fn bytes_of(xs: &[f32]) -> Vec<u8> {
+pub(crate) fn bytes_of(xs: &[f32]) -> Vec<u8> {
     xs.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
-/// Reads the decoder's tensors out of the model file and makes the backend's copies.
-struct Loader<'a> {
-    layout: &'a Layout,
-    file: std::fs::File,
-    ctx: *mut g::ggml_context,
-    pending: Vec<(T, Vec<u8>)>,
+/// Reads the VAE's tensors out of the model file and makes the backend's copies.
+pub(crate) struct Loader<'a> {
+    pub(crate) layout: &'a Layout,
+    pub(crate) file: std::fs::File,
+    pub(crate) ctx: *mut g::ggml_context,
+    pub(crate) pending: Vec<(T, Vec<u8>)>,
 }
 
 impl Loader<'_> {
-    fn raw(&mut self, name: &str) -> Result<(Vec<u8>, u32), String> {
+    pub(crate) fn raw(&mut self, name: &str) -> Result<(Vec<u8>, u32), String> {
         let info = &self.layout.tensors[name];
         let elements: u64 = info.dims.iter().product();
         // SAFETY: a type the layout check accepted.
@@ -142,7 +143,7 @@ impl Loader<'_> {
     }
 
     /// A tensor the layout check held to the float types, as 32-bit floats.
-    fn floats(&mut self, name: &str) -> Result<Vec<f32>, String> {
+    pub(crate) fn floats(&mut self, name: &str) -> Result<Vec<f32>, String> {
         let (bytes, ty) = self.raw(name)?;
         Ok(match ty {
             0 => bytes
@@ -157,18 +158,18 @@ impl Loader<'_> {
     }
 
     /// A backend tensor of `dims` and `ty` that will hold `bytes`.
-    fn tensor(&mut self, ty: u32, dims: [usize; 2], bytes: Vec<u8>) -> T {
+    pub(crate) fn tensor(&mut self, ty: u32, dims: [usize; 2], bytes: Vec<u8>) -> T {
         // SAFETY: the loader's context is live and sized for every tensor the decoder makes.
         let t = unsafe { g::ggml_new_tensor_2d(self.ctx, ty as g::ggml_type, dims[0] as i64, dims[1] as i64) };
         self.pending.push((t, bytes));
         t
     }
 
-    fn vector(&mut self, values: &[f32]) -> T {
+    pub(crate) fn vector(&mut self, values: &[f32]) -> T {
         self.tensor(0, [values.len(), 1], bytes_of(values))
     }
 
-    fn snake(&mut self, name: &str) -> Result<Snake, String> {
+    pub(crate) fn snake(&mut self, name: &str) -> Result<Snake, String> {
         let alpha = self.floats(name)?;
         let inverse: Vec<f32> = alpha.iter().map(|a| 1.0 / (a + 1e-9)).collect();
         Ok(Snake {
@@ -178,7 +179,7 @@ impl Loader<'_> {
     }
 
     /// A depthwise convolution's weight (`[taps, 1, channels]` in the file) as one vector a tap.
-    fn taps(&mut self, name: &str, channels: usize) -> Result<[T; TAPS], String> {
+    pub(crate) fn taps(&mut self, name: &str, channels: usize) -> Result<[T; TAPS], String> {
         let w = self.floats(name)?;
         let mut out = [ptr::null_mut(); TAPS];
         for (k, slot) in out.iter_mut().enumerate() {
@@ -188,8 +189,29 @@ impl Loader<'_> {
         Ok(out)
     }
 
+    /// The residual unit whose tensors start with `u`, `width` channels wide.
+    pub(crate) fn unit(&mut self, u: &str, width: usize, dilation: usize) -> Result<Unit, String> {
+        let first = self.snake(&format!("{u}.0.alpha"))?;
+        let taps = self.taps(&format!("{u}.1.weight"), width)?;
+        let taps_bias = self.floats(&format!("{u}.1.bias"))?;
+        let taps_bias = self.vector(&taps_bias);
+        let second = self.snake(&format!("{u}.2.alpha"))?;
+        let mix = self.matrix(&format!("{u}.3.weight"), width, width)?;
+        let mix_bias = self.floats(&format!("{u}.3.bias"))?;
+        let mix_bias = self.vector(&mix_bias);
+        Ok(Unit {
+            dilation,
+            first,
+            taps,
+            taps_bias,
+            second,
+            mix,
+            mix_bias,
+        })
+    }
+
     /// A matrix kept at the file's type.
-    fn matrix(&mut self, name: &str, inputs: usize, outputs: usize) -> Result<T, String> {
+    pub(crate) fn matrix(&mut self, name: &str, inputs: usize, outputs: usize) -> Result<T, String> {
         let (bytes, ty) = self.raw(name)?;
         Ok(self.tensor(ty, [inputs, outputs], bytes))
     }
@@ -330,24 +352,7 @@ impl Vae {
             let bias = l.vector(&bias);
             let mut units = Vec::new();
             for (unit, dilation) in DILATIONS.iter().enumerate() {
-                let u = format!("{m}.{}.block", unit + 2);
-                let first = l.snake(&format!("{u}.0.alpha"))?;
-                let taps = l.taps(&format!("{u}.1.weight"), narrow)?;
-                let taps_bias = l.floats(&format!("{u}.1.bias"))?;
-                let taps_bias = l.vector(&taps_bias);
-                let second = l.snake(&format!("{u}.2.alpha"))?;
-                let mix = l.matrix(&format!("{u}.3.weight"), narrow, narrow)?;
-                let mix_bias = l.floats(&format!("{u}.3.bias"))?;
-                let mix_bias = l.vector(&mix_bias);
-                units.push(Unit {
-                    dilation: *dilation as usize,
-                    first,
-                    taps,
-                    taps_bias,
-                    second,
-                    mix,
-                    mix_bias,
-                });
+                units.push(l.unit(&format!("{m}.{}.block", unit + 2), narrow, *dilation as usize)?);
             }
             blocks.push(Block {
                 rate_condition,
@@ -439,7 +444,7 @@ impl Vae {
             return Err("the carried state is not this decoder's".into());
         }
         let frames = latents.len() / channels;
-        let mut gr = Graph::new(self, state)?;
+        let mut gr = Graph::new(&self.be, state)?;
         let mut x = gr.input(channels, frames, latents);
         x = gr.depthwise(x, &self.first_taps, self.first_bias, 1);
         x = gr.linear(self.widen, self.widen_bias, x);
@@ -450,11 +455,7 @@ impl Vae {
             x = gr.snake(x, b.act);
             x = gr.upsample(x, b);
             for u in &b.units {
-                let mut y = gr.snake(x, u.first);
-                y = gr.depthwise(y, &u.taps, u.taps_bias, u.dilation);
-                y = gr.snake(y, u.second);
-                y = gr.linear(u.mix, u.mix_bias, y);
-                x = gr.add(x, y);
+                x = gr.residual(x, u);
             }
         }
         x = gr.snake(x, self.last_act);
@@ -467,9 +468,9 @@ impl Vae {
 
 /// One block's graph being built: its context, the inputs to set once it is allocated, and the carried state it
 /// reads and writes, part by part in build order.
-struct Graph<'a> {
-    vae: &'a Vae,
-    ctx: *mut g::ggml_context,
+pub(crate) struct Graph<'a> {
+    be: &'a Backend,
+    pub(crate) ctx: *mut g::ggml_context,
     gf: *mut g::ggml_cgraph,
     inputs: Vec<(T, Vec<u8>)>,
     state: &'a [Vec<f32>],
@@ -487,7 +488,7 @@ impl Drop for Graph<'_> {
 // it or to the decoder's weights, and shapes are the ones the decoder's checked configuration gives. A matrix here
 // is `[channels, time]`: a column is one moment.
 impl<'a> Graph<'a> {
-    fn new(vae: &'a Vae, state: &'a [Vec<f32>]) -> Result<Self, String> {
+    pub(crate) fn new(be: &'a Backend, state: &'a [Vec<f32>]) -> Result<Self, String> {
         unsafe {
             let ctx = g::ggml_init(g::ggml_init_params {
                 mem_size: g::ggml_tensor_overhead() * GRAPH_SIZE + g::ggml_graph_overhead_custom(GRAPH_SIZE, false),
@@ -495,10 +496,10 @@ impl<'a> Graph<'a> {
                 no_alloc: true,
             });
             if ctx.is_null() {
-                return Err("ggml_init failed for a decoder graph".into());
+                return Err("ggml_init failed for a VAE graph".into());
             }
             Ok(Graph {
-                vae,
+                be,
                 ctx,
                 gf: g::ggml_new_graph_custom(ctx, GRAPH_SIZE, false),
                 inputs: Vec::new(),
@@ -508,7 +509,7 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn input(&mut self, channels: usize, columns: usize, data: &[f32]) -> T {
+    pub(crate) fn input(&mut self, channels: usize, columns: usize, data: &[f32]) -> T {
         debug_assert_eq!(channels * columns, data.len());
         let x = unsafe { g::ggml_new_tensor_2d(self.ctx, g::GGML_TYPE_F32, channels as i64, columns as i64) };
         unsafe { g::ggml_set_input(x) };
@@ -523,7 +524,7 @@ impl<'a> Graph<'a> {
     }
 
     /// Columns `from..from + n` of `x`.
-    fn columns(&self, x: T, from: usize, n: usize) -> T {
+    pub(crate) fn columns(&self, x: T, from: usize, n: usize) -> T {
         unsafe { g::ggml_view_2d(self.ctx, x, (*x).ne[0], n as i64, (*x).nb[1], from * (*x).nb[1]) }
     }
 
@@ -538,7 +539,7 @@ impl<'a> Graph<'a> {
     }
 
     /// `x` with the `reach` columns before it: the last block's, or zeros at a chunk's start.
-    fn with_past(&mut self, x: T, reach: usize) -> T {
+    pub(crate) fn with_past(&mut self, x: T, reach: usize) -> T {
         unsafe {
             let (channels, columns) = ((*x).ne[0] as usize, (*x).ne[1] as usize);
             let past = self.carried_in(channels, reach);
@@ -548,7 +549,7 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn add(&self, a: T, b: T) -> T {
+    pub(crate) fn add(&self, a: T, b: T) -> T {
         unsafe { g::ggml_add(self.ctx, a, b) }
     }
 
@@ -557,7 +558,7 @@ impl<'a> Graph<'a> {
     }
 
     /// `x + sin(alpha x)^2 / alpha`, channel by channel.
-    fn snake(&self, x: T, s: Snake) -> T {
+    pub(crate) fn snake(&self, x: T, s: Snake) -> T {
         unsafe {
             let sin = g::ggml_sin(self.ctx, g::ggml_mul(self.ctx, x, s.alpha));
             g::ggml_add(
@@ -568,12 +569,21 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn linear(&self, w: T, bias: T, x: T) -> T {
+    pub(crate) fn linear(&self, w: T, bias: T, x: T) -> T {
         unsafe { g::ggml_add(self.ctx, g::ggml_mul_mat(self.ctx, w, x), bias) }
     }
 
+    /// A residual unit: `x` plus what the unit makes of it.
+    pub(crate) fn residual(&mut self, x: T, u: &Unit) -> T {
+        let mut y = self.snake(x, u.first);
+        y = self.depthwise(y, &u.taps, u.taps_bias, u.dilation);
+        y = self.snake(y, u.second);
+        y = self.linear(u.mix, u.mix_bias, y);
+        self.add(x, y)
+    }
+
     /// A causal depthwise convolution of seven taps, `dilation` columns apart.
-    fn depthwise(&mut self, x: T, taps: &[T; TAPS], bias: T, dilation: usize) -> T {
+    pub(crate) fn depthwise(&mut self, x: T, taps: &[T; TAPS], bias: T, dilation: usize) -> T {
         unsafe {
             let columns = (*x).ne[1] as usize;
             let all = self.with_past(x, (TAPS - 1) * dilation);
@@ -625,9 +635,9 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// Allocate, set the inputs, compute, and read back the audio and the carried state.
-    fn run(self, audio: T) -> Result<(Vec<f32>, Vec<Vec<f32>>), String> {
-        let be = &self.vae.be;
+    /// Allocate, set the inputs, compute, and read back the output (`audio`) and the carried state.
+    pub(crate) fn run(self, audio: T) -> Result<(Vec<f32>, Vec<Vec<f32>>), String> {
+        let be = self.be;
         let read = |t: T| unsafe {
             let n = g::ggml_nbytes(t) / 4;
             let mut v = vec![0f32; n];
@@ -639,7 +649,7 @@ impl<'a> Graph<'a> {
             g::ggml_build_forward_expand(self.gf, audio);
             g::ggml_backend_sched_reset(be.sched);
             if !g::ggml_backend_sched_alloc_graph(be.sched, self.gf) {
-                return Err("ggml_backend_sched_alloc_graph failed for a decoder graph".into());
+                return Err("ggml_backend_sched_alloc_graph failed for a VAE graph".into());
             }
             for (x, bytes) in &self.inputs {
                 g::ggml_backend_tensor_set(*x, bytes.as_ptr().cast(), 0, bytes.len());
@@ -647,7 +657,7 @@ impl<'a> Graph<'a> {
             g::cap_sched_threads(be.sched, be.compute_threads());
             let status = g::ggml_backend_sched_graph_compute(be.sched, self.gf);
             if status != g::GGML_STATUS_SUCCESS {
-                return Err(format!("decoder graph compute failed: {status}"));
+                return Err(format!("VAE graph compute failed: {status}"));
             }
         }
         debug_assert_eq!(self.carried_out.len(), self.state.len());

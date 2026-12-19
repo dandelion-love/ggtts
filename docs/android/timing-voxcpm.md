@@ -67,8 +67,10 @@ sh scripts/android_on_device/voxcpm-timing.sh all
 ```
 
 `all` is `check`, `push-build`, `push-models`, `run`, `pull`. Each step also runs alone. `run` skips a model and
-setting whose status file is already on the device, so a stopped run resumes; delete
-`/data/local/tmp/voxcpm/<tag>.status` to repeat one.
+setting whose status file on the device ends in `complete exit=N`, the line written after every one of its runs, so a
+stopped run resumes. A status file without that line is a run that stopped partway (the app killed, the phone asleep,
+the cable pulled): `run` says so and runs it again from the start. Delete `/data/local/tmp/voxcpm/<tag>.status` to
+repeat a finished one.
 
 Do not run it while another benchmark uses the same device: both would read wrong.
 
@@ -82,7 +84,7 @@ Do not run it while another benchmark uses the same device: both would read wron
 | `<tag>-parts-l2.json`, `<tag>-parts-l1.json` | the benchmark's per-part timings |
 | `<tag>-read-015.log`, `-060`, `-150` | the whole reads' own timing lines |
 | `<tag>-read-015.mem`, `-060`, `-150` | exit code, peak resident memory (kB), wall seconds, bytes of audio written |
-| `<tag>.status` | each run's exit code and the thermal status before and after, or why it was skipped |
+| `<tag>.status` | each run's exit code and the thermal status before and after, or why it was skipped; last, `complete exit=N` |
 | `device.txt` | hashes of the two programs and the model files, the device model, chip and Android version |
 
 The audio is not kept on the device or pulled.

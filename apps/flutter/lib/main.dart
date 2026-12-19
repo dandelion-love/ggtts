@@ -1855,6 +1855,9 @@ class _ReadPageState extends State<ReadPage>
   // load so the settings still offer them; the runtime the loaded model decodes
   // with; and whether the last preparation was refused for the decoder runtime.
   List<String> _codecRuntimes = const [];
+  // The last loaded engine's capabilities.reference.sample_rate: the rate a
+  // new reference clip is recorded at.
+  int _referenceRate = defaultReferenceRate;
   String? _activeCodecRuntime;
 
   /// Bytes of optional release files (the codec's LiteRT export) the shared
@@ -1940,8 +1943,10 @@ class _ReadPageState extends State<ReadPage>
       if (!mounted) return;
       final selected = await Navigator.of(context).push<PreparedVoice>(
         MaterialPageRoute(
-          builder: (_) =>
-              VoiceReferencesPage(store: store, sound: ReferenceAudio.new),
+          builder: (_) => VoiceReferencesPage(
+            store: store,
+            sound: () => ReferenceAudio(sampleRate: _referenceRate),
+          ),
         ),
       );
       if (!mounted) return;
@@ -3095,6 +3100,7 @@ class _ReadPageState extends State<ReadPage>
         _caps = caps;
         _schema = schema;
         _codecRuntimes = codecRuntimesOf(caps);
+        _referenceRate = referenceRateOf(caps);
         _activeCodecRuntime = activeCodecRuntimeOf(caps, runtime);
         _preparedOffline =
             ((document['load'] as Map)['offline'] as bool?) ?? false;

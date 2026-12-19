@@ -20,11 +20,15 @@
 #[cfg(feature = "ggml")]
 pub mod backend;
 #[cfg(feature = "ggml")]
+pub mod encoder;
+#[cfg(feature = "ggml")]
 pub mod engine;
 #[cfg(feature = "ggml")]
 pub mod generator;
 pub mod layout;
 pub mod noise;
+#[cfg(feature = "ggml")]
+pub mod reference;
 pub mod solver;
 pub mod tokenizer;
 #[cfg(feature = "ggml")]

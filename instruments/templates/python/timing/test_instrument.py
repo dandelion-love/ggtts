@@ -73,6 +73,37 @@ class TimingTest(unittest.TestCase):
             self.assertIsNone(vals["render_rtf"])
             self.assertEqual(vals["generate_ms_total"], 8)
 
+    def test_a_draw_streamed_by_frame_counts_its_decode_inside_generation(self):
+        with Workdir() as d:
+            path, rows = self.trace(d)
+            framed = [dict(row, stage="decode_in_generate") if row.get("stage") == "decode" else row for row in rows]
+            write_lines(path, framed)
+            report = run_instrument(SCRIPT, d, events=path)
+            self.assertEqual(report["status"], "ok")
+            vals = {key[0]: value for key, value in metrics(report).items()}
+            self.assertEqual((vals["decode_ms_total"], vals["generate_ms_total"], vals["ttfa_ms"]), (6, 8, 12))
+            # A read whose first chunk streamed by frame and the rest did not: each draw has one kind.
+            first = next(row for row in rows if row.get("stage") == "decode")
+            mixed = [dict(row, stage="decode_in_generate") if row is first else row for row in rows]
+            write_lines(path, mixed)
+            self.assertEqual(run_instrument(SCRIPT, d, events=path)["status"], "ok")
+            # Both kinds for one draw cannot be attributed.
+            doubled = []
+            for row in rows:
+                doubled.append(row)
+                if row is first:
+                    doubled.append(dict(row, stage="decode_in_generate"))
+            write_lines(path, doubled)
+            self.assertEqual(run_instrument(SCRIPT, d, events=path)["status"], "skipped")
+
+    def test_a_trace_with_neither_kind_of_decode_names_both(self):
+        with Workdir() as d:
+            path, rows = self.trace(d)
+            write_lines(path, [row for row in rows if row.get("stage") != "decode"])
+            report = run_instrument(SCRIPT, d, events=path)
+            self.assertEqual(report["status"], "skipped")
+            self.assertIn("decode or decode_in_generate", report["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

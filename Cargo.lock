@@ -585,6 +585,7 @@ dependencies = [
  "ggtts-core",
  "ggtts-ggml-sys",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

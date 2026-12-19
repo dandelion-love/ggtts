@@ -2,6 +2,8 @@
 
 [Set up Android system speech](system.md) · [Explore Speak and Render](reader.md) · [Run Widgetbook](../../apps/widgetbook/README.md)
 
+[Reader acceptance and regression evidence](../android/reader-acceptance.md)
+
 <!-- catalog:start -->
 | Journey | Surface | Steps | Preview |
 | --- | --- | ---: | --- |

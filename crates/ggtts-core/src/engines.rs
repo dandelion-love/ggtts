@@ -723,6 +723,29 @@ mod tests {
         assert_eq!(names("qwen3-tts"), ["talker", "codec", "voice", "codec_litert"]);
         assert_eq!(names("kitten-tts-2"), ["model", "codec", "voice"]);
         assert_eq!(names("fake-latent"), ["model", "vae", "vae_encoder"]);
+        // VoxCPM has no codec: its voice follows its model, is given by the same option, and is optional.
+        assert_eq!(names("voxcpm"), ["model", "voice"]);
+        let voxcpm = row("voxcpm").unwrap();
+        let voice = voxcpm.role_of_option("voice").unwrap();
+        assert!(voice.name == "voice" && !voice.required);
+        assert_eq!(voxcpm.first_missing(|role| role == "model"), None);
+        let given = voxcpm
+            .files_given(
+                &[
+                    ("model", Some(std::path::Path::new("m.gguf"))),
+                    ("codec", None),
+                    ("voice", Some(std::path::Path::new("me.wav"))),
+                ],
+                &[],
+            )
+            .unwrap();
+        assert_eq!(
+            given,
+            [
+                ("model".to_string(), std::path::PathBuf::from("m.gguf")),
+                ("voice".to_string(), std::path::PathBuf::from("me.wav"))
+            ]
+        );
         assert!(names("fake").is_empty());
     }
 

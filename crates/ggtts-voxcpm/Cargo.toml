@@ -16,6 +16,10 @@ required-features = ["ggml"]
 name = "voxcpm_rows"
 required-features = ["ggml"]
 
+[[example]]
+name = "voxcpm_voice"
+required-features = ["ggml"]
+
 [[test]]
 name = "parity"
 required-features = ["ggml"]

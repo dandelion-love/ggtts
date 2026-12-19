@@ -54,6 +54,7 @@ resolve the same way.
 | | `codec` | `load.codec` | yes | the S3Gen GGUF |
 | | `voice` | `load.voice` | yes | a prepared reference voice JSON |
 | `voxcpm` | `model` | `load.model` | yes | the VoxCPM GGUF, which holds the language models, the flow head and the VAE |
+| | `voice` | `load.voice` | no | a clip of a voice to clone (WAV or FLAC), or a record naming a clip and its transcript |
 
 `load.model`, `load.codec` and `load.voice` are the same three options on every engine: they give the engine's first
 three roles, in the registry's order. The C library's load calls take the same three files by position, so an engine

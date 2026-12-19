@@ -219,13 +219,14 @@ generator draws the next chunk (see "Every scheduler").
 | Seed | every request's | the noise is drawn from it in a documented order (see the noise section), so the same seed is the same draw |
 | Cancellation | asked of the engine | read before each patch |
 
-It declares nothing else: no style instruction, no steering, no speakers (voice cloning is its own story) and no
-tensor hooks, and a request for any of them is refused by name. The device is the CPU.
+It also takes a voice to clone (`--voice`, see "A cloned voice"). It declares nothing else: no style instruction, no
+steering, no speakers and no tensor hooks, and a request for any of them is refused by name. The device is the CPU.
 
 **The stop probability.** Each patch's step line carries the stop head's probability that the text has been spoken,
 read before the patch is made, and the patch's norm.
 
-**The registry row** names one file role, `model`, and no default files: a model is given by path. Released model
+**The registry row** names two file roles, `model` and the optional `voice`, and no default files: a model is given
+by path. Released model
 files, and a default, come with the story that publishes them.
 
 ## Rendered through the shared pipeline

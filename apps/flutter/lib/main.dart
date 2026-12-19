@@ -1943,11 +1943,10 @@ class _ReadPageState extends State<ReadPage>
       if (!mounted) return;
       final selected = await Navigator.of(context).push<PreparedVoice>(
         MaterialPageRoute(
-          builder: (_) =>
-              VoiceReferencesPage(
-                store: store,
-                sound: () => ReferenceAudio(sampleRate: _referenceRate),
-              ),
+          builder: (_) => VoiceReferencesPage(
+            store: store,
+            sound: () => ReferenceAudio(sampleRate: _referenceRate),
+          ),
         ),
       );
       if (!mounted) return;

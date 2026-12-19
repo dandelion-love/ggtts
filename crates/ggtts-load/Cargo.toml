@@ -33,3 +33,7 @@ litert = ["ggml", "ggtts-qwen3-tts/litert"]
 # Test-only engines for the bindings' boundary tests (`binding`): `panic` (generating panics), `slow` (each chunk takes
 # a quarter second) and `panic-load` (loading panics).
 plant = []
+
+[[test]]
+name = "voxcpm_voice"
+required-features = ["ggml"]

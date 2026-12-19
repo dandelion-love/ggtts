@@ -28,6 +28,8 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
   Given the clip alone, VoxCPM2 takes its voice as a reference. Given a record of the clip and what is said in it
   (`{"format": "ggtts-voxcpm-voice-v1", "clip": "me.wav", "transcript": "..."}`), either version continues the
   clip, which also carries its language and accent. VoxCPM 1.5 needs the transcript and says so without one.
+  A record may name the use itself, `"use": "reference"`, `"continuation"` or `"both"` (VoxCPM2 hears the clip
+  ahead of the text and continues it too); a use the model or the record cannot serve is refused, saying why.
 - The clip is encoded once. The result is kept beside the clip in a file named for the clip's content, the model
   and the use (`me.wav.<clip>-<model>-reference.voxcpm`), and later loads read it. Delete it freely.
 - The capability statement gains `reference`: whether an engine that clones from a clip needs its transcript, and
@@ -43,6 +45,15 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
 - Its story profile is a draft (`draft/voxcpm`); `crates/ggtts-voxcpm/DESIGN.md` says where each number comes from.
 - `--temperature` and `--max-frames` were Qwen3-TTS's alone and are now refused by an engine that does not declare
   them naming both engines that do.
+- `--decoder-threads` (`load.decoder_threads`) now sets VoxCPM's audio decoder threads too, under the same cap as
+  Qwen3-TTS's: the decoder and generation together ask for no more CPUs than the process may use, since they run at
+  once. Unset is `--threads`, capped. Before, VoxCPM refused the option and its decoder took `--threads` uncapped
+  beside generation, asking for twice the CPUs on a phone.
+- `ggtts-render --version` lists `cuda` only for an engine that runs on it: a CUDA build lists `engine voxcpm
+  backends cpu`, where it listed `cpu,cuda` for an engine that refuses `--device cuda`.
+- A read streamed by frame (`--stream-unit frame`) now reports `render-timing`. Its trace writes each draw's decoder
+  time as a `timing` line of stage `decode_in_generate`, in place of `decode`, since the decode runs inside the
+  generate stage. `decode_ms_total` counts either kind. Before, the instrument was skipped for every such read.
 
 ### Live reads planned from a step cost the engine supplies
 

@@ -129,16 +129,20 @@ do_push_models() {
     done
 }
 
-# one voxcpm-bench.sh per model and setting; a run whose status file is already on the device is skipped, so a
-# stopped run resumes. A model that cannot load or is killed for memory is a result: it is recorded and the run goes on.
+# one voxcpm-bench.sh per model and setting. A run whose status file ends in voxcpm-bench.sh's `complete` line is
+# skipped, so a stopped run resumes; a status file without that line is a run that stopped partway, and it runs again. A model that cannot load or is killed for memory is a result: it is recorded and the run goes on.
 do_run() {
     failed=0
     for base in $MODEL_FILES; do
         for s in $SETTINGS; do
             steps=${s%%:*}; cfg=${s##*:}
             tag=$(printf '%s' "${base%.gguf}-s$steps-g$cfg" | tr -c 'A-Za-z0-9_.-' '_')
-            if sh_dev "test -s $DEV/$tag.status && echo done" | tr -d '\r' | grep -qx done; then say "$tag already run"; continue; fi
-            say "$tag"
+            last=$(sh_dev "tail -n 1 $DEV/$tag.status 2>/dev/null" | tr -d '\r')
+            case $last in
+                'complete exit='*) say "$tag already run ($last)"; continue ;;
+                '') say "$tag" ;;
+                *) say "$tag stopped partway before (its status ends: $last); running it again" ;;
+            esac
             sh_dev "cd $DEV && sh voxcpm-bench.sh $tag $base $steps $cfg > $tag.stdout 2>&1; echo exit=\$? >> $tag.stdout; tail -8 $tag.stdout" | tr -d '\r'
             sh_dev "tail -1 $DEV/$tag.stdout" | tr -d '\r' | grep -qx 'exit=0' || { say "$tag did not finish cleanly; recorded"; failed=1; }
         done

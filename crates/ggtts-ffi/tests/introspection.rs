@@ -145,7 +145,8 @@ fn catalog_lists_exactly_the_releases_the_resolver_knows() {
     assert_eq!(voxcpm["size_bytes"], 1_517_531_200u64);
     // The memory a load needs is stated beside the size, where it is measured, and is never below the files' size.
     assert_eq!(voxcpm["memory_bytes"], 1_601_155_072u64);
-    assert!(models.iter().filter(|m| m.get("memory_bytes").is_some()).count() >= 4);
+    // Every release states it (#1211).
+    assert!(models.iter().all(|m| m.get("memory_bytes").is_some()));
     for (entry, release) in models.iter().zip(ggtts_models::RELEASES) {
         assert_eq!(entry["id"], release.name);
         assert_eq!(entry["size_bytes"], release.size());

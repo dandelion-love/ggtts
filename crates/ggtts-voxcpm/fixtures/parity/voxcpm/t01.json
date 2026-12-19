@@ -1,0 +1,386 @@
+{
+ "id": "t01",
+ "text": "唔該借借，我想喺前面個站落車。",
+ "architecture": "voxcpm",
+ "tokens": [
+  59320,
+  63407,
+  64707,
+  59950,
+  59950,
+  65,
+  59422,
+  59657,
+  1318,
+  1239,
+  1275,
+  59545,
+  59486,
+  63524,
+  59965,
+  60075,
+  69959,
+  66,
+  101
+ ],
+ "steps": 10,
+ "guidance": 2.0,
+ "noise": "engine",
+ "seed": 20261218,
+ "cap": 118,
+ "patches": 21,
+ "stop_flags": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1
+ ],
+ "stopped_by_model": true,
+ "layout": "a patch is (1, channels, frames), channel by channel",
+ "arrays": [
+  {
+   "name": "base_hidden",
+   "shape": [
+    1024
+   ]
+  },
+  {
+   "name": "residual_hidden",
+   "shape": [
+    1024
+   ]
+  },
+  {
+   "name": "patch.0",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.0",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.1",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.1",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.2",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.2",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.3",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.3",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.4",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.4",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.5",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.5",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.6",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.6",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.7",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.7",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.8",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.8",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.9",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.9",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.10",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.10",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.11",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.11",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.12",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.12",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.13",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.13",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.14",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.14",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.15",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.15",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.16",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.16",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.17",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.17",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.18",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.18",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.19",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.19",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.20",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.20",
+   "shape": [
+    1,
+    2
+   ]
+  }
+ ]
+}

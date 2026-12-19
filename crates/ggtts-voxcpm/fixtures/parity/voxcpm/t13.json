@@ -1,0 +1,1107 @@
+{
+ "id": "t13",
+ "text": "尋晚同班舊同學去旺角打邊爐，叫咗手切肥牛、蝦滑同埋響鈴，食到成個人都郁唔到。埋單每人先二百幾蚊，真係好耐冇試過咁開心啦。",
+ "architecture": "voxcpm",
+ "tokens": [
+  59320,
+  66517,
+  60267,
+  59490,
+  60142,
+  73366,
+  59490,
+  66632,
+  59630,
+  61388,
+  59888,
+  59759,
+  69583,
+  70686,
+  65,
+  60422,
+  1318,
+  1235,
+  1240,
+  59640,
+  60061,
+  60573,
+  60309,
+  69,
+  71194,
+  60689,
+  59490,
+  61685,
+  72210,
+  65934,
+  65,
+  59944,
+  59448,
+  59452,
+  63524,
+  59385,
+  59510,
+  61213,
+  63407,
+  59448,
+  66,
+  61685,
+  67601,
+  59762,
+  59385,
+  59763,
+  59475,
+  59635,
+  71970,
+  62564,
+  65,
+  59704,
+  67630,
+  59495,
+  60707,
+  1318,
+  1223,
+  1224,
+  67093,
+  70073,
+  1318,
+  1235,
+  1218,
+  63605,
+  59536,
+  60926,
+  66,
+  101
+ ],
+ "steps": 10,
+ "guidance": 2.0,
+ "noise": "engine",
+ "seed": 20261218,
+ "cap": 412,
+ "patches": 63,
+ "stop_flags": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1
+ ],
+ "stopped_by_model": true,
+ "layout": "a patch is (1, channels, frames), channel by channel",
+ "arrays": [
+  {
+   "name": "base_hidden",
+   "shape": [
+    1024
+   ]
+  },
+  {
+   "name": "residual_hidden",
+   "shape": [
+    1024
+   ]
+  },
+  {
+   "name": "patch.0",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.0",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.1",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.1",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.2",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.2",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.3",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.3",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.4",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.4",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.5",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.5",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.6",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.6",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.7",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.7",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.8",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.8",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.9",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.9",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.10",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.10",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.11",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.11",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.12",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.12",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.13",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.13",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.14",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.14",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.15",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.15",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.16",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.16",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.17",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.17",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.18",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.18",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.19",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.19",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.20",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.20",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.21",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.21",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.22",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.22",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.23",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.23",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.24",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.24",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.25",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.25",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.26",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.26",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.27",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.27",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.28",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.28",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.29",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.29",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.30",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.30",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.31",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.31",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.32",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.32",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.33",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.33",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.34",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.34",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.35",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.35",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.36",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.36",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.37",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.37",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.38",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.38",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.39",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.39",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.40",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.40",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.41",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.41",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.42",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.42",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.43",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.43",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.44",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.44",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.45",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.45",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.46",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.46",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.47",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.47",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.48",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.48",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.49",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.49",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.50",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.50",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.51",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.51",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.52",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.52",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.53",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.53",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.54",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.54",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.55",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.55",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.56",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.56",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.57",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.57",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.58",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.58",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.59",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.59",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.60",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.60",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.61",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.61",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.62",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.62",
+   "shape": [
+    1,
+    2
+   ]
+  }
+ ]
+}

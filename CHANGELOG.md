@@ -31,6 +31,12 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
   and the use (`me.wav.<clip>-<model>-reference.voxcpm`), and later loads read it. Delete it freely.
 - The capability statement gains `reference`: whether an engine that clones from a clip needs its transcript, and
   the sample rate it reads a clip at. The Android reader records a new reference at the loaded engine's rate.
+- The reader lists VoxCPM's two releases with the others and installs them by the same download flow. A saved
+  reference voice is used by VoxCPM as its clip and transcript (WAV or FLAC), and a new reference may leave the
+  transcript out when the loaded engine does not need one. Flow steps and flow guidance appear in settings when
+  the loaded engine declares a flow, within the range it states.
+- The model catalog marks one release as the default a model picker starts on, though each engine may have a
+  default of its own.
 - `--stream-unit frame` plays a chunk as it is made: the decoder is causal, so the audio is the same samples as the
   chunk decoded whole.
 - It runs every scheduler. `--scheduler overlapped` decodes a chunk on its own thread while the next is drawn, and is

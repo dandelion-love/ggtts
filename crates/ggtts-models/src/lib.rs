@@ -520,6 +520,12 @@ pub fn is_default(release: &Release) -> bool {
     defaults_for(release.engine).is_some_and(|d| d.name == release.name)
 }
 
+/// Whether `release` is the one a model picker starts on: the default of the first engine that has one, which is
+/// what a load naming neither an engine nor a model renders with. Exactly one release is.
+pub fn is_picker_default(release: &Release) -> bool {
+    ALL.first().is_some_and(|d| d.name == release.name)
+}
+
 /// Every release name, in table order, joined with `, `: what a refusal of an unknown name lists.
 pub fn known_names() -> String {
     RELEASES.iter().map(|r| r.name).collect::<Vec<_>>().join(", ")

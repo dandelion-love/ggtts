@@ -1823,7 +1823,9 @@ pub fn model_catalog_text(android_litert: bool) -> String {
                     .sum::<u64>(),
                 "voices": r.speakers.len(),
                 "default_speaker": r.default_speaker,
-                "default": ggtts_models::is_default(r),
+                // One release only: the one a load naming no engine and no model uses. An engine's own default
+                // (`--engine voxcpm` with no model) is not marked here.
+                "default": ggtts_models::is_picker_default(r),
                 "requires_voice": r.requires_voice,
                 "licences": r.licences(),
                 "files": files.iter().map(|f| {

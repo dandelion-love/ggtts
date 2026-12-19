@@ -136,6 +136,7 @@
             "auto",
             "qwen3-tts",
             "kitten-tts-2",
+            "voxcpm",
             "fake",
             "fake-latent"
           ],
@@ -147,7 +148,8 @@
               "fake": "qwen3-tts",
               "fake-latent": null,
               "kitten-tts-2": null,
-              "qwen3-tts": "qwen3-tts"
+              "qwen3-tts": "qwen3-tts",
+              "voxcpm": null
             },
             "files": {
               "fake": [],
@@ -206,11 +208,24 @@
                   "option": "codec_litert",
                   "required": false
                 }
+              ],
+              "voxcpm": [
+                {
+                  "name": "model",
+                  "option": "model",
+                  "required": true
+                },
+                {
+                  "name": "voice",
+                  "option": "voice",
+                  "required": false
+                }
               ]
             },
             "model": [
               "qwen3-tts",
-              "kitten-tts-2"
+              "kitten-tts-2",
+              "voxcpm"
             ],
             "scripted": [
               "fake",
@@ -241,7 +256,7 @@
           "x-ggtts-phase": "load"
         },
         "flow_guidance": {
-          "description": "On an engine that makes audio by a flow-matching solve: the guidance scale of the solve, within the range the engine declares; 0 turns guidance off, which halves the solver's work. Unset is the model's own scale.",
+          "description": "On an engine that makes audio by a flow-matching solve: the guidance scale of the solve, within the range the engine declares; the low end of that range turns guidance off, which halves the solver's work (1 on VoxCPM). Unset is the model's own scale.",
           "minimum": 0.0,
           "type": "number",
           "x-ggtts-flags": [
@@ -304,7 +319,7 @@
           "x-ggtts-phase": "load"
         },
         "max_frames": {
-          "description": "Qwen3-TTS only: the frame cap of one chunk (12.5 frames a second); unset is 1200, as ggtts has always rendered.",
+          "description": "The frame cap of one chunk, in the engine's own frames. Qwen3-TTS: 12.5 frames a second; unset is 1200, as ggtts has always rendered. VoxCPM: 25 latent frames a second, capped at the last whole patch of four; unset is six patches for each text token and ten more.",
           "maximum": 2147483647,
           "minimum": 1,
           "type": "integer",
@@ -474,7 +489,7 @@
           "x-ggtts-phase": "load"
         },
         "temperature": {
-          "description": "Qwen3-TTS only: the talker's sampling temperature, above 0 (greedy decoding does not terminate on this model); unset is 0.9, the reference CLI's.",
+          "description": "The sampling temperature. Qwen3-TTS: the talker's, above 0 (greedy decoding does not terminate on this model); unset is 0.9, the reference CLI's. VoxCPM: what the noise each patch starts from is multiplied by; unset is 1.",
           "type": "number",
           "x-ggtts-flags": [
             "--temperature"

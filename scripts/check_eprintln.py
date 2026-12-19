@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE_CRATES = ("ggtts-core", "ggtts-ggml-sys", "ggtts-qwen3-tts", "ggtts-kitten", "ggtts-models", "ggtts-load",
-                 "ggtts-fake")
+                 "ggtts-fake", "ggtts-voxcpm")
 CALL = re.compile(r"\beprintln!\s*\(")
 TEST_ATTR = re.compile(r"^\s*#\[cfg\((?:test|all\(test\b[^\]]*)\)\]\s*$")
 MARK = "allow-eprintln:"

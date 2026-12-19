@@ -424,6 +424,7 @@ dependencies = [
  "ggtts-models",
  "ggtts-py",
  "ggtts-qwen3-tts",
+ "ggtts-voxcpm",
  "jsonschema",
  "serde_json",
  "tracing",
@@ -536,6 +537,7 @@ dependencies = [
  "ggtts-kitten",
  "ggtts-models",
  "ggtts-qwen3-tts",
+ "ggtts-voxcpm",
  "num_cpus",
  "serde_json",
  "tracing",
@@ -574,6 +576,16 @@ dependencies = [
  "serde_json",
  "sha2",
  "tracing",
+]
+
+[[package]]
+name = "ggtts-voxcpm"
+version = "0.0.1"
+dependencies = [
+ "ggtts-core",
+ "ggtts-ggml-sys",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -1,0 +1,166 @@
+{
+ "id": "b01",
+ "text": "唔該借借，我想喺前面個站落車。",
+ "architecture": "voxcpm2",
+ "tokens": [
+  59320,
+  59496,
+  59495,
+  63407,
+  64707,
+  59950,
+  59950,
+  65,
+  59422,
+  59657,
+  1318,
+  1239,
+  1275,
+  59545,
+  59486,
+  63524,
+  59965,
+  60075,
+  69959,
+  66,
+  101
+ ],
+ "steps": 10,
+ "guidance": 2.0,
+ "noise": "engine",
+ "seed": 20261218,
+ "cap": 6,
+ "patches": 6,
+ "stop_flags": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "stopped_by_model": false,
+ "layout": "a patch is (1, channels, frames), channel by channel",
+ "prompt": "both",
+ "prompt_text": "你好",
+ "arrays": [
+  {
+   "name": "base_hidden",
+   "shape": [
+    2048
+   ]
+  },
+  {
+   "name": "residual_hidden",
+   "shape": [
+    2048
+   ]
+  },
+  {
+   "name": "prompt.reference",
+   "shape": [
+    3,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "prompt.continuation",
+   "shape": [
+    3,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "patch.0",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.0",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.1",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.1",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.2",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.2",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.3",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.3",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.4",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.4",
+   "shape": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "patch.5",
+   "shape": [
+    1,
+    64,
+    4
+   ]
+  },
+  {
+   "name": "stop_logits.5",
+   "shape": [
+    1,
+    2
+   ]
+  }
+ ]
+}

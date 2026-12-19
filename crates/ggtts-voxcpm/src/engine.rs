@@ -25,7 +25,7 @@ use ggtts_core::profile::Profile;
 use ggtts_core::trace::{Event, Events, NullEvents};
 
 use crate::backend::Backend;
-use crate::generator::{self, Model, Output, Prompt};
+use crate::generator::{self, Model, Output, Primed};
 use crate::layout::{Config, Version};
 use crate::noise::{Noise, Seeded};
 use crate::reference::{self, Prepared, Voice};
@@ -67,7 +67,7 @@ pub struct VoxGenerator {
     tokenizer: Tokenizer,
     settings: Settings,
     /// The voice every draw takes, when the load named one.
-    voice: Option<(Prepared, Prompt)>,
+    voice: Option<(Prepared, Primed)>,
     times: Option<ComponentTimings>,
 }
 
@@ -114,7 +114,7 @@ impl VoxGenerator {
         let voice = self
             .voice
             .as_ref()
-            .map_or(0, |(_, p)| p.positions((c.feat_dim * c.patch_size) as usize));
+            .map_or(0, |(_, p)| p.prompt().positions((c.feat_dim * c.patch_size) as usize));
         let mut s = generator::Settings::for_text(c, own);
         (s.steps, s.guidance) = self.flow();
         if let Some(t) = self.settings.temperature {
@@ -163,10 +163,13 @@ impl VoxGenerator {
         let mut framed = vec![0f32; dim * per_patch];
         let out = self
             .model
-            .generate_prompted(
-                &tokens,
-                &settings,
-                self.voice.as_ref().map(|(_, p)| p),
+            .generate_one(
+                generator::Request {
+                    tokens: &tokens,
+                    settings: &settings,
+                    prompt: None,
+                    primed: self.voice.as_ref().map(|(_, p)| p),
+                },
                 &mut Seeded(req.seed),
                 cancel.unwrap_or(&never),
                 |_, patch| {
@@ -251,7 +254,8 @@ impl VoxGenerator {
             .map(|(tokens, settings)| generator::Request {
                 tokens,
                 settings,
-                prompt: self.voice.as_ref().map(|(_, p)| p),
+                prompt: None,
+                primed: self.voice.as_ref().map(|(_, p)| p),
             })
             .collect();
         let mut seeded: Vec<Seeded> = reqs.iter().map(|r| Seeded(r.seed)).collect();
@@ -511,8 +515,9 @@ impl VoxCpm {
         let voice = match voice {
             Some(at) => {
                 let prepared = reference::prepare(&Voice::read(at)?, path, &model.config, threads)?;
-                let prompt = prepared.prompt();
-                Some((prepared, prompt))
+                // What every chunk of a read would do again for the voice is done here, once.
+                let primed = model.prime(&prepared.prompt())?;
+                Some((prepared, primed))
             }
             None => None,
         };

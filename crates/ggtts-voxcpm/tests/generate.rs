@@ -270,6 +270,7 @@ fn batch(model: &Model, caps: &[usize], rows: usize, cancel_after: Option<usize>
             tokens: TEXTS[i],
             settings,
             prompt: None,
+            primed: None,
         })
         .collect();
     let mut seeded: Vec<Seeded> = (0..caps.len()).map(|i| Seeded(40 + i as u64)).collect();
@@ -428,11 +429,13 @@ fn a_batch_the_model_cannot_draw_is_refused_saying_why() {
             tokens: TEXTS[0],
             settings: &a,
             prompt: None,
+            primed: None,
         },
         Request {
             tokens: TEXTS[1],
             settings: &b,
             prompt: None,
+            primed: None,
         },
     ];
     let cancel = CancelSignal::new();
@@ -487,6 +490,7 @@ fn prompted(
         tokens,
         settings: s,
         prompt: Some(prompt),
+        primed: None,
     };
     let mut noises: Vec<&mut dyn Noise> = vec![noise];
     model
@@ -611,4 +615,104 @@ fn a_prompt_the_model_cannot_read_is_refused_saying_why() {
     let err = prompted(&model, &TOKENS, &settings(2), &long, &mut Seeded(1)).unwrap_err();
     assert!(err.contains("positions of prompt"), "{err}");
     assert!(prompted(&model, &TOKENS, &settings(1), &long, &mut Seeded(1)).is_ok());
+}
+
+/// What is done once for a voice ([`Model::prime`]) changes no draw. A reference clip is read into the language
+/// models once and every text goes on from it; a clip that is continued follows the text, so only the hearing of
+/// its patches is kept. Either way each chunk of a read draws what it would with the voice read afresh.
+#[test]
+fn a_primed_voice_draws_what_the_voice_read_afresh_draws() {
+    for version in [Version::One, Version::Two] {
+        let model = Model::load(&common::speaking(version), Backend::cpu(2).unwrap()).unwrap();
+        let size = patch_size(&model);
+        let voice = run(&model, &settings(5), &mut Seeded(77));
+        let reference = Prompt {
+            reference: voice.latents.clone(),
+            continuation: Vec::new(),
+        };
+        let continued = Prompt {
+            reference: Vec::new(),
+            continuation: voice.latents[..3 * size].to_vec(),
+        };
+        let both = Prompt {
+            reference: voice.latents.clone(),
+            continuation: voice.latents[..3 * size].to_vec(),
+        };
+        if version == Version::One {
+            let err = model.prime(&reference).err().unwrap();
+            assert!(err.contains("no reference clip"), "{err}");
+        }
+        let prompts: &[(&Prompt, usize)] = match version {
+            Version::One => &[(&continued, 0)],
+            Version::Two => &[(&reference, 7), (&continued, 0), (&both, 7)],
+        };
+        // Two chunks of one read: two texts, each with its own seed.
+        let chunks: [(&[u32], u64); 2] = [(&TOKENS, 9), (&TOKENS[1..], 4)];
+        for (prompt, kept) in prompts {
+            let primed = model.prime(prompt).unwrap();
+            assert_eq!(primed.positions_kept(), *kept);
+            assert_eq!(primed.prompt(), *prompt);
+            let s = settings(4);
+            let mut once = Vec::new();
+            for (tokens, seed) in chunks {
+                let fresh = prompted(&model, tokens, &s, prompt, &mut Seeded(seed)).unwrap();
+                let request = Request {
+                    tokens,
+                    settings: &s,
+                    prompt: None,
+                    primed: Some(&primed),
+                };
+                let out = model
+                    .generate_one(request, &mut Seeded(seed), &CancelSignal::new(), |_, _| {})
+                    .unwrap();
+                assert_eq!((out.patches, out.stop), (fresh.patches, fresh.stop));
+                let worst = out
+                    .latents
+                    .iter()
+                    .zip(&fresh.latents)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0, f32::max);
+                eprintln!("{}: kept {kept} positions, worst {worst:e}", version.name());
+                match kept {
+                    // Nothing of the language models' read is kept: the same graphs, the same draw to the bit.
+                    0 => assert_eq!(out.latents, fresh.latents),
+                    _ => assert!(worst <= 1e-4, "{}: {worst} from the voice read afresh", version.name()),
+                }
+                once.push(out);
+            }
+            assert_ne!(once[0].latents, once[1].latents);
+            // And drawn together in one pass, each is what it is alone.
+            let requests: Vec<Request<'_>> = chunks
+                .iter()
+                .map(|(tokens, _)| Request {
+                    tokens,
+                    settings: &s,
+                    prompt: None,
+                    primed: Some(&primed),
+                })
+                .collect();
+            let mut seeded: Vec<Seeded> = chunks.iter().map(|(_, seed)| Seeded(*seed)).collect();
+            let mut noises: Vec<&mut dyn Noise> = seeded.iter_mut().map(|s| s as &mut dyn Noise).collect();
+            let outs = model
+                .generate_rows(
+                    &requests,
+                    2,
+                    &mut noises,
+                    &CancelSignal::new(),
+                    &mut |_, _, _| {},
+                    &mut |_, _| {},
+                )
+                .unwrap()
+                .unwrap();
+            for (together, alone) in outs.iter().zip(&once) {
+                let worst = together
+                    .latents
+                    .iter()
+                    .zip(&alone.latents)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0, f32::max);
+                assert!(together.patches == alone.patches && worst <= 1e-4, "{worst}");
+            }
+        }
+    }
 }

@@ -110,6 +110,47 @@ struct Cache {
 }
 
 impl Cache {
+    /// The bytes one position's keys (or values) take in a layer.
+    fn position_bytes(&self) -> usize {
+        // SAFETY: the tensors are this cache's own, alive as long as it is.
+        unsafe { ((*self.k[0]).ne[0] * (*self.k[0]).ne[1]) as usize * 4 }
+    }
+
+    /// The keys and values of the positions read so far.
+    fn snapshot(&self) -> Snapshot {
+        let n = self.used * self.position_bytes();
+        let take = |t: &T| {
+            let mut bytes = vec![0u8; n];
+            // SAFETY: `n` bytes are within the tensor, whose last dimension holds at least `used` positions.
+            unsafe { g::ggml_backend_tensor_get(*t, bytes.as_mut_ptr().cast(), 0, n) };
+            bytes
+        };
+        Snapshot {
+            used: self.used,
+            k: self.k.iter().map(take).collect(),
+            v: self.v.iter().map(take).collect(),
+        }
+    }
+
+    /// Put back what another cache of the same model had read. This cache must be empty and hold as many
+    /// positions.
+    fn restore(&mut self, from: &Snapshot) -> Result<(), String> {
+        let capacity = unsafe { (*self.k[0]).ne[2] } as usize;
+        if self.used != 0 || from.used > capacity || from.k.len() != self.k.len() {
+            return Err("a primed voice does not fit the cache it is put back into".into());
+        }
+        let n = from.used * self.position_bytes();
+        for (t, bytes) in self.k.iter().zip(&from.k).chain(self.v.iter().zip(&from.v)) {
+            if bytes.len() != n {
+                return Err("a primed voice was read by another model".into());
+            }
+            // SAFETY: `n` bytes are within the tensor, checked against its capacity above.
+            unsafe { g::ggml_backend_tensor_set(*t, bytes.as_ptr().cast(), 0, n) };
+        }
+        self.used = from.used;
+        Ok(())
+    }
+
     fn new(be: &Backend, w: &Weights, capacity: usize) -> Result<Self, String> {
         let s = &w.shape;
         // SAFETY: a no-alloc context sized for its tensors, allocated on the backend and freed in Drop.
@@ -506,6 +547,38 @@ impl Settings {
 /// How many prompt patches the local encoder reads in one graph while a prefix is read.
 const PREFIX_ENCODE_ROWS: usize = 8;
 
+/// What is done once for a voice and taken by every draw in it ([`Model::prime`]): the prompt, each of its
+/// patches as the language models hear it, and the models' state after a reference clip, which comes ahead of any
+/// text. A clip that is continued follows the text, so the models read it again for each text; only the hearing
+/// of its patches is kept.
+#[derive(Debug)]
+pub struct Primed {
+    prompt: Prompt,
+    embedded: Vec<f32>,
+    lead: Option<(Snapshot, Snapshot)>,
+    /// How long priming took.
+    pub took: std::time::Duration,
+}
+
+impl Primed {
+    pub fn prompt(&self) -> &Prompt {
+        &self.prompt
+    }
+
+    /// How many positions of a reference the language models need not read again.
+    pub fn positions_kept(&self) -> usize {
+        self.lead.as_ref().map_or(0, |(b, _)| b.used)
+    }
+}
+
+/// A cache's keys and values for the positions it had read.
+#[derive(Debug)]
+struct Snapshot {
+    used: usize,
+    k: Vec<Vec<u8>>,
+    v: Vec<Vec<u8>>,
+}
+
 /// One request of a batch ([`Model::generate_rows`]): the text's tokens, then the audio-start token, and how the
 /// draw is steered and capped.
 #[derive(Debug, Clone, Copy)]
@@ -514,6 +587,8 @@ pub struct Request<'a> {
     pub settings: &'a Settings,
     /// The voice the draw takes, when it clones one.
     pub prompt: Option<&'a Prompt>,
+    /// The same voice, primed: when given it is used, and `prompt` is not read.
+    pub primed: Option<&'a Primed>,
 }
 
 /// A voice to clone, as latent patches (each `[feat_dim, patch_size]`, channel by channel, as
@@ -723,49 +798,38 @@ impl Model {
     /// local encoder's embedding of it in place of a token's, and is quantised as a generated patch's is.
     /// Gives what [`Self::read_text`] gives, and the last patch of the prefix, frame by frame: what the first
     /// generated patch is conditioned on (silence when the prefix ends in text).
-    fn read_prefix(
-        &self,
-        tokens: &[u32],
-        prompt: Option<&Prompt>,
-        base: &mut Cache,
-        residual: &mut Cache,
-    ) -> Result<([Vec<f32>; 4], Vec<f32>), String> {
+    /// The prompt's patches through the local encoder: one embedding for each, the reference's and then the
+    /// continuation's. A few at a time, so a long clip is not one large graph.
+    fn embed_prompt(&self, prompt: &Prompt) -> Result<Vec<f32>, String> {
         let c = &self.config;
         let (feat, frames) = (c.feat_dim as usize, c.patch_size as usize);
         let size = feat * frames;
-        let none = Prompt::default();
-        let prompt = prompt.unwrap_or(&none);
-        let (nr, nc) = (prompt.reference.len() / size, prompt.continuation.len() / size);
-        if nr + nc == 0 {
-            return Ok((self.read_text(tokens, base, residual)?, vec![0f32; size]));
-        }
-        let hidden = c.base_lm.hidden as usize;
-        let lead = if nr > 0 { nr + 2 } else { 0 };
-        let n = lead + tokens.len() + nc;
-        // Which positions hold a patch, and the token of each that does not.
-        let mut ids = vec![0i32; n];
-        let mut audio = vec![false; n];
-        if nr > 0 {
-            ids[0] = crate::tokenizer::REF_AUDIO_START as i32;
-            ids[nr + 1] = crate::tokenizer::REF_AUDIO_END as i32;
-            audio[1..=nr].fill(true);
-        }
-        for (i, t) in tokens.iter().enumerate() {
-            ids[lead + i] = *t as i32;
-        }
-        audio[lead + tokens.len()..].fill(true);
-
-        // Every patch through the local encoder, a few at a time so a long clip is not one large graph.
         let patches: Vec<f32> = prompt
             .reference
             .chunks_exact(size)
             .chain(prompt.continuation.chunks_exact(size))
             .flat_map(|p| by_frame(p, feat, frames))
             .collect();
-        let mut embedded = Vec::with_capacity((nr + nc) * hidden);
+        let mut embedded = Vec::with_capacity(patches.len() / size * c.base_lm.hidden as usize);
         for group in patches.chunks(PREFIX_ENCODE_ROWS * size) {
             embedded.extend(self.encode(group, group.len() / size)?);
         }
+        Ok(embedded)
+    }
+
+    /// Read the next positions of a prefix into both language models, after whatever their caches hold. A
+    /// position is a token (`ids`) or, where `audio` says so, a patch the model hears: `embedded` holds one
+    /// embedding for each of those, in order. Gives the states at the last position, and the heads' reading of it.
+    fn read_span(
+        &self,
+        ids: &[i32],
+        audio: &[bool],
+        embedded: &[f32],
+        base: &mut Cache,
+        residual: &mut Cache,
+    ) -> Result<[Vec<f32>; 4], String> {
+        let hidden = self.config.base_lm.hidden as usize;
+        let n = ids.len();
         let mut heard = vec![0f32; hidden * n];
         let (mut text_mask, mut audio_mask) = (vec![1f32; n], vec![0f32; n]);
         let mut next = embedded.chunks_exact(hidden);
@@ -776,7 +840,7 @@ impl Model {
         }
 
         let mut gr = Graph::new(self)?;
-        let ids = gr.ids(&ids);
+        let ids = gr.ids(ids);
         let heard = gr.input(&[hidden, n], &heard);
         let text_mask = gr.input(&[1, n], &text_mask);
         let audio_mask = gr.input(&[1, n], &audio_mask);
@@ -805,13 +869,136 @@ impl Model {
         let out = gr.run(&[lm, res, steer, stop])?;
         base.used += n;
         residual.used += n;
+        out.try_into()
+            .map_err(|_| "the prefix graph gave the wrong outputs".to_string())
+    }
+
+    /// Do once what every draw in a voice would do again ([`Primed`]): hear the prompt's patches, and read a
+    /// reference clip, which comes ahead of any text, into both language models.
+    pub fn prime(&self, prompt: &Prompt) -> Result<Primed, String> {
+        let c = &self.config;
+        let size = (c.feat_dim * c.patch_size) as usize;
+        self.check_prompt(prompt)?;
+        let started = Instant::now();
+        let hidden = c.base_lm.hidden as usize;
+        let nr = prompt.reference.len() / size;
+        let embedded = self.embed_prompt(prompt)?;
+        let lead = match nr {
+            0 => None,
+            _ => {
+                let n = nr + 2;
+                let mut ids = vec![0i32; n];
+                let mut audio = vec![true; n];
+                (ids[0], ids[n - 1]) = (
+                    crate::tokenizer::REF_AUDIO_START as i32,
+                    crate::tokenizer::REF_AUDIO_END as i32,
+                );
+                (audio[0], audio[n - 1]) = (false, false);
+                let mut base = Cache::new(&self.be, &self.base, n)?;
+                let mut residual = Cache::new(&self.be, &self.residual, n)?;
+                self.read_span(&ids, &audio, &embedded[..nr * hidden], &mut base, &mut residual)?;
+                Some((base.snapshot(), residual.snapshot()))
+            }
+        };
+        Ok(Primed {
+            prompt: prompt.clone(),
+            embedded,
+            lead,
+            took: started.elapsed(),
+        })
+    }
+
+    /// What a prompt must be for this model, or why it is not.
+    fn check_prompt(&self, prompt: &Prompt) -> Result<(), String> {
+        let c = &self.config;
+        let size = (c.feat_dim * c.patch_size) as usize;
+        if prompt.reference.len() % size != 0 || prompt.continuation.len() % size != 0 {
+            return Err(format!(
+                "a prompt of {} and {} values is not whole patches of {size}",
+                prompt.reference.len(),
+                prompt.continuation.len()
+            ));
+        }
+        if !prompt.reference.is_empty() {
+            if c.version == Version::One {
+                return Err("VoxCPM 1.5 takes a clip to continue, with its transcript, and no reference clip".into());
+            }
+            if c.vocab <= u64::from(crate::tokenizer::REF_AUDIO_END) {
+                return Err(format!(
+                    "the model's vocabulary of {} has no tokens to mark a reference clip with",
+                    c.vocab
+                ));
+            }
+        }
+        if prompt
+            .reference
+            .iter()
+            .chain(&prompt.continuation)
+            .any(|x| !x.is_finite())
+        {
+            return Err("a prompt holds a value that is not a number".into());
+        }
+        Ok(())
+    }
+
+    /// Read a request's prefix into both language models: a reference clip between its markers, the text's
+    /// tokens, then a clip to continue. Gives the states and heads at its last position, and the patch the first
+    /// one drawn follows. With `primed`, what was done once for the voice is taken and not done again.
+    fn read_prefix(
+        &self,
+        tokens: &[u32],
+        prompt: Option<&Prompt>,
+        primed: Option<&Primed>,
+        base: &mut Cache,
+        residual: &mut Cache,
+    ) -> Result<([Vec<f32>; 4], Vec<f32>), String> {
+        let c = &self.config;
+        let (feat, frames) = (c.feat_dim as usize, c.patch_size as usize);
+        let size = feat * frames;
+        let none = Prompt::default();
+        let prompt = primed.map(|p| &p.prompt).or(prompt).unwrap_or(&none);
+        let (nr, nc) = (prompt.reference.len() / size, prompt.continuation.len() / size);
+        if nr + nc == 0 {
+            return Ok((self.read_text(tokens, base, residual)?, vec![0f32; size]));
+        }
+        let hidden = c.base_lm.hidden as usize;
+        let lead = if nr > 0 { nr + 2 } else { 0 };
+        let n = lead + tokens.len() + nc;
+        // Which positions hold a patch, and the token of each that does not.
+        let mut ids = vec![0i32; n];
+        let mut audio = vec![false; n];
+        if nr > 0 {
+            ids[0] = crate::tokenizer::REF_AUDIO_START as i32;
+            ids[nr + 1] = crate::tokenizer::REF_AUDIO_END as i32;
+            audio[1..=nr].fill(true);
+        }
+        for (i, t) in tokens.iter().enumerate() {
+            ids[lead + i] = *t as i32;
+        }
+        audio[lead + tokens.len()..].fill(true);
+        let computed;
+        let embedded = match primed {
+            Some(p) => &p.embedded,
+            None => {
+                computed = self.embed_prompt(prompt)?;
+                &computed
+            }
+        };
+        // A reference already read is put back as it was left, and the read goes on from the text.
+        let from = match primed.and_then(|p| p.lead.as_ref()) {
+            Some((b, r)) => {
+                base.restore(b)?;
+                residual.restore(r)?;
+                lead
+            }
+            None => 0,
+        };
+        let skipped = if from > 0 { nr * hidden } else { 0 };
+        let out = self.read_span(&ids[from..], &audio[from..], &embedded[skipped..], base, residual)?;
         let previous = match nc {
             0 => vec![0f32; size],
-            _ => patches[patches.len() - size..].to_vec(),
+            _ => by_frame(&prompt.continuation[prompt.continuation.len() - size..], feat, frames),
         };
-        let out: [Vec<f32>; 4] = out
-            .try_into()
-            .map_err(|_| "the prefix graph gave the wrong outputs".to_string())?;
         Ok((out, previous))
     }
 
@@ -983,24 +1170,23 @@ impl Model {
         cancel: &CancelSignal,
         on_patch: impl FnMut(usize, &mut [f32]),
     ) -> Result<Output, String> {
-        self.generate_prompted(tokens, settings, None, noise, cancel, on_patch)
+        let request = Request {
+            tokens,
+            settings,
+            prompt: None,
+            primed: None,
+        };
+        self.generate_one(request, noise, cancel, on_patch)
     }
 
-    /// [`Self::generate`] in a voice: the draw takes `prompt`.
-    pub fn generate_prompted(
+    /// One request drawn alone: [`Self::generate`] for a request that may be in a voice.
+    pub fn generate_one(
         &self,
-        tokens: &[u32],
-        settings: &Settings,
-        prompt: Option<&Prompt>,
+        request: Request<'_>,
         noise: &mut dyn Noise,
         cancel: &CancelSignal,
         mut on_patch: impl FnMut(usize, &mut [f32]),
     ) -> Result<Output, String> {
-        let request = Request {
-            tokens,
-            settings,
-            prompt,
-        };
         let mut kept = None;
         let cancelled = self
             .generate_rows(
@@ -1072,28 +1258,10 @@ impl Model {
             {
                 return Err("the requests of one batch share the flow's steps, guidance and temperature".into());
             }
-            let held = request.prompt.map_or(0, |p| p.positions(feat * frames));
-            if let Some(p) = request.prompt {
-                if p.reference.len() % (feat * frames) != 0 || p.continuation.len() % (feat * frames) != 0 {
-                    return Err(format!(
-                        "a prompt is whole patches of {} values, and this one is not",
-                        feat * frames
-                    ));
-                }
-                if !p.reference.is_empty() && c.version == Version::One {
-                    return Err(
-                        "VoxCPM 1.5 takes a clip to continue, with its transcript, and no reference clip".into(),
-                    );
-                }
-                if !p.reference.is_empty() && u64::from(crate::tokenizer::REF_AUDIO_END) >= c.vocab {
-                    return Err(format!(
-                        "the model's vocabulary of {} has no tokens to mark a reference clip with",
-                        c.vocab
-                    ));
-                }
-                if p.reference.iter().chain(&p.continuation).any(|v| !v.is_finite()) {
-                    return Err("a prompt holds a value that is not a number".into());
-                }
+            let prompt = request.primed.map(|p| p.prompt()).or(request.prompt);
+            let held = prompt.map_or(0, |p| p.positions(feat * frames));
+            if let Some(p) = prompt {
+                self.check_prompt(p)?;
             }
             if (held + tokens.len() + settings.max_patches) as u64 > room {
                 return Err(format!(
@@ -1122,16 +1290,18 @@ impl Model {
             out: Output,
         }
         let start = |request: usize| -> Result<Lane, String> {
-            let (tokens, settings, prompt) = (
+            let (tokens, settings, primed) = (
                 requests[request].tokens,
                 requests[request].settings,
-                requests[request].prompt,
+                requests[request].primed,
             );
+            let prompt = primed.map(|p| p.prompt()).or(requests[request].prompt);
             let positions = prompt.map_or(0, |p| p.positions(size)) + tokens.len() + settings.max_patches;
             let mut base = Cache::new(&self.be, &self.base, positions)?;
             let mut residual = Cache::new(&self.be, &self.residual, positions)?;
             let started = Instant::now();
-            let ([lm, res, steer, stop], previous) = self.read_prefix(tokens, prompt, &mut base, &mut residual)?;
+            let ([lm, res, steer, stop], previous) =
+                self.read_prefix(tokens, prompt, primed, &mut base, &mut residual)?;
             Ok(Lane {
                 request,
                 base,

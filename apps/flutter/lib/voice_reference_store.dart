@@ -85,7 +85,29 @@ class VoiceStore {
   }
 }
 
+/// The rate a reference clip is recorded at when no loaded engine states one:
+/// Qwen3-TTS's, which every reference saved before engines stated a rate was
+/// recorded at.
+const defaultReferenceRate = 24000;
+
+/// The rate the loaded engine reads a reference clip at: its capability
+/// statement's `reference.sample_rate`. An engine that states none, or no
+/// engine, gives [defaultReferenceRate].
+int referenceRateOf(Map<String, Object?>? caps) {
+  final reference = caps?['reference'];
+  final rate = reference is Map ? reference['sample_rate'] : null;
+  return rate is int && rate >= 8000 && rate <= 192000
+      ? rate
+      : defaultReferenceRate;
+}
+
 class ReferenceAudio {
+  ReferenceAudio({this.sampleRate = defaultReferenceRate});
+
+  /// The rate a new recording is made at ([referenceRateOf]). A saved clip
+  /// keeps the rate it was recorded at; whoever prepares it brings it to the
+  /// engine's.
+  final int sampleRate;
   AudioRecorder? _mic;
   AudioPlayer? _audio;
   Directory? _tmp;
@@ -97,9 +119,9 @@ class ReferenceAudio {
     if (!await mic.hasPermission()) return false;
     final dir = await _work();
     await mic.start(
-      const RecordConfig(
+      RecordConfig(
         encoder: AudioEncoder.wav,
-        sampleRate: 24000,
+        sampleRate: sampleRate,
         numChannels: 1,
       ),
       path: '${dir.path}/take-${DateTime.now().microsecondsSinceEpoch}.wav',

@@ -106,6 +106,7 @@ fn generate(model: &Model, d: &Dump, on_reference_history: bool) -> (Output, Vec
         tokens: &tokens,
         settings: &settings,
         prompt: (prompt != Prompt::default()).then_some(&prompt),
+        primed: None,
     };
     let mut made: Vec<Vec<f32>> = Vec::new();
     let out = model

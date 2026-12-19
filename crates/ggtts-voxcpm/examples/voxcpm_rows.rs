@@ -69,6 +69,7 @@ fn run() -> Result<(), String> {
             tokens,
             settings,
             prompt: None,
+            primed: None,
         })
         .collect();
     let draw = |rows: usize| -> Result<(Vec<Output>, f64), String> {

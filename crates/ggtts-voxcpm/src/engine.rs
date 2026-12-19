@@ -781,6 +781,14 @@ fn choose_decoder(
 ) -> Result<runtime::Chosen<Audio>, String> {
     let asked = decoder.runtime.as_deref().filter(|r| *r != "auto");
     let litert = cfg!(all(feature = "litert", unix)) && decoder.litert.is_some();
+    // The runtime names where every part with a LiteRT file runs. Given only the flow head's file, it is the flow
+    // head's, and the decoder, which has no file to run on LiteRT from, stays on ggml.
+    let asked = match asked {
+        Some(r) if r.starts_with("litert-") && decoder.litert.is_none() && decoder.flow_litert.is_some() => {
+            Some(runtime::GGML)
+        }
+        other => other,
+    };
     if asked.is_some_and(|r| r.starts_with("litert-")) && decoder.litert.is_none() {
         return Err(format!(
             "load.codec_runtime {}: {DECODER} on LiteRT needs load.codec_litert, its LiteRT export",
@@ -1011,6 +1019,24 @@ mod decoder_choice {
     }
 
     const ABSENT: &str = "libLiteRt-not-here.so";
+
+    #[test]
+    fn a_named_runtime_given_only_the_flow_heads_file_keeps_the_decoder_on_ggml() {
+        let Some(first) = vae() else { return };
+        let only_flow = DecoderChoice {
+            flow_litert: Some(some_file()),
+            ..choice(Some("litert-cpu"), None)
+        };
+        let chosen = choose_decoder(first, &only_flow, 1, ABSENT).unwrap();
+        assert_eq!(chosen.runtime, runtime::GGML);
+        assert!(chosen.passed_over.is_empty(), "{:?}", chosen.passed_over);
+        // With neither file the named runtime has nothing to run, and is refused.
+        let Some(second) = vae() else { return };
+        let err = choose_decoder(second, &choice(Some("litert-cpu"), None), 1, ABSENT)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(err.contains("needs load.codec_litert"), "{err}");
+    }
 
     #[test]
     fn with_no_runtime_named_and_no_litert_the_decoder_is_ggml() {

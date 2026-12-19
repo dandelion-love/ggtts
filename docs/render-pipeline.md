@@ -97,6 +97,29 @@ The latent fake engine (`load.engine` `fake-latent`) is the test engine for this
 step at 25 frames a second, decodes at 48 kHz, and runs every scheduler and stream unit with no model file. Every
 front end renders it in `crates/ggtts-cli/tests/conformance.rs` and `crates/ggtts-book/tests/shared_options.rs`.
 
+### The engine registry
+
+Every engine ggtts knows has one row in `ggtts_core::engines::REGISTRY` (`crates/ggtts-core/src/engines.rs`). A row
+states what is true of the engine before it is loaded:
+
+| Field | What it says | Who reads it |
+| --- | --- | --- |
+| `name` | the name `load.engine` takes, and the engine's family | the options table and schema, the loader, every front end |
+| `scripted` | a test engine that needs no model files | the loader, `ggtts-render`, the Python binding's `ENGINES` |
+| `roles` | the files it loads from (`model`, `codec`, `voice`), and which are required | the loader's file refusals |
+| `capabilities` | its capabilities before load | `Capabilities::of` |
+| `profile` | the profile it plans a story with | `ggtts-render` and `ggtts-book` planning |
+| `variants` | the values of each variant option it runs beyond the default | `Variant::runs_on`, so the schedulers and stream units |
+
+The options schema states the registry under `load.engine`: its `enum` is `auto` and every registered name, and
+`x-ggtts-engines` lists the model engines and the scripted ones. The Android demo and the Flutter app read their
+engine lists from that schema through their bindings, and keep none of their own. A name that is not registered gets
+one refusal, `ggtts_core::engines::unknown`, which lists the registered engines.
+
+Adding an engine is two edits: its row in the registry, and the arm that opens it in `ggtts_load::load`
+(`crates/ggtts-load/src/lib.rs`). `every_front_end_knows_every_registered_engine` in
+`crates/ggtts-cli/tests/conformance.rs` walks the registry on the C ABI, Python, Kotlin and `ggtts-render`.
+
 ### Frame-level components (Qwen3-TTS)
 
 | Component | Code | Input | Output | Notes |

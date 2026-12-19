@@ -24,14 +24,17 @@ use std::path::{Path, PathBuf};
 use ggtts_core::engine::Engine;
 use ggtts_models::{Cache, Defaults, Fetch, ModelFile};
 
-/// The model engines this crate can load, by name. `fake` loads too, and needs no files.
-pub const ENGINES: &[&str] = &["qwen3-tts", "kitten-tts-2"];
+/// The model engines this crate can load, by name: the registry's ([`ggtts_core::engines::model_engines`]). The
+/// scripted engines load too, and need no files.
+pub fn model_engines() -> Vec<&'static str> {
+    ggtts_core::engines::model_engines()
+}
 
 /// The refusal for a model engine in a build without engines.
 pub const NO_ENGINES: &str = "this build has no engines: rebuild with --features ggml";
 
 fn unknown(engine: &str) -> String {
-    format!("unknown engine {engine:?}: expected qwen3-tts, kitten-tts-2 or fake")
+    ggtts_core::engines::unknown(engine)
 }
 
 /// Whether this build carries the model engines.
@@ -64,9 +67,9 @@ pub fn resolve(
     fetch: &dyn Fetch,
     say: &mut dyn FnMut(&str),
 ) -> Result<Vec<ModelFile>, String> {
-    if !ggtts_fake::is_scripted(&req.engine) && !ENGINES.contains(&req.engine.as_str()) {
+    let Some(row) = ggtts_core::engines::row(&req.engine) else {
         return Err(unknown(&req.engine));
-    }
+    };
     let engine = req.engine.clone();
     if let Some(r) = profile::apply_for(&engine, req)? {
         if let Some(why) = &r.saved_ignored {
@@ -80,12 +83,13 @@ pub fn resolve(
     }
     let given = [req.model.clone(), req.codec.clone(), req.voice.clone()];
     let Some(defaults) = named.or_else(|| ggtts_models::defaults_for(&req.engine)) else {
-        if req.model.is_none() && !ggtts_fake::is_scripted(&req.engine) {
+        if req.model.is_none() && !row.scripted {
             return Err(format!(
                 "--model is required: the {} engine has no default model files",
                 req.engine
             ));
         }
+        // The paths given, each under the role its option names (the same three options on every engine).
         let roles = ["model", "codec", "voice"];
         return Ok(roles
             .iter()
@@ -276,7 +280,7 @@ pub fn load(req: &Request) -> Result<Box<dyn Engine>, String> {
     if let Some(engine) = ggtts_fake::scripted(&req.engine) {
         return Ok(engine);
     }
-    if !ENGINES.contains(&req.engine.as_str()) {
+    if ggtts_core::engines::row(&req.engine).is_none() {
         return Err(unknown(&req.engine));
     }
     load_model_engine(req)
@@ -286,9 +290,20 @@ pub fn load(req: &Request) -> Result<Box<dyn Engine>, String> {
 fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
     let threads = req.threads.unwrap_or(4);
     let model = req.model.as_ref().ok_or("no model file: resolve the request first")?;
+    // The files the engine's registry row requires, refused by role before anything is opened.
+    let missing = ggtts_core::engines::row(&req.engine).and_then(|row| {
+        row.first_missing(|role| match role {
+            "codec" => req.codec.is_some(),
+            "voice" => req.voice.is_some(),
+            _ => true,
+        })
+    });
+    if let Some(missing) = missing {
+        return Err(missing);
+    }
     match req.engine.as_str() {
         "qwen3-tts" => {
-            let codec = req.codec.as_ref().ok_or("the qwen3-tts engine needs --codec")?;
+            let codec = req.codec.as_ref().ok_or("no codec file")?;
             let device = req.device.as_deref().unwrap_or("cpu");
             let mut voice = ggtts_qwen3_tts::engine::Voice {
                 device: ggtts_qwen3_tts::cpu::Device::parse(device)
@@ -311,12 +326,8 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
             .map_err(|e| e.to_string())
         }
         "kitten-tts-2" => {
-            let codec = req.codec.as_ref().ok_or(
-                "the kitten-tts-2 engine needs --codec, the S3Gen GGUF that ggtts-kitten-convert --s3gen writes",
-            )?;
-            let voice = req.voice.as_ref().ok_or(
-                "the kitten-tts-2 engine needs --voice, a reference voice JSON that ggtts-kitten prepare writes",
-            )?;
+            let codec = req.codec.as_ref().ok_or("no codec file")?;
+            let voice = req.voice.as_ref().ok_or("no voice file")?;
             let device = match req.device.as_deref().unwrap_or("cpu") {
                 "cuda" => ggtts_kitten::backend::Device::Cuda,
                 "cpu" => ggtts_kitten::backend::Device::Cpu,
@@ -327,7 +338,10 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 Box::new(e) as Box<dyn Engine>
             })
         }
-        other => Err(format!("unknown engine {other:?}")),
+        // A registered model engine with no arm here: the registry and this loader disagree.
+        other => Err(format!(
+            "the {other} engine is registered and this loader cannot open it"
+        )),
     }
 }
 

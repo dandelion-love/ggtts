@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/read_options.dart';
 import 'package:ggtts_app/settings_store.dart';
 
 void main() {
@@ -224,4 +226,37 @@ void main() {
       }
     },
   );
+
+  test('the engine list is the library schema\'s, not the app\'s', () async {
+    final schema = jsonDecode(
+      await File('../../schemas/ggtts-options-1.schema.json').readAsString(),
+    ) as Map<String, Object?>;
+    final engines = engineChoices(schema)!;
+    expect(engines, containsAll(['auto', 'qwen3-tts', 'kitten-tts-2', 'fake']));
+    expect(modelEnginesOf(schema), ['qwen3-tts', 'kitten-tts-2']);
+    for (final engine in engines) {
+      validateSettings({
+        'load': {'engine': engine},
+      }, engines: engines);
+    }
+    expect(
+      () => validateSettings({
+        'load': {'engine': 'nonesuch'},
+      }, engines: engines),
+      throwsFormatException,
+    );
+    // An engine the library adds is accepted and offered with no app change.
+    final grown = jsonDecode(jsonEncode(schema)) as Map<String, Object?>;
+    final engine =
+        (((grown['properties'] as Map)['load'] as Map)['properties']
+                as Map)['engine']
+            as Map;
+    (engine['enum'] as List).add('another');
+    ((engine['x-ggtts-engines'] as Map)['model'] as List).add('another');
+    validateSettings({
+      'load': {'engine': 'another'},
+    }, engines: engineChoices(grown));
+    expect(modelEnginesOf(grown), ['qwen3-tts', 'kitten-tts-2', 'another']);
+    expect(engineLabel('another'), 'another');
+  });
 }

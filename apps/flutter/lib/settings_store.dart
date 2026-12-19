@@ -6,11 +6,15 @@ import 'read_options.dart';
 /// Persists the options document that is passed to the engine. The caller supplies
 /// any defaults and edits this document itself; there is no second settings copy.
 class SettingsStore {
-  SettingsStore(this.file, {bool? allowDocumentUris})
+  SettingsStore(this.file, {bool? allowDocumentUris, this.engines})
     : allowDocumentUris = allowDocumentUris ?? Platform.isAndroid;
 
   final File file;
   final bool allowDocumentUris;
+
+  /// What `load.engine` may be, as the library's options schema lists it
+  /// ([engineChoices]). Null leaves the name for the engine to check.
+  final List<String>? engines;
 
   /// An absent file is a new empty document. Corruption is reported, not reset.
   Future<Map<String, Object?>> load() async {
@@ -25,14 +29,22 @@ class SettingsStore {
       throw const FormatException('Options document must be an object.');
     }
     final document = Map<String, Object?>.from(decoded);
-    validateSettings(document, allowDocumentUris: allowDocumentUris);
+    validateSettings(
+      document,
+      allowDocumentUris: allowDocumentUris,
+      engines: engines,
+    );
     return document;
   }
 
   /// Validate before touching the previous document, then replace it atomically
   /// with a complete file on the same filesystem.
   Future<void> save(Map<String, Object?> document) async {
-    validateSettings(document, allowDocumentUris: allowDocumentUris);
+    validateSettings(
+      document,
+      allowDocumentUris: allowDocumentUris,
+      engines: engines,
+    );
     await validateReadableFiles(document, allowDocumentUris: allowDocumentUris);
     final encoded = jsonEncode(document);
     final parent = file.absolute.parent;
@@ -98,11 +110,28 @@ Future<void> _checkReadableFile(String path) async {
   }
 }
 
+/// What `load.engine` may be, from the library's options schema
+/// (`Ggtts.optionsSchema`): the enum of `load.engine`, which is `auto` and
+/// every engine the library registers. Null when the schema does not say.
+List<String>? engineChoices(Map<String, Object?> schema) {
+  Object? at = schema;
+  for (final key in ['properties', 'load', 'properties', 'engine', 'enum']) {
+    if (at is! Map) return null;
+    at = at[key];
+  }
+  return at is List ? at.whereType<String>().toList() : null;
+}
+
 /// Check settings this screen edits against the shared options schema. Other
 /// options stay intact and are checked by the engine when the document is used.
+///
+/// [engines] is what `load.engine` may be, read from the library
+/// ([engineChoices]); the app keeps no engine list of its own. Without it the
+/// name is left for the engine to check.
 void validateSettings(
   Map<String, Object?> document, {
   bool allowDocumentUris = false,
+  List<String>? engines,
 }) {
   playbackPrebufferMs(document);
   if (!document.containsKey('load')) return;
@@ -110,16 +139,10 @@ void validateSettings(
   if (load is! Map<String, dynamic>) {
     throw const FormatException('load must be an object.');
   }
-  if (load.containsKey('engine') &&
-      !const [
-        'auto',
-        'qwen3-tts',
-        'kitten-tts-2',
-        'fake',
-      ].contains(load['engine'])) {
-    throw const FormatException(
-      'engine must be auto, qwen3-tts, kitten-tts-2 or fake.',
-    );
+  if (engines != null &&
+      load.containsKey('engine') &&
+      !engines.contains(load['engine'])) {
+    throw FormatException('engine must be one of: ${engines.join(', ')}.');
   }
   for (final key in ['model', 'codec', 'voice']) {
     if (!load.containsKey(key)) continue;

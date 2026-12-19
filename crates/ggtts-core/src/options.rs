@@ -246,7 +246,7 @@ pub const TABLE: &[Descriptor] = &[
             "engine",
             SL,
             L,
-            Kind::Choice(&["auto", "qwen3-tts", "kitten-tts-2", "fake", "fake-latent"]),
+            Kind::Choice(crate::engines::ENGINE_CHOICES),
             "\"auto\"",
         )
     },
@@ -2262,6 +2262,10 @@ pub fn schema() -> Value {
                     .map(|v| (v.name.to_string(), v.identity.name().into()))
                     .collect();
                 p.insert("x-ggtts-identity".into(), Value::Object(identity));
+            }
+            // The registry, where the option that names an engine is described: a binding's app reads its engines here.
+            if d.key() == "load.engine" {
+                p.insert("x-ggtts-engines".into(), crate::engines::statement());
             }
             if let Some(needed) = d.requires {
                 dependent.insert(d.name.into(), json!([needed]));

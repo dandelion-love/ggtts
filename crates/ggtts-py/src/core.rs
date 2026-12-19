@@ -19,7 +19,7 @@ pub use ggtts_load::binding::{
     guard, Device, Fail, ERR_ARG, ERR_BUSY, ERR_ENGINE, ERR_HANDLE, ERR_PANIC, ERR_STOPPED, OK,
 };
 /// The engines a build can load, by name, besides the test engines.
-pub use ggtts_load::ENGINES;
+pub use ggtts_load::model_engines;
 
 /// The seed a render uses when given none, as `ggtts-render`.
 pub use ggtts_load::binding::DEFAULT_SEED;

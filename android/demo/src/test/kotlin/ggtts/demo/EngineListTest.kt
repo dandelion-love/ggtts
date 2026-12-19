@@ -14,7 +14,7 @@ class EngineListTest {
 
     @Test
     fun theModelEnginesAreTheSchemas() {
-        assertEquals(listOf("qwen3-tts", "kitten-tts-2"), EngineList.modelEngines(schema))
+        assertEquals(listOf("qwen3-tts", "kitten-tts-2", "voxcpm"), EngineList.modelEngines(schema))
     }
 
     @Test
@@ -22,7 +22,7 @@ class EngineListTest {
         val grown = JSONObject(schema)
         grown.getJSONObject("properties").getJSONObject("load").getJSONObject("properties")
             .getJSONObject("engine").getJSONObject("x-ggtts-engines").getJSONArray("model").put("another")
-        assertEquals(listOf("qwen3-tts", "kitten-tts-2", "another"), EngineList.modelEngines(grown.toString()))
+        assertEquals(EngineList.modelEngines(schema) + "another", EngineList.modelEngines(grown.toString()))
     }
 
     @Test

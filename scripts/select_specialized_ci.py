@@ -53,6 +53,7 @@ GGML_GATED_CRATES = ("crates/ggtts-kitten/", "crates/ggtts-qwen3-tts/", "crates/
 GGML_GATED_FILES = {
     "crates/ggtts-cli/src/bin/ggtts-render.rs",
     "crates/ggtts-cli/tests/batched_cli.rs",
+    "crates/ggtts-cli/tests/conformance.rs",
     "crates/ggtts-cli/tests/default_models_cli.rs",
     "crates/ggtts-cli/tests/kitten_refusals.rs",
     "crates/ggtts-cli/tests/no_change_real.rs",

@@ -9,15 +9,23 @@
 //! * [`solver`]: the flow's time schedule, its time embedding and the guidance rule: arithmetic, no backend.
 //! * [`generator`] (with the `ggml` feature): the language models, local encoder and flow head on ggml. Text
 //!   tokens in, latent patches out, with a stop decision, a length cap, cancellation and component timings.
+//! * [`vae`] (with the `ggml` feature): the VAE decoder on ggml. Latent frames in, audio out; it is causal, so a
+//!   chunk decoded a patch at a time is the chunk decoded whole.
+//! * [`engine`] (with the `ggml` feature): the two halves behind the traits the shared pipeline drives, as the
+//!   `voxcpm` engine.
 //!
-//! The decoder (the VAE) is not built yet, so nothing here makes audio. See `DESIGN.md` for the file layout and
-//! where it comes from, the noise order, and how the generator is checked against the reference implementation.
+//! See `DESIGN.md` for the file layout and where it comes from, the noise order, how each half is checked against
+//! the reference implementation, and the draft story profile.
 
 #[cfg(feature = "ggml")]
 pub mod backend;
+#[cfg(feature = "ggml")]
+pub mod engine;
 #[cfg(feature = "ggml")]
 pub mod generator;
 pub mod layout;
 pub mod noise;
 pub mod solver;
 pub mod tokenizer;
+#[cfg(feature = "ggml")]
+pub mod vae;

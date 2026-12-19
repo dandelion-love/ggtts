@@ -8,7 +8,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::tiny;
+use common::{scatter, tiny};
 use ggtts_core::cancel::CancelSignal;
 use ggtts_voxcpm::backend::Backend;
 use ggtts_voxcpm::generator::{Model, Output, Settings, Stop};
@@ -25,21 +25,7 @@ fn model_file(version: Version) -> PathBuf {
 
 fn write_model(version: Version) -> PathBuf {
     let model = tiny(version);
-    let bytes = model.bytes_with(&|name, n| {
-        // Norm weights are 1; everything else is a small deterministic scatter that depends on the tensor's name.
-        if name.ends_with("_norm.weight") {
-            return vec![1.0; n];
-        }
-        let mut state = name
-            .bytes()
-            .fold(0x9E37_79B9u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
-        (0..n)
-            .map(|_| {
-                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                ((state >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.6
-            })
-            .collect()
-    });
+    let bytes = model.bytes_with(&scatter);
     model.write_bytes(&format!("generate-{}.gguf", version.name()), &bytes)
 }
 
@@ -254,8 +240,11 @@ fn a_file_that_ends_inside_a_tensor_is_refused_at_load() {
     let path = model_file(Version::One);
     let bytes = std::fs::read(&path).unwrap();
     let cut = path.with_file_name("generate-cut.gguf");
-    // The layout check asks only that each tensor starts inside the file; the load reads every byte.
-    std::fs::write(&cut, &bytes[..bytes.len() - 40]).unwrap();
+    // The layout check asks only that each tensor starts inside the file; the load reads every byte. The file ends
+    // four bytes into the generator's last tensor (the decoder's tensors follow it).
+    let layout = ggtts_voxcpm::layout::inspect(&path).unwrap();
+    let last = layout.data_start + layout.tensors["stop.stop_head.weight"].offset;
+    std::fs::write(&cut, &bytes[..last as usize + 4]).unwrap();
     let err = Model::load(&cut, Backend::cpu(1).unwrap()).map(|_| ()).unwrap_err();
     assert!(err.contains("the file ends before"), "{err}");
 }

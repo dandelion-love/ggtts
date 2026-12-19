@@ -1,0 +1,455 @@
+//! The VoxCPM engine: the generator and the decoder behind the traits the shared pipeline drives.
+//!
+//! One engine serves both versions. The model file says which it is, and the two halves are loaded from that one
+//! file: [`VoxGenerator`] (text to latent patches) and [`VoxDecoder`] (latent frames to audio). They own disjoint
+//! state, each on its own backend, so a scheduler may drive them apart ([`Engine::split`]).
+//!
+//! What a load may set, and nothing else: the flow's step count and guidance scale, the temperature of each
+//! patch's starting noise, and a cap on a draw's length. A request carries the seed, and a draw can be cancelled
+//! between patches. The engine takes no style instruction, no steering and no speaker.
+//!
+//! The units are latent frames, frame by frame ([`Latents`]). One generation step makes one patch of them, and the
+//! decoder turns each frame into a fixed number of samples as it arrives, with carried state and no lookahead.
+
+use std::path::Path;
+
+use ggtts_core::cancel::{CancelOutcome, CancelSignal};
+use ggtts_core::capabilities::{Capabilities, FlowRange};
+use ggtts_core::components::{ComponentTimings, NamedTiming};
+use ggtts_core::engine::{
+    refuse_instruction, CarriedState, ChunkDecoder, ChunkGenerator, ChunkRequest, DecodeContract, DecodeRequest,
+    Engine, EngineError, EngineInfo, Generated, Latents, Pcm, Split, Stop, UnitFormat, UnitKind, Units, UnitsRef,
+};
+use ggtts_core::hooks::Hooks;
+use ggtts_core::profile::Profile;
+use ggtts_core::trace::{Event, Events, NullEvents};
+
+use crate::backend::Backend;
+use crate::generator::{self, Model, Output};
+use crate::layout::Config;
+use crate::noise::Seeded;
+use crate::tokenizer::Tokenizer;
+use crate::vae::Vae;
+
+/// The engine's family name: one for both versions.
+pub const FAMILY: &str = "voxcpm";
+
+/// The parts of a draw the engine times: reading the text, the flow head's solves, the local encoder, and the
+/// language models' steps.
+pub const COMPONENTS: &[&str] = &["text_read", "flow_solve", "local_encoder", "lm_step"];
+
+const DECODER: &str = "the voxcpm decoder";
+
+/// What a load sets. Each `None` is the model's own.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Settings {
+    /// The flow's solver steps for each patch (`load.flow_steps`).
+    pub flow_steps: Option<u32>,
+    /// The flow's guidance scale (`load.flow_guidance`); 1 turns guidance off.
+    pub flow_guidance: Option<f64>,
+    /// What each patch's starting noise is multiplied by (`load.temperature`).
+    pub temperature: Option<f64>,
+    /// The most latent frames one draw makes (`load.max_frames`).
+    pub max_frames: Option<i32>,
+    /// The most audio one draw makes, in seconds (`load.max_audio_s`).
+    pub max_audio_s: Option<f64>,
+}
+
+/// The generator half: text to latent frames.
+pub struct VoxGenerator {
+    model: Model,
+    tokenizer: Tokenizer,
+    settings: Settings,
+    times: Option<ComponentTimings>,
+}
+
+impl VoxGenerator {
+    pub fn config(&self) -> &Config {
+        &self.model.config
+    }
+
+    /// The flow's steps and guidance in force: the load's, else ten steps at the model's own scale.
+    pub fn flow(&self) -> (usize, f32) {
+        (
+            self.settings.flow_steps.map_or(FLOW.default_steps, |n| n) as usize,
+            self.settings
+                .flow_guidance
+                .map_or(self.model.config.guidance, |g| g as f32),
+        )
+    }
+
+    /// How a draw of `tokens` tokens is steered: the load's settings over the model's own, and the cap.
+    fn settings_for(&self, tokens: usize) -> Result<generator::Settings, EngineError> {
+        let c = &self.model.config;
+        let mut s = generator::Settings::for_text(c, tokens);
+        (s.steps, s.guidance) = self.flow();
+        if let Some(t) = self.settings.temperature {
+            s.temperature = t as f32;
+        }
+        let frames_per_s = c.patch_size as f64 / c.seconds_per_patch();
+        let asked = ggtts_core::options::frame_cap(self.settings.max_frames, self.settings.max_audio_s, frames_per_s);
+        if let Some(frames) = asked {
+            // The last whole patch within the cap, and at least one.
+            s.max_patches = (frames / c.patch_size as usize).max(1);
+        }
+        // The text and every patch take one position each of the model's context.
+        let room = c.max_length.min(c.max_positions) as usize;
+        if tokens >= room {
+            return Err(EngineError(format!(
+                "the text is {tokens} tokens and the {FAMILY} model reads at most {room} positions, text and audio \
+                 together; render it in shorter chunks"
+            )));
+        }
+        s.max_patches = s.max_patches.min(room - tokens);
+        Ok(s)
+    }
+
+    fn draw(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(UnitsRef<'_>),
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        refuse_instruction(req, FAMILY)?;
+        ggtts_core::steer::refuse_steer(req, FAMILY)?;
+        let c = &self.model.config;
+        let (dim, per_patch) = (c.feat_dim as usize, c.patch_size as usize);
+        let tokens = self.tokenizer.request(req.text);
+        let settings = self.settings_for(tokens.len())?;
+        let never = CancelSignal::new();
+        let mut framed = vec![0f32; dim * per_patch];
+        let out = self
+            .model
+            .generate(
+                &tokens,
+                &settings,
+                &mut Seeded(req.seed),
+                cancel.unwrap_or(&never),
+                |_, patch| {
+                    by_frame(patch, dim, per_patch, &mut framed);
+                    on_frame(UnitsRef::Latents {
+                        dim: dim as u16,
+                        frames: &framed,
+                    });
+                },
+            )
+            .map_err(EngineError)?;
+        self.record(&out, &settings);
+        if out.stop == generator::Stop::Cancelled {
+            return Ok(CancelOutcome::Stopped);
+        }
+        let mut frames = vec![0f32; out.latents.len()];
+        for (patch, to) in out
+            .latents
+            .chunks_exact(dim * per_patch)
+            .zip(frames.chunks_exact_mut(dim * per_patch))
+        {
+            by_frame(patch, dim, per_patch, to);
+        }
+        if events.level() > 0 {
+            for (i, (patch, scores)) in out
+                .latents
+                .chunks_exact(dim * per_patch)
+                .zip(&out.stop_scores)
+                .enumerate()
+            {
+                let norm = patch.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt();
+                events.emit(Event::LatentStep {
+                    chunk: req.chunk,
+                    frame: (i * per_patch) as u32,
+                    norm,
+                    p_stop: Some(p_stop(*scores)),
+                });
+            }
+        }
+        Ok(CancelOutcome::Completed(Generated {
+            units: Units::Latents(Latents {
+                dim: dim as u16,
+                frames,
+            }),
+            stop: match out.stop {
+                generator::Stop::Cap => Stop::Cap,
+                _ => Stop::Eos,
+            },
+        }))
+    }
+
+    /// Add a draw's times to the ones not yet taken.
+    fn record(&mut self, out: &Output, settings: &generator::Settings) {
+        let patches = out.patches as u64;
+        let evals = settings.steps as u64 * if settings.guidance == 1.0 { 1 } else { 2 };
+        let t = &out.timings;
+        let named = |i: usize, d: std::time::Duration, calls: u64| NamedTiming {
+            name: COMPONENTS[i],
+            ns: d.as_nanos(),
+            calls,
+        };
+        ComponentTimings::accumulate(
+            &mut self.times,
+            Some(ComponentTimings::of_named(&[
+                named(0, t.prefill, 1),
+                named(1, t.flow, patches * evals),
+                named(2, t.encoder, patches.saturating_sub(1)),
+                named(3, t.lm_step, patches.saturating_sub(1)),
+            ])),
+        );
+    }
+
+    fn refuse_hooks(hooks: &Hooks) -> Result<(), EngineError> {
+        match hooks.wants().any() || !hooks.layers().is_empty() {
+            true => Err(EngineError(format!(
+                "the {FAMILY} engine exports nothing to tensor hooks"
+            ))),
+            false => Ok(()),
+        }
+    }
+
+    fn completed(outcome: CancelOutcome<Generated>) -> Result<Generated, EngineError> {
+        match outcome {
+            CancelOutcome::Completed(g) => Ok(g),
+            _ => Err(EngineError(format!(
+                "the {FAMILY} engine stopped a draw nobody cancelled"
+            ))),
+        }
+    }
+}
+
+/// The probability the stop head gave to stopping, from its two scores (go on, stop).
+pub fn p_stop(scores: [f32; 2]) -> f64 {
+    1.0 / (1.0 + (f64::from(scores[0]) - f64::from(scores[1])).exp())
+}
+
+/// A patch channel by channel (`c * frames + f`) to frame by frame (`f * dim + c`).
+fn by_frame(patch: &[f32], dim: usize, frames: usize, out: &mut [f32]) {
+    for c in 0..dim {
+        for f in 0..frames {
+            out[f * dim + c] = patch[c * frames + f];
+        }
+    }
+}
+
+impl ChunkGenerator for VoxGenerator {
+    fn family(&self) -> &str {
+        FAMILY
+    }
+
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        self.draw(req, &mut NullEvents, None, &mut |_| {})
+            .and_then(Self::completed)
+    }
+
+    fn supports_cancellation(&self) -> bool {
+        true
+    }
+
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &CancelSignal,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        self.draw(req, &mut NullEvents, Some(signal), &mut |_| {})
+    }
+
+    fn generate_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        self.draw(req, events, None, &mut |_| {}).and_then(Self::completed)
+    }
+
+    fn generate_hooked(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+    ) -> Result<Generated, EngineError> {
+        Self::refuse_hooks(hooks)?;
+        self.generate_traced(req, events)
+    }
+
+    fn take_component_times(&mut self) -> Option<ComponentTimings> {
+        self.times.take()
+    }
+
+    fn generate_framed(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(UnitsRef<'_>),
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        Self::refuse_hooks(hooks)?;
+        self.draw(req, events, cancel, on_frame)
+    }
+}
+
+/// The decoder half: latent frames to audio.
+pub struct VoxDecoder {
+    vae: Vae,
+}
+
+impl VoxDecoder {
+    fn dim(&self) -> u16 {
+        self.vae.latent_dim() as u16
+    }
+
+    /// The frames of one carried block: one patch, so a patch is heard as soon as it is made.
+    fn block_frames(&self) -> usize {
+        self.vae.config.patch_size as usize
+    }
+}
+
+impl ChunkDecoder for VoxDecoder {
+    fn decode(&mut self, req: &DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let latents = req.units.latents_for(DECODER, self.dim())?;
+        Ok(Pcm {
+            samples: self.vae.decode(&latents.frames).map_err(EngineError)?,
+            sample_rate: self.vae.sample_rate(),
+        })
+    }
+
+    fn contract(&mut self) -> DecodeContract {
+        DecodeContract::carried(self.block_frames(), self.vae.sample_rate())
+    }
+
+    fn carried_block(&mut self, state: &mut CarriedState, units: &Units, pos: usize) -> Result<Vec<f32>, EngineError> {
+        let latents = units.latents_for(DECODER, self.dim())?;
+        if latents.n_frames() > self.block_frames() {
+            return Err(EngineError(format!(
+                "{DECODER} takes blocks of {} frames and was handed {}",
+                self.block_frames(),
+                latents.n_frames()
+            )));
+        }
+        if (pos == 0) != state.is_empty() {
+            return Err(EngineError(format!(
+                "{DECODER} was handed the block at frame {pos} with {} carried state",
+                if state.is_empty() { "no" } else { "a draw's" }
+            )));
+        }
+        self.vae.decode_block(&latents.frames, state).map_err(EngineError)
+    }
+}
+
+/// The flow settings the engine takes: 1 to 100 solver steps, and a guidance scale from 1 (off) to 10. Ten steps
+/// at scale 2 when a load names neither; a loaded engine states its model file's own scale.
+pub const FLOW: FlowRange = ggtts_core::engines::VOXCPM_FLOW;
+
+/// A loaded VoxCPM model: either version.
+pub struct VoxCpm {
+    info: EngineInfo,
+    generator: VoxGenerator,
+    decoder: VoxDecoder,
+}
+
+impl VoxCpm {
+    /// Load both halves from the model file at `path`, each on `threads` CPU threads.
+    pub fn open(path: &Path, threads: usize, settings: Settings) -> Result<Self, String> {
+        let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
+        let model = Model::load(path, Backend::cpu(threads)?)?;
+        let vae = Vae::load(path, Backend::cpu(threads)?, Some(model.config.version))?;
+        Ok(Self {
+            info: EngineInfo {
+                family: FAMILY.into(),
+                backend: "ggml-cpu".into(),
+                // Held to the reference implementation patch by patch on the reference's own history; a free
+                // run parts ways with it where its quantiser rounds the other way (DESIGN.md).
+                parity: "distribution".into(),
+            },
+            generator: VoxGenerator {
+                model,
+                tokenizer,
+                settings,
+                times: None,
+            },
+            decoder: VoxDecoder { vae },
+        })
+    }
+
+    pub fn config(&self) -> &Config {
+        self.generator.config()
+    }
+}
+
+impl Engine for VoxCpm {
+    fn info(&self) -> &EngineInfo {
+        &self.info
+    }
+
+    fn p_stop_semantics(&self) -> Option<&'static str> {
+        Some("the stop head's probability that the text has been spoken, read before each patch")
+    }
+
+    fn profile(&self) -> &Profile {
+        &ggtts_core::engines::VOXCPM_PROFILE
+    }
+
+    fn unit_format(&self) -> Option<UnitFormat> {
+        let c = self.config();
+        Some(UnitFormat {
+            kind: UnitKind::Latents,
+            width: c.feat_dim as u16,
+            frames_per_step: c.patch_size as u16,
+            step_audio_s: c.seconds_per_patch(),
+            sample_rate: c.out_sample_rate as u32,
+        })
+    }
+
+    fn component_names(&self) -> &'static [&'static str] {
+        COMPONENTS
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            flow: Some(FlowRange {
+                default_guidance: f64::from(self.config().guidance),
+                ..FLOW
+            }),
+            ..Capabilities::of(FAMILY).expect("voxcpm is a registered engine")
+        }
+    }
+
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        self.generator.generate(req)
+    }
+
+    fn supports_cancellation(&self) -> bool {
+        true
+    }
+
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &CancelSignal,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        self.generator.generate_cancellable(req, signal)
+    }
+
+    fn generate_traced(&mut self, req: &ChunkRequest<'_>, events: &mut dyn Events) -> Result<Generated, EngineError> {
+        self.generator.generate_traced(req, events)
+    }
+
+    fn generate_hooked(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        events: &mut dyn Events,
+        hooks: &mut Hooks,
+    ) -> Result<Generated, EngineError> {
+        self.generator.generate_hooked(req, events, hooks)
+    }
+
+    fn decode(&mut self, req: &DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.decoder.decode(req)
+    }
+
+    fn decode_contract(&mut self) -> DecodeContract {
+        self.decoder.contract()
+    }
+
+    fn split(&mut self) -> Option<Split<'_>> {
+        Some(Split {
+            generator: &mut self.generator,
+            decoder: &mut self.decoder,
+        })
+    }
+}

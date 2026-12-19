@@ -95,7 +95,8 @@ fn a_refusal_lists_the_engines_that_declare_the_key() {
     );
     // The latent test engine declares the length cap and is not a model engine.
     assert!(Capabilities::of("fake-latent").unwrap().has("length_cap"));
-    assert_eq!(declaring("length_cap"), "the qwen3-tts engine");
+    assert_eq!(declaring("length_cap"), "the qwen3-tts engine and the voxcpm engine");
+    assert_eq!(declaring("flow"), "the voxcpm engine");
     assert_eq!(declaring("planted.key"), "no engine in this build");
 
     let kitten = Capabilities::of("kitten-tts-2").unwrap();

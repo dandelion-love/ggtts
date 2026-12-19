@@ -443,7 +443,7 @@ pub fn rotary_table(config: &Config, from: usize, n: usize) -> (Vec<f32>, Vec<f3
 pub struct Settings {
     /// How many Euler steps the flow head takes for each patch. More is slower and smoother.
     pub steps: usize,
-    /// How hard the flow head is pushed toward the text and voice: 1 is no push.
+    /// How hard the flow head is pushed toward the text and voice: 1 is no push, and costs half the flow's work.
     pub guidance: f32,
     /// What the starting noise is multiplied by.
     pub temperature: f32,
@@ -680,9 +680,16 @@ impl Model {
         Ok(gr.run(&[out])?.remove(0))
     }
 
-    /// The flow head's velocity for the noisy patch `x` at time `t`, asked twice: with the steering and without.
-    /// Patches are `[feat_dim, patch_size]`, frame by frame.
-    fn velocity(&self, x: &[f32], previous: &[f32], steer: &[f32], t: f32) -> Result<[Vec<f32>; 2], String> {
+    /// The flow head's velocity for the noisy patch `x` at time `t`: with the steering, and when `both` also
+    /// without it. Patches are `[feat_dim, patch_size]`, frame by frame.
+    fn velocity(
+        &self,
+        x: &[f32],
+        previous: &[f32],
+        steer: &[f32],
+        t: f32,
+        both: bool,
+    ) -> Result<Vec<Vec<f32>>, String> {
         let c = &self.config;
         let (feat, frames, width) = (c.feat_dim as usize, c.patch_size as usize, c.flow.hidden as usize);
         let mut gr = Graph::new(self)?;
@@ -700,7 +707,7 @@ impl Model {
         let time = unsafe { g::ggml_add(ctx, time, delta) };
         let tail = gr.beside(gr.linear(self.flow_cond, previous), gr.linear(self.flow_in, x));
         let mut outs = Vec::new();
-        for with in [true, false] {
+        for with in [true, false].into_iter().take(if both { 2 } else { 1 }) {
             let head = match c.version {
                 // One token: the steering and the time, added.
                 Version::One => {
@@ -728,9 +735,7 @@ impl Model {
             let read = gr.stack(&self.flow, seq, None);
             outs.push(gr.output(gr.linear(self.flow_out, gr.columns(read, lead, frames))));
         }
-        gr.run(&outs)?
-            .try_into()
-            .map_err(|_| "the flow graph gave the wrong outputs".to_string())
+        gr.run(&outs)
     }
 
     /// Generate latent patches for `tokens` (a request: the text's tokens, then the audio-start token).
@@ -802,8 +807,13 @@ impl Model {
             x.iter_mut().for_each(|v| *v *= settings.temperature);
             for step in &schedule {
                 let Some(t) = step.ask else { continue };
-                let [with, without] = self.velocity(&x, &previous, &steer, t)?;
-                solver::guided(&with, &without, settings.guidance, &mut velocity);
+                // At guidance 1 the guided velocity is the steered one, so the unsteered half is not asked for.
+                let asked = self.velocity(&x, &previous, &steer, t, settings.guidance != 1.0)?;
+                match asked.as_slice() {
+                    [with, without] => solver::guided(with, without, settings.guidance, &mut velocity),
+                    [with] => velocity.copy_from_slice(with),
+                    _ => return Err("the flow graph gave the wrong outputs".into()),
+                }
                 for (x, v) in x.iter_mut().zip(&velocity) {
                     *x -= step.dt * v;
                 }

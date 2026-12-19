@@ -256,7 +256,12 @@ void main() {
     validateSettings({
       'load': {'engine': 'another'},
     }, engines: engineChoices(grown));
-    expect(modelEnginesOf(grown), ['qwen3-tts', 'kitten-tts-2', 'another']);
+    expect(modelEnginesOf(grown), [
+      'qwen3-tts',
+      'kitten-tts-2',
+      'voxcpm',
+      'another',
+    ]);
     expect(engineLabel('another'), 'another');
   });
 }

@@ -865,6 +865,37 @@ pub(crate) fn check_contract(engine: &mut dyn Engine, opts: &RenderOptions) -> R
     Ok(())
 }
 
+/// What `render.stream_unit` `auto` runs for a read of `chunks` (#1158): `frame` when `frames_ok` (the output takes a
+/// first chunk as it is made), the engine and its loaded decoder stream by frame, and the engine's cost model predicts
+/// no silence over the read's objective ([`crate::planning::frame_stream_fits`]); `chunk` otherwise. An engine that
+/// declares no rate gets `chunk`.
+pub fn auto_stream_unit(
+    engine: &mut dyn Engine,
+    opts: &RenderOptions,
+    chunks: &[PlannedChunk],
+    frames_ok: bool,
+) -> &'static str {
+    let profile = *engine.profile();
+    let fits = frames_ok
+        && profile.stream_rate.is_known()
+        && engine.capabilities().stream_units.contains(&"frame")
+        && {
+            let contract = Halves::of(engine).decoder().contract();
+            contract.check().is_ok() && contract.streams_by_frame()
+        }
+        && crate::planning::frame_stream_fits(
+            &crate::planning::Piece::of_plan(&profile, chunks),
+            &profile.stream_rate,
+            profile.balance_rows.max(1),
+            &opts.objectives,
+        );
+    if fits {
+        "frame"
+    } else {
+        crate::variants::DEFAULT_STREAM_UNIT
+    }
+}
+
 /// Render one planned chunk: each draw at `seeds`' seed for (`index`, draw), generated, decoded and judged, redrawn up
 /// to `opts.redraw` times while `judge` rejects it (the last draw is kept either way), then trimmed to `opts.edge_s`
 /// (unless `opts.trim` is off).
@@ -1581,6 +1612,26 @@ pub(crate) fn render_plan_with_offset(
         .capabilities()
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
+    // `auto` is settled here, once the plan and the output are known (#1158): the first chunk streams by frame only
+    // into a raw stream with no read progress, and only where the engine's rate predicts no silence.
+    let settled;
+    let opts = if opts.stream_unit == crate::variants::AUTO_STREAM_UNIT {
+        let frames_ok = obs.on_progress.is_none()
+            && matches!(
+                output,
+                Output::Stream {
+                    level: StreamMode::Raw,
+                    ..
+                }
+            );
+        settled = RenderOptions {
+            stream_unit: auto_stream_unit(engine, opts, chunks, frames_ok).into(),
+            ..opts.clone()
+        };
+        &settled
+    } else {
+        opts
+    };
     check_contract(engine, opts)?;
     // `auto` runs every-chunk frame streaming in order, as sequential does (#800).
     if opts.all_frame_streams() && !matches!(scheduler.name(), "sequential" | "auto") {

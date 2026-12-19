@@ -1,5 +1,13 @@
 # Log
 
+## 2026-12-18
+
+- Restated the cost model in generation steps (#1158), so an engine other than Qwen3-TTS can be planned against it.
+  A step makes `step_audio_s` of audio, the engine computes the rate from its load, and a decode term covers a
+  decoder that shares the processor with generation. Qwen3-TTS's constants and its live plans on the 24 size texts
+  are unchanged, to the bit. `render.stream_unit` `auto` lets the planner stream a first chunk by frame only when the
+  rate predicts no silence over the objective. No flow engine has been fitted yet.
+
 ## 2026-12-17
 
 - Read VoxCPM2 and VoxCPM 1.5 from their code, model cards and report, and twelve TTS runtimes from source, to plan

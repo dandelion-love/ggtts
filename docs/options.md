@@ -356,9 +356,16 @@ streams and non-streaming or levelled output refuse this mode. Each front end:
 * the C ABI, Python and Kotlin: carried through the render document;
 * the Android app: carried, by handing its document to the Kotlin binding.
 
+`auto` ([#1158](https://github.com/dandelion-love/ggtts/issues/1158)) leaves the choice between `chunk` and `frame`
+to the planner, and runs on every engine. It picks `frame` only when all of these hold: the read goes to a raw stream
+with no read progress; the engine and its loaded decoder stream by frame; the engine declares a cost model; and that
+model predicts no silence longer than `render.max_gap_s`, at its rate and at 1.4 times its step times. Otherwise it
+runs `chunk`. A read with a timing trace, a book, and a read returned whole run `chunk`. The record names `auto`, not
+the unit it picked.
+
 An engine states the units it runs (`Capabilities::stream_units`, `stream_units` in the C ABI's statement); Kitten-TTS 2
-and the fake engine run `chunk` only and refuse frame modes under `render.stream_unit` before anything is drawn, as does a
-stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
+and the fake engine run `chunk` and `auto` only and refuse frame modes under `render.stream_unit` before anything is drawn,
+as does a stream that carries evidence. The record names the unit that ran: `"stream_unit": {"name", "identity"}`.
 
 `render.live_plan` ([#672](https://github.com/dandelion-love/ggtts/issues/672),
 [#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type bool; unset is on; phase render, flags

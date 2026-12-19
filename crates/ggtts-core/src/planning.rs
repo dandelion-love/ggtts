@@ -329,36 +329,46 @@ impl AdaptivePlanningSession {
 
 // ── live reads (#672) ──────────────────────────────────────────────────────────────────────────────────────────────
 
-/// The cost model of a batching engine on its device (#672): what a read costs to generate and how much audio it
+/// The cost model of an engine on its device (#672, #1158): what a read costs to generate and how much audio it
 /// plays, so a read someone hears as it is made can be planned against it. `docs/android/knowledge/research/cost-model.md`
 /// derives it and fits it to measurements.
 ///
-/// * **Frames.** A chunk of `c` spoken characters generates [`frames`](Self::frames)`(c)` =
-///   [`edge_frames`](Self::edge_frames) + [`frames_per_char`](Self::frames_per_char) · `c` frames. The edge frames are
+/// It is stated per **generation step**: one pass of the engine's generator, which makes
+/// [`step_audio_s`](Self::step_audio_s) seconds of audio. For Qwen3-TTS a step is one 80 ms codec frame; for an engine
+/// that makes a patch of latent frames a step, it is the patch.
+///
+/// * **Steps.** A chunk of `c` spoken characters takes [`steps`](Self::steps)`(c)` =
+///   [`edge_steps`](Self::edge_steps) + [`steps_per_char`](Self::steps_per_char) · `c` steps. The edge steps are
 ///   the silence the model writes at the chunk's ends, which the trim removes; the rest is speech.
-/// * **Audio.** The piece plays [`audio_s`](Self::audio_s)`(c)` = `frames_per_char · c · frame_s` +
+/// * **Audio.** The piece plays [`audio_s`](Self::audio_s)`(c)` = `steps_per_char · c · step_audio_s` +
 ///   [`kept_edge_s`](Self::kept_edge_s), plus the pause the join puts after it.
-/// * **Steps.** One row steps every [`solo_step_s`](Self::solo_step_s). A batched pass with `w` ≥ 2 rows live steps
+/// * **Step cost.** One row steps every [`solo_step_s`](Self::solo_step_s). A batched pass with `w` ≥ 2 rows live steps
 ///   every [`pass_step_s`](Self::pass_step_s) + `w` · [`row_step_s`](Self::row_step_s) ([`step_s`](Self::step_s)),
-///   every live row making one frame. Each chunk also costs [`chunk_s`](Self::chunk_s) once (its prefill).
-/// * **Context.** Every batched step also costs [`kv_step_s`](Self::kv_step_s) for each frame its live rows have
-///   generated so far, on average across them (#1022): a step attends over everything its row has made, so a chunk's
-///   late frames cost more than its early ones. It was fitted on batched passes only, so a one-row step is
+///   every live row making one step. Each chunk also costs [`chunk_s`](Self::chunk_s) once (its prefill).
+/// * **Context.** Every batched step also costs [`kv_step_s`](Self::kv_step_s) for each step its live rows have
+///   made so far, on average across them (#1022): a step attends over everything its row has made, so a chunk's
+///   late steps cost more than its early ones. It was fitted on batched passes only, so a one-row step is
 ///   [`solo_step_s`](Self::solo_step_s) flat, as fitted (#1003). Without it the model predicts a pass's first piece late and its later pieces
 ///   early, which is the shape the live loop cannot correct from the first piece's arrival.
+/// * **Decode.** A chunk's decode costs [`decode_s_per_audio_s`](Self::decode_s_per_audio_s) for each second of audio
+///   it generated, edges included, and generation waits for it: the term is for a decoder that shares the
+///   generator's processor. It is 0 for a decoder that runs beside generation, as Qwen3-TTS's does on the GPU.
 ///
-/// So the RTF of a read is about `step_s(w) / (w · frame_s)` × `frames generated / frames played` + the chunk costs.
-/// The per-step terms help every text; the edge frames, the chunk cost and the batch fill `w` depend on the plan.
-/// The numbers are a device's measurement, carried by the engine's profile; a plan is derived from them, so a faster
-/// device gets a different plan. It is a prediction for planning, not a measurement.
+/// So the RTF of a read is about `step_s(w) / (w · step_audio_s)` × `steps made / steps played` + the chunk and decode
+/// costs. The per-step terms help every text; the edge steps, the chunk cost and the batch fill `w` depend on the plan.
+///
+/// **The engine supplies the rate, from its load** ([`Profile::stream_rate`](crate::profile::Profile::stream_rate)).
+/// The numbers are a device's measurement; where a load setting changes what a step costs, the engine computes the
+/// step terms from it ([`flow_step_s`]), so the plan follows the setting. A plan is derived from the rate, so a faster
+/// device or a cheaper setting gets a different plan. It is a prediction for planning, not a measurement.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StreamRate {
-    /// Frames of edge silence every chunk generates whatever its length, removed by the trim.
-    pub edge_frames: f64,
-    /// Frames of speech per spoken character.
-    pub frames_per_char: f64,
-    /// Seconds of audio in one frame.
-    pub frame_s: f64,
+    /// Steps of edge silence every chunk generates whatever its length, removed by the trim.
+    pub edge_steps: f64,
+    /// Generation steps per spoken character.
+    pub steps_per_char: f64,
+    /// Seconds of audio one generation step makes.
+    pub step_audio_s: f64,
     /// Seconds of edge audio a piece keeps after the trim.
     pub kept_edge_s: f64,
     /// Seconds each chunk costs once, whatever its length (its prefill).
@@ -369,42 +379,54 @@ pub struct StreamRate {
     pub pass_step_s: f64,
     /// Seconds each live row adds to a batched step.
     pub row_step_s: f64,
-    /// Seconds each batched step adds per frame its live rows have already generated, on average across them (#1022).
+    /// Seconds each batched step adds per step its live rows have already made, on average across them (#1022).
     /// Not applied to a one-row step.
     pub kv_step_s: f64,
+    /// Seconds a chunk's decode costs per second of audio it generated, while generation waits (#1158). 0 for a
+    /// decoder that does not compete with generation.
+    pub decode_s_per_audio_s: f64,
+}
+
+/// A flow-matching engine's seconds per generation step (#1158): its language model's step, plus the solver's network
+/// evaluations in a step at `eval_s` each. The evaluations follow the load's flow settings (solver steps, doubled
+/// when guidance is on), so a rate built from this follows them too.
+pub fn flow_step_s(lm_step_s: f64, eval_s: f64, evals: u32) -> f64 {
+    lm_step_s + eval_s * f64::from(evals)
 }
 
 impl StreamRate {
     /// No rate: every read keeps the plan a read nobody hears live gets.
     pub const UNKNOWN: StreamRate = StreamRate {
-        edge_frames: 0.0,
-        frames_per_char: 0.0,
-        frame_s: 0.0,
+        edge_steps: 0.0,
+        steps_per_char: 0.0,
+        step_audio_s: 0.0,
         kept_edge_s: 0.0,
         chunk_s: 0.0,
         solo_step_s: 0.0,
         pass_step_s: 0.0,
         row_step_s: 0.0,
         kv_step_s: 0.0,
+        decode_s_per_audio_s: 0.0,
     };
 
-    /// Whether the model is usable: frames per character, frame length and both step times positive, the rest finite
+    /// Whether the model is usable: steps per character, a step's audio and both step times positive, the rest finite
     /// and not negative.
     pub fn is_known(&self) -> bool {
         let positive = |v: f64| v.is_finite() && v > 0.0;
         let some = |v: f64| v.is_finite() && v >= 0.0;
-        some(self.edge_frames)
-            && positive(self.frames_per_char)
-            && positive(self.frame_s)
+        some(self.edge_steps)
+            && positive(self.steps_per_char)
+            && positive(self.step_audio_s)
             && some(self.kept_edge_s)
             && some(self.chunk_s)
             && positive(self.solo_step_s)
             && positive(self.pass_step_s)
             && some(self.row_step_s)
             && some(self.kv_step_s)
+            && some(self.decode_s_per_audio_s)
     }
 
-    /// This rate with every step `factor` times as long: what a plan is also scored at ([`PESSIMISM`]), so one whose
+    /// This rate with every step and decode `factor` times as long: what a plan is also scored at ([`PESSIMISM`]), so one whose
     /// pieces arrive only just in time does not win on a fragile prediction (#1003).
     pub fn slower(&self, factor: f64) -> StreamRate {
         StreamRate {
@@ -413,18 +435,25 @@ impl StreamRate {
             row_step_s: self.row_step_s * factor,
             kv_step_s: self.kv_step_s * factor,
             chunk_s: self.chunk_s * factor,
+            decode_s_per_audio_s: self.decode_s_per_audio_s * factor,
             ..*self
         }
     }
 
-    /// The frames a chunk of `chars` spoken characters generates, edge silence included.
-    pub fn frames(&self, chars: usize) -> f64 {
-        self.edge_frames + self.frames_per_char * chars as f64
+    /// The generation steps a chunk of `chars` spoken characters takes, edge silence included.
+    pub fn steps(&self, chars: usize) -> f64 {
+        self.edge_steps + self.steps_per_char * chars as f64
+    }
+
+    /// Seconds the decode of a chunk of `steps` generation steps costs, while generation waits: 0 for a decoder that
+    /// does not compete with generation.
+    pub fn decode_s(&self, steps: f64) -> f64 {
+        self.decode_s_per_audio_s * steps * self.step_audio_s
     }
 
     /// The seconds of audio a chunk of `chars` spoken characters plays after the trim, before any pause.
     pub fn audio_s(&self, chars: usize) -> f64 {
-        self.frames_per_char * chars as f64 * self.frame_s + self.kept_edge_s
+        self.steps_per_char * chars as f64 * self.step_audio_s + self.kept_edge_s
     }
 
     /// Seconds per step with `width` of a graph's `rows` rows live: [`solo_step_s`](Self::solo_step_s) on a graph of
@@ -437,8 +466,8 @@ impl StreamRate {
         self.pass_step_s + self.row_step_s * width.clamp(1, rows) as f64
     }
 
-    /// Seconds for `frames` batched steps at `step` seconds a step, starting when the live rows have generated `from`
-    /// frames on average: each step adds [`kv_step_s`](Self::kv_step_s) for the context it attends over. A one-row step
+    /// Seconds for `frames` batched steps at `step` seconds a step, starting when the live rows have made `from`
+    /// steps on average: each step adds [`kv_step_s`](Self::kv_step_s) for the context it attends over. A one-row step
     /// costs [`solo_step_s`](Self::solo_step_s) flat.
     pub fn steps_s(&self, frames: f64, step: f64, from: f64) -> f64 {
         frames * (step + self.kv_step_s * (from + frames / 2.0))
@@ -531,8 +560,9 @@ impl Objectives {
 /// The model is the batched scheduler's, with refilling rows: the first [`alone`](Self::alone) chunks drawn alone, one
 /// after another, then every later chunk, in plan order, in the first row to come free, the pass stepping
 /// at [`StreamRate::step_s`] for the rows live. A piece reaches the output when its chunk and every chunk before it are
-/// drawn, and plays, with the pause after it, when it has arrived and the piece before it has ended. Decode time is left
-/// out.
+/// drawn and decoded, and plays, with the pause after it, when it has arrived and the piece before it has ended. A
+/// chunk's decode is counted where the rate gives it a cost ([`StreamRate::decode_s_per_audio_s`]); generation waits
+/// for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackPrediction {
     /// How many of the plan's first chunks are drawn alone, one after another, before the batched pass: 0 when the
@@ -666,12 +696,15 @@ impl Timeline {
     fn done_if(&self, chars: usize) -> f64 {
         if self.ready.len() < self.alone {
             let after = self.free.first().copied().unwrap_or(0.0);
-            let frames = self.rate.frames(chars);
-            return after + self.rate.chunk_s + frames * self.rate.solo_step_s;
+            let steps = self.rate.steps(chars);
+            return after + self.rate.chunk_s + steps * self.rate.solo_step_s + self.rate.decode_s(steps);
         }
         let step = self.rate.step_s(self.rows, self.rows);
-        let frames = self.rate.frames(chars);
-        self.free[self.earliest_row()] + self.rate.chunk_s + self.rate.steps_s(frames, step, 0.0)
+        let steps = self.rate.steps(chars);
+        self.free[self.earliest_row()]
+            + self.rate.chunk_s
+            + self.rate.steps_s(steps, step, 0.0)
+            + self.rate.decode_s(steps)
     }
 
     /// When a chunk of `chars` would reach the output if it came next.
@@ -706,15 +739,18 @@ fn arrivals(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> V
     let mut done = vec![0.0; n];
     let mut t = 0.0;
     for (i, piece) in pieces.iter().enumerate().take(alone) {
-        t += rate.chunk_s + rate.frames(piece.chars) * rate.solo_step_s;
+        let steps = rate.steps(piece.chars);
+        t += rate.chunk_s + steps * rate.solo_step_s;
+        // Generation waits for the decode (0 where the decoder runs beside it).
+        t += rate.decode_s(steps);
         done[i] = t;
     }
     let mut next = alone;
-    // Each live row: its chunk, the frames it has left and those it has made.
+    // Each live row: its chunk, the steps it has left and those it has made.
     let mut live: Vec<(usize, f64, f64)> = Vec::with_capacity(rows);
     loop {
         while live.len() < rows && next < n {
-            live.push((next, rate.frames(pieces[next].chars), 0.0));
+            live.push((next, rate.steps(pieces[next].chars), 0.0));
             t += rate.chunk_s;
             next += 1;
         }
@@ -737,14 +773,17 @@ fn arrivals(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> V
             *left -= least;
             *made += least;
         }
-        live.retain(|&(i, left, _)| {
+        // A chunk that has made its last step is decoded before the pass goes on, in row order.
+        let mut still = Vec::with_capacity(live.len());
+        for (i, left, made) in live.drain(..) {
             if left <= 1e-9 {
+                t += rate.decode_s(rate.steps(pieces[i].chars));
                 done[i] = t;
-                false
             } else {
-                true
+                still.push((i, left, made));
             }
-        });
+        }
+        live = still;
     }
     // A piece reaches the output once every piece before it has.
     let mut ready = Vec::with_capacity(n);
@@ -753,6 +792,48 @@ fn arrivals(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize) -> V
         ready.push(r);
     }
     ready
+}
+
+/// The longest silence a live read of `pieces` is predicted to leave when its first chunk is handed to the output as it
+/// is made (`render.stream_unit` `frame`), at `rate` on passes of `rows` rows (#1158). Infinite without a rate.
+///
+/// The first chunk is drawn alone and heard from its first step. Each step costs
+/// [`solo_step_s`](StreamRate::solo_step_s) and its decode, and plays [`step_audio_s`](StreamRate::step_audio_s),
+/// edge steps included: a chunk streamed by frame is not trimmed. Where a step costs more than it plays, playback
+/// falls behind by the difference at every step, and the sum over the chunk is counted as one silence. The later
+/// chunks are drawn as the batched scheduler draws them once the first is done, and each plays when it has arrived and
+/// the piece before it has ended. A read streamed by frame holds nothing at its marks, so every wait is a silence.
+pub fn frame_stream_gap_s(pieces: &[Piece], rate: &StreamRate, rows: usize) -> f64 {
+    let Some(first) = pieces.first() else {
+        return 0.0;
+    };
+    if !rate.is_known() {
+        return f64::INFINITY;
+    }
+    let steps = rate.steps(first.chars);
+    let cost = rate.solo_step_s + rate.decode_s(1.0);
+    let behind = (steps - 1.0).max(0.0) * (cost - rate.step_audio_s).max(0.0);
+    let drawn = rate.chunk_s + steps * cost;
+    let mut worst = behind;
+    let mut end = rate.chunk_s + cost + steps * rate.step_audio_s + behind + first.pause_s;
+    let later = &pieces[1..];
+    for (piece, at) in later.iter().zip(arrivals(later, rate, rows, 0)) {
+        let ready = drawn + at;
+        worst = worst.max(ready - end);
+        end = ready.max(end) + piece.audio_s(rate);
+    }
+    worst
+}
+
+/// Whether a live read of `pieces` may hand its first chunk to the output as it is made (#1158): only when its
+/// longest predicted silence ([`frame_stream_gap_s`]) is within `objectives.max_gap_s`, at the rate and at
+/// [`PESSIMISM`] times the step times. An early start is worth nothing to a listener who then waits: a phone whose
+/// steps cost more than they play started a frame-streamed read at 1.1 s and then left 4.4 s of silence. Without a
+/// rate the answer is no.
+pub fn frame_stream_fits(pieces: &[Piece], rate: &StreamRate, rows: usize, objectives: &Objectives) -> bool {
+    rate.is_known()
+        && frame_stream_gap_s(pieces, rate, rows) <= objectives.max_gap_s
+        && frame_stream_gap_s(pieces, &rate.slower(PESSIMISM), rows) <= objectives.max_gap_s
 }
 
 /// The holds that cover `need` within `caps` (#1003), spread as evenly as the caps allow: `need[m]` is the silence the
@@ -960,7 +1041,7 @@ fn draw_spread_s(pieces: &[Piece], rate: &StreamRate, rows: usize, alone: usize)
             if i == 0 {
                 return 0.0;
             }
-            let frames = rate.frames(piece.chars);
+            let frames = rate.steps(piece.chars);
             DRAW_SPREAD
                 * if i < alone || !batched {
                     frames * rate.solo_step_s

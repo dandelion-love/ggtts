@@ -207,8 +207,8 @@ bits), and to the refusals above.
 ## The engine
 
 **`src/engine.rs`** puts the two halves behind the traits the shared pipeline drives, as one family, `voxcpm`, for
-both versions. One file is opened twice, on two CPU backends, so the decoder can run on its own thread while the
-generator draws the next chunk.
+both versions. One file is opened twice, on two CPU backends, so the decoder runs on its own thread while the
+generator draws the next chunk (see "Every scheduler").
 
 | A render may set | Key | How |
 |---|---|---|
@@ -258,6 +258,66 @@ to time first audio, and on a render made frame by frame it reports that it has 
 decoding is interleaved with generation there; the first-audio time is in the trace either way. And a stream handed
 out as it is made is trimmed and joined as it goes, so its samples are not the chunked stream's (the story's two
 streams differ by 20 ms in length); what is the same bits is the decoder, block by block against whole, as above.
+
+## Every scheduler
+
+The engine's halves are apart, each on its own CPU backend, and the decoder may run on another thread. So the
+shared pipeline runs all of its schedulers on it, and `render.scheduler` `auto` picks `overlapped`.
+
+**Several chunks in one pass.** `Model::generate_rows` draws up to `engine::BATCH_ROWS` (four) requests together.
+The activations of every live row sit side by side in one matrix, `[hidden, positions * rows]`, so each product
+with a weight matrix reads the weights once for all rows. What cannot be shared is done a row at a time on a view
+of that matrix: attention, since each row has its own cache and its own position, and the rotary tables, which are
+built once a position and reused. Under guidance the flow head runs two sequences a row, steered and unsteered, in
+the same stack. A row that stops is told to the pipeline at once and its place goes to the next request, whose text
+is read alone before it joins the following pass. Requests in one call share the flow's steps, guidance and
+temperature; a call that mixes them is refused. A cancellation is read before each pass, so a batch stops within
+one patch: the rows being drawn end as cancelled and the call returns nothing for them.
+
+**A row is the solo draw.** Nothing one row computes reads another row's values, so a request drawn in a batch is
+the request drawn alone with the same noise. `examples/voxcpm_rows.rs` checks it on a model file: four texts, 16
+patches each, at one, two and four rows. On both Q4_K files the largest difference of any latent from the solo
+draw was exactly 0. `tests/generate.rs` holds the same on the tiny models, with refill and with rows of unequal
+length, to 1e-5.
+
+**What a row costs.** The same run times a pass, by part (2026-12-18, a desktop CPU, six threads, ten flow steps at
+guidance 2):
+
+| Model | Rows | Flow head, a pass (ms) | a row | Language models, a pass (ms) | a row | Local encoder, a pass (ms) | a row | Four texts (s) |
+|---|---|---|---|---|---|---|---|---|
+| VoxCPM 1.5 | 1 | 97.3 | 97.3 | 7.3 | 7.3 | 3.6 | 3.6 | 7.16 |
+| VoxCPM 1.5 | 2 | 192.2 | 96.1 | 9.9 | 4.9 | 6.8 | 3.4 | 6.94 |
+| VoxCPM 1.5 | 4 | 383.7 | 95.9 | 16.1 | 4.0 | 12.7 | 3.2 | 6.88 |
+| VoxCPM2 | 1 | 206.0 | 206.0 | 21.6 | 21.6 | 6.3 | 6.3 | 15.79 |
+| VoxCPM2 | 2 | 399.0 | 199.5 | 26.8 | 13.4 | 11.3 | 5.6 | 14.80 |
+| VoxCPM2 | 4 | 776.7 | 194.2 | 40.5 | 10.1 | 21.0 | 5.2 | 14.26 |
+
+The language models' step is where rows share: its cost a row halves at four rows, because the weights are most of
+what a single position reads. The flow head is nine tenths of a draw and does not share: one row already runs it
+twenty times a patch (ten steps, steered and unsteered), each time over several positions, so more rows add work
+in proportion. Four rows are 4% faster than one on VoxCPM 1.5 and 10% faster on VoxCPM2. That is why batching is
+offered and is not what `auto` picks. A phone gets its own measurement before anything is decided there.
+
+**The story through each scheduler.** The same 235-character story as above, Q4_K files, six threads, each read
+with its raw stream and timing report:
+
+| | VoxCPM 1.5: read (s) | first audio (s) | VoxCPM2: read (s) | first audio (s) |
+|---|---|---|---|---|
+| `sequential` | 44.4 | 7.9 | 73.6 | 14.5 |
+| `overlapped` | 38.9 | 13.8 | 70.0 | 24.6 |
+| `batched`, decoding whole | 37.2 | 8.7 | 66.5 | 15.5 |
+| `batched`, decoding carried blocks | 36.1 | 8.8 | 65.4 | 15.4 |
+
+The four raw streams of each model are the same bytes. Decoding is about 8 s of the sequential read on either
+model, and moving it to its own thread is most of what the other schedulers gain. `overlapped` hands a chunk to the
+output once the next chunk has been drawn, which is why its first audio is later than `sequential`'s by one chunk's
+draw; that is the scheduler's order, the same for every engine. A read that wants audio early streams by frame,
+which hands out a patch as it is made.
+
+`tests/schedulers.rs` holds this on the tiny models: the halves split and the decoder decodes on another thread;
+six chunks through the batch call are each the chunk alone, handed out patch by patch and told at their end; the
+story is the same read through all four; a streamed batch is its pieces; and a batched read cancelled as its first
+piece comes out hands out nothing later and leaves the engine fit for the next read.
 
 ## The draft story profile
 

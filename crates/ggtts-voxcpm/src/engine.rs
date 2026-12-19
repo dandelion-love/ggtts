@@ -27,12 +27,17 @@ use ggtts_core::trace::{Event, Events, NullEvents};
 use crate::backend::Backend;
 use crate::generator::{self, Model, Output};
 use crate::layout::Config;
-use crate::noise::Seeded;
+use crate::noise::{Noise, Seeded};
 use crate::tokenizer::Tokenizer;
 use crate::vae::Vae;
 
 /// The engine's family name: one for both versions.
 pub const FAMILY: &str = "voxcpm";
+
+/// How many chunks a batched pass draws together. Each row adds its own columns to every matrix product, so the
+/// weights are read once a pass whatever the count. On a desktop CPU that makes four rows 4% to 10% faster than
+/// one (`DESIGN.md`), so batching is offered and is not what `render.scheduler` `auto` picks.
+pub const BATCH_ROWS: usize = 4;
 
 /// The parts of a draw the engine times: reading the text, the flow head's solves, the local encoder, and the
 /// language models' steps.
@@ -139,14 +144,6 @@ impl VoxGenerator {
         if out.stop == generator::Stop::Cancelled {
             return Ok(CancelOutcome::Stopped);
         }
-        let mut frames = vec![0f32; out.latents.len()];
-        for (patch, to) in out
-            .latents
-            .chunks_exact(dim * per_patch)
-            .zip(frames.chunks_exact_mut(dim * per_patch))
-        {
-            by_frame(patch, dim, per_patch, to);
-        }
         if events.level() > 0 {
             for (i, (patch, scores)) in out
                 .latents
@@ -163,7 +160,22 @@ impl VoxGenerator {
                 });
             }
         }
-        Ok(CancelOutcome::Completed(Generated {
+        Ok(CancelOutcome::Completed(self.generated(&out)))
+    }
+
+    /// What the pipeline is handed for a finished draw: its patches frame by frame, and why it ended.
+    fn generated(&self, out: &Output) -> Generated {
+        let c = &self.model.config;
+        let (dim, per_patch) = (c.feat_dim as usize, c.patch_size as usize);
+        let mut frames = vec![0f32; out.latents.len()];
+        for (patch, to) in out
+            .latents
+            .chunks_exact(dim * per_patch)
+            .zip(frames.chunks_exact_mut(dim * per_patch))
+        {
+            by_frame(patch, dim, per_patch, to);
+        }
+        Generated {
             units: Units::Latents(Latents {
                 dim: dim as u16,
                 frames,
@@ -172,7 +184,73 @@ impl VoxGenerator {
                 generator::Stop::Cap => Stop::Cap,
                 _ => Stop::Eos,
             },
-        }))
+        }
+    }
+
+    /// Draw several chunks together, [`BATCH_ROWS`] at a time, each later chunk taking the row of the first to
+    /// stop.
+    fn draw_batch(
+        &mut self,
+        reqs: &[ChunkRequest<'_>],
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(usize, UnitsRef<'_>),
+        on_row_end: &mut dyn FnMut(usize, &Generated),
+    ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
+        let c = &self.model.config;
+        let (dim, per_patch) = (c.feat_dim as usize, c.patch_size as usize);
+        let mut tokens = Vec::with_capacity(reqs.len());
+        let mut settings = Vec::with_capacity(reqs.len());
+        for req in reqs {
+            refuse_instruction(req, FAMILY)?;
+            ggtts_core::steer::refuse_steer(req, FAMILY)?;
+            let t = self.tokenizer.request(req.text);
+            settings.push(self.settings_for(t.len())?);
+            tokens.push(t);
+        }
+        let requests: Vec<generator::Request<'_>> = tokens
+            .iter()
+            .zip(&settings)
+            .map(|(tokens, settings)| generator::Request { tokens, settings })
+            .collect();
+        let mut seeded: Vec<Seeded> = reqs.iter().map(|r| Seeded(r.seed)).collect();
+        let mut noises: Vec<&mut dyn Noise> = seeded.iter_mut().map(|s| s as &mut dyn Noise).collect();
+        let never = CancelSignal::new();
+        let mut framed = vec![0f32; dim * per_patch];
+        let mut ended: Vec<(Output, usize)> = Vec::new();
+        let this = &*self;
+        let outs = this
+            .model
+            .generate_rows(
+                &requests,
+                BATCH_ROWS,
+                &mut noises,
+                cancel.unwrap_or(&never),
+                &mut |i, _, patch| {
+                    by_frame(patch, dim, per_patch, &mut framed);
+                    on_frame(
+                        i,
+                        UnitsRef::Latents {
+                            dim: dim as u16,
+                            frames: &framed,
+                        },
+                    );
+                },
+                &mut |i, out| {
+                    // A cancelled draw is not handed on: the call gives no results for it.
+                    if out.stop != generator::Stop::Cancelled {
+                        on_row_end(i, &this.generated(out));
+                    }
+                    ended.push((out.clone(), i));
+                },
+            )
+            .map_err(EngineError)?;
+        for (out, i) in &ended {
+            self.record(out, &settings[*i]);
+        }
+        Ok(match outs {
+            Some(outs) => CancelOutcome::Completed(outs.iter().map(|o| self.generated(o)).collect()),
+            None => CancelOutcome::Stopped,
+        })
     }
 
     /// Add a draw's times to the ones not yet taken.
@@ -280,6 +358,24 @@ impl ChunkGenerator for VoxGenerator {
         Self::refuse_hooks(hooks)?;
         self.draw(req, events, cancel, on_frame)
     }
+
+    fn batch_rows(&self) -> usize {
+        BATCH_ROWS
+    }
+
+    fn batch_refills(&self) -> bool {
+        true
+    }
+
+    fn generate_batch(
+        &mut self,
+        reqs: &[ChunkRequest<'_>],
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(usize, UnitsRef<'_>),
+        on_row_end: &mut dyn FnMut(usize, &Generated),
+    ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
+        self.draw_batch(reqs, cancel, on_frame, on_row_end)
+    }
 }
 
 /// The decoder half: latent frames to audio.
@@ -298,7 +394,18 @@ impl VoxDecoder {
     }
 }
 
+// SAFETY: a `VoxDecoder` is its `Vae`, and a `Vae` is the only owner of everything it points at: its backend (the
+// `Rc` is made in `VoxCpm::open` and moved in, never cloned out), its scheduler, and its own copy of the decoder's
+// weights. Nothing in it is shared with the generator, which has a backend of its own, and ggml's contexts and CPU
+// backends are not tied to the thread that made them. So moving the whole decoder to another thread, or lending it
+// to one for a read, moves every reference to that state together.
+unsafe impl Send for VoxDecoder {}
+
 impl ChunkDecoder for VoxDecoder {
+    fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {
+        Some(self)
+    }
+
     fn decode(&mut self, req: &DecodeRequest<'_>) -> Result<Pcm, EngineError> {
         let latents = req.units.latents_for(DECODER, self.dim())?;
         Ok(Pcm {
@@ -308,7 +415,7 @@ impl ChunkDecoder for VoxDecoder {
     }
 
     fn contract(&mut self) -> DecodeContract {
-        DecodeContract::carried(self.block_frames(), self.vae.sample_rate())
+        DecodeContract::carried(self.block_frames(), self.vae.sample_rate()).on_another_thread()
     }
 
     fn carried_block(&mut self, state: &mut CarriedState, units: &Units, pos: usize) -> Result<Vec<f32>, EngineError> {

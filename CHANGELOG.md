@@ -26,6 +26,12 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
   takes no style instruction, steering, speaker or cloned voice, and refuses each by name.
 - `--stream-unit frame` plays a chunk as it is made: the decoder is causal, so the audio is the same samples as the
   chunk decoded whole.
+- It runs every scheduler. `--scheduler overlapped` decodes a chunk on its own thread while the next is drawn, and is
+  what `auto` picks. `--scheduler batched` draws four chunks a pass, a chunk that stops handing its row to the next,
+  and decodes each row patch by patch as it is made (`--batch-decode carried`, which `auto` picks). A chunk drawn in
+  a batch is the chunk drawn alone. On a desktop CPU a batched story read 19% faster than a sequential one on VoxCPM
+  1.5 and 11% faster on VoxCPM2, most of it from decoding on another thread; `crates/ggtts-voxcpm/DESIGN.md` has the
+  timings for one, two and four rows.
 - Its story profile is a draft (`draft/voxcpm`); `crates/ggtts-voxcpm/DESIGN.md` says where each number comes from.
 - `--temperature` and `--max-frames` were Qwen3-TTS's alone and are now refused by an engine that does not declare
   them naming both engines that do.

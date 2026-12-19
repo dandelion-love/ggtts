@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use common::{scatter, tiny};
 use ggtts_core::cancel::CancelSignal;
 use ggtts_voxcpm::backend::Backend;
-use ggtts_voxcpm::generator::{Model, Output, Settings, Stop};
+use ggtts_voxcpm::generator::{Model, Output, Request, Settings, Stop};
 use ggtts_voxcpm::layout::Version;
 use ggtts_voxcpm::noise::{Injected, Noise, Seeded};
 
@@ -247,4 +247,208 @@ fn a_file_that_ends_inside_a_tensor_is_refused_at_load() {
     std::fs::write(&cut, &bytes[..last as usize + 4]).unwrap();
     let err = Model::load(&cut, Backend::cpu(1).unwrap()).map(|_| ()).unwrap_err();
     assert!(err.contains("the file ends before"), "{err}");
+}
+
+// ── several requests together ──
+
+/// Four texts of different lengths, so the rows of a batch sit at different positions.
+const TEXTS: [&[u32]; 4] = [&[3, 7, 1, 10], &[5, 2, 10], &[9, 4, 6, 8, 2, 10], &[1, 10]];
+
+/// What a batch gave: each request's output, the order they ended in, and every patch handed out.
+struct Batch {
+    outs: Option<Vec<Output>>,
+    ended: Vec<(usize, Stop, usize)>,
+    patches: Vec<(usize, usize)>,
+}
+
+fn batch(model: &Model, caps: &[usize], rows: usize, cancel_after: Option<usize>) -> Batch {
+    let settings: Vec<Settings> = caps.iter().map(|c| settings(*c)).collect();
+    let requests: Vec<Request<'_>> = settings
+        .iter()
+        .enumerate()
+        .map(|(i, settings)| Request {
+            tokens: TEXTS[i],
+            settings,
+        })
+        .collect();
+    let mut seeded: Vec<Seeded> = (0..caps.len()).map(|i| Seeded(40 + i as u64)).collect();
+    let mut noises: Vec<&mut dyn Noise> = seeded.iter_mut().map(|s| s as &mut dyn Noise).collect();
+    let cancel = CancelSignal::new();
+    let (mut ended, mut patches) = (Vec::new(), Vec::new());
+    let outs = model
+        .generate_rows(
+            &requests,
+            rows,
+            &mut noises,
+            &cancel,
+            &mut |request, i, _| {
+                patches.push((request, i));
+                if cancel_after == Some(patches.len()) {
+                    cancel.cancel();
+                }
+            },
+            &mut |request, out| ended.push((request, out.stop, out.patches)),
+        )
+        .unwrap();
+    Batch { outs, ended, patches }
+}
+
+fn alone(model: &Model, request: usize, cap: usize) -> Output {
+    model
+        .generate(
+            TEXTS[request],
+            &settings(cap),
+            &mut Seeded(40 + request as u64),
+            &CancelSignal::new(),
+            |_, _| {},
+        )
+        .unwrap()
+}
+
+/// The largest difference between two draws' latents, which must be the same length.
+fn apart(a: &Output, b: &Output) -> f32 {
+    assert_eq!(a.latents.len(), b.latents.len());
+    a.latents
+        .iter()
+        .zip(&b.latents)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max)
+}
+
+/// How far a row of a batch may sit from the same request drawn alone. The arithmetic of a row is the same in
+/// either, so this is room for the last bits only; latents are of order 1.
+const ROW_TOLERANCE: f32 = 1e-5;
+
+#[test]
+fn each_row_of_a_batch_is_the_request_drawn_alone() {
+    for version in [Version::One, Version::Two] {
+        let model = load(version);
+        let caps = [5, 3, 6, 4];
+        for rows in [2, 4] {
+            let b = batch(&model, &caps, rows, None);
+            let outs = b.outs.expect("an uncancelled batch gives its outputs");
+            assert_eq!(outs.len(), 4);
+            for (i, out) in outs.iter().enumerate() {
+                let solo = alone(&model, i, caps[i]);
+                assert_eq!(
+                    (out.patches, out.stop),
+                    (caps[i], Stop::Cap),
+                    "request {i} at {rows} rows"
+                );
+                let d = apart(out, &solo);
+                assert!(
+                    d <= ROW_TOLERANCE,
+                    "request {i} at {rows} rows is {d} from its solo draw"
+                );
+                // What the stop head and the quantiser said for the row is the solo draw's too.
+                assert_eq!(out.stop_scores.len(), solo.stop_scores.len());
+                for (a, s) in out.stop_scores.iter().zip(&solo.stop_scores) {
+                    assert!((a[0] - s[0]).abs() <= 1e-4 && (a[1] - s[1]).abs() <= 1e-4);
+                }
+                assert_eq!(out.quantiser_margins.len(), solo.quantiser_margins.len());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_batch_of_one_row_is_the_requests_one_after_another() {
+    let model = load(Version::One);
+    let caps = [3, 2, 4];
+    let b = batch(&model, &caps, 1, None);
+    let outs = b.outs.unwrap();
+    for (i, out) in outs.iter().enumerate() {
+        assert_eq!(out.latents, alone(&model, i, caps[i]).latents, "request {i}");
+    }
+    let order: Vec<usize> = b.ended.iter().map(|e| e.0).collect();
+    assert_eq!(order, [0, 1, 2]);
+}
+
+#[test]
+fn a_row_that_stops_is_refilled_and_its_end_is_told_at_once() {
+    for version in [Version::One, Version::Two] {
+        let model = load(version);
+        // Two rows, four requests: the second ends first and the third takes its row, then the first ends and the
+        // fourth takes that one.
+        let caps = [4, 2, 5, 1];
+        let b = batch(&model, &caps, 2, None);
+        let order: Vec<(usize, usize)> = b.ended.iter().map(|e| (e.0, e.2)).collect();
+        assert_eq!(order, [(1, 2), (0, 4), (3, 1), (2, 5)]);
+        // Each pass hands out one patch a live row, rows in the order they were started.
+        assert_eq!(
+            b.patches,
+            [
+                (0, 0),
+                (1, 0),
+                (0, 1),
+                (1, 1),
+                (0, 2),
+                (2, 0),
+                (0, 3),
+                (2, 1),
+                (2, 2),
+                (3, 0),
+                (2, 3),
+                (2, 4)
+            ]
+        );
+        let outs = b.outs.unwrap();
+        for (i, out) in outs.iter().enumerate() {
+            let d = apart(out, &alone(&model, i, caps[i]));
+            assert!(d <= ROW_TOLERANCE, "refilled request {i} is {d} from its solo draw");
+        }
+    }
+}
+
+#[test]
+fn a_cancelled_batch_stops_within_a_pass_and_gives_no_outputs() {
+    let model = load(Version::One);
+    // Cancelled as the third patch is handed out: the second pass's first row. The pass finishes its rows and no
+    // third pass starts.
+    let b = batch(&model, &[6, 6, 6], 2, Some(3));
+    assert!(b.outs.is_none());
+    assert_eq!(b.patches, [(0, 0), (1, 0), (0, 1), (1, 1)]);
+    // Both rows being drawn end as cancelled, with what they had; the request not yet started is never told.
+    assert_eq!(b.ended, [(0, Stop::Cancelled, 2), (1, Stop::Cancelled, 2)]);
+}
+
+#[test]
+fn a_batch_the_model_cannot_draw_is_refused_saying_why() {
+    let model = load(Version::One);
+    let (a, b) = (
+        settings(2),
+        Settings {
+            steps: 5,
+            ..settings(2)
+        },
+    );
+    let requests = [
+        Request {
+            tokens: TEXTS[0],
+            settings: &a,
+        },
+        Request {
+            tokens: TEXTS[1],
+            settings: &b,
+        },
+    ];
+    let cancel = CancelSignal::new();
+    let run = |requests: &[Request<'_>], rows: usize, noises: usize| {
+        let mut seeded: Vec<Seeded> = (0..noises).map(|i| Seeded(i as u64)).collect();
+        let mut noises: Vec<&mut dyn Noise> = seeded.iter_mut().map(|s| s as &mut dyn Noise).collect();
+        model
+            .generate_rows(requests, rows, &mut noises, &cancel, &mut |_, _, _| {}, &mut |_, _| {})
+            .map(|o| o.map(|o| o.len()))
+    };
+    let err = run(&requests, 2, 2).unwrap_err();
+    assert!(
+        err.contains("share the flow's steps, guidance and temperature"),
+        "{err}"
+    );
+    assert!(run(&requests[..1], 0, 1).unwrap_err().contains("at least one row"));
+    assert!(run(&requests[..1], 2, 2)
+        .unwrap_err()
+        .contains("1 requests were given 2 noise sources"));
+    // No requests is no work.
+    assert_eq!(run(&[], 2, 0).unwrap(), Some(0));
 }

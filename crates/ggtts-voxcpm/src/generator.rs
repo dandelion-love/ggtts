@@ -287,66 +287,102 @@ impl<'m> Graph<'m> {
         }
     }
 
-    /// Run a stack over `x` (`[hidden, n]`) and give its normed output, the same shape.
+    /// Run a stack over `x` and give its normed output, the same shape. `x` holds one sequence for each entry of
+    /// `rows`, side by side: `[hidden, n * rows]`, every sequence `n` positions.
     ///
-    /// With a cache, the stack is causal: its positions follow the cache's, their keys and values are written to
-    /// it, and each position sees the cache up to itself. Without one, every position sees every other.
-    fn stack(&mut self, w: &Weights, mut x: T, cache: Option<&Cache>) -> T {
+    /// The weights are read once for all rows: each matrix product takes every row's columns together. Only
+    /// attention is per row, since a position sees its own row alone.
+    ///
+    /// A row with a cache is causal: its positions follow the cache's, their keys and values are written to it, and
+    /// each position sees the cache up to itself. A row without one sees all of its own positions.
+    fn stack(&mut self, w: &Weights, mut x: T, rows: &[Option<&Cache>]) -> T {
         let s = &w.shape;
-        let n = unsafe { (*x).ne[1] } as usize;
-        let from = cache.map_or(0, |c| c.used);
-        let seen = from + n;
+        let r = rows.len();
+        let n = unsafe { (*x).ne[1] } as usize / r;
         let (hd, nh, nkv, ni) = (s.head_dim as i64, s.heads as i64, s.kv_heads as i64, n as i64);
-        let rot = w.rope.then(|| self.rotary(from, n));
-        let mask = match cache {
-            Some(_) if n > 1 => {
-                let mut m = vec![0f32; seen * n];
-                for i in 0..n {
-                    for j in from + i + 1..seen {
-                        m[i * seen + j] = f32::NEG_INFINITY;
-                    }
+        // Each row's place: where its positions start, its rotary table and its mask.
+        let mut tables: Vec<(usize, (T, T))> = Vec::new();
+        let mut places = Vec::with_capacity(r);
+        for cache in rows {
+            let from = cache.map_or(0, |c| c.used);
+            let seen = from + n;
+            let rot = w.rope.then(|| match tables.iter().find(|(f, _)| *f == from) {
+                Some((_, table)) => *table,
+                None => {
+                    let table = self.rotary(from, n);
+                    tables.push((from, table));
+                    table
                 }
-                self.input(&[seen, n], &m)
-            }
-            _ => ptr::null_mut(),
-        };
+            });
+            let mask = match cache {
+                Some(_) if n > 1 => {
+                    let mut m = vec![0f32; seen * n];
+                    for i in 0..n {
+                        for j in from + i + 1..seen {
+                            m[i * seen + j] = f32::NEG_INFINITY;
+                        }
+                    }
+                    self.input(&[seen, n], &m)
+                }
+                _ => ptr::null_mut(),
+            };
+            places.push((from, seen, rot, mask));
+        }
         let scale = 1.0 / (s.head_dim as f32).sqrt();
         let c = self.ctx;
         unsafe {
+            // Row `ri`'s columns of a product over every row, as `[head_dim, heads, n]`.
+            let part = |all: T, heads: i64, ri: usize| {
+                let own = match r {
+                    1 => all,
+                    _ => g::ggml_view_2d(c, all, (*all).ne[0], ni, (*all).nb[1], ri * n * (*all).nb[1]),
+                };
+                g::ggml_reshape_3d(c, own, hd, heads, ni)
+            };
             for (l, ly) in w.layers.iter().enumerate() {
                 let h = self.norm(x, ly.attn_norm);
-                let mut q = g::ggml_reshape_3d(c, g::ggml_mul_mat(c, ly.q, h), hd, nh, ni);
-                let mut k = g::ggml_reshape_3d(c, g::ggml_mul_mat(c, ly.k, h), hd, nkv, ni);
-                let v = g::ggml_reshape_3d(c, g::ggml_mul_mat(c, ly.v, h), hd, nkv, ni);
-                if let Some((cos, sin)) = rot {
-                    q = self.rotate(q, cos, sin);
-                    k = self.rotate(k, cos, sin);
-                }
-                let (keys, values) = match cache {
-                    Some(cache) => {
-                        let (ck, cv) = (cache.k[l], cache.v[l]);
-                        let (nb1, nb2) = ((*ck).nb[1], (*ck).nb[2]);
-                        let kdst = g::ggml_view_3d(c, ck, hd, nkv, ni, nb1, nb2, from * nb2);
-                        let vdst = g::ggml_view_3d(c, cv, hd, nkv, ni, nb1, nb2, from * nb2);
-                        g::ggml_build_forward_expand(self.gf, g::ggml_cpy(c, k, kdst));
-                        g::ggml_build_forward_expand(self.gf, g::ggml_cpy(c, v, vdst));
-                        (
-                            g::ggml_view_3d(c, ck, hd, nkv, seen as i64, nb1, nb2, 0),
-                            g::ggml_view_3d(c, cv, hd, nkv, seen as i64, nb1, nb2, 0),
-                        )
+                let q_all = g::ggml_mul_mat(c, ly.q, h);
+                let k_all = g::ggml_mul_mat(c, ly.k, h);
+                let v_all = g::ggml_mul_mat(c, ly.v, h);
+                let mut att_all: T = ptr::null_mut();
+                for (ri, (cache, (from, seen, rot, mask))) in rows.iter().zip(&places).enumerate() {
+                    let mut q = part(q_all, nh, ri);
+                    let mut k = part(k_all, nkv, ri);
+                    let v = part(v_all, nkv, ri);
+                    if let Some((cos, sin)) = *rot {
+                        q = self.rotate(q, cos, sin);
+                        k = self.rotate(k, cos, sin);
                     }
-                    None => (k, v),
-                };
-                // A query head reads the key-value head it shares: head h reads h / (heads / kv_heads).
-                let qp = g::ggml_permute(c, q, 0, 2, 1, 3); // [hd, n, heads]
-                let kp = g::ggml_permute(c, keys, 0, 2, 1, 3); // [hd, seen, kv]
-                let kq = g::ggml_mul_mat(c, kp, qp); // [seen, n, heads]
-                let kq = g::ggml_soft_max_ext(c, kq, mask, scale, 0.0);
-                let vt = g::ggml_cont(c, g::ggml_permute(c, values, 1, 2, 0, 3)); // [seen, hd, kv]
-                let kqv = g::ggml_mul_mat(c, vt, kq); // [hd, n, heads]
-                let att = g::ggml_cont(c, g::ggml_permute(c, kqv, 0, 2, 1, 3)); // [hd, heads, n]
-                let att = g::ggml_reshape_2d(c, att, hd * nh, ni);
-                x = g::ggml_add(c, x, g::ggml_mul_mat(c, ly.o, att));
+                    let (keys, values) = match cache {
+                        Some(cache) => {
+                            let (ck, cv) = (cache.k[l], cache.v[l]);
+                            let (nb1, nb2) = ((*ck).nb[1], (*ck).nb[2]);
+                            let kdst = g::ggml_view_3d(c, ck, hd, nkv, ni, nb1, nb2, from * nb2);
+                            let vdst = g::ggml_view_3d(c, cv, hd, nkv, ni, nb1, nb2, from * nb2);
+                            g::ggml_build_forward_expand(self.gf, g::ggml_cpy(c, k, kdst));
+                            g::ggml_build_forward_expand(self.gf, g::ggml_cpy(c, v, vdst));
+                            (
+                                g::ggml_view_3d(c, ck, hd, nkv, *seen as i64, nb1, nb2, 0),
+                                g::ggml_view_3d(c, cv, hd, nkv, *seen as i64, nb1, nb2, 0),
+                            )
+                        }
+                        None => (k, v),
+                    };
+                    // A query head reads the key-value head it shares: head h reads h / (heads / kv_heads).
+                    let qp = g::ggml_permute(c, q, 0, 2, 1, 3); // [hd, n, heads]
+                    let kp = g::ggml_permute(c, keys, 0, 2, 1, 3); // [hd, seen, kv]
+                    let kq = g::ggml_mul_mat(c, kp, qp); // [seen, n, heads]
+                    let kq = g::ggml_soft_max_ext(c, kq, *mask, scale, 0.0);
+                    let vt = g::ggml_cont(c, g::ggml_permute(c, values, 1, 2, 0, 3)); // [seen, hd, kv]
+                    let kqv = g::ggml_mul_mat(c, vt, kq); // [hd, n, heads]
+                    let att = g::ggml_cont(c, g::ggml_permute(c, kqv, 0, 2, 1, 3)); // [hd, heads, n]
+                    let att = g::ggml_reshape_2d(c, att, hd * nh, ni);
+                    att_all = match att_all.is_null() {
+                        true => att,
+                        false => g::ggml_concat(c, att_all, att, 1),
+                    };
+                }
+                x = g::ggml_add(c, x, g::ggml_mul_mat(c, ly.o, att_all));
                 let h = self.norm(x, ly.ffn_norm);
                 let gate = g::ggml_silu(c, g::ggml_mul_mat(c, ly.gate, h));
                 let a = g::ggml_mul(c, gate, g::ggml_mul_mat(c, ly.up, h));
@@ -465,6 +501,14 @@ impl Settings {
             max_patches: (text_tokens * 6 + 10).min(2000),
         }
     }
+}
+
+/// One request of a batch ([`Model::generate_rows`]): the text's tokens, then the audio-start token, and how the
+/// draw is steered and capped.
+#[derive(Debug, Clone, Copy)]
+pub struct Request<'a> {
+    pub tokens: &'a [u32],
+    pub settings: &'a Settings,
 }
 
 /// Why generation ended.
@@ -627,7 +671,7 @@ impl Model {
         let ids: Vec<i32> = tokens.iter().map(|t| *t as i32).collect();
         let ids = gr.ids(&ids);
         let x = unsafe { g::ggml_get_rows(gr.ctx, self.embed, ids) };
-        let read = gr.stack(&self.base, x, Some(base));
+        let read = gr.stack(&self.base, x, &[Some(&*base)]);
         // Text positions are not quantised, and carry no audio embedding.
         let into_residual = match self.fusion {
             None => read,
@@ -636,7 +680,7 @@ impl Model {
                 gr.linear(fusion, unsafe { g::ggml_concat(gr.ctx, read, silent, 0) })
             }
         };
-        let detail = gr.stack(&self.residual, into_residual, Some(residual));
+        let detail = gr.stack(&self.residual, into_residual, &[Some(&*residual)]);
         let lm = gr.output(gr.column(read, n - 1));
         let res = gr.output(gr.column(detail, n - 1));
         let (steer, stop) = gr.heads(lm, res);
@@ -647,55 +691,98 @@ impl Model {
             .map_err(|_| "the text graph gave the wrong outputs".to_string())
     }
 
-    /// One step of both language models on a finished patch's embedding.
-    /// Gives the steering and the stop scores for the next patch, and the quantiser's levels before rounding.
-    fn step(&self, embedding: &[f32], base: &mut Cache, residual: &mut Cache) -> Result<[Vec<f32>; 3], String> {
+    /// One step of both language models for every row, on each row's finished patch's embedding (`embeddings` holds
+    /// them one after another). Each row has its own caches, at its own position.
+    /// Gives, for each row, the steering and the stop scores for its next patch, and the quantiser's levels before
+    /// rounding.
+    fn step(&self, embeddings: &[f32], caches: &mut [(&mut Cache, &mut Cache)]) -> Result<Vec<[Vec<f32>; 3]>, String> {
         let hidden = self.config.base_lm.hidden as usize;
+        let r = caches.len();
         let mut gr = Graph::new(self)?;
-        let x = gr.input(&[hidden, 1], embedding);
-        let read = gr.stack(&self.base, x, Some(base));
+        let x = gr.input(&[hidden, r], embeddings);
+        let base: Vec<Option<&Cache>> = caches.iter().map(|(b, _)| Some(&**b)).collect();
+        let read = gr.stack(&self.base, x, &base);
         let (lm, levels) = gr.quantise(read);
         let into_residual = match self.fusion {
             None => unsafe { g::ggml_add(gr.ctx, lm, x) },
             Some(fusion) => gr.linear(fusion, unsafe { g::ggml_concat(gr.ctx, lm, x, 0) }),
         };
-        let detail = gr.stack(&self.residual, into_residual, Some(residual));
-        let (steer, stop) = gr.heads(lm, detail);
-        let out = gr.run(&[steer, stop, levels])?;
-        base.used += 1;
-        residual.used += 1;
-        out.try_into()
-            .map_err(|_| "the step graph gave the wrong outputs".to_string())
+        let residual: Vec<Option<&Cache>> = caches.iter().map(|(_, d)| Some(&**d)).collect();
+        let detail = gr.stack(&self.residual, into_residual, &residual);
+        let mut outs = Vec::with_capacity(2 * r + 1);
+        for ri in 0..r {
+            let (steer, stop) = match r {
+                1 => gr.heads(lm, detail),
+                _ => gr.heads(gr.column(lm, ri), gr.column(detail, ri)),
+            };
+            outs.extend([steer, stop]);
+        }
+        outs.push(levels);
+        let mut out = gr.run(&outs)?;
+        let levels = out.pop().ok_or("the step graph gave no outputs")?;
+        let width = levels.len() / r;
+        for (b, d) in caches.iter_mut() {
+            b.used += 1;
+            d.used += 1;
+        }
+        let mut out = out.into_iter();
+        Ok((0..r)
+            .map(|ri| {
+                let steer = out.next().unwrap_or_default();
+                let stop = out.next().unwrap_or_default();
+                [steer, stop, levels[ri * width..(ri + 1) * width].to_vec()]
+            })
+            .collect())
     }
 
-    /// The local encoder: a patch (`[feat_dim, patch_size]`, frame by frame) to one language-model embedding.
-    fn encode(&self, patch: &[f32]) -> Result<Vec<f32>, String> {
+    /// The local encoder: each row's patch (`[feat_dim, patch_size]`, frame by frame, one after another in
+    /// `patches`) to one language-model embedding, given one after another.
+    fn encode(&self, patches: &[f32], r: usize) -> Result<Vec<f32>, String> {
         let c = &self.config;
+        let frames = c.patch_size as usize;
         let mut gr = Graph::new(self)?;
-        let x = gr.input(&[c.feat_dim as usize, c.patch_size as usize], patch);
+        let x = gr.input(&[c.feat_dim as usize, frames * r], patches);
         let x = gr.linear(self.encoder_in, x);
-        let x = gr.beside(gr.as_column(self.special), x);
-        let read = gr.stack(&self.encoder, x, None);
-        let out = gr.output(gr.linear(self.enc_to_lm, gr.column(read, 0)));
-        Ok(gr.run(&[out])?.remove(0))
+        let mut seq: T = ptr::null_mut();
+        for ri in 0..r {
+            let own = match r {
+                1 => x,
+                _ => gr.columns(x, ri * frames, frames),
+            };
+            let one = gr.beside(gr.as_column(self.special), own);
+            seq = match seq.is_null() {
+                true => one,
+                false => gr.beside(seq, one),
+            };
+        }
+        let read = gr.stack(&self.encoder, seq, &vec![None; r]);
+        let outs: Vec<T> = (0..r)
+            .map(|ri| gr.output(gr.linear(self.enc_to_lm, gr.column(read, ri * (frames + 1)))))
+            .collect();
+        Ok(gr.run(&outs)?.concat())
     }
 
-    /// The flow head's velocity for the noisy patch `x` at time `t`: with the steering, and when `both` also
-    /// without it. Patches are `[feat_dim, patch_size]`, frame by frame.
+    /// The flow head's velocity for every row's noisy patch at time `t`: with the row's steering, and when `both`
+    /// also without it. `x` and `previous` hold the rows' patches one after another, each `[feat_dim, patch_size]`,
+    /// frame by frame. Gives, for each row in turn, the steered velocity and then (when `both`) the unsteered one.
+    ///
+    /// Every row, steered and unsteered, is one sequence of a single pass over the flow head: `rows` sequences, or
+    /// twice that under guidance.
     fn velocity(
         &self,
         x: &[f32],
         previous: &[f32],
-        steer: &[f32],
+        steers: &[&[f32]],
         t: f32,
         both: bool,
     ) -> Result<Vec<Vec<f32>>, String> {
         let c = &self.config;
         let (feat, frames, width) = (c.feat_dim as usize, c.patch_size as usize, c.flow.hidden as usize);
+        let r = steers.len();
         let mut gr = Graph::new(self)?;
         let ctx = gr.ctx;
-        let x = gr.input(&[feat, frames], x);
-        let previous = gr.input(&[feat, frames], previous);
+        let x = gr.input(&[feat, frames * r], x);
+        let previous = gr.input(&[feat, frames * r], previous);
         let embed = |gr: &mut Graph, t: f32, mlp: &[Linear; 2]| {
             let e = gr.input(&[width], &solver::time_embedding(t, width));
             let h = unsafe { g::ggml_silu(ctx, gr.linear(mlp[0], e)) };
@@ -705,36 +792,55 @@ impl Model {
         let time = embed(&mut gr, t, &self.time);
         let delta = embed(&mut gr, 0.0, &self.delta_time);
         let time = unsafe { g::ggml_add(ctx, time, delta) };
-        let tail = gr.beside(gr.linear(self.flow_cond, previous), gr.linear(self.flow_in, x));
-        let mut outs = Vec::new();
-        for with in [true, false].into_iter().take(if both { 2 } else { 1 }) {
-            let head = match c.version {
-                // One token: the steering and the time, added.
-                Version::One => {
-                    let token = match with {
-                        true => {
-                            let s = gr.input(&[width], steer);
-                            unsafe { g::ggml_add(ctx, s, time) }
-                        }
-                        false => time,
-                    };
-                    gr.as_column(token)
-                }
-                // The steering's own tokens, then the time.
-                Version::Two => {
-                    let tokens = steer.len() / width;
-                    let s = match with {
-                        true => gr.input(&[width, tokens], steer),
-                        false => gr.input(&[width, tokens], &vec![0f32; steer.len()]),
-                    };
-                    gr.beside(s, gr.as_column(time))
-                }
+        let cond = gr.linear(self.flow_cond, previous);
+        let noisy = gr.linear(self.flow_in, x);
+        let mut seq: T = ptr::null_mut();
+        let mut lead = 0;
+        for (ri, steer) in steers.iter().enumerate() {
+            let tail = match r {
+                1 => gr.beside(cond, noisy),
+                _ => gr.beside(
+                    gr.columns(cond, ri * frames, frames),
+                    gr.columns(noisy, ri * frames, frames),
+                ),
             };
-            let lead = unsafe { (*head).ne[1] } as usize + frames;
-            let seq = gr.beside(head, tail);
-            let read = gr.stack(&self.flow, seq, None);
-            outs.push(gr.output(gr.linear(self.flow_out, gr.columns(read, lead, frames))));
+            for with in [true, false].into_iter().take(if both { 2 } else { 1 }) {
+                let head = match c.version {
+                    // One token: the steering and the time, added.
+                    Version::One => {
+                        let token = match with {
+                            true => {
+                                let s = gr.input(&[width], steer);
+                                unsafe { g::ggml_add(ctx, s, time) }
+                            }
+                            false => time,
+                        };
+                        gr.as_column(token)
+                    }
+                    // The steering's own tokens, then the time.
+                    Version::Two => {
+                        let tokens = steer.len() / width;
+                        let s = match with {
+                            true => gr.input(&[width, tokens], steer),
+                            false => gr.input(&[width, tokens], &vec![0f32; steer.len()]),
+                        };
+                        gr.beside(s, gr.as_column(time))
+                    }
+                };
+                lead = unsafe { (*head).ne[1] } as usize + frames;
+                let one = gr.beside(head, tail);
+                seq = match seq.is_null() {
+                    true => one,
+                    false => gr.beside(seq, one),
+                };
+            }
         }
+        let sequences = r * if both { 2 } else { 1 };
+        let read = gr.stack(&self.flow, seq, &vec![None; sequences]);
+        let n = lead + frames;
+        let outs: Vec<T> = (0..sequences)
+            .map(|si| gr.output(gr.linear(self.flow_out, gr.columns(read, si * n + lead, frames))))
+            .collect();
         gr.run(&outs)
     }
 
@@ -743,6 +849,8 @@ impl Model {
     /// `noise` supplies each patch's starting noise, and `cancel` is looked at before each patch. `on_patch` is
     /// called with each patch as it is finished (channel by channel, as in [`Output::latents`]); what it leaves
     /// in the patch is what is kept and what the model continues from.
+    ///
+    /// It is [`Self::generate_rows`] with one request in one row.
     pub fn generate(
         &self,
         tokens: &[u32],
@@ -751,100 +859,246 @@ impl Model {
         cancel: &CancelSignal,
         mut on_patch: impl FnMut(usize, &mut [f32]),
     ) -> Result<Output, String> {
+        let request = Request { tokens, settings };
+        let mut kept = None;
+        let cancelled = self
+            .generate_rows(
+                &[request],
+                1,
+                &mut [noise],
+                cancel,
+                &mut |_, i, patch| on_patch(i, patch),
+                &mut |_, out| kept = Some(out.clone()),
+            )?
+            .is_none();
+        debug_assert!(cancelled == kept.as_ref().is_some_and(|o| o.stop == Stop::Cancelled));
+        kept.ok_or_else(|| "the draw gave no output".to_string())
+    }
+
+    /// Generate latent patches for several requests together, `rows` of them at a time.
+    ///
+    /// Each pass makes one patch for every row: the flow head and the local encoder read every row's patch in one
+    /// graph, and so do the two language models, each row at its own position in its own caches. A request keeps
+    /// its own noise (`noises[i]`) and its own cap, so its patches are those it gives alone, to within the
+    /// arithmetic's last bits. The flow's steps, guidance and temperature are those of the first request, and a
+    /// request that asks for others is refused.
+    ///
+    /// When a request stops, `on_end(i, output)` is called at once and the next request not yet started takes its
+    /// row: its text is read alone, and it joins the next pass. `on_patch(i, patch_index, patch)` is called with
+    /// each patch as it is finished, as in [`Self::generate`].
+    ///
+    /// `cancel` is looked at before each pass. A cancelled call ends every request still being drawn with
+    /// [`Stop::Cancelled`] (through `on_end`) and gives `None`; requests that had already stopped keep the
+    /// outputs `on_end` was given. Otherwise it gives one output a request, in order.
+    pub fn generate_rows(
+        &self,
+        requests: &[Request<'_>],
+        rows: usize,
+        noises: &mut [&mut dyn Noise],
+        cancel: &CancelSignal,
+        on_patch: &mut dyn FnMut(usize, usize, &mut [f32]),
+        on_end: &mut dyn FnMut(usize, &Output),
+    ) -> Result<Option<Vec<Output>>, String> {
         let c = &self.config;
         let (feat, frames) = (c.feat_dim as usize, c.patch_size as usize);
-        if tokens.is_empty() {
-            return Err("there is no text to speak".into());
+        if rows == 0 {
+            return Err("a batch needs at least one row".into());
         }
-        if let Some(bad) = tokens.iter().find(|t| **t as u64 >= c.vocab) {
-            return Err(format!("token {bad} is not in the model's vocabulary of {}", c.vocab));
-        }
-        if settings.steps == 0 || !settings.guidance.is_finite() || !settings.temperature.is_finite() {
-            return Err("the flow needs at least one step, and finite guidance and temperature".into());
-        }
-        let room = c.max_length.min(c.max_positions);
-        let positions = tokens.len() + settings.max_patches;
-        if positions as u64 > room {
+        if noises.len() != requests.len() {
             return Err(format!(
-                "{} text tokens and {} patches are more than the model's {room} positions",
-                tokens.len(),
-                settings.max_patches
+                "{} requests were given {} noise sources",
+                requests.len(),
+                noises.len()
             ));
         }
-        let mut base = Cache::new(&self.be, &self.base, positions)?;
-        let mut residual = Cache::new(&self.be, &self.residual, positions)?;
+        let Some(first) = requests.first().map(|r| r.settings) else {
+            return Ok(Some(Vec::new()));
+        };
+        let room = c.max_length.min(c.max_positions);
+        for request in requests {
+            let (tokens, settings) = (request.tokens, request.settings);
+            if tokens.is_empty() {
+                return Err("there is no text to speak".into());
+            }
+            if let Some(bad) = tokens.iter().find(|t| **t as u64 >= c.vocab) {
+                return Err(format!("token {bad} is not in the model's vocabulary of {}", c.vocab));
+            }
+            if settings.steps == 0 || !settings.guidance.is_finite() || !settings.temperature.is_finite() {
+                return Err("the flow needs at least one step, and finite guidance and temperature".into());
+            }
+            if (settings.steps, settings.guidance, settings.temperature)
+                != (first.steps, first.guidance, first.temperature)
+            {
+                return Err("the requests of one batch share the flow's steps, guidance and temperature".into());
+            }
+            if (tokens.len() + settings.max_patches) as u64 > room {
+                return Err(format!(
+                    "{} text tokens and {} patches are more than the model's {room} positions",
+                    tokens.len(),
+                    settings.max_patches
+                ));
+            }
+        }
+        let schedule = solver::steps(first.steps);
+        let both = first.guidance != 1.0;
+        let size = feat * frames;
 
-        let started = Instant::now();
-        let [lm, res, mut steer, mut stop] = self.read_text(tokens, &mut base, &mut residual)?;
-        let timings = Timings {
-            prefill: started.elapsed(),
-            ..Timings::default()
+        // One request being drawn, in its row.
+        struct Lane {
+            request: usize,
+            base: Cache,
+            residual: Cache,
+            steer: Vec<f32>,
+            stop: Vec<f32>,
+            // The last finished patch, frame by frame; silence before the first.
+            previous: Vec<f32>,
+            // The patch being solved, frame by frame.
+            x: Vec<f32>,
+            out: Output,
+        }
+        let start = |request: usize| -> Result<Lane, String> {
+            let (tokens, settings) = (requests[request].tokens, requests[request].settings);
+            let positions = tokens.len() + settings.max_patches;
+            let mut base = Cache::new(&self.be, &self.base, positions)?;
+            let mut residual = Cache::new(&self.be, &self.residual, positions)?;
+            let started = Instant::now();
+            let [lm, res, steer, stop] = self.read_text(tokens, &mut base, &mut residual)?;
+            Ok(Lane {
+                request,
+                base,
+                residual,
+                steer,
+                stop,
+                previous: vec![0f32; size],
+                x: vec![0f32; size],
+                out: Output {
+                    latents: Vec::new(),
+                    patches: 0,
+                    stop: Stop::Cap,
+                    timings: Timings {
+                        prefill: started.elapsed(),
+                        ..Timings::default()
+                    },
+                    text_states: (lm, res),
+                    stop_scores: Vec::new(),
+                    quantiser_margins: Vec::new(),
+                },
+            })
         };
 
-        let schedule = solver::steps(settings.steps);
-        let size = feat * frames;
-        // Patches are kept frame by frame here, as the graphs read them. The first patch follows silence.
-        let mut previous = vec![0f32; size];
+        let mut done: Vec<Option<Output>> = requests.iter().map(|_| None).collect();
+        let mut next = 0;
+        let mut lanes: Vec<Lane> = Vec::with_capacity(rows);
         let mut drawn = vec![0f32; size];
         let mut velocity = vec![0f32; size];
-        let mut out = Output {
-            latents: Vec::new(),
-            patches: 0,
-            stop: Stop::Cap,
-            timings,
-            text_states: (lm, res),
-            stop_scores: Vec::new(),
-            quantiser_margins: Vec::new(),
-        };
-        for i in 0..settings.max_patches {
-            if cancel.is_cancelled() {
-                out.stop = Stop::Cancelled;
+        loop {
+            // A request with a cap of no patches ends as it starts.
+            while lanes.len() < rows && next < requests.len() {
+                let lane = start(next)?;
+                next += 1;
+                match requests[lane.request].settings.max_patches {
+                    0 => {
+                        on_end(lane.request, &lane.out);
+                        done[lane.request] = Some(lane.out);
+                    }
+                    _ => lanes.push(lane),
+                }
+            }
+            if lanes.is_empty() {
                 break;
             }
+            if cancel.is_cancelled() {
+                for mut lane in lanes {
+                    lane.out.stop = Stop::Cancelled;
+                    on_end(lane.request, &lane.out);
+                }
+                return Ok(None);
+            }
+            let live = lanes.len();
+            let share = |d: Duration| d / live as u32;
+
             let started = Instant::now();
-            noise.fill(i, &mut drawn);
-            let mut x = by_frame(&drawn, feat, frames);
-            x.iter_mut().for_each(|v| *v *= settings.temperature);
+            for lane in lanes.iter_mut() {
+                noises[lane.request].fill(lane.out.patches, &mut drawn);
+                lane.x = by_frame(&drawn, feat, frames);
+                lane.x.iter_mut().for_each(|v| *v *= first.temperature);
+            }
             for step in &schedule {
                 let Some(t) = step.ask else { continue };
+                let xs: Vec<f32> = lanes.iter().flat_map(|l| l.x.iter().copied()).collect();
+                let previous: Vec<f32> = lanes.iter().flat_map(|l| l.previous.iter().copied()).collect();
+                let steers: Vec<&[f32]> = lanes.iter().map(|l| l.steer.as_slice()).collect();
                 // At guidance 1 the guided velocity is the steered one, so the unsteered half is not asked for.
-                let asked = self.velocity(&x, &previous, &steer, t, settings.guidance != 1.0)?;
-                match asked.as_slice() {
-                    [with, without] => solver::guided(with, without, settings.guidance, &mut velocity),
-                    [with] => velocity.copy_from_slice(with),
-                    _ => return Err("the flow graph gave the wrong outputs".into()),
+                let asked = self.velocity(&xs, &previous, &steers, t, both)?;
+                if asked.len() != live * if both { 2 } else { 1 } {
+                    return Err("the flow graph gave the wrong outputs".into());
                 }
-                for (x, v) in x.iter_mut().zip(&velocity) {
-                    *x -= step.dt * v;
+                for (ri, lane) in lanes.iter_mut().enumerate() {
+                    match both {
+                        true => solver::guided(&asked[2 * ri], &asked[2 * ri + 1], first.guidance, &mut velocity),
+                        false => velocity.copy_from_slice(&asked[ri]),
+                    }
+                    for (x, v) in lane.x.iter_mut().zip(&velocity) {
+                        *x -= step.dt * v;
+                    }
                 }
             }
-            out.timings.flow += started.elapsed();
-            let mut patch = by_channel(&x, feat, frames);
-            on_patch(i, &mut patch);
-            let x = by_frame(&patch, feat, frames);
-            out.latents.extend_from_slice(&patch);
-            out.patches += 1;
-            out.stop_scores.push([stop[0], stop[1]]);
-            // The stop head's answer came with the state this patch was made from.
-            if i > settings.min_patches && stop[1] > stop[0] {
-                out.stop = Stop::Model;
-                break;
+            let flow = share(started.elapsed());
+
+            // Each row's patch is finished: hand it out, and see which rows go on.
+            let mut going = Vec::with_capacity(live);
+            for mut lane in std::mem::take(&mut lanes) {
+                let settings = requests[lane.request].settings;
+                lane.out.timings.flow += flow;
+                let i = lane.out.patches;
+                let mut patch = by_channel(&lane.x, feat, frames);
+                on_patch(lane.request, i, &mut patch);
+                lane.x = by_frame(&patch, feat, frames);
+                lane.out.latents.extend_from_slice(&patch);
+                lane.out.patches += 1;
+                lane.out.stop_scores.push([lane.stop[0], lane.stop[1]]);
+                // The stop head's answer came with the state this patch was made from.
+                let stopped = i > settings.min_patches && lane.stop[1] > lane.stop[0];
+                if stopped || i + 1 == settings.max_patches {
+                    lane.out.stop = if stopped { Stop::Model } else { Stop::Cap };
+                    on_end(lane.request, &lane.out);
+                    done[lane.request] = Some(lane.out);
+                } else {
+                    going.push(lane);
+                }
             }
-            if i + 1 == settings.max_patches {
-                break;
+            lanes = going;
+            if lanes.is_empty() {
+                continue;
             }
+            let live = lanes.len();
+            let share = |d: Duration| d / live as u32;
+
             let started = Instant::now();
-            let embedding = self.encode(&x)?;
-            out.timings.encoder += started.elapsed();
+            let patches: Vec<f32> = lanes.iter().flat_map(|l| l.x.iter().copied()).collect();
+            let embeddings = self.encode(&patches, live)?;
+            let encoder = share(started.elapsed());
             let started = Instant::now();
-            let levels;
-            [steer, stop, levels] = self.step(&embedding, &mut base, &mut residual)?;
-            let margin = levels.iter().map(|v| ((v - v.floor()) - 0.5).abs()).fold(0.5, f32::min);
-            out.quantiser_margins.push(margin);
-            out.timings.lm_step += started.elapsed();
-            previous = x;
+            let stepped = {
+                let mut caches: Vec<(&mut Cache, &mut Cache)> =
+                    lanes.iter_mut().map(|l| (&mut l.base, &mut l.residual)).collect();
+                self.step(&embeddings, &mut caches)?
+            };
+            let lm_step = share(started.elapsed());
+            for (lane, [steer, stop, levels]) in lanes.iter_mut().zip(stepped) {
+                let margin = levels.iter().map(|v| ((v - v.floor()) - 0.5).abs()).fold(0.5, f32::min);
+                lane.out.quantiser_margins.push(margin);
+                lane.out.timings.encoder += encoder;
+                lane.out.timings.lm_step += lm_step;
+                lane.steer = steer;
+                lane.stop = stop;
+                lane.previous = std::mem::take(&mut lane.x);
+            }
         }
-        Ok(out)
+        done.into_iter()
+            .map(|o| o.ok_or_else(|| "a request was never drawn".to_string()))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
     }
 }
 

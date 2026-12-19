@@ -1399,7 +1399,7 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
     if name != "qwen3-tts" {
         refuse_settings(name, speaker, instruction)?;
     }
-    if let Some(held) = test_engine(name) {
+    if let Some(held) = test_engine(name, &req.tuning) {
         if req.device != Device::Cpu {
             return Err(arg_err((wording.cpu_only)(name, req.device)));
         }
@@ -1545,9 +1545,11 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
 
 /// The test engines, which need no files: `fake`, and with the `plant` feature `panic` (generating panics), `slow`
 /// (each chunk takes a quarter second) and `panic-load` (loading panics).
-fn test_engine(name: &str) -> Option<Held> {
+fn test_engine(name: &str, tuning: &crate::Tuning) -> Option<Held> {
     match name {
-        name if ggtts_fake::is_scripted(name) => ggtts_fake::scripted(name).map(|e| Held::checked(e, None)),
+        name if ggtts_fake::is_scripted(name) => {
+            ggtts_fake::scripted_capped(name, tuning.max_frames, tuning.max_audio_s).map(|e| Held::checked(e, None))
+        }
         #[cfg(feature = "plant")]
         "panic" => Some(Held::checked(
             Box::new(planted::Panics(ggtts_fake::FakeEngine::default())),

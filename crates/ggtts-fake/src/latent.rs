@@ -115,6 +115,8 @@ pub fn samples_in_context(frames: &[f32], left: usize, lookahead: usize) -> Vec<
 #[derive(Debug, Default)]
 pub struct LatentGenerator {
     rows: usize,
+    /// The most frames one draw makes (`load.max_frames`, `load.max_audio_s`); none is no cap.
+    pub cap: Option<usize>,
     /// Every draw, in order: its text and seed.
     pub calls: Vec<(String, u64)>,
     /// Every batched pass, in order: how many chunks it drew together.
@@ -126,9 +128,19 @@ impl LatentGenerator {
         refuse_instruction(req, FAMILY)?;
         ggtts_core::steer::refuse_steer(req, FAMILY)?;
         self.calls.push((req.text.to_string(), req.seed));
+        let mut latents = latents_of(req.text, req.seed);
+        // A capped draw stops at the cap's last whole step and says so.
+        let step = usize::from(FRAMES_PER_STEP);
+        let capped = self
+            .cap
+            .map(|cap| (cap / step).max(1) * step)
+            .filter(|cap| *cap < latents.frames.len() / usize::from(DIM));
+        if let Some(cap) = capped {
+            latents.frames.truncate(cap * usize::from(DIM));
+        }
         Ok(Generated {
-            units: Units::Latents(latents_of(req.text, req.seed)),
-            stop: Stop::Eos,
+            units: Units::Latents(latents),
+            stop: if capped.is_some() { Stop::Cap } else { Stop::Eos },
         })
     }
 }
@@ -345,6 +357,12 @@ impl LatentFake {
             },
             decoder: LatentDecoder::default(),
         }
+    }
+
+    /// The same engine, each draw stopped at `frames` frames (`None`: no cap).
+    pub fn capped(mut self, frames: Option<usize>) -> Self {
+        self.generator.cap = frames;
+        self
     }
 
     /// The same engine, decoding batched draws block by block with carried state.

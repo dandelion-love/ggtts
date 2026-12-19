@@ -34,8 +34,14 @@ Then regenerate the schema and give a fixture the key:
 
 ## 2. Which engines have it: `crates/ggtts-core/src/capabilities.rs`
 
-When only some engines support the option, add a field to `Capabilities`, set it in `Capabilities::of` for the
-engines that have it, and add the key to `lacking()` in `options.rs`. `options::check` then applies the one rule
+When only some engines support the option, name the **capability key** it needs in its row (`needs:
+Some("length_cap")`). Use a key `capabilities::KEYS` already lists when the option belongs to that group; otherwise
+add a key to `KEYS` with the words a refusal uses for it. Each engine declares its keys in its registry row's
+capabilities (`crates/ggtts-core/src/engines.rs`, `Capabilities::keys`), and a loaded engine may declare fewer.
+Nothing in the core tests an engine's name: `lacking()` in `options.rs` reads the row's key and
+`Capabilities::has`, and the refusal lists the engines that declare the key, from the registry
+(`engines::declaring`). `crates/ggtts-core/tests/capability_keys.rs` fails when a row names an unknown key, or an
+engine declares a key no option needs. `options::check` then applies the one rule
 everywhere: a value given by flag or document is refused with `Capabilities::refusal`'s wording, and a value that
 came only from the environment is ignored with one warning and recorded as ignored. Give the key its own refusal
 wording in `Capabilities::refusal` when the default (`the <engine> engine has no <key>`) says too little.

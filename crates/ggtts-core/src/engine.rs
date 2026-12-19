@@ -66,8 +66,8 @@ pub fn refuse_instruction(req: &ChunkRequest<'_>, family: &str) -> Result<(), En
     match req.instruction() {
         None => Ok(()),
         Some(_) => Err(EngineError(format!(
-            "the {family} engine takes no style instruction; only qwen3-tts custom_voice (1.7B) and voice_design \
-             checkpoints do"
+            "the {family} engine takes no style instruction, which is only supported by {}",
+            crate::engines::declaring("instruction")
         ))),
     }
 }

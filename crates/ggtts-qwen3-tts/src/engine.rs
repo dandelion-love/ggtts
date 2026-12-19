@@ -682,12 +682,12 @@ impl Engine for Qwen3Tts {
         &self.profile
     }
 
-    /// Sixteen codebooks of codec tokens, one frame a step, at the codec's own frame and sample rates.
     /// A talker and its code predictor, each with its prefill.
     fn component_names(&self) -> &'static [&'static str] {
         ggtts_core::components::TALKER_COMPONENTS
     }
 
+    /// Sixteen codebooks of codec tokens, one frame a step, at the codec's own frame and sample rates.
     fn unit_format(&self) -> Option<UnitFormat> {
         let config = self.codec.decoder.config();
         Some(UnitFormat {

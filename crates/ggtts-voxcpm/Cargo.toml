@@ -61,6 +61,8 @@ ggtts-ggml-sys = { path = "../ggtts-ggml-sys", optional = true }
 serde_json.workspace = true
 # A prepared voice is named for the hash of its clip and of the model (`reference`).
 sha2 = "0.10"
+# A runtime that is passed over for the CPU is a warning in the log (`runtime`).
+tracing = "0.1.44"
 
 [dev-dependencies]
 

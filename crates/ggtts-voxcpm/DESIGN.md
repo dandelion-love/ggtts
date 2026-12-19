@@ -285,6 +285,31 @@ The reference is the engine itself. `Model::trace_flow` keeps every call a rende
 - This is one evaluation at a time. How the difference adds up over the 9 evaluations of a patch, and over the
   patches that follow from it, is not measured; nor is anything on a GPU at 16-bit precision.
 
+## Which runtime a part runs on
+
+`src/runtime.rs` holds the rule for where the decoder and the flow head run, ahead of there being a second place.
+The engine's load goes through it today and always ends on the CPU, because ggml on the CPU is the only runtime
+built.
+
+- **Named** (`load.codec_runtime`'s names: `ggml`, `litert-gpu`, `litert-gpu-fp16`): the runtime is used or the
+  load is refused, never swapped for another.
+- **Not named:** `litert-gpu-fp16`, then `litert-gpu`, then `ggml`. A runtime that does not load, or loads and
+  fails its load check, is passed over with a warning in the log saying why and what is tried next
+  (`the voxcpm decoder: litert-gpu-fp16 is not used (...); falling back to litert-gpu`). The CPU's copy is not
+  loaded when a faster one is used.
+- **The load check** (`check_decoder`): the candidate decodes three fixed blocks one after another, as the CPU
+  decoder does, and is refused when a block's audio is not finite, is the wrong length, or is further than
+  `DECODER_TOLERANCE` (1e-2, provisional until a phone GPU is measured) from the CPU's. Three blocks, so a
+  decoder that drops its carried state is caught on the second.
+
+Checked with the probes planted to fail (`runtime`'s unit tests): no GPU runtime loads, and the CPU is chosen with
+both reasons kept; a runtime fails its check and the next is taken; a named runtime that fails is refused and the
+CPU is never loaded. On the real CPU decoder (`tests/decode.rs`), the check passes the decoder against itself at
+a tolerance of zero and refuses a decoder that starts every block from nothing, at block 1.
+
+Not done: a second runtime. No option row or capability changes until one exists, so `load.codec_runtime` still
+lists `ggml` alone for this engine, and the flow head has no load check yet.
+
 ## The engine
 
 **`src/engine.rs`** puts the two halves behind the traits the shared pipeline drives, as one family, `voxcpm`, for

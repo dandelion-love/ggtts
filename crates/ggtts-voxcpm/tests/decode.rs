@@ -434,3 +434,35 @@ fn a_tiny_decoder_refuses_what_is_not_its_own() {
     let err = Vae::load(&cut, Backend::cpu(1).unwrap(), None).map(|_| ()).unwrap_err();
     assert!(err.contains("the file ends before"), "{err}");
 }
+
+/// A decoder that starts every block from nothing: the defect the load check has to catch.
+struct Forgetful(Vae);
+
+impl ggtts_voxcpm::runtime::BlockDecoder for Forgetful {
+    fn decode_block(&mut self, latents: &[f32], _: &mut Vec<Vec<f32>>) -> Result<Vec<f32>, String> {
+        self.0.decode_block(latents, &mut Vec::new())
+    }
+}
+
+#[test]
+fn the_load_check_passes_the_decoder_against_itself_and_refuses_one_that_forgets_its_state() {
+    use ggtts_voxcpm::layout::Version;
+    use ggtts_voxcpm::runtime::{check_decoder, DECODER_TOLERANCE};
+    for version in [Version::One, Version::Two] {
+        let file = tiny_file(version);
+        let load = || Vae::load(&file, Backend::cpu(2).unwrap(), Some(version)).unwrap();
+        let (mut reference, mut same) = (load(), load());
+        let (channels, frames) = (reference.latent_dim(), reference.config.patch_size as usize);
+        // The no-op: the same decoder twice is the same to the bit.
+        assert_eq!(check_decoder(&mut same, &mut reference, channels, frames, 0.0), Ok(()));
+        let err = check_decoder(
+            &mut Forgetful(load()),
+            &mut reference,
+            channels,
+            frames,
+            DECODER_TOLERANCE,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("block 1: its answer is"), "{err}");
+    }
+}

@@ -665,6 +665,12 @@ impl<'a> Graph<'a> {
     }
 }
 
+impl crate::runtime::BlockDecoder for Vae {
+    fn decode_block(&mut self, latents: &[f32], state: &mut Vec<Vec<f32>>) -> Result<Vec<f32>, String> {
+        Vae::decode_block(self, latents, state)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::half;

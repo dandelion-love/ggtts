@@ -7,6 +7,8 @@
 //! * [`tokenizer`]: the text to the tokens the model reads, from the vocabulary in the model file.
 //! * [`noise`]: the noise each patch's flow starts from, drawn from the seed in a documented order, or injected.
 //! * [`solver`]: the flow's time schedule, its time embedding and the guidance rule: arithmetic, no backend.
+//! * [`runtime`]: which runtime the decoder or the flow head runs on, the load check a runtime other than the CPU
+//!   must pass, and the rule for falling back to the CPU. No backend.
 //! * [`generator`] (with the `ggml` feature): the language models, local encoder and flow head on ggml. Text
 //!   tokens in, latent patches out, with a stop decision, a length cap, cancellation and component timings.
 //! * [`vae`] (with the `ggml` feature): the VAE decoder on ggml. Latent frames in, audio out; it is causal, so a
@@ -29,6 +31,7 @@ pub mod layout;
 pub mod noise;
 #[cfg(feature = "ggml")]
 pub mod reference;
+pub mod runtime;
 pub mod solver;
 pub mod tokenizer;
 #[cfg(feature = "ggml")]

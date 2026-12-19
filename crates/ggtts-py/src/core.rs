@@ -594,7 +594,7 @@ mod tests {
         }
         fn decode(
             &mut self,
-            codes: &ggtts_core::engine::Codes,
+            codes: &ggtts_core::engine::Units,
         ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
             self.inner.decode(codes)
         }
@@ -774,7 +774,7 @@ mod tests {
         }
         fn decode(
             &mut self,
-            codes: &ggtts_core::engine::Codes,
+            codes: &ggtts_core::engine::Units,
         ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
             self.0.decode(codes)
         }
@@ -836,7 +836,7 @@ mod tests {
             }
             fn decode(
                 &mut self,
-                codes: &ggtts_core::engine::Codes,
+                codes: &ggtts_core::engine::Units,
             ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
                 self.0.decode(codes)
             }

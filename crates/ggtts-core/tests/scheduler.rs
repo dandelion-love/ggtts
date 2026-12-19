@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::engine::{
-    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Halves, Pcm, Split,
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Engine, EngineError, EngineInfo, Generated, Halves, Pcm, Split, Units,
 };
 use ggtts_core::hooks::Hooks;
 use ggtts_core::pipeline::{
@@ -157,7 +157,7 @@ impl ChunkGenerator for FakeGenerator {
 }
 
 impl ChunkDecoder for FakeDecoder {
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
         self.0.borrow_mut().decode(codes)
     }
 }
@@ -188,7 +188,7 @@ impl Engine for Halved {
             "generate_hooked on the whole engine, not its generator half".into(),
         ))
     }
-    fn decode(&mut self, _codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, _codes: &Units) -> Result<Pcm, EngineError> {
         Err(EngineError("decode on the whole engine, not its decoder half".into()))
     }
     fn split(&mut self) -> Option<Split<'_>> {
@@ -238,13 +238,13 @@ fn an_engine_that_does_not_split_is_its_own_halves() {
         steer: None,
     };
     let want = reference.generate(&req).unwrap();
-    let want_pcm = reference.decode(&want.codes).unwrap();
+    let want_pcm = reference.decode(&want.units).unwrap();
     let mut halves = Halves::of(&mut engine);
     assert!(!halves.is_split());
     assert_eq!(halves.generator().family(), "fake");
     let got = halves.generator().generate(&req).unwrap();
     assert_eq!(got, want);
-    let pcm = halves.decoder().decode(&got.codes).unwrap();
+    let pcm = halves.decoder().decode(&got.units).unwrap();
     assert_eq!(bits(&pcm.samples), bits(&want_pcm.samples));
     assert_eq!(pcm.sample_rate, want_pcm.sample_rate);
 }
@@ -275,7 +275,7 @@ impl Engine for Undrawable {
     ) -> Result<Generated, EngineError> {
         panic!("drew: generate_hooked")
     }
-    fn decode(&mut self, _codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, _codes: &Units) -> Result<Pcm, EngineError> {
         panic!("drew: decode")
     }
 }

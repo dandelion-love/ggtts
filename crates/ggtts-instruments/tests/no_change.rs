@@ -43,15 +43,16 @@ impl<E: Engine> Engine for Capture<E> {
         hooks: &mut Hooks,
     ) -> Result<Generated, EngineError> {
         let result = self.engine.generate_hooked(req, events, hooks)?;
-        self.tokens.extend_from_slice(&result.codes.codebooks.to_le_bytes());
         self.tokens
-            .extend_from_slice(&(result.codes.frames.len() as u64).to_le_bytes());
-        for token in &result.codes.frames {
+            .extend_from_slice(&result.expect_codes().codebooks.to_le_bytes());
+        self.tokens
+            .extend_from_slice(&(result.expect_codes().frames.len() as u64).to_le_bytes());
+        for token in &result.expect_codes().frames {
             self.tokens.extend_from_slice(&token.to_le_bytes());
         }
         Ok(result)
     }
-    fn decode(&mut self, codes: &ggtts_core::engine::Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, codes: &ggtts_core::engine::Units) -> Result<Pcm, EngineError> {
         let mut pcm = self.engine.decode(codes)?;
         if self.plant_sample && !pcm.samples.is_empty() {
             pcm.samples[0] += 0.25;

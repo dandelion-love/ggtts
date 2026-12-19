@@ -489,8 +489,10 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
             let _ = (threads, model, &a.load.voice);
             Err("this build has no engines: rebuild with --features ggml".into())
         }
-        "fake" => Ok(Box::new(ggtts_fake::FakeEngine::default())),
-        other => Err(format!("no engine for architecture {other:?}")),
+        other => match ggtts_fake::scripted(other) {
+            Some(e) => Ok(e),
+            None => Err(format!("no engine for architecture {other:?}")),
+        },
     }
 }
 
@@ -552,7 +554,7 @@ fn resolve_models_with(
     }
     let given = [a.model.clone(), a.codec.clone(), a.voice.clone()];
     let Some(defaults) = named.or_else(|| ggtts_models::defaults_for(name)) else {
-        if a.model.is_none() && name != "fake" {
+        if a.model.is_none() && !ggtts_fake::is_scripted(name) {
             return Err(format!(
                 "--model is required: the {name} engine has no default model files"
             ));
@@ -971,7 +973,7 @@ fn render_with_models(
         // A Qwen3-TTS model given as a file plans with the chunking its header declares; one not yet downloaded
         // plans with the default and is planned again once loaded, below.
         let base = match name.as_str() {
-            "fake" => *ggtts_fake::FakeEngine::default().profile(),
+            scripted if ggtts_fake::is_scripted(scripted) => *ggtts_fake::FakeEngine::default().profile(),
             "qwen3-tts" => match a.load.model.as_deref().filter(|m| m.is_file()) {
                 Some(m) => ggtts_qwen3_tts::profile_of_file(m).map_err(|e| format!("{}: {e}", m.display()))?,
                 None => ggtts_qwen3_tts::PROFILE,
@@ -1134,6 +1136,9 @@ fn render_with_models(
             .transpose()?;
         let mut codes_error: Option<String> = None;
         let family = engine.info().family.clone();
+        // The codes file holds codec tokens, so its observer is attached only when one is asked for: an engine of
+        // latent frames then renders, and is refused only where --codes names a file it cannot fill.
+        let wants_codes = codes_out.is_some();
         let mut write_codes = |chunk: usize, draw: &DrawRecord, codes: &Codes| {
             let Some(w) = codes_out.as_mut() else { return };
             if codes_error.is_some() {
@@ -1152,9 +1157,10 @@ fn render_with_models(
             &chunks,
         ));
         let mut on_start = |ran: &'static str| read_log.borrow_mut().started(ran);
-        let mut observers = Observers::new(&mut events, &mut hooks)
-            .with_codes(&mut write_codes)
-            .with_on_start(&mut on_start);
+        let mut observers = Observers::new(&mut events, &mut hooks).with_on_start(&mut on_start);
+        if wants_codes {
+            observers = observers.with_codes(&mut write_codes);
+        }
         if let Some(stats) = &stats {
             observers = observers.with_layer_stats(stats.clone());
         }
@@ -1405,7 +1411,7 @@ fn render_with_models(
         if let Some(path) = &a.observe.feedback_page {
             let audio = written.as_deref().ok_or("--feedback-page: audio was not written")?;
             let audio_hash = ggtts_models::sha256_file(audio)?;
-            if engine_info.family != "fake" && model_files.is_empty() {
+            if !ggtts_fake::is_scripted(&engine_info.family) && model_files.is_empty() {
                 return Err("--feedback-page: model provenance is unavailable".into());
             }
             let id = format!("read-{}", &audio_hash[..24]);
@@ -1742,7 +1748,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ggtts_core::engine::{ChunkRequest, Codes, EngineError, EngineInfo, Generated, Pcm};
+    use ggtts_core::engine::{ChunkRequest, EngineError, EngineInfo, Generated, Pcm, Units};
     use ggtts_core::profile::Profile;
 
     /// A command line as `ggtts-render` reads it, with no environment, refused in its own words.
@@ -2031,7 +2037,7 @@ mod tests {
             fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
                 self.inner.generate(req)
             }
-            fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+            fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
                 self.inner.decode(codes)
             }
         }
@@ -2174,7 +2180,7 @@ mod tests {
                 ..*req
             })
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
             self.inner.decode(codes)
         }
     }
@@ -2305,7 +2311,7 @@ mod tests {
         fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
             self.inner.generate(req)
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
             self.calls += 1;
             if self.all_empty || self.calls == 1 {
                 Ok(Pcm {
@@ -2861,7 +2867,7 @@ mod tests {
                 ..*req
             })
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
             self.inner.decode(codes)
         }
     }
@@ -3133,7 +3139,7 @@ mod tests {
 mod text_path {
     use super::*;
     use ggtts_core::capabilities::Capabilities;
-    use ggtts_core::engine::{ChunkRequest, Codes, EngineError, EngineInfo, Generated, Pcm};
+    use ggtts_core::engine::{ChunkRequest, EngineError, EngineInfo, Generated, Pcm, Units};
     use ggtts_core::flac::to_i16;
     use ggtts_core::profile::Profile;
     use std::cell::RefCell;
@@ -3162,7 +3168,7 @@ mod text_path {
                 .push((req.text.to_string(), req.seed, req.chunk, req.draw));
             self.inner.generate(req)
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
             // A quarter of the fake's amplitude, so a level step would change every sample.
             let mut pcm = self.inner.decode(codes)?;
             pcm.samples.iter_mut().for_each(|x| *x *= 0.25);
@@ -3286,7 +3292,7 @@ mod text_path {
                 self.inner.generate(req)
             }
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
             self.inner.decode(codes)
         }
     }

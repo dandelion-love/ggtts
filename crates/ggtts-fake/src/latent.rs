@@ -1,0 +1,380 @@
+//! The latent fake: a scripted engine whose generator hands its decoder continuous latent frames, not codec tokens.
+//!
+//! It is the pipeline's test engine for an architecture that has no tokens: no model, no compute backend. It differs
+//! from [`FakeEngine`](crate::FakeEngine) in every way a continuous engine does:
+//!
+//! * its units are [`Latents`] of dimension [`DIM`], at [`FRAME_RATE`] frames a second;
+//! * one generation step makes [`FRAMES_PER_STEP`] frames, so a frame callback carries more than one;
+//! * its audio is at [`SAMPLE_RATE`], which is not the codec engines' rate;
+//! * its generator and decoder are separate halves ([`Engine::split`]), and the decoder is a pure function of the
+//!   latents: it may run on another thread, decode block by block with carried state, or take frames as they are
+//!   generated, and each way gives the samples of the whole decode.
+//!
+//! A draw is [`LEAD_FRAMES`] silent frames, one frame per 40 ms of speech (a quarter second per CJK character, as
+//! the fake), then silent frames to the end, at least [`TAIL_FRAMES`]. A frame's first value is its gain (zero in the
+//! silence, a per-draw level in `[0.5, 1)` in the speech); the rest are a function of the seed, the frame and the
+//! dimension, so a seed change is visible in the latents. A frame decodes to [`SAMPLES_PER_FRAME`] samples of a
+//! [`TONE_HZ`] sine, which is a whole number of cycles, so frames join without a step.
+//!
+//! The decoder refuses codec tokens, and latent frames of another dimension, by name.
+
+use ggtts_core::cancel::{CancelOutcome, CancelSignal};
+use ggtts_core::capabilities::Capabilities;
+use ggtts_core::engine::{
+    refuse_instruction, CarriedState, ChunkDecoder, ChunkGenerator, ChunkRequest, Engine, EngineError, EngineInfo,
+    FrameStream, Generated, Latents, Pcm, Split, Stop, UnitFormat, UnitKind, Units, UnitsRef,
+};
+use ggtts_core::hooks::Hooks;
+use ggtts_core::profile::Profile;
+use ggtts_core::trace::Events;
+
+use crate::{fake_token, FakeEngine};
+
+/// The engine's family name.
+pub const FAMILY: &str = "fake-latent";
+/// Values per latent frame.
+pub const DIM: u16 = 8;
+/// Latent frames one generation step makes.
+pub const FRAMES_PER_STEP: u16 = 2;
+/// Latent frames per second of audio.
+pub const FRAME_RATE: f64 = 25.0;
+/// The decoder's sample rate.
+pub const SAMPLE_RATE: u32 = 48_000;
+/// Samples one latent frame decodes to.
+pub const SAMPLES_PER_FRAME: usize = 1_920;
+/// Frames in one carried-state block. Not a multiple of [`FRAMES_PER_STEP`], so a step's frames straddle blocks.
+pub const BLOCK_FRAMES: usize = 5;
+/// Silent frames before the speech.
+pub const LEAD_FRAMES: usize = 8;
+/// Silent frames after the speech, at least.
+pub const TAIL_FRAMES: usize = 12;
+/// The tone: nine cycles per frame.
+pub const TONE_HZ: f64 = 225.0;
+
+const DECODER: &str = "the fake latent decoder";
+
+/// The latent value at `(seed, frame, dimension)`, in `[-1, 1)`.
+pub fn latent_value(seed: u64, frame: u64, dim: u64) -> f32 {
+    f32::from(fake_token(seed, frame, 4096 + dim)) / 1024.0 - 1.0
+}
+
+/// The draw's latents for `text` at `seed`: whole steps of [`FRAMES_PER_STEP`] frames.
+pub fn latents_of(text: &str, seed: u64) -> Latents {
+    let speech = (FakeEngine::default_speech_s(text) * FRAME_RATE).ceil() as usize;
+    let step = usize::from(FRAMES_PER_STEP);
+    let n = (LEAD_FRAMES + speech + TAIL_FRAMES).div_ceil(step) * step;
+    let level = 0.5 + f32::from(fake_token(seed, 0, 4095)) / 4096.0;
+    let mut frames = Vec::with_capacity(n * usize::from(DIM));
+    for f in 0..n {
+        let speaking = (LEAD_FRAMES..LEAD_FRAMES + speech).contains(&f);
+        frames.push(if speaking { level } else { 0.0 });
+        frames.extend((1..u64::from(DIM)).map(|d| latent_value(seed, f as u64, d)));
+    }
+    Latents { dim: DIM, frames }
+}
+
+/// The samples of latent `frames` (whole frames of [`DIM`] values): the decoder, as a function.
+pub fn samples_of(frames: &[f32]) -> Vec<f32> {
+    let w = 2.0 * std::f64::consts::PI * TONE_HZ / f64::from(SAMPLE_RATE);
+    let mut out = Vec::with_capacity(frames.len() / usize::from(DIM) * SAMPLES_PER_FRAME);
+    for frame in frames.chunks_exact(usize::from(DIM)) {
+        let gain = 0.3 * f64::from(frame[0]) * (1.0 + 0.05 * f64::from(frame[1]));
+        out.extend((0..SAMPLES_PER_FRAME).map(|i| (gain * libm::sin(w * i as f64)) as f32));
+    }
+    out
+}
+
+/// The generator half: text to latent frames.
+#[derive(Debug, Default)]
+pub struct LatentGenerator {
+    rows: usize,
+    /// Every draw, in order: its text and seed.
+    pub calls: Vec<(String, u64)>,
+    /// Every batched pass, in order: how many chunks it drew together.
+    pub batches: Vec<usize>,
+}
+
+impl LatentGenerator {
+    fn draw(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        refuse_instruction(req, FAMILY)?;
+        ggtts_core::steer::refuse_steer(req, FAMILY)?;
+        self.calls.push((req.text.to_string(), req.seed));
+        Ok(Generated {
+            units: Units::Latents(latents_of(req.text, req.seed)),
+            stop: Stop::Eos,
+        })
+    }
+}
+
+/// One step's frames of `latents`: step `s`.
+fn step_of(latents: &Latents, s: usize) -> UnitsRef<'_> {
+    let n = usize::from(FRAMES_PER_STEP) * usize::from(DIM);
+    UnitsRef::Latents {
+        dim: DIM,
+        frames: &latents.frames[s * n..(s + 1) * n],
+    }
+}
+
+fn steps_in(generated: &Generated) -> usize {
+    generated.units.n_frames() / usize::from(FRAMES_PER_STEP)
+}
+
+fn latents_in(generated: &Generated) -> &Latents {
+    generated.units.as_latents().expect("the latent fake draws latents")
+}
+
+impl ChunkGenerator for LatentGenerator {
+    fn family(&self) -> &str {
+        FAMILY
+    }
+
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        self.draw(req)
+    }
+
+    fn supports_cancellation(&self) -> bool {
+        true
+    }
+
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &CancelSignal,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        if signal.is_cancelled() {
+            return Ok(CancelOutcome::Stopped);
+        }
+        self.draw(req).map(CancelOutcome::Completed)
+    }
+
+    fn generate_framed(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        _events: &mut dyn Events,
+        hooks: &mut Hooks,
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(UnitsRef<'_>),
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        if hooks.wants().any() || !hooks.layers().is_empty() {
+            return Err(EngineError(format!(
+                "the {FAMILY} engine exports nothing to tensor hooks"
+            )));
+        }
+        let generated = self.draw(req)?;
+        for s in 0..steps_in(&generated) {
+            if cancel.is_some_and(CancelSignal::is_cancelled) {
+                return Ok(CancelOutcome::Stopped);
+            }
+            on_frame(step_of(latents_in(&generated), s));
+        }
+        Ok(CancelOutcome::Completed(generated))
+    }
+
+    fn batch_rows(&self) -> usize {
+        self.rows.max(1)
+    }
+
+    fn generate_batch(
+        &mut self,
+        reqs: &[ChunkRequest<'_>],
+        cancel: Option<&CancelSignal>,
+        on_frame: &mut dyn FnMut(usize, UnitsRef<'_>),
+        on_row_end: &mut dyn FnMut(usize, &Generated),
+    ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
+        if reqs.len() > self.batch_rows() {
+            return Err(EngineError(format!(
+                "the {FAMILY} engine draws {} chunks in a batch and was handed {}",
+                self.batch_rows(),
+                reqs.len()
+            )));
+        }
+        let out = reqs.iter().map(|r| self.draw(r)).collect::<Result<Vec<_>, _>>()?;
+        self.batches.push(out.len());
+        let longest = out.iter().map(steps_in).max().unwrap_or(0);
+        for s in 0..longest {
+            if cancel.is_some_and(CancelSignal::is_cancelled) {
+                return Ok(CancelOutcome::Stopped);
+            }
+            for (i, generated) in out.iter().enumerate() {
+                let steps = steps_in(generated);
+                if s < steps {
+                    on_frame(i, step_of(latents_in(generated), s));
+                }
+                if s + 1 == steps {
+                    on_row_end(i, generated);
+                }
+            }
+        }
+        Ok(CancelOutcome::Completed(out))
+    }
+}
+
+/// The decoder half: latent frames to audio. It holds nothing between calls.
+#[derive(Debug, Default)]
+pub struct LatentDecoder {
+    /// Whether it decodes block by block with carried state ([`ChunkDecoder::carried_block_frames`]).
+    pub carried: bool,
+    /// How many whole-draw decodes and carried blocks it ran.
+    pub decodes: usize,
+    pub blocks: usize,
+}
+
+impl ChunkDecoder for LatentDecoder {
+    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
+        let latents = units.latents_for(DECODER, DIM)?;
+        self.decodes += 1;
+        Ok(Pcm {
+            samples: samples_of(&latents.frames),
+            sample_rate: SAMPLE_RATE,
+        })
+    }
+
+    fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {
+        Some(self)
+    }
+
+    fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
+        self.carried.then_some((BLOCK_FRAMES, SAMPLE_RATE))
+    }
+
+    /// The carried state is the number of frames decoded so far: a block out of place is refused, so a scheduler
+    /// that loses or reorders one is seen.
+    fn carried_block(&mut self, state: &mut CarriedState, units: &Units, pos: usize) -> Result<Vec<f32>, EngineError> {
+        let latents = units.latents_for(DECODER, DIM)?;
+        if latents.n_frames() > BLOCK_FRAMES {
+            return Err(EngineError(format!(
+                "{DECODER} takes blocks of {BLOCK_FRAMES} frames and was handed {}",
+                latents.n_frames()
+            )));
+        }
+        if state.is_empty() {
+            state.push(vec![0.0]);
+        }
+        if state[0][0] as usize != pos {
+            return Err(EngineError(format!(
+                "{DECODER} was handed the block at frame {pos} with {} frames decoded",
+                state[0][0]
+            )));
+        }
+        state[0][0] += latents.n_frames() as f32;
+        self.blocks += 1;
+        Ok(samples_of(&latents.frames))
+    }
+
+    fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
+        Ok(Box::new(LatentStream))
+    }
+}
+
+/// [`LatentDecoder::frame_stream`]: each step's frames decode as they arrive.
+struct LatentStream;
+
+impl FrameStream for LatentStream {
+    fn sample_rate(&self) -> u32 {
+        SAMPLE_RATE
+    }
+
+    fn push(&mut self, frame: UnitsRef<'_>) -> Result<Vec<f32>, EngineError> {
+        Ok(samples_of(frame.latents_for(DECODER, DIM)?))
+    }
+
+    fn finish(&mut self) -> Result<Vec<f32>, EngineError> {
+        Ok(Vec::new())
+    }
+}
+
+/// The latent fake engine: [`LatentGenerator`] and [`LatentDecoder`] as separate halves.
+#[derive(Debug)]
+pub struct LatentFake {
+    info: EngineInfo,
+    profile: Profile,
+    pub generator: LatentGenerator,
+    pub decoder: LatentDecoder,
+}
+
+impl Default for LatentFake {
+    fn default() -> Self {
+        Self::new(1)
+    }
+}
+
+impl LatentFake {
+    /// An engine whose batched pass draws `rows` chunks together; 1 does not batch. It declares the profile the
+    /// fake declares.
+    pub fn new(rows: usize) -> Self {
+        Self {
+            info: EngineInfo {
+                family: FAMILY.into(),
+                backend: "none".into(),
+                parity: "none".into(),
+            },
+            profile: ggtts_qwen3_tts::PROFILE,
+            generator: LatentGenerator {
+                rows,
+                ..LatentGenerator::default()
+            },
+            decoder: LatentDecoder::default(),
+        }
+    }
+
+    /// The same engine, decoding batched draws block by block with carried state.
+    pub fn carried(mut self) -> Self {
+        self.decoder.carried = true;
+        self
+    }
+}
+
+impl Engine for LatentFake {
+    fn info(&self) -> &EngineInfo {
+        &self.info
+    }
+
+    fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    /// Every scheduler and every stream unit; no instruction, steering, speaker, hook or sampler setting.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            carried_blocks: self.decoder.carried,
+            ..Capabilities::of(FAMILY).expect("the latent fake is a named engine")
+        }
+    }
+
+    fn unit_format(&self) -> Option<UnitFormat> {
+        Some(UnitFormat {
+            kind: UnitKind::Latents,
+            width: DIM,
+            frames_per_step: FRAMES_PER_STEP,
+            step_audio_s: f64::from(FRAMES_PER_STEP) / FRAME_RATE,
+            sample_rate: SAMPLE_RATE,
+        })
+    }
+
+    fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+        self.generator.generate(req)
+    }
+
+    fn supports_cancellation(&self) -> bool {
+        true
+    }
+
+    fn generate_cancellable(
+        &mut self,
+        req: &ChunkRequest<'_>,
+        signal: &CancelSignal,
+    ) -> Result<CancelOutcome<Generated>, EngineError> {
+        self.generator.generate_cancellable(req, signal)
+    }
+
+    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
+        self.decoder.decode(units)
+    }
+
+    fn split(&mut self) -> Option<Split<'_>> {
+        Some(Split {
+            generator: &mut self.generator,
+            decoder: &mut self.decoder,
+        })
+    }
+}

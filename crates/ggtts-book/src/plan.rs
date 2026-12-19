@@ -211,7 +211,7 @@ pub fn plan_book(profile: &Profile, book: &Book, seed_root: &str) -> Result<Vec<
 /// rather than guessed.
 pub fn engine_profile(engine: &str) -> Result<Profile, String> {
     match engine {
-        "qwen3-tts" | "fake" => Ok(ggtts_qwen3_tts::PROFILE),
+        "qwen3-tts" | "fake" | "fake-latent" => Ok(ggtts_qwen3_tts::PROFILE),
         "kitten-tts-2" => Err(
             "engine kitten-tts-2: its profile is compiled only with the ggml feature, which ggtts-book does not build \
              with yet"

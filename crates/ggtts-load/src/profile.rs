@@ -376,7 +376,7 @@ pub const NOT_QWEN: &str = "load.profile: the device profiles are measured on Qw
 /// whose thread count was never measured under a profile, so it keeps its defaults, and a profile named for it is
 /// refused ([`NOT_QWEN`]).
 pub fn apply_for(engine: &str, load: &mut Load) -> Result<Option<Resolution>, String> {
-    if matches!(engine, "qwen3-tts" | "fake") {
+    if engine == "qwen3-tts" || ggtts_fake::is_scripted(engine) {
         return apply(load).map(Some);
     }
     match load.profile.as_deref() {
@@ -574,7 +574,7 @@ pub fn configure_with(
     say: &mut dyn FnMut(&str),
 ) -> Result<serde_json::Value, String> {
     let engine = req.engine.as_deref().unwrap_or("qwen3-tts");
-    if !matches!(engine, "qwen3-tts" | "fake") {
+    if !(engine == "qwen3-tts" || ggtts_fake::is_scripted(engine)) {
         return Err(NOT_QWEN.into());
     }
     let mut load = Load {

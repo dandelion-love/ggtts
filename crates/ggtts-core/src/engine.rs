@@ -1,8 +1,9 @@
 //! The architecture plug point: one engine per model family.
 //!
-//! `generate` (text to codec tokens) and `decode` (tokens to audio) are separate on purpose: the parity ladder
-//! checks tokens first and the decoder second, and an engine that only returned audio could not say which half
-//! drifted. The instrument events (`--trace`) reach an engine through [`Engine::generate_traced`]; the format and
+//! `generate` (text to units) and `decode` (units to audio) are separate on purpose: the parity ladder checks the
+//! units first and the decoder second, and an engine that only returned audio could not say which half drifted.
+//! [`Units`] are what a generator hands its decoder: codec tokens ([`Codes`]) or continuous latent frames
+//! ([`Latents`]). An engine declares which, and their timing, in its [`UnitFormat`]. The instrument events (`--trace`) reach an engine through [`Engine::generate_traced`]; the format and
 //! its rules are in [`trace`](crate::trace).
 //!
 //! An engine also declares its [`Profile`]: the protocol numbers the story path renders its output with.
@@ -88,6 +89,323 @@ impl Codes {
     }
 }
 
+/// Continuous latent frames, frame-major: `frames[f * dim + d]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Latents {
+    pub dim: u16,
+    pub frames: Vec<f32>,
+}
+
+impl Latents {
+    pub fn n_frames(&self) -> usize {
+        if self.dim == 0 {
+            0
+        } else {
+            self.frames.len() / usize::from(self.dim)
+        }
+    }
+}
+
+/// Which kind of units an engine's generator hands its decoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitKind {
+    /// Codec tokens ([`Codes`]).
+    Codes,
+    /// Continuous latent frames ([`Latents`]).
+    Latents,
+}
+
+impl UnitKind {
+    /// The name records and refusals use.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UnitKind::Codes => "codec tokens",
+            UnitKind::Latents => "latent frames",
+        }
+    }
+}
+
+/// What an engine's units are, declared by the engine ([`Engine::unit_format`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UnitFormat {
+    pub kind: UnitKind,
+    /// Values per frame: codebooks for codec tokens, the latent dimension for latent frames.
+    pub width: u16,
+    /// Frames one generation step makes (and one frame callback carries).
+    pub frames_per_step: u16,
+    /// Seconds of audio one generation step makes.
+    pub step_audio_s: f64,
+    /// The rate of the audio the decoder returns.
+    pub sample_rate: u32,
+}
+
+/// What a generator hands its decoder: one draw's codec tokens or latent frames.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Units {
+    Codes(Codes),
+    Latents(Latents),
+}
+
+impl From<Codes> for Units {
+    fn from(codes: Codes) -> Self {
+        Units::Codes(codes)
+    }
+}
+
+impl From<Latents> for Units {
+    fn from(latents: Latents) -> Self {
+        Units::Latents(latents)
+    }
+}
+
+fn wrong_kind(taker: &str, takes: UnitKind, given: UnitKind) -> EngineError {
+    EngineError(format!(
+        "{taker} takes {} and was handed {}",
+        takes.as_str(),
+        given.as_str()
+    ))
+}
+
+impl Units {
+    /// No frames of no kind yet: what a draw's units are while they are away at a decoder, and what a buffer is
+    /// before its first frame ([`push`](Self::push)).
+    pub fn empty() -> Self {
+        Units::Codes(Codes {
+            codebooks: 0,
+            frames: Vec::new(),
+        })
+    }
+
+    pub fn kind(&self) -> UnitKind {
+        match self {
+            Units::Codes(_) => UnitKind::Codes,
+            Units::Latents(_) => UnitKind::Latents,
+        }
+    }
+
+    /// Values per frame: codebooks, or the latent dimension.
+    pub fn width(&self) -> u16 {
+        match self {
+            Units::Codes(c) => c.codebooks,
+            Units::Latents(l) => l.dim,
+        }
+    }
+
+    pub fn n_frames(&self) -> usize {
+        match self {
+            Units::Codes(c) => c.n_frames(),
+            Units::Latents(l) => l.n_frames(),
+        }
+    }
+
+    /// The codec tokens, or `None` for latent frames.
+    pub fn as_codes(&self) -> Option<&Codes> {
+        match self {
+            Units::Codes(c) => Some(c),
+            Units::Latents(_) => None,
+        }
+    }
+
+    /// The latent frames, or `None` for codec tokens.
+    pub fn as_latents(&self) -> Option<&Latents> {
+        match self {
+            Units::Codes(_) => None,
+            Units::Latents(l) => Some(l),
+        }
+    }
+
+    /// The codec tokens for `taker` (a decoder, a file writer), which takes nothing else: a refusal naming what it
+    /// takes and what it was handed otherwise.
+    pub fn codes_for(&self, taker: &str) -> Result<&Codes, EngineError> {
+        self.as_codes()
+            .ok_or_else(|| wrong_kind(taker, UnitKind::Codes, self.kind()))
+    }
+
+    /// The latent frames for `taker`, of dimension `dim`: a refusal naming what it takes and what it was handed
+    /// otherwise.
+    pub fn latents_for(&self, taker: &str, dim: u16) -> Result<&Latents, EngineError> {
+        let latents = self
+            .as_latents()
+            .ok_or_else(|| wrong_kind(taker, UnitKind::Latents, self.kind()))?;
+        if latents.dim != dim {
+            return Err(EngineError(format!(
+                "{taker} takes latent frames of dimension {dim} and was handed dimension {}",
+                latents.dim
+            )));
+        }
+        Ok(latents)
+    }
+
+    /// Every frame, borrowed.
+    pub fn as_ref(&self) -> UnitsRef<'_> {
+        match self {
+            Units::Codes(c) => UnitsRef::Codes {
+                codebooks: c.codebooks,
+                frames: &c.frames,
+            },
+            Units::Latents(l) => UnitsRef::Latents {
+                dim: l.dim,
+                frames: &l.frames,
+            },
+        }
+    }
+
+    /// Frames `range` (clamped to what there is), as units of the same kind and width.
+    pub fn slice(&self, range: std::ops::Range<usize>) -> Units {
+        let w = usize::from(self.width());
+        let n = self.n_frames();
+        let (a, b) = (range.start.min(n) * w, range.end.min(n) * w);
+        match self {
+            Units::Codes(c) => Units::Codes(Codes {
+                codebooks: c.codebooks,
+                frames: c.frames[a..b].to_vec(),
+            }),
+            Units::Latents(l) => Units::Latents(Latents {
+                dim: l.dim,
+                frames: l.frames[a..b].to_vec(),
+            }),
+        }
+    }
+
+    /// What follows `head` in these units, when they begin with `head`'s values. `None` when they do not, or `head`
+    /// is of the other kind. A `head` with no values is followed by everything. The comparison is of values, and the
+    /// rest is at `head`'s width, the width its frames were already decoded at, so the rest decodes as `head` did.
+    pub fn rest_after(&self, head: &Units) -> Option<Units> {
+        if head.as_ref().is_empty() {
+            return Some(self.clone());
+        }
+        match (self, head) {
+            (Units::Codes(a), Units::Codes(b)) => a.frames.strip_prefix(&b.frames[..]).map(|rest| {
+                Units::Codes(Codes {
+                    codebooks: b.codebooks,
+                    frames: rest.to_vec(),
+                })
+            }),
+            (Units::Latents(a), Units::Latents(b)) => a.frames.strip_prefix(&b.frames[..]).map(|rest| {
+                Units::Latents(Latents {
+                    dim: b.dim,
+                    frames: rest.to_vec(),
+                })
+            }),
+            _ => None,
+        }
+    }
+
+    /// Append frames. Units with no frames yet take the kind and width of what is pushed; after that, frames of
+    /// another kind or width, or a part frame, are refused.
+    pub fn push(&mut self, frames: UnitsRef<'_>) -> Result<(), EngineError> {
+        let w = usize::from(frames.width());
+        if w == 0 || frames.len() % w != 0 {
+            return Err(EngineError(format!(
+                "{} values are not whole {} of width {w}",
+                frames.len(),
+                frames.kind().as_str()
+            )));
+        }
+        if self.n_frames() == 0 {
+            *self = match frames {
+                UnitsRef::Codes { codebooks, frames } => Units::Codes(Codes {
+                    codebooks,
+                    frames: frames.to_vec(),
+                }),
+                UnitsRef::Latents { dim, frames } => Units::Latents(Latents {
+                    dim,
+                    frames: frames.to_vec(),
+                }),
+            };
+            return Ok(());
+        }
+        match (self, frames) {
+            (Units::Codes(c), UnitsRef::Codes { codebooks, frames }) if c.codebooks == codebooks => {
+                c.frames.extend_from_slice(frames);
+                Ok(())
+            }
+            (Units::Latents(l), UnitsRef::Latents { dim, frames }) if l.dim == dim => {
+                l.frames.extend_from_slice(frames);
+                Ok(())
+            }
+            (have, given) => Err(EngineError(format!(
+                "{} of width {} do not extend {} of width {}",
+                given.kind().as_str(),
+                given.width(),
+                have.kind().as_str(),
+                have.width()
+            ))),
+        }
+    }
+}
+
+impl Default for Units {
+    fn default() -> Self {
+        Units::empty()
+    }
+}
+
+/// Borrowed units: the frames one generation step made, as a generator hands them out, or any run of frames.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UnitsRef<'a> {
+    /// Codec tokens, frame-major, `codebooks` per frame.
+    Codes { codebooks: u16, frames: &'a [u16] },
+    /// Latent values, frame-major, `dim` per frame.
+    Latents { dim: u16, frames: &'a [f32] },
+}
+
+impl<'a> UnitsRef<'a> {
+    /// One frame of codec tokens: one code per codebook.
+    pub fn code_frame(frame: &'a [u16]) -> Self {
+        UnitsRef::Codes {
+            codebooks: frame.len() as u16,
+            frames: frame,
+        }
+    }
+
+    pub fn kind(self) -> UnitKind {
+        match self {
+            UnitsRef::Codes { .. } => UnitKind::Codes,
+            UnitsRef::Latents { .. } => UnitKind::Latents,
+        }
+    }
+
+    /// Values per frame.
+    pub fn width(self) -> u16 {
+        match self {
+            UnitsRef::Codes { codebooks, .. } => codebooks,
+            UnitsRef::Latents { dim, .. } => dim,
+        }
+    }
+
+    /// How many values (not frames) it holds.
+    pub fn len(self) -> usize {
+        match self {
+            UnitsRef::Codes { frames, .. } => frames.len(),
+            UnitsRef::Latents { frames, .. } => frames.len(),
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+
+    /// The codec tokens for `taker`, which takes nothing else.
+    pub fn codes_for(self, taker: &str) -> Result<&'a [u16], EngineError> {
+        match self {
+            UnitsRef::Codes { frames, .. } => Ok(frames),
+            UnitsRef::Latents { .. } => Err(wrong_kind(taker, UnitKind::Codes, UnitKind::Latents)),
+        }
+    }
+
+    /// The latent values for `taker`, which takes only latent frames of dimension `dim`.
+    pub fn latents_for(self, taker: &str, dim: u16) -> Result<&'a [f32], EngineError> {
+        match self {
+            UnitsRef::Latents { dim: d, frames } if d == dim => Ok(frames),
+            UnitsRef::Latents { dim: d, .. } => Err(EngineError(format!(
+                "{taker} takes latent frames of dimension {dim} and was handed dimension {d}"
+            ))),
+            UnitsRef::Codes { .. } => Err(wrong_kind(taker, UnitKind::Latents, UnitKind::Codes)),
+        }
+    }
+}
+
 /// Why generation stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
@@ -110,10 +428,29 @@ impl Stop {
 }
 
 /// The result of [`Engine::generate`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Generated {
-    pub codes: Codes,
+    pub units: Units,
     pub stop: Stop,
+}
+
+impl Generated {
+    /// A draw of codec tokens.
+    pub fn codes(codes: Codes, stop: Stop) -> Self {
+        Self {
+            units: Units::Codes(codes),
+            stop,
+        }
+    }
+
+    /// The draw's codec tokens, for a caller that knows its engine makes them (a token engine's own tests and
+    /// tools). Panics on latent frames; anything that may meet either kind uses [`Units::codes_for`].
+    #[track_caller]
+    pub fn expect_codes(&self) -> &Codes {
+        self.units
+            .as_codes()
+            .expect("this draw is latent frames, not codec tokens")
+    }
 }
 
 /// Mono PCM.
@@ -144,6 +481,11 @@ pub trait Engine {
     }
     /// The protocol numbers this engine's output is rendered with: ceilings, pauses, judge bars and level.
     fn profile(&self) -> &Profile;
+    /// What this engine's generator hands its decoder, and its timing. `None`, the default, is an engine that has
+    /// not declared it (a test engine); a real engine declares it.
+    fn unit_format(&self) -> Option<UnitFormat> {
+        None
+    }
     /// What this engine supports beyond rendering text ([`crate::capabilities`]). The default is nothing optional.
     fn capabilities(&self) -> Capabilities {
         Capabilities::none(&self.info().family)
@@ -157,7 +499,7 @@ pub trait Engine {
     fn speakers(&self) -> Vec<String> {
         Vec::new()
     }
-    /// Text to codec tokens for one chunk.
+    /// Text to units for one chunk.
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError>;
     /// Whether this loaded engine can poll a cancellation signal during generation.
     fn supports_cancellation(&self) -> bool {
@@ -199,8 +541,8 @@ pub trait Engine {
         }
         self.generate_traced(req, events)
     }
-    /// Codec tokens to PCM.
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError>;
+    /// Units to PCM. A decoder handed the other kind of units refuses, naming what it takes.
+    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError>;
     /// The engine's two halves as separate borrows, for a scheduler that drives them apart ([`Halves`]). The default
     /// is `None`: the engine is one object, and [`Halves::of`] wraps it so its generate and decode methods are the
     /// halves ([`Joined`]). An engine whose generator and decoder own disjoint state returns them here.
@@ -265,7 +607,7 @@ pub trait ChunkGenerator {
         events: &mut dyn Events,
         hooks: &mut Hooks,
         cancel: Option<&CancelSignal>,
-        on_frame: &mut dyn FnMut(&[u16]),
+        on_frame: &mut dyn FnMut(UnitsRef<'_>),
     ) -> Result<CancelOutcome<Generated>, EngineError> {
         let _ = (req, events, hooks, cancel, on_frame);
         Err(EngineError(format!(
@@ -306,7 +648,7 @@ pub trait ChunkGenerator {
         &mut self,
         reqs: &[ChunkRequest<'_>],
         cancel: Option<&CancelSignal>,
-        on_frame: &mut dyn FnMut(usize, &[u16]),
+        on_frame: &mut dyn FnMut(usize, UnitsRef<'_>),
         on_row_end: &mut dyn FnMut(usize, &Generated),
     ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
         let _ = (reqs, cancel, on_frame, on_row_end);
@@ -317,10 +659,10 @@ pub trait ChunkGenerator {
     }
 }
 
-/// The decoder half of an engine: codec tokens to PCM ([`Engine::decode`]).
+/// The decoder half of an engine: units to PCM ([`Engine::decode`]).
 pub trait ChunkDecoder {
     /// [`Engine::decode`].
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError>;
+    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError>;
     /// A decoder for one draw's frames as they arrive (`render.stream_unit` `frame`, #626). The default refuses: an
     /// engine without one does not stream by frame.
     fn frame_stream(&mut self) -> Result<Box<dyn FrameStream + '_>, EngineError> {
@@ -338,11 +680,11 @@ pub trait ChunkDecoder {
     fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
         None
     }
-    /// Decode `codes` (at most [`carried_block_frames`](Self::carried_block_frames) frames) at frame `pos` of a draw
+    /// Decode `units` (at most [`carried_block_frames`](Self::carried_block_frames) frames) at frame `pos` of a draw
     /// whose carried state is `state`: empty at the draw's start, updated after every full block. A short block is the
     /// draw's last. The default refuses.
-    fn carried_block(&mut self, state: &mut CarriedState, codes: &Codes, pos: usize) -> Result<Vec<f32>, EngineError> {
-        let _ = (state, codes, pos);
+    fn carried_block(&mut self, state: &mut CarriedState, units: &Units, pos: usize) -> Result<Vec<f32>, EngineError> {
+        let _ = (state, units, pos);
         Err(EngineError("this decoder has no carried-state blocks".into()))
     }
 }
@@ -356,8 +698,9 @@ pub type CarriedState = Vec<Vec<f32>>;
 pub trait FrameStream {
     /// The rate of the samples it returns.
     fn sample_rate(&self) -> u32;
-    /// Add one frame (one code per codebook); the samples newly ready, which may be none.
-    fn push(&mut self, frame: &[u16]) -> Result<Vec<f32>, EngineError>;
+    /// Add one step's frame (one code per codebook, or one step's latent values); the samples newly ready, which
+    /// may be none. A frame of the other kind is refused.
+    fn push(&mut self, frame: UnitsRef<'_>) -> Result<Vec<f32>, EngineError>;
     /// The draw is complete: every sample not yet returned.
     fn finish(&mut self) -> Result<Vec<f32>, EngineError>;
 }
@@ -404,8 +747,8 @@ impl ChunkGenerator for Joined<'_> {
 }
 
 impl ChunkDecoder for Joined<'_> {
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-        self.0.decode(codes)
+    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
+        self.0.decode(units)
     }
 }
 
@@ -472,6 +815,61 @@ mod tests {
             instruction,
             steer: None,
         }
+    }
+
+    #[test]
+    fn units_buffer_frames_of_one_kind_and_refuse_the_other() {
+        let mut u = Units::empty();
+        assert_eq!((u.n_frames(), u.width()), (0, 0));
+        let step = |frames| UnitsRef::Latents { dim: 3, frames };
+        u.push(step(&[0.5, 1.0, 1.5, 2.0, 2.5, 3.0])).unwrap();
+        u.push(step(&[4.0, 4.5, 5.0])).unwrap();
+        assert_eq!((u.kind(), u.width(), u.n_frames()), (UnitKind::Latents, 3, 3));
+        let e = u.push(UnitsRef::code_frame(&[1, 2, 3])).unwrap_err();
+        assert!(e.0.contains("codec tokens") && e.0.contains("latent frames"), "{e}");
+        assert!(u.push(step(&[1.0, 2.0])).is_err(), "a part frame is refused");
+        assert!(
+            u.push(UnitsRef::Latents {
+                dim: 6,
+                frames: &[0.0; 6]
+            })
+            .is_err(),
+            "another width is refused"
+        );
+        assert_eq!(
+            u.slice(1..9),
+            Units::Latents(Latents {
+                dim: 3,
+                frames: vec![2.0, 2.5, 3.0, 4.0, 4.5, 5.0]
+            })
+        );
+        assert_eq!(u.rest_after(&u.slice(0..1)), Some(u.slice(1..u.n_frames())));
+        assert_eq!(u.rest_after(&Units::empty()), Some(u.clone()));
+        assert_eq!(u.rest_after(&u.slice(1..2)), None);
+        assert_eq!(u.as_ref().len(), 9);
+    }
+
+    #[test]
+    fn a_taker_of_one_kind_names_both_when_handed_the_other() {
+        let latents = Units::Latents(Latents {
+            dim: 4,
+            frames: vec![0.0; 8],
+        });
+        let e = latents.codes_for("the fake decoder").unwrap_err();
+        assert_eq!(e.0, "the fake decoder takes codec tokens and was handed latent frames");
+        let e = latents.latents_for("the fake decoder", 8).unwrap_err();
+        assert!(e.0.contains("dimension 8") && e.0.contains("dimension 4"), "{e}");
+        assert!(latents.latents_for("the fake decoder", 4).is_ok());
+        let codes = Units::from(Codes {
+            codebooks: 2,
+            frames: vec![1, 2],
+        });
+        let e = codes.latents_for("the fake decoder", 4).unwrap_err();
+        assert_eq!(e.0, "the fake decoder takes latent frames and was handed codec tokens");
+        assert!(UnitsRef::code_frame(&[1]).latents_for("x", 1).is_err());
+        assert!(codes.as_ref().codes_for("x").is_ok());
+        assert!(latents.as_ref().codes_for("x").is_err());
+        assert!(latents.as_ref().latents_for("x", 4).is_ok() && latents.as_ref().latents_for("x", 2).is_err());
     }
 
     #[test]

@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use crate::audio::{judge_f32, trim_edges_f32, Judgement, Verdict};
 use crate::engine::{
-    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, Generated, Halves, Pcm, Stop,
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, Generated, Halves, Pcm, Stop, Units,
+    UnitsRef,
 };
 use crate::hooks::Hooks;
 use crate::numeric::{log10, mean_f32, pow};
@@ -950,7 +951,7 @@ fn draw_chunk(
             Some(pcm) => pcm,
             None => {
                 let start = std::time::Instant::now();
-                let pcm = halves.decoder().decode(&draw.generated.codes)?;
+                let pcm = halves.decoder().decode(&draw.generated.units)?;
                 draw.decoded(DecodeTime::finish(start, None, Duration::ZERO), obs, &mut acc)?;
                 pcm
             }
@@ -970,8 +971,8 @@ struct ChunkDraws {
     /// Batched generation time covers more than one row and must not be reported per piece.
     shared_generate_timing: bool,
     boundaries: PieceBoundaries,
-    /// The last judged draw's samples and codes: the kept one once the chunk is done.
-    kept: Option<(Pcm, Codes)>,
+    /// The last judged draw's samples and units: the kept one once the chunk is done.
+    kept: Option<(Pcm, Units)>,
 }
 
 impl ChunkDraws {
@@ -1083,7 +1084,7 @@ fn generate_draw(
         let rate = stream.sample_rate();
         let mut samples: Vec<f32> = Vec::new();
         let mut failed: Option<RenderError> = None;
-        let mut on_frame = |frame: &[u16]| {
+        let mut on_frame = |frame: UnitsRef<'_>| {
             if failed.is_some() {
                 return;
             }
@@ -1225,7 +1226,7 @@ fn judge_draw(
             acc.timings.as_mut().map(|t| &mut t.judge_ns),
         );
     }
-    let frames = generated.codes.n_frames();
+    let frames = generated.units.n_frames();
     if let Some(t0) = t0 {
         events.emit(Event::ChunkEnd {
             chunk,
@@ -1266,7 +1267,7 @@ fn judge_draw(
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);
     }
-    acc.kept = Some((pcm, generated.codes));
+    acc.kept = Some((pcm, generated.units));
     Ok(clean || k == redraws)
 }
 
@@ -1287,12 +1288,14 @@ fn finish_chunk(
         mut boundaries,
         kept,
     } = acc;
-    let (pcm, codes) = kept.expect("at least one draw");
+    let (pcm, units) = kept.expect("at least one draw");
     if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);
     }
     if let Some(observe) = obs.codes.as_mut() {
-        observe(index, draws.last().expect("at least one draw"), &codes);
+        // The codes observer writes codec tokens; latent frames get their own record, not a mislabelled one.
+        let codes = units.codes_for("the codes observer").map_err(RenderError::Engine)?;
+        observe(index, draws.last().expect("at least one draw"), codes);
     }
     let decoded_samples = pcm.samples.len();
     let mut samples = pcm.samples;

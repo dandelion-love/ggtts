@@ -13,7 +13,7 @@ use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::capabilities::Capabilities;
 use ggtts_core::engine::{
     ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, FrameStream, Generated, Pcm,
-    Split,
+    Split, UnitFormat, UnitKind, Units, UnitsRef,
 };
 use ggtts_core::hooks::{Hooks, LayerStep, Step, StopTrace, TensorHook, Wants};
 use ggtts_core::profile::Profile;
@@ -644,7 +644,7 @@ impl Qwen3Tts {
             .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Generated {
-            codes: Codes { codebooks: 16, frames },
+            units: Units::Codes(Codes { codebooks: 16, frames }),
             stop: g.stop,
         })
     }
@@ -682,6 +682,18 @@ impl Engine for Qwen3Tts {
         &self.profile
     }
 
+    /// Sixteen codebooks of codec tokens, one frame a step, at the codec's own frame and sample rates.
+    fn unit_format(&self) -> Option<UnitFormat> {
+        let config = self.codec.decoder.config();
+        Some(UnitFormat {
+            kind: UnitKind::Codes,
+            width: 16,
+            frames_per_step: 1,
+            step_audio_s: crate::BATCH_STREAM_RATE.frame_s,
+            sample_rate: config.sample_rate as u32,
+        })
+    }
+
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.generator.generate(req)
     }
@@ -711,8 +723,8 @@ impl Engine for Qwen3Tts {
         self.generator.generate_cancellable(req, signal)
     }
 
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-        self.codec.decode(codes)
+    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
+        self.codec.decode(units)
     }
 
     fn split(&mut self) -> Option<Split<'_>> {
@@ -769,7 +781,7 @@ impl ChunkGenerator for QwenGenerator {
         events: &mut dyn Events,
         hooks: &mut Hooks,
         cancel: Option<&CancelSignal>,
-        on_frame: &mut dyn FnMut(&[u16]),
+        on_frame: &mut dyn FnMut(UnitsRef<'_>),
     ) -> Result<CancelOutcome<Generated>, EngineError> {
         // As generate_cancellable: the voice's own trace cannot be stopped part way.
         if cancel.is_some() && self.trace.is_some() {
@@ -780,7 +792,7 @@ impl ChunkGenerator for QwenGenerator {
             frame.clear();
             // A code the codec cannot take is refused when the generation's codes are read back, below.
             frame.extend(codes.iter().map(|&c| u16::try_from(c).unwrap_or(u16::MAX)));
-            on_frame(&frame);
+            on_frame(UnitsRef::code_frame(&frame));
         };
         self.generate_with(req, events, hooks, Some(&mut hook), cancel)
     }
@@ -811,7 +823,7 @@ impl ChunkGenerator for QwenGenerator {
         &mut self,
         reqs: &[ChunkRequest<'_>],
         cancel: Option<&CancelSignal>,
-        on_frame: &mut dyn FnMut(usize, &[u16]),
+        on_frame: &mut dyn FnMut(usize, UnitsRef<'_>),
         on_row_end: &mut dyn FnMut(usize, &Generated),
     ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
         if self.trace.is_some() {
@@ -841,7 +853,7 @@ impl ChunkGenerator for QwenGenerator {
             frame.clear();
             // A code the codec cannot take is refused when the codes are read back, below.
             frame.extend(codes.iter().map(|&c| u16::try_from(c).unwrap_or(u16::MAX)));
-            on_frame(i, &frame);
+            on_frame(i, UnitsRef::code_frame(&frame));
         };
         // A chunk whose codes the codec cannot take is not handed out early; the same error ends the call below.
         let mut end = |i: usize, g: &crate::talker::Generation| {
@@ -908,7 +920,7 @@ fn generated_of(g: Generation) -> Result<Generated, EngineError> {
         .map(|&c| u16::try_from(c).map_err(|_| EngineError(format!("codec token {c} out of range"))))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Generated {
-        codes: Codes { codebooks: 16, frames },
+        units: Units::Codes(Codes { codebooks: 16, frames }),
         stop: g.stop,
     })
 }
@@ -989,12 +1001,16 @@ impl QwenGenerator {
 // The decoder half holds only the channels to its decoder thread, so it is `Send` without an `unsafe impl`: the
 // overlapped scheduler's worker may ask it to decode, and the runtime still runs on the thread that created it.
 
+/// The decoder's name in a refusal of units it does not take.
+const CODEC_DECODER: &str = "the qwen3-tts codec decoder";
+
 impl ChunkDecoder for QwenDecoder {
     fn sendable(&mut self) -> Option<&mut (dyn ChunkDecoder + Send)> {
         Some(self)
     }
 
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, units: &Units) -> Result<Pcm, EngineError> {
+        let codes = units.codes_for(CODEC_DECODER)?;
         if codes.codebooks != 16 {
             return Err(EngineError(format!(
                 "{} codebooks; the codec needs 16",
@@ -1021,9 +1037,10 @@ impl ChunkDecoder for QwenDecoder {
     fn carried_block(
         &mut self,
         state: &mut ggtts_core::engine::CarriedState,
-        codes: &Codes,
+        units: &Units,
         pos: usize,
     ) -> Result<Vec<f32>, EngineError> {
+        let codes = units.codes_for(CODEC_DECODER)?;
         if codes.codebooks != 16 {
             return Err(EngineError(format!(
                 "{} codebooks; the codec needs 16",
@@ -1071,7 +1088,8 @@ impl FrameStream for CarriedFrames<'_> {
         self.sample_rate
     }
 
-    fn push(&mut self, frame: &[u16]) -> Result<Vec<f32>, EngineError> {
+    fn push(&mut self, frame: UnitsRef<'_>) -> Result<Vec<f32>, EngineError> {
+        let frame = frame.codes_for(CODEC_DECODER)?;
         self.frame.clear();
         self.frame.extend(frame.iter().map(|&c| i32::from(c)));
         Ok(self.inner.push(&self.frame)?.unwrap_or_default())

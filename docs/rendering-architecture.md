@@ -27,8 +27,8 @@ flowchart LR
 |---|---|---|---|
 | Planning | Ordered text spans, paragraph and punctuation boundaries, identity in a read | Execution concurrency or audio samples | `planning::ParagraphPlanner`, `text`, `Profile` chunking fields |
 | Scheduling | When planned draws and decodes run, and when an ordered result can be delivered | The model's kernels, text segmentation, playback policy | `pipeline::Scheduler`, `pipeline/scheduling/` |
-| Generation | Codes for one request or a batch, with its seed, stop reason and cancellation | Audio output or the order of already delivered pieces | `engine::ChunkGenerator` |
-| Decoding | Codes to PCM, optionally with state for incremental output | How far ahead the reader plans or how long the user waits | `engine::ChunkDecoder` and `FrameStream`; engine-specific codecs |
+| Generation | Units (codec tokens or latent frames, `engine::Units`) for one request or a batch, with its seed, stop reason and cancellation | Audio output or the order of already delivered pieces | `engine::ChunkGenerator` |
+| Decoding | Units to PCM at the engine's own sample rate, optionally with state for incremental output | How far ahead the reader plans or how long the user waits | `engine::ChunkDecoder` and `FrameStream`; engine-specific codecs |
 | Render lifecycle | Judge and redraw, trim, ordered events, gaps, leveling, and cancellation/error propagation | Device output buffers | `pipeline::render_plan` and `render_chunk` |
 | Buffer policy | Software reserve, observed generation rate, release gates, backpressure and terminal states | Physical audibility or model execution | `adaptive_buffer::AdaptiveBuffer` |
 | Buffer coordination | Safe blocking and waking of a producer and consumer around that policy | Audio routing or hardware presentation | `adaptive_buffer::SharedAdaptiveBuffer` |

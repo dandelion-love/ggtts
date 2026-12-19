@@ -2147,7 +2147,7 @@ mod chunk_input_tests {
         }
         fn decode(
             &mut self,
-            codes: &ggtts_core::engine::Codes,
+            codes: &ggtts_core::engine::Units,
         ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
             self.inner.decode(codes)
         }
@@ -2219,7 +2219,7 @@ mod chunk_input_tests {
         }
         fn decode(
             &mut self,
-            codes: &ggtts_core::engine::Codes,
+            codes: &ggtts_core::engine::Units,
         ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
             self.inner.decode(codes)
         }
@@ -2517,7 +2517,7 @@ mod default_model_tests {
 mod cancellation_ffi_tests {
     use super::*;
     use ggtts_core::cancel::{CancelOutcome, CancelSignal};
-    use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm};
+    use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Units};
     use ggtts_core::profile::Profile;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -2538,7 +2538,7 @@ mod cancellation_ffi_tests {
         fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
             self.inner.generate(req)
         }
-        fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+        fn decode(&mut self, codes: &Units) -> Result<Pcm, EngineError> {
             self.inner.decode(codes)
         }
         fn supports_cancellation(&self) -> bool {

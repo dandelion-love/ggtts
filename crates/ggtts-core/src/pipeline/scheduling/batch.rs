@@ -1,9 +1,9 @@
 //! Batched generation and ordered delivery of decoded work.
 
 use super::super::{
-    draw_shift, finish_chunk, generate_draw, judge_draw, ChunkDraws, ChunkGenerator, ChunkRequest, Codes, DecodeTime,
+    draw_shift, finish_chunk, generate_draw, judge_draw, ChunkDraws, ChunkGenerator, ChunkRequest, DecodeTime,
     EngineError, Generated, GeneratedDraw, Halves, Judge, Keep, Observers, Pcm, PlannedChunk, Profile, RenderError,
-    RenderOptions, Scheduler, SeedSource, StageTimings, Stop, Work,
+    RenderOptions, Scheduler, SeedSource, StageTimings, Stop, Units, UnitsRef, Work,
 };
 
 /// `render.scheduler` `batched` (#814): the plan's first chunk drawn alone, so first audio waits for one chunk, then
@@ -102,16 +102,16 @@ struct Waiting {
 }
 
 /// One draw's decode as the worker hands it back: its codes, its samples and the decode's wall time.
-type DecodeResult = (Codes, Result<Pcm, EngineError>, DecodeTime);
+type DecodeResult = (Units, Result<Pcm, EngineError>, DecodeTime);
 
 /// A decode tagged with the (chunk, draw) it belongs to.
-type TaggedDecode = ((u32, u32), Codes, Result<Pcm, EngineError>, DecodeTime);
+type TaggedDecode = ((u32, u32), Units, Result<Pcm, EngineError>, DecodeTime);
 
 /// Work for the decode worker: a whole draw's codes, or (`render.batch_decode` `carried`, #977) one block of a
 /// batched draw's frames as they are generated, at its frame position.
 enum Job {
-    Decode((u32, u32), Codes),
-    Block((u32, u32), Codes, usize),
+    Decode((u32, u32), Units),
+    Block((u32, u32), Units, usize),
 }
 
 /// One draw's carried decode on the worker (#977): its state between blocks, the samples so far, the frames they
@@ -121,50 +121,44 @@ struct Carry {
     state: crate::engine::CarriedState,
     samples: Vec<f32>,
     frames: usize,
-    sent: Vec<u16>,
+    sent: Units,
     spent: std::time::Duration,
     first_block: Option<std::time::Instant>,
     failed: bool,
 }
 
 impl Carry {
-    /// Decode `codes` (a draw's frames from `self.frames` on) block by block, `block` frames each.
+    /// Decode `units` (a draw's frames from `self.frames` on) block by block, `block` frames each.
     fn blocks(
         &mut self,
         decoder: &mut (dyn crate::engine::ChunkDecoder + Send),
-        codes: &Codes,
+        units: &Units,
         block: usize,
     ) -> Result<(), EngineError> {
-        let nq = usize::from(codes.codebooks);
-        for part in codes.frames.chunks(block * nq.max(1)) {
-            let c = Codes {
-                codebooks: codes.codebooks,
-                frames: part.to_vec(),
-            };
-            let samples = decoder.carried_block(&mut self.state, &c, self.frames)?;
+        let (n, block) = (units.n_frames(), block.max(1));
+        for at in (0..n).step_by(block) {
+            let part = units.slice(at..at + block);
+            let samples = decoder.carried_block(&mut self.state, &part, self.frames)?;
             self.samples.extend(samples);
-            self.frames += c.n_frames();
-            self.sent.extend_from_slice(part);
+            self.frames += part.n_frames();
+            self.sent.push(part.as_ref())?;
         }
         Ok(())
     }
 
-    /// The draw's samples: its blocks so far, then the rest of `codes` (the whole draw's), block by block. `None`
-    /// when the blocks failed or the codes do not begin with them: the caller then decodes the draw whole.
+    /// The draw's samples: its blocks so far, then the rest of `units` (the whole draw's), block by block. `None`
+    /// when the blocks failed or the units do not begin with them: the caller then decodes the draw whole.
     fn finish(
         mut self,
         decoder: &mut (dyn crate::engine::ChunkDecoder + Send),
-        codes: &Codes,
+        units: &Units,
         block: usize,
         sample_rate: u32,
     ) -> Option<Pcm> {
-        if self.failed || !codes.frames.starts_with(&self.sent) {
+        if self.failed {
             return None;
         }
-        let rest = Codes {
-            codebooks: codes.codebooks,
-            frames: codes.frames[self.sent.len()..].to_vec(),
-        };
+        let rest = units.rest_after(&self.sent)?;
         self.blocks(decoder, &rest, block).ok()?;
         Some(Pcm {
             samples: self.samples,
@@ -238,7 +232,7 @@ fn settle<'o>(
             batch_last,
         } = waiting.pop_front().expect("the front was there");
         let deferred_timing = if batch_last { *deferred } else { StageTimings::default() };
-        draw.generated.codes = codes;
+        draw.generated.units = codes;
         draw.decoded(elapsed, obs, &mut acc)?;
         let k = draw.draw;
         if judge_draw(
@@ -390,13 +384,7 @@ pub(super) fn batched<'o>(
             }
         });
         let send = |draw: &mut GeneratedDraw| -> Result<(), RenderError> {
-            let codes = std::mem::replace(
-                &mut draw.generated.codes,
-                Codes {
-                    codebooks: 0,
-                    frames: Vec::new(),
-                },
-            );
+            let codes = std::mem::take(&mut draw.generated.units);
             jobs.send(Job::Decode((draw.chunk, draw.draw), codes))
                 .map_err(|_| batch_lost())
         };
@@ -484,7 +472,7 @@ pub(super) fn batched<'o>(
                             if r < take
                                 && !sent_early[r]
                                 && jobs
-                                    .send(Job::Decode(((next + r) as u32, 0), generated.codes.clone()))
+                                    .send(Job::Decode(((next + r) as u32, 0), generated.units.clone()))
                                     .is_ok()
                             {
                                 sent_early[r] = true;
@@ -495,19 +483,25 @@ pub(super) fn batched<'o>(
                         };
                         let mut failed: Option<RenderError> = None;
                         // Each row's frames not yet sent as a block, and the frame its next block starts at (#977).
-                        let mut pending: Vec<(Vec<u16>, usize)> =
-                            vec![(Vec::new(), 0); if block > 0 { take } else { 0 }];
-                        let mut on_step = |i: usize, frame: &[u16]| {
+                        let mut pending: Vec<(Units, usize)> =
+                            vec![(Units::empty(), 0); if block > 0 { take } else { 0 }];
+                        let mut on_step = |i: usize, frame: UnitsRef<'_>| {
                             if let Some((buf, pos)) = pending.get_mut(i) {
-                                buf.extend_from_slice(frame);
-                                if buf.len() == block * frame.len() {
-                                    let codes = Codes {
-                                        codebooks: frame.len() as u16,
-                                        frames: std::mem::take(buf),
-                                    };
-                                    let at = *pos;
-                                    *pos += block;
-                                    let _ = jobs.send(Job::Block(((next + i) as u32, 0), codes, at));
+                                // A step may carry several frames, so a buffer can pass a block's size: send whole
+                                // blocks and keep the rest. A frame the buffer refuses ends this row's blocks; its
+                                // draw is then decoded whole.
+                                if buf.push(frame).is_ok() {
+                                    while buf.n_frames() >= block {
+                                        let rest = buf.slice(block..buf.n_frames());
+                                        let units = if rest.n_frames() == 0 {
+                                            std::mem::take(buf)
+                                        } else {
+                                            std::mem::replace(buf, rest).slice(0..block)
+                                        };
+                                        let at = *pos;
+                                        *pos += block;
+                                        let _ = jobs.send(Job::Block(((next + i) as u32, 0), units, at));
+                                    }
                                 }
                             }
                             if failed.is_some() || stalled.is_some() {
@@ -518,10 +512,7 @@ pub(super) fn batched<'o>(
                                     break;
                                 };
                                 let index = next + enqueued;
-                                generated.codes = Codes {
-                                    codebooks: 0,
-                                    frames: Vec::new(),
-                                };
+                                generated.units = Units::empty();
                                 waiting.push_back(Waiting {
                                     index,
                                     draw: GeneratedDraw {
@@ -603,10 +594,7 @@ pub(super) fn batched<'o>(
                         }
                         draw.row_completion = row_ends.as_ref().and_then(|ends| ends.borrow()[r]);
                         if sent_early[r] {
-                            draw.generated.codes = Codes {
-                                codebooks: 0,
-                                frames: Vec::new(),
-                            };
+                            draw.generated.units = Units::empty();
                         } else {
                             send(&mut draw)?;
                         }
@@ -670,7 +658,7 @@ fn batch_draws(
     opts: &RenderOptions,
     cancel: Option<&crate::cancel::CancelSignal>,
     index_offset: usize,
-    on_step: &mut dyn FnMut(usize, &[u16]),
+    on_step: &mut dyn FnMut(usize, UnitsRef<'_>),
     on_row_end: &mut dyn FnMut(usize, &Generated),
 ) -> Result<Vec<(GeneratedDraw, ChunkDraws)>, RenderError> {
     let reqs: Vec<ChunkRequest<'_>> = range

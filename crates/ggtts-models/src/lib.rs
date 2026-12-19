@@ -79,6 +79,11 @@ pub struct Release {
     pub speakers: &'static [&'static str],
     /// The speaker a render uses when it is given none and the model is this release's.
     pub default_speaker: Option<&'static str>,
+    /// The resident memory a load of this release needs, in bytes: the peak of a load and one 20-character read on a
+    /// desktop CPU (x86-64, 4 threads), measured with `/usr/bin/time -v ggtts-render`. `None` where it is not
+    /// measured. A front end compares it with the device's available memory before a load. A long read can need more,
+    /// which depends on the render settings and is not stated here.
+    pub memory: Option<u64>,
 }
 
 impl Release {
@@ -136,6 +141,7 @@ pub const QWEN3_TTS: Release = Release {
     ],
     speakers: &["hk_voice_343", "hk_voice_777"],
     default_speaker: Some("hk_voice_343"),
+    memory: Some(2_304_970_752),
 };
 
 /// The Qwen3-TTS 12 Hz codec decoder exported to LiteRT with carried state (#820). Its `b16` signature
@@ -382,6 +388,7 @@ pub const QWEN3_TTS_Q8: Release = Release {
     ],
     speakers: &["hk_voice_343", "hk_voice_777"],
     default_speaker: Some("hk_voice_343"),
+    memory: Some(3_043_393_536),
 };
 
 /// Smaller pre-release Cantonese model, v0.0.1. It has a single baked speaker and has not passed the 1.7B
@@ -413,6 +420,7 @@ pub const QWEN3_TTS_06: Release = Release {
     ],
     speakers: &["hk_voice_343"],
     default_speaker: Some("hk_voice_343"),
+    memory: None,
 };
 
 /// Every named release this build can download, by [`Release::name`]. A new release is one more entry here, pinned
@@ -445,6 +453,7 @@ pub const KITTEN_CANTONESE: Release = Release {
     ],
     speakers: &[],
     default_speaker: None,
+    memory: None,
 };
 
 /// VoxCPM2 (2B), 4-bit: one file of [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF) at commit
@@ -468,6 +477,7 @@ pub const VOXCPM2: Release = Release {
     }],
     speakers: &[],
     default_speaker: None,
+    memory: Some(1_601_155_072),
 };
 
 /// VoxCPM 1.5 (0.8B), 4-bit, from the same repository and commit as [`VOXCPM2`], converted from
@@ -490,6 +500,7 @@ pub const VOXCPM_1_5: Release = Release {
     }],
     speakers: &[],
     default_speaker: None,
+    memory: Some(691_400_704),
 };
 
 pub const RELEASES: &[&Release] = &[

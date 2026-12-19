@@ -1764,6 +1764,8 @@ fn load_real(
             let runtime = ggtts_voxcpm::engine::DecoderChoice {
                 runtime: tuning.codec_runtime.clone(),
                 litert: tuning.codec_litert.clone(),
+                flow_litert: ggtts_voxcpm::engine::role_file(&tuning.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
+                litert_cache: tuning.codec_litert_cache.clone(),
             };
             ggtts_voxcpm::engine::VoxCpm::open_decoding(model, decoder, voice, threads as usize, settings, &runtime)
                 // SAFETY: VoxCPM is not `Send` to the compiler for its raw ggml pointers and for the `Rc<Backend>`

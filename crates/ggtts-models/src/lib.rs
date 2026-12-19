@@ -420,7 +420,7 @@ pub const QWEN3_TTS_06: Release = Release {
     ],
     speakers: &["hk_voice_343"],
     default_speaker: Some("hk_voice_343"),
-    memory: None,
+    memory: Some(2_022_322_176),
 };
 
 /// Every named release this build can download, by [`Release::name`]. A new release is one more entry here, pinned
@@ -453,7 +453,7 @@ pub const KITTEN_CANTONESE: Release = Release {
     ],
     speakers: &[],
     default_speaker: None,
-    memory: None,
+    memory: Some(3_632_164_864),
 };
 
 /// VoxCPM2 (2B), 4-bit: one file of [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF) at commit

@@ -398,3 +398,18 @@ fn the_default_scheduler_is_recorded_as_the_one_that_runs() {
         exact("sequential")
     );
 }
+
+/// #1236: on VoxCPM2 a named LiteRT runtime is satisfied by the flow head's LiteRT file alone, and still refused
+/// with no LiteRT file at all.
+#[test]
+fn a_named_litert_runtime_takes_another_parts_litert_file() {
+    let vox = Capabilities::of("voxcpm").unwrap();
+    check(
+        &flags(&["--codec-runtime", "litert-cpu", "--file", "flow_litert=f.tflite"]),
+        &vox,
+    )
+    .unwrap();
+    let r = check(&flags(&["--codec-runtime", "litert-cpu"]), &vox).unwrap_err();
+    assert_eq!(r.key, "load.codec_runtime");
+    assert!(r.message.contains("flow_litert"), "{}", r.message);
+}

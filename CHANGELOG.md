@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+The model catalog now states the memory a load needs for every release, so the reader's low-memory warning also covers the 0.6B Cantonese model (about 2.0 GB) and the Cantonese Kitten-TTS 2 model (about 3.6 GB). Each figure is the peak resident memory of a load and a 20-character read on a desktop CPU with 4 threads.
+
 ### A third engine: VoxCPM
 
 - `--engine voxcpm` renders with VoxCPM 1.5 or VoxCPM2 from one GGUF (`--model`), in the layout of
@@ -62,6 +64,14 @@ that a merge places under a released heading is caught.
   `litert-gpu` or `litert-gpu-fp16` as for Qwen3-TTS. Unset, it tries the GPU runtimes, then ggml. A LiteRT decoder
   must decode three fixed blocks within 1e-2 of the ggml decoder before it is used, and the engine's `backend` names
   the runtime it chose. Without `--codec-litert` nothing changes.
+- VoxCPM2's flow head can run on LiteRT too: give its export (`scripts/litert/voxcpm_flow_export.py`) as `--file
+  flow_litert=PATH`, and it follows `--codec-runtime` as the decoder does. It must answer fixed inputs within 2e-2
+  of the ggml flow head, for one row and four, before it is used, and the engine's `backend` names it
+  (`+flow-litert-cpu`). Without the file nothing changes.
+- On the CPU, VoxCPM's LiteRT decoder and flow head keep their packed weights under the cache root's `litert/`
+  (`load.cache_dir`), as Qwen3-TTS's decoder does, so a later load maps them instead of packing them again. The
+  LiteRT decoder now takes the thread count the ggml decoder would take beside generation, so the two no longer ask
+  for more CPUs than the process has. The samples are unchanged.
 
 ## v1.0.14 (2026-12-19)
 

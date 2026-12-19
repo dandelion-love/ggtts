@@ -30,6 +30,8 @@ pub mod generator;
 pub mod layout;
 #[cfg(all(feature = "litert", unix))]
 pub mod litert;
+#[cfg(all(feature = "litert", unix))]
+pub mod litert_flow;
 pub mod noise;
 #[cfg(feature = "ggml")]
 pub mod reference;

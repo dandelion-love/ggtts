@@ -46,6 +46,7 @@ pub const BATCH_ROWS: usize = 4;
 pub const COMPONENTS: &[&str] = &["text_read", "flow_solve", "local_encoder", "lm_step"];
 
 const DECODER: &str = "the voxcpm decoder";
+const FLOW_HEAD: &str = "the voxcpm flow head";
 
 /// What a load sets. Each `None` is the model's own.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -441,14 +442,27 @@ impl ChunkGenerator for VoxGenerator {
     }
 }
 
-/// Where the decoder runs, as a load names it: `load.codec_runtime` and `load.codec_litert`.
+/// Where the decoder and the flow head run, as a load names it: `load.codec_runtime`, `load.codec_litert` and the
+/// `flow_litert` file role (`load.file flow_litert=PATH`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecoderChoice {
     /// `ggml`, `litert-cpu`, `litert-gpu` or `litert-gpu-fp16`; `None` or `auto` tries the GPU runtimes where a
-    /// LiteRT file is given and this build has LiteRT, then ggml.
+    /// LiteRT file is given and this build has LiteRT, then ggml. Each part with a LiteRT file is chosen apart.
     pub runtime: Option<String>,
     /// VoxCPM2's decoder exported to LiteRT (`scripts/litert/voxcpm_vae_export.py`).
     pub litert: Option<std::path::PathBuf>,
+    /// VoxCPM2's flow head exported to LiteRT (`scripts/litert/voxcpm_flow_export.py`).
+    pub flow_litert: Option<std::path::PathBuf>,
+}
+
+/// The file role a load gives VoxCPM2's flow head export by (`load.file flow_litert=PATH`).
+pub const FLOW_LITERT_ROLE: &str = "flow_litert";
+
+/// The path `load.file` gives for `role` (`ROLE=PATH` entries, checked by the load before an engine opens).
+pub fn role_file(entries: &[String], role: &str) -> Option<std::path::PathBuf> {
+    entries
+        .iter()
+        .find_map(|e| e.split_once('=').filter(|(r, _)| *r == role).map(|(_, p)| p.into()))
 }
 
 /// The decoder a load chose: ggml's, or LiteRT's.
@@ -604,7 +618,8 @@ impl VoxCpm {
         let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
         let decoder_threads = decoder_threads(threads, settings.decoder_threads)?;
-        let model = Model::load(path, Backend::cpu(threads)?)?;
+        let mut model = Model::load(path, Backend::cpu(threads)?)?;
+        let flow_runtime = choose_flow(&mut model, runtime, threads, LITERT_LIBRARY)?;
         let beside = Some(threads.max(1) as i32);
         let from = decoder.unwrap_or(path);
         let vae = Vae::load(
@@ -636,11 +651,7 @@ impl VoxCpm {
         Ok(Self {
             info: EngineInfo {
                 family: FAMILY.into(),
-                backend: if runtime_name == runtime::GGML {
-                    "ggml-cpu".into()
-                } else {
-                    format!("ggml-cpu+{runtime_name}")
-                },
+                backend: backend_label(runtime_name, flow_runtime),
                 // Held to the reference implementation patch by patch on the reference's own history; a free
                 // run parts ways with it where its quantiser rounds the other way (DESIGN.md).
                 parity: "distribution".into(),
@@ -673,6 +684,95 @@ impl VoxCpm {
 
 /// The decoder `decoder` names, by [`runtime::choose`]: ggml's `vae`, or LiteRT's from `decoder.litert`, held to
 /// `vae` on [`runtime::check_decoder`] and dropped for it when it fails and no runtime was named.
+/// The engine's `backend`: `ggml-cpu`, then the decoder's runtime when it is not ggml (`ggml-cpu+litert-gpu-fp16`, as
+/// Qwen3-TTS names its codec's), then the flow head's (`+flow-litert-gpu-fp16`).
+fn backend_label(decoder: &str, flow: &str) -> String {
+    let mut out = String::from("ggml-cpu");
+    if decoder != runtime::GGML {
+        out += &format!("+{decoder}");
+    }
+    if flow != runtime::GGML {
+        out += &format!("+flow-{flow}");
+    }
+    out
+}
+
+/// The flow head `choice` names, by [`runtime::choose`]: ggml's (the model's own), or LiteRT's from
+/// `choice.flow_litert`, held to ggml's on [`runtime::check_flow`] and passed over when it fails and no runtime was
+/// named. Without a flow head file, ggml's, with nothing tried.
+fn choose_flow(
+    model: &mut Model,
+    choice: &DecoderChoice,
+    threads: usize,
+    library: &str,
+) -> Result<&'static str, String> {
+    let Some(file) = choice.flow_litert.as_deref() else {
+        return Ok(runtime::GGML);
+    };
+    if model.config.version != Version::Two {
+        return Err(format!(
+            "load.file {FLOW_LITERT_ROLE}: only VoxCPM2's flow head has a LiteRT export, and this is {}",
+            model.config.version.name()
+        ));
+    }
+    let asked = choice.runtime.as_deref().filter(|r| *r != "auto");
+    if asked == Some(runtime::GGML) {
+        return Err(format!(
+            "load.file {FLOW_LITERT_ROLE}: refused with load.codec_runtime ggml, which runs the flow head without it"
+        ));
+    }
+    let c = &model.config;
+    let (patch, steer) = (
+        (c.feat_dim * c.patch_size) as usize,
+        // VoxCPM2's steering is two tokens of the flow head's width.
+        2 * c.flow.hidden as usize,
+    );
+    let reference: &Model = model;
+    let chosen = runtime::choose(
+        FLOW_HEAD,
+        asked,
+        &runtime::auto_tries(cfg!(all(feature = "litert", unix))),
+        |name| match name {
+            runtime::GGML => Ok(None),
+            _ => open_flow(name, file, threads, library).map(Some),
+        },
+        |_, candidate| match candidate {
+            Some(head) => runtime::check_flow(
+                head.as_ref(),
+                reference,
+                patch,
+                steer,
+                BATCH_ROWS,
+                runtime::FLOW_TOLERANCE,
+            ),
+            None => Ok(()),
+        },
+    )?;
+    if chosen.runtime != runtime::GGML {
+        tracing::info!("{FLOW_HEAD} runs on {}", chosen.runtime);
+    }
+    model.set_flow_head(chosen.part);
+    Ok(chosen.runtime)
+}
+
+#[cfg(all(feature = "litert", unix))]
+fn open_flow(
+    name: &'static str,
+    file: &Path,
+    threads: usize,
+    library: &str,
+) -> Result<Box<dyn runtime::FlowHead>, String> {
+    crate::litert_flow::LiteRtFlow::load_from(library, file, litert_accel(name)?, threads as i32)
+        .map(|f| Box::new(f) as Box<dyn runtime::FlowHead>)
+}
+
+#[cfg(not(all(feature = "litert", unix)))]
+fn open_flow(name: &'static str, _: &Path, _: usize, _: &str) -> Result<Box<dyn runtime::FlowHead>, String> {
+    Err(format!(
+        "load.codec_runtime {name}: this build has no LiteRT (rebuild with --features litert)"
+    ))
+}
+
 fn choose_decoder(
     vae: Vae,
     decoder: &DecoderChoice,
@@ -681,6 +781,14 @@ fn choose_decoder(
 ) -> Result<runtime::Chosen<Audio>, String> {
     let asked = decoder.runtime.as_deref().filter(|r| *r != "auto");
     let litert = cfg!(all(feature = "litert", unix)) && decoder.litert.is_some();
+    // The runtime names where every part with a LiteRT file runs. Given only the flow head's file, it is the flow
+    // head's, and the decoder, which has no file to run on LiteRT from, stays on ggml.
+    let asked = match asked {
+        Some(r) if r.starts_with("litert-") && decoder.litert.is_none() && decoder.flow_litert.is_some() => {
+            Some(runtime::GGML)
+        }
+        other => other,
+    };
     if asked.is_some_and(|r| r.starts_with("litert-")) && decoder.litert.is_none() {
         return Err(format!(
             "load.codec_runtime {}: {DECODER} on LiteRT needs load.codec_litert, its LiteRT export",
@@ -727,14 +835,20 @@ const LITERT_LIBRARY: &str = "libLiteRt.so";
 
 #[cfg(all(feature = "litert", unix))]
 fn open_litert(name: &'static str, decoder: &DecoderChoice, threads: usize, library: &str) -> Result<Audio, String> {
-    let accel = match name {
-        "litert-cpu" => ggtts_litert::Accel::Cpu,
-        "litert-gpu" => ggtts_litert::Accel::Gpu,
-        "litert-gpu-fp16" => ggtts_litert::Accel::GpuFp16,
-        other => return Err(format!("{other} is not a LiteRT runtime")),
-    };
+    let accel = litert_accel(name)?;
     let file = decoder.litert.as_deref().ok_or("no load.codec_litert file")?;
     crate::litert::LiteRtVae::load_from(library, file, accel, threads as i32).map(|v| Audio::LiteRt(Box::new(v)))
+}
+
+/// The LiteRT accelerator a `load.codec_runtime` value names.
+#[cfg(all(feature = "litert", unix))]
+fn litert_accel(name: &str) -> Result<ggtts_litert::Accel, String> {
+    match name {
+        "litert-cpu" => Ok(ggtts_litert::Accel::Cpu),
+        "litert-gpu" => Ok(ggtts_litert::Accel::Gpu),
+        "litert-gpu-fp16" => Ok(ggtts_litert::Accel::GpuFp16),
+        other => Err(format!("{other} is not a LiteRT runtime")),
+    }
 }
 
 #[cfg(not(all(feature = "litert", unix)))]
@@ -856,6 +970,32 @@ mod decoder_thread_tests {
 /// decoder is the reference; `GGTTS_VOXCPM_LITERT_FILE` the decoder's LiteRT export, for the test that runs it
 /// (with LiteRT's library on the loader's path). Each test without what it needs passes without checking.
 #[cfg(test)]
+mod backend_name {
+    use super::*;
+
+    #[test]
+    fn the_backend_names_each_part_that_is_not_on_ggml() {
+        assert_eq!(backend_label("ggml", "ggml"), "ggml-cpu");
+        assert_eq!(backend_label("litert-gpu-fp16", "ggml"), "ggml-cpu+litert-gpu-fp16");
+        assert_eq!(backend_label("ggml", "litert-cpu"), "ggml-cpu+flow-litert-cpu");
+        assert_eq!(
+            backend_label("litert-gpu", "litert-gpu"),
+            "ggml-cpu+litert-gpu+flow-litert-gpu"
+        );
+    }
+
+    #[test]
+    fn the_flow_export_is_found_by_its_role_among_file_entries() {
+        let entries = [
+            "vae_encoder=a.gguf".to_string(),
+            "flow_litert=dir/f=1.tflite".to_string(),
+        ];
+        assert_eq!(role_file(&entries, FLOW_LITERT_ROLE), Some("dir/f=1.tflite".into()));
+        assert_eq!(role_file(&entries[..1], FLOW_LITERT_ROLE), None);
+    }
+}
+
+#[cfg(test)]
 mod decoder_choice {
     use super::*;
     use std::path::PathBuf;
@@ -869,6 +1009,7 @@ mod decoder_choice {
         DecoderChoice {
             runtime: runtime.map(str::to_string),
             litert,
+            flow_litert: None,
         }
     }
 
@@ -878,6 +1019,24 @@ mod decoder_choice {
     }
 
     const ABSENT: &str = "libLiteRt-not-here.so";
+
+    #[test]
+    fn a_named_runtime_given_only_the_flow_heads_file_keeps_the_decoder_on_ggml() {
+        let Some(first) = vae() else { return };
+        let only_flow = DecoderChoice {
+            flow_litert: Some(some_file()),
+            ..choice(Some("litert-cpu"), None)
+        };
+        let chosen = choose_decoder(first, &only_flow, 1, ABSENT).unwrap();
+        assert_eq!(chosen.runtime, runtime::GGML);
+        assert!(chosen.passed_over.is_empty(), "{:?}", chosen.passed_over);
+        // With neither file the named runtime has nothing to run, and is refused.
+        let Some(second) = vae() else { return };
+        let err = choose_decoder(second, &choice(Some("litert-cpu"), None), 1, ABSENT)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(err.contains("needs load.codec_litert"), "{err}");
+    }
 
     #[test]
     fn with_no_runtime_named_and_no_litert_the_decoder_is_ggml() {

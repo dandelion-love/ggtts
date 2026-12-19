@@ -505,6 +505,7 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
             let runtime = ggtts_voxcpm::engine::DecoderChoice {
                 runtime: a.load.codec_runtime.clone(),
                 litert: a.load.codec_litert.clone(),
+                flow_litert: ggtts_voxcpm::engine::role_file(&a.load.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
             };
             ggtts_voxcpm::engine::VoxCpm::open_decoding(
                 model,

@@ -56,6 +56,8 @@ resolve the same way.
 | `voxcpm` | `model` | `load.model` | yes | the VoxCPM GGUF, which holds the language models, the flow head and the VAE |
 | | `vae` | `load.codec` | no | a VoxCPM GGUF of the same version, whose audio decoder is used in place of the model file's |
 | | `voice` | `load.voice` | no | a clip of a voice to clone (WAV or FLAC), or a record naming a clip and its transcript |
+| | `codec_litert` | `load.codec_litert` (`--codec-litert`) | no | VoxCPM2's audio decoder exported to LiteRT (`scripts/litert/voxcpm_vae_export.py`) |
+| | `flow_litert` | `load.file` (`--file flow_litert=PATH`) | no | VoxCPM2's flow head exported to LiteRT (`scripts/litert/voxcpm_flow_export.py`) |
 
 `load.model`, `load.codec` and `load.voice` are the same three options on every engine: they give the engine's first
 three roles, in the registry's order. The C library's load calls take the same three files by position, so an engine

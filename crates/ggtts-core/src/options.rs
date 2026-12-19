@@ -2159,10 +2159,19 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
     }
     // Unset, the engine picks the fastest runtime that loads (#800), so only a named one is checked against the file.
     let runtime = l.codec_runtime.as_deref().unwrap_or("auto");
-    if runtime.starts_with("litert-") && l.codec_litert.is_none() {
+    // A LiteRT file is the decoder's (`load.codec_litert`) or another part's, given by a `load.file` role whose name
+    // ends in `_litert` (VoxCPM2's `flow_litert`): the runtime names where each part with a file runs.
+    let other_part = l
+        .file
+        .iter()
+        .any(|e| e.split_once('=').is_some_and(|(role, _)| role.ends_with("_litert")));
+    if runtime.starts_with("litert-") && l.codec_litert.is_none() && !other_part {
         return Some(Refusal::new(
             "load.codec_runtime",
-            format!("{runtime} needs load.codec_litert, the codec decoder exported to LiteRT"),
+            format!(
+                "{runtime} needs load.codec_litert, the codec decoder exported to LiteRT, or another part's LiteRT \
+                 file (load.file flow_litert=PATH on VoxCPM2)"
+            ),
         ));
     }
     if runtime == "ggml" && l.codec_litert.is_some() {

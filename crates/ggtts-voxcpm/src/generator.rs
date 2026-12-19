@@ -88,6 +88,8 @@ pub struct Model {
     stop_proj: Linear,
     stop_head: T,
     flow_trace: RefCell<Option<Vec<FlowCall>>>,
+    /// The flow head of another runtime, when a load chose one ([`Self::set_flow_head`]); `None` is ggml's.
+    flow_head: Option<Box<dyn crate::runtime::FlowHead>>,
 }
 
 /// One call of the flow head while generating, kept by [`Model::trace_flow`]: what went in and what came out, as
@@ -761,6 +763,7 @@ impl Model {
             stop_proj: linear("stop.stop_proj"),
             stop_head: get("stop.stop_head.weight"),
             flow_trace: RefCell::new(None),
+            flow_head: None,
             be,
             ctx,
             buf,
@@ -1103,9 +1106,37 @@ impl Model {
     /// also without it. `x` and `previous` hold the rows' patches one after another, each `[feat_dim, patch_size]`,
     /// frame by frame. Gives, for each row in turn, the steered velocity and then (when `both`) the unsteered one.
     ///
+    /// It runs on the flow head a load chose ([`Self::set_flow_head`]), or on ggml's ([`Self::velocity_ggml`]).
+    pub fn velocity(
+        &self,
+        x: &[f32],
+        previous: &[f32],
+        steers: &[&[f32]],
+        t: f32,
+        both: bool,
+    ) -> Result<Vec<Vec<f32>>, String> {
+        match &self.flow_head {
+            Some(head) => head.velocity(x, previous, steers, t, both),
+            None => self.velocity_ggml(x, previous, steers, t, both),
+        }
+    }
+
+    /// Run the flow head on `head` from now on, or on ggml's with `None`. The load's runtime rule holds `head` to
+    /// ggml's before it is set ([`crate::runtime::check_flow`]).
+    pub fn set_flow_head(&mut self, head: Option<Box<dyn crate::runtime::FlowHead>>) {
+        self.flow_head = head;
+    }
+
+    /// Whether the flow head runs on another runtime than ggml.
+    pub fn flow_head_is_ggml(&self) -> bool {
+        self.flow_head.is_none()
+    }
+
+    /// [`Self::velocity`] on ggml's flow head, the CPU reference.
+    ///
     /// Every row, steered and unsteered, is one sequence of a single pass over the flow head: `rows` sequences, or
     /// twice that under guidance.
-    pub fn velocity(
+    pub fn velocity_ggml(
         &self,
         x: &[f32],
         previous: &[f32],
@@ -1497,4 +1528,18 @@ fn by_channel(x: &[f32], feat: usize, frames: usize) -> Vec<f32> {
         }
     }
     out
+}
+
+/// ggml's flow head is the CPU reference the others are held to.
+impl crate::runtime::FlowHead for Model {
+    fn velocity(
+        &self,
+        x: &[f32],
+        previous: &[f32],
+        steers: &[&[f32]],
+        t: f32,
+        both: bool,
+    ) -> Result<Vec<Vec<f32>>, String> {
+        self.velocity_ggml(x, previous, steers, t, both)
+    }
 }

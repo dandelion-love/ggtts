@@ -29,7 +29,9 @@ Gap problems are reported and do not fail the run until GAPS_BLOCK is set (v1.0.
 on reads of 59 characters and more). Each read also records the engine's per-frame step times (talker step, code
 predictor, decode), so a speed claim can say whether a gain is per step or per plan. Every read of every flow is
 also compared with the
-phone model's stored baseline (BASELINES) for the same flow and read label: it fails when its RTF rises by more than
+phone model's stored baseline (BASELINES) for the engine that read it and the same flow and read label (each engine
+has its own; an engine other than DEFAULT_ENGINE with none stored is not measured,
+exit 2): it fails when its RTF rises by more than
 RTF_RISE_ABS or RTF_RISE_REL of the baseline, whichever is larger, or its first audio by more than
 FIRST_AUDIO_SLACK_S. check_speed() is the one implementation: this runner writes its verdict into the report as
 speed_check, and scripts/rc_gate.py loads this file from the gated commit and calls it again rather than trusting
@@ -40,7 +42,8 @@ that field.
 
 --check-speed prints the per-size and per-read table and the verdict for a report (exit 0 pass, 1 fail, 2 not
 measured).
---record-baseline stores a report's RTF and first audio for every read as the baseline for its phone model.
+--record-baseline stores a report's RTF and first audio for every read as the baseline for its phone model and the
+engine its reads ran on.
 
 Exit status: 0 when every selected flow passed, 1 when any failed or the report is missing, 2 on a usage or device
 problem before the run.
@@ -136,6 +139,9 @@ RTF_RISE_REL = 0.15
 FIRST_AUDIO_SLACK_S = 1.5  # first audio may rise by at most this much
 BASELINES = APP / "tool" / "device_baselines.json"
 BASELINES_SCHEMA = "ggtts-device-baselines/1"
+# The engine family a phone's own entry in BASELINES is for, and the one a report from before reads named their
+# engine ran on. Every other family's baseline is under the phone's `engines`, by family (engine_baseline).
+DEFAULT_ENGINE = "qwen3-tts"
 BENCHMARK_LABEL = "benchmark median"
 UNJUDGED_RTF = ("stopped",)  # a stopped read's RTF depends on when the stop lands: reported, compared on first audio only  # the ui-benchmark flow's measured runs, as one read
 CUT = "，。！？、；：,.!?;:"
@@ -564,6 +570,13 @@ def silence_s(read: dict) -> float | None:
     return round(sum(gaps), 2) if isinstance(gaps, list) else None
 
 
+def longest_gap_s(read: dict) -> float | None:
+    """The longest single silence after first audio in one read (0 for a read of one piece or none late), or None
+    when the read has no engine log to say."""
+    gaps = (read.get("engine") or {}).get("silences_s")
+    return round(max(gaps, default=0.0), 2) if isinstance(gaps, list) else None
+
+
 def ladder_entries(report: dict) -> list[dict[str, object]]:
     """The rungs a report declares, in the order read. A report from before #991 declares one per size with no label or
     source; its reads were labelled "size N"."""
@@ -591,6 +604,7 @@ def size_rows(report: dict) -> list[dict[str, object]]:
             "rtf": parse_rtf(read.get("rtf_line")),
             "first_audio_s": read.get("first_audio_s"),
             "silence_s": silence_s(read),
+            "longest_gap_s": longest_gap_s(read),
             "rtf_line": read.get("rtf_line"),
             "steps": (read.get("engine") or {}).get("steps"),
         })
@@ -609,6 +623,7 @@ def size_rows(report: dict) -> list[dict[str, object]]:
             "rtf_range": [min(rtfs), max(rtfs)] if rtfs else None,
             "first_audio_s": _median([i["first_audio_s"] for i in done]),
             "silence_s": _median([i["silence_s"] for i in done]),
+            "longest_gap_s": _median([i["longest_gap_s"] for i in done]),
             "silence_measured": sum(1 for i in done if i["silence_s"] is not None),
             "rtf_line": next((i["rtf_line"] for i in items if i["ended"] != "completed" or i["rtf"] is None), None),
         })
@@ -716,7 +731,9 @@ def engine_reads(lines) -> list[dict[str, object]]:
         if "read start:" in text:
             plan = re.search(r"(\d+) chunks of \[([0-9, ]*)\]", text)
             chars = [int(c) for c in plan.group(2).split(",") if c.strip()] if plan else None
-            reads.append({"start_epoch_s": t, "chunk_chars": chars, "pieces": [], "end": None})
+            family = (_fields(text).get("settings") or {}).get("engine")
+            reads.append({"start_epoch_s": t, "chunk_chars": chars, "pieces": [], "end": None,
+                          "family": family if isinstance(family, str) else None})
         elif reads and re.search(r"\bpiece \d+:", text):
             f = _fields(text)
             reads[-1]["pieces"].append({"wall_s": round(t - reads[-1]["start_epoch_s"], 3),
@@ -797,6 +814,7 @@ def attach_engine(flows: list[dict], reads: list[dict[str, object]]) -> int:
             "silences_s": silences(r["pieces"]),
             "rtf": end.get("rtf"),
             "steps": end.get("steps"),
+            "family": r.get("family"),
         }
         attached += 1
     return attached
@@ -828,6 +846,31 @@ def rtf_allowance(base: float) -> float:
     return max(RTF_RISE_ABS, RTF_RISE_REL * base)
 
 
+def report_engine(report: dict) -> tuple[str | None, str | None]:
+    """The engine family a report's reads ran on, and why not when it cannot be said. It is the family the engine's own
+    log named at each read's start (`engine.family`, from attach_engine). A report none of whose reads names one is
+    from before the log did, and is DEFAULT_ENGINE's. Reads on more than one family are no one engine's speed, so
+    such a report is compared with no baseline."""
+    families = sorted({f for flow in report.get("flows") or [] if isinstance(flow, dict)
+                       for read in flow.get("reads") or [] if isinstance(read, dict)
+                       for f in [(read.get("engine") or {}).get("family")] if isinstance(f, str) and f})
+    if len(families) > 1:
+        return None, "the reads ran on more than one engine (" + ", ".join(families) + ")"
+    return (families[0] if families else DEFAULT_ENGINE), None
+
+
+def engine_baseline(baselines: dict, model: str | None, engine: str | None) -> dict | None:
+    """The stored baseline of `engine` on the phone `model`: the phone's own entry for DEFAULT_ENGINE, the entry under
+    its `engines` for any other family. None when there is none."""
+    phone = (baselines.get("devices") or {}).get(model) if model else None
+    if not isinstance(phone, dict) or not engine:
+        return None
+    if engine == DEFAULT_ENGINE:
+        return phone if isinstance(phone.get("reads"), dict) else None
+    entry = (phone.get("engines") or {}).get(engine)
+    return entry if isinstance(entry, dict) else None
+
+
 def check_regressions(report: dict, baselines: dict | None = None) -> dict[str, object]:
     """Each read compared with the same phone model's baseline for the same flow and read label. A read fails when its
     RTF rises by more than rtf_allowance() or its first audio by more than FIRST_AUDIO_SLACK_S. Stopped reads and
@@ -838,12 +881,25 @@ def check_regressions(report: dict, baselines: dict | None = None) -> dict[str, 
 
     A size-ladder read is compared and listed like any other, but not judged on its own: one shuffled read varies by
     more than RTF_RISE_REL from one cold run to the next. The ladder is judged per size instead (ladder_sizes): the
-    median of the size's reads against the median of the same texts' baseline reads, with the same allowances."""
+    median of the size's reads against the median of the same texts' baseline reads, with the same allowances.
+
+    Each engine is compared with its own baseline on the phone (engine_baseline), never another engine's. An engine
+    other than DEFAULT_ENGINE with no baseline there is `incomplete`, named as unmeasured: nothing says how fast it
+    was, and the clip-size bars were set from DEFAULT_ENGINE's reads. DEFAULT_ENGINE on a phone with no entry is held
+    to those bars alone, as before. A report whose reads ran on more than one engine is `incomplete` too."""
     baselines = baselines if baselines is not None else load_baselines()
     model = (report.get("phone") or {}).get("model")
-    base = (baselines.get("devices") or {}).get(model) if model else None
+    engine, mixed = report_engine(report)
+    base = engine_baseline(baselines, model, engine)
     stored = (base or {}).get("reads") or {}
     failures, compared, unmatched = [], [], []
+    unmeasured = []
+    if mixed:
+        unmeasured.append(f"unmeasured: {mixed}; a speed run reads with one engine")
+    elif base is None and engine != DEFAULT_ENGINE:
+        unmeasured.append(f"unmeasured: no {engine} baseline for {model or 'this phone'}; record one with "
+                          f"--record-baseline")
+    whose = f"{model} {engine}" if engine and engine != DEFAULT_ENGINE else f"{model}"
     ladder: dict[int, list[tuple[dict, dict]]] = {}
     for (flow, label), now in flow_reads(report).items():
         was = (stored.get(flow) or {}).get(label)
@@ -874,26 +930,28 @@ def check_regressions(report: dict, baselines: dict | None = None) -> dict[str, 
             continue
         if judge_rtf and isinstance(old, number) and isinstance(new, number)                 and round(new - old, 6) > round(rtf_allowance(old), 6):
             failures.append(f"{flow} / {label}: RTF {old:.2f} -> {new:.2f} (+{new - old:.2f}, allowed "
-                            f"+{rtf_allowance(old):.2f}) against the {model} {base.get('release')} baseline")
+                            f"+{rtf_allowance(old):.2f}) against the {whose} {base.get('release')} baseline")
         old, new = was.get("first_audio_s"), now["first_audio_s"]
         if isinstance(old, (int, float)) and isinstance(new, (int, float)) and round(new - old, 6) > FIRST_AUDIO_SLACK_S:
             failures.append(f"{flow} / {label}: first audio {old:.2f} s -> {new:.2f} s (+{new - old:.2f} s, allowed "
-                            f"+{FIRST_AUDIO_SLACK_S:.1f} s) against the {model} {base.get('release')} baseline")
+                            f"+{FIRST_AUDIO_SLACK_S:.1f} s) against the {whose} {base.get('release')} baseline")
     sizes = ladder_sizes(ladder)
     for row in sizes:
         where = f"{LADDER_FLOW} / size {row['size']} median of {row['reads']}"
         old, new = row["rtf_baseline"], row["rtf"]
         if old is not None and new is not None and round(new - old, 6) > round(rtf_allowance(old), 6):
             failures.append(f"{where}: RTF {old:.2f} -> {new:.2f} (+{new - old:.2f}, allowed "
-                            f"+{rtf_allowance(old):.2f}) against the {model} {base.get('release')} baseline")
+                            f"+{rtf_allowance(old):.2f}) against the {whose} {base.get('release')} baseline")
         old, new = row["first_audio_baseline_s"], row["first_audio_s"]
         if old is not None and new is not None and round(new - old, 6) > FIRST_AUDIO_SLACK_S:
             failures.append(f"{where}: first audio {old:.2f} s -> {new:.2f} s (+{new - old:.2f} s, allowed "
-                            f"+{FIRST_AUDIO_SLACK_S:.1f} s) against the {model} {base.get('release')} baseline")
+                            f"+{FIRST_AUDIO_SLACK_S:.1f} s) against the {whose} {base.get('release')} baseline")
     return {
-        "status": "fail" if failures else "pass",
-        "baseline": {"model": model, "release": base.get("release"), "commit": base.get("commit")} if base else None,
-        "problems": failures,
+        "status": "fail" if failures else "incomplete" if unmeasured else "pass",
+        "engine": engine,
+        "baseline": {"model": model, "engine": engine, "release": base.get("release"),
+                     "commit": base.get("commit")} if base else None,
+        "problems": failures + unmeasured,
         "compared": compared,
         "ladder_sizes": sizes,
         "not_compared": unmatched,
@@ -1014,7 +1072,9 @@ def speed_table(verdict: dict) -> str:
     lines = [f"speed: {verdict['status']} (RTF under {short}{b['rtf_bar']:.2f} for "
              f"{b.get('short_read_chars', b['min_gated_chars'])}+ characters; "
              f"against the baseline, RTF may rise by {b['rtf_rise_abs']:.2f} or {b['rtf_rise_rel']:.0%}, the larger, "
-             f"and first audio by {b['first_audio_rise_s']:.1f} s; baseline: {base or 'none stored for this phone'})"]
+             f"and first audio by {b['first_audio_rise_s']:.1f} s; engine "
+             f"{verdict['regressions'].get('engine') or 'not one'}; baseline: "
+             f"{base or 'none stored for this phone and engine'})"]
     def num(v, unit="", fmt="{:.2f}"):
         return "-" if v is None else fmt.format(v) + unit
 
@@ -1025,16 +1085,20 @@ def speed_table(verdict: dict) -> str:
                          f"{r['first_audio_s']} s, {r['ended']}")
             continue
         spread = r.get("rtf_range")
-        lines.append(f"  size {r['size']:>3} ({r['characters']} chars, {r['measured']}/{len(items)} read): RTF "
-                     f"{num(r['rtf'])}" + (f" [{spread[0]:.2f}-{spread[1]:.2f}]" if spread else "")
-                     + f", first audio {num(r['first_audio_s'], ' s', '{:.1f}')}, silence after first audio "
-                     f"{num(r['silence_s'], ' s', '{:.1f}')}")
+        # Gaps first: they are what a listener hears, and the order every engine's table is read in.
+        lines.append(f"  size {r['size']:>3} ({r['characters']} chars, {r['measured']}/{len(items)} read): silence "
+                     f"after first audio {num(r['silence_s'], ' s', '{:.1f}')}, longest gap "
+                     f"{num(r.get('longest_gap_s'), ' s', '{:.1f}')}, RTF {num(r['rtf'])}"
+                     + (f" [{spread[0]:.2f}-{spread[1]:.2f}]" if spread else "")
+                     + f", first audio {num(r['first_audio_s'], ' s', '{:.1f}')}")
         for i in items:
             st = i.get("steps") or {}
-            step = ", ".join(f"{k} {st[k]:.1f}" for k in ("talker_step_ms", "code_predictor_ms", "decode_ms")
-                             if isinstance(st.get(k), (int, float)))
-            lines.append(f"      {i['label']} (#{i['position']}): RTF {num(i['rtf'])}, first audio "
-                         f"{num(i['first_audio_s'], ' s', '{:.1f}')}, silence {num(i['silence_s'], ' s', '{:.1f}')}"
+            # Whatever step times the engine reports, by its own names (they differ by engine).
+            step = ", ".join(f"{k} {v:.1f}" for k, v in st.items()
+                             if k.endswith("_ms") and isinstance(v, (int, float)) and not isinstance(v, bool))
+            lines.append(f"      {i['label']} (#{i['position']}): silence {num(i['silence_s'], ' s', '{:.1f}')}, "
+                         f"longest gap {num(i.get('longest_gap_s'), ' s', '{:.1f}')}, RTF {num(i['rtf'])}, first "
+                         f"audio {num(i['first_audio_s'], ' s', '{:.1f}')}"
                          + (f", ms a frame: {step}" if step else "") + f", {i['ended']}")
     gaps = verdict.get("gaps")
     if gaps:
@@ -1112,13 +1176,16 @@ def record_baseline(report_paths, release: str, path: Path = BASELINES) -> int:
     models = {r["phone"]["model"] for r in reports}
     commits = {r.get("commit") for r in reports}
     ran = [f.get("name") for r in reports for f in r["flows"] if isinstance(f, dict)]
-    if len(models) > 1 or len(commits) > 1 or len(ran) != len(set(ran)):
-        say(f"not a baseline: the reports must share one phone model and one commit and not repeat a flow "
-            f"(models {sorted(models)}, commits {sorted(map(str, commits))}, flows {ran})")
+    engines = {report_engine(r)[0] for r in reports}
+    if len(models) > 1 or len(commits) > 1 or len(ran) != len(set(ran)) or len(engines) > 1 or None in engines:
+        say(f"not a baseline: the reports must share one phone model, one commit and one engine and not repeat a "
+            f"flow (models {sorted(models)}, commits {sorted(map(str, commits))}, engines "
+            f"{sorted(map(str, engines))}, flows {ran})")
         return 1
-    model, commit = models.pop(), commits.pop()
+    model, commit, engine = models.pop(), commits.pop(), engines.pop()
     data = load_baselines(path)
-    old = data.setdefault("devices", {}).get(model) or {}
+    phone = data.setdefault("devices", {}).get(model) or {}
+    old = engine_baseline(data, model, engine) or {}
     entry = {"release": release, "commit": commit, "reads": {}, "sources": {}}
     for flow, reads in (old.get("reads") or {}).items():
         entry["reads"][flow] = reads
@@ -1130,9 +1197,16 @@ def record_baseline(report_paths, release: str, path: Path = BASELINES) -> int:
             entry["sources"][flow] = {"release": release, "commit": commit}
     entry["reads"] = dict(sorted(entry["reads"].items()))
     entry["sources"] = dict(sorted(entry["sources"].items()))
-    data["devices"][model] = entry
+    if engine == DEFAULT_ENGINE:
+        if phone.get("engines"):  # the other engines' baselines on this phone stay
+            entry["engines"] = phone["engines"]
+        data["devices"][model] = entry
+    else:
+        phone.setdefault("engines", {})[engine] = entry
+        phone["engines"] = dict(sorted(phone["engines"].items()))
+        data["devices"][model] = phone
     Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    say(f"baseline for {model} from {release} ({len(reports)} report(s)): {path}")
+    say(f"baseline for {model} ({engine}) from {release} ({len(reports)} report(s)): {path}")
     return 0
 
 

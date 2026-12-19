@@ -204,6 +204,117 @@ each refused naming what was expected and what arrived.
 a plain re-statement of the arithmetic (worst difference under 1e-5), in blocks of 1, 2, 5 and all frames (the same
 bits), and to the refusals above.
 
+## The decoder as a LiteRT graph
+
+A first step towards decoding on a phone GPU: VoxCPM2's decoder exported as a LiteRT file and checked on a desktop
+CPU. Nothing in the engine loads it yet, and nothing here was run on a phone or a GPU.
+
+`scripts/litert/voxcpm_vae_export.py` writes the file from the published `audiovae.pth` (377 MB, held to its
+sha256). Each signature `b<frames>` takes a block of latent frames and the decoder's state and returns the block's
+audio and the next state: 26 state tensors, 161,856 values, in the order `Vae::state_shape` lists them. A state
+of zeros starts a chunk. The default file has `b4` and `b16` over one set of weights.
+
+| File | Size | Weights |
+|---|---|---|
+| `voxcpm2_vae_fp32.tflite` | 183 MB | 32-bit |
+| `voxcpm2_vae_fp16.tflite` (`--fp16`) | 92 MB | 16-bit |
+
+`scripts/litert/voxcpm_vae_parity.py` runs a file on the CPU and compares its audio with this crate's decoder
+(`examples/voxcpm_decode.rs`) on the same latent frames. Measured on the 24 texts of the size fixture
+(`crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json`, 325 s of audio, latent frames from `voxcpm_generate` on
+`voxcpm2-q4_k.gguf`), against this crate's decoder reading `voxcpm2-f16.gguf`. A distance is the largest sample
+difference (samples are in -1..1) and the signal-to-difference ratio:
+
+| Compared with the CPU decoder on the f16 file | Worst line | Median line |
+|---|---|---|
+| The CPU decoder at blocks of 4 against blocks of 16 (the no-op floor) | 0, identical | identical |
+| The fp32 graph, `b16` and `b4` | 1.6e-3, 61.8 dB | 63.0 dB |
+| The fp16 graph, `b16` and `b4` | 1.3e-3, 63.9 dB | 64.7 dB |
+| The CPU decoder on `voxcpm2-q4_k.gguf` | 0.18, 21.9 dB | 23.6 dB |
+
+- In PyTorch the exported module, block by block, is within 1e-7 of the model's own whole decode, and the fp32
+  graph is within 9e-7 of PyTorch (two lines). So the graphs' distance in the table is the f16 file's rounding of
+  the reference, which is why the fp16 graph sits closer than the fp32 one.
+- The script's check can fail: with the graph's audio shifted by one sample (`--plant`), all 24 lines exceed the
+  allowed difference of 2e-3 (worst line 17 dB).
+- **The last row is a finding about the 4-bit file, not about the graph.** That file stores the decoder's weights at
+  4 bits too, and its audio is about 24 dB from the unquantized decoder's on the same latent frames. Whether that
+  is audible has not been judged by anyone.
+
+Not done: loading the graph in the engine and its fallback; any run on a phone GPU, where the GPU delegate may not
+take every operation (the snake activation's sine, the transposed convolutions); memory; a listen.
+
+## The flow head as a LiteRT graph
+
+The same first step for the flow head, which is most of a render's time. Checked on a desktop CPU only; nothing in
+the engine loads it.
+
+`scripts/litert/voxcpm_flow_export.py` writes the file from a model file whose flow weights are unquantized
+(`voxcpm2-f16.gguf`; a quantized file is refused): 123 tensors, 212 million values. A signature is one evaluation
+of the flow head for R rows, with the solver's steps and the guidance arithmetic left to the caller. The file has
+both for each row count the engine draws, 1 and 4 (`BATCH_ROWS`):
+
+| Signature | Takes | Gives |
+|---|---|---|
+| `r<R>g` | each row's noisy patch, previous patch and steering, and the time's embedding | each row's steered and unsteered velocity, from one pass of 2 R sequences |
+| `r<R>` | the same | each row's steered velocity (guidance 1) |
+
+The patches are R x 4 x 64, frame by frame; the steering R x 2 x 1024; the time's embedding 1 x 1024, which the
+caller computes as `solver::time_embedding` does. A sequence is 11 positions, so its rotary table is a constant in
+the file. Rows do not see each other, so fewer live rows than R are padded. The fp32 file is 840 MB and the fp16
+file (`--fp16`) 420 MB.
+
+The reference is the engine itself. `Model::trace_flow` keeps every call a render makes of its flow head, and
+`examples/voxcpm_flow_trace.rs` writes them to a file, each with the steered velocity asked for again on its own.
+`scripts/litert/voxcpm_flow_parity.py` runs each call through the graph. Measured on one fixture line (`hk-030-a`,
+31 patches, 279 calls at 10 steps and guidance 2, velocities up to 7.1 in size), against the engine reading
+`voxcpm2-f16.gguf`:
+
+| Compared with the engine's answer | Worst call | Median call |
+|---|---|---|
+| The engine's steered velocity alone against in a pass of two (the no-op floor) | 0, identical | identical |
+| The fp32 graph, steered | 5.0e-3, 59.2 dB | 69.3 dB |
+| The fp32 graph, unsteered | 5.0e-3, 62.2 dB | 68.3 dB |
+| The fp16 graph | the same to three figures (273 of 279 calls differ in a later digit) | |
+| The fp16 graph, four calls of one time in one pass (`r4g`, 252 calls), each row against its own call | 5.0e-3, 59.2 dB | 68.2 dB |
+| A whole patch made on the fp16 graph's own velocities (`--solve`, 31 patches up to 7.4 in size), against the engine's patch | 4.2e-2, 44.5 dB | 70.0 dB |
+
+- The distance is rounding on the engine's side: ggml multiplies by 16-bit weights with the other operand rounded
+  to 16 bits as well, and the graph does not. It is the same size as the decoder's (64 dB).
+- The check can fail: given the noisy patch with its frames reversed (`--plant`), all 279 calls are refused, alone and
+  four together (median -1 dB against the allowed difference of 1e-2).
+- The patch line takes all 9 evaluations of a solve on the graph's own answers, so its difference is what a patch
+  would carry. The script re-states the solve from `solver`, and first takes the engine's velocities through that
+  re-statement: it lands within 1e-6 of the engine's own next value at every step, and a wrong `--steps` is
+  refused.
+- Not measured: how a patch's difference carries into the patches after it (they are read back by the language
+  models), more than one line, and anything on a GPU at 16-bit precision.
+
+## Which runtime a part runs on
+
+`src/runtime.rs` holds the rule for where the decoder and the flow head run, ahead of there being a second place.
+The engine's load goes through it today and always ends on the CPU, because ggml on the CPU is the only runtime
+built.
+
+- **Named** (`load.codec_runtime`'s names: `ggml`, `litert-gpu`, `litert-gpu-fp16`): the runtime is used or the
+  load is refused, never swapped for another.
+- **Not named:** `litert-gpu-fp16`, then `litert-gpu`, then `ggml`. A runtime that does not load, or loads and
+  fails its load check, is passed over with a warning in the log saying why and what is tried next
+  (`the voxcpm decoder: litert-gpu-fp16 is not used (...); falling back to litert-gpu`). The CPU's copy is not
+  loaded when a faster one is used.
+- **The load check** (`check_decoder`): the candidate decodes three fixed blocks one after another, as the CPU
+  decoder does, and is refused when a block's audio is not finite, is the wrong length, or is further than
+  `DECODER_TOLERANCE` (1e-2, provisional until a phone GPU is measured) from the CPU's. Three blocks, so a
+  decoder that drops its carried state is caught on the second.
+
+Checked with the probes planted to fail (`runtime`'s unit tests): no GPU runtime loads, and the CPU is chosen with
+both reasons kept; a runtime fails its check and the next is taken; a named runtime that fails is refused and the
+CPU is never loaded. On the real CPU decoder (`tests/decode.rs`), the check passes the decoder against itself at
+a tolerance of zero and refuses a decoder that starts every block from nothing, at block 1.
+
+Not done: a second runtime. No option row or capability changes until one exists, so `load.codec_runtime` still
+lists `ggml` alone for this engine, and the flow head has no load check yet.
+
 ## The engine
 
 **`src/engine.rs`** puts the two halves behind the traits the shared pipeline drives, as one family, `voxcpm`, for

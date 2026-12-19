@@ -29,6 +29,7 @@ use crate::generator::{self, Model, Output, Primed};
 use crate::layout::{Config, Version};
 use crate::noise::{Noise, Seeded};
 use crate::reference::{self, Prepared, Voice};
+use crate::runtime;
 use crate::tokenizer::Tokenizer;
 use crate::vae::Vae;
 
@@ -531,11 +532,21 @@ impl VoxCpm {
         let decoder_threads = decoder_threads(threads, settings.decoder_threads)?;
         let model = Model::load(path, Backend::cpu(threads)?)?;
         let beside = Some(threads.max(1) as i32);
-        let vae = Vae::load(
-            path,
-            Backend::cpu_beside(decoder_threads, beside)?,
-            Some(model.config.version),
-        )?;
+        // One runtime today, so this always ends on the CPU; the rule a second one arrives into is `runtime`'s.
+        let vae = runtime::choose(
+            DECODER,
+            None,
+            &runtime::auto_tries(false),
+            |_| {
+                Vae::load(
+                    path,
+                    Backend::cpu_beside(decoder_threads, beside)?,
+                    Some(model.config.version),
+                )
+            },
+            |_, _| Ok(()),
+        )?
+        .part;
         let voice = match voice {
             Some(at) => {
                 let prepared = reference::prepare(&Voice::read(at)?, path, &model.config, threads)?;

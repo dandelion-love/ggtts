@@ -143,9 +143,18 @@ fn catalog_lists_exactly_the_releases_the_resolver_knows() {
         (Some("voxcpm"), Some(1))
     );
     assert_eq!(voxcpm["size_bytes"], 1_517_531_200u64);
+    // The memory a load needs is stated beside the size, where it is measured, and is never below the files' size.
+    assert_eq!(voxcpm["memory_bytes"], 1_601_155_072u64);
+    assert!(models.iter().filter(|m| m.get("memory_bytes").is_some()).count() >= 4);
     for (entry, release) in models.iter().zip(ggtts_models::RELEASES) {
         assert_eq!(entry["id"], release.name);
         assert_eq!(entry["size_bytes"], release.size());
+        assert_eq!(entry.get("memory_bytes").and_then(Value::as_u64), release.memory);
+        assert!(
+            release.memory.is_none_or(|memory| memory >= release.size() * 9 / 10),
+            "{}",
+            release.name
+        );
         assert_eq!(entry["voices"], release.speakers.len());
         assert_eq!(entry["default_speaker"].as_str(), release.default_speaker);
         assert_eq!(entry["default"], ggtts_models::is_picker_default(release));

@@ -150,6 +150,8 @@ class MainActivity : FlutterActivity() {
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SystemEngineChannel.NAME)
             .setMethodCallHandler { call, result -> SystemEngineChannel.handle(applicationContext, call, result) }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DeviceRoom.NAME)
+            .setMethodCallHandler { call, result -> DeviceRoom.handle(applicationContext, call, result) }
         AndroidPlaybackBridge.configure(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_feedback")
             .setMethodCallHandler { call, result ->

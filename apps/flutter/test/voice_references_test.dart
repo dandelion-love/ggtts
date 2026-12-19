@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -49,7 +50,11 @@ void main() {
   late MemoryStore store;
   late FakeSound sound;
 
-  Future<void> show(WidgetTester t, {double width = 390}) async {
+  Future<void> show(
+    WidgetTester t, {
+    double width = 390,
+    bool transcriptRequired = true,
+  }) async {
     store = MemoryStore();
     sound = FakeSound();
     t.view.physicalSize = Size(width, 820);
@@ -58,7 +63,11 @@ void main() {
     addTearDown(t.view.resetDevicePixelRatio);
     await t.pumpWidget(
       MaterialApp(
-        home: VoiceReferencesPage(store: store, sound: () => sound),
+        home: VoiceReferencesPage(
+          store: store,
+          sound: () => sound,
+          transcriptRequired: transcriptRequired,
+        ),
       ),
     );
     await t.pumpAndSettle();
@@ -273,6 +282,86 @@ void main() {
     expect(find.text('Review voice'), findsNothing);
     expect(store.entries, isEmpty);
   });
+  testWidgets(
+    'A model that needs no transcript lets a clip go on without one',
+    (t) async {
+      await show(t, transcriptRequired: false);
+      await tap(t, 'Import a recording');
+      await tap(t, 'Choose audio file');
+      expect(find.textContaining('Optional for this model'), findsOneWidget);
+      await t.scrollUntilVisible(
+        find.text('Continue'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tap(t, 'Continue');
+      expect(find.text('Review voice'), findsOneWidget);
+    },
+  );
+  test(
+    'What a saved reference is to an engine that clones from a clip',
+    () async {
+      // Only an engine that says a transcript is optional goes without one.
+      expect(referenceNeedsTranscript(null), isTrue);
+      expect(referenceNeedsTranscript({'reference': null}), isTrue);
+      expect(
+        referenceNeedsTranscript({
+          'reference': {'transcript': 'required'},
+        }),
+        isTrue,
+      );
+      expect(
+        referenceNeedsTranscript({
+          'reference': {'transcript': 'optional'},
+        }),
+        isFalse,
+      );
+      // The family is given only by an engine that declares references.
+      expect(
+        referenceFamilyOf({'family': 'voxcpm', 'reference': null}),
+        isNull,
+      );
+      expect(
+        referenceFamilyOf({
+          'family': 'voxcpm',
+          'reference': {'transcript': 'optional'},
+        }),
+        'voxcpm',
+      );
+      // The record names the clip beside it, and the transcript when there is one.
+      final dir = Directory.systemTemp.createTempSync('ggtts-clip-voice-');
+      addTearDown(() => dir.delete(recursive: true));
+      final clip = File('${dir.path}/audio.wav')..writeAsStringSync('RIFF');
+      VoiceReference saved(String transcript, [String? path]) => VoiceReference(
+        'Me',
+        transcript,
+        VoiceSample(path ?? clip.path, const Duration(seconds: 6)),
+      );
+      final record = await writeClipVoiceRecord(saved(' 你好 '));
+      expect(File(record).parent.path, dir.path);
+      expect(jsonDecode(File(record).readAsStringSync()), {
+        'format': 'ggtts-voxcpm-voice-v1',
+        'clip': 'audio.wav',
+        'transcript': '你好',
+      });
+      await writeClipVoiceRecord(saved(''));
+      expect(jsonDecode(File(record).readAsStringSync()), {
+        'format': 'ggtts-voxcpm-voice-v1',
+        'clip': 'audio.wav',
+      });
+      // Two references in one folder: each record names its own clip.
+      final other = File('${dir.path}/other.flac')..writeAsStringSync('fLaC');
+      final second = await writeClipVoiceRecord(saved('二', other.path));
+      expect(second, isNot(record));
+      expect(jsonDecode(File(second).readAsStringSync())['clip'], 'other.flac');
+      expect(jsonDecode(File(record).readAsStringSync())['clip'], 'audio.wav');
+      // A compressed clip is not one such an engine reads.
+      expect(
+        () => writeClipVoiceRecord(saved('你好', '${dir.path}/audio.m4a')),
+        throwsFormatException,
+      );
+    },
+  );
   testWidgets('Small phone and denied microphone', (t) async {
     await show(t, width: 320);
     sound.allow = false;

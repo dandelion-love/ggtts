@@ -19,6 +19,13 @@
   "settingsScheduler": "排程器",
   "settingsSchedulerHelp": "準備模型後，便會顯示支援的排程器。",
   "settingsSchedulerDescription": "控制朗讀時如何抽樣和解碼各段。",
+  "settingsFlowSteps": "流程步數，{min} 至 {max}（留空使用 {own}）",
+  "settingsFlowStepsHelp": "步數越多，每段聲音需要的時間越長。",
+  "settingsFlowGuidance": "流程引導強度，{min} 至 {max}（留空使用 {own}）",
+  "settingsFlowGuidanceHelp": "聲音跟隨文字的程度。最低值會關閉引導，速度較快。",
+  "settingsFlowStepsRange": "流程步數必須為 {min} 至 {max} 的整數。",
+  "settingsFlowGuidanceRange": "流程引導強度必須為 {min} 至 {max} 的數字。",
+  "referenceTranscriptOptional": "此模型可以不填。如要填寫，請逐字核對錄音。",
   "settingsThreads": "執行緒數目（留空使用預設值）",
   "settingsNeedVoice": "請為此模型選擇已準備的參考語音。",
   "settingsThreadsNumber": "執行緒數目必須為整數。",
@@ -594,5 +601,9 @@
   "referenceContinue": "繼續",
   "referenceInvalid": "無法讀取錄音，請選擇其他檔案。",
   "referenceTooLarge": "請選擇小於 32 MB 的檔案。",
-  "referenceUnsupported": "請選擇 WAV、M4A、FLAC 或 MP3 檔案。"
+  "referenceUnsupported": "請選擇 WAV、M4A、FLAC 或 MP3 檔案。",
+  "readerStorageTooSmall": "儲存空間不足：此模型需要 {needed} GB，目前只有 {free} GB 可用。請釋放空間或選擇其他資料夾。",
+  "readerLowMemoryTitle": "記憶體不足",
+  "readerLowMemoryBody": "此模型約需 {needed} GB 記憶體，目前只有 {available} GB 可用。載入時應用程式可能會被關閉。請先關閉其他應用程式，或選擇較小的模型。",
+  "readerLowMemoryContinue": "仍然載入"
 }

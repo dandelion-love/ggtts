@@ -216,6 +216,11 @@
                   "required": true
                 },
                 {
+                  "name": "vae",
+                  "option": "codec",
+                  "required": false
+                },
+                {
                   "name": "voice",
                   "option": "voice",
                   "required": false

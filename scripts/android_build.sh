@@ -189,7 +189,7 @@ ship_libs() { # BIN OUT
 # then the CPU extensions the dot-product kernel actually uses.
 features_json() { # BIN [FEATURES]
     local f=() kernel fs=${2:-$features}
-    case ",$fs," in *,ggtts-cli/ggml,*|*,ggtts-ffi/ggml,*) f+=(cpu ggml qwen3-tts kitten-tts-2) ;; esac
+    case ",$fs," in *,ggtts-cli/ggml,*|*,ggtts-ffi/ggml,*) f+=(cpu ggml qwen3-tts kitten-tts-2 voxcpm) ;; esac
     case ",$fs," in *,ggtts-cli/cuda,*) f+=(cuda) ;; esac
     case ",$fs," in *,ggtts-ffi/jni,*) f+=(jni) ;; esac
     kernel=$(dot_kernel "$1")

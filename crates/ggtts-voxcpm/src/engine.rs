@@ -570,30 +570,56 @@ impl VoxCpm {
         threads: usize,
         settings: Settings,
     ) -> Result<Self, String> {
-        Self::open_decoding(path, voice, threads, settings, &DecoderChoice::default())
+        Self::open_with(path, None, voice, threads, settings)
     }
 
-    /// [`Self::open_in_voice`] with the decoder's runtime chosen by [`runtime::choose`] from `decoder`: a LiteRT
-    /// runtime decodes from `decoder.litert`, and is held to the ggml decoder on three fixed blocks before it is used.
-    pub fn open_decoding(
+    /// [`Self::open_in_voice`] with the audio decoder read from `decoder` (the `vae` file role, `load.codec`) in
+    /// place of the model file's own. It is for a model file whose decoder weights were quantized with the rest
+    /// (DESIGN.md, "The decoder of a quantized file"). `decoder` is any VoxCPM GGUF of the same version, and only
+    /// its decoder is read; another version's is refused, since each version's latent frames are its own. A
+    /// voice is still prepared with the model file's encoder, which the generator was trained beside.
+    pub fn open_with(
         path: &Path,
+        decoder: Option<&Path>,
         voice: Option<&Path>,
         threads: usize,
         settings: Settings,
-        decoder: &DecoderChoice,
+    ) -> Result<Self, String> {
+        Self::open_decoding(path, decoder, voice, threads, settings, &DecoderChoice::default())
+    }
+
+    /// [`Self::open_with`] with the decoder's runtime chosen by [`runtime::choose`] from `runtime`: a LiteRT
+    /// runtime decodes from `runtime.litert`, and is held to the ggml decoder on three fixed blocks before it is used.
+    pub fn open_decoding(
+        path: &Path,
+        decoder: Option<&Path>,
+        voice: Option<&Path>,
+        threads: usize,
+        settings: Settings,
+        runtime: &DecoderChoice,
     ) -> Result<Self, String> {
         let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
         let decoder_threads = decoder_threads(threads, settings.decoder_threads)?;
         let model = Model::load(path, Backend::cpu(threads)?)?;
         let beside = Some(threads.max(1) as i32);
+        let from = decoder.unwrap_or(path);
         let vae = Vae::load(
-            path,
+            from,
             Backend::cpu_beside(decoder_threads, beside)?,
             Some(model.config.version),
-        )?;
+        )
+        .map_err(|e| {
+            // A refusal names the file it is about; one that does not is given it here.
+            let at = from.display().to_string();
+            if e.contains(&at) {
+                e
+            } else {
+                format!("{at}: {e}")
+            }
+        })?;
         let (dim, patch, rate) = (vae.latent_dim(), vae.config.patch_size as usize, vae.sample_rate());
-        let chosen = choose_decoder(vae, decoder, decoder_threads, LITERT_LIBRARY)?;
+        let chosen = choose_decoder(vae, runtime, decoder_threads, LITERT_LIBRARY)?;
         let runtime_name = chosen.runtime;
         let voice = match voice {
             Some(at) => {

@@ -130,7 +130,7 @@ class Ggtts private constructor(private var handle: Long) : AutoCloseable {
         fun configure(options: String? = null): String = Native.configure(options)
 
         /**
-         * [engine]: "qwen3-tts", "kitten-tts-2" or "fake". Without [options], null is "qwen3-tts"; with them, null is
+         * [engine]: "qwen3-tts", "kitten-tts-2", "voxcpm" or "fake". Without [options], null is "qwen3-tts"; with them, null is
          * the document's `load.engine`, whose default is "auto": the model file's GGUF architecture, or "qwen3-tts"
          * when the document gives no model. [voice] is Kitten-TTS 2's reference voice.
          *

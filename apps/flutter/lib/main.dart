@@ -39,6 +39,7 @@ import 'diagnostics_server.dart';
 import 'diagnostic_shared_storage.dart';
 import 'diagnostic_steering.dart';
 import 'device_profile.dart';
+import 'device_room.dart';
 import 'download_progress.dart';
 import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
@@ -1744,7 +1745,7 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
                 .length,
       ),
     ),
-  _ => text.readerTechnicalFailure(value),
+  _ => roomMessage(text, value) ?? text.readerTechnicalFailure(value),
 };
 
 /// Read-only test observation of the saved player's completed handoff.
@@ -1858,6 +1859,10 @@ class _ReadPageState extends State<ReadPage>
   // The last loaded engine's capabilities.reference.sample_rate: the rate a
   // new reference clip is recorded at.
   int _referenceRate = defaultReferenceRate;
+  // The loaded engine's family when it declares references, and whether it
+  // needs what is said in a clip (capabilities.reference).
+  String? _referenceFamily;
+  bool _referenceNeedsTranscript = true;
   String? _activeCodecRuntime;
 
   /// Bytes of optional release files (the codec's LiteRT export) the shared
@@ -1920,15 +1925,21 @@ class _ReadPageState extends State<ReadPage>
   String? _speaker;
   PreparedVoice? _clone;
 
+  /// The engine [_clone] was prepared for: a saved reference is prepared in
+  /// the form the loaded engine reads.
+  String _cloneEngine = 'qwen3-tts';
+
   void _applyClone(Map<String, Object?> document) {
     final clone = _clone;
     if (clone == null) return;
     final load = document['load'] as Map;
-    if (!const {null, 'auto', 'qwen3-tts'}.contains(load['engine'])) {
-      throw StateError('Select a Qwen3-TTS model to use this voice.');
+    if (!{null, 'auto', _cloneEngine}.contains(load['engine'])) {
+      throw StateError(
+        'Select a ${engineLabel(_cloneEngine)} model to use this voice.',
+      );
     }
     load.remove('speaker');
-    load['engine'] = 'qwen3-tts';
+    load['engine'] = _cloneEngine;
     load['voice'] = clone.path;
   }
 
@@ -1941,11 +1952,16 @@ class _ReadPageState extends State<ReadPage>
     try {
       final store = await widget.openVoiceStore();
       if (!mounted) return;
+      // An engine other than Qwen3-TTS that declares references clones from
+      // the saved clip itself; Qwen3-TTS reads a voice its encoder prepared.
+      final family = _referenceFamily ?? 'qwen3-tts';
       final selected = await Navigator.of(context).push<PreparedVoice>(
         MaterialPageRoute(
           builder: (_) => VoiceReferencesPage(
             store: store,
             sound: () => ReferenceAudio(sampleRate: _referenceRate),
+            transcriptRequired: _referenceNeedsTranscript,
+            prepareVoice: family == 'qwen3-tts' ? null : writeClipVoiceRecord,
           ),
         ),
       );
@@ -1961,6 +1977,7 @@ class _ReadPageState extends State<ReadPage>
       // Full invalidation would also close the files in _sharedModelLoad.
       setState(() {
         _clone = selected;
+        if (selected != null) _cloneEngine = family;
         _speaker = null;
         _speakerPicked = true;
         _voiceMenuRevision++;
@@ -2645,6 +2662,7 @@ class _ReadPageState extends State<ReadPage>
       fetchOptional: fetchOptional,
       reconfigure: reconfigure,
       offline: offline,
+      freeBytes: () => const DeviceRoom().freeStorage(installTree),
       install: (wants) {
         final cancellation = _modelTransferCancellation =
             ModelTransferCancellation();
@@ -2684,10 +2702,32 @@ class _ReadPageState extends State<ReadPage>
       },
     );
     if (done.needsDownload) throw const SharedModelMissing(hasFolder: true);
+    if (done.storage == RoomCheck.skipped) {
+      debugPrint('ggtts: free storage unknown; check before download skipped');
+    }
     inventory = done.inventory;
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final files = inventory.documentsFor(tree, model, load: load);
     if (files == null) throw const SharedModelMissing(hasFolder: true);
+    // Before the files are opened: a model larger than the memory the system
+    // can give out is closed by the system with no message.
+    final (go, memory) = await memoryAllows(
+      neededBytes: model.memoryBytes,
+      available: const DeviceRoom().availableMemory,
+      warn: (needed, available) async =>
+          mounted &&
+          await confirmLowMemory(
+            context,
+            neededBytes: needed,
+            availableBytes: available,
+          ),
+    );
+    if (memory == RoomCheck.skipped) {
+      debugPrint('ggtts: available memory unknown; check before load skipped');
+    }
+    if (!go || _prepareStopped || !mounted) {
+      throw const ModelTransferCancelled();
+    }
     if (mounted) {
       setState(() {
         _decoderOffer = done.offerBytes == 0 ? null : done.offerBytes;
@@ -3101,6 +3141,8 @@ class _ReadPageState extends State<ReadPage>
         _schema = schema;
         _codecRuntimes = codecRuntimesOf(caps);
         _referenceRate = referenceRateOf(caps);
+        _referenceFamily = referenceFamilyOf(caps);
+        _referenceNeedsTranscript = referenceNeedsTranscript(caps);
         _activeCodecRuntime = activeCodecRuntimeOf(caps, runtime);
         _preparedOffline =
             ((document['load'] as Map)['offline'] as bool?) ?? false;
@@ -3178,6 +3220,8 @@ class _ReadPageState extends State<ReadPage>
                 ? null
                 : error is SharedModelUnavailable
                 ? 'The shared model files are unavailable. Choose another folder or download them again.'
+                : error is ModelStorageTooSmall
+                ? error.message
                 : error is PublishedModelFilesUnavailable
                 ? 'This engine cannot download published models to a shared folder. Update the engine or choose your own model files in settings.'
                 : switch (error is GgttsException ? error.key : null) {
@@ -6289,6 +6333,8 @@ class _ReadPageState extends State<ReadPage>
                   (_caps?['devices'] as List?)?.whereType<String>().toList() ??
                   [],
               codecRuntimes: _codecRuntimes,
+              flow: flowOf(_caps),
+              flowEngine: _caps?['family'] as String?,
               schedulers: schedulersOf(_schema),
               engines: _libraryModelEngines(),
             ),

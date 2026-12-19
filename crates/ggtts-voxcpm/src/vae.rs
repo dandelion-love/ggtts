@@ -247,7 +247,8 @@ impl Vae {
     /// Load the decoder half of the model file at `path` onto `be`. `generator` is the version of the generator
     /// this decoder will serve, when there is one: a decoder of the other version is refused.
     pub fn load(path: &Path, be: Rc<Backend>, generator: Option<Version>) -> Result<Vae, String> {
-        let layout = layout::inspect(path).map_err(|e| e.to_string())?;
+        // The decoder's own tensors are all it asks of the file, so a file that holds the decoder alone loads.
+        let layout = layout::inspect_decoder(path).map_err(|e| e.to_string())?;
         let config = layout.config.clone();
         if let Some(generator) = generator.filter(|g| *g != config.version) {
             return Err(format!(

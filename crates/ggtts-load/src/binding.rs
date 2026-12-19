@@ -1488,8 +1488,14 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
             req.tuning.codec_litert = Some(f.path.clone());
         }
     }
+    // An engine loaded from one file has no codec role, or an optional one: its model file is all it needs. An
+    // optional one that is given (VoxCPM's decoder from a second file) is read in its place.
+    let second = ggtts_core::engines::row(name).and_then(|row| row.role_of_option("codec"));
+    let one_file = ggtts_core::engines::row(name).is_some() && second.is_none_or(|codec| !codec.required);
+    let second = second.filter(|_| one_file).zip(req.codec.clone());
     let (model, codec, mut files) = match (&req.models, named.or_else(|| ggtts_models::defaults_for(name))) {
-        (Some(models), Some(defaults)) if given_model.is_none() || req.codec.is_none() => {
+        // A file the load does not name is the release's. A one-file engine has only its model to name.
+        (Some(models), Some(defaults)) if given_model.is_none() || (!one_file && req.codec.is_none()) => {
             let files = resolve_defaults(
                 defaults,
                 given_model,
@@ -1503,8 +1509,20 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
                 speaker = files.speaker.map(String::from);
             }
             check_gguf("model", &files.model)?;
-            check_gguf("codec", &files.codec)?;
-            (files.model, files.codec, files.files)
+            match &second {
+                // A one-file release read with a second file given for its optional role: that file is used and
+                // recorded as given, beside the release's own.
+                Some((role, given)) => {
+                    check_gguf(role.name, given)?;
+                    let mut used = files.files;
+                    used.push(ModelFile::given(role.name, given.clone()));
+                    (files.model, given.clone(), used)
+                }
+                None => {
+                    check_gguf("codec", &files.codec)?;
+                    (files.model, files.codec, files.files)
+                }
+            }
         }
         _ => {
             if let Some(release) = named {
@@ -1516,14 +1534,17 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
                     ),
                 ));
             }
-            // An engine loaded from one file has no codec role: its model file is all it reads.
-            let one_file = ggtts_core::engines::row(name)
-                .is_some_and(|row| row.role_of_option("codec").is_none_or(|codec| !codec.required));
             let (model, codec) = match wording.file_checks {
                 _ if one_file => {
                     let model = need(&req.model, "model")?;
                     check_gguf("model", &model)?;
-                    (model.clone(), model)
+                    match &second {
+                        Some((role, codec)) => {
+                            check_gguf(role.name, codec)?;
+                            (model, codec.clone())
+                        }
+                        None => (model.clone(), model),
+                    }
                 }
                 FileChecks::InTurn => {
                     let model = need(&req.model, "model")?;
@@ -1542,6 +1563,9 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
             let mut files = vec![ModelFile::given("model", model.clone())];
             if !one_file {
                 files.push(ModelFile::given("codec", codec.clone()));
+            }
+            if let Some((role, codec)) = &second {
+                files.push(ModelFile::given(role.name, codec.clone()));
             }
             (model, codec, files)
         }
@@ -1608,7 +1632,8 @@ fn test_engine(name: &str, tuning: &crate::Tuning) -> Option<Held> {
 }
 
 /// What [`resolve_defaults`] found: the model and codec paths, the speaker to use when none is given (the default
-/// model's default speaker; a given model keeps its own), and every file with where it came from.
+/// model's default speaker; a given model keeps its own), and every file with where it came from. A release of one
+/// file (VoxCPM's) has no codec file: `codec` is then the model's path, as a load by path gives a one-file engine.
 #[derive(Debug)]
 pub struct DefaultFiles {
     pub model: PathBuf,
@@ -1647,12 +1672,19 @@ pub fn resolve_defaults(
             engine_err(e)
         }
     })?;
+    let speaker = if model_given { None } else { defaults.default_speaker };
     let mut paths = files.iter().map(|f| f.path.clone());
     match (paths.next(), paths.next()) {
         (Some(model), Some(codec)) => Ok(DefaultFiles {
             model,
             codec,
-            speaker: if model_given { None } else { defaults.default_speaker },
+            speaker,
+            files,
+        }),
+        (Some(model), None) if defaults.files.len() == 1 => Ok(DefaultFiles {
+            codec: model.clone(),
+            model,
+            speaker,
             files,
         }),
         _ => Err(engine_err(format!(
@@ -1727,11 +1759,13 @@ fn load_real(
                 max_audio_s: tuning.max_audio_s,
                 decoder_threads: tuning.decoder_threads,
             };
-            let decoder = ggtts_voxcpm::engine::DecoderChoice {
+            // `codec` is the model file itself unless a second file was given for the decoder.
+            let decoder = (codec != model).then_some(codec);
+            let runtime = ggtts_voxcpm::engine::DecoderChoice {
                 runtime: tuning.codec_runtime.clone(),
                 litert: tuning.codec_litert.clone(),
             };
-            ggtts_voxcpm::engine::VoxCpm::open_decoding(model, voice, threads as usize, settings, &decoder)
+            ggtts_voxcpm::engine::VoxCpm::open_decoding(model, decoder, voice, threads as usize, settings, &runtime)
                 // SAFETY: VoxCPM is not `Send` to the compiler for its raw ggml pointers and for the `Rc<Backend>`
                 // each of its halves holds. Every clone of each `Rc` lives inside this engine, and nothing hands out
                 // a reference to its parts that outlives a call, so the clones always move together and their

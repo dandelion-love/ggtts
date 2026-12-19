@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'android_shared_model_storage.dart';
+import 'device_room.dart';
 import 'device_profile.dart';
 import 'model_catalog.dart';
 import 'shared_model_inventory.dart';
@@ -195,6 +196,7 @@ class ProfileInstall {
     required this.written,
     required this.offerBytes,
     this.needsDownload = false,
+    this.storage = RoomCheck.notNeeded,
   });
   final SharedModelInventory inventory;
   final List<String> written;
@@ -202,6 +204,9 @@ class ProfileInstall {
 
   /// Offline, and the install lacks a file it needs: nothing was fetched.
   final bool needsDownload;
+
+  /// How the free-storage check before the fetch ended.
+  final RoomCheck storage;
 }
 
 /// The shared-folder install's decisions for one load (#830), apart from the
@@ -209,6 +214,9 @@ class ProfileInstall {
 /// offer. `fetchOptional` is the offer's button or Optimize; `reconfigure` is
 /// Optimize, whose failed configure must not fetch the optional export.
 /// `install` runs the fetch with the filter, normally [installSharedModel].
+/// Before a fetch, `freeBytes` (the folder's free space, null where the
+/// platform cannot say) is compared with the size of the files to fetch: too
+/// little throws [ModelStorageTooSmall] with both figures and fetches nothing.
 Future<ProfileInstall> installForProfile({
   required SharedModelInventory inventory,
   required Uri tree,
@@ -221,7 +229,9 @@ Future<ProfileInstall> installForProfile({
     bool Function(PublishedModelFile file) wants,
   )
   install,
+  Future<int?> Function()? freeBytes,
 }) async {
+  var storage = RoomCheck.notNeeded;
   final asked = fetchOptional && !reconfigure;
   bool wants(PublishedModelFile file) => plan.fetches(file, asked: asked);
   final before = {
@@ -239,6 +249,17 @@ Future<ProfileInstall> installForProfile({
         needsDownload: true,
       );
     }
+    final needed = inventory
+        .missingFilesFor(tree, model)
+        .where(wants)
+        .fold<int>(0, (sum, f) => sum + f.sizeBytes);
+    if (freeBytes != null && needed > 0) {
+      final free = await freeBytes();
+      if (free != null && free < needed) {
+        throw ModelStorageTooSmall(needed, free);
+      }
+      storage = free == null ? RoomCheck.skipped : RoomCheck.passed;
+    }
     inventory = await install(wants);
   }
   final missing = inventory.missingFilesFor(tree, model).toList();
@@ -252,5 +273,6 @@ Future<ProfileInstall> installForProfile({
     offerBytes: missing
         .where(plan.offers)
         .fold<int>(0, (sum, f) => sum + f.sizeBytes),
+    storage: storage,
   );
 }

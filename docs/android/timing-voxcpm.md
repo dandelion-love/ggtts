@@ -17,6 +17,12 @@ For each model file and each flow setting, at 4 threads:
 | Each part alone: the two LM steps, the local encoder, the flow head, the VAE decode, the prefill | `voxcpm_benchmark` | 5 runs after 2 warm-ups, written as JSON |
 | Three whole reads of 15, 60 and 150 characters: wall time and peak resident memory | `voxcpm_tts` | `VmHWM` sampled every 0.25 s |
 
+The whole reads run **without** the prompt clip: `voxcpm_tts` is given only the text, so they time plain reads in
+the model's own voice, with no clip to encode and no prompt prefilled. Only `voxcpm_benchmark` uses `PROMPT_WAV` and
+`PROMPT_TEXT`, for its prefill and encoder cases. A read in a cloned voice costs those two parts on top, once per
+read: add the benchmark's `audio_vae.encode` and `voxcpm.prefill` times to a whole read to estimate it. The driver
+does not time a cloned whole read directly.
+
 Every run waits for thermal status 0 and records the status before and after. A model that cannot load, or is killed
 for memory, is recorded as that and the run goes on to the next.
 

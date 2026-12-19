@@ -700,6 +700,8 @@ jobs:
         run: python3 scripts/test_select_specialized_ci.py
       - name: Test Android profiling driver safety with a fake adb
         run: python3 scripts/android_on_device/test_profile_driver.py
+      - name: Test the VoxCPM device timing driver with a fake adb (a run stopped partway is run again)
+        run: python3 scripts/android_on_device/test_voxcpm_timing.py
       - name: cuda-compile is release.yml's cuda-build, line for line
         run: python3 scripts/select_specialized_ci.py --check-cuda-drift
       - name: Test the glibc floor check (a planted Ubuntu 24.04 binary is refused, and nothing read is never a pass)

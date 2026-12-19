@@ -476,7 +476,7 @@ impl<'m> Graph<'m> {
             for (x, bytes) in &self.inputs {
                 g::ggml_backend_tensor_set(*x, bytes.as_ptr().cast(), 0, bytes.len());
             }
-            g::cap_sched_threads(be.sched, be.threads as i32);
+            g::cap_sched_threads(be.sched, be.compute_threads());
             let status = g::ggml_backend_sched_graph_compute(be.sched, self.gf);
             if status != g::GGML_STATUS_SUCCESS {
                 return Err(format!("graph compute failed: {status}"));

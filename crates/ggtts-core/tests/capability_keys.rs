@@ -55,6 +55,7 @@ fn the_sampler_group_is_split_by_key() {
         ("load.max_audio_s", "length_cap"),
         ("load.codec_runtime", "codec_runtime"),
         ("load.codec_litert", "codec_runtime"),
+        ("load.decoder_threads", "decoder_threads"),
         ("load.cpu_threadpool", "threadpool"),
         ("load.speaker", "speakers"),
         ("load.kitten_full_head", "full_head"),

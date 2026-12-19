@@ -45,6 +45,12 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
 - Its story profile is a draft (`draft/voxcpm`); `crates/ggtts-voxcpm/DESIGN.md` says where each number comes from.
 - `--temperature` and `--max-frames` were Qwen3-TTS's alone and are now refused by an engine that does not declare
   them naming both engines that do.
+- `--decoder-threads` (`load.decoder_threads`) now sets VoxCPM's audio decoder threads too, under the same cap as
+  Qwen3-TTS's: the decoder and generation together ask for no more CPUs than the process may use, since they run at
+  once. Unset is `--threads`, capped. Before, VoxCPM refused the option and its decoder took `--threads` uncapped
+  beside generation, asking for twice the CPUs on a phone.
+- `ggtts-render --version` lists `cuda` only for an engine that runs on it: a CUDA build lists `engine voxcpm
+  backends cpu`, where it listed `cpu,cuda` for an engine that refuses `--device cuda`.
 - A read streamed by frame (`--stream-unit frame`) now reports `render-timing`. Its trace writes each draw's decoder
   time as a `timing` line of stage `decode_in_generate`, in place of `decode`, since the decode runs inside the
   generate stage. `decode_ms_total` counts either kind. Before, the instrument was skipped for every such read.

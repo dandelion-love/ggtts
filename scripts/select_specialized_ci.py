@@ -53,7 +53,6 @@ GGML_GATED_CRATES = ("crates/ggtts-kitten/", "crates/ggtts-qwen3-tts/", "crates/
 GGML_GATED_FILES = {
     "crates/ggtts-cli/src/bin/ggtts-render.rs",
     "crates/ggtts-cli/tests/batched_cli.rs",
-    # The conformance suite runs in every build; one check in it reads whether the engines are compiled in.
     "crates/ggtts-cli/tests/conformance.rs",
     "crates/ggtts-cli/tests/default_models_cli.rs",
     "crates/ggtts-cli/tests/kitten_refusals.rs",

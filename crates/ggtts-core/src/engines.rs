@@ -351,6 +351,14 @@ pub const REGISTRY: &[EngineRow] = &[
                 required: true,
                 what: "the VoxCPM GGUF, which holds the language models, the flow head and the VAE",
             },
+            // The model file's own decoder is the default. A second file is for a model file whose decoder
+            // weights were quantized with the rest: the decoder is then read from this one.
+            FileRole {
+                name: "vae",
+                option: "codec",
+                required: false,
+                what: "a VoxCPM GGUF of the same version, whose audio decoder is used in place of the model file's",
+            },
             FileRole {
                 name: "voice",
                 option: "voice",
@@ -723,9 +731,11 @@ mod tests {
         assert_eq!(names("qwen3-tts"), ["talker", "codec", "voice", "codec_litert"]);
         assert_eq!(names("kitten-tts-2"), ["model", "codec", "voice"]);
         assert_eq!(names("fake-latent"), ["model", "vae", "vae_encoder"]);
-        // VoxCPM has no codec: its voice follows its model, is given by the same option, and is optional.
-        assert_eq!(names("voxcpm"), ["model", "voice"]);
+        // VoxCPM's model file holds its decoder; a second file for the decoder is optional, and so is its voice.
+        assert_eq!(names("voxcpm"), ["model", "vae", "voice"]);
         let voxcpm = row("voxcpm").unwrap();
+        let vae = voxcpm.role_of_option("codec").unwrap();
+        assert!(vae.name == "vae" && !vae.required);
         let voice = voxcpm.role_of_option("voice").unwrap();
         assert!(voice.name == "voice" && !voice.required);
         assert_eq!(voxcpm.first_missing(|role| role == "model"), None);

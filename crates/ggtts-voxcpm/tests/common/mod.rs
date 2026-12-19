@@ -308,7 +308,7 @@ pub const SPEAKING_VOCAB: usize = 112;
 /// token that starts the audio. Its tensors are [`scatter`]ed.
 pub fn speaking(version: Version) -> PathBuf {
     static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
-    let files = FILES.get_or_init(|| [speaking_of(Version::One, 64), speaking_of(Version::Two, 64)]);
+    let files = FILES.get_or_init(|| [speaking_of(Version::One, 64, None), speaking_of(Version::Two, 64, None)]);
     files[(version == Version::Two) as usize].clone()
 }
 
@@ -316,11 +316,52 @@ pub fn speaking(version: Version) -> PathBuf {
 #[allow(dead_code)]
 pub fn roomy(version: Version) -> PathBuf {
     static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
-    let files = FILES.get_or_init(|| [speaking_of(Version::One, 1024), speaking_of(Version::Two, 1024)]);
+    let files = FILES.get_or_init(|| {
+        [
+            speaking_of(Version::One, 1024, None),
+            speaking_of(Version::Two, 1024, None),
+        ]
+    });
     files[(version == Version::Two) as usize].clone()
 }
 
-fn speaking_of(version: Version, room: u32) -> PathBuf {
+/// [`roomy`] with other weights in its audio decoder and every other tensor the same: what a second file for the
+/// decoder holds. The generator's draw is the same from either, and the audio is not.
+#[allow(dead_code)]
+pub fn roomy_with_another_decoder(version: Version) -> PathBuf {
+    static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
+    let files = FILES.get_or_init(|| {
+        [
+            speaking_of(Version::One, 1024, Some("other")),
+            speaking_of(Version::Two, 1024, Some("other")),
+        ]
+    });
+    files[(version == Version::Two) as usize].clone()
+}
+
+/// The decoder of [`roomy_with_another_decoder`] in a file of its own: that file's keys and its decoder tensors,
+/// and no other tensor. What `scripts/voxcpm_decoder_file.py` writes from a released file.
+#[allow(dead_code)]
+pub fn another_decoder_alone(version: Version) -> PathBuf {
+    let whole = roomy_with_another_decoder(version);
+    let mut model = tiny(version);
+    model.set("voxcpm_lm_config_max_position_embeddings", Val::U32(1024));
+    model.set("voxcpm_max_length", Val::U32(1024));
+    model.set("voxcpm_lm_config_vocab_size", Val::U32(SPEAKING_VOCAB as u32));
+    let config = layout::inspect(&whole).unwrap().config;
+    model.tensors = decoder_tensors(&config)
+        .into_iter()
+        .map(|(n, d, _)| (n, d, 0))
+        .collect();
+    let fill = |name: &str, n: usize| scatter(&format!("other:{name}"), n);
+    model.write_bytes(
+        &format!("decoder-alone-{}.gguf", version.name()),
+        &model.bytes_with(&fill),
+    )
+}
+
+/// `decoder` names another set of decoder weights: the decoder's tensors are scattered under that name.
+fn speaking_of(version: Version, room: u32, decoder: Option<&str>) -> PathBuf {
     {
         let mut model = tiny(version);
         model.set("voxcpm_lm_config_max_position_embeddings", Val::U32(room));
@@ -342,9 +383,17 @@ fn speaking_of(version: Version, room: u32) -> PathBuf {
         model
             .tensors
             .extend(encoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
+        let fill = |name: &str, n: usize| match decoder {
+            Some(salt) if name.starts_with(layout::DECODER_PREFIX) => scatter(&format!("{salt}:{name}"), n),
+            _ => scatter(name, n),
+        };
         model.write_bytes(
-            &format!("speaking-{}-{room}.gguf", version.name()),
-            &model.bytes_with(&scatter),
+            &format!(
+                "speaking-{}-{room}{}.gguf",
+                version.name(),
+                decoder.map(|d| format!("-{d}")).unwrap_or_default()
+            ),
+            &model.bytes_with(&fill),
         )
     }
 }

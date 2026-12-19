@@ -244,6 +244,38 @@ difference (samples are in -1..1) and the signal-to-difference ratio:
 Not done: loading the graph in the engine and its fallback; any run on a phone GPU, where the GPU delegate may not
 take every operation (the snake activation's sine, the transposed convolutions); memory; a listen.
 
+## The decoder of a quantized file
+
+A VoxCPM model file quantized as a whole has its decoder's weights quantized with the rest. On the released 4-bit
+VoxCPM2 file that puts the audio 21.9 to 26.0 dB (median 23.6 dB, 24 lines of the size fixture, 325 s) from what the
+decoder at 16-bit weights gives for the same latent frames. No listener has judged whether that is audible.
+
+So the decoder can be read from a second file. The engine's registry row has a role for it: `vae`, given by
+`load.codec` (`--codec`), optional. It is any VoxCPM GGUF of the same version; only its decoder tensors are read,
+so it may be a whole model file or a file that holds the decoder alone. `VoxCpm::open_with` takes it, and the
+loader's two entry points and `ggtts-render` pass it.
+
+`scripts/voxcpm_decoder_file.py MODEL.gguf DECODER.gguf --check` writes the decoder alone: the model file's keys and
+its `audio_vae.decoder.*` tensors, bit for bit, read back and compared. From the 16-bit VoxCPM2 file that is 146
+tensors and 94.7 MB. It refuses a model file whose decoder is quantized (9 of the 146 are, in the 4-bit file).
+
+- The draw is unchanged: the generator, the flow head and a cloned voice's encoder all stay the model file's.
+- A decoder of the other version is refused, naming both versions, since each version's latent frames are its own.
+- A load records the file under `vae` beside the model, so a render's record of its files names both.
+- Without the option nothing changes: the model file's decoder is used.
+
+Checked on tiny models whose decoders differ and whose other tensors are equal
+(`crates/ggtts-load/tests/voxcpm_decoder_file.rs`): through both entry points the frames are the model file's and
+the audio is the second file's decoder's, sample for sample, from a whole second file and from a decoder alone.
+
+Checked on the released files with `ggtts-render` (one 20-character line, 4.96 s): the 4-bit model with the
+94.7 MB decoder file gives the same samples as with the whole 16-bit file as its decoder, and both are 21.4 dB from
+the 4-bit file's own decoder. A VoxCPM 1.5 file given as VoxCPM2's decoder is refused, and so is the decoder file
+given as the model.
+
+Not done: a release that pins a decoder file, and the listen that says whether one is needed. Loading costs one
+more file open and nothing else; the decoder's memory is the same wherever it is read from.
+
 ## The flow head as a LiteRT graph
 
 The same first step for the flow head, which is most of a render's time. Checked on a desktop CPU only; nothing in

@@ -47,12 +47,22 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn open(model: Option<&Path>, cache: &Path, offline: bool, fetch: &dyn Fetch) -> Result<binding::Opened, String> {
+    open_with(model, None, cache, offline, fetch)
+}
+
+fn open_with(
+    model: Option<&Path>,
+    decoder: Option<&Path>,
+    cache: &Path,
+    offline: bool,
+    fetch: &dyn Fetch,
+) -> Result<binding::Opened, String> {
     let root = cache.to_path_buf();
     binding::open(
         binding::Request {
             engine: "voxcpm",
             model: model.map(Path::to_path_buf),
-            codec: None,
+            codec: decoder.map(Path::to_path_buf),
             voice: None,
             speaker: None,
             instruction: None,
@@ -92,6 +102,29 @@ fn a_model_given_by_path_opens_with_a_cache_passed() {
         .collect();
     assert_eq!(used, vec![("model".to_string(), model)]);
     assert!(std::fs::read_dir(&cache).unwrap().next().is_none());
+}
+
+#[test]
+fn a_decoder_file_given_beside_the_model_is_used_with_a_cache_passed() {
+    let cache = scratch("decoder-file");
+    let model = common::roomy(Version::Two);
+    let decoder = common::another_decoder_alone(Version::Two);
+    let opened = open_with(Some(&model), Some(&decoder), &cache, true, &Nothing).unwrap();
+    let used: Vec<_> = opened
+        .files
+        .iter()
+        .map(|f| (f.role.to_string(), f.path.clone()))
+        .collect();
+    assert_eq!(
+        used,
+        vec![("model".to_string(), model.clone()), ("vae".to_string(), decoder)]
+    );
+    // A decoder of the other version is refused here as it is without a cache.
+    let other = common::roomy(Version::One);
+    let refused = open_with(Some(&model), Some(&other), &cache, true, &Nothing)
+        .err()
+        .expect("a decoder of another version");
+    assert!(refused.contains("version"), "{refused}");
 }
 
 #[test]

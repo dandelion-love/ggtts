@@ -878,6 +878,14 @@ pub fn check_decoder(layout: &Layout, file_len: Option<u64>) -> Result<(), Refus
 
 /// Check a header that has been read: `file_len` is the file's length when it is known.
 pub fn check(header: &Header, file_len: Option<u64>) -> Result<Layout, Refusal> {
+    let layout = described(header)?;
+    check_generator(&layout, file_len)?;
+    Ok(layout)
+}
+
+/// What a header says the file is: its version, its configuration and its tensor directory. No tensor is checked,
+/// so this is also what a file that holds one half alone gives ([`inspect_decoder`]).
+fn described(header: &Header) -> Result<Layout, Refusal> {
     let keys = Keys(header);
     let name = keys.str("general.name").map(str::to_string);
     let Some(declared) = keys.str(KEY_ARCHITECTURE) else {
@@ -891,8 +899,19 @@ pub fn check(header: &Header, file_len: Option<u64>) -> Result<Layout, Refusal> 
     })?;
     let config = config(&keys, version)?;
     let tensors: BTreeMap<String, TensorInfo> = directory(header)?.into_iter().map(|t| (t.name.clone(), t)).collect();
-    let data_start = header.data_start();
-    for (name, expected) in generator_tensors(&config) {
+    Ok(Layout {
+        config,
+        name,
+        tensors,
+        data_start: header.data_start(),
+    })
+}
+
+/// Check the generator half of a file: every tensor the language models and the flow head read is there, at the
+/// shape the configuration gives and a type the engine reads.
+fn check_generator(layout: &Layout, file_len: Option<u64>) -> Result<(), Refusal> {
+    let (tensors, data_start) = (&layout.tensors, layout.data_start);
+    for (name, expected) in generator_tensors(&layout.config) {
         let found = tensors
             .get(&name)
             .ok_or_else(|| Refusal::MissingTensor { name: name.clone() })?;
@@ -922,12 +941,15 @@ pub fn check(header: &Header, file_len: Option<u64>) -> Result<Layout, Refusal> 
             }
         }
     }
-    Ok(Layout {
-        config,
-        name,
-        tensors,
-        data_start,
-    })
+    Ok(())
+}
+
+/// Read the header of a file the audio decoder is loaded from: a model file, or a file that holds the decoder
+/// alone with the model file's keys (`scripts/voxcpm_decoder_file.py`). The generator's tensors are not asked for;
+/// [`check_decoder`] checks the decoder's.
+pub fn inspect_decoder(path: &Path) -> Result<Layout, Refusal> {
+    let header = gguf_meta::header(path).map_err(|e| Refusal::Unreadable { why: e.to_string() })?;
+    described(&header)
 }
 
 /// Read and check the model file at `path`. Only its header is read.

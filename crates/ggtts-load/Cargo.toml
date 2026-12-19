@@ -39,5 +39,9 @@ name = "voxcpm_voice"
 required-features = ["ggml"]
 
 [[test]]
+name = "voxcpm_decoder_file"
+required-features = ["ggml"]
+
+[[test]]
 name = "voxcpm_release"
 required-features = ["ggml"]

@@ -1858,6 +1858,10 @@ class _ReadPageState extends State<ReadPage>
   // The last loaded engine's capabilities.reference.sample_rate: the rate a
   // new reference clip is recorded at.
   int _referenceRate = defaultReferenceRate;
+  // The loaded engine's family when it declares references, and whether it
+  // needs what is said in a clip (capabilities.reference).
+  String? _referenceFamily;
+  bool _referenceNeedsTranscript = true;
   String? _activeCodecRuntime;
 
   /// Bytes of optional release files (the codec's LiteRT export) the shared
@@ -1920,15 +1924,21 @@ class _ReadPageState extends State<ReadPage>
   String? _speaker;
   PreparedVoice? _clone;
 
+  /// The engine [_clone] was prepared for: a saved reference is prepared in
+  /// the form the loaded engine reads.
+  String _cloneEngine = 'qwen3-tts';
+
   void _applyClone(Map<String, Object?> document) {
     final clone = _clone;
     if (clone == null) return;
     final load = document['load'] as Map;
-    if (!const {null, 'auto', 'qwen3-tts'}.contains(load['engine'])) {
-      throw StateError('Select a Qwen3-TTS model to use this voice.');
+    if (!{null, 'auto', _cloneEngine}.contains(load['engine'])) {
+      throw StateError(
+        'Select a ${engineLabel(_cloneEngine)} model to use this voice.',
+      );
     }
     load.remove('speaker');
-    load['engine'] = 'qwen3-tts';
+    load['engine'] = _cloneEngine;
     load['voice'] = clone.path;
   }
 
@@ -1941,11 +1951,16 @@ class _ReadPageState extends State<ReadPage>
     try {
       final store = await widget.openVoiceStore();
       if (!mounted) return;
+      // An engine other than Qwen3-TTS that declares references clones from
+      // the saved clip itself; Qwen3-TTS reads a voice its encoder prepared.
+      final family = _referenceFamily ?? 'qwen3-tts';
       final selected = await Navigator.of(context).push<PreparedVoice>(
         MaterialPageRoute(
           builder: (_) => VoiceReferencesPage(
             store: store,
             sound: () => ReferenceAudio(sampleRate: _referenceRate),
+            transcriptRequired: _referenceNeedsTranscript,
+            prepareVoice: family == 'qwen3-tts' ? null : writeClipVoiceRecord,
           ),
         ),
       );
@@ -1961,6 +1976,7 @@ class _ReadPageState extends State<ReadPage>
       // Full invalidation would also close the files in _sharedModelLoad.
       setState(() {
         _clone = selected;
+        if (selected != null) _cloneEngine = family;
         _speaker = null;
         _speakerPicked = true;
         _voiceMenuRevision++;
@@ -3101,6 +3117,8 @@ class _ReadPageState extends State<ReadPage>
         _schema = schema;
         _codecRuntimes = codecRuntimesOf(caps);
         _referenceRate = referenceRateOf(caps);
+        _referenceFamily = referenceFamilyOf(caps);
+        _referenceNeedsTranscript = referenceNeedsTranscript(caps);
         _activeCodecRuntime = activeCodecRuntimeOf(caps, runtime);
         _preparedOffline =
             ((document['load'] as Map)['offline'] as bool?) ?? false;
@@ -6289,6 +6307,8 @@ class _ReadPageState extends State<ReadPage>
                   (_caps?['devices'] as List?)?.whereType<String>().toList() ??
                   [],
               codecRuntimes: _codecRuntimes,
+              flow: flowOf(_caps),
+              flowEngine: _caps?['family'] as String?,
               schedulers: schedulersOf(_schema),
               engines: _libraryModelEngines(),
             ),

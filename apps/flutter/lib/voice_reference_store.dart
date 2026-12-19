@@ -85,6 +85,46 @@ class VoiceStore {
   }
 }
 
+/// Whether the loaded engine needs what is said in a reference clip: its
+/// capability statement's `reference.transcript`. Only an engine that states
+/// `optional` does not; no engine, or one that states nothing, does.
+bool referenceNeedsTranscript(Map<String, Object?>? caps) {
+  final reference = caps?['reference'];
+  return !(reference is Map && reference['transcript'] == 'optional');
+}
+
+/// The engine family that clones from a saved reference, when the loaded
+/// engine declares that it does: `capabilities.family`, else null.
+String? referenceFamilyOf(Map<String, Object?>? caps) {
+  final family = caps?['family'];
+  return caps?['reference'] is Map && family is String && family.isNotEmpty
+      ? family
+      : null;
+}
+
+/// The file an engine that clones from the clip itself is given as
+/// `load.voice`: a record beside the saved clip naming it and, when the
+/// reference has one, its transcript. Such an engine reads WAV and FLAC.
+Future<String> writeClipVoiceRecord(VoiceReference item) async {
+  final clip = File(item.sample.path);
+  final name = clip.uri.pathSegments.last;
+  final ext = name.split('.').last.toLowerCase();
+  if (ext != 'wav' && ext != 'flac') throw const FormatException('format');
+  final record = File('${clip.parent.path}/clip-voice.json');
+  final transcript = item.transcript.trim();
+  final temp = File('${record.path}.tmp');
+  await temp.writeAsString(
+    jsonEncode({
+      'format': 'ggtts-voxcpm-voice-v1',
+      'clip': name,
+      if (transcript.isNotEmpty) 'transcript': transcript,
+    }),
+    flush: true,
+  );
+  await temp.rename(record.path);
+  return record.path;
+}
+
 /// The rate a reference clip is recorded at when no loaded engine states one:
 /// Qwen3-TTS's, which every reference saved before engines stated a rate was
 /// recorded at.

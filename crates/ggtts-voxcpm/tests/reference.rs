@@ -10,7 +10,7 @@ use ggtts_core::engine::{ChunkRequest, Engine};
 use ggtts_voxcpm::engine::{Settings, VoxCpm};
 use ggtts_voxcpm::layout::{self, Version};
 use ggtts_voxcpm::reference::{
-    frames_to_patches, model_key, pad_to_patches, prepare, prepared_path, Mode, Voice, MAX_CLIP_S, MIN_CLIP_S,
+    frames_to_patches, model_key, pad_to_patches, prepare, prepared_path, Mode, Use, Voice, MAX_CLIP_S, MIN_CLIP_S,
     RECORD_FORMAT,
 };
 
@@ -100,8 +100,8 @@ fn what_is_given_says_how_the_clip_is_used() {
         (alone.clip.as_path(), &alone.transcript),
         (d.join("me.wav").as_path(), &None)
     );
-    assert_eq!(alone.mode(Version::Two).unwrap(), Mode::Reference);
-    let err = alone.mode(Version::One).unwrap_err();
+    assert_eq!(alone.uses(Version::Two).unwrap(), Use::Reference);
+    let err = alone.uses(Version::One).unwrap_err();
     assert!(
         err.contains("has no transcript") && err.contains("VoxCPM 1.5") && err.contains(RECORD_FORMAT),
         "{err}"
@@ -111,7 +111,7 @@ fn what_is_given_says_how_the_clip_is_used() {
     assert_eq!(with.clip, d.join("me.wav"));
     assert_eq!(with.transcript.as_deref(), Some(SAID));
     for version in VERSIONS {
-        assert_eq!(with.mode(version).unwrap(), Mode::Continuation);
+        assert_eq!(with.uses(version).unwrap(), Use::Continuation);
     }
     // A record with no transcript, or an empty one, is the clip alone.
     for none in [None, Some("  ")] {
@@ -175,12 +175,13 @@ fn a_clip_is_prepared_once_and_read_back_after() {
         let key = model_key(&model).unwrap();
         let first = prepare(&voice, &model, &c, 2).unwrap();
         assert!(!first.cached);
-        assert_eq!(first.mode, Mode::Continuation);
+        assert_eq!(first.uses, Use::Continuation);
+        assert!(first.reference.is_empty());
         assert_eq!(first.transcript.as_deref(), Some(SAID));
         assert!((first.clip_s - 1.21).abs() < 1e-3);
         let per_patch = (c.feat_dim * c.patch_size) as usize;
-        assert_eq!(first.patches.len(), 484 * per_patch);
-        assert!(first.patches.iter().any(|x| *x != 0.0));
+        assert_eq!(first.continuation.len(), 484 * per_patch);
+        assert!(first.continuation.iter().any(|x| *x != 0.0));
         // The prepared file is beside the clip, named for the clip, the model and the use.
         let files = |d: &Path| {
             let mut names: Vec<String> = std::fs::read_dir(d)
@@ -204,11 +205,11 @@ fn a_clip_is_prepared_once_and_read_back_after() {
         assert!(second.cached);
         assert_eq!(second.clip_s, first.clip_s);
         assert!(first
-            .patches
+            .continuation
             .iter()
-            .zip(&second.patches)
+            .zip(&second.continuation)
             .all(|(a, b)| a.to_bits() == b.to_bits()));
-        assert_eq!(first.patches.len(), second.patches.len());
+        assert_eq!(first.continuation.len(), second.continuation.len());
         eprintln!(
             "{}: prepared in {:.1} ms, read back in {:.1} ms",
             version.name(),
@@ -221,13 +222,13 @@ fn a_clip_is_prepared_once_and_read_back_after() {
         std::fs::write(&at, &whole[..whole.len() - 5]).unwrap();
         let again = prepare(&voice, &model, &c, 2).unwrap();
         assert!(!again.cached);
-        assert_eq!(again.patches, first.patches);
+        assert_eq!(again.continuation, first.continuation);
         assert_eq!(std::fs::read(&at).unwrap(), whole);
         // Another clip under the same name is another voice: prepared anew, under another file.
         clip(&d.join("me.wav"), 24_000, 1.21, 233.0);
         let other = prepare(&voice, &model, &c, 2).unwrap();
         assert!(!other.cached);
-        assert_ne!(other.patches, first.patches);
+        assert_ne!(other.continuation, first.continuation);
         assert_eq!(files(&d).len(), 2);
         // Another model reads none of them: the same clip is prepared for it.
         let small = speaking(version);
@@ -237,11 +238,12 @@ fn a_clip_is_prepared_once_and_read_back_after() {
             // The clip alone is a reference: padded after its end, so prepared apart from the continued one.
             let alone = Voice {
                 transcript: None,
+                uses: None,
                 ..voice.clone()
             };
             let reference = prepare(&alone, &model, &c, 2).unwrap();
-            assert!(!reference.cached && reference.mode == Mode::Reference);
-            assert_eq!(reference.patches.len(), other.patches.len());
+            assert!(!reference.cached && reference.uses == Use::Reference);
+            assert_eq!(reference.reference.len(), other.continuation.len());
             assert!(reference.prompt().continuation.is_empty() && !reference.prompt().reference.is_empty());
             assert!(prepare(&alone, &model, &c, 2).unwrap().cached);
             let sha = names[0].split('.').nth(2).unwrap().split('-').next().unwrap();
@@ -266,6 +268,7 @@ fn a_clip_that_cannot_be_a_voice_is_refused_saying_why() {
         let voice = |name: &str, transcript: Option<&str>| Voice {
             clip: d.join(name),
             transcript: transcript.map(String::from),
+            uses: None,
         };
         // Too short, then too long, each with its length and the limit.
         clip(&d.join("short.wav"), 16_000, 0.5, 180.0);
@@ -318,7 +321,7 @@ fn a_loaded_voice_is_in_every_draw() {
         assert!(plain.generator().voice().is_none());
         let mut voiced = VoxCpm::open_in_voice(&model, Some(&said), 2, quick()).unwrap();
         let prepared = voiced.generator().voice().unwrap().clone();
-        assert!(!prepared.cached && prepared.mode == Mode::Continuation);
+        assert!(!prepared.cached && prepared.uses == Use::Continuation);
         let (a, b) = (frames(&mut plain, 7), frames(&mut voiced, 7));
         assert!(!b.is_empty() && b.iter().all(|x| x.is_finite()));
         assert_ne!(a, b, "the voice changes the draw");
@@ -339,7 +342,7 @@ fn a_loaded_voice_is_in_every_draw() {
         if version == Version::Two {
             // The clip alone, as a reference: a third draw.
             let mut reference = VoxCpm::open_in_voice(&model, Some(&d.join("me.wav")), 2, quick()).unwrap();
-            assert_eq!(reference.generator().voice().unwrap().mode, Mode::Reference);
+            assert_eq!(reference.generator().voice().unwrap().uses, Use::Reference);
             let r = frames(&mut reference, 7);
             assert!(r != a && r != b);
         }
@@ -353,4 +356,136 @@ fn a_loaded_voice_is_in_every_draw() {
             "{err}"
         );
     }
+}
+
+/// A record with a use: each use's refusal on each version, and an unknown one listing the three.
+#[test]
+fn a_record_says_how_its_clip_is_used_and_a_use_that_cannot_be_served_is_refused() {
+    let d = dir("uses");
+    clip(&d.join("me.wav"), 16_000, 1.2, 180.0);
+    let with_use = |uses: &str, transcript: Option<&str>| {
+        let at = d.join(format!("{uses}-{}.json", transcript.is_some()));
+        let v = serde_json::json!({"format": RECORD_FORMAT, "clip": "me.wav", "transcript": transcript, "use": uses});
+        std::fs::write(&at, v.to_string()).unwrap();
+        Voice::read(&at)
+    };
+    for (name, uses) in [
+        ("reference", Use::Reference),
+        ("continuation", Use::Continuation),
+        ("both", Use::Both),
+    ] {
+        let voice = with_use(name, Some(SAID)).unwrap();
+        assert_eq!((voice.uses, uses.name()), (Some(uses), name));
+        // VoxCPM2 serves every use given a transcript.
+        assert_eq!(voice.uses(Version::Two).unwrap(), uses);
+        // VoxCPM 1.5 hears no reference: it serves only continuation, and says what it would take.
+        match voice.uses(Version::One) {
+            Ok(got) => assert_eq!(got, Use::Continuation),
+            Err(err) => assert!(
+                err.contains(&format!("use \"{name}\"")) && err.contains("VoxCPM 1.5 hears no reference clip"),
+                "{err}"
+            ),
+        }
+        // A use that continues the clip needs its transcript, on either version.
+        let bare = with_use(name, None).unwrap();
+        for version in VERSIONS {
+            let got = bare.uses(version);
+            if uses == Use::Reference && version == Version::Two {
+                assert_eq!(got.unwrap(), Use::Reference);
+            } else if uses != Use::Reference {
+                let err = got.unwrap_err();
+                assert!(err.contains("gives no transcript") && err.contains(name), "{err}");
+            } else {
+                assert!(got.is_err());
+            }
+        }
+    }
+    // A reference keeps no transcript to read ahead of the text.
+    let voice = with_use("reference", Some(SAID)).unwrap();
+    let model = roomy(Version::Two);
+    let prepared = prepare(&voice, &model, &config(&model), 2).unwrap();
+    assert!(prepared.transcript.is_none() && prepared.continuation.is_empty() && !prepared.reference.is_empty());
+    // A use not among the three is refused naming them.
+    let err = with_use("echo", Some(SAID)).unwrap_err();
+    assert!(err.contains("reference, continuation, both"), "{err}");
+}
+
+/// A clip used both ways is encoded once for each padding, into two files, and read back from both after.
+#[test]
+fn a_clip_used_both_ways_is_prepared_once_for_each_padding() {
+    let model = roomy(Version::Two);
+    let c = config(&model);
+    let d = dir("both");
+    // 19221 samples at the encoder's 16 kHz: not whole patches of 40, so the two uses pad it on opposite sides.
+    clip(&d.join("me.wav"), 16_000, 19_221.0 / 16_000.0, 180.0);
+    let record = d.join("voice.json");
+    std::fs::write(
+        &record,
+        serde_json::json!({"format": RECORD_FORMAT, "clip": "me.wav", "transcript": SAID, "use": "both"}).to_string(),
+    )
+    .unwrap();
+    let voice = Voice::read(&record).unwrap();
+    let names = || {
+        let mut n: Vec<String> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.ends_with(".voxcpm"))
+            .collect();
+        n.sort();
+        n
+    };
+    let first = prepare(&voice, &model, &c, 2).unwrap();
+    assert!(!first.cached && first.uses == Use::Both);
+    assert_eq!(first.transcript.as_deref(), Some(SAID));
+    assert!(!first.reference.is_empty() && !first.continuation.is_empty());
+    // The two are padded on opposite sides, so they are two encodings of one clip.
+    assert_eq!(first.reference.len(), first.continuation.len());
+    assert_ne!(first.reference, first.continuation);
+    let files = names();
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(
+        files[0].ends_with("-continuation.voxcpm") && files[1].ends_with("-reference.voxcpm"),
+        "{files:?}"
+    );
+    // Each matches what preparing that use alone gives, and that use alone reads its file back.
+    for (uses, patches) in [("reference", &first.reference), ("continuation", &first.continuation)] {
+        let one = Voice {
+            uses: Some(if uses == "reference" {
+                Use::Reference
+            } else {
+                Use::Continuation
+            }),
+            ..voice.clone()
+        };
+        let alone = prepare(&one, &model, &c, 2).unwrap();
+        assert!(alone.cached, "{uses}");
+        let got = if uses == "reference" {
+            &alone.reference
+        } else {
+            &alone.continuation
+        };
+        assert!(got.iter().zip(patches).all(|(a, b)| a.to_bits() == b.to_bits()) && got.len() == patches.len());
+    }
+    // A later load reads both files, and the prompt carries both.
+    let again = prepare(&voice, &model, &c, 2).unwrap();
+    assert!(again.cached);
+    assert_eq!(
+        (&again.reference, &again.continuation),
+        (&first.reference, &first.continuation)
+    );
+    let prompt = again.prompt();
+    assert_eq!(
+        (prompt.reference.len(), prompt.continuation.len()),
+        (first.reference.len(), first.continuation.len())
+    );
+    // With one file gone, only that padding is encoded again, and the load is not cached.
+    std::fs::remove_file(d.join(&files[1])).unwrap();
+    let mended = prepare(&voice, &model, &c, 2).unwrap();
+    assert!(!mended.cached);
+    assert_eq!(names(), files);
+    assert_eq!(mended.reference, first.reference);
+    // A model given the voice draws with both.
+    let mut e = VoxCpm::open_in_voice(&model, Some(&record), 2, quick()).unwrap();
+    let f = frames(&mut e, 7);
+    assert!(!f.is_empty() && f.iter().all(|x| x.is_finite()));
 }

@@ -403,7 +403,8 @@ pub fn refuse_steer(req: &ChunkRequest<'_>, family: &str) -> Result<(), EngineEr
     match req.steer {
         None => Ok(()),
         Some(_) => Err(EngineError(format!(
-            "the {family} engine cannot apply steering; only the qwen3-tts engine can"
+            "the {family} engine cannot apply steering, which is only supported by {}",
+            crate::engines::declaring("steering")
         ))),
     }
 }

@@ -368,20 +368,35 @@ pub const SPEED_ONLY: &[&str] = &[
     "load.codec_runtime",
 ];
 
-/// The refusal of a profile named for an engine the profiles are not measured on.
-pub const NOT_QWEN: &str = "load.profile: the device profiles are measured on Qwen3-TTS; this engine keeps its own \
-                            defaults (leave load.profile unset or auto)";
+/// The refusal of a profile named for `engine`, which no device profile was measured with: it names the engines
+/// that have them.
+pub fn no_profiles(engine: &str) -> String {
+    format!(
+        "load.profile: the {engine} engine has no device profiles (they are measured for {}); it keeps its own \
+         defaults (leave load.profile unset or auto)",
+        profiles::engines().join(", ")
+    )
+}
 
-/// The step as a load runs it for `engine`: [`apply`] for Qwen3-TTS and the fake engine; `None` for another engine,
-/// whose thread count was never measured under a profile, so it keeps its defaults, and a profile named for it is
-/// refused ([`NOT_QWEN`]).
+/// Whether `engine` takes device profiles: its registry row names the engine whose measured profiles it runs
+/// under, and that engine has some.
+pub fn has_profiles(engine: &str) -> bool {
+    ggtts_core::engines::row(engine)
+        .and_then(|r| r.device_profiles)
+        .is_some_and(|of| !profiles::for_engine(of).is_empty())
+}
+
+/// The step as a load runs it for `engine`: [`apply`] for an engine that takes device profiles ([`has_profiles`]:
+/// Qwen3-TTS, and the token test engine that stands in for it); `None` for another engine, which no device was
+/// measured with, so it keeps its defaults and the plain plan, and a profile named for it is refused
+/// ([`no_profiles`]).
 pub fn apply_for(engine: &str, load: &mut Load) -> Result<Option<Resolution>, String> {
-    if matches!(engine, "qwen3-tts" | "fake") {
+    if has_profiles(engine) {
         return apply(load).map(Some);
     }
     match load.profile.as_deref() {
         None | Some("auto") => Ok(None),
-        Some(_) => Err(NOT_QWEN.into()),
+        Some(_) => Err(no_profiles(engine)),
     }
 }
 
@@ -574,8 +589,8 @@ pub fn configure_with(
     say: &mut dyn FnMut(&str),
 ) -> Result<serde_json::Value, String> {
     let engine = req.engine.as_deref().unwrap_or("qwen3-tts");
-    if !matches!(engine, "qwen3-tts" | "fake") {
-        return Err(NOT_QWEN.into());
+    if !has_profiles(engine) {
+        return Err(no_profiles(engine));
     }
     let mut load = Load {
         profile: Some(req.profile.clone().unwrap_or_else(|| "auto".into())),
@@ -1349,7 +1364,8 @@ mod tests {
         };
         assert_eq!(
             configure_with(&req, android(true), &NoNetwork, &mut |_| {}).unwrap_err(),
-            NOT_QWEN
+            "load.profile: the kitten-tts-2 engine has no device profiles (they are measured for qwen3-tts); it \
+             keeps its own defaults (leave load.profile unset or auto)"
         );
         let req = Configure {
             profile: Some("phone".into()),

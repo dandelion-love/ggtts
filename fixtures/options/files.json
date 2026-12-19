@@ -1,0 +1,1 @@
+{"load": {"engine": "fake-latent", "model": "lm.gguf", "codec": "vae.gguf", "file": ["vae_encoder=vae-encoder.gguf"]}}

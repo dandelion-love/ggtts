@@ -69,6 +69,9 @@ const LOAD: &[&str] = &[
 const KITTEN_HEAD: &[&str] = &["load.kitten_full_head"];
 /// The device profile (#830): resolved in `ggtts_load::profile`, the one step every front end runs before loading.
 const PROFILE: &[&str] = &["load.profile"];
+/// A model file by its role in the engine's registry row: checked against the roles in `options::check`, and
+/// resolved in the loader's one step.
+const FILE_BY_ROLE: &[&str] = &["load.file"];
 const SAMPLER: &[&str] = &ggtts_core::options::SAMPLER;
 const STEER: &[&str] = &[
     "render.steer",
@@ -80,7 +83,11 @@ const TRACE: &[&str] = &["observe.trace", "observe.trace_level"];
 const CODES: &[&str] = &["observe.codes"];
 const FEEDBACK: &[&str] = &["observe.feedback_page"];
 const LAYER_STATS: &[&str] = &["observe.layer_stats", "observe.layer_stats_layers"];
-const REPORTS: &[&str] = &["observe.timing_report", "observe.duration_report"];
+const REPORTS: &[&str] = &[
+    "observe.timing_report",
+    "observe.timing_version",
+    "observe.duration_report",
+];
 const LOG: &[&str] = &["observe.log_level", "observe.log_format"];
 const INSTRUMENTS: &[&str] = &[
     "observe.instruments",
@@ -157,6 +164,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -207,6 +215,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (
                 &[
@@ -265,6 +274,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Carried),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.instruction", "render.redraw", "render.judge"], Carried),
             (STEER, Carried),
@@ -309,6 +319,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -368,6 +379,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.cache_dir"], Carried),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -427,6 +439,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.device"], Refused(CPU_ONLY)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
             (&["render.story"], Refused(NO_STORY_FILE)),
@@ -495,6 +508,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["load.offline"], Refused(NEVER_DOWNLOADS)),
             (KITTEN_HEAD, Refused(ENGINE_READS_ENV)),
             (PROFILE, Carried),
+            (FILE_BY_ROLE, Carried),
             // The app hands its options document to the Kotlin binding, which carries them.
             (SAMPLER, Carried),
             (&["render.text", "render.seed_salt", "render.instruction"], Carried),
@@ -546,6 +560,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (LOAD, Refused(PARITY_TOOL)),
             (KITTEN_HEAD, Refused(PARITY_TOOL)),
             (PROFILE, Refused(PARITY_TOOL)),
+            (FILE_BY_ROLE, Refused(PARITY_TOOL)),
             (SAMPLER, Refused(PARITY_TOOL)),
             (
                 &[
@@ -1519,6 +1534,8 @@ fn stream_unit_seen<T>(fe: &str, r: Keyed<T>) -> Seen {
 fn sample_value(d: &Descriptor) -> Option<&'static str> {
     match d.kind {
         Kind::Bool => None,
+        // The smallest value a ranged whole number takes, where 1 is below it.
+        Kind::Int { min: 2, .. } => Some("2"),
         Kind::Int { .. } | Kind::Number { .. } | Kind::Seed => Some("1"),
         Kind::Choice(choices) => choices.first().copied(),
         Kind::Layers => Some("0"),
@@ -2567,9 +2584,9 @@ impl ggtts_core::engine::Engine for Recorder {
     }
     fn decode(
         &mut self,
-        codes: &ggtts_core::engine::Codes,
+        req: &ggtts_core::engine::DecodeRequest<'_>,
     ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
-        self.fake.decode(codes)
+        self.fake.decode(req)
     }
 }
 
@@ -3580,6 +3597,81 @@ fn a_front_end_that_drops_the_scheduler_fails() {
             e.contains("render.scheduler is Carried in the table, and the probe saw it Dropped"),
             "{fe}: {e}"
         );
+    }
+}
+
+/// A binding load of a document that gives a flow option on the fake engine, which has no flow, through a front end
+/// that may drop the option from the document first.
+fn binding_flow_seen(fe: &str, key: &str, drops_it: bool) -> Seen {
+    let name = key.strip_prefix("load.").unwrap();
+    let doc = if drops_it {
+        r#"{"load": {"engine": "fake"}}"#.to_string()
+    } else {
+        format!(r#"{{"load": {{"engine": "fake", "{name}": 1}}}}"#)
+    };
+    let want = ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal(key, None)
+        .to_string();
+    match fe {
+        "c-abi" => {
+            use ggtts_ffi::{ggtts_free, ggtts_load_opts, GGTTS_ERR_ARG, GGTTS_OK};
+            let c = CString::new(doc).unwrap();
+            let mut h = 0u64;
+            match unsafe { ggtts_load_opts(c.as_ptr(), &mut h) } {
+                GGTTS_ERR_ARG if last_error() == want => Seen::Carried,
+                GGTTS_ERR_ARG => Seen::Refused,
+                GGTTS_OK => {
+                    ggtts_free(h);
+                    Seen::Dropped
+                }
+                code => panic!("c-abi: {key} gave {code}: {}", last_error()),
+            }
+        }
+        "python" => {
+            use ggtts_py::core::{guard_keyed, load, LoadRequest};
+            let req = LoadRequest {
+                options: Some(doc),
+                ..Default::default()
+            };
+            match guard_keyed(|| load(&req, &mut |_| {}).map(|_| ())) {
+                Err(((_, msg), Some(k))) if k == key && msg == want => Seen::Carried,
+                Err(_) => Seen::Refused,
+                Ok(()) => Seen::Dropped,
+            }
+        }
+        "kotlin" => {
+            use ggtts_ffi::kotlin::{load, LoadArgs};
+            use ggtts_py::core::guard_keyed;
+            match guard_keyed(|| load(&doc, &LoadArgs::default())) {
+                Err(((_, msg), Some(k))) if k == key && msg == want => Seen::Carried,
+                Err(_) => Seen::Refused,
+                Ok(h) => {
+                    ggtts_ffi::ggtts_free(h);
+                    Seen::Dropped
+                }
+            }
+        }
+        _ => unreachable!("{fe}"),
+    }
+}
+
+/// A planted front end that drops a flow option from its document before loading turns its carried cell red: the
+/// load goes ahead on an engine that has no flow. Unplanted, each binding carries both.
+#[test]
+fn a_front_end_that_drops_a_flow_option_fails() {
+    let cells = cells(TABLE, FRONT_ENDS).unwrap();
+    for fe in ["c-abi", "python", "kotlin"] {
+        for key in ["load.flow_steps", "load.flow_guidance"] {
+            let cell = cells[&(fe.to_string(), key.to_string())];
+            assert_eq!(cell, Carried, "{fe} {key}");
+            verdict(fe, key, cell, binding_flow_seen(fe, key, false)).unwrap();
+            let e = verdict(fe, key, cell, binding_flow_seen(fe, key, true)).unwrap_err();
+            assert!(
+                e.contains(&format!("{key} is Carried in the table, and the probe saw it Dropped")),
+                "{fe}: {e}"
+            );
+        }
     }
 }
 
@@ -4801,4 +4893,288 @@ fn without_opencl_an_unnamed_runtime_decodes_with_ggml_and_says_why() {
     assert!(!python().iter().any(|s| s == SKIPPED_NOTICE));
     ggtts_load::plant::force_android_litert(false);
     let _ = std::fs::remove_dir_all(&cache);
+}
+
+// ── an engine whose units are not codec tokens ───────────────────────────
+
+/// Every front end loads the latent fake engine by name and renders it: an engine whose generator hands its decoder
+/// latent frames, at a sample rate that is not the codec engines'. The samples are the pipeline's own, so a front end
+/// that assumed codec tokens, or 24 kHz, fails here by name.
+#[test]
+fn every_front_end_renders_an_engine_of_latent_frames() {
+    use ggtts_core::engine::{Engine, UnitKind};
+    use ggtts_fake::latent::{LatentFake, FAMILY, SAMPLE_RATE};
+    assert_ne!(SAMPLE_RATE, ggtts_fake::SAMPLE_RATE);
+    assert_eq!(LatentFake::default().unit_format().unwrap().kind, UnitKind::Latents);
+    let doc = format!(r#"{{"load": {{"engine": "{FAMILY}"}}}}"#);
+    let text = "你好。";
+    let mut rows: Vec<(&str, usize, u32)> = Vec::new();
+
+    // The C ABI.
+    {
+        let (doc_c, text_c) = (CString::new(doc.as_str()).unwrap(), CString::new(text).unwrap());
+        let mut h = 0u64;
+        assert_eq!(
+            unsafe { ggtts_ffi::ggtts_load_opts(doc_c.as_ptr(), &mut h) },
+            0,
+            "c-abi load"
+        );
+        let _freed = Freed(h);
+        let (mut p, mut n, mut r) = (std::ptr::null_mut(), 0usize, 0u32);
+        let code = unsafe {
+            ggtts_ffi::ggtts_render_opts(
+                h,
+                text_c.as_ptr(),
+                std::ptr::null(),
+                None,
+                std::ptr::null_mut(),
+                &mut p,
+                &mut n,
+                &mut r,
+            )
+        };
+        assert_eq!(code, 0, "c-abi render");
+        unsafe { ggtts_ffi::ggtts_pcm_free(p, n) };
+        rows.push(("c-abi", n, r));
+    }
+    // Python, through its core.
+    {
+        use ggtts_py::core::{load, LoadRequest};
+        let req = LoadRequest {
+            options: Some(doc.clone()),
+            ..Default::default()
+        };
+        let (handle, loaded) = load(&req, &mut |_| {}).map_err(|e| e.1).unwrap();
+        assert_eq!(loaded.family, FAMILY, "python loads the engine the document names");
+        let (samples, rate) = handle.render_with(text, None, None).map_err(|e| e.1).unwrap();
+        rows.push(("python", samples.len(), rate));
+    }
+    // Kotlin, through the core under its JNI layer.
+    {
+        use ggtts_ffi::kotlin;
+        let h = kotlin::load(&doc, &kotlin::LoadArgs::default())
+            .map_err(|e| e.1)
+            .unwrap();
+        let _freed = Freed(h);
+        let (samples, rate) = kotlin::render_opts(h, text, None, None).map_err(|e| e.1).unwrap();
+        rows.push(("kotlin", samples.len(), rate));
+    }
+    // ggtts-render, by its flag, to a file.
+    {
+        let dir = scratch("latent-engine");
+        let out = Command::new(env!("CARGO_BIN_EXE_ggtts-render"))
+            .args([
+                "--engine",
+                FAMILY,
+                "--log-level",
+                "error",
+                "--text",
+                text,
+                "--out",
+                "o.flac",
+            ])
+            .current_dir(&dir)
+            .env_remove("GGTTS_LOG_LEVEL")
+            .env_remove("GGTTS_LOG_FORMAT")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "ggtts-render: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // The FLAC stream's own header: the sample rate is 20 bits and the sample count 36, from byte 18.
+        let f = std::fs::read(dir.join("o.flac")).unwrap();
+        assert_eq!(&f[..4], b"fLaC");
+        let rate = (u32::from(f[18]) << 12) | (u32::from(f[19]) << 4) | (u32::from(f[20]) >> 4);
+        let samples = f[21..26].iter().fold(0u64, |n, b| (n << 8) | u64::from(*b)) & 0xf_ffff_ffff;
+        rows.push(("render", samples as usize, rate));
+    }
+    for (front, samples, rate) in &rows {
+        assert_eq!(*rate, SAMPLE_RATE, "{front}: the engine's own sample rate");
+        assert!(*samples > 0, "{front}: no samples");
+    }
+    // The bindings return the pipeline's read: the same samples on each.
+    let (_, n, _) = rows[0];
+    for (front, samples, _) in &rows[..3] {
+        assert_eq!(*samples, n, "{front} and c-abi rendered different lengths");
+    }
+    eprintln!("conformance: the latent engine renders on {} front ends", rows.len());
+}
+
+/// The engine registry (`ggtts_core::engines`) is the one list every front end loads from: a registered scripted
+/// engine loads on each, a registered model engine is never refused as unknown, and a name that is not registered
+/// is refused on each with a message that lists every registered engine. An engine added to the registry alone is
+/// therefore known to the C ABI, Python, Kotlin and `ggtts-render` with no other list to edit.
+#[test]
+fn every_front_end_knows_every_registered_engine() {
+    use ggtts_core::engines::{names, REGISTRY};
+    // What a front end said when asked for `engine`: `Ok` when it loaded.
+    fn c_abi(doc: &str) -> Result<(), String> {
+        let doc = CString::new(doc).unwrap();
+        let mut h = 0u64;
+        match unsafe { ggtts_ffi::ggtts_load_opts(doc.as_ptr(), &mut h) } {
+            0 => {
+                let _freed = Freed(h);
+                Ok(())
+            }
+            _ => Err(last_error()),
+        }
+    }
+    fn python(doc: &str) -> Result<(), String> {
+        use ggtts_py::core::{load, LoadRequest};
+        let req = LoadRequest {
+            options: Some(doc.to_string()),
+            ..Default::default()
+        };
+        load(&req, &mut |_| {}).map(|_| ()).map_err(|e| e.1)
+    }
+    fn kotlin(doc: &str) -> Result<(), String> {
+        use ggtts_ffi::kotlin;
+        kotlin::load(doc, &kotlin::LoadArgs::default())
+            .map(|h| {
+                let _freed = Freed(h);
+            })
+            .map_err(|e| e.1)
+    }
+    fn render(engine: &str, model: Option<&str>) -> Result<(), String> {
+        let dir = scratch("registry");
+        let mut args = vec![
+            "--engine",
+            engine,
+            "--log-level",
+            "error",
+            "--text",
+            "你好。",
+            "--out",
+            "o.flac",
+        ];
+        if let Some(model) = model {
+            args.extend(["--model", model, "--offline"]);
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_ggtts-render"))
+            .args(args)
+            .current_dir(&dir)
+            .env_remove("GGTTS_LOG_LEVEL")
+            .env_remove("GGTTS_LOG_FORMAT")
+            .output()
+            .unwrap();
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).into_owned())
+        }
+    }
+    type Front = (&'static str, fn(&str) -> Result<(), String>);
+    let bindings: [Front; 3] = [("c-abi", c_abi), ("python", python), ("kotlin", kotlin)];
+
+    for row in REGISTRY {
+        let name = row.name;
+        if row.scripted {
+            let doc = format!(r#"{{"load": {{"engine": "{name}"}}}}"#);
+            for (front, load) in bindings {
+                load(&doc).unwrap_or_else(|e| panic!("{front}: {name} did not load: {e}"));
+            }
+            render(name, None).unwrap_or_else(|e| panic!("ggtts-render: {name} did not render: {e}"));
+        } else {
+            // A model file that is not there: the engine is known, and what is refused is the file or the build.
+            let doc = format!(r#"{{"load": {{"engine": "{name}", "model": "no-such-model.gguf", "offline": true}}}}"#);
+            for (front, load) in bindings {
+                let err = load(&doc).expect_err("a model engine with no model file");
+                assert!(!err.contains("unknown engine"), "{front}: {name}: {err}");
+                assert!(!err.contains("must be one of"), "{front}: {name}: {err}");
+            }
+            let err = render(name, Some("no-such-model.gguf")).expect_err("a model engine with no model file");
+            assert!(!err.contains("unknown engine"), "ggtts-render: {name}: {err}");
+            assert!(!err.contains("must be one of"), "ggtts-render: {name}: {err}");
+        }
+    }
+
+    // A name that is no engine: every front end refuses it, and the refusal lists the registry.
+    let doc = r#"{"load": {"engine": "no-such-engine"}}"#;
+    let mut refusals: Vec<(&str, String)> = bindings
+        .iter()
+        .map(|(front, load)| (*front, load(doc).expect_err("an unregistered engine")))
+        .collect();
+    refusals.push((
+        "ggtts-render",
+        render("no-such-engine", None).expect_err("an unregistered engine"),
+    ));
+    for (front, err) in &refusals {
+        for name in names() {
+            assert!(err.contains(name), "{front}: the refusal does not list {name}: {err}");
+        }
+    }
+    // What each front end offers is the registry, no more and no less. The bindings offer `load.engine`'s values
+    // in the schema the library states (the Kotlin demo and the Flutter app read their lists from it).
+    let schema: serde_json::Value = serde_json::from_str(
+        unsafe { CStr::from_ptr(ggtts_ffi::ggtts_options_schema()) }
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let engine = &schema["properties"]["load"]["properties"]["engine"];
+    let listed = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap().to_string())
+            .collect()
+    };
+    let mut offered = vec!["auto".to_string()];
+    offered.extend(names().iter().map(|n| n.to_string()));
+    assert_eq!(listed(&engine["enum"]), offered, "the schema's load.engine values");
+    assert_eq!(
+        listed(&engine["x-ggtts-engines"]["model"]),
+        ggtts_core::engines::model_engines(),
+        "the schema's model engines"
+    );
+    let scripted: Vec<&str> = REGISTRY.iter().filter(|r| r.scripted).map(|r| r.name).collect();
+    assert_eq!(
+        listed(&engine["x-ggtts-engines"]["scripted"]),
+        scripted,
+        "the schema's scripted engines"
+    );
+    // ggtts-render --version lists the model engines a build with engines carries, and no others.
+    let version = Command::new(env!("CARGO_BIN_EXE_ggtts-render"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    let version = String::from_utf8_lossy(&version.stdout).into_owned();
+    let versioned: Vec<&str> = version
+        .lines()
+        .filter_map(|l| l.strip_prefix("engine "))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    if cfg!(feature = "ggml") {
+        assert_eq!(versioned, ggtts_core::engines::model_engines(), "{version}");
+    } else {
+        assert!(versioned.is_empty(), "{version}");
+    }
+
+    // The positional load, where the name is not checked against the options table first: the registry's own
+    // refusal, word for word.
+    let name = CString::new("no-such-engine").unwrap();
+    let mut h = 0u64;
+    let code = unsafe {
+        ggtts_ffi::ggtts_load(
+            name.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            &mut h,
+        )
+    };
+    assert_ne!(code, 0);
+    assert!(
+        last_error().contains(&ggtts_core::engines::unknown("no-such-engine")),
+        "{}",
+        last_error()
+    );
+    eprintln!(
+        "conformance: {} registered engines known to {} front ends",
+        REGISTRY.len(),
+        refusals.len()
+    );
 }

@@ -1,11 +1,49 @@
 ---
 type: Research Finding
 title: The cost model a live read is planned against
-description: A batched Qwen3-TTS read on a Galaxy Z Fold5 costs edge frames per chunk, frames per character, a solo step, and a batched step that grows with live rows and with the context they have made. Since #1022 the batched terms are refitted to 186 live piece arrivals and predict held-out texts within 8 to 12% (median). It fits the frame counts it was fitted to within 8% and the app ladder within 14%, predicts the frames of 24 held-out texts within 0.4% in total, and the live planner uses it to start within about a second of today's first audio with under a second of silence where any plan can.
+description: A batched Qwen3-TTS read on a Galaxy Z Fold5 costs edge steps per chunk, steps per character, a solo step, and a batched step that grows with live rows and with the context they have made. Since #1022 the batched terms are refitted to 186 live piece arrivals and predict held-out texts within 8 to 12% (median). It fits the frame counts it was fitted to within 8% and the app ladder within 14%, predicts the frames of 24 held-out texts within 0.4% in total, and the live planner uses it to start within about a second of today's first audio with under a second of silence where any plan can.
 tags: [android, performance, planning]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-10T12:00:00-08:00 }
 ---
+# Status, 2026-12-18: the model is stated in generation steps, and gains a decode term (#1158)
+
+The model counted one model step as one 80 ms codec frame at a fixed cost, and left decoding out. Both fit Qwen3-TTS
+only. An engine whose step makes a patch of latent frames, whose step cost follows its flow settings, or whose decoder
+shares the processor with generation could not be planned against it.
+
+**The change.**
+- **The terms are per generation step.** A step is one pass of the engine's generator, and makes `step_audio_s`
+  seconds of audio. `edge_frames`, `frames_per_char` and `frame_s` are now `edge_steps`, `steps_per_char` and
+  `step_audio_s`. For Qwen3-TTS a step is one codec frame, so every number is the number it was.
+- **The engine supplies the rate, from its load.** Where a load setting changes what a step costs, the engine computes
+  the step terms from it. For a flow-matching engine that is `flow_step_s`: the language model's step plus the
+  solver's network evaluations in a step, which follow `load.flow_steps` and double when guidance is on. Halving the
+  flow steps then shortens the planned holds with no constant edited.
+- **Decode has a term.** `decode_s_per_audio_s` is what a chunk's decode costs for each second of audio it generated,
+  while generation waits. It is 0 for a decoder that runs beside generation, which is Qwen3-TTS's case, and positive
+  for one that shares the generator's processor. Each chunk then arrives later by its own decode and by the decodes
+  before it.
+- **Frame streaming is the planner's to pick, and only when it is safe.** `render.stream_unit` `auto` hands a read's
+  first chunk to the output as it is made only when the rate predicts no silence over `render.max_gap_s`, at the rate
+  and at 1.4 times the step times (`frame_stream_fits`). Otherwise the read is planned in chunks with holds, as before.
+  The default stays `chunk`.
+
+**What did not change.** The objectives, their order and their defaults. Qwen3-TTS's constants. Its live plans: on
+the 24 texts of `hk-sizes.json` the chunk lengths, the opening and every predicted time are the recorded ones to the
+bit (`crates/ggtts-core/tests/fixtures/hk-sizes-live-plans.json`, recorded before the change). An engine that declares
+no rate still gets the balanced plan and no live plan.
+
+**Why frame streaming needs the check.** A first chunk streamed by frame is heard from its first step, so the read
+starts early. But each step then has to arrive before the one before it has played, and nothing holds for the chunks
+that follow. On the Fold5 a Qwen3-TTS step costs 85 ms and plays 80 ms: a frame-streamed read started at 1.1 s and
+then left 4.4 s of silence. The prediction counts the steps that fall behind in the first chunk as one silence, and
+each later chunk's wait as another. At the Fold5 rate it refuses frame streaming for Qwen3-TTS.
+
+**What is not measured.** No flow engine has been fitted: `flow_step_s` is the shape its terms take, and the latent
+test engine's numbers are stand-ins. The decode term is a model of a decoder that blocks generation, not of one that
+slows it by sharing cores.
+
 # Status, 2026-12-12, later: the batched costs are refitted to live reads, with a context term (#1022)
 
 A cold Fold5 run of the size ladder at aa9df270 met outcomes the planner had ruled out: first audio 12.3 s on hk-060-b,
@@ -223,16 +261,22 @@ For a chunk of `c` spoken characters (whitespace and clause marks left out):
 
 | Term | Formula | Fold5 value |
 |---|---|---|
-| frames generated | `edge_frames + frames_per_char · c` | 16 + 3.5 c |
-| audio played | `frames_per_char · c · frame_s + kept_edge_s`, then the pause after the piece | 0.28 s a character + 0.48 s |
+| steps generated | `edge_steps + steps_per_char · c` | 16 + 3.5 c |
+| audio a step makes | `step_audio_s` | 80 ms (one codec frame) |
+| audio played | `steps_per_char · c · step_audio_s + kept_edge_s`, then the pause after the piece | 0.28 s a character + 0.48 s |
 | a step on a graph of one row | `solo_step_s` | 61 ms |
 | a step on the padded graph, `w` ≥ 1 rows live | `pass_step_s + w · row_step_s` | 102 ms + 6 ms a live row (108 ms at 1, 114 ms at 2, 126 ms at 4) |
-| context, on every step | `kv_step_s ·` frames the live rows have made, on average | 0.48 ms a frame (#1022) |
-| each chunk, once | `chunk_s` | 0 (folded into the edge frames) |
+| context, on every step | `kv_step_s ·` steps the live rows have made, on average | 0.48 ms a step (#1022) |
+| each chunk, once | `chunk_s` | 0 (folded into the edge steps) |
+| a chunk's decode, while generation waits | `decode_s_per_audio_s ·` seconds of audio generated | 0 (the decoder runs on the GPU beside generation) |
+
+A generation step is one pass of the engine's generator. For Qwen3-TTS it is one codec frame, which is why the tables
+below still speak of frames. The engine supplies these numbers from its load (`Profile::stream_rate`); an engine
+whose step cost follows a setting computes them from it (#1158).
 
 So for a read, roughly:
 
-`RTF ≈ step(w) / (w · 80 ms) × frames generated / frames played`
+`RTF ≈ step(w) / (w · step_audio_s) × steps generated / steps played`
 
 The edge frames are silence the model writes at each chunk's ends. The trim removes most of it, so it costs steps
 but plays little. That is why a split costs speed. Batch fill `w` is how many rows step together. A batched pass
@@ -251,7 +295,7 @@ Each constant, and the data it was fitted from:
 
 | Constant | Value | Fitted from |
 |---|---|---|
-| `edge_frames`, `frames_per_char` | 16, 3.5 | Frame counts of the device ladder's six sizes, one draw each at the default seed on the plan of the time (ceiling 45, no balancing), CLI on a Galaxy Tab S9. Frame counts follow the model and the seed, not the device. |
+| `edge_steps`, `steps_per_char` | 16, 3.5 | Frame counts of the device ladder's six sizes, one draw each at the default seed on the plan of the time (ceiling 45, no balancing), CLI on a Galaxy Tab S9. Frame counts follow the model and the seed, not the device. |
 | `kept_edge_s` | 0.48 s | The 15-character line, split into one chunk and into two over five seeds on the Fold5: lead plus tail 1.0 to 1.4 s per chunk before the trim. Splitting added about 12 frames. |
 | `solo_step_s` | 61 ms | Fold5 CLI: one row took 58 to 64 ms a step. |
 | `pass_step_s`, `row_step_s`, `kv_step_s` | 102 ms, 6 ms, 0.48 ms | Refitted in #1022 to 186 piece arrivals of two cold Fold5 live runs of the 24 `hk-sizes.json` texts (`hk-sizes-fold5-live.json`). Until then 90 ms and 12 ms, no context term: Fold5 CLI, two rows in a pass 110 to 117 ms a step, four rows about 139 ms. |

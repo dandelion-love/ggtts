@@ -35,6 +35,8 @@ jobs:
           npm test
       - name: Verify the live benchmark profile against the size fixture
         run: python3 apps/flutter/tool/test_device_flows.py
+      - name: Verify frozen release notes
+        run: bash scripts/check_changelog.sh
       - name: Test release publication decisions
         run: bash scripts/test_publish_release.sh
       - name: Test the published-release check (release-timings.json's sum is checked when present, not required)
@@ -247,7 +249,7 @@ jobs:
       - name: Plant a story ceiling of 44 in the Qwen3-TTS profile
         run: |
           set -eu
-          f=crates/ggtts-qwen3-tts/src/lib.rs
+          f=crates/ggtts-core/src/engines.rs
           grep -q '^    story_ceiling: 45,$' "$f"
           sed -i 's/^    story_ceiling: 45,$/    story_ceiling: 44,/' "$f"
           grep -n '^    story_ceiling:' "$f"
@@ -1377,6 +1379,9 @@ jobs:
         run: |
           flutter pub get
           flutter gen-l10n
+          python3 ../../scripts/test_reader_acceptance.py
+          python3 ../../scripts/reader_acceptance.py
+          flutter test --no-pub test/completed_read_player_test.dart test/flac_test.dart
           flutter test --no-pub test/live_benchmark_test.dart test/paired_native_hold_test.dart test/translated_views_test.dart test/licence_page_test.dart
           flutter test --no-pub test/shared_model_install_test.dart test/android_shared_model_storage_test.dart test/shared_model_recovery_ui_test.dart
           flutter test --no-pub test/voice_references_test.dart test/resident_model_test.dart test/resident_worker_client_test.dart test/shared_model_binding_test.dart
@@ -1395,7 +1400,7 @@ jobs:
     # scripts/release_android.sh build and its flutter-windows job apps/flutter/tool/release_windows.ps1, and so does
     # this job, with a placeholder tag, so a tag never meets a recipe no pull request ran. Linux is built here too.
     # GGTTS_FLUTTER_CI=enabled also runs it on every pull request.
-    needs: specialized-selection
+    needs: [specialized-selection, flutter-live-benchmark]
     if: ${{ needs.specialized-selection.outputs.android == 'true' || vars.GGTTS_FLUTTER_CI == 'enabled' }}
     strategy:
       fail-fast: false
@@ -1456,6 +1461,8 @@ jobs:
           set -euo pipefail
           # The release recipe runs the app tests, then the Linux app build runs them again.
           FLUTTER_JAVA_HOME=$JAVA_HOME_21_X64 scripts/release_android.sh build v0.0.0-ci dist
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          bash scripts/test_android_signing.sh dist/ggtts-v0.0.0-ci-flutter-android.apk
           ls -l dist
           apps/flutter/tool/build_app.sh linux
       - name: Build the release's Windows app

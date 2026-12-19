@@ -51,16 +51,17 @@ impl<E: Engine> Engine for Capture<E> {
     ) -> Result<Generated, EngineError> {
         let result = self.engine.generate_hooked(req, events, hooks)?;
         self.tokens.extend_from_slice(&req.seed.to_le_bytes());
-        self.tokens.extend_from_slice(&result.codes.codebooks.to_le_bytes());
         self.tokens
-            .extend_from_slice(&(result.codes.frames.len() as u64).to_le_bytes());
-        for token in &result.codes.frames {
+            .extend_from_slice(&result.expect_codes().codebooks.to_le_bytes());
+        self.tokens
+            .extend_from_slice(&(result.expect_codes().frames.len() as u64).to_le_bytes());
+        for token in &result.expect_codes().frames {
             self.tokens.extend_from_slice(&token.to_le_bytes());
         }
         Ok(result)
     }
-    fn decode(&mut self, codes: &ggtts_core::engine::Codes) -> Result<Pcm, EngineError> {
-        self.engine.decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.engine.decode(req)
     }
 }
 

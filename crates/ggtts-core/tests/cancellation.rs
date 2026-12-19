@@ -1,5 +1,5 @@
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
-use ggtts_core::engine::{ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm};
+use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm};
 use ggtts_core::hooks::Hooks;
 use ggtts_core::pipeline::{self, DurationJudge, Given, Observers, Output, RenderError, RenderOptions};
 use ggtts_core::profile::Profile;
@@ -50,7 +50,7 @@ impl Engine for BlockingFake {
     fn generate(&mut self, _: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         unreachable!("cancellable test path only")
     }
-    fn decode(&mut self, _: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, _: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
         self.decoded.fetch_add(1, Ordering::SeqCst);
         panic!("stopped generation must not decode")
     }
@@ -121,8 +121,8 @@ impl Engine for PassingFake {
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.0.generate(req)
     }
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-        self.0.decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.0.decode(req)
     }
     fn generate_cancellable(
         &mut self,

@@ -80,7 +80,12 @@ class MainActivity : AppCompatActivity(), DemoView {
         private const val STATE_TEXT_FILE = "ggtts.demo.text-file"
         private const val CARD_FILE = "card-text.txt"
         private const val PICK = 1
-        val ENGINES = listOf("qwen3-tts", "kitten-tts-2")
+        /**
+         * The engines a person can pick: the model engines the library registers, read from its options schema
+         * (`load.engine`'s `x-ggtts-engines`). The demo keeps no engine list of its own.
+         */
+        val ENGINES: List<String> by lazy { EngineList.modelEngines(Ggtts.optionsSchema()) }
+
         val LINES = mapOf("qwen3-tts" to "今日天氣好好。", "kitten-tts-2" to "Hello from ggtts, running on this phone.")
         val THREADS = listOf(2, 4, 6, 8)
         /** The binding's default. See android/README.md for what more threads buy on a phone. */

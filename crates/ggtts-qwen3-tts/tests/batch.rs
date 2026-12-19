@@ -467,7 +467,7 @@ fn the_engine_batches_four_chunks_and_refuses_a_steered_one() {
             &mut |i, g| {
                 ends[i] += 1;
                 assert_eq!(
-                    g.codes.frames.len(),
+                    g.expect_codes().frames.len(),
                     frames.borrow()[i] * 16,
                     "chunk {i} ended before its frames"
                 );
@@ -482,7 +482,7 @@ fn the_engine_batches_four_chunks_and_refuses_a_steered_one() {
     assert_eq!(gs.len(), reqs.len());
     for (i, g) in gs.iter().enumerate() {
         assert_eq!(
-            g.codes.frames.len(),
+            g.expect_codes().frames.len(),
             frames[i] * 16,
             "chunk {i}'s streamed frames are not its codes"
         );

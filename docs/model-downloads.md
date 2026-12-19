@@ -37,6 +37,48 @@ contributor's, dedicated under CC-0, and sets out responsible-use terms (the voi
 impersonation, and label synthetic audio); read the card before using the voice. These licences are the models',
 not this repository's.
 
+## File roles: what each engine is loaded from
+
+Each engine names the files it is loaded from by role, in its row of the engine registry
+(`crates/ggtts-core/src/engines.rs`). The loader, `ggtts-render`, the bindings and the options schema
+(`x-ggtts-engines.files`) read that row. A released model's files carry the same role names, so a release and a path
+resolve the same way.
+
+| Engine | Role | Given by | Required | What it is |
+|---|---|---|---|---|
+| `qwen3-tts` | `talker` | `load.model` (`--model`) | yes | the talker GGUF |
+| | `codec` | `load.codec` (`--codec`) | yes | the codec GGUF |
+| | `voice` | `load.voice` (`--voice`) | no | a reference voice to clone |
+| | `codec_litert` | `load.codec_litert` (`--codec-litert`) | no | the codec decoder exported to LiteRT |
+| `kitten-tts-2` | `model` | `load.model` | yes | the LM GGUF |
+| | `codec` | `load.codec` | yes | the S3Gen GGUF |
+| | `voice` | `load.voice` | yes | a prepared reference voice JSON |
+
+`load.model`, `load.codec` and `load.voice` are the same three options on every engine: they give the engine's first
+three roles, in the registry's order. The C library's load calls take the same three files by position, so an engine
+with other role names loads through them unchanged. A role beyond those, with no option of its own, is given by key:
+`load.file` (`--file ROLE=PATH`, repeatable).
+
+```bash
+ggtts-render --engine fake-latent --model lm.gguf --codec vae.gguf --file vae_encoder=enc.gguf --text 你好 --out o.flac
+```
+
+That is the latent test engine, which reads no file and names the roles of an engine of latents (`model`, `vae`,
+`vae_encoder`), so loading by role can be tried without a model. The render's reports list each file under its role.
+
+Two refusals come before anything is opened, each naming the role and the engine's roles:
+
+* a required role that is not given: `the kitten-tts-2 engine needs its voice file (--voice), ...; its files are:
+  model, codec, voice`
+* a role the engine does not have: `load.file: the fake-latent engine has no file role "talker"; its files are: model
+  (optional), vae (optional), vae_encoder (optional)`
+
+A file given by one of the three options to an engine that has no role for it (a `--voice` on the latent test
+engine) is listed in the reports under the option's name and not read, as before.
+
+Device profiles (`load.profile`) are held per engine in the same way: each profile names the engine it was measured
+with, and an engine with none runs on its own defaults ([options.md](options.md)).
+
 ## Named models: choosing a released model by name
 
 `--model` (`load.model` in an options document and every binding) also takes the name of a released model. ggtts

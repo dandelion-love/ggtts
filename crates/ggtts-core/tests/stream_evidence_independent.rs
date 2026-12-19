@@ -199,9 +199,9 @@ impl ggtts_core::engine::Engine for AbortEngine {
     }
     fn decode(
         &mut self,
-        codes: &ggtts_core::engine::Codes,
+        req: &ggtts_core::engine::DecodeRequest<'_>,
     ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
-        self.0.decode(codes)
+        self.0.decode(req)
     }
 }
 
@@ -289,10 +289,10 @@ impl ggtts_core::engine::Engine for AbortFirst {
     }
     fn decode(
         &mut self,
-        codes: &ggtts_core::engine::Codes,
+        req: &ggtts_core::engine::DecodeRequest<'_>,
     ) -> Result<ggtts_core::engine::Pcm, ggtts_core::engine::EngineError> {
         self.decodes += 1;
-        self.fake.decode(codes)
+        self.fake.decode(req)
     }
 }
 

@@ -102,7 +102,9 @@ fn rejected_draw_flac(opts: &RenderOptions) -> Vec<u8> {
         steer: None,
     };
     let generated = engine.generate(&req).unwrap();
-    let decoded = engine.decode(&generated.codes).unwrap();
+    let decoded = engine
+        .decode(&ggtts_core::engine::DecodeRequest::new(&generated.units, 0))
+        .unwrap();
     let trim = trim_edges_f32(engine.profile(), &decoded.samples, decoded.sample_rate, opts.edge_s);
     let pcm: Vec<i16> = decoded.samples[trim.start_sample..trim.end_sample]
         .iter()
@@ -190,7 +192,9 @@ fn redrawn_chunks_are_kept_and_match_final_levelled_output_spans() {
         steer: None,
     };
     let generated = rejected_engine.generate(&req).unwrap();
-    let decoded = rejected_engine.decode(&generated.codes).unwrap();
+    let decoded = rejected_engine
+        .decode(&ggtts_core::engine::DecodeRequest::new(&generated.units, 0))
+        .unwrap();
     let trim = trim_edges_f32(
         rejected_engine.profile(),
         &decoded.samples,

@@ -68,6 +68,7 @@
           "x-ggtts-flags": [
             "--codec-litert"
           ],
+          "x-ggtts-needs": "codec_runtime",
           "x-ggtts-phase": "load"
         },
         "codec_runtime": {
@@ -81,6 +82,7 @@
           "x-ggtts-flags": [
             "--codec-runtime"
           ],
+          "x-ggtts-needs": "codec_runtime",
           "x-ggtts-phase": "load"
         },
         "cpu_threadpool": {
@@ -96,6 +98,7 @@
             "per_compute": "exact",
             "persistent": "exact"
           },
+          "x-ggtts-needs": "threadpool",
           "x-ggtts-phase": "load"
         },
         "decoder_threads": {
@@ -106,6 +109,7 @@
           "x-ggtts-flags": [
             "--decoder-threads"
           ],
+          "x-ggtts-needs": "codec_runtime",
           "x-ggtts-phase": "load"
         },
         "device": {
@@ -132,11 +136,87 @@
             "auto",
             "qwen3-tts",
             "kitten-tts-2",
-            "fake"
+            "fake",
+            "fake-latent"
           ],
           "x-ggtts-c": [
             "engine"
           ],
+          "x-ggtts-engines": {
+            "device_profiles": {
+              "fake": "qwen3-tts",
+              "fake-latent": null,
+              "kitten-tts-2": null,
+              "qwen3-tts": "qwen3-tts"
+            },
+            "files": {
+              "fake": [],
+              "fake-latent": [
+                {
+                  "name": "model",
+                  "option": "model",
+                  "required": false
+                },
+                {
+                  "name": "vae",
+                  "option": "codec",
+                  "required": false
+                },
+                {
+                  "name": "vae_encoder",
+                  "option": "file",
+                  "required": false
+                }
+              ],
+              "kitten-tts-2": [
+                {
+                  "name": "model",
+                  "option": "model",
+                  "required": true
+                },
+                {
+                  "name": "codec",
+                  "option": "codec",
+                  "required": true
+                },
+                {
+                  "name": "voice",
+                  "option": "voice",
+                  "required": true
+                }
+              ],
+              "qwen3-tts": [
+                {
+                  "name": "talker",
+                  "option": "model",
+                  "required": true
+                },
+                {
+                  "name": "codec",
+                  "option": "codec",
+                  "required": true
+                },
+                {
+                  "name": "voice",
+                  "option": "voice",
+                  "required": false
+                },
+                {
+                  "name": "codec_litert",
+                  "option": "codec_litert",
+                  "required": false
+                }
+              ]
+            },
+            "model": [
+              "qwen3-tts",
+              "kitten-tts-2"
+            ],
+            "scripted": [
+              "fake",
+              "fake-latent"
+            ]
+          },
           "x-ggtts-flags": [
             "--engine"
           ],
@@ -148,6 +228,39 @@
             "engine"
           ]
         },
+        "file": {
+          "default": [],
+          "description": "A model file by its role, ROLE=PATH; repeatable. For a file role of the engine that no option of its own names: load.model, load.codec and load.voice give an engine's first three roles in order, and a further one is given here. A role the engine does not have is refused, naming the engine's roles, and so is a role given twice.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-ggtts-flags": [
+            "--file"
+          ],
+          "x-ggtts-phase": "load"
+        },
+        "flow_guidance": {
+          "description": "On an engine that makes audio by a flow-matching solve: the guidance scale of the solve, within the range the engine declares; 0 turns guidance off, which halves the solver's work. Unset is the model's own scale.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--flow-guidance"
+          ],
+          "x-ggtts-needs": "flow",
+          "x-ggtts-phase": "load"
+        },
+        "flow_steps": {
+          "description": "On an engine that makes audio by a flow-matching solve: the solver steps of one generation step, within the range the engine declares. Fewer steps are faster and coarser. Unset is the model's own count.",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer",
+          "x-ggtts-flags": [
+            "--flow-steps"
+          ],
+          "x-ggtts-needs": "flow",
+          "x-ggtts-phase": "load"
+        },
         "kitten_full_head": {
           "default": false,
           "description": "Kitten-TTS 2 only: compute the whole output head, not only the rows a step can sample at the default sampler settings. A diagnostic; the bindings' engine reads GGTTS_KITTEN_FULL_HEAD=1 itself.",
@@ -156,6 +269,7 @@
           "x-ggtts-flags": [
             "--kitten-full-head"
           ],
+          "x-ggtts-needs": "full_head",
           "x-ggtts-phase": "load"
         },
         "language": {
@@ -176,6 +290,17 @@
           "x-ggtts-flags": [
             "--language"
           ],
+          "x-ggtts-needs": "language",
+          "x-ggtts-phase": "load"
+        },
+        "max_audio_s": {
+          "description": "The cap on one chunk's draw in seconds of audio, above 0, on any engine that caps a draw's length: the engine stops the draw at the last whole frame within it. Unset is the engine's own cap. Refused with load.max_frames, which caps the same draw in frames.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--max-audio-s"
+          ],
+          "x-ggtts-needs": "length_cap",
           "x-ggtts-phase": "load"
         },
         "max_frames": {
@@ -186,6 +311,7 @@
           "x-ggtts-flags": [
             "--max-frames"
           ],
+          "x-ggtts-needs": "length_cap",
           "x-ggtts-phase": "load"
         },
         "model": {
@@ -244,6 +370,7 @@
           "x-ggtts-flags": [
             "--repetition-penalty"
           ],
+          "x-ggtts-needs": "sampler.tokens",
           "x-ggtts-phase": "load"
         },
         "speaker": {
@@ -259,6 +386,7 @@
           "x-ggtts-kotlin": [
             "speaker"
           ],
+          "x-ggtts-needs": "speakers",
           "x-ggtts-phase": "load",
           "x-ggtts-python": [
             "speaker"
@@ -271,6 +399,7 @@
           "x-ggtts-flags": [
             "--subtalker-draft-offsets"
           ],
+          "x-ggtts-needs": "sampler.subtalker",
           "x-ggtts-phase": "load"
         },
         "subtalker_draft_tree": {
@@ -280,6 +409,7 @@
           "x-ggtts-flags": [
             "--subtalker-draft-tree"
           ],
+          "x-ggtts-needs": "sampler.subtalker",
           "x-ggtts-phase": "load"
         },
         "subtalker_speculate": {
@@ -299,6 +429,7 @@
             "4": "distribution",
             "8": "distribution"
           },
+          "x-ggtts-needs": "sampler.subtalker",
           "x-ggtts-phase": "load"
         },
         "subtalker_temperature": {
@@ -307,6 +438,7 @@
           "x-ggtts-flags": [
             "--subtalker-temperature"
           ],
+          "x-ggtts-needs": "sampler.subtalker",
           "x-ggtts-phase": "load"
         },
         "subtalker_threads": {
@@ -317,6 +449,7 @@
           "x-ggtts-flags": [
             "--subtalker-threads"
           ],
+          "x-ggtts-needs": "sampler.subtalker",
           "x-ggtts-phase": "load"
         },
         "subtalker_top_k": {
@@ -327,6 +460,7 @@
           "x-ggtts-flags": [
             "--subtalker-top-k"
           ],
+          "x-ggtts-needs": "sampler.subtalker",
           "x-ggtts-phase": "load"
         },
         "subtalker_top_p": {
@@ -336,6 +470,7 @@
           "x-ggtts-flags": [
             "--subtalker-top-p"
           ],
+          "x-ggtts-needs": "sampler.subtalker",
           "x-ggtts-phase": "load"
         },
         "temperature": {
@@ -344,6 +479,7 @@
           "x-ggtts-flags": [
             "--temperature"
           ],
+          "x-ggtts-needs": "sampler.temperature",
           "x-ggtts-phase": "load"
         },
         "threads": {
@@ -374,6 +510,7 @@
           "x-ggtts-flags": [
             "--top-k"
           ],
+          "x-ggtts-needs": "sampler.tokens",
           "x-ggtts-phase": "load"
         },
         "top_p": {
@@ -383,6 +520,7 @@
           "x-ggtts-flags": [
             "--top-p"
           ],
+          "x-ggtts-needs": "sampler.tokens",
           "x-ggtts-phase": "load"
         },
         "voice": {
@@ -414,6 +552,9 @@
         ],
         "layer_stats_layers": [
           "layer_stats"
+        ],
+        "timing_version": [
+          "timing_report"
         ],
         "trace_level": [
           "trace"
@@ -590,6 +731,16 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "timing_version": {
+          "description": "The timing report's format version: 2 (components as the fields of a talker and a code predictor) or 3 (components as the list the engine declares). Unset is 2 where it can hold the engine's components, else 3.",
+          "maximum": 3,
+          "minimum": 2,
+          "type": "integer",
+          "x-ggtts-flags": [
+            "--timing-version"
+          ],
+          "x-ggtts-phase": "render"
+        },
         "trace": {
           "description": "Where the trace (ggtts-trace/3 JSON lines) goes.",
           "minLength": 1,
@@ -759,6 +910,7 @@
           "x-ggtts-kotlin": [
             "instruction"
           ],
+          "x-ggtts-needs": "instruction",
           "x-ggtts-phase": "render",
           "x-ggtts-python": [
             "instruction"
@@ -897,6 +1049,7 @@
           "x-ggtts-flags": [
             "--steer"
           ],
+          "x-ggtts-needs": "steering",
           "x-ggtts-phase": "render"
         },
         "steer_layers": {
@@ -949,12 +1102,14 @@
           "enum": [
             "chunk",
             "frame",
-            "frame_all"
+            "frame_all",
+            "auto"
           ],
           "x-ggtts-flags": [
             "--stream-unit"
           ],
           "x-ggtts-identity": {
+            "auto": "unmeasured",
             "chunk": "exact",
             "frame": "unmeasured",
             "frame_all": "unmeasured"

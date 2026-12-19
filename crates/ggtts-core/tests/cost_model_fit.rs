@@ -4,7 +4,7 @@
 //! The fit checks say the model can describe the numbers its constants were chosen from, not that it predicts anything
 //! new; the held-out numbers are stated where they were measured.
 //!
-//! * **Frames (fit).** `edge_frames` and `frames_per_char` were fitted to [`MEASURED_FRAMES`], CLI frame counts on a
+//! * **Frames (fit).** `edge_steps` and `steps_per_char` were fitted to [`MEASURED_FRAMES`], CLI frame counts on a
 //!   Galaxy Tab S9 for the device ladder's six sizes; the model reproduces each within 10%.
 //! * **Arrivals (fit, #1022).** `pass_step_s`, `row_step_s` and `kv_step_s` were refitted to the Galaxy Z Fold5's live
 //!   reads of the 24 `hk-sizes.json` texts (`hk-sizes-fold5-live.json`, 186 piece arrivals over two cold runs). Held
@@ -119,10 +119,7 @@ fn the_cost_model_fits_the_frames_it_was_fitted_to_within_ten_percent() {
     for ((size, paragraphs), (m_size, measured)) in ladder().into_iter().zip(MEASURED_FRAMES) {
         assert_eq!(size, m_size);
         let chunks = plan(&old, &paragraphs, old.story_ceiling).unwrap();
-        let predicted: f64 = Piece::of_plan(&LIVE, &chunks)
-            .iter()
-            .map(|p| RATE.frames(p.chars))
-            .sum();
+        let predicted: f64 = Piece::of_plan(&LIVE, &chunks).iter().map(|p| RATE.steps(p.chars)).sum();
         let err = predicted / measured - 1.0;
         eprintln!(
             "size {size}: plan {:?}, frames predicted {predicted:.0}, measured {measured:.0} ({:+.1}%)",
@@ -206,7 +203,7 @@ fn the_cost_model_predicts_frames_it_was_not_fitted_to() {
     assert_eq!(fixture.chunks.len(), 58);
     let mut texts: Vec<(String, usize, f64, f64)> = Vec::new();
     for c in &fixture.chunks {
-        let predicted = RATE.frames(ggtts_core::planning::spoken_chars(&LIVE, &c.text));
+        let predicted = RATE.steps(ggtts_core::planning::spoken_chars(&LIVE, &c.text));
         match texts.last_mut() {
             Some(t) if t.0 == c.id => {
                 t.1 += c.text.chars().count();
@@ -343,7 +340,7 @@ fn the_draw_spread_covers_most_later_pieces() {
             let factor = (measured[0] / predicted[0]).clamp(0.5, 4.0);
             let mut last = measured[0];
             for j in 1..pieces.len() {
-                let frames = RATE.frames(pieces[j].chars);
+                let frames = RATE.steps(pieces[j].chars);
                 let own = RATE.steps_s(frames, RATE.step_s(4, 4), 0.0);
                 last = last.max(measured[0] + (predicted[j] - predicted[0]) * factor + spread * own);
                 all += 1;

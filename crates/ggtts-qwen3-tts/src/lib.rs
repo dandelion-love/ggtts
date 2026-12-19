@@ -42,19 +42,19 @@ pub mod tokenizer;
 /// model at the default settings (`docs/android/knowledge/research/cost-model.md`). A faster device or model only
 /// finds the plan cautious: its early pieces are shorter than it needs.
 ///
-/// What each constant was fitted from; `crates/ggtts-core/tests/cost_model_fit.rs` checks the fit, and the frame terms
-/// against 24 held-out texts.
+/// What each constant was fitted from; `crates/ggtts-core/tests/cost_model_fit.rs` checks the fit, and the step-count terms
+/// against 24 held-out texts. A generation step is one codec frame here.
 pub const BATCH_STREAM_RATE: ggtts_core::planning::StreamRate = ggtts_core::planning::StreamRate {
     // CLI frame counts of the device ladder's six sizes on a Galaxy Tab S9 (frames follow the model and seed, not the
     // device).
-    edge_frames: 16.0,
-    frames_per_char: 3.5,
+    edge_steps: 16.0,
+    steps_per_char: 3.5,
     // The codec's frame: 12.5 frames a second.
-    frame_s: 0.08,
+    step_audio_s: 0.08,
     // The 15-character line split into one and two chunks over five seeds on the Fold5: the edge silence the trim
     // keeps.
     kept_edge_s: 0.48,
-    // Folded into the edge frames.
+    // Folded into the edge steps.
     chunk_s: 0.0,
     // One row: the whole frame (talker, code predictor and decode), refitted in #1003 from the Fold5's one-row bench
     // (`bench1-phone-onerow`: about 85 ms a frame in a read's first round, 111 to 121 ms warm) and the app's one-chunk
@@ -79,6 +79,9 @@ pub const BATCH_STREAM_RATE: ggtts_core::planning::StreamRate = ggtts_core::plan
     pass_step_s: 0.102,
     row_step_s: 0.006,
     kv_step_s: 0.00048,
+    // The codec decode runs on the GPU beside generation, and the one-row step above already holds its share, so no
+    // decode term is added.
+    decode_s_per_audio_s: 0.0,
 };
 
 /// A live batched read's most hold at a clause mark between its chunks, and at a sentence or paragraph end, on top of
@@ -98,51 +101,9 @@ pub fn batch_graph_rows(requests: usize, rows: usize) -> usize {
     }
 }
 
-/// `story-v1/qwen3-tts`: the story path's numbers for Qwen3-TTS (render spec sections 1 to 7).
-///
-/// Every number is part of the protocol. Changing one is a new protocol version, with a changed set of pipeline
-/// cases.
-pub const PROFILE: Profile = Profile {
-    name: "story-v1/qwen3-tts",
-    protocol: "story-v1",
-    story_ceiling: 45,
-    passage_ceiling: 26,
-    min_chunk_chars: 4,
-    // ASCII punctuation, quotes and `……` are not split points.
-    split_marks: &['，', '。', '、', '；', '：', '！', '？'],
-    unmarked_joiner: '，',
-    // The 1.7B merges whole sentences up to the ceiling, as it always has.
-    split_at_sentence_end: false,
-    sentence_end_marks: &['。', '！', '？'],
-    first_chunk_ceiling: 0,
-    balance_rows: 0,
-    balance_opening: 0,
-    stream_rate: ggtts_core::planning::StreamRate::UNKNOWN,
-    // Zero: every chunk is its first draw, defects and all.
-    redraw: 0,
-    edge_s: 0.12,
-    top_db: 40.0,
-    runaway_spc: 0.60,
-    silent_spc: 0.07,
-    pauses: &[
-        ("，", 0.20),
-        ("、", 0.16),
-        ("：", 0.30),
-        ("；", 0.32),
-        ("。", 0.48),
-        ("！", 0.48),
-        ("？", 0.50),
-    ],
-    default_pause_s: 0.18,
-    para_extra_s: 0.45,
-    // Set with the stream rate where the voice batches ([`BATCH_HOLDS`]).
-    hold_clause_s: 0.0,
-    hold_sentence_s: 0.0,
-    objectives: ggtts_core::planning::Objectives::DEFAULT,
-    target_rms_db: -20.0,
-    level_floor: 1e-3,
-    clip: 0.999,
-};
+/// `story-v1/qwen3-tts`: the profile this engine renders stories with. It is the engine registry's
+/// ([`ggtts_core::engines::QWEN3_TTS_PROFILE`]), where its measurements are recorded.
+pub const PROFILE: Profile = ggtts_core::engines::QWEN3_TTS_PROFILE;
 
 /// `story-v1/qwen3-tts-0b6`: the 0.6B's chunking. It is [`PROFILE`] with every sentence end closing its chunk: the
 /// 0.6B skips words far more often than the 1.7B when several short sentences share one chunk. The ceiling stays

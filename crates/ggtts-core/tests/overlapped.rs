@@ -20,6 +20,7 @@ use std::time::Duration;
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::engine::{
     ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Split, Stop,
+    Units, UnitsRef,
 };
 use ggtts_core::hooks::Hooks;
 use ggtts_core::pipeline::{
@@ -193,6 +194,7 @@ impl ChunkGenerator for Gen {
             code_predictor_calls: Some(1),
             code_predictor_prefill_ns: Some(1),
             batch_by_live_rows,
+            named: ggtts_core::components::NO_NAMED,
         })
     }
     /// Exact, unlike the engine's: each row is the draw [`generate`](ChunkGenerator::generate) gives, so a batched
@@ -202,7 +204,7 @@ impl ChunkGenerator for Gen {
         &mut self,
         reqs: &[ChunkRequest<'_>],
         cancel: Option<&CancelSignal>,
-        on_frame: &mut dyn FnMut(usize, &[u16]),
+        on_frame: &mut dyn FnMut(usize, UnitsRef<'_>),
         on_row_end: &mut dyn FnMut(usize, &Generated),
     ) -> Result<CancelOutcome<Vec<Generated>>, EngineError> {
         let names: Vec<String> = reqs.iter().map(|r| format!("{}/{}", r.chunk, r.draw)).collect();
@@ -222,7 +224,7 @@ impl ChunkGenerator for Gen {
                 if last < step {
                     continue;
                 }
-                on_frame(i, &g.codes.frames[step..step + 1]);
+                on_frame(i, UnitsRef::code_frame(&g.expect_codes().frames[step..step + 1]));
                 if last == step && self.row_ends {
                     self.log
                         .lock()
@@ -249,16 +251,18 @@ fn draw_of(req: &ChunkRequest<'_>) -> Generated {
     let ms = if req.seed % 3 == 0 { chars * 2000 } else { chars * 150 };
     let amp = 200 + (req.seed % 500) as u16;
     Generated {
-        codes: Codes {
+        units: Units::Codes(Codes {
             codebooks: 3,
             frames: vec![(ms >> 16) as u16, ms as u16, amp],
-        },
+        }),
         stop: Stop::Eos,
     }
 }
 
 impl ChunkDecoder for Dec {
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let codes = req.units;
+        let codes = codes.codes_for("this decoder")?;
         let f = &codes.frames;
         let ms = (u64::from(f[0]) << 16) | u64::from(f[1]);
         {
@@ -299,15 +303,21 @@ impl ChunkDecoder for Dec {
             None
         }
     }
-    fn carried_block_frames(&mut self) -> Option<(usize, u32)> {
-        self.carried.map(|n| (n, RATE))
+    fn contract(&mut self) -> ggtts_core::engine::DecodeContract {
+        let mut contract = match self.carried {
+            Some(n) => ggtts_core::engine::DecodeContract::carried(n, RATE),
+            None => ggtts_core::engine::DecodeContract::each_frame(RATE),
+        };
+        contract.sendable = self.sendable;
+        contract
     }
     fn carried_block(
         &mut self,
         state: &mut ggtts_core::engine::CarriedState,
-        codes: &Codes,
+        codes: &Units,
         pos: usize,
     ) -> Result<Vec<f32>, EngineError> {
+        let codes = codes.codes_for("this decoder")?;
         self.log
             .lock()
             .unwrap()
@@ -328,7 +338,9 @@ impl ChunkDecoder for Dec {
         // The completing block decodes through `decode`, which logs a `decode start` of its own: say so first, so a
         // test can tell a block's decode from a whole one.
         self.log.lock().unwrap().lines.push("carried decode".into());
-        Ok(self.decode(&whole)?.samples)
+        Ok(self
+            .decode(&ggtts_core::engine::DecodeRequest::new(&Units::Codes(whole), 0))?
+            .samples)
     }
 }
 
@@ -355,8 +367,8 @@ impl Engine for SplitFake {
     ) -> Result<CancelOutcome<Generated>, EngineError> {
         self.gen.generate_cancellable(req, signal)
     }
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-        self.dec.decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.dec.decode(req)
     }
     // Claimed so a render with layer statistics reaches the scheduler, whose refusal is what is tested.
     fn supports_layer_hooks(&self) -> bool {

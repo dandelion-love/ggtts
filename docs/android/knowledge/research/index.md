@@ -1,6 +1,6 @@
 # Research
 
-* [The cost model a live read is planned against](/research/cost-model.md) - edge frames per chunk, frames per character, a solo step and a batched step that grows with live rows; fitted on a Fold5 and checked on 24 held-out texts, it plans live reads that start within about a second of today with under a second of silence where any plan can
+* [The cost model a live read is planned against](/research/cost-model.md) - edge steps per chunk, steps per character, a solo step and a batched step that grows with live rows; fitted on a Fold5 and checked on 24 held-out texts, it plans live reads that start within about a second of today with under a second of silence where any plan can
 * [What a listener minds in a live read](/research/live-playback-ux.md) - studies of streamed video and conversation put a stop mid-play above a slow start; the live plan's order (no long silence, then RTF, then first audio) and defaults (0.8 s, 10 s, 5%) rest on them, provisionally, until a listening test on the device
 * [Where a Kitten-TTS 2 generation step goes](/research/kitten-step-profile.md) - products, head and V-cache copying each about a third or a fifth; TQ1_0 is slow on the phone from its kernel, not its padding; a head for 6,571 rows is exact on 44 lines and about 1.2x faster
 * [ggml's ARM dot-product and matrix features on a phone](/research/arm-features-on-the-phone.md) - built for armv8.6-a, the released TQ1_0 LM is 1.23x faster with identical audio; needs run-time variants to ship
@@ -23,3 +23,5 @@
 * [Our limitations](/research/limitations.md) - where ggtts on a phone stands against those engines, stated plainly
 * [How read-aloud apps lay out their screens](/research/tts-app-screens.md) - ten apps screen by screen: they are built around a player, not a form; the wait shown as a job, the sentence being read highlighted, a docked player, voice cards with samples
 * [What a store app would need that this one lacks](/research/store-readiness.md) - eight gaps ranked, from a stated purpose (done) to getting a voice in the app, and what they say about the models
+* [VoxCPM2 and VoxCPM 1.5 as a ggtts engine](/research/voxcpm-recon.md) - no discrete codec: a language-model step and a flow solve make four latent frames per 160 ms, a causal VAE decodes to 48 kHz; Apache-2.0; Cantonese listed for VoxCPM2 with a published error rate of 38.6%; the only phone figures are VoxCPM 1.5 on a Snapdragon 8 Gen 3
+* [How other TTS runtimes carry more than one kind of engine](/research/tts-runtime-prior-art.md) - twelve runtimes read from source: most hide the intermediate, llama.cpp carries codes or continuous features, and stateful decoder steps have replaced prefix re-decoding

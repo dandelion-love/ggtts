@@ -31,12 +31,85 @@ use ggtts_core::hooks::{Hooks, Step as HookStep, Wants};
 use std::collections::HashMap;
 
 use ggtts_core::engine::{
-    refuse_instruction, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop,
+    refuse_instruction, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Stop, UnitFormat,
+    UnitKind,
 };
 use ggtts_core::profile::Profile;
 use ggtts_core::text::cjk_len;
 use ggtts_core::trace::{Event, Events, NullEvents};
 
+pub mod latent;
+
+/// Whether `name` is a scripted engine: one the registry ([`ggtts_core::engines`]) says needs no model files.
+pub fn is_scripted(name: &str) -> bool {
+    ggtts_core::engines::is_scripted(name)
+}
+
+/// The scripted engine `name`, or `None` for any other name: the one place a front end opens one.
+pub fn scripted(name: &str) -> Option<Box<dyn ggtts_core::engine::Engine + Send>> {
+    scripted_capped(name, None, None)
+}
+
+/// The scripted engine `name` with the cap on a draw's length a load asks for (`load.max_frames`,
+/// `load.max_audio_s`, [`ggtts_core::options::frame_cap`]). Only an engine that declares the `length_cap`
+/// capability is asked for one: the options check refuses the cap on any other.
+pub fn scripted_capped(
+    name: &str,
+    max_frames: Option<i32>,
+    max_audio_s: Option<f64>,
+) -> Option<Box<dyn ggtts_core::engine::Engine + Send>> {
+    scripted_with(
+        name,
+        &Settings {
+            max_frames,
+            max_audio_s,
+            ..Settings::default()
+        },
+    )
+}
+
+/// The engine settings of a load that a scripted engine honours, each unset when not given: the cap on a draw's
+/// length and the flow's solver steps and guidance scale.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Settings {
+    pub max_frames: Option<i32>,
+    pub max_audio_s: Option<f64>,
+    pub flow_steps: Option<i32>,
+    pub flow_guidance: Option<f64>,
+}
+
+impl Settings {
+    /// The settings `load` gives.
+    pub fn of(load: &ggtts_core::options::Load) -> Self {
+        Self {
+            max_frames: load.max_frames,
+            max_audio_s: load.max_audio_s,
+            flow_steps: load.flow_steps,
+            flow_guidance: load.flow_guidance,
+        }
+    }
+}
+
+/// The scripted engine `name` with the engine settings a load gives. An engine is handed only the settings whose
+/// capability it declares: the options check refuses the rest before this.
+pub fn scripted_with(name: &str, s: &Settings) -> Option<Box<dyn ggtts_core::engine::Engine + Send>> {
+    match name {
+        "fake" => Some(Box::new(FakeEngine {
+            max_frames: ggtts_core::options::frame_cap(s.max_frames, s.max_audio_s, FRAME_RATE),
+            ..FakeEngine::default()
+        })),
+        latent::FAMILY => Some(Box::new(
+            latent::LatentFake::new(2)
+                .capped(ggtts_core::options::frame_cap(
+                    s.max_frames,
+                    s.max_audio_s,
+                    latent::FRAME_RATE,
+                ))
+                .flow(s.flow_steps, s.flow_guidance),
+        )),
+        _ => None,
+    }
+}
 pub mod signal;
 
 /// Silence before the tone, in seconds.
@@ -88,6 +161,8 @@ pub struct FakeEngine {
     shape: HashMap<String, Shape>,
     draws: HashMap<String, usize>,
     pending: Option<Pending>,
+    /// The most frames one draw makes, as an engine that caps a draw's length would be told; none is no cap.
+    pub max_frames: Option<usize>,
     /// Every `generate` call, in order.
     pub calls: Vec<Call>,
     /// The last decoded clip per chunk text: the draw the pipeline kept.
@@ -138,6 +213,7 @@ impl FakeEngine {
                 parity: "none".into(),
             },
             profile,
+            max_frames: None,
             script,
             shape,
             draws: HashMap::new(),
@@ -210,6 +286,17 @@ impl Engine for FakeEngine {
         &self.profile
     }
 
+    /// Codec tokens shaped like Qwen3-TTS's, which this engine stands in for.
+    fn unit_format(&self) -> Option<UnitFormat> {
+        Some(UnitFormat {
+            kind: UnitKind::Codes,
+            width: CODEBOOKS,
+            frames_per_step: 1,
+            step_audio_s: 1.0 / FRAME_RATE,
+            sample_rate: SAMPLE_RATE,
+        })
+    }
+
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.generate_traced(req, &mut NullEvents)
     }
@@ -251,7 +338,14 @@ impl Engine for FakeEngine {
             speech_s,
             amplitude_scale: amplitude,
         });
-        let n_frames = (speech_s * FRAME_RATE).ceil() as u64;
+        // A cap on the draw's length cuts the tone at the cap's last frame and says so in the stop.
+        let uncapped = (speech_s * FRAME_RATE).ceil() as u64;
+        let n_frames = self.max_frames.map_or(uncapped, |cap| uncapped.min(cap as u64));
+        let (speech_s, stop) = if n_frames < uncapped {
+            (n_frames as f64 / FRAME_RATE, Stop::Cap)
+        } else {
+            (speech_s, Stop::Eos)
+        };
         let planted = self.planted_frame(req, events, wants);
         // The stream: one extra draw from the planted frame on moves every later token.
         let stream = |f: u64| {
@@ -310,16 +404,24 @@ impl Engine for FakeEngine {
             sample_rate: shape.sample_rate.unwrap_or(SAMPLE_RATE),
             spike: shape.spike,
         });
-        Ok(Generated {
-            codes: Codes {
+        Ok(Generated::codes(
+            Codes {
                 codebooks: CODEBOOKS,
                 frames,
             },
-            stop: Stop::Eos,
-        })
+            stop,
+        ))
     }
 
-    fn decode(&mut self, _codes: &Codes) -> Result<Pcm, EngineError> {
+    /// A whole chunk at once, on the generating thread: it decodes only right after its own generate. Its rate is
+    /// the draw's shape's, so only a decode tells it.
+    fn decode_contract(&mut self) -> ggtts_core::engine::DecodeContract {
+        ggtts_core::engine::DecodeContract::whole_chunk(0)
+    }
+
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        let units = req.units;
+        units.codes_for("the fake engine's decoder")?;
         let p = self
             .pending
             .take()

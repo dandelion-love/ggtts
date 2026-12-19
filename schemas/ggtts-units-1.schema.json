@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ggtts:schema:ggtts-units:1",
+  "title": "ggtts-units/1: one kept chunk's latent frames",
+  "description": "One line of a units file: a chunk's kept draw as an engine of latent frames handed it to its decoder. An engine of codec tokens writes ggtts-codes/1 lines instead. See docs/codes.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "engine",
+    "chunk",
+    "draw",
+    "seed",
+    "kind",
+    "frames",
+    "dim",
+    "latents"
+  ],
+  "properties": {
+    "format": {
+      "const": "ggtts-units/1"
+    },
+    "engine": {
+      "type": "string"
+    },
+    "chunk": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "draw": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "kind": {
+      "const": "latents"
+    },
+    "frames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "dim": {
+      "description": "Values per frame.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "latents": {
+      "description": "frames x dim values, frame-major: frame f, value d is latents[f * dim + d]. Each is the 32-bit float the decoder read.",
+      "type": "array",
+      "items": {
+        "type": "number"
+      }
+    }
+  }
+}

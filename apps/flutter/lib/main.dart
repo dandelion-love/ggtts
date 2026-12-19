@@ -176,7 +176,27 @@ Future<Directory> readAppSupportDirectory() async {
 
 Future<SettingsStore> settingsStore() async => SettingsStore(
   File('${(await readAppSupportDirectory()).path}/options.json'),
+  engines: _libraryEngines(),
 );
+
+/// The engines the library registers, from its options schema. Null when the
+/// library cannot be opened here; the engine then checks the name itself.
+List<String>? _libraryEngines() {
+  try {
+    return engineChoices(Ggtts(openGgtts()).optionsSchema());
+  } on Object {
+    return null;
+  }
+}
+
+/// The model engines the settings page offers, from the same schema.
+List<String> _libraryModelEngines() {
+  try {
+    return modelEnginesOf(Ggtts(openGgtts()).optionsSchema());
+  } on Object {
+    return const [];
+  }
+}
 
 Future<SettingsStore> displaySettingsStore() async => SettingsStore(
   File('${(await readAppSupportDirectory()).path}/reader-ui.json'),
@@ -6264,6 +6284,7 @@ class _ReadPageState extends State<ReadPage>
                   [],
               codecRuntimes: _codecRuntimes,
               schedulers: schedulersOf(_schema),
+              engines: _libraryModelEngines(),
             ),
           ),
         ),

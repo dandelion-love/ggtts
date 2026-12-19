@@ -53,6 +53,7 @@ GGML_GATED_CRATES = ("crates/ggtts-kitten/", "crates/ggtts-qwen3-tts/", "crates/
 GGML_GATED_FILES = {
     "crates/ggtts-cli/src/bin/ggtts-render.rs",
     "crates/ggtts-cli/tests/batched_cli.rs",
+    "crates/ggtts-cli/tests/conformance.rs",
     "crates/ggtts-cli/tests/default_models_cli.rs",
     "crates/ggtts-cli/tests/kitten_refusals.rs",
     "crates/ggtts-cli/tests/no_change_real.rs",
@@ -317,7 +318,8 @@ def decide(event, base_ref, head_ref, same_repo, paths, workflow_selected=None, 
                 selected.update(("binding", "android"))
         if path.startswith(("android/", "scripts/android_build.sh")):
             selected.update(("android", "binding"))
-        if path.startswith(("apps/flutter/", "scripts/release_android.sh", "scripts/test_release_android.sh")):
+        if path.startswith(("apps/flutter/", "scripts/release_android.sh", "scripts/test_release_android.sh",
+                            "scripts/android_signing.sh", "scripts/test_android_signing.sh")):
             # The Flutter app and the release's app recipe: flutter-packaging builds them as release.yml does.
             selected.add("android")
         if path.startswith(("scripts/kotlin_binding_test.sh",)):
@@ -483,6 +485,11 @@ def docs_only_pr(event, base_ref, paths, deleted):
     """A narrow PR-only fast path. Unknown, removed, or mixed paths need full checks."""
     if event != "pull_request" or base_ref != "rc" or not paths or deleted:
         return False
+    # The released-section receipt is checked alongside CHANGELOG.md by CI.
+    # Only the exact pair qualifies for this exception.
+    if set(paths) == {"CHANGELOG.md", "scripts/changelog-released.sha256"}:
+        return True
+
     def safe(path):
         return path in {"README.md", "CHANGELOG.md"} or (
             path.startswith("docs/") and not path.startswith("docs/bindings/")

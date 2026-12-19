@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use ggtts_core::components::ComponentTimings;
 use ggtts_core::engine::{
-    ChunkDecoder, ChunkGenerator, ChunkRequest, Codes, Engine, EngineError, EngineInfo, Generated, Pcm, Split,
+    ChunkDecoder, ChunkGenerator, ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm, Split,
 };
 use ggtts_core::hooks::Hooks;
 use ggtts_core::pipeline::{render_plan, DurationJudge, Observers, Output, Read, StorySeeds};
@@ -25,6 +25,7 @@ const DRAW: ComponentTimings = ComponentTimings {
     code_predictor_calls: Some(4),
     code_predictor_prefill_ns: Some(2_000_000),
     batch_by_live_rows: None,
+    named: ggtts_core::components::NO_NAMED,
 };
 
 /// A fake generator that reports [`DRAW`] for every generation, on top of a large stale total left from before the
@@ -59,8 +60,8 @@ impl ChunkGenerator for Timed {
 struct Decoder(Rc<RefCell<FakeEngine>>);
 
 impl ChunkDecoder for Decoder {
-    fn decode(&mut self, codes: &Codes) -> Result<Pcm, EngineError> {
-        self.0.borrow_mut().decode(codes)
+    fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+        self.0.borrow_mut().decode(req)
     }
 }
 
@@ -83,7 +84,7 @@ impl Engine for Halved {
     fn generate(&mut self, _req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         Err(EngineError("generate on the whole engine".into()))
     }
-    fn decode(&mut self, _codes: &Codes) -> Result<Pcm, EngineError> {
+    fn decode(&mut self, _codes: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
         Err(EngineError("decode on the whole engine".into()))
     }
     fn split(&mut self) -> Option<Split<'_>> {
@@ -154,6 +155,7 @@ fn a_generator_s_component_times_reach_the_timings_and_the_trace_per_draw() {
             code_predictor_calls: Some(draws * 4),
             code_predictor_prefill_ns: Some(u128::from(draws) * 2_000_000),
             batch_by_live_rows: None,
+            named: ggtts_core::components::NO_NAMED,
         };
         assert_eq!(
             got,

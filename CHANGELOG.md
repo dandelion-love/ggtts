@@ -11,10 +11,6 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-The reader shows the duration after Speak, Render and Save. You can seek to a position before pressing Play.
-
-The Flutter Android reader now uses a persistent release signing key. **Back up local data before uninstalling** a debug-signed build (including v1.0.13 and earlier). Android cannot install the new signature over it. Subsequent releases use the same certificate. See [Android signing](https://github.com/dandelion-love/ggtts/blob/rc/docs/android/signing.md).
-
 ### A third engine: VoxCPM
 
 - `--engine voxcpm` renders with VoxCPM 1.5 or VoxCPM2 from one GGUF (`--model`), in the layout of
@@ -66,6 +62,18 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
   `litert-gpu` or `litert-gpu-fp16` as for Qwen3-TTS. Unset, it tries the GPU runtimes, then ggml. A LiteRT decoder
   must decode three fixed blocks within 1e-2 of the ggml decoder before it is used, and the engine's `backend` names
   the runtime it chose. Without `--codec-litert` nothing changes.
+
+## v1.0.14 (2026-12-19)
+
+The reader shows the duration after Speak, Render and Save. You can seek to a position before pressing Play.
+
+The Flutter Android reader now uses a persistent release signing key. **Back up local data before uninstalling** a debug-signed build (including v1.0.13 and earlier). Android cannot install the new signature over it. Subsequent releases use the same certificate. See [Android signing](https://github.com/dandelion-love/ggtts/blob/v1.0.14/docs/android/signing.md).
+
+The Android demo now lists model engines even when the schema fields change order.
+
+### Measured speed
+
+All 12 Fold3 functional checks passed. The 15, 20 and 25 character reads missed their speed targets. The maintainer waived those misses and the Fold5 and Tab S9 benchmarks for this release. See the [results and exception](https://github.com/dandelion-love/ggtts/releases/download/v1.0.14/benchmark-waiver.md).
 
 ### Live reads planned from a step cost the engine supplies
 

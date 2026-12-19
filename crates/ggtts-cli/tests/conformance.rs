@@ -3583,6 +3583,81 @@ fn a_front_end_that_drops_the_scheduler_fails() {
     }
 }
 
+/// A binding load of a document that gives a flow option on the fake engine, which has no flow, through a front end
+/// that may drop the option from the document first.
+fn binding_flow_seen(fe: &str, key: &str, drops_it: bool) -> Seen {
+    let name = key.strip_prefix("load.").unwrap();
+    let doc = if drops_it {
+        r#"{"load": {"engine": "fake"}}"#.to_string()
+    } else {
+        format!(r#"{{"load": {{"engine": "fake", "{name}": 1}}}}"#)
+    };
+    let want = ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal(key, None)
+        .to_string();
+    match fe {
+        "c-abi" => {
+            use ggtts_ffi::{ggtts_free, ggtts_load_opts, GGTTS_ERR_ARG, GGTTS_OK};
+            let c = CString::new(doc).unwrap();
+            let mut h = 0u64;
+            match unsafe { ggtts_load_opts(c.as_ptr(), &mut h) } {
+                GGTTS_ERR_ARG if last_error() == want => Seen::Carried,
+                GGTTS_ERR_ARG => Seen::Refused,
+                GGTTS_OK => {
+                    ggtts_free(h);
+                    Seen::Dropped
+                }
+                code => panic!("c-abi: {key} gave {code}: {}", last_error()),
+            }
+        }
+        "python" => {
+            use ggtts_py::core::{guard_keyed, load, LoadRequest};
+            let req = LoadRequest {
+                options: Some(doc),
+                ..Default::default()
+            };
+            match guard_keyed(|| load(&req, &mut |_| {}).map(|_| ())) {
+                Err(((_, msg), Some(k))) if k == key && msg == want => Seen::Carried,
+                Err(_) => Seen::Refused,
+                Ok(()) => Seen::Dropped,
+            }
+        }
+        "kotlin" => {
+            use ggtts_ffi::kotlin::{load, LoadArgs};
+            use ggtts_py::core::guard_keyed;
+            match guard_keyed(|| load(&doc, &LoadArgs::default())) {
+                Err(((_, msg), Some(k))) if k == key && msg == want => Seen::Carried,
+                Err(_) => Seen::Refused,
+                Ok(h) => {
+                    ggtts_ffi::ggtts_free(h);
+                    Seen::Dropped
+                }
+            }
+        }
+        _ => unreachable!("{fe}"),
+    }
+}
+
+/// A planted front end that drops a flow option from its document before loading turns its carried cell red: the
+/// load goes ahead on an engine that has no flow. Unplanted, each binding carries both.
+#[test]
+fn a_front_end_that_drops_a_flow_option_fails() {
+    let cells = cells(TABLE, FRONT_ENDS).unwrap();
+    for fe in ["c-abi", "python", "kotlin"] {
+        for key in ["load.flow_steps", "load.flow_guidance"] {
+            let cell = cells[&(fe.to_string(), key.to_string())];
+            assert_eq!(cell, Carried, "{fe} {key}");
+            verdict(fe, key, cell, binding_flow_seen(fe, key, false)).unwrap();
+            let e = verdict(fe, key, cell, binding_flow_seen(fe, key, true)).unwrap_err();
+            assert!(
+                e.contains(&format!("{key} is Carried in the table, and the probe saw it Dropped")),
+                "{fe}: {e}"
+            );
+        }
+    }
+}
+
 /// #609 AC3, #595 AC1, #800, #814: the published table and the schema list the published schedulers, `auto` (the
 /// default), `sequential` and `overlapped`, all exact, and `batched`, distribution, though this test build has the planted ones (it selects one above): a plant is data a
 /// `plant` build accepts, never a published value.

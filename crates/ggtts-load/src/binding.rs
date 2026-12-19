@@ -1548,7 +1548,13 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
 fn test_engine(name: &str, tuning: &crate::Tuning) -> Option<Held> {
     match name {
         name if ggtts_fake::is_scripted(name) => {
-            ggtts_fake::scripted_capped(name, tuning.max_frames, tuning.max_audio_s).map(|e| Held::checked(e, None))
+            let settings = ggtts_fake::Settings {
+                max_frames: tuning.max_frames,
+                max_audio_s: tuning.max_audio_s,
+                flow_steps: tuning.flow_steps,
+                flow_guidance: tuning.flow_guidance,
+            };
+            ggtts_fake::scripted_with(name, &settings).map(|e| Held::checked(e, None))
         }
         #[cfg(feature = "plant")]
         "panic" => Some(Held::checked(

@@ -96,6 +96,11 @@ fn an_engine_without_them_refuses_each_by_its_key() {
     let qwen = Capabilities::of("qwen3-tts").unwrap();
     assert!(qwen.has("sampler.tokens"));
     for key in SAMPLER {
+        // Bar the settings of a kind of engine it is not: a flow's.
+        if ggtts_core::options::needs(key).is_some_and(|k| !qwen.has(k)) {
+            assert!(key.starts_with("load.flow_"), "{key}");
+            continue;
+        }
         let row = descriptor(key).unwrap();
         let mut given = vec![row.flags[0], sample(key)];
         if NEEDS_SPECULATION.contains(&key) {

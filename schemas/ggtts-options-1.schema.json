@@ -163,6 +163,27 @@
             "engine"
           ]
         },
+        "flow_guidance": {
+          "description": "On an engine that makes audio by a flow-matching solve: the guidance scale of the solve, within the range the engine declares; 0 turns guidance off, which halves the solver's work. Unset is the model's own scale.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--flow-guidance"
+          ],
+          "x-ggtts-needs": "flow",
+          "x-ggtts-phase": "load"
+        },
+        "flow_steps": {
+          "description": "On an engine that makes audio by a flow-matching solve: the solver steps of one generation step, within the range the engine declares. Fewer steps are faster and coarser. Unset is the model's own count.",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer",
+          "x-ggtts-flags": [
+            "--flow-steps"
+          ],
+          "x-ggtts-needs": "flow",
+          "x-ggtts-phase": "load"
+        },
         "kitten_full_head": {
           "default": false,
           "description": "Kitten-TTS 2 only: compute the whole output head, not only the rows a step can sample at the default sampler settings. A diagnostic; the bindings' engine reads GGTTS_KITTEN_FULL_HEAD=1 itself.",

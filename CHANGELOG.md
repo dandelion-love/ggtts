@@ -13,6 +13,13 @@ that a merge places under a released heading is caught.
 
 The Flutter Android reader now uses a persistent release signing key. **Back up local data before uninstalling** a debug-signed build (including v1.0.13 and earlier). Android cannot install the new signature over it. Subsequent releases use the same certificate. See [Android signing](https://github.com/dandelion-love/ggtts/blob/rc/docs/android/signing.md).
 
+### Flow solver settings
+
+- `load.flow_steps` (`--flow-steps`) and `load.flow_guidance` (`--flow-guidance`) set the solver steps and the
+  guidance scale of an engine that makes audio by a flow-matching solve. No model engine in this release has one,
+  so both are refused on Qwen3-TTS and Kitten-TTS 2; the options are in place for an engine that does.
+- The capability statement gains `flow`: the range of each on such an engine, `null` otherwise.
+
 ### Cap a draw in seconds of audio
 
 - `load.max_audio_s` (`--max-audio-s`) caps one chunk's draw in seconds of audio, on any engine that caps a draw's

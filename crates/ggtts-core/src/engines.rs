@@ -99,10 +99,20 @@ fn fake() -> Capabilities {
     }
 }
 
+/// The flow the latent test engine stands in with: 1 to 50 solver steps and a guidance scale from 0 to 10, and 10
+/// steps at scale 2 when a load names neither.
+pub const FAKE_LATENT_FLOW: crate::capabilities::FlowRange = crate::capabilities::FlowRange {
+    steps: (1, 50),
+    guidance: (0.0, 10.0),
+    default_steps: 10,
+    default_guidance: 2.0,
+};
+
 /// The stand-in for an engine of continuous latents: it caps a draw's length, in frames or in seconds of audio.
 fn fake_latent() -> Capabilities {
     Capabilities {
         keys: vec!["length_cap"],
+        flow: Some(FAKE_LATENT_FLOW),
         ..Capabilities::none("fake-latent")
     }
 }
@@ -202,6 +212,9 @@ pub const REGISTRY: &[EngineRow] = &[
 /// because the options table is one.
 pub const ENGINE_CHOICES: &[&str] = &["auto", "qwen3-tts", "kitten-tts-2", "fake", "fake-latent"];
 
+/// What [`declaring`] answers when no model engine declares a key.
+pub const NO_ENGINE: &str = "no engine in this build";
+
 /// Who has the capability `key`, as a refusal says it: each model engine that declares it, with what narrows it
 /// there ([`EngineRow::qualifiers`]). Scripted test engines are left out.
 pub fn declaring(key: &str) -> String {
@@ -214,7 +227,7 @@ pub fn declaring(key: &str) -> String {
         })
         .collect();
     match who.len() {
-        0 => "no engine in this build".to_string(),
+        0 => NO_ENGINE.to_string(),
         _ => who.join(" and "),
     }
 }

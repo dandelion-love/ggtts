@@ -29,7 +29,40 @@ pub const KEYS: &[(&str, &str)] = &[
     ("length_cap", "the cap on a draw's length"),
     ("codec_runtime", "the codec runtime settings"),
     ("threadpool", "the CPU threadpool setting"),
+    ("flow", "the flow solver settings"),
 ];
+
+/// The capability keys of the engine settings a load records as its sampling ([`crate::options::SAMPLER`]).
+pub const SETTINGS_KEYS: &[&str] = &[
+    "sampler.tokens",
+    "sampler.temperature",
+    "sampler.subtalker",
+    "language",
+    "length_cap",
+    "codec_runtime",
+    "threadpool",
+    "flow",
+];
+
+/// What a flow-matching engine solves with: the steps and guidance scales it takes (both ends included) and the
+/// model's own, used when the option is unset.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlowRange {
+    pub steps: (u32, u32),
+    pub guidance: (f64, f64),
+    pub default_steps: u32,
+    pub default_guidance: f64,
+}
+
+impl FlowRange {
+    pub fn takes_steps(&self, n: i32) -> bool {
+        u32::try_from(n).is_ok_and(|n| (self.steps.0..=self.steps.1).contains(&n))
+    }
+
+    pub fn takes_guidance(&self, g: f64) -> bool {
+        g >= self.guidance.0 && g <= self.guidance.1
+    }
+}
 
 /// The settings keys of the engines that sample codec tokens with a talker and a sub-talker and decode them with a
 /// codec.
@@ -44,7 +77,7 @@ pub const TOKEN_SAMPLER_KEYS: &[&str] = &[
 ];
 
 /// What one engine supports beyond rendering text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Capabilities {
     /// The engine's family name, as [`EngineInfo::family`](crate::engine::EngineInfo::family).
     pub family: String,
@@ -65,6 +98,9 @@ pub struct Capabilities {
     pub step_events: bool,
     /// Can compute its whole output head instead of a measured subset of it (`load.kitten_full_head`).
     pub full_head: bool,
+    /// The flow it solves with, on an engine that makes audio by a flow-matching solve: the `flow` capability key,
+    /// with the range `load.flow_steps` and `load.flow_guidance` are held to.
+    pub flow: Option<FlowRange>,
     /// The capability keys it declares beyond the fields above ([`KEYS`]): which groups of engine settings it
     /// takes. [`has`](Self::has) answers for these and for the fields.
     pub keys: Vec<&'static str>,
@@ -113,6 +149,7 @@ impl Capabilities {
             hooks: Wants::NONE,
             step_events: false,
             full_head: false,
+            flow: None,
             keys: Vec::new(),
             schedulers: crate::variants::schedulers_for(family),
             stream_units: crate::variants::stream_units_for(family),
@@ -129,6 +166,7 @@ impl Capabilities {
             "steering" => self.steering,
             "speakers" => self.speakers,
             "full_head" => self.full_head,
+            "flow" => self.flow.is_some(),
             other => self.keys.contains(&other),
         }
     }
@@ -179,6 +217,9 @@ impl Capabilities {
             "load.speaker" => format!("a speaker is only supported by {engines}, not {family}"),
             "load.kitten_full_head" => {
                 format!("the whole output head is only supported by {engines}; the {family} engine has no such head")
+            }
+            _ if !needs.is_empty() && engines == crate::engines::NO_ENGINE => {
+                format!("the {family} engine does not take {what} ({engines} does)")
             }
             _ if !needs.is_empty() => {
                 format!("the {family} engine does not take {what} (supported only by {engines})")
@@ -305,6 +346,7 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         hooks,
         step_events,
         full_head,
+        flow,
         keys,
         schedulers,
         stream_units,
@@ -329,6 +371,13 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         // Whether it takes the token sampler's settings; `keys` says which groups of settings it takes.
         "sampler": keys.contains(&"sampler.tokens"),
         "keys": keys,
+        // A flow engine's solver range: `load.flow_steps` and `load.flow_guidance` outside it are refused.
+        "flow": flow.map(|f| serde_json::json!({
+            "steps": [f.steps.0, f.steps.1],
+            "guidance": [f.guidance.0, f.guidance.1],
+            "default_steps": f.default_steps,
+            "default_guidance": f.default_guidance,
+        })),
         "schedulers": schedulers,
         "stream_units": stream_units,
         "codec_runtimes": codec_runtimes,

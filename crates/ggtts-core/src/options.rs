@@ -178,7 +178,7 @@ pub const CODEC_RUNTIMES: &[&str] = &["ggml", "litert-cpu", "litert-gpu", "liter
 /// The engine settings of a load, by schema key: the sampler settings, thread settings, frame cap, language and
 /// codec runtime. Each names the capability key it needs ([`Descriptor::needs`]), and an engine without that key
 /// refuses it. [`Load::sampling`] records the ones given.
-pub const SAMPLER: [&str; 18] = [
+pub const SAMPLER: [&str; 20] = [
     "load.temperature",
     "load.top_k",
     "load.top_p",
@@ -194,6 +194,8 @@ pub const SAMPLER: [&str; 18] = [
     "load.cpu_threadpool",
     "load.max_frames",
     "load.max_audio_s",
+    "load.flow_steps",
+    "load.flow_guidance",
     "load.language",
     "load.codec_runtime",
     "load.codec_litert",
@@ -517,6 +519,21 @@ pub const TABLE: &[Descriptor] = &[
                load.max_frames, which caps the same draw in frames.",
         needs: Some("length_cap"),
         ..row("max_audio_s", SL, L, Kind::Number { min: Some(0.0) }, "null")
+    },
+    Descriptor {
+        flags: &["--flow-steps"],
+        help: "On an engine that makes audio by a flow-matching solve: the solver steps of one generation step, within \
+               the range the engine declares. Fewer steps are faster and coarser. Unset is the model's own count.",
+        needs: Some("flow"),
+        ..row("flow_steps", SL, L, Kind::Int { min: 1, max: 1000 }, "null")
+    },
+    Descriptor {
+        flags: &["--flow-guidance"],
+        help: "On an engine that makes audio by a flow-matching solve: the guidance scale of the solve, within the \
+               range the engine declares; 0 turns guidance off, which halves the solver's work. Unset is the model's \
+               own scale.",
+        needs: Some("flow"),
+        ..row("flow_guidance", SL, L, Kind::Number { min: Some(0.0) }, "null")
     },
     Descriptor {
         flags: &["--language"],
@@ -1072,6 +1089,12 @@ pub struct Load {
     /// The cap on one chunk's draw in seconds of audio ([`frame_cap`]); the engine's own cap when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_audio_s: Option<f64>,
+    /// The solver steps of a flow-matching engine's generation step; the model's own when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flow_steps: Option<i32>,
+    /// The guidance scale of a flow-matching engine's solve; the model's own when not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flow_guidance: Option<f64>,
     /// Qwen3-TTS's prompt language ([`LANGUAGES`]); `zh` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -1118,6 +1141,8 @@ impl Load {
         put("cpu_threadpool", self.cpu_threadpool.clone().map(Value::from));
         put("max_frames", self.max_frames.map(Value::from));
         put("max_audio_s", self.max_audio_s.map(Value::from));
+        put("flow_steps", self.flow_steps.map(Value::from));
+        put("flow_guidance", self.flow_guidance.map(Value::from));
         put("language", self.language.clone().map(Value::from));
         put("codec_runtime", self.codec_runtime.clone().map(Value::from));
         put(
@@ -1157,6 +1182,8 @@ impl Default for Load {
             cpu_threadpool: None,
             max_frames: None,
             max_audio_s: None,
+            flow_steps: None,
+            flow_guidance: None,
             language: None,
             codec_runtime: None,
             codec_litert: None,
@@ -2049,6 +2076,27 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
                      give one",
                 ));
             }
+        }
+    }
+    // A flow engine declares the steps and guidance it solves with; a value outside them is refused under its key.
+    if let Some(range) = caps.flow.filter(|_| takes("load.flow_steps")) {
+        if let Some(n) = l.flow_steps.filter(|n| !range.takes_steps(*n)) {
+            return Some(Refusal::new(
+                "load.flow_steps",
+                format!(
+                    "{n} refused: the {family} engine solves its flow in {} to {} steps",
+                    range.steps.0, range.steps.1
+                ),
+            ));
+        }
+        if let Some(g) = l.flow_guidance.filter(|g| !range.takes_guidance(*g)) {
+            return Some(Refusal::new(
+                "load.flow_guidance",
+                format!(
+                    "{g} refused: the {family} engine takes a guidance scale from {} to {}",
+                    range.guidance.0, range.guidance.1
+                ),
+            ));
         }
     }
     if !takes("load.codec_runtime") && !takes("load.subtalker_speculate") {

@@ -383,6 +383,16 @@
           "type": "number",
           "exclusiveMinimum": 0
         },
+        "flow_steps": {
+          "description": "A flow engine's solver steps per generation step (load.flow_steps); added within this format version.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "flow_guidance": {
+          "description": "A flow engine's guidance scale (load.flow_guidance); added within this format version.",
+          "type": "number",
+          "minimum": 0
+        },
         "language": {
           "enum": [
             "auto",

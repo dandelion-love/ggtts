@@ -205,12 +205,13 @@ pub fn tiny(version: Version) -> Model {
     }
     let config = probe_config(&model);
     model.tensors = generator_tensors(&config).into_iter().map(|(n, d)| (n, d, 0)).collect();
-    model
-        .tensors
-        .extend(decoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
+    // The encoder ahead of the decoder, so the file ends in the decoder's last tensor.
     model
         .tensors
         .extend(encoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
+    model
+        .tensors
+        .extend(decoder_tensors(&config).into_iter().map(|(n, d, _)| (n, d, 0)));
     model
 }
 

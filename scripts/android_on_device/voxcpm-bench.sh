@@ -6,7 +6,9 @@
 # Every run starts only at thermal status 0, and the status before and after is written beside it. The benchmark's own
 # whole-read case is left out: it ends in a segmentation fault on the commit this was written for.
 # Writes TAG-parts-l1.json, TAG-parts-l2.json, TAG-read-N.log, TAG-read-N.mem and TAG.status. Exits 0 when every run did.
-cd /data/local/tmp/voxcpm || exit 2
+# The last line of TAG.status is `complete exit=N`, written only after every run: a status file without it is a run that
+# stopped partway, and the host runs it again. VOXCPM_DIR moves the working folder, for the host's own tests.
+cd "${VOXCPM_DIR:-/data/local/tmp/voxcpm}" || exit 2
 tag=$1
 model=$2
 steps=$3
@@ -69,5 +71,6 @@ run_read() { # CHARS
 run_parts l2 --scenario medium
 run_parts l1 --scenario all --benchmarks audio_vae.encode,audio_vae.decode,voxcpm.prefill,voxcpm.decode_step.early,voxcpm.decode_step.mid,voxcpm.decode_step.late,voxcpm.decode_loop_total
 for n in 015 060 150; do run_read $n; done
+echo "complete exit=$fail" >> "$tag.status"
 cat "$tag.status"
 exit $fail

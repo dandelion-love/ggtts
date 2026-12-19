@@ -49,9 +49,9 @@ fn run() -> Result<(), String> {
     );
     if let Some(v) = engine.generator().voice() {
         println!(
-            "voice: {:.2} s of clip, used as a {}, {} in {:.1} ms",
+            "voice: {:.2} s of clip, used as {}, {} in {:.1} ms",
             v.clip_s,
-            v.mode.name(),
+            v.uses.name(),
             if v.cached { "read back as prepared" } else { "encoded" },
             v.took.as_secs_f64() * 1e3
         );

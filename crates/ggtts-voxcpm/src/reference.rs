@@ -6,17 +6,23 @@
 //! {"format": "ggtts-voxcpm-voice-v1", "clip": "me.wav", "transcript": "what the clip says"}
 //! ```
 //!
-//! How the clip is used follows from what is given, since the two ways need different things:
+//! A clip is used in one of two ways, or both at once ([`Use`]):
 //!
-//! * A clip with its transcript is *continued* ([`Mode::Continuation`]): the model reads the transcript and then
-//!   the text, hears the clip as if it had just said the transcript, and carries on. Both versions do this.
-//! * A clip alone is a *reference* ([`Mode::Reference`]): the model hears it ahead of the text and takes its
-//!   voice. VoxCPM2 only; VoxCPM 1.5 has no way to hear a clip it has no words for.
+//! * *Continued* ([`Mode::Continuation`]): the model reads the transcript and then the text, hears the clip as if
+//!   it had just said the transcript, and carries on. It needs the transcript. Both versions do this.
+//! * A *reference* ([`Mode::Reference`]): the model hears the clip ahead of the text and takes its voice. VoxCPM2
+//!   only; VoxCPM 1.5 has no way to hear a clip it has no words for.
+//!
+//! A record may say which with `"use"`: `"reference"`, `"continuation"` or `"both"`. Without it the use follows
+//! from what is given: a clip with its transcript is continued, and a clip alone is a reference. A use the record
+//! or the model cannot serve is refused, saying why.
 //!
 //! Preparing a clip means reading it, bringing it to the rate the model's encoder reads, and encoding it to latent
-//! frames with the VAE encoder ([`crate::encoder`]). That is done once: the frames are written beside the clip,
-//! in a file named for the clip's content, the model and the mode, and a later load reads that file and never
-//! loads the encoder. A clip the engine cannot write beside is prepared at every load.
+//! frames with the VAE encoder ([`crate::encoder`]). That is done once for each way the clip is padded (a
+//! reference after its end, a clip to continue before its start): the frames are written beside the clip, in a
+//! file named for the clip's content, the model and the mode, and a later load reads those files and never loads
+//! the encoder. A clip used both ways has two such files. A clip the engine cannot write beside is prepared at
+//! every load.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -46,9 +52,45 @@ const KEY_TAIL: u64 = 1 << 20;
 pub struct Voice {
     pub clip: PathBuf,
     pub transcript: Option<String>,
+    /// How the record asks for the clip to be used; `None` follows from what is given ([`Voice::uses`]).
+    pub uses: Option<Use>,
 }
 
-/// How a clip is used.
+/// How a voice's clip is used: as a reference, continued, or both in one prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    Reference,
+    Continuation,
+    Both,
+}
+
+impl Use {
+    /// Every use, by the name a record gives it.
+    pub const ALL: [Use; 3] = [Use::Reference, Use::Continuation, Use::Both];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Use::Reference => "reference",
+            Use::Continuation => "continuation",
+            Use::Both => "both",
+        }
+    }
+
+    /// The ways the clip is padded and encoded for this use: one prepared file each.
+    pub fn modes(self) -> &'static [Mode] {
+        match self {
+            Use::Reference => &[Mode::Reference],
+            Use::Continuation => &[Mode::Continuation],
+            Use::Both => &[Mode::Reference, Mode::Continuation],
+        }
+    }
+
+    fn continues(self) -> bool {
+        self != Use::Reference
+    }
+}
+
+/// One way a clip is padded and encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Reference,
@@ -67,14 +109,16 @@ impl Mode {
 /// A clip ready for the generator.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prepared {
-    pub mode: Mode,
+    pub uses: Use,
     /// What is said in the clip, when it is continued.
     pub transcript: Option<String>,
-    /// The clip's latent patches, as [`Prompt`] holds them.
-    pub patches: Vec<f32>,
+    /// The clip's latent patches as a reference, as [`Prompt`] holds them; empty when it is not one.
+    pub reference: Vec<f32>,
+    /// The clip's latent patches to continue; empty when it is not continued.
+    pub continuation: Vec<f32>,
     /// The clip's length before padding, in seconds.
     pub clip_s: f64,
-    /// Whether the patches were read from a prepared file.
+    /// Whether every set of patches was read from a prepared file.
     pub cached: bool,
     /// How long preparing took: reading the prepared file, or encoding the clip.
     pub took: Duration,
@@ -83,15 +127,9 @@ pub struct Prepared {
 impl Prepared {
     /// The prompt the generator takes.
     pub fn prompt(&self) -> Prompt {
-        match self.mode {
-            Mode::Reference => Prompt {
-                reference: self.patches.clone(),
-                continuation: Vec::new(),
-            },
-            Mode::Continuation => Prompt {
-                reference: Vec::new(),
-                continuation: self.patches.clone(),
-            },
+        Prompt {
+            reference: self.reference.clone(),
+            continuation: self.continuation.clone(),
         }
     }
 }
@@ -111,6 +149,7 @@ impl Voice {
             return Ok(Voice {
                 clip: path.to_path_buf(),
                 transcript: None,
+                uses: None,
             });
         }
         let bytes = std::fs::read(path).map_err(|e| format!("the voice {}: {e}", path.display()))?;
@@ -140,24 +179,66 @@ impl Voice {
                 ))
             }
         };
+        let uses = match v.get("use") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(u) => {
+                let names: Vec<&str> = Use::ALL.iter().map(|u| u.name()).collect();
+                Some(
+                    Use::ALL
+                        .into_iter()
+                        .find(|x| u.as_str() == Some(x.name()))
+                        .ok_or_else(|| {
+                            format!(
+                                "the voice record {} has use {u}; a clip is used as one of {}",
+                                path.display(),
+                                names.join(", ")
+                            )
+                        })?,
+                )
+            }
+        };
         Ok(Voice {
             // A clip is named relative to its record.
             clip: path.parent().unwrap_or(Path::new("")).join(clip),
             transcript,
+            uses,
         })
     }
 
-    /// How this voice is used on a model of `version`, or why it cannot be.
-    pub fn mode(&self, version: Version) -> Result<Mode, String> {
-        match (&self.transcript, version) {
-            (Some(_), _) => Ok(Mode::Continuation),
-            (None, Version::Two) => Ok(Mode::Reference),
-            (None, Version::One) => Err(format!(
-                "the voice {} has no transcript, and VoxCPM 1.5 clones a voice only by continuing a clip it has \
-                 the words of; give a voice record ({RECORD_FORMAT:?}) with the clip's transcript",
-                self.clip.display()
-            )),
+    /// How this voice is used on a model of `version`, or why it cannot be: the record's use, or without one, a
+    /// clip with its transcript is continued and a clip alone is a reference.
+    pub fn uses(&self, version: Version) -> Result<Use, String> {
+        let uses = match (self.uses, &self.transcript) {
+            (Some(u), _) => u,
+            (None, Some(_)) => Use::Continuation,
+            (None, None) => Use::Reference,
+        };
+        // Without a use, a voice with no transcript is a reference: only a use the record gives can lack one.
+        if uses.continues() && self.transcript.is_none() {
+            return Err(format!(
+                "the voice {} asks for use {:?}, which continues the clip, and gives no transcript; continuing a \
+                 clip needs its words",
+                self.clip.display(),
+                uses.name()
+            ));
         }
+        if uses != Use::Continuation && version == Version::One {
+            return Err(if self.uses.is_some() {
+                format!(
+                    "the voice {} asks for use {:?}, and VoxCPM 1.5 hears no reference clip; it clones a voice only \
+                     by continuing a clip, so give use \"continuation\"",
+                    self.clip.display(),
+                    uses.name()
+                )
+            } else {
+                format!(
+                    "the voice {} has no transcript, and VoxCPM 1.5 clones a voice only by continuing a clip it has \
+                     the words of; give a voice record ({RECORD_FORMAT:?}) with the clip's transcript",
+                    self.clip.display()
+                )
+            });
+        }
+        Ok(uses)
     }
 }
 
@@ -306,31 +387,75 @@ pub fn frames_to_patches(frames: &[f32], dim: usize, patch_size: usize) -> Vec<f
 /// Prepare `voice` for the model at `model`: read its prepared file, or encode the clip and write one.
 pub fn prepare(voice: &Voice, model: &Path, config: &Config, threads: usize) -> Result<Prepared, String> {
     let started = Instant::now();
-    let mode = voice.mode(config.version)?;
+    let uses = voice.uses(config.version)?;
     let clip = &voice.clip;
     let bytes = std::fs::read(clip).map_err(|e| format!("the voice clip {}: {e}", clip.display()))?;
     let (dim, patch_size) = (config.feat_dim as usize, config.patch_size as usize);
-    let mut header = Header {
-        clip_sha: hex(&Sha256::digest(&bytes)),
-        model_key: model_key(model)?,
+    let (clip_sha, key) = (hex(&Sha256::digest(&bytes)), model_key(model)?);
+    drop(bytes);
+    let header = |mode| Header {
+        clip_sha: clip_sha.clone(),
+        model_key: key.clone(),
         mode,
         feat_dim: dim,
         patch_size,
         patches: 0,
         clip_s: 0.0,
     };
-    drop(bytes);
-    let at = prepared_path(clip, &header.clip_sha, &header.model_key, mode);
-    if let Some((patches, clip_s)) = read_prepared(&at, &header) {
-        return Ok(Prepared {
-            mode,
-            transcript: voice.transcript.clone(),
-            patches,
-            clip_s,
-            cached: true,
-            took: started.elapsed(),
-        });
+    // Each padding the use needs, read from its prepared file where there is one.
+    let mut read: Vec<Read> = uses
+        .modes()
+        .iter()
+        .map(|&mode| {
+            (
+                mode,
+                read_prepared(&prepared_path(clip, &clip_sha, &key, mode), &header(mode)),
+            )
+        })
+        .collect();
+    let cached = read.iter().all(|(_, got)| got.is_some());
+    if !cached {
+        let encoded = encode(clip, model, config, threads, &read)?;
+        for ((mode, got), (patches, clip_s)) in read.iter_mut().zip(encoded) {
+            if let Some((patches, clip_s)) = patches.zip(clip_s) {
+                let mut h = header(*mode);
+                h.patches = patches.len() / (dim * patch_size);
+                h.clip_s = clip_s;
+                write_prepared(&prepared_path(clip, &clip_sha, &key, *mode), &h, &patches);
+                *got = Some((patches, clip_s));
+            }
+        }
     }
+    let mut prepared = Prepared {
+        uses,
+        transcript: uses.continues().then(|| voice.transcript.clone()).flatten(),
+        reference: Vec::new(),
+        continuation: Vec::new(),
+        clip_s: 0.0,
+        cached,
+        took: Duration::ZERO,
+    };
+    for (mode, got) in read {
+        let (patches, clip_s) = got.expect("every padding the use needs is read or encoded");
+        prepared.clip_s = clip_s;
+        match mode {
+            Mode::Reference => prepared.reference = patches,
+            Mode::Continuation => prepared.continuation = patches,
+        }
+    }
+    prepared.took = started.elapsed();
+    Ok(prepared)
+}
+
+/// One padding's patches and the clip's length, read from its prepared file or not yet.
+type Read = (Mode, Option<(Vec<f32>, f64)>);
+/// What encoding gave one padding: its patches and the clip's length, or nothing where its file was read.
+type Encoded = (Option<Vec<f32>>, Option<f64>);
+
+/// Encode `clip` for each padding in `read` that has no prepared file yet, loading the encoder once: for each, its
+/// patches and the clip's length, or `(None, None)` where a prepared file was read.
+fn encode(clip: &Path, model: &Path, config: &Config, threads: usize, read: &[Read]) -> Result<Vec<Encoded>, String> {
+    let (dim, patch_size) = (config.feat_dim as usize, config.patch_size as usize);
     let (samples, rate) =
         ggtts_core::clip::read_wav(clip).map_err(|e| format!("the voice clip cannot be read: {e}"))?;
     if rate == 0 {
@@ -358,19 +483,14 @@ pub fn prepare(voice: &Voice, model: &Path, config: &Config, threads: usize) -> 
     }
     let encoder = Encoder::load(model, Backend::cpu(threads)?)?;
     let samples = ggtts_core::clip::resample(&samples, rate, encoder.sample_rate());
-    let samples = pad_to_patches(samples, encoder.samples_per_frame() * patch_size, mode);
-    let frames = encoder.encode(&samples)?;
-    drop(encoder);
-    let patches = frames_to_patches(&frames, dim, patch_size);
-    header.patches = patches.len() / (dim * patch_size);
-    header.clip_s = clip_s;
-    write_prepared(&at, &header, &patches);
-    Ok(Prepared {
-        mode,
-        transcript: voice.transcript.clone(),
-        patches,
-        clip_s,
-        cached: false,
-        took: started.elapsed(),
-    })
+    let per_patch = encoder.samples_per_frame() * patch_size;
+    read.iter()
+        .map(|(mode, got)| {
+            if got.is_some() {
+                return Ok((None, None));
+            }
+            let frames = encoder.encode(&pad_to_patches(samples.clone(), per_patch, *mode))?;
+            Ok((Some(frames_to_patches(&frames, dim, patch_size)), Some(clip_s)))
+        })
+        .collect()
 }

@@ -28,6 +28,8 @@ The Flutter Android reader now uses a persistent release signing key. **Back up 
   Given the clip alone, VoxCPM2 takes its voice as a reference. Given a record of the clip and what is said in it
   (`{"format": "ggtts-voxcpm-voice-v1", "clip": "me.wav", "transcript": "..."}`), either version continues the
   clip, which also carries its language and accent. VoxCPM 1.5 needs the transcript and says so without one.
+  A record may name the use itself, `"use": "reference"`, `"continuation"` or `"both"` (VoxCPM2 hears the clip
+  ahead of the text and continues it too); a use the model or the record cannot serve is refused, saying why.
 - The clip is encoded once. The result is kept beside the clip in a file named for the clip's content, the model
   and the use (`me.wav.<clip>-<model>-reference.voxcpm`), and later loads read it. Delete it freely.
 - The capability statement gains `reference`: whether an engine that clones from a clip needs its transcript, and

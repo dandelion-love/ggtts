@@ -107,6 +107,31 @@ List<_Decoded> _decodeVerbatimFrames(Uint8List bytes) {
 
 void main() {
   test(
+    'reads finalized STREAMINFO duration and rejects unknown lengths',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'ggtts-flac-duration-',
+      );
+      addTearDown(() => root.delete(recursive: true));
+      final file = File('${root.path}/audio.flac');
+      final writer = FlacWriter(file);
+      writer.append(Pcm(Float32List(8016), 8000));
+      writer.finish();
+      expect(await readFlacDuration(file), const Duration(milliseconds: 1002));
+
+      final bytes = await file.readAsBytes();
+      await file.writeAsBytes(bytes.sublist(0, 41));
+      expect(await readFlacDuration(file), isNull);
+
+      final unknown = Uint8List.fromList(bytes);
+      unknown[21] &= 0xf0;
+      unknown.fillRange(22, 26, 0);
+      await file.writeAsBytes(unknown);
+      expect(await readFlacDuration(file), isNull);
+    },
+  );
+
+  test(
     'short final frames use valid fixed-block bounds and preserve PCM',
     () async {
       final directory = await Directory.systemTemp.createTemp(

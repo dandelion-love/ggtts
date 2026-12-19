@@ -273,8 +273,51 @@ List<String> modelEnginesOf(Map<String, Object?>? schema) {
 /// What an engine is called on screen: its product name where the app has one,
 /// else the name the library gives it.
 String engineLabel(String engine) =>
-    const {'qwen3-tts': 'Qwen3-TTS', 'kitten-tts-2': 'Kitten-TTS 2'}[engine] ??
+    const {
+      'qwen3-tts': 'Qwen3-TTS',
+      'kitten-tts-2': 'Kitten-TTS 2',
+      'voxcpm': 'VoxCPM',
+    }[engine] ??
     engine;
+
+/// What a flow engine's solver takes: `capabilities.flow`, the range of
+/// `load.flow_steps` and `load.flow_guidance` and the model's own values.
+typedef FlowRange = ({
+  int minSteps,
+  int maxSteps,
+  double minGuidance,
+  double maxGuidance,
+  int defaultSteps,
+  double defaultGuidance,
+});
+
+/// The loaded engine's flow range, or null for an engine that declares no
+/// flow (or a statement this app cannot read): its settings are then hidden.
+FlowRange? flowOf(Map<String, Object?>? caps) {
+  final flow = caps?['flow'];
+  if (flow is! Map) return null;
+  final steps = flow['steps'], guidance = flow['guidance'];
+  final ownSteps = flow['default_steps'],
+      ownGuidance = flow['default_guidance'];
+  if (steps is! List ||
+      steps.length != 2 ||
+      steps.any((v) => v is! int) ||
+      guidance is! List ||
+      guidance.length != 2 ||
+      guidance.any((v) => v is! num) ||
+      ownSteps is! int ||
+      ownGuidance is! num) {
+    return null;
+  }
+  return (
+    minSteps: steps[0] as int,
+    maxSteps: steps[1] as int,
+    minGuidance: (guidance[0] as num).toDouble(),
+    maxGuidance: (guidance[1] as num).toDouble(),
+    defaultSteps: ownSteps,
+    defaultGuidance: ownGuidance.toDouble(),
+  );
+}
 
 /// The schedulers an engine's options schema lists for `render.scheduler`, in
 /// its order, without `auto`. Unset is `auto`: the engine picks the fastest

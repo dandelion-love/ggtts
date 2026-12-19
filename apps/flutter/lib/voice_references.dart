@@ -134,7 +134,12 @@ class VoiceReferencesPage extends StatefulWidget {
     this.prepareVoice,
     this.startGuided,
     this.initialDraft,
+    this.transcriptRequired = true,
   });
+
+  /// Whether a new reference must say what is spoken in its clip: false for
+  /// an engine that clones from a clip alone.
+  final bool transcriptRequired;
   final Future<String?> Function(VoiceReference)? prepareVoice;
   final bool? startGuided;
   final VoiceReference? initialDraft;
@@ -211,6 +216,7 @@ class _LibraryState extends State<VoiceReferencesPage> {
           draft: draft,
           store: widget.store,
           sound: sound,
+          transcriptRequired: widget.transcriptRequired,
         ),
       ),
     );
@@ -342,7 +348,9 @@ class ReferenceEditor extends StatefulWidget {
     required this.sound,
     this.existing,
     this.draft,
+    this.transcriptRequired = true,
   });
+  final bool transcriptRequired;
   @override
   State<ReferenceEditor> createState() => _SetupState();
 }
@@ -520,7 +528,10 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
     final c = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
     final existing = widget.existing;
     final canContinue =
-        sample != null && words.text.trim().isNotEmpty && !recording && !busy;
+        sample != null &&
+        (!widget.transcriptRequired || words.text.trim().isNotEmpty) &&
+        !recording &&
+        !busy;
     final title =
         existing?.name ??
         (review
@@ -538,7 +549,9 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
         labelText: appStrings(context).referenceTranscript,
         alignLabelWithHint: true,
         hintText: appStrings(context).referenceType,
-        helperText: appStrings(context).referenceCheck,
+        helperText: widget.transcriptRequired
+            ? appStrings(context).referenceCheck
+            : appStrings(context).referenceTranscriptOptional,
         helperMaxLines: 2,
       ),
     );

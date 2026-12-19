@@ -233,7 +233,7 @@ void main() {
     ) as Map<String, Object?>;
     final engines = engineChoices(schema)!;
     expect(engines, containsAll(['auto', 'qwen3-tts', 'kitten-tts-2', 'fake']));
-    expect(modelEnginesOf(schema), ['qwen3-tts', 'kitten-tts-2']);
+    expect(modelEnginesOf(schema), ['qwen3-tts', 'kitten-tts-2', 'voxcpm']);
     for (final engine in engines) {
       validateSettings({
         'load': {'engine': engine},
@@ -256,7 +256,12 @@ void main() {
     validateSettings({
       'load': {'engine': 'another'},
     }, engines: engineChoices(grown));
-    expect(modelEnginesOf(grown), ['qwen3-tts', 'kitten-tts-2', 'another']);
+    expect(modelEnginesOf(grown), [
+      'qwen3-tts',
+      'kitten-tts-2',
+      'voxcpm',
+      'another',
+    ]);
     expect(engineLabel('another'), 'another');
   });
 }

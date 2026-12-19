@@ -116,6 +116,7 @@ fn a_release_of_one_file_resolves_to_that_file() {
         }])),
         speakers: &[],
         default_speaker: None,
+        memory: None,
     }));
     let root = cache.clone();
     let found = binding::resolve_defaults(

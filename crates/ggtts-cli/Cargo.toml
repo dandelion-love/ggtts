@@ -16,11 +16,17 @@ path = "src/bin/ggtts-render.rs"
 name = "ggtts-measure"
 path = "src/bin/ggtts-measure.rs"
 
+# Runs the tiny synthetic VoxCPM model through the program, which needs the engines.
+[[test]]
+name = "voxcpm_voice"
+required-features = ["ggml"]
+
 [dependencies]
 ggtts-core.workspace = true
 ggtts-instruments.workspace = true
 ggtts-qwen3-tts.workspace = true
 ggtts-kitten = { path = "../ggtts-kitten" }
+ggtts-voxcpm = { path = "../ggtts-voxcpm" }
 ggtts-fake.workspace = true
 ggtts-models.workspace = true
 # Not called by ggtts-render yet; linked so the ggml builds of this crate (CI's ggml job) compile the
@@ -51,11 +57,11 @@ jsonschema = { version = "0.60.2", default-features = false }
 default = []
 # The engines over ggml. Off by default, so the workspace builds without the ggml submodule; ggtts-render then
 # only reports its version.
-ggml = ["ggtts-qwen3-tts/ggml", "ggtts-kitten/ggml", "ggtts-load/ggml"]
+ggml = ["ggtts-qwen3-tts/ggml", "ggtts-kitten/ggml", "ggtts-voxcpm/ggml", "ggtts-load/ggml"]
 # The CUDA backend as well, for --device cuda.
 cuda = ["ggml", "ggtts-qwen3-tts/cuda", "ggtts-kitten/cuda", "ggtts-load/cuda"]
-# The Qwen3-TTS codec decoder on LiteRT as well (load.codec_runtime litert-cpu, #583).
-litert = ["ggml", "ggtts-qwen3-tts/litert", "ggtts-load/litert"]
+# The Qwen3-TTS codec decoder and VoxCPM2's audio decoder on LiteRT as well (load.codec_runtime litert-cpu, #583).
+litert = ["ggml", "ggtts-qwen3-tts/litert", "ggtts-voxcpm/litert", "ggtts-load/litert"]
 # The engines over ggml with bindings generated at build time, for targets with no committed bindings (everything but
 # x86_64 Linux, so the Windows release). Needs libclang. A feature of ggtts-cli, because `cargo build -p ggtts-cli`
 # cannot name a feature of a package it does not select.

@@ -45,7 +45,8 @@ fn check(required: &[&str]) -> (i32, String) {
 fn the_release_check_refuses_a_build_without_engines() {
     let (code, out) = check(&["qwen3-tts", "kitten-tts-2"]);
     if cfg!(feature = "ggml") {
-        assert_eq!((code, out.as_str()), (0, r#"["qwen3-tts","kitten-tts-2"]"#));
+        // The check prints every engine the build has; the two it was asked for are among them.
+        assert_eq!((code, out.as_str()), (0, r#"["qwen3-tts","kitten-tts-2","voxcpm"]"#));
         let (code, _) = check(&["qwen3-tts", "an-engine-it-does-not-have"]);
         assert_eq!(code, 1, "a missing required engine must fail");
     } else {
@@ -54,4 +55,24 @@ fn the_release_check_refuses_a_build_without_engines() {
             "the planted build without ggml must fail the release check, printed {out}"
         );
     }
+}
+
+/// The Android build writes BUILDINFO's engines from a list of its own (`scripts/android_build.sh`, `features_json`),
+/// which must be the engines a ggml build carries, in `--version`'s order.
+#[test]
+fn the_android_buildinfo_lists_every_model_engine() {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/android_build.sh");
+    let text = std::fs::read_to_string(&script).unwrap();
+    let line = text
+        .lines()
+        .find(|l| l.contains("*,ggtts-ffi/ggml,*)") && l.contains("f+=(cpu ggml "))
+        .expect("android_build.sh sets the ggml build's features in one line");
+    let listed: Vec<&str> = line
+        .split("f+=(cpu ggml ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    assert_eq!(listed, ggtts_core::engines::model_engines(), "{line}");
 }

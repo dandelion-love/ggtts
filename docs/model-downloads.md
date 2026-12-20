@@ -53,6 +53,11 @@ resolve the same way.
 | `kitten-tts-2` | `model` | `load.model` | yes | the LM GGUF |
 | | `codec` | `load.codec` | yes | the S3Gen GGUF |
 | | `voice` | `load.voice` | yes | a prepared reference voice JSON |
+| `voxcpm` | `model` | `load.model` | yes | the VoxCPM GGUF, which holds the language models, the flow head and the VAE |
+| | `vae` | `load.codec` | no | a VoxCPM GGUF of the same version, whose audio decoder is used in place of the model file's |
+| | `voice` | `load.voice` | no | a clip of a voice to clone (WAV or FLAC), or a record naming a clip and its transcript |
+| | `codec_litert` | `load.codec_litert` (`--codec-litert`) | no | VoxCPM2's audio decoder exported to LiteRT (`scripts/litert/voxcpm_vae_export.py`) |
+| | `flow_litert` | `load.file` (`--file flow_litert=PATH`) | no | VoxCPM2's flow head exported to LiteRT (`scripts/litert/voxcpm_flow_export.py`) |
 
 `load.model`, `load.codec` and `load.voice` are the same three options on every engine: they give the engine's first
 three roles, in the registry's order. The C library's load calls take the same three files by position, so an engine
@@ -95,6 +100,8 @@ ggtts-render --model hk-cantonese-1.7b --text "我哋聽日一齊去海邊睇日
 | `hk-cantonese-1.7b` | qwen3-tts | the talker and codec in the table above (v0.0.5, 4-bit talker, on Qwen3-TTS 12Hz 1.7B) | 1.59 GB | Apache-2.0 | yes |
 | `hk-cantonese-1.7b-q8` | qwen3-tts | the v0.0.5 8-bit talker (`qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf`, sha256 `4eb27e5a…9227041`, at commit `e6a82329…`) and the same codec | 2.33 GB | Apache-2.0 | no |
 | `hk-cantonese-0.6b` | qwen3-tts | the 0.6B v0.0.1 talker and the same codec | 1.26 GB | Apache-2.0 | no |
+| `voxcpm2-2b-q4k` | voxcpm | VoxCPM2 (2B), 4-bit, one file: `voxcpm2-q4_k.gguf` of [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF) at commit `7a16c13b…`, sha256 `2cadf3a2…6eb4f15b` | 1.52 GB | Apache-2.0 | yes, for `--engine voxcpm` |
+| `voxcpm-1.5-0.8b-q4k` | voxcpm | VoxCPM 1.5 (0.8B), 4-bit, one file: `voxcpm1.5-q4_k.gguf` of the same repository and commit, sha256 `d3004553…a1804397` | 0.61 GB | Apache-2.0 | no |
 
 The [0.6B model card](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-0.6B-GGUF) describes it as a pre-release with more reading errors than the 1.7B. Its talker is pinned at commit `bfa29a905295edf621ae914c2c8a77638bafa7b4`, 968,588,352 bytes, sha256 `e5644315b510765a7b9eb18bc92d8e45b3c9927a101a4f45f385b9aebcacbf7b`. The codec is bit-identical to the 1.7B's and is reused from the cache.
 

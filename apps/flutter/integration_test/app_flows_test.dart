@@ -9,6 +9,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -21,7 +22,11 @@ import 'package:ggtts_app/android_epub_import.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
+import 'package:ggtts_app/model_catalog.dart';
+import 'package:ggtts_app/flac.dart';
+import 'package:ggtts_app/voice_reference_store.dart';
 
+import 'clip_fixtures.dart';
 import 'flow_display_settings.dart';
 import 'replay_check.dart';
 
@@ -266,7 +271,7 @@ class Driver {
   }
 
   String statusLine() =>
-      text(find.byKey(const Key('status')).first) ?? '(no status line)';
+      text(find.byKey(const Key('status'))) ?? '(no status line)';
 
   String? errorLine() => text(find.byKey(const Key('error')));
 
@@ -473,6 +478,8 @@ class Driver {
         // Save read shows, disabled, from the start of a read: only an
         // enabled one means the read finished.
         enabled('Save read'),
+        // A replay of a read already saved ends without offering Save read.
+        find.text('Replay complete.'),
         find.text('Read stopped.'),
         find.byKey(const Key('error')),
       ],
@@ -514,9 +521,9 @@ class Driver {
     final read = <String, Object?>{
       'label': label,
       'characters': text(find.byKey(const Key('char_count'))),
-      'ended': ['completed', 'stopped', 'failed'][end],
+      'ended': ['completed', 'completed', 'stopped', 'failed'][end],
       'status': statusLine(),
-      'error': end == 2 ? errorLine() : null,
+      'error': end == 3 ? errorLine() : null,
       'rtf_line': rtf,
       if (observeAdaptiveRtf) 'adaptive_rtf_during_read': adaptiveRtf,
       if (observeAdaptiveRtf) 'adaptive_status_at_end': text(adaptiveStatus),
@@ -666,6 +673,437 @@ void flow(
       }
     }
   }, timeout: Timeout(coolGate ? timeout + coolWaitLimit : timeout));
+}
+
+/// The prepared Kitten-TTS 2 voice the runner pushed to the external files
+/// folder (FLOW_KITTEN_VOICE names it), or null when the runner had none.
+Future<String?> kittenVoicePath() async {
+  const name = String.fromEnvironment('FLOW_KITTEN_VOICE');
+  if (name.isEmpty) return null;
+  final dir = await getExternalStorageDirectory();
+  final file = File('${dir?.path}/$name');
+  return await file.exists() ? file.path : null;
+}
+
+/// Settings that choose [model] (and [voice], a prepared voice file or clip
+/// record) for the next load, with no speaker or decoder override left over.
+Map<String, Object?> chooseRelease(
+  Map<String, Object?> s,
+  PublishedModel model, {
+  String? voice,
+}) {
+  final load = Map<String, Object?>.from((s['load'] as Map?) ?? {});
+  load
+    ..remove('speaker')
+    ..remove('voice')
+    ..remove('codec')
+    ..remove('codec_litert')
+    ..remove('codec_runtime')
+    ..['model'] = model.id;
+  if (model.engine == 'qwen3-tts') {
+    load.remove('engine');
+  } else {
+    load['engine'] = model.engine;
+  }
+  if (voice != null) load['voice'] = voice;
+  return {...s, 'load': load};
+}
+
+/// Starts the reader on [model], whose settings are already chosen: downloads
+/// it into the picked model folder when it is not there, waits for the load,
+/// and checks the page loaded [model]'s engine.
+Future<void> openRelease(Driver d, PublishedModel model) async {
+  // The flow already runs a reader on the old settings. Starting another
+  // in its place would keep its state, model and all: unmount it, wait for
+  // its worker to give up the model, then start one that reads the settings.
+  // The old reader first settles: a preparation still running when it is
+  // unmounted opens its model lease after the worker settled, and the new
+  // reader's lease is then refused (IllegalStateException on Android).
+  await d.waitAny(
+    [
+      find.text('Download model'),
+      find.text('Download missing model files'),
+      d.enabled('Speak'),
+      find.text('Retry preparation'),
+    ],
+    const Duration(minutes: 10),
+    what: 'the previous reader to settle',
+    errorFails: false,
+  );
+  await d.discard();
+  await d.tester.pumpWidget(const SizedBox());
+  await d.tester.runAsync(
+    () => ResidentWorkerClient.settleForTesting().timeout(
+      const Duration(seconds: 60),
+    ),
+  );
+  await d.start();
+  final i = await d.waitAny(
+    [
+      find.text('Download model'),
+      find.text('Download missing model files'),
+      d.enabled('Speak'),
+      find.text('Retry preparation'),
+    ],
+    const Duration(minutes: 3),
+    what: 'the ${model.id} model state',
+    errorFails: false,
+  );
+  if (i == 3) throw StateError(await preparationFailure(d, model));
+  if (i < 2) {
+    await d.tap(
+      find.text(i == 0 ? 'Download model' : 'Download missing model files'),
+    );
+    d.record.notes.add('${model.id}: download started');
+  }
+  await d.ready(limit: const Duration(minutes: 40));
+  final family = (d.tester.state(
+    find.byType(ReadPage),
+  ) as ReplayHandoffObservation).loadedFamilyForTesting;
+  if (family != model.engine) {
+    throw StateError(
+      'loaded engine $family, not ${model.engine}: the settings did not '
+      'choose ${model.id}',
+    );
+  }
+}
+
+/// Chooses [model] on the Settings page and saves, as a person switches
+/// models: unlike [chooseRelease], the saved voice is left as it was.
+Future<void> switchInSettings(Driver d, PublishedModel model) async {
+  await d.tap(find.byTooltip('Settings'));
+  final key = switch (model.id) {
+    'hk-cantonese-1.7b' => 'published',
+    'hk-cantonese-0.6b' => 'compact',
+    final id => id,
+  };
+  final tile = find.byKey(Key('model_source_$key'));
+  await d.waitAny([find.text('Save settings')], const Duration(seconds: 30));
+  if (tile.evaluate().isEmpty) {
+    await d.tester.scrollUntilVisible(
+      tile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+  } else {
+    await d.tester.ensureVisible(tile);
+  }
+  await d.tap(tile);
+  await d.tap(find.text('Save settings'));
+  await d.ready(limit: const Duration(minutes: 40));
+  final family = (d.tester.state(
+    find.byType(ReadPage),
+  ) as ReplayHandoffObservation).loadedFamilyForTesting;
+  if (family != model.engine) {
+    throw StateError('Settings chose ${model.id}, but $family loaded');
+  }
+}
+
+/// What a failed preparation says, technical details included, so a red run
+/// names its cause rather than only "Model preparation failed".
+Future<String> preparationFailure(Driver d, PublishedModel model) async {
+  List<String> texts() => find
+      .byType(Text)
+      .evaluate()
+      .map((e) => (e.widget as Text).data)
+      .whereType<String>()
+      .toList();
+  final before = texts().toSet();
+  final details = find.text('Technical details');
+  if (details.evaluate().isNotEmpty) {
+    await d.tester.tap(details.first);
+    await d.tester.pumpAndSettle(const Duration(milliseconds: 100));
+  }
+  final added = [
+    ...texts().where((t) => !before.contains(t)),
+    ...find
+        .byType(SelectableText)
+        .evaluate()
+        .map((e) => (e.widget as SelectableText).data)
+        .whereType<String>(),
+  ];
+  final shown = before.where(
+    (t) => t.contains('failed') || t.contains('unavailable'),
+  );
+  return '${model.id} preparation failed: ${[...shown, ...added].join(' | ')}';
+}
+
+/// The text the voice field shows.
+String shownVoice(Driver d) => find
+    .descendant(of: find.byKey(const Key('voice')), matching: find.byType(Text))
+    .evaluate()
+    .map((e) => (e.widget as Text).data)
+    .whereType<String>()
+    .join(' / ');
+
+/// The names the voice menu lists, read by opening the menu and closing it
+/// with no choice, as a tap outside it does: the reader sees no pick at all,
+/// so a clip voice it set aside stays set aside.
+Future<List<String>> voiceMenuUnpicked(Driver d) async {
+  final before = shownVoice(d);
+  await d.tap(find.byKey(const Key('voice')));
+  await d.pump(500);
+  final items = find.descendant(
+    of: find.byType(Scrollable).last,
+    matching: find.byType(Text),
+  );
+  final names = items
+      .evaluate()
+      .map((e) => (e.widget as Text).data)
+      .whereType<String>()
+      .toSet()
+      .toList();
+  Navigator.of(d.tester.element(items.first)).pop();
+  await d.pump(500);
+  if (shownVoice(d) != before) {
+    throw StateError(
+      'Closing the voice menu changed "$before" to "${shownVoice(d)}"',
+    );
+  }
+  return names;
+}
+
+/// The names the voice menu lists, read by opening it and closing it on the
+/// voice already shown, so the selection is unchanged.
+Future<List<String>> voiceMenu(Driver d) async {
+  final before = shownVoice(d);
+  await d.tap(find.byKey(const Key('voice')));
+  await d.pump(500);
+  final names = find
+      .descendant(of: find.byType(Scrollable).last, matching: find.byType(Text))
+      .evaluate()
+      .map((e) => (e.widget as Text).data)
+      .whereType<String>()
+      .toSet()
+      .toList();
+  final current = names.where((n) => before.contains(n)).toList();
+  if (current.isEmpty) {
+    throw StateError('The voice menu ($names) has no "$before"');
+  }
+  await d.tap(find.text(current.first).last);
+  await d.pump(500);
+  if (shownVoice(d) != before) {
+    throw StateError(
+      'Closing the voice menu changed "$before" to '
+      '"${shownVoice(d)}"',
+    );
+  }
+  return names;
+}
+
+/// Reads the short line, reads it again from the saved audio, and saves it.
+/// Returns the saved audio file.
+Future<File> readReplaySave(Driver d, String label) async {
+  await d.enterText(shortText);
+  var rendered = await d.speak(label, observeReplayHandoff: true);
+  if (rendered['replay_handoff_ms'] != null) {
+    // A read of this text saved by an earlier run replayed, and a replay of
+    // saved audio never offers Save read: render it anew.
+    rendered = await d.speak(
+      '$label, rendered anew',
+      observeReplayHandoff: true,
+      button: 'Render again',
+    );
+  }
+  d.mustComplete(rendered);
+  if (rendered['replay_handoff_ms'] != null) {
+    throw StateError('$label: the first read replayed saved audio');
+  }
+  final again = await d.speak(
+    '$label, again',
+    observeReplayHandoff: true,
+    limit: const Duration(minutes: 3),
+  );
+  if (again['ended'] != 'completed') {
+    throw StateError('The replay ${again['ended']}: ${again['status']}');
+  }
+  requireReplayHandoff(again['replay_handoff_ms'] as int?);
+  await d.tap(find.text('Save read'));
+  await d.waitAny(
+    [find.text('Read saved.')],
+    const Duration(seconds: 30),
+    what: '$label: the read to be saved',
+  );
+  final saved = await d.tester.runAsync(() async {
+    final dir = Directory('${(await readAppSupportDirectory()).path}/reads');
+    final flacs =
+        dir
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.flac'))
+            .toList()
+          ..sort(
+            (a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()),
+          );
+    if (flacs.isEmpty) return null;
+    final length = await readFlacDuration(flacs.first);
+    return length == null || length.inMilliseconds <= 0 ? null : flacs.first;
+  });
+  if (saved == null) throw StateError('$label: no saved audio after Save read');
+  d.record.notes.add(
+    '$label: first audio ${rendered['first_audio_s']} s, saved ${saved.path}',
+  );
+  return saved;
+}
+
+/// One release of the every-engine flow: settings, download, load, voice
+/// list, read, replay, save.
+Future<void> everyEngineRead(Driver d, PublishedModel model) async {
+  String? voice;
+  if (model.requiresVoice) {
+    voice = await d.tester.runAsync<String?>(kittenVoicePath);
+    if (voice == null) {
+      throw StateError(
+        '${model.id} needs a prepared voice: run tool/device_flows.py with '
+        '--kitten-voice',
+      );
+    }
+  }
+  await withSettings((s) => chooseRelease(s, model, voice: voice), () async {
+    await openRelease(d, model);
+    final voices = await voiceMenu(d);
+    d.record.notes.add('${model.id} voices: ${voices.join(', ')}');
+    final speaker = model.defaultSpeaker;
+    if (speaker != null && !voices.contains(speaker)) {
+      throw StateError(
+        '${model.id} does not list its default speaker $speaker',
+      );
+    }
+    if (!voices.contains('Add or manage voices…') &&
+        model.engine != 'qwen3-tts') {
+      throw StateError('${model.id} offers no clip voices: $voices');
+    }
+    await readReplaySave(d, '${model.id} short line');
+  });
+}
+
+/// The folder the runner's picker helper opens, where it picks a clip named
+/// ggtts-uiflows-clip.*.
+const clipFolder = '/sdcard/Documents/ggtts-uiflows';
+
+/// Imports [bytes] as a clip named [name] through the voice references page
+/// and the system picker, uses it, and checks the voice field shows it.
+Future<void> importClip(
+  Driver d,
+  String name,
+  String ext,
+  Uint8List bytes,
+) async {
+  final file = File('$clipFolder/ggtts-uiflows-clip.$ext');
+  await d.tester.runAsync(() => file.writeAsBytes(bytes, flush: true));
+  try {
+    await d.tap(find.byKey(const Key('voice')));
+    await d.pump(500);
+    await d.tap(find.text('Add or manage voices…').last);
+    await d.waitAny(
+      [find.text('Voice cloning')],
+      const Duration(seconds: 20),
+      what: 'the voice references page',
+    );
+    // The keyboard from the last typed text shrinks the page, and clips saved
+    // by earlier runs fill what is left, so the list may not have built the
+    // import option at all: close the keyboard, then scroll to the option.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await d.pump(1000);
+    final importOption = find.text('Import a recording');
+    await d.tester.scrollUntilVisible(
+      importOption,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await d.pump(500);
+    await d.tap(importOption);
+    await d.waitAny(
+      [find.text('Choose audio file')],
+      const Duration(seconds: 20),
+      what: 'the import page',
+    );
+    await d.tap(find.text('Choose audio file'));
+    // The runner's picker helper chooses the clip in the system picker.
+    final picked = await d.waitAny(
+      [d.enabled('Continue'), find.textContaining('Could not')],
+      const Duration(minutes: 2),
+      what: 'the $ext clip to be imported',
+    );
+    if (picked == 1) {
+      final said = find
+          .textContaining('Could not')
+          .evaluate()
+          .map((e) => (e.widget as Text).data)
+          .join(' ');
+      throw StateError('The $ext clip was refused on import: $said');
+    }
+    await d.tap(find.text('Continue'));
+    await d.waitAny(
+      [find.text('Voice name')],
+      const Duration(seconds: 20),
+      what: 'the review step',
+    );
+    final field = find.ancestor(
+      of: find.text('Voice name'),
+      matching: find.byType(TextField),
+    );
+    await d.tester.enterText(field, name);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await d.pump(500);
+    // The review step is a lazy list: below the fold its widgets are not
+    // built until scrolled to.
+    Future<void> reach(Finder target) async {
+      if (target.evaluate().isEmpty) {
+        await d.tester.scrollUntilVisible(
+          target,
+          200,
+          scrollable: find
+              .descendant(
+                of: find
+                    .ancestor(
+                      of: find.text('Voice name'),
+                      matching: find.byType(ListView),
+                    )
+                    .first,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+      } else {
+        await d.tester.ensureVisible(target);
+      }
+      await d.pump();
+    }
+
+    await reach(find.byType(CheckboxListTile));
+    await d.tap(find.byType(CheckboxListTile));
+    await reach(find.text('Save reference'));
+    await d.tap(find.text('Save reference'));
+    final row = find.ancestor(
+      of: find.text(name),
+      matching: find.byType(ListTile),
+    );
+    await d.waitAny(
+      [row],
+      const Duration(seconds: 30),
+      what: 'the saved $name',
+    );
+    await d.tap(find.descendant(of: row, matching: find.text('Use')));
+    final clock = Stopwatch()..start();
+    while (d.shown(find.text('Saved references'))) {
+      if (clock.elapsed > const Duration(minutes: 2)) {
+        throw StateError('The references page stayed open after Use');
+      }
+      await d.tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await d.pump();
+    }
+    await d.ready(limit: const Duration(minutes: 5));
+    if (!shownVoice(d).contains(name)) {
+      throw StateError('After Use the voice field shows "${shownVoice(d)}"');
+    }
+  } finally {
+    await d.tester.runAsync(() async {
+      if (await file.exists()) await file.delete();
+    });
+  }
 }
 
 Future<File> settingsFile() async =>
@@ -1041,6 +1479,122 @@ void main() {
     }
   }, timeout: const Duration(minutes: 25));
 
+  // Every release in the engine's own model catalog, one after another: chosen
+  // in the settings, downloaded into the picker-chosen model folder when it is
+  // not there yet, loaded from it, read, read again from the saved audio, and
+  // saved (#1259). The list comes from the catalog, so a new engine or release
+  // is covered without editing this flow. A release that needs a prepared voice
+  // (Kitten-TTS 2) reads with the one the runner pushed (--kitten-voice).
+  flow('every-engine', (d) async {
+    final models = await d.tester.runAsync(loadPublishedModels) ?? const [];
+    if (models.isEmpty) throw StateError('The model catalog is empty');
+    final engines = models.map((m) => m.engine).toSet();
+    d.record.notes.add(
+      'catalog: ${models.map((m) => '${m.id} (${m.engine})').join(', ')}',
+    );
+    final failures = <String>[];
+    for (final model in models) {
+      final label = '${model.id} (${model.engine})';
+      try {
+        await everyEngineRead(d, model);
+        d.record.notes.add('$label: read, replayed and saved');
+      } catch (error) {
+        failures.add('$label: $error');
+        d.record.notes.add('$label FAILED: $error');
+        try {
+          d.record.notes.add(
+            'screenshot ${await d.screenshot('every-engine-${model.id}')}',
+          );
+        } catch (_) {}
+      }
+    }
+    d.record.notes.add('engines: ${engines.join(', ')}');
+    if (failures.isNotEmpty) {
+      throw StateError(
+        '${failures.length} of ${models.length} releases failed: '
+        '${failures.join('; ')}',
+      );
+    }
+  }, timeout: const Duration(minutes: 240));
+
+  // A clip imported as WAV and as FLAC through the voice references page and
+  // the system picker, used, and read with (#1257, #1259). The clip is the
+  // flow's own read with the first clip engine's default voice, so no outside
+  // recording is needed. The FLAC states unknown frame sizes, which Android's
+  // MediaPlayer refuses: the import must still succeed.
+  flow('clip-import', (d) async {
+    final models = await d.tester.runAsync(loadPublishedModels) ?? const [];
+    final model = models.firstWhere(
+      (m) => m.engine != 'qwen3-tts' && !m.requiresVoice,
+      orElse: () => throw StateError('The catalog has no clip engine'),
+    );
+    // Clips this flow saved on earlier runs would pile up in the voice list
+    // and push its rows and the import option off the page: start without.
+    await d.tester.runAsync(() async {
+      final store = await VoiceStore.open();
+      for (final old in await store.list()) {
+        if (old.name.startsWith('Flow clip ')) await store.remove(old);
+      }
+    });
+    await withSettings((s) => chooseRelease(s, model), () async {
+      await openRelease(d, model);
+      final saved = await readReplaySave(d, '${model.id} clip source');
+      final flac = await d.tester.runAsync(() => saved.readAsBytes());
+      final source = savedFlacPcm(flac!);
+      final clips = {
+        'wav': wavOf(source.rate, source.pcm),
+        'flac': variableBlockFlac(source.rate, source.pcm),
+      };
+      for (final MapEntry(key: ext, value: bytes) in clips.entries) {
+        final name = 'Flow clip $ext ${DateTime.now().millisecondsSinceEpoch}';
+        await importClip(d, name, ext, bytes);
+        d.mustComplete(await d.speak('$ext clip short line'));
+        d.record.notes.add('$ext clip: imported as "$name" and read');
+      }
+      // A clip voice belongs to its own engine. Switch to Qwen3-TTS through
+      // Settings with the clip still chosen, as a person would: its list must
+      // not offer the clip, the page says why, and back on [model] the clip
+      // is chosen again.
+      final clipVoice = shownVoice(d);
+      final qwen = models.firstWhere(
+        (m) => m.id == 'hk-cantonese-0.6b',
+        orElse: () => models.firstWhere(
+          (m) => m.engine == 'qwen3-tts' && !m.requiresVoice,
+          orElse: () => throw StateError('The catalog has no Qwen3-TTS'),
+        ),
+      );
+      await switchInSettings(d, qwen);
+      // Read the list without choosing: a choice here, even of the voice
+      // already shown, would drop the clip voice for good.
+      final qwenVoices = await voiceMenuUnpicked(d);
+      d.record.notes.add('after switching to ${qwen.id}: ${qwenVoices.join(', ')}');
+      final offered = qwenVoices.where((v) => v.startsWith('Flow clip')).toList();
+      if (offered.isNotEmpty) {
+        throw StateError(
+          '${qwen.id} offers clip voices it cannot use: ${offered.join(', ')}',
+        );
+      }
+      if (shownVoice(d).contains(clipVoice)) {
+        throw StateError('${qwen.id} kept the clip voice "$clipVoice" chosen');
+      }
+      if (find
+          .textContaining('so this model reads with its default voice')
+          .evaluate()
+          .isEmpty) {
+        throw StateError(
+          'Switching to ${qwen.id} did not say the clip voice was set aside',
+        );
+      }
+      await switchInSettings(d, model);
+      if (!shownVoice(d).contains(clipVoice)) {
+        throw StateError(
+          'Back on ${model.id} the voice is "${shownVoice(d)}", not "$clipVoice"',
+        );
+      }
+      d.record.notes.add('back on ${model.id}: "$clipVoice" chosen again');
+    });
+  }, timeout: const Duration(minutes: 60));
+
   flow('stop-and-speak-again', (d) async {
     await d.ready();
     await d.enterText(storyText);
@@ -1064,7 +1618,20 @@ void main() {
     }
     await d.waitAny([find.text('Speak')], const Duration(seconds: 30));
     await d.enterText(shortText);
-    d.mustComplete(await d.speak('speak again'));
+    var again = await d.speak('speak again', observeReplayHandoff: true);
+    if (again['replay_handoff_ms'] != null) {
+      // An earlier flow (every-engine) saved this line, so it replayed. The
+      // flow checks that the engine renders after a stop: render it anew.
+      again = await d.speak(
+        'speak again, rendered anew',
+        observeReplayHandoff: true,
+        button: 'Render again',
+      );
+    }
+    d.mustComplete(again);
+    if (again['replay_handoff_ms'] != null) {
+      throw StateError('speak again replayed saved audio instead of rendering');
+    }
   });
 
   // Another voice on the page and the ggml decoder in Settings: the next

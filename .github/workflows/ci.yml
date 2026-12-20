@@ -172,6 +172,10 @@ jobs:
         run: cargo test --workspace --features ggtts-cli/ggml --locked -- --nocapture
       - name: The C ABI's tests with its engines (the options-document tests behind ggtts-ffi's ggml feature)
         run: cargo test --locked -p ggtts-ffi --features ggml -- --nocapture
+      - name: The VoxCPM generator on tiny synthetic models (no CLI feature turns its ggml feature on yet)
+        run: |
+          cargo clippy --locked -p ggtts-voxcpm --all-targets --features ggml -- -D warnings
+          cargo test --locked -p ggtts-voxcpm --features ggml -- --nocapture
       - name: ggml links and computes (one ggml_add through the bindings)
         run: cargo test --locked -p ggtts-ggml-sys --features ggml tests::links_and_runs_one_op -- --exact
       - name: ggtts-render refuses a file that is not a model
@@ -250,9 +254,16 @@ jobs:
         run: |
           set -eu
           f=crates/ggtts-core/src/engines.rs
-          grep -q '^    story_ceiling: 45,$' "$f"
-          sed -i 's/^    story_ceiling: 45,$/    story_ceiling: 44,/' "$f"
+          # only inside QWEN3_TTS_PROFILE: other profiles may share the ceiling, and must keep it
+          awk '/^pub const QWEN3_TTS_PROFILE: Profile = Profile \{$/ { q = 1 }
+               q && /^    story_ceiling: 45,$/ { sub(/45/, "44"); n++ }
+               q && /^};$/ { q = 0 }
+               { print }
+               END { if (n != 1) { print "QWEN3_TTS_PROFILE has " n + 0 " story_ceiling: 45 lines, not 1" > "/dev/stderr"; exit 1 } }' \
+            "$f" > "$f.planted"
+          mv "$f.planted" "$f"
           grep -n '^    story_ceiling:' "$f"
+          test "$(git diff --numstat -- "$f")" = "1	1	$f" || { echo "::error::the plant changed more than one line"; git diff -- "$f"; exit 1; }
       - name: The pipeline cases must fail, and name what failed
         run: |
           set -u
@@ -689,6 +700,8 @@ jobs:
         run: python3 scripts/test_select_specialized_ci.py
       - name: Test Android profiling driver safety with a fake adb
         run: python3 scripts/android_on_device/test_profile_driver.py
+      - name: Test the VoxCPM device timing driver with a fake adb (a run stopped partway is run again)
+        run: python3 scripts/android_on_device/test_voxcpm_timing.py
       - name: cuda-compile is release.yml's cuda-build, line for line
         run: python3 scripts/select_specialized_ci.py --check-cuda-drift
       - name: Test the glibc floor check (a planted Ubuntu 24.04 binary is refused, and nothing read is never a pass)
@@ -1381,7 +1394,7 @@ jobs:
           flutter gen-l10n
           python3 ../../scripts/test_reader_acceptance.py
           python3 ../../scripts/reader_acceptance.py
-          flutter test --no-pub test/completed_read_player_test.dart test/flac_test.dart
+          flutter test --no-pub test/completed_read_player_test.dart test/flac_test.dart test/reader_start_test.dart
           flutter test --no-pub test/live_benchmark_test.dart test/paired_native_hold_test.dart test/translated_views_test.dart test/licence_page_test.dart
           flutter test --no-pub test/shared_model_install_test.dart test/android_shared_model_storage_test.dart test/shared_model_recovery_ui_test.dart
           flutter test --no-pub test/voice_references_test.dart test/resident_model_test.dart test/resident_worker_client_test.dart test/shared_model_binding_test.dart

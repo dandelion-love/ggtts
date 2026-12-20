@@ -291,6 +291,7 @@ dependencies = [
 name = "ggtts-core"
 version = "0.0.1"
 dependencies = [
+ "claxon",
  "language-tags",
  "libm",
  "serde",
@@ -362,6 +363,7 @@ dependencies = [
  "ggtts-kitten",
  "ggtts-models",
  "ggtts-qwen3-tts",
+ "ggtts-voxcpm",
  "num_cpus",
  "serde_json",
  "tracing",
@@ -404,6 +406,17 @@ dependencies = [
  "ggtts-ggml-sys",
  "libc",
  "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "ggtts-voxcpm"
+version = "0.0.1"
+dependencies = [
+ "ggtts-core",
+ "ggtts-ggml-sys",
+ "serde_json",
+ "sha2",
  "tracing",
 ]
 

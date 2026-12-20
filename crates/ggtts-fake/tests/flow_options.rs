@@ -124,7 +124,9 @@ fn both_are_checked_against_the_engines_flow_before_a_load() {
             assert_eq!(r.to_string(), caps.refusal(key, None).to_string(), "{engine}");
             assert_eq!(
                 r.message,
-                format!("the {engine} engine does not take the flow solver settings (no engine in this build does)")
+                format!(
+                    "the {engine} engine does not take the flow solver settings (supported only by the voxcpm engine)"
+                )
             );
         }
     }

@@ -55,6 +55,7 @@ fn the_sampler_group_is_split_by_key() {
         ("load.max_audio_s", "length_cap"),
         ("load.codec_runtime", "codec_runtime"),
         ("load.codec_litert", "codec_runtime"),
+        ("load.decoder_threads", "decoder_threads"),
         ("load.cpu_threadpool", "threadpool"),
         ("load.speaker", "speakers"),
         ("load.kitten_full_head", "full_head"),
@@ -95,7 +96,8 @@ fn a_refusal_lists_the_engines_that_declare_the_key() {
     );
     // The latent test engine declares the length cap and is not a model engine.
     assert!(Capabilities::of("fake-latent").unwrap().has("length_cap"));
-    assert_eq!(declaring("length_cap"), "the qwen3-tts engine");
+    assert_eq!(declaring("length_cap"), "the qwen3-tts engine and the voxcpm engine");
+    assert_eq!(declaring("flow"), "the voxcpm engine");
     assert_eq!(declaring("planted.key"), "no engine in this build");
 
     let kitten = Capabilities::of("kitten-tts-2").unwrap();

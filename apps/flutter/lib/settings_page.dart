@@ -19,6 +19,8 @@ class SettingsPage extends StatefulWidget {
     required this.store,
     this.devices = const [],
     this.codecRuntimes = const [],
+    this.flow,
+    this.flowEngine,
     this.schedulers = const [],
     this.engines = const [],
     this.pickFile = pickModelFile,
@@ -33,6 +35,12 @@ class SettingsPage extends StatefulWidget {
   /// offered. Empty until a model has been prepared, when only `ggml` and the
   /// saved choice are offered.
   final List<String> codecRuntimes;
+
+  /// The loaded engine's `capabilities.flow` ([flowOf]) and its family. Null
+  /// for an engine that declares no flow, and before a model has been
+  /// prepared: the flow settings are then not shown.
+  final FlowRange? flow;
+  final String? flowEngine;
 
   /// The schedulers the loaded engine's options schema lists for
   /// `render.scheduler`, without `auto` ([schedulersOf]). Empty until a model
@@ -56,6 +64,8 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   Map<String, Object?>? _document;
   final _threads = TextEditingController();
+  final _flowSteps = TextEditingController();
+  final _flowGuidance = TextEditingController();
   final _prebuffer = TextEditingController();
   final _adaptiveWait = TextEditingController();
   final _cache = TextEditingController();
@@ -254,6 +264,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ? matching.first.id
             : 'manual';
         _threads.text = load['threads']?.toString() ?? '';
+        _flowSteps.text = load['flow_steps']?.toString() ?? '';
+        _flowGuidance.text = load['flow_guidance']?.toString() ?? '';
         final output = doc['output'];
         _prebuffer.text = output is Map
             ? output['playback_prebuffer_ms']?.toString() ?? ''
@@ -419,6 +431,49 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// Whether the flow settings apply: the loaded engine declares a flow, and
+  /// the model chosen here is that engine's (or leaves the engine open).
+  bool get _flowShown {
+    if (widget.flow == null) return false;
+    final engine = _publishedSource ? _selectedModel?.engine : _engine;
+    return engine == null || engine == 'auto' || engine == widget.flowEngine;
+  }
+
+  List<Widget> _flowFields() {
+    final flow = widget.flow!;
+    final strings = appStrings(context);
+    String number(double v) =>
+        v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
+    return [
+      TextField(
+        key: const Key('flow_steps'),
+        controller: _flowSteps,
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(
+          labelText: strings.settingsFlowSteps(
+            flow.minSteps,
+            flow.maxSteps,
+            flow.defaultSteps,
+          ),
+          helperText: strings.settingsFlowStepsHelp,
+        ),
+      ),
+      TextField(
+        key: const Key('flow_guidance'),
+        controller: _flowGuidance,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(
+          labelText: strings.settingsFlowGuidance(
+            number(flow.minGuidance),
+            number(flow.maxGuidance),
+            number(flow.defaultGuidance),
+          ),
+          helperText: strings.settingsFlowGuidanceHelp,
+        ),
+      ),
+    ];
+  }
+
   Widget _threadsField() => TextField(
     controller: _threads,
     keyboardType: TextInputType.number,
@@ -503,6 +558,44 @@ class _SettingsPageState extends State<SettingsPage> {
           throw FormatException(appStrings(context).settingsThreadsNumber);
         }
         load['threads'] = value;
+      }
+      // The flow settings are values of two load options. They are kept only
+      // for the engine that declares them: another engine refuses them.
+      final flow = widget.flow;
+      if (flow == null || !_flowShown) {
+        load.remove('flow_steps');
+        load.remove('flow_guidance');
+      } else {
+        final steps = _flowSteps.text.trim();
+        if (steps.isEmpty) {
+          load.remove('flow_steps');
+        } else {
+          final value = int.tryParse(steps);
+          if (value == null || value < flow.minSteps || value > flow.maxSteps) {
+            throw FormatException(
+              appStrings(context)
+                  .settingsFlowStepsRange(flow.minSteps, flow.maxSteps),
+            );
+          }
+          load['flow_steps'] = value;
+        }
+        final guidance = _flowGuidance.text.trim();
+        if (guidance.isEmpty) {
+          load.remove('flow_guidance');
+        } else {
+          final value = double.tryParse(guidance);
+          if (value == null ||
+              value < flow.minGuidance ||
+              value > flow.maxGuidance) {
+            throw FormatException(
+              appStrings(context).settingsFlowGuidanceRange(
+                flow.minGuidance.toString(),
+                flow.maxGuidance.toString(),
+              ),
+            );
+          }
+          load['flow_guidance'] = value;
+        }
       }
       if (_cache.text.trim().isEmpty) {
         load.remove('cache_dir');
@@ -600,6 +693,8 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     if (!_saving) _discardUncommitted();
     _threads.dispose();
+    _flowSteps.dispose();
+    _flowGuidance.dispose();
     _prebuffer.dispose();
     _adaptiveWait.dispose();
     _cache.dispose();
@@ -821,6 +916,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                       _codecRuntimeField(),
                       _schedulerField(),
+                      if (_flowShown) ..._flowFields(),
                       if (_codecRuntime != 'ggml')
                         TextField(
                           key: const Key('codec_litert_path'),

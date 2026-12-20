@@ -297,7 +297,7 @@ def load(
 ) -> TTS:
     """Load an engine, with the settings of the C-ABI's ``ggtts_load_with``, or an options document.
 
-    engine:      ``qwen3-tts``, ``kitten-tts-2``, or ``fake`` (a test engine that needs no files). Without
+    engine:      ``qwen3-tts``, ``kitten-tts-2``, ``voxcpm``, or ``fake`` (a test engine that needs no files). Without
                  ``options``, None is ``qwen3-tts``. With ``options``, None is the document's ``load.engine``, whose
                  default is ``"auto"``: the model's GGUF architecture, or ``qwen3-tts`` with no model.
     model:       the model GGUF (Qwen3-TTS: the talker; Kitten-TTS 2: the LM). For Qwen3-TTS, a model or codec not

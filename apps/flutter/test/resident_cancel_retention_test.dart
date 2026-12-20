@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/main.dart' show renderWithSession;
+import 'package:ggtts_app/resident_model.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
 
 import 'real_shared_engine_session_test.dart' show SilentReadPlayback;
@@ -126,6 +127,15 @@ void main() {
       if (event is Map) events.add(event);
     });
     final firstAudio = TestAudio();
+    // Native cancellation wins the race. Audio only becomes stopped once
+    // the controller finishes handling the same command.
+    final control = ReceivePort()
+      ..listen((dynamic message) {
+        expect(message['op'], 'confirmStop');
+        firstAudio.stopped = true;
+        (message['reply'] as SendPort).send(true);
+      });
+    addTearDown(control.close);
     final secondAudio = TestAudio();
     Map<String, Object?> request(int token) => {
       'port': port.sendPort,
@@ -137,11 +147,11 @@ void main() {
       'render': <String, Object?>{},
       'cancellable': true,
       'token': token,
+      'stopController': control.sendPort,
     };
     try {
       api.action = (callback) {
         callback(Pcm(Float32List(128), 24000));
-        firstAudio.stopped = true;
         throw GgttsException(-5, 'stopped');
       };
       await renderWithSession(
@@ -211,6 +221,28 @@ void main() {
     expect(api.frees, 1);
   });
 
+  test('late stop after a successful render still evicts', () async {
+    final api = Api();
+    final session = SharedEngineSession(api);
+    addTearDown(session.close);
+    var stopped = false;
+    api.action = (_) {
+      stopped = true;
+    };
+    await expectLater(
+      session.render(
+        {},
+        'first',
+        {},
+        (_) => true,
+        cancellationToken: 1,
+        stopped: () => stopped,
+      ),
+      throwsA(isA<ResidentStopped>()),
+    );
+    expect(api.frees, 1);
+  });
+
   for (final kind in [
     'callback throws',
     'callback refuses',
@@ -220,6 +252,8 @@ void main() {
     'cuda',
     'no token',
     'stop check fails',
+    'controller refused',
+    'controller unavailable',
   ]) {
     test('$kind conservatively evicts', () async {
       final api = Api();
@@ -250,6 +284,10 @@ void main() {
             return false;
           },
           cancellationToken: kind == 'no token' ? null : 1,
+          confirmCancellation: () async {
+            if (kind == 'controller unavailable') throw StateError('gone');
+            return kind != 'controller refused';
+          },
           stopped: () {
             if (kind == 'stop check fails' && stopped) {
               throw StateError('cannot confirm stop');

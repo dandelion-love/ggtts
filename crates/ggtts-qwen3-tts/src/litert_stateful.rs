@@ -97,14 +97,14 @@ impl StatefulWindow {
     }
 
     pub(super) unsafe fn find(dec: &LiteRtDecoder) -> Result<Option<Self>, EngineError> {
-        let a = &dec.api;
+        let a = &dec.rt.api;
         unsafe {
             let mut n = 0;
-            check((a.num_signatures)(dec.model, &mut n), "GetNumModelSignatures")?;
+            check((a.num_signatures)(dec.rt.model, &mut n), "GetNumModelSignatures")?;
             let mut selected: Option<(usize, Handle, usize)> = None;
             for index in 0..n {
                 let mut sig = ptr::null_mut();
-                check((a.signature)(dec.model, index, &mut sig), "GetModelSignature")?;
+                check((a.signature)(dec.rt.model, index, &mut sig), "GetModelSignature")?;
                 if sig.is_null() {
                     return Err(err("null stateful model signature"));
                 }
@@ -191,18 +191,18 @@ impl StatefulWindow {
                         let mut req = ptr::null_mut();
                         if input {
                             check(
-                                (a.input_requirements)(dec.compiled, index, i, &mut req),
+                                (a.input_requirements)(dec.rt.compiled, index, i, &mut req),
                                 "InputBufferRequirements",
                             )?;
                         } else {
                             check(
-                                (a.output_requirements)(dec.compiled, index, i, &mut req),
+                                (a.output_requirements)(dec.rt.compiled, index, i, &mut req),
                                 "OutputBufferRequirements",
                             )?;
                         }
                         let mut buffer = ptr::null_mut();
                         check(
-                            (a.create_buffer)(dec.env, &ty, req, &mut buffer),
+                            (a.create_buffer)(dec.rt.env, &ty, req, &mut buffer),
                             "CreateManagedTensorBuffer",
                         )?;
                         if buffer.is_null() {
@@ -234,7 +234,7 @@ impl StatefulWindow {
     }
 
     unsafe fn reset(&self, dec: &LiteRtDecoder) -> Result<(), EngineError> {
-        let a = &dec.api;
+        let a = &dec.rt.api;
         unsafe {
             for t in self.inputs.iter().filter(|t| t.name != "args_0" && t.name != "args_1") {
                 let p = lock_nonnull(a, t.buffer, LOCK_WRITE)?;
@@ -246,7 +246,7 @@ impl StatefulWindow {
     }
 
     unsafe fn block(&self, dec: &LiteRtDecoder, codes: &[i32], pos: usize) -> Result<Vec<f32>, EngineError> {
-        let a = &dec.api;
+        let a = &dec.rt.api;
         let nq = dec.config.n_codebooks as usize;
         let n = codes.len() / nq;
         if n == 0 || n > self.frames || codes.len() % nq != 0 {
@@ -272,7 +272,7 @@ impl StatefulWindow {
             check((a.unlock)(position.buffer), "UnlockTensorBuffer")?;
             check(
                 (a.run)(
-                    dec.compiled,
+                    dec.rt.compiled,
                     self.index,
                     ins.len(),
                     ins.as_mut_ptr(),
@@ -304,7 +304,7 @@ impl StatefulWindow {
 
     /// The state tensors' values: what the next block reads (#977).
     unsafe fn save(&self, dec: &LiteRtDecoder) -> Result<Vec<Vec<f32>>, EngineError> {
-        let a = &dec.api;
+        let a = &dec.rt.api;
         let mut out = Vec::with_capacity(self.inputs.len().saturating_sub(2));
         for i in 2..self.inputs.len() {
             let t = find(&self.inputs, &format!("args_{i}"));
@@ -323,7 +323,7 @@ impl StatefulWindow {
         if state.is_empty() {
             return unsafe { self.reset(dec) };
         }
-        let a = &dec.api;
+        let a = &dec.rt.api;
         if state.len() + 2 != self.inputs.len() {
             return Err(err("carried state does not match the decoder's state tensors"));
         }

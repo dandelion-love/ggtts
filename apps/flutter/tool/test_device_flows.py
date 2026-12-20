@@ -260,3 +260,30 @@ class StampTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FunctionalFlowTest(unittest.TestCase):
+    """every-engine reads with every engine in the catalog (#1259): its reads are never compared as speed, so they
+    neither make a report mixed-engine nor need a baseline."""
+
+    def test_every_engine_reads_are_left_out_of_the_speed_check(self):
+        def read(label, family):
+            return {"label": label, "ended": "completed", "rtf_line": "RTF 0.50", "first_audio_s": 1.0,
+                    "engine": {"family": family}}
+
+        report = {"phone": {"model": "SM-F926W"}, "flows": [
+            {"name": "short-line", "passed": True, "reads": [read("short line", "qwen3-tts")]},
+            {"name": "every-engine", "passed": True,
+             "reads": [read("voxcpm2-2b-q4k short line", "voxcpm"),
+                       read("hk-cantonese-kitten-tq1 short line", "kitten-tts-2")]},
+        ]}
+        self.assertIn("every-engine", flows.FLOWS)
+        self.assertIn("clip-import", flows.FUNCTIONAL_FLOWS)
+        self.assertEqual(flows.report_engine(report), ("qwen3-tts", None))
+        self.assertEqual([k[0] for k in flows.flow_reads(report)], ["short-line"])
+
+    def test_the_kitten_voice_is_named_only_when_pushed(self):
+        with patch.object(flows, "git_head", return_value=""):
+            self.assertNotIn("FLOW_KITTEN_VOICE", flows.flow_defines("r", ["every-engine"]))
+            self.assertEqual(flows.flow_defines("r", ["every-engine"], kitten_voice=True)["FLOW_KITTEN_VOICE"],
+                             flows.KITTEN_VOICE_FILE)

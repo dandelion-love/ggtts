@@ -308,3 +308,70 @@ fn story_trace_reaches_required_event_instrument_without_changing_audio() {
     assert!(events.lines().any(|line| line.contains("\"ev\":\"emit\"")));
     assert!(events.lines().any(|line| line.contains("\"ev\":\"end\"")));
 }
+
+/// A read streamed by frame decodes inside each draw's generation: its trace writes the decoder's time there as
+/// `decode_in_generate`, in place of `decode`, and `render-timing` reports the read on it.
+#[test]
+fn a_read_streamed_by_frame_reports_its_render_timing() {
+    let root = std::env::temp_dir().join(format!("ggtts-frame-timing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let story = root.join("story.txt");
+    std::fs::write(&story, "A short story\nA short sentence. And then another one.").unwrap();
+    let trace = root.join("trace.jsonl");
+    let report = root.join("report");
+    let output = Command::new(env!("CARGO_BIN_EXE_ggtts-render"))
+        .env(
+            "GGTTS_INSTRUMENTS_DIR",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../instruments"),
+        )
+        .args(["--engine", "fake-latent", "--story"])
+        .arg(&story)
+        .arg("--out")
+        .arg(root.join("audio.flac"))
+        .args(["--stream-unit", "frame", "--stream-raw", "--stream"])
+        .arg(root.join("stream.wav"))
+        .arg("--trace")
+        .arg(&trace)
+        .arg("--report")
+        .arg(&report)
+        .args(["--instrument", "render-timing", "--require", "render-timing"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(&trace)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    let schema: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/ggtts-trace-3.schema.json")).unwrap(),
+    )
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for line in &lines {
+        let errors: Vec<String> = validator.iter_errors(line).map(|e| e.to_string()).collect();
+        assert!(errors.is_empty(), "{errors:?}\n{line}");
+    }
+    let draws = lines.iter().filter(|v| v["ev"] == "chunk_begin").count();
+    let stage = |name: &str| {
+        lines
+            .iter()
+            .filter(|v| v["ev"] == "timing" && v["stage"] == name)
+            .count()
+    };
+    assert!(draws > 0);
+    assert_eq!((stage("decode_in_generate"), stage("decode")), (draws, 0));
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(report.join("instruments/render-timing/envelope.json")).unwrap())
+            .unwrap();
+    assert_eq!(envelope["status"], "ok", "{envelope}");
+    let metrics = envelope["metrics"].as_array().unwrap();
+    for name in ["ttfa_ms", "render_ms", "render_rtf", "decode_ms_total"] {
+        assert!(
+            metrics.iter().find(|m| m["name"] == name).unwrap()["value"].is_number(),
+            "{name}: {envelope}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

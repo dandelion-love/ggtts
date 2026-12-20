@@ -24,7 +24,7 @@ case "$1" in
   -s) shift 2; case "$*" in
     *getprop*) printf '%s\\n' 'SM-X710' ;;
     *cpuinfo*) printf '%s\\n' "$FEATURES" ;;
-    *'test -s'*) [ -z "${ALREADY:-}" ] || printf '%s\\n' done ;;
+    *'.status'*) [ -z "${STATUS_LAST:-}" ] || printf '%s\\n' "$STATUS_LAST" ;;
     *'tail -1'*) printf '%s\\n' "${LAST:-exit=0}" ;;
     *'sha256sum /data'*) printf '%s  x\\n' "${DEVICE_HASH:-0}" ;;
   esac ;;
@@ -82,13 +82,25 @@ esac
         self.assertIn("sh voxcpm-bench.sh b-q8_0-s10-g1.0 b-q8_0.gguf 10 1.0", runs[5])
 
     def test_run_skips_what_is_done_and_reports_a_failed_run(self):
-        p = self.run_driver("run", MODEL_FILES="a.gguf", SETTINGS="10:2.0", ALREADY="1")
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertNotIn("sh voxcpm-bench.sh", self.calls())
+        for last in ("complete exit=0", "complete exit=1"):   # a finished run is a result, whatever its exit
+            with self.subTest(last=last):
+                self.log.unlink(missing_ok=True)
+                p = self.run_driver("run", MODEL_FILES="a.gguf", SETTINGS="10:2.0", STATUS_LAST=last)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertNotIn("sh voxcpm-bench.sh", self.calls())
+                self.assertIn("already run", p.stdout)
         self.log.unlink()
         p = self.run_driver("run", MODEL_FILES="a.gguf b.gguf", SETTINGS="10:2.0", LAST="exit=1")
         self.assertEqual(p.returncode, 1)
         self.assertEqual(self.calls().count("sh voxcpm-bench.sh"), 2)   # a failed model does not stop the next
+
+    def test_a_run_that_stopped_partway_runs_again(self):
+        # voxcpm-bench.sh writes status lines as it goes; without its closing line the run did not finish
+        p = self.run_driver("run", MODEL_FILES="a.gguf", SETTINGS="10:2.0",
+                            STATUS_LAST="parts-l2 rc=0 thermal_before=0 thermal_after=0")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.calls().count("sh voxcpm-bench.sh a-s10-g2.0 a.gguf 10 2.0"), 1)
+        self.assertIn("stopped partway", p.stdout)
 
     def test_a_model_is_pushed_only_when_its_hash_differs(self):
         models = self.root / "models"
@@ -102,6 +114,44 @@ esac
         p = self.run_driver("push-models", MODELS=str(models), MODEL_FILES="a.gguf", DEVICE_HASH="0")
         self.assertNotEqual(p.returncode, 0)   # pushed, and the stand-in's hash still differs: refused, not trusted
         self.assertIn("push a.gguf /data/local/tmp/voxcpm/models/a.gguf", self.calls())
+
+
+class DeviceHalf(unittest.TestCase):
+    """voxcpm-bench.sh itself, in a scratch folder with stand-ins for the two programs and dumpsys."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name)
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        for name, body in (("dumpsys", "printf 'Thermal Status: 0\\n'"),
+                           ("voxcpm_benchmark", "exit 0"),
+                           ("voxcpm_tts", '[ -n "${TTS_FAIL:-}" ] && exit 3; exit 0')):
+            f = bin_dir / name
+            f.write_text("#!/bin/sh\n" + body + "\n", newline="\n")
+            f.chmod(0o755)
+            if name != "dumpsys":
+                (self.dir / name).symlink_to(f)
+        for n in ("015", "060", "150", "100"):
+            (self.dir / f"text-{n}.txt").write_text("x")
+        (self.dir / "prompt.txt").write_text("x")
+        self.env = dict(os.environ, VOXCPM_DIR=str(self.dir), PATH=f"{bin_dir}:{os.environ['PATH']}")
+
+    def bench(self, **env):
+        p = subprocess.run(["sh", str(SCRIPT.with_name("voxcpm-bench.sh")), "t", "m.gguf", "10", "2.0"],
+                           env={**self.env, **env}, capture_output=True, text=True, timeout=60)
+        return p, (self.dir / "t.status").read_text().splitlines()
+
+    def test_the_closing_line_is_written_last_with_the_exit(self):
+        p, lines = self.bench()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(lines[-1], "complete exit=0")
+        self.assertEqual(len(lines), 6)   # two part runs, three reads, then the closing line
+        p, lines = self.bench(TTS_FAIL="1")
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(lines[-1], "complete exit=1")
+        self.assertEqual(sum(l.startswith("complete") for l in lines), 1)   # a rerun starts the file again
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:ffi';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
@@ -8,6 +9,39 @@ const valid =
     '''{"format":"ggtts-book-chapters/1","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"Hello"}],"chunks":[{"paragraph":0}]}]}''';
 
 void main() {
+  test('large inspection returns a scoped book from a worker', () async {
+    final caller = Isolate.current.controlPort;
+    final book = await AndroidEpubInspection.inspectBookInWorker(
+      'snapshot',
+      17,
+      inspectNative: (path, token) {
+        if (Isolate.current.controlPort == caller ||
+            token != 17 ||
+            path != 'snapshot') {
+          throw StateError('expected worker inspection');
+        }
+        final chapter =
+            '{"title":"Two","skippable":false,"blocks":[{"text":"${'x' * 1000}"}],"chunks":[{"paragraph":0}]}';
+        final prefix = valid.substring(0, valid.length - 2);
+        return '$prefix${',$chapter' * 1000}]}';
+      },
+    );
+    expect(book.chapterTitles, hasLength(1001));
+    expect(book.chapterText(0), 'Hello');
+    expect(book.chapterText(1000), 'x' * 1000);
+  });
+
+  test('worker propagates malformed inspection results', () async {
+    await expectLater(
+      AndroidEpubInspection.inspectBookInWorker(
+        'snapshot',
+        17,
+        inspectNative: (_, _) => '{',
+      ),
+      throwsFormatException,
+    );
+  });
+
   test(
     'cancel fences late success and retains token until worker returns',
     () async {

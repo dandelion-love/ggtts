@@ -11,6 +11,112 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.1.0 (2026-12-20)
+
+VoxCPM joins Qwen3-TTS and Kitten-TTS 2 as a third engine. The reader can install VoxCPM2 (multilingual, 48 kHz, 1.52 GB) or VoxCPM 1.5 (Chinese and English, 0.61 GB) and read with a voice cloned from a saved clip. The reader now refuses a download that does not fit the chosen folder, naming what is needed and what is free.
+
+The reader offers a clip voice only while a model of the engine it was made for is loaded. Switching to another engine's model selects that model's default voice and says so; switching back selects the clip voice again. Before, the clip voice stayed selected and the read failed.
+
+The reader imports a FLAC or WAV reference clip that the phone's own player cannot play: the clip's length is read from its header. Android's player refuses some valid FLAC files, which stopped the import on a Galaxy Z Fold3. A preview that cannot play now says so, and the clip stays imported. A WAV or FLAC whose header is missing or cut short is refused with a message naming the format.
+
+A LiteRT export given as an open descriptor, as Android gives a file in a folder picked with the system picker, keeps its CPU weight cache: the cache is keyed through the descriptor, by the file it points at, so a later load maps the packed weights instead of packing them again. Before, such an export got no cache.
+
+On Android, VoxCPM loads from a folder picked with the system picker. The app hands such a file over as an open descriptor (`/proc/self/fd/<n>`), and VoxCPM opened that path again, which Android refuses for a file the app may not read directly, so the load failed with "Permission denied". It now reads through the descriptor, as Qwen3-TTS and Kitten-TTS 2 already did. Loads by an ordinary path are unchanged.
+
+VoxCPM renders about 1.5 times as fast on ARM phones. On a CPU with dot product, its 4-bit and 5-bit weights now run through ggml's blocked kernels, as Qwen3-TTS's q4_0 and q8_0 weights already do. On a Galaxy Z Fold3 the flow head went from 57 to 35 ms per call, and a render from 8.6 to 5.7 times real time. The weights and their precision are unchanged, but the arithmetic is not, so output on such phones differs from earlier releases while staying repeatable. `GGTTS_CPU_REPACK=0` restores the earlier path. Desktop x86 output is unchanged.
+
+VoxCPM2's LiteRT flow head now loads on phones whose CPU flow head differs a little more from the desktop's. Its load check allows a difference of 1e-1, up from 2e-2, which a correct export on a Galaxy Z Fold3 exceeded (2.05e-2). The new figure sits between what correct exports reach and what a planted fault does (0.77 at the smallest), so a flow head with other weights (0.78) or LiteRT's GPU at fp16 (1.68) is still refused.
+
+The model catalog now states the memory a load needs for every release, so the reader's low-memory warning also covers the 0.6B Cantonese model (about 2.0 GB) and the Cantonese Kitten-TTS 2 model (about 3.6 GB). Each figure is the peak resident memory of a load and a 20-character read on a desktop CPU with 4 threads.
+
+A LiteRT CPU load that names a cache folder keys its weight cache on the export's full path and on a sample of its content, as well as its size and modification time. Two exports with the same file name in different folders no longer replace each other's cache on every load, and an export rewritten in place gets a new cache instead of loading the old packed weights. Caches in the older naming are removed on the first load and rebuilt once.
+
+On Android, a LiteRT runtime (`litert-cpu`, `litert-gpu`, `litert-gpu-fp16`) no longer crashes when a thread that ran a model exits after the model is released. LiteRT's runtime and its GPU accelerator library, which LiteRT loads even for a CPU model, now stay loaded for the life of the process. Before, the accelerator's thread-exit cleanup ran after it was unloaded and the process died with a segmentation fault, after the audio was made but before it was written.
+
+### Measured speed
+
+On an unfolded Galaxy Z Fold3, all 14 device flows pass on this release candidate (ad21f65d). They download every engine's model into a picked folder, then read, replay and save from it, and they import a voice clip as WAV and as FLAC. The maintainer waived the live-read speed limits and the Galaxy Z Fold5 and Galaxy Tab S9 benchmarks for this release. Speed figures for other phones are not claimed. See the [results and exception](https://github.com/dandelion-love/ggtts/releases/download/v1.1.0/benchmark-waiver.md).
+
+VoxCPM on a phone is much slower than real time: on the Galaxy Z Fold3, VoxCPM2's 4-bit model takes about 5.7 seconds per second of audio, so a live read pauses while it renders. Render a passage, then play it.
+
+### What v1.1.0 supports
+
+- VoxCPM2 and VoxCPM 1.5 on the CPU (ggml), through every scheduler, in the CLI, the library and the Android reader.
+- A voice cloned from a saved clip, with or without its transcript as the model needs, imported as WAV or FLAC.
+- In the reader: choosing the engine and the voice, and refusing a download that does not fit the chosen folder.
+- VoxCPM's faster ARM path (ggml's blocked kernels) on phones with dot product.
+
+### Optional, not on by default
+
+- VoxCPM2's LiteRT audio decoder and flow head. They need separate export files, made with the scripts in `scripts/litert/`, and the reader does not offer them ([#1164](https://github.com/dandelion-love/ggtts/issues/1164)).
+
+### Known limitations
+
+- Speed was measured on one phone, a Galaxy Z Fold3. The Galaxy Z Fold5 and Galaxy Tab S9 runs are not done ([#1151](https://github.com/dandelion-love/ggtts/issues/1151), [#1165](https://github.com/dandelion-love/ggtts/issues/1165)), nor the memory warning before a load on a Fold5 and the audio-settings check on a Tab S9 ([#1211](https://github.com/dandelion-love/ggtts/issues/1211), [#823](https://github.com/dandelion-love/ggtts/issues/823)).
+- The ARM speed-up above was measured only on a phone with dot product and no int8 matrix multiply (Snapdragon 888, 8x4 kernels). Newer phones such as the Fold5 and Tab S9 use the 8x8 kernels, which were not measured.
+- In the reader, choosing the `litert-cpu` decoder for a catalog model is refused, since no catalog file runs on it. The offered fallback, "Use the ggml decoder", restores the default decoder rather than ggml ([#1269](https://github.com/dandelion-love/ggtts/issues/1269)).
+- How VoxCPM2 uses a clip's transcript by default, and whether its 4-bit audio decoder ships, wait on listening checks; this release keeps the current defaults ([#1209](https://github.com/dandelion-love/ggtts/issues/1209), [#1214](https://github.com/dandelion-love/ggtts/issues/1214)). The LiteRT flow export matched to the 4-bit model is not shipped ([#1238](https://github.com/dandelion-love/ggtts/issues/1238)).
+
+### A third engine: VoxCPM
+
+- `--engine voxcpm` renders with VoxCPM 1.5 or VoxCPM2 from one GGUF (`--model`), in the layout of
+  [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF). The file says which version it is. It runs on
+  the CPU, through the same chunking, judging, trimming and joining as the other engines, and `ggtts-render
+  --version` lists it in a build with engines. With no `--model` it downloads VoxCPM2's 4-bit file once (`voxcpm2-2b-q4k`, 1.52 GB, Apache-2.0) and verifies
+  it; `--model voxcpm-1.5-0.8b-q4k` names VoxCPM 1.5's (0.61 GB). A path is used as given.
+- It takes `--flow-steps` (1 to 100, unset 10), `--flow-guidance` (1 to 10, unset the file's own scale; 1 turns
+  guidance off and halves the solver's work), `--temperature`, `--max-frames` or `--max-audio-s`, and a seed. It
+  takes no style instruction, steering or speaker, and refuses each by name.
+- `--voice` (`load.voice`) clones a voice from a recorded clip, 1 to 30 seconds of WAV or FLAC at any sample rate.
+  Given the clip alone, VoxCPM2 takes its voice as a reference. Given a record of the clip and what is said in it
+  (`{"format": "ggtts-voxcpm-voice-v1", "clip": "me.wav", "transcript": "..."}`), either version continues the
+  clip, which also carries its language and accent. VoxCPM 1.5 needs the transcript and says so without one.
+  A record may name the use itself, `"use": "reference"`, `"continuation"` or `"both"` (VoxCPM2 hears the clip
+  ahead of the text and continues it too); a use the model or the record cannot serve is refused, saying why.
+- The clip is encoded once. The result is kept beside the clip in a file named for the clip's content, the model
+  and the use (`me.wav.<clip>-<model>-reference.voxcpm`), and later loads read it. Delete it freely.
+- The capability statement gains `reference`: whether an engine that clones from a clip needs its transcript, and
+  the sample rate it reads a clip at. The Android reader records a new reference at the loaded engine's rate.
+- The reader lists VoxCPM's two releases with the others and installs them by the same download flow. A saved
+  reference voice is used by VoxCPM as its clip and transcript (WAV or FLAC), and a new reference may leave the
+  transcript out when the loaded engine does not need one. Flow steps and flow guidance appear in settings when
+  the loaded engine declares a flow, within the range it states.
+- The model catalog marks one release as the default a model picker starts on, though each engine may have a
+  default of its own.
+- `--stream-unit frame` plays a chunk as it is made: the decoder is causal, so the audio is the same samples as the
+  chunk decoded whole.
+- It runs every scheduler. `--scheduler overlapped` decodes a chunk on its own thread while the next is drawn, and is
+  what `auto` picks. `--scheduler batched` draws four chunks a pass, a chunk that stops handing its row to the next,
+  and decodes each row patch by patch as it is made (`--batch-decode carried`, which `auto` picks). A chunk drawn in
+  a batch is the chunk drawn alone. On a desktop CPU a batched story read 19% faster than a sequential one on VoxCPM
+  1.5 and 11% faster on VoxCPM2, most of it from decoding on another thread; `crates/ggtts-voxcpm/DESIGN.md` has the
+  timings for one, two and four rows.
+- Its story profile is a draft (`draft/voxcpm`); `crates/ggtts-voxcpm/DESIGN.md` says where each number comes from.
+- `--temperature` and `--max-frames` were Qwen3-TTS's alone and are now refused by an engine that does not declare
+  them naming both engines that do.
+- `--decoder-threads` (`load.decoder_threads`) now sets VoxCPM's audio decoder threads too, under the same cap as
+  Qwen3-TTS's: the decoder and generation together ask for no more CPUs than the process may use, since they run at
+  once. Unset is `--threads`, capped. Before, VoxCPM refused the option and its decoder took `--threads` uncapped
+  beside generation, asking for twice the CPUs on a phone.
+- `ggtts-render --version` lists `cuda` only for an engine that runs on it: a CUDA build lists `engine voxcpm
+  backends cpu`, where it listed `cpu,cuda` for an engine that refuses `--device cuda`.
+- A read streamed by frame (`--stream-unit frame`) now reports `render-timing`. Its trace writes each draw's decoder
+  time as a `timing` line of stage `decode_in_generate`, in place of `decode`, since the decode runs inside the
+  generate stage. `decode_ms_total` counts either kind. Before, the instrument was skipped for every such read.
+- In a build with LiteRT (the `litert` feature), VoxCPM2's audio decoder can run on LiteRT: give its stateful export
+  (`scripts/litert/voxcpm_vae_export.py`) as `--codec-litert`, and `--codec-runtime` takes `litert-cpu`,
+  `litert-gpu` or `litert-gpu-fp16` as for Qwen3-TTS. Unset, it tries the GPU runtimes, then ggml. A LiteRT decoder
+  must decode three fixed blocks within 1e-2 of the ggml decoder before it is used, and the engine's `backend` names
+  the runtime it chose. Without `--codec-litert` nothing changes.
+- VoxCPM2's flow head can run on LiteRT too: give its export (`scripts/litert/voxcpm_flow_export.py`) as `--file
+  flow_litert=PATH`, and it follows `--codec-runtime` as the decoder does. It must answer fixed inputs within 2e-2
+  of the ggml flow head, for one row and four, before it is used, and the engine's `backend` names it
+  (`+flow-litert-cpu`). Without the file nothing changes.
+- On the CPU, VoxCPM's LiteRT decoder and flow head keep their packed weights under the cache root's `litert/`
+  (`load.cache_dir`), as Qwen3-TTS's decoder does, so a later load maps them instead of packing them again. The
+  LiteRT decoder now takes the thread count the ggml decoder would take beside generation, so the two no longer ask
+  for more CPUs than the process has. The samples are unchanged.
+
 ## v1.0.14 (2026-12-19)
 
 The reader shows the duration after Speak, Render and Save. You can seek to a position before pressing Play.

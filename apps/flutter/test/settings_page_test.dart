@@ -937,4 +937,132 @@ void main() {
       }
     },
   );
+
+  const FlowRange flow = (
+    minSteps: 1,
+    maxSteps: 100,
+    minGuidance: 1,
+    maxGuidance: 10,
+    defaultSteps: 10,
+    defaultGuidance: 2,
+  );
+
+  testWidgets('flow settings appear only for an engine that declares a flow', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final root = Directory.systemTemp.createTempSync('ggtts-flow-');
+    addTearDown(() => root.delete(recursive: true));
+    final model = File('${root.path}/voxcpm.gguf')..writeAsStringSync('model');
+    Map<String, Object?> saved() => {
+      'load': {'engine': 'voxcpm', 'model': model.path},
+    };
+
+    // No engine loaded, or one with no flow: nothing is offered.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(
+          store: FakeStore()..document = saved(),
+          loadModels: testModels,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('flow_steps')), findsNothing);
+    expect(find.byKey(const Key('flow_guidance')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+
+    // The loaded engine declares a flow: its range and its own values show,
+    // and what is typed is saved as the two load options.
+    final store = FakeStore()..document = saved();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(
+          store: store,
+          loadModels: testModels,
+          flow: flow,
+          flowEngine: 'voxcpm',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Flow steps, 1 to 100 (blank for 10)'), findsOneWidget);
+    expect(find.text('Flow guidance, 1 to 10 (blank for 2)'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('flow_steps')), '500');
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Flow steps must be a whole number from 1 to 100.'),
+      findsOneWidget,
+    );
+    expect((store.document['load'] as Map).containsKey('flow_steps'), isFalse);
+    await tester.enterText(find.byKey(const Key('flow_steps')), '6');
+    await tester.enterText(find.byKey(const Key('flow_guidance')), '1.5');
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    final load = store.document['load'] as Map;
+    expect(load['flow_steps'], 6);
+    expect(load['flow_guidance'], 1.5);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('flow settings are dropped for a model of another engine', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    // The saved model is the published Qwen3-TTS default while the loaded
+    // engine was a flow engine: Qwen3-TTS would refuse the two options.
+    final store = FakeStore()
+      ..document = {
+        'load': {'flow_steps': 6, 'flow_guidance': 1.5, 'threads': 2},
+      };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(
+          store: store,
+          loadModels: testModels,
+          flow: flow,
+          flowEngine: 'voxcpm',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('flow_steps')), findsNothing);
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+    final load = store.document['load'] as Map;
+    expect(load.containsKey('flow_steps'), isFalse);
+    expect(load.containsKey('flow_guidance'), isFalse);
+    expect(load['threads'], 2);
+  });
+
+  test('an engine states its flow range, or has none', () {
+    expect(flowOf(null), isNull);
+    expect(flowOf({'flow': null}), isNull);
+    expect(
+      flowOf({
+        'flow': {
+          'steps': [1, 100],
+        },
+      }),
+      isNull,
+    );
+    final read = flowOf({
+      'flow': {
+        'steps': [1, 100],
+        'guidance': [1.0, 10],
+        'default_steps': 10,
+        'default_guidance': 2.0,
+      },
+    });
+    expect(read, flow);
+    expect(engineLabel('voxcpm'), 'VoxCPM');
+  });
 }

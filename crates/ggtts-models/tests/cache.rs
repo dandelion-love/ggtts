@@ -121,6 +121,7 @@ fn defaults(files: Vec<Pinned>) -> &'static Defaults {
         files: Box::leak(files.into_boxed_slice()),
         speakers: &[],
         default_speaker: None,
+        memory: None,
     }))
 }
 

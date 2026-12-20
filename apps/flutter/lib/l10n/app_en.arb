@@ -1526,6 +1526,13 @@
   "referenceLength": "This clip is unusually short or long. A clear 5–10 second sample is a good starting point.",
   "referenceSave": "Save reference",
   "referenceContinue": "Continue",
+  "referencePreviewUnavailable": "This phone cannot play this file, but it is imported and the model can still read it.",
+  "referenceInvalidHeader": "Could not read this {format} file: its header is missing or cut short. Try another file.",
+  "@referenceInvalidHeader": {
+    "placeholders": {
+      "format": {"type": "String"}
+    }
+  },
   "referenceInvalid": "Could not read this recording. Try another file.",
   "referenceTooLarge": "Choose a file smaller than 32 MB.",
   "referenceUnsupported": "Choose a WAV, M4A, FLAC or MP3 file.",

@@ -30,6 +30,7 @@ class MemoryStore extends VoiceStore {
 class FakeSound extends ReferenceAudio {
   int picks = 0, plays = 0;
   bool allow = true;
+  bool playFails = false;
   @override
   Future<bool> start() async => allow;
   @override
@@ -41,6 +42,8 @@ class FakeSound extends ReferenceAudio {
   @override
   Future<void> play(VoiceSample s, void Function() done) async {
     plays++;
+    // ReferenceAudio.play's answer when the phone's player refuses the clip.
+    if (playFails) throw const FormatException('preview');
   }
 }
 
@@ -266,6 +269,38 @@ void main() {
     await tap(t, 'Save reference');
     expect(store.entries.single.sample.path, 'file2.flac');
     expect(store.entries.single.transcript, 'Corrected');
+  });
+  testWidgets('A clip the phone cannot preview still imports (#1257)', (
+    t,
+  ) async {
+    await show(t);
+    sound.playFails = true;
+    await tap(t, 'Import a recording');
+    await t.enterText(find.byType(TextField), referencePrompts[2]);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.pumpAndSettle();
+    await tap(t, 'Choose audio file');
+    await t.tap(find.byTooltip('Play recording').first);
+    await t.pumpAndSettle();
+    expect(sound.plays, 1);
+    expect(
+      find.text(
+        'This phone cannot play this file, but it is imported and the model '
+        'can still read it.',
+      ),
+      findsOneWidget,
+    );
+    await t.scrollUntilVisible(
+      find.text('Continue'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tap(t, 'Continue');
+    await t.enterText(find.byType(TextField).first, 'Morning');
+    await t.tap(find.byType(Checkbox));
+    await t.pumpAndSettle();
+    await tap(t, 'Save reference');
+    expect(store.entries.single.sample.path, 'file1.flac');
   });
   testWidgets('An empty transcript cannot advance after importing a clip', (
     t,

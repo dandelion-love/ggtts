@@ -710,6 +710,16 @@ Map<String, Object?> chooseRelease(
 /// it into the picked model folder when it is not there, waits for the load,
 /// and checks the page loaded [model]'s engine.
 Future<void> openRelease(Driver d, PublishedModel model) async {
+  // The flow already runs a reader on the old settings. Starting another
+  // in its place would keep its state, model and all: unmount it, wait for
+  // its worker to give up the model, then start one that reads the settings.
+  await d.discard();
+  await d.tester.pumpWidget(const SizedBox());
+  await d.tester.runAsync(
+    () => ResidentWorkerClient.settleForTesting().timeout(
+      const Duration(seconds: 60),
+    ),
+  );
   await d.start();
   final i = await d.waitAny(
     [
@@ -1332,14 +1342,6 @@ void main() {
           );
         } catch (_) {}
       }
-      // Each release gets a fresh reader, as after a settings change.
-      await d.discard();
-      await d.tester.pumpWidget(const SizedBox());
-      await d.tester.runAsync(
-        () => ResidentWorkerClient.settleForTesting().timeout(
-          const Duration(seconds: 60),
-        ),
-      );
     }
     d.record.notes.add('engines: ${engines.join(', ')}');
     if (failures.isNotEmpty) {

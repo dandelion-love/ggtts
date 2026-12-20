@@ -23,7 +23,10 @@ fn chunk_seeds(doc: &str) -> Vec<u64> {
         story_id: "read",
         salt: &render.seed_salt,
     };
-    plan.iter().enumerate().map(|(i, c)| seeds.seed(i, &c.text, 0)).collect()
+    plan.iter()
+        .enumerate()
+        .map(|(i, c)| seeds.seed(i, &c.text, 0))
+        .collect()
 }
 
 #[test]

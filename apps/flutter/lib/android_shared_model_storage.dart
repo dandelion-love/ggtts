@@ -181,11 +181,21 @@ class AndroidSharedModelLease implements SharedModelLeaseHandle {
 
 /// A single temporary document in a user-granted Android document tree.
 /// The native side independently verifies size and SHA-256 before publishing.
-class AndroidSharedModelTransaction implements ModelWriteTransaction {
-  AndroidSharedModelTransaction._(this._channel, this._tree, this._token);
+class AndroidSharedModelTransaction implements ResumableModelWriteTransaction {
+  AndroidSharedModelTransaction._(
+    this._channel,
+    this._tree,
+    this._token, [
+    this.kept = 0,
+  ]);
   final MethodChannel _channel;
   final Uri _tree;
   final String _token;
+
+  /// The bytes an earlier interrupted transfer of this pin kept, which this
+  /// one continues after. Zero unless begun resumable.
+  @override
+  final int kept;
   bool _closed = false;
   bool _busy = false;
 
@@ -193,9 +203,33 @@ class AndroidSharedModelTransaction implements ModelWriteTransaction {
     required Uri tree,
     required PublishedModelFile file,
     MethodChannel channel = const MethodChannel('ggtts/shared_model_storage'),
+    bool resumable = false,
   }) async {
     if (tree.scheme != 'content' || tree.authority.isEmpty) {
       throw ArgumentError.value(tree, 'tree', 'Expected a document tree URI');
+    }
+    if (resumable) {
+      // The partial is named for the pin, so a retry in any later process
+      // finds it, and a second writer of the same pin is refused.
+      final begun = await channel.invokeMapMethod<String, Object?>('begin', {
+        'tree': tree.toString(),
+        'filename': file.filename,
+        'size': file.sizeBytes,
+        'sha256': file.sha256,
+        'resumable': true,
+      });
+      final token = begun?['token'];
+      final kept = begun?['kept'];
+      if (token is! String ||
+          !RegExp(r'^[0-9a-f-]{36}$').hasMatch(token) ||
+          kept is! int ||
+          kept < 0 ||
+          kept >= file.sizeBytes) {
+        throw StateError(
+          'The document provider did not start a model transfer.',
+        );
+      }
+      return AndroidSharedModelTransaction._(channel, tree, token, kept);
     }
     final token = await channel.invokeMethod<String>('begin', {
       'tree': tree.toString(),
@@ -248,10 +282,18 @@ class AndroidSharedModelTransaction implements ModelWriteTransaction {
   });
 
   @override
-  Future<void> abort() async {
+  Future<void> abort() => _end(keep: false);
+
+  @override
+  Future<void> keep() => _end(keep: true);
+
+  Future<void> _end({required bool keep}) async {
     if (_closed) return;
     await _perform(() async {
-      await _channel.invokeMethod<void>('abort', {'token': _token});
+      await _channel.invokeMethod<void>('abort', {
+        'token': _token,
+        if (keep) 'keep': true,
+      });
       _closed = true;
     });
   }

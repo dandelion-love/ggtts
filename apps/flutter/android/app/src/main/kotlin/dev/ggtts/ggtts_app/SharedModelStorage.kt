@@ -38,18 +38,29 @@ internal class SharedModelStorage(private val resolver: ContentResolver, private
                             requireNotNull(call.argument<Number>("size")).toLong(),
                             requireNotNull(call.argument<String>("sha256")),
                         )
-                        "begin" -> transactions.begin(
-                            requireNotNull(call.argument<String>("tree")),
-                            requireNotNull(call.argument<String>("filename")),
-                            requireNotNull(call.argument<Number>("size")).toLong(),
-                            requireNotNull(call.argument<String>("sha256")),
-                        )
+                        "begin" -> if (call.argument<Boolean>("resumable") == true) {
+                            transactions.begin(
+                                requireNotNull(call.argument<String>("tree")),
+                                requireNotNull(call.argument<String>("filename")),
+                                requireNotNull(call.argument<Number>("size")).toLong(),
+                                requireNotNull(call.argument<String>("sha256")),
+                                resumable = true,
+                            ).let { mapOf("token" to it.token, "kept" to it.kept) }
+                        } else {
+                            transactions.begin(
+                                requireNotNull(call.argument<String>("tree")),
+                                requireNotNull(call.argument<String>("filename")),
+                                requireNotNull(call.argument<Number>("size")).toLong(),
+                                requireNotNull(call.argument<String>("sha256")),
+                            )
+                        }
                         "write" -> { transactions.write(requireNotNull(call.argument<String>("token")),
                             requireNotNull(call.argument<ByteArray>("bytes"))); null }
                         "commit" -> transactions.commit(requireNotNull(call.argument<String>("token"))).also {
                             if (diagnostics) diagnosticDocuments.add(it)
                         }
-                        "abort" -> { transactions.abort(requireNotNull(call.argument<String>("token"))); null }
+                        "abort" -> { transactions.abort(requireNotNull(call.argument<String>("token")),
+                            keep = call.argument<Boolean>("keep") == true); null }
                         "openLease" -> {
                             val files = requireNotNull(call.argument<List<*>>("files")).map { raw ->
                                 val item = raw as Map<*, *>

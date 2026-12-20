@@ -10,11 +10,27 @@ internal interface PendingSharedModel {
     fun verify(size: Long, sha256: String): Boolean
     fun publish(name: String): String
     fun discard()
+    /** Close the document and leave its bytes in place, for a later transfer to continue. */
+    fun keep() = discard()
+    /** The bytes the document held when it was opened: more than zero only for one reopened to continue. */
+    val kept: Long get() = 0
 }
 
 internal fun interface SharedModelBackend {
     fun create(tree: String, temporaryName: String): PendingSharedModel
+    /** Reopen an existing temporary document to append to it, or null if there is none. */
+    fun resume(tree: String, temporaryName: String): PendingSharedModel? = null
 }
+
+/**
+ * The temporary name a resumable transfer of one pinned file uses, the same in every process, so a retry after a
+ * dropped connection or a killed app finds the bytes already kept. It starts with a dot and ends `.part`, so the
+ * folder's model discovery never takes it for a model.
+ */
+internal fun resumableName(size: Long, sha256: String) = ".ggtts-${sha256.take(16)}-$size.part"
+
+/** What `begin` answers: the transfer's token and how many bytes it continues from. */
+internal data class Begun(val token: String, val kept: Long)
 
 /** Serial use: the caller must serialize every operation and lifecycle close. */
 internal class SharedModelTransactions(private val backend: SharedModelBackend) {
@@ -23,23 +39,50 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
         val finalName: String,
         val size: Long,
         val sha256: String,
+        val temporaryName: String,
         val hash: MessageDigest = MessageDigest.getInstance("SHA-256"),
         var written: Long = 0,
         var failed: Boolean = false,
+        // Continued from bytes an earlier transfer kept: the in-memory hash never saw them, so only the stored
+        // document's own verification (which reads every byte) decides.
+        val resumed: Boolean = false,
     )
     private val pending = mutableMapOf<String, Pending>()
     private var closed = false
 
-    fun begin(tree: String, filename: String, size: Long, sha256: String): String {
+    fun begin(tree: String, filename: String, size: Long, sha256: String): String =
+        begin(tree, filename, size, sha256, resumable = false).token
+
+    /**
+     * Start a transfer. A resumable one keeps its bytes under [resumableName] when it is interrupted, and continues
+     * from them when begun again. Only one transfer may write a given pin's partial at a time: a second is refused,
+     * never interleaved.
+     */
+    fun begin(tree: String, filename: String, size: Long, sha256: String, resumable: Boolean): Begun {
         check(!closed && pending.size < 4)
         require(filename.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,180}")))
         require(size > 0 && sha256.matches(Regex("[0-9a-f]{64}")))
         val token = UUID.randomUUID().toString()
-        val temporaryName = ".ggtts-$token.part"
         val finalName = "ggtts-${sha256.take(12)}-$token-$filename"
-        val document = backend.create(tree, temporaryName)
-        pending[token] = Pending(document, finalName, size, sha256)
-        return token
+        if (!resumable) {
+            val temporaryName = ".ggtts-$token.part"
+            pending[token] = Pending(backend.create(tree, temporaryName), finalName, size, sha256, temporaryName)
+            return Begun(token, 0)
+        }
+        val temporaryName = resumableName(size, sha256)
+        check(pending.values.none { it.temporaryName == temporaryName }) {
+            "Another transfer is already writing this model"
+        }
+        val reopened = backend.resume(tree, temporaryName)
+        if (reopened != null && reopened.kept in 1 until size) {
+            pending[token] = Pending(reopened, finalName, size, sha256, temporaryName,
+                written = reopened.kept, resumed = true)
+            return Begun(token, reopened.kept)
+        }
+        // Nothing usable kept: an empty or overlong partial starts again from zero.
+        reopened?.discard()
+        pending[token] = Pending(backend.create(tree, temporaryName), finalName, size, sha256, temporaryName)
+        return Begun(token, 0)
     }
 
     fun write(token: String, bytes: ByteArray) {
@@ -64,7 +107,7 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
         val item = checkNotNull(pending[token])
         check(!closed && !item.failed)
         val digest = item.hash.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        if (item.written != item.size || digest != item.sha256) {
+        if (item.written != item.size || (!item.resumed && digest != item.sha256)) {
             item.failed = true
             error("Model does not match its pinned size and SHA-256")
         }
@@ -77,15 +120,24 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
         }
     }
 
-    fun abort(token: String) {
+    /** End a transfer: delete its document, or with [keep] leave the bytes for a later transfer to continue. */
+    fun abort(token: String, keep: Boolean = false) {
         val item = checkNotNull(pending[token])
-        item.document.discard()
+        // Forgotten only once its document is closed or deleted, so a failed cleanup can be retried.
+        if (keep && !item.failed) item.document.keep() else item.document.discard()
         pending.remove(token)
     }
 
     fun close() {
         closed = true
-        for (item in pending.values) runCatching { item.document.discard() }
+        // A resumable transfer's bytes outlive the app's storage channel, as they outlive a killed process.
+        for (item in pending.values) runCatching {
+            if (item.temporaryName == resumableName(item.size, item.sha256) && !item.failed) {
+                item.document.keep()
+            } else {
+                item.document.discard()
+            }
+        }
         pending.clear()
     }
 }

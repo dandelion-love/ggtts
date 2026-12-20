@@ -119,4 +119,86 @@ class SharedModelTransactionsTest {
         expectFailure { tx.begin("tree", "model.gguf", 1, "bad") }
         assertEquals(0, creates)
     }
+
+    /** A folder of named temporary documents that outlive a transfer, as a document provider's do. */
+    private class Folder : SharedModelBackend {
+        val docs = mutableMapOf<String, Document>()
+        var kept = mutableMapOf<String, Boolean>()
+        override fun create(tree: String, temporaryName: String): PendingSharedModel =
+            Document().also { docs[temporaryName] = it }.let { doc -> tracked(temporaryName, doc, 0) }
+        override fun resume(tree: String, temporaryName: String): PendingSharedModel? {
+            val doc = docs[temporaryName] ?: return null
+            return tracked(temporaryName, doc, doc.bytes.size().toLong())
+        }
+        private fun tracked(name: String, doc: Document, from: Long) = object : PendingSharedModel by doc {
+            override val kept: Long = from
+            override fun keep() { this@Folder.kept[name] = true }
+            override fun discard() { doc.discard(); docs.remove(name) }
+        }
+    }
+
+    @Test fun an_interrupted_transfer_keeps_its_bytes_and_the_next_continues_from_them() {
+        val folder = Folder()
+        val tx = SharedModelTransactions(folder)
+        val bytes = "model contents for a resumed transfer".toByteArray()
+        val pin = digest(bytes)
+        val first = tx.begin("tree", "model.gguf", bytes.size.toLong(), pin, resumable = true)
+        assertEquals(0L, first.kept)
+        tx.write(first.token, bytes.copyOfRange(0, 10))
+        tx.abort(first.token, keep = true)
+        assertEquals(setOf(resumableName(bytes.size.toLong(), pin)), folder.docs.keys)
+
+        val second = tx.begin("tree", "model.gguf", bytes.size.toLong(), pin, resumable = true)
+        assertEquals(10L, second.kept)
+        tx.write(second.token, bytes.copyOfRange(10, bytes.size))
+        assertTrue(tx.commit(second.token).startsWith("content://test/ggtts-"))
+        assertArrayEquals(bytes, folder.docs.values.single().bytes.toByteArray())
+    }
+
+    @Test fun a_second_writer_for_the_same_model_is_refused_while_the_first_runs() {
+        val folder = Folder()
+        val tx = SharedModelTransactions(folder)
+        val bytes = "model contents".toByteArray()
+        val first = tx.begin("tree", "model.gguf", bytes.size.toLong(), digest(bytes), resumable = true)
+        tx.write(first.token, bytes.copyOfRange(0, 4))
+        expectFailure { tx.begin("tree", "model.gguf", bytes.size.toLong(), digest(bytes), resumable = true) }
+        // The first writer's bytes are untouched by the refused second.
+        tx.write(first.token, bytes.copyOfRange(4, bytes.size))
+        tx.commit(first.token)
+        assertArrayEquals(bytes, folder.docs.values.single().bytes.toByteArray())
+        // Once it has ended, the model can be transferred again.
+        tx.begin("tree", "model.gguf", bytes.size.toLong(), digest(bytes), resumable = true)
+    }
+
+    @Test fun cancelling_deletes_the_kept_bytes() {
+        val folder = Folder()
+        val tx = SharedModelTransactions(folder)
+        val bytes = "model contents".toByteArray()
+        val first = tx.begin("tree", "model.gguf", bytes.size.toLong(), digest(bytes), resumable = true)
+        tx.write(first.token, bytes.copyOfRange(0, 4))
+        tx.abort(first.token, keep = true)
+        val second = tx.begin("tree", "model.gguf", bytes.size.toLong(), digest(bytes), resumable = true)
+        assertEquals(4L, second.kept)
+        tx.abort(second.token)
+        assertTrue(folder.docs.isEmpty())
+        assertEquals(0L, tx.begin("tree", "model.gguf", bytes.size.toLong(), digest(bytes), resumable = true).kept)
+    }
+
+    @Test fun kept_bytes_from_content_that_has_since_changed_fail_verification_and_are_never_published() {
+        val folder = Folder()
+        val tx = SharedModelTransactions(folder)
+        val old = "old model contents!!".toByteArray()
+        val new = "new model contents!!".toByteArray()
+        val pin = digest(new)
+        val first = tx.begin("tree", "model.gguf", new.size.toLong(), pin, resumable = true)
+        tx.write(first.token, old.copyOfRange(0, 8))
+        tx.abort(first.token, keep = true)
+        val second = tx.begin("tree", "model.gguf", new.size.toLong(), pin, resumable = true)
+        tx.write(second.token, new.copyOfRange(8, new.size))
+        expectFailure { tx.commit(second.token) }
+        assertFalse(folder.docs.values.single().published)
+        // A failed transfer is never kept: the next starts from zero.
+        tx.abort(second.token, keep = true)
+        assertEquals(0L, tx.begin("tree", "model.gguf", new.size.toLong(), pin, resumable = true).kept)
+    }
 }

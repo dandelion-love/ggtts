@@ -295,7 +295,7 @@
   "readerModelDownloadsChannel": "模型下載",
   "readerModelDownloadTitle": "下載模型",
   "readerDownloadInterruptedStatus": "模型下載中斷。",
-  "readerDownloadInterrupted": "下載於 {received} / {total} MB 時中斷。按「繼續下載」會由頭再下載。",
+  "readerDownloadInterrupted": "下載於 {received} / {total} MB 時中斷。按「繼續下載」會由中斷處繼續。",
   "readerUseFastestScheduler": "使用最快的可用排程器",
   "readerUseDefaultDecoder": "使用預設解碼器",
   "readerChooseModel": "選擇模型或檔案",

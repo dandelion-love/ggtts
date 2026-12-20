@@ -79,8 +79,14 @@ impl Backend {
             if !fallback.is_null() {
                 list.push(fallback);
             }
-            let sched =
-                g::ggml_backend_sched_new(list.as_mut_ptr(), ptr::null_mut(), list.len() as i32, GRAPH_SIZE, false, true);
+            let sched = g::ggml_backend_sched_new(
+                list.as_mut_ptr(),
+                ptr::null_mut(),
+                list.len() as i32,
+                GRAPH_SIZE,
+                false,
+                true,
+            );
             if sched.is_null() {
                 g::ggml_backend_free(backend);
                 if !fallback.is_null() {

@@ -599,6 +599,8 @@
   "referenceLength": "這段錄音較短或較長，建議使用 5 至 10 秒的清晰錄音。",
   "referenceSave": "儲存參考錄音",
   "referenceContinue": "繼續",
+  "referencePreviewUnavailable": "這部手機無法播放這個檔案，但檔案已匯入，模型仍可讀取。",
+  "referenceInvalidHeader": "無法讀取這個 {format} 檔案：檔頭缺失或不完整。請選擇其他檔案。",
   "referenceInvalid": "無法讀取錄音，請選擇其他檔案。",
   "referenceTooLarge": "請選擇小於 32 MB 的檔案。",
   "referenceUnsupported": "請選擇 WAV、M4A、FLAC 或 MP3 檔案。",

@@ -414,6 +414,9 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
       error = switch (e.message) {
         'format' => appStrings(context).referenceUnsupported,
         'size' => appStrings(context).referenceTooLarge,
+        'preview' => appStrings(context).referencePreviewUnavailable,
+        'invalid:wav' => appStrings(context).referenceInvalidHeader('WAV'),
+        'invalid:flac' => appStrings(context).referenceInvalidHeader('FLAC'),
         _ => appStrings(context).referenceInvalid,
       };
     } catch (_) {

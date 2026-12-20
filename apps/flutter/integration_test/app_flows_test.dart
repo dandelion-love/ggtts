@@ -423,6 +423,12 @@ class Driver {
     final observation = observeReplayHandoff
         ? tester.state(find.byType(ReadPage)) as ReplayHandoffObservation
         : null;
+    // A timed read must render so it reports an RTF; only a flow that checks
+    // replay itself lets Speak replay saved audio.
+    (tester.state(
+          find.byType(ReadPage),
+        ) as ReplayHandoffObservation).renderEveryReadForTesting =
+        !observeReplayHandoff;
     final previousReadId = observation?.readIdForTesting;
     final clock = Stopwatch()..start();
     // On the phone's clock, so tool/device_flows.py can match the engine's own
@@ -1567,8 +1573,12 @@ void main() {
       // Read the list without choosing: a choice here, even of the voice
       // already shown, would drop the clip voice for good.
       final qwenVoices = await voiceMenuUnpicked(d);
-      d.record.notes.add('after switching to ${qwen.id}: ${qwenVoices.join(', ')}');
-      final offered = qwenVoices.where((v) => v.startsWith('Flow clip')).toList();
+      d.record.notes.add(
+        'after switching to ${qwen.id}: ${qwenVoices.join(', ')}',
+      );
+      final offered = qwenVoices
+          .where((v) => v.startsWith('Flow clip'))
+          .toList();
       if (offered.isNotEmpty) {
         throw StateError(
           '${qwen.id} offers clip voices it cannot use: ${offered.join(', ')}',

@@ -1856,7 +1856,10 @@ mod tests {
             lines.contains(&"engine qwen3-tts backends cpu,cuda".to_string()),
             "{lines:?}"
         );
-        assert!(lines.contains(&"engine voxcpm backends cpu".to_string()), "{lines:?}");
+        assert!(
+            lines.contains(&"engine voxcpm backends cpu,cuda".to_string()),
+            "{lines:?}"
+        );
         assert!(super::engine_lines_for(true, false)
             .iter()
             .all(|l| l.ends_with(" backends cpu")));

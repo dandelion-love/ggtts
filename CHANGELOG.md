@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+VoxCPM2's LiteRT flow head now loads on phones whose CPU flow head differs a little more from the desktop's. Its load check allows a difference of 1e-1, up from 2e-2, which a correct export on a Galaxy Z Fold3 exceeded (2.05e-2). The new figure sits between what correct exports reach and what a planted fault does (0.77 at the smallest), so a flow head with other weights (0.78) or LiteRT's GPU at fp16 (1.68) is still refused.
+
 The model catalog now states the memory a load needs for every release, so the reader's low-memory warning also covers the 0.6B Cantonese model (about 2.0 GB) and the Cantonese Kitten-TTS 2 model (about 3.6 GB). Each figure is the peak resident memory of a load and a 20-character read on a desktop CPU with 4 threads.
 
 A LiteRT CPU load that names a cache folder keys its weight cache on the export's full path and on a sample of its content, as well as its size and modification time. Two exports with the same file name in different folders no longer replace each other's cache on every load, and an export rewritten in place gets a new cache instead of loading the old packed weights. Caches in the older naming are removed on the first load and rebuilt once.

@@ -8,12 +8,17 @@
 //!   them. Each record is x, previous, steering, the time, then the engine's steered, unsteered and unguided
 //!   answers.
 //!
+//! * `GGTTS_VOXCPM_FLOW_MODEL` (one test): the model file whose ggml flow head the load check holds the export to.
+//!
 //! Each test skips, saying so, when what it needs is not set.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 
 use ggtts_litert::Accel;
+use ggtts_voxcpm::backend::Backend;
+use ggtts_voxcpm::engine::BATCH_ROWS;
+use ggtts_voxcpm::generator::Model;
 use ggtts_voxcpm::litert_flow::LiteRtFlow;
 use ggtts_voxcpm::runtime::{self, FlowHead};
 
@@ -220,4 +225,77 @@ fn a_cached_flow_head_answers_the_same_as_an_uncached_one() {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn quantile(sorted: &[f32], q: f64) -> f32 {
+    sorted[((sorted.len() - 1) as f64 * q).round() as usize]
+}
+
+/// The figures `runtime::FLOW_TOLERANCE` is set from, on the machine the test runs on, and the band it must sit in:
+/// above every traced answer's distance from the engine and above the load check's own probe against this machine's
+/// ggml flow head, and below the smallest distance the planted fault (the wrong time, on every traced call) makes.
+#[test]
+fn the_tolerance_sits_between_the_spread_and_the_planted_fault() {
+    let Some((file, calls)) = inputs() else { return };
+    let Some(model_file) = var("GGTTS_VOXCPM_FLOW_MODEL") else {
+        println!("skipped: set GGTTS_VOXCPM_FLOW_MODEL to run");
+        return;
+    };
+    let flow = LiteRtFlow::load(&file, Accel::Cpu, 4).unwrap();
+    let (mut spread, mut fault) = (Vec::new(), Vec::new());
+    for c in &calls {
+        let guided = flow.velocity(&c.x, &c.previous, &[&c.steer], c.t, true).unwrap();
+        let alone = flow.velocity(&c.x, &c.previous, &[&c.steer], c.t, false).unwrap();
+        spread.extend([
+            worst(&guided[0], &c.steered),
+            worst(&guided[1], &c.unsteered),
+            worst(&alone[0], &c.alone),
+        ]);
+        let wrong = flow
+            .velocity(&c.x, &c.previous, &[&c.steer], (c.t + 0.3) % 1.0, true)
+            .unwrap();
+        fault.push(worst(&wrong[0], &c.steered));
+    }
+    spread.sort_by(f32::total_cmp);
+    fault.sort_by(f32::total_cmp);
+    let model = Model::load(&model_file, Backend::cpu(4).unwrap()).unwrap();
+    let c = &model.config;
+    let (patch, steer) = ((c.feat_dim * c.patch_size) as usize, 2 * c.flow.hidden as usize);
+    let (probe, at) = runtime::flow_probe(&flow, &model, patch, steer, BATCH_ROWS).unwrap();
+    // How far this machine's ggml flow head, the probe's reference, is from the trace itself: where the probe moves
+    // between machines, this says which side moved.
+    let ggml_worst = calls
+        .iter()
+        .map(|c| {
+            let g = model.velocity(&c.x, &c.previous, &[&c.steer], c.t, true).unwrap();
+            worst(&g[0], &c.steered).max(worst(&g[1], &c.unsteered))
+        })
+        .fold(0f32, f32::max);
+    println!(
+        "spread over {} answers: median {:.3e}, p99 {:.3e}, max {:.3e}",
+        spread.len(),
+        quantile(&spread, 0.5),
+        quantile(&spread, 0.99),
+        spread[spread.len() - 1]
+    );
+    println!(
+        "load check probe: {probe:.3e} ({at}); this machine's ggml flow head from the trace: max {ggml_worst:.3e}"
+    );
+    println!(
+        "planted wrong time over {} calls: min {:.3e}, p1 {:.3e}, median {:.3e}",
+        fault.len(),
+        fault[0],
+        quantile(&fault, 0.01),
+        quantile(&fault, 0.5)
+    );
+    let tolerance = runtime::FLOW_TOLERANCE;
+    assert!(
+        spread[spread.len() - 1] < tolerance,
+        "a traced answer is outside {tolerance:.0e}"
+    );
+    assert!(probe < tolerance, "the load check's probe is outside {tolerance:.0e}");
+    assert!(
+        fault[0] > tolerance,
+        "the planted fault is inside {tolerance:.0e} on a call"
+    );
 }

@@ -186,10 +186,22 @@ pub fn check_decoder(
     Ok(())
 }
 
-/// The largest velocity difference from the CPU flow head a candidate may have on its load check. Provisional: the
-/// fp16 export is within 5e-3 of the engine on 279 traced calls whose velocities peak near 7 (`DESIGN.md`), and no
-/// phone GPU has been measured, so this allows four times that and is to be set again from the phone runs.
-pub const FLOW_TOLERANCE: f32 = 2e-2;
+/// The largest velocity difference from the CPU flow head a candidate may have on its load check, set between what a
+/// correct export reaches and what a planted fault does (`tests/litert_flow.rs`,
+/// `the_tolerance_sits_between_the_spread_and_the_planted_fault`, with the fp16 export and the 279 traced calls,
+/// whose velocities peak near 7):
+///
+/// | | desktop (x86-64) | Galaxy Z Fold3 |
+/// |---|---|---|
+/// | the export against the trace, worst of 837 answers | 4.97e-3 | 4.97e-3 |
+/// | the load check's probe against this machine's ggml flow head (f16) | 2.36e-3 | 2.05e-2 |
+/// | the planted wrong time, smallest of 279 calls | 0.769 | 0.769 |
+///
+/// The phone's probe is larger because its ggml flow head is further from the trace (1.49e-2), not the export. 1e-1
+/// is near the band's middle on a log scale: about five times the largest correct figure and about eight times below
+/// the smallest planted fault. It still refuses a flow head with other weights (the 4-bit file's, 0.78 to 0.83) and
+/// the GPU at fp16 on the Fold3 (1.68).
+pub const FLOW_TOLERANCE: f32 = 1e-1;
 
 /// The flow head: the velocity for each row's noisy patch at time `t`, as [`crate::generator::Model::velocity`]
 /// takes and gives it. What the engine's CPU flow head is, and what another runtime's has to be.
@@ -214,8 +226,9 @@ fn pattern(n: usize, seed: f32) -> Vec<f32> {
 }
 
 /// The flow head's load check: `candidate` answers fixed inputs as `reference` (the CPU flow head) does, for one row
-/// and for `rows` rows, with guidance and without, at two times; every velocity must be [`within`] `tolerance` of
-/// the reference's. `patch` is a patch's values (frames times channels) and `steer` a steering's.
+/// and for `rows` rows, with guidance and without, at two times; every velocity must be within `tolerance` of the
+/// reference's ([`flow_probe`] gives the distance). `patch` is a patch's values (frames times channels) and `steer` a
+/// steering's.
 pub fn check_flow(
     candidate: &dyn FlowHead,
     reference: &dyn FlowHead,
@@ -224,6 +237,25 @@ pub fn check_flow(
     rows: usize,
     tolerance: f32,
 ) -> Result<(), String> {
+    let (worst, at) = flow_probe(candidate, reference, patch, steer, rows)?;
+    if worst > tolerance {
+        return Err(format!(
+            "{at}: its answer is {worst:.3e} from the CPU's, and {tolerance:.0e} is allowed"
+        ));
+    }
+    Ok(())
+}
+
+/// The load check's inputs answered by both flow heads: the largest difference of any velocity value, and which
+/// answer it is in (the first, of equals). An error when an answer is missing, has the wrong length or is not finite.
+pub fn flow_probe(
+    candidate: &dyn FlowHead,
+    reference: &dyn FlowHead,
+    patch: usize,
+    steer: usize,
+    rows: usize,
+) -> Result<(f32, String), String> {
+    let (mut worst, mut at) = (0f32, String::new());
     for r in [1, rows.max(1)] {
         let x = pattern(r * patch, 0.3);
         let previous = pattern(r * patch, 1.7);
@@ -244,11 +276,16 @@ pub fn check_flow(
                 ));
             }
             for (i, (g, w)) in got.iter().zip(&want).enumerate() {
-                within(g, w, tolerance).map_err(|e| format!("{r} rows at time {t}, answer {i}: {e}"))?;
+                let here = format!("{r} rows at time {t}, answer {i}");
+                within(g, w, f32::INFINITY).map_err(|e| format!("{here}: {e}"))?;
+                let d = g.iter().zip(w).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+                if d > worst || at.is_empty() {
+                    (worst, at) = (d, here);
+                }
             }
         }
     }
-    Ok(())
+    Ok((worst, at))
 }
 
 #[cfg(test)]

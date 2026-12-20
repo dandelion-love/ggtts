@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+
+import 'flac.dart';
 
 class VoiceSample {
   final String path;
@@ -197,21 +201,26 @@ class ReferenceAudio {
     return _prepare(path);
   }
 
-  Future<VoiceSample> _prepare(String path) async {
-    await player.setSourceDeviceFile(path);
-    final length = await player.getDuration();
-    if (length == null || length.inMilliseconds <= 0) {
-      throw const FormatException('invalid');
-    }
-    return VoiceSample(path, length);
-  }
+  Future<VoiceSample> _prepare(String path) async => VoiceSample(
+    path,
+    await clipLength(path, () async {
+      await player.setSourceDeviceFile(path);
+      return player.getDuration();
+    }),
+  );
 
   Future<void> play(VoiceSample s, void Function() done) async {
     await _complete?.cancel();
     _complete = player.onPlayerComplete.listen((_) {
       done();
     });
-    await player.play(DeviceFileSource(s.path));
+    try {
+      await player.play(DeviceFileSource(s.path));
+    } catch (_) {
+      // The clip is saved whatever the phone's player makes of it (#1257).
+      await _complete?.cancel();
+      throw const FormatException('preview');
+    }
   }
 
   StreamSubscription<void>? _complete;
@@ -227,5 +236,69 @@ class ReferenceAudio {
     if (_tmp != null && await _tmp!.exists()) {
       await _tmp!.delete(recursive: true);
     }
+  }
+}
+
+/// The length of a reference clip (#1257). A WAV or FLAC clip is measured
+/// from its own header, so a clip the phone's media player refuses (Android's
+/// MediaPlayer rejects some valid FLAC) still imports: the engine reads it. A
+/// WAV or FLAC whose header is missing or cut short is refused as
+/// `invalid:wav` or `invalid:flac`. Other formats are measured by [viaPlayer].
+Future<Duration> clipLength(
+  String path,
+  Future<Duration?> Function() viaPlayer,
+) async {
+  final ext = path.split('.').last.toLowerCase();
+  final Duration? length;
+  if (ext == 'wav' || ext == 'flac') {
+    length = ext == 'wav'
+        ? await readWavDuration(File(path))
+        : await readFlacDuration(File(path));
+    if (length == null || length.inMilliseconds <= 0) {
+      throw FormatException('invalid:$ext');
+    }
+    return length;
+  }
+  length = await viaPlayer();
+  if (length == null || length.inMilliseconds <= 0) {
+    throw const FormatException('invalid');
+  }
+  return length;
+}
+
+/// The duration a PCM WAV declares: its `data` chunk's size over the `fmt `
+/// chunk's byte rate, counting only the data present. Null when the header
+/// is not RIFF/WAVE, the `fmt ` or `data` chunk is missing, or no data
+/// follows.
+Future<Duration?> readWavDuration(File file) async {
+  try {
+    final bytes = await file.readAsBytes();
+    if (bytes.length < 12) return null;
+    final data = ByteData.sublistView(bytes);
+    String tag(int at) => String.fromCharCodes(bytes.sublist(at, at + 4));
+    if (tag(0) != 'RIFF' || tag(8) != 'WAVE') return null;
+    int? byteRate;
+    var at = 12;
+    while (at + 8 <= bytes.length) {
+      final id = tag(at);
+      final size = data.getUint32(at + 4, Endian.little);
+      final body = at + 8;
+      if (id == 'fmt ' && size >= 16 && body + 16 <= bytes.length) {
+        byteRate = data.getUint32(body + 8, Endian.little);
+      } else if (id == 'data') {
+        if (byteRate == null || byteRate == 0) return null;
+        // A recorder that streams may leave the size unset (0xFFFFFFFF):
+        // count the samples that are there.
+        final present = math.min(size, bytes.length - body);
+        if (present <= 0) return null;
+        return Duration(
+          microseconds: present * Duration.microsecondsPerSecond ~/ byteRate,
+        );
+      }
+      at = body + size + (size & 1);
+    }
+    return null;
+  } on FileSystemException {
+    return null;
   }
 }

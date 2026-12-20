@@ -20,10 +20,18 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
   String? _error;
   bool _busy = false;
 
+  /// Reads saved before the FLAC layout fix are rewritten when the page
+  /// opens, so they play (#895). Play waits for it; the list refreshes when a
+  /// file was rewritten.
+  late final Future<void> _upgraded;
+
   @override
   void initState() {
     super.initState();
     _refresh();
+    _upgraded = widget.library.upgradeAudioLayout().then((count) {
+      if (count > 0 && mounted) setState(_refresh);
+    }, onError: (_) {});
   }
 
   void _refresh() {
@@ -51,6 +59,7 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
 
   Future<void> _play(SavedRead read) async {
     await _action(() async {
+      await _upgraded;
       if (!await File(read.audioPath).exists()) return;
       await (_player ??= AudioPlayer()).play(DeviceFileSource(read.audioPath));
     });

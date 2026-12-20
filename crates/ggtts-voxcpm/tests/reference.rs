@@ -561,13 +561,17 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     });
     {
         let split = e.split().unwrap();
-        let err = split
+        let err = match split
             .generator
             .generate_batch(&[r, other, third], None, &mut |_, _| {}, &mut |_, _| {})
-            .err()
-            .expect("three references in one batch are refused")
-            .0;
-        assert!(err.contains("3 different chunk references") && err.contains("keeps 2"), "{err}");
+        {
+            Err(e) => e.0,
+            Ok(_) => panic!("three references in one batch are refused"),
+        };
+        assert!(
+            err.contains("3 different chunk references") && err.contains("keeps 2"),
+            "{err}"
+        );
     }
     // Drawn one by one, three references each take their own voice.
     let (a, b, c) = (draw(&mut e, &r), draw(&mut e, &other), draw(&mut e, &third));

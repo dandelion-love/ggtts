@@ -155,14 +155,23 @@ impl VoxGenerator {
         Ok(())
     }
 
-    /// The primed voice a request's draw takes: its chunk reference's, else the load's.
-    fn primed_for(&self, req: &ChunkRequest<'_>) -> Option<&Primed> {
+    /// The primed voice a request's draw takes: its chunk reference's, else the load's. A chunk reference that is
+    /// not kept is an error, never a draw in no voice: it must have been prepared ([`Self::prepare_reference`]) and
+    /// not pushed out since.
+    fn primed_for(&self, req: &ChunkRequest<'_>) -> Result<Option<&Primed>, EngineError> {
         match req.reference {
             Some(r) => {
                 let key = reference_key(&r);
-                self.references.iter().find(|(k, _)| *k == key).map(|(_, p)| p)
+                match self.references.iter().find(|(k, _)| *k == key) {
+                    Some((_, p)) => Ok(Some(p)),
+                    None => Err(EngineError(format!(
+                        "chunk {}'s reference was not kept: the {FAMILY} engine keeps {KEPT_REFERENCES} chunk \
+                         references at once",
+                        req.chunk
+                    ))),
+                }
             }
-            None => self.voice.as_ref().map(|(_, p)| p),
+            None => Ok(self.voice.as_ref().map(|(_, p)| p)),
         }
     }
 
@@ -247,7 +256,7 @@ impl VoxGenerator {
         refuse_instruction(req, FAMILY)?;
         ggtts_core::steer::refuse_steer(req, FAMILY)?;
         self.prepare_reference(req)?;
-        let primed = self.primed_for(req);
+        let primed = self.primed_for(req)?;
         let c = &self.model.config;
         let (dim, per_patch) = (c.feat_dim as usize, c.patch_size as usize);
         let (tokens, own) = self.tokens_for(req.text);
@@ -337,22 +346,39 @@ impl VoxGenerator {
         for req in reqs {
             refuse_instruction(req, FAMILY)?;
             ggtts_core::steer::refuse_steer(req, FAMILY)?;
-            self.prepare_reference(req)?;
+        }
+        // Every reference the batch needs is kept while it runs, so a batch holds no more than are kept.
+        let mut keys: Vec<u64> = reqs.iter().filter_map(|r| r.reference.as_ref().map(reference_key)).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        if keys.len() > KEPT_REFERENCES {
+            return Err(EngineError(format!(
+                "a batch carries {} different chunk references, and the {FAMILY} engine keeps {KEPT_REFERENCES} at \
+                 once; draw them in smaller batches",
+                keys.len()
+            )));
         }
         for req in reqs {
+            self.prepare_reference(req)?;
+        }
+        let mut primed = Vec::with_capacity(reqs.len());
+        for req in reqs {
+            primed.push(self.primed_for(req)?);
+        }
+        for (req, p) in reqs.iter().zip(&primed) {
             let (t, own) = self.tokens_for(req.text);
-            settings.push(self.settings_for(t.len(), own, self.primed_for(req))?);
+            settings.push(self.settings_for(t.len(), own, *p)?);
             tokens.push(t);
         }
         let requests: Vec<generator::Request<'_>> = tokens
             .iter()
             .zip(&settings)
-            .zip(reqs)
-            .map(|((tokens, settings), req)| generator::Request {
+            .zip(&primed)
+            .map(|((tokens, settings), primed)| generator::Request {
                 tokens,
                 settings,
                 prompt: None,
-                primed: self.primed_for(req),
+                primed: *primed,
             })
             .collect();
         let mut seeded: Vec<Seeded> = reqs.iter().map(|r| Seeded(r.seed)).collect();

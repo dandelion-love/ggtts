@@ -528,7 +528,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     assert_eq!(e.generator().reference_encodes(), 1);
     // The next chunk with the same audio encodes nothing; another audio is encoded once, and the first is still kept.
     r.seed = 8;
-    let _ = draw(&mut e, &r);
+    let at8 = draw(&mut e, &r);
     assert_eq!(e.generator().reference_encodes(), 1);
     let mut other = r;
     other.reference = Some(ChunkReference {
@@ -551,6 +551,29 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
         assert_eq!(batch.len(), 2);
     }
     assert_eq!(e.generator().reference_encodes(), 2);
+    // A batch of three different references is refused, never drawn with one of them pushed out into no voice.
+    clip(&d.join("them.wav"), 16_000, 1.2, 151.0);
+    let (them, _) = ggtts_core::clip::read_wav(&d.join("them.wav")).unwrap();
+    let mut third = r;
+    third.reference = Some(ChunkReference {
+        samples: &them,
+        sample_rate: rate,
+    });
+    {
+        let split = e.split().unwrap();
+        let err = split
+            .generator
+            .generate_batch(&[r, other, third], None, &mut |_, _| {}, &mut |_, _| {})
+            .err()
+            .expect("three references in one batch are refused")
+            .0;
+        assert!(err.contains("3 different chunk references") && err.contains("keeps 2"), "{err}");
+    }
+    // Drawn one by one, three references each take their own voice.
+    let (a, b, c) = (draw(&mut e, &r), draw(&mut e, &other), draw(&mut e, &third));
+    assert!(a != b && b != c && a != c);
+    // The first was pushed out by the third and encoded again: the same voice to the bit.
+    assert!(same_bits(&a, &at8), "a reference encoded again draws as before");
 
     // Refused: on VoxCPM 1.5, on a load that names a voice, and audio too short to take a voice from.
     let mut one = VoxCpm::open(&roomy(Version::One), 2, quick()).unwrap();

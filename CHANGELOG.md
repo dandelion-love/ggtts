@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.1.0 (2026-12-20)
+
+VoxCPM joins Qwen3-TTS and Kitten-TTS 2 as a third engine. The reader can install VoxCPM2 (multilingual, 48 kHz, 1.52 GB) or VoxCPM 1.5 (Chinese and English, 0.61 GB) and read with a voice cloned from a saved clip. The reader now refuses a download that does not fit the chosen folder, naming what is needed and what is free.
+
 The reader offers a clip voice only while a model of the engine it was made for is loaded. Switching to another engine's model selects that model's default voice and says so; switching back selects the clip voice again. Before, the clip voice stayed selected and the read failed.
 
 The reader imports a FLAC or WAV reference clip that the phone's own player cannot play: the clip's length is read from its header. Android's player refuses some valid FLAC files, which stopped the import on a Galaxy Z Fold3. A preview that cannot play now says so, and the clip stays imported. A WAV or FLAC whose header is missing or cut short is refused with a message naming the format.
@@ -28,6 +32,30 @@ The model catalog now states the memory a load needs for every release, so the r
 A LiteRT CPU load that names a cache folder keys its weight cache on the export's full path and on a sample of its content, as well as its size and modification time. Two exports with the same file name in different folders no longer replace each other's cache on every load, and an export rewritten in place gets a new cache instead of loading the old packed weights. Caches in the older naming are removed on the first load and rebuilt once.
 
 On Android, a LiteRT runtime (`litert-cpu`, `litert-gpu`, `litert-gpu-fp16`) no longer crashes when a thread that ran a model exits after the model is released. LiteRT's runtime and its GPU accelerator library, which LiteRT loads even for a CPU model, now stay loaded for the life of the process. Before, the accelerator's thread-exit cleanup ran after it was unloaded and the process died with a segmentation fault, after the audio was made but before it was written.
+
+### Measured speed
+
+On an unfolded Galaxy Z Fold3, all 14 device flows pass on this release candidate (ad21f65d). They download every engine's model into a picked folder, then read, replay and save from it, and they import a voice clip as WAV and as FLAC. The maintainer waived the live-read speed limits and the Galaxy Z Fold5 and Galaxy Tab S9 benchmarks for this release. Speed figures for other phones are not claimed. See the [results and exception](https://github.com/dandelion-love/ggtts/releases/download/v1.1.0/benchmark-waiver.md).
+
+VoxCPM on a phone is much slower than real time: on the Galaxy Z Fold3, VoxCPM2's 4-bit model takes about 5.7 seconds per second of audio, so a live read pauses while it renders. Render a passage, then play it.
+
+### What v1.1.0 supports
+
+- VoxCPM2 and VoxCPM 1.5 on the CPU (ggml), through every scheduler, in the CLI, the library and the Android reader.
+- A voice cloned from a saved clip, with or without its transcript as the model needs, imported as WAV or FLAC.
+- In the reader: choosing the engine and the voice, and refusing a download that does not fit the chosen folder.
+- VoxCPM's faster ARM path (ggml's blocked kernels) on phones with dot product.
+
+### Optional, not on by default
+
+- VoxCPM2's LiteRT audio decoder and flow head. They need separate export files, made with the scripts in `scripts/litert/`, and the reader does not offer them ([#1164](https://github.com/dandelion-love/ggtts/issues/1164)).
+
+### Known limitations
+
+- Speed was measured on one phone, a Galaxy Z Fold3. The Galaxy Z Fold5 and Galaxy Tab S9 runs are not done ([#1151](https://github.com/dandelion-love/ggtts/issues/1151), [#1165](https://github.com/dandelion-love/ggtts/issues/1165)), nor the memory warning before a load on a Fold5 and the audio-settings check on a Tab S9 ([#1211](https://github.com/dandelion-love/ggtts/issues/1211), [#823](https://github.com/dandelion-love/ggtts/issues/823)).
+- The ARM speed-up above was measured only on a phone with dot product and no int8 matrix multiply (Snapdragon 888, 8x4 kernels). Newer phones such as the Fold5 and Tab S9 use the 8x8 kernels, which were not measured.
+- In the reader, choosing the `litert-cpu` decoder for a catalog model is refused, since no catalog file runs on it. The offered fallback, "Use the ggml decoder", restores the default decoder rather than ggml ([#1269](https://github.com/dandelion-love/ggtts/issues/1269)).
+- How VoxCPM2 uses a clip's transcript by default, and whether its 4-bit audio decoder ships, wait on listening checks; this release keeps the current defaults ([#1209](https://github.com/dandelion-love/ggtts/issues/1209), [#1214](https://github.com/dandelion-love/ggtts/issues/1214)). The LiteRT flow export matched to the 4-bit model is not shipped ([#1238](https://github.com/dandelion-love/ggtts/issues/1238)).
 
 ### A third engine: VoxCPM
 
